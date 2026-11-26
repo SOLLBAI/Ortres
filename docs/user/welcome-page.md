@@ -64,8 +64,9 @@ app with a code from **Settings → Sharing & access**.
 
 ## Projects
 
-M3 Code finds directories that Claude Code, Codex or Pi has used. Git repositories
-are listed first, newest activity on top. When the remote is on GitHub, the
+M3 Code can find directories that Claude Code, Codex or Pi has used, but it does
+not read that history on its own: select **Scan this computer** first.
+Git repositories are listed first, newest activity on top. When the remote is on GitHub, the
 group shows the repository as `owner/name`. Clones with the same remote share
 one group. Directories that are not git repositories sit under "Other folders".
 
