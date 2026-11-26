@@ -64,7 +64,9 @@ import {
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   CornerLeftUpIcon,
   FileSearchIcon,
   FolderGit2Icon,
@@ -81,6 +83,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  RotateCwIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -160,7 +163,6 @@ import {
 } from "../lib/chatThreadActions";
 import {
   appendBrowsePathSegment,
-  ensureBrowseDirectoryPath,
   getBrowseDirectoryPath,
   hasTrailingPathSeparator,
   inferProjectTitleFromPath,
@@ -298,6 +300,22 @@ import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
+const ACTION_PREVIEW_LIMIT = 6;
+// The actions people reach for most, in the order they should lead the list.
+const PRIMARY_ACTION_VALUES = [
+  "action:new-thread",
+  "action:new-thread-in",
+  "action:new-project",
+  "action:add-project",
+  "action:clone-project",
+  "action:reload-window",
+] as const;
+const PRIMARY_ACTION_RANK = new Map<string, number>(
+  PRIMARY_ACTION_VALUES.map((value, index) => [value, index]),
+);
+function primaryActionRank(value: string): number {
+  return PRIMARY_ACTION_RANK.get(value) ?? Number.MAX_SAFE_INTEGER;
+}
 const NEW_THREAD_IN_GROUP = "projects";
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -470,6 +488,8 @@ function OpenCommandPaletteDialog(props: {
   const deferredQuery = useDeferredValue(query);
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+  // The root list opens on the few actions most people reach for; the rest wait behind More.
+  const [actionsExpanded, setActionsExpanded] = useState(false);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
@@ -1397,6 +1417,18 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push({
+    kind: "action",
+    value: "action:reload-window",
+    searchTerms: ["reload", "window", "refresh", "restart", "app"],
+    title: gt("Reload window"),
+    description: gt("Reload the app window"),
+    icon: <RotateCwIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      window.location.reload();
+    },
+  });
+
   if (triageEnvironmentId !== null && canTriage) {
     actionItems.push({
       kind: "action",
@@ -1642,7 +1674,7 @@ function OpenCommandPaletteDialog(props: {
       "remote",
       "machine",
     ],
-    title: "Add project",
+    title: gt("Add project"),
     icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openAddProjectDialog();
@@ -1825,7 +1857,7 @@ function OpenCommandPaletteDialog(props: {
       "server",
       "offline",
     ],
-    title: "Use a local model",
+    title: gt("Use a local model"),
     icon: <CpuIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings/inference", search: { setup: "local" } });
@@ -1900,6 +1932,41 @@ function OpenCommandPaletteDialog(props: {
   }
 
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const orderedActionItems = [...actionItems].sort(
+    (left, right) => primaryActionRank(left.value) - primaryActionRank(right.value),
+  );
+  const canExpandActions = orderedActionItems.length > ACTION_PREVIEW_LIMIT;
+  const displayActionItems: typeof actionItems = !canExpandActions
+    ? orderedActionItems
+    : actionsExpanded
+      ? [
+          ...orderedActionItems,
+          {
+            kind: "action",
+            value: "action:fewer-actions",
+            searchTerms: ["fewer", "less", "actions", "hide"],
+            title: gt("Show fewer actions"),
+            icon: <ChevronUpIcon className={ITEM_ICON_CLASS} />,
+            keepOpen: true,
+            run: async () => setActionsExpanded(false),
+          },
+        ]
+      : [
+          ...orderedActionItems.slice(0, ACTION_PREVIEW_LIMIT),
+          {
+            kind: "action",
+            value: "action:more-actions",
+            searchTerms: ["more", "actions", "all", "show"],
+            title: gt("More actions..."),
+            icon: <ChevronDownIcon className={ITEM_ICON_CLASS} />,
+            keepOpen: true,
+            run: async () => setActionsExpanded(true),
+          },
+        ];
+  const previewRootGroups = buildRootGroups(
+    { actionItems: displayActionItems, recentThreadItems },
+    messages,
+  );
   // Every setting goes to the palette's own matcher, so settings get the same
   // word starts and typo tolerance as threads.
   const settingsSearchItems: CommandPaletteActionItem[] = settingsForThisPlatform(
@@ -1955,7 +2022,8 @@ function OpenCommandPaletteDialog(props: {
               ? changeThemeItem.groups
               : currentView?.groups[0]?.value === "appearance"
                 ? changeAppearanceItem.groups
-                : (currentView?.groups ?? rootGroups);
+                : (currentView?.groups ??
+                  (deferredQuery.trim().length === 0 ? previewRootGroups : rootGroups));
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
