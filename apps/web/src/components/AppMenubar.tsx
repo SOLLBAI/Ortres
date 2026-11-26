@@ -202,7 +202,7 @@ export function AppMenubar() {
         aria-label={gt("Search")}
         onClick={() => openCommandPalette()}
         className={cn(
-          "group absolute top-1/2 left-1/2 flex h-7 w-48 -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-xl border border-foreground/20 bg-popover px-2 text-muted-foreground text-xs outline-hidden transition-[color,background-color,border-color,box-shadow] sm:w-64 lg:w-80",
+          "group absolute top-1/2 left-1/2 flex h-7 w-48 -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-xl border border-foreground/20 bg-popover px-2 text-muted-foreground text-xs outline-hidden transition-[color,background-color,border-color,box-shadow] sm:w-64 lg:w-96",
           "hover:border-ring hover:ring-2 hover:ring-ring/20 hover:text-foreground",
           "focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         )}
