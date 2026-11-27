@@ -45,6 +45,15 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
 
+### Many agent sessions
+
+Every live provider session owns one agent process, so two environment variables bound what stays resident:
+
+- `T3_PROVIDER_IDLE_TIMEOUT_MS` — how long a session with no turn keeps its process (default 120000 with native resume, 1800000 without).
+- `T3_PROVIDER_MAX_LIVE_SESSIONS` — live processes allowed at once. Opening another releases the oldest idle session first; a session with a turn in flight is never evicted. Unset means no limit.
+
+Both are read when the server starts. Use the resource monitor to confirm the per-process cost before lowering them.
+
 ### Replay provider
 
 `vp run dev` registers `Replay (dev)` ([dev-replay-agent.ts](../../apps/server/scripts/dev-replay-agent.ts)), a local ACP agent that streams recorded transcripts without calling a paid model. Add scenarios under `SCENARIOS` pointing at a generic ACP fixture (`registry_transcript.ndjson`) or a file in `apps/server/scripts/dev-replay`.

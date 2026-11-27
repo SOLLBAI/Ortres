@@ -77,6 +77,16 @@ const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // Without native resume, a released session comes back as a summary of the thread, so it stays longer.
 const NO_NATIVE_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
+
+/** Operators tune these from the environment; a malformed value keeps the default. */
+const positiveEnvInt = (name: string): number | undefined => {
+  const raw = process.env[name]?.trim();
+  if (raw === undefined || raw === "") return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
+};
+const ENV_IDLE_TIMEOUT_MS = positiveEnvInt("T3_PROVIDER_IDLE_TIMEOUT_MS");
+const ENV_MAX_LIVE_SESSIONS = positiveEnvInt("T3_PROVIDER_MAX_LIVE_SESSIONS");
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -339,6 +349,8 @@ interface LiveSessionEntry {
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
+  /** Eviction order under the live session cap: the oldest process goes first. */
+  readonly openedAtMs: number;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
@@ -360,6 +372,8 @@ type ProviderSessionEventSignal =
 export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
+  /** Live provider processes allowed at once; 0 or unset is no limit. */
+  readonly maxLiveSessions?: number;
   readonly configureMcp?: boolean;
 }
 
@@ -570,11 +584,13 @@ export const layerWithOptions = (
         Math.max(
           1,
           options.idleTimeoutMs ??
+            ENV_IDLE_TIMEOUT_MS ??
             (runtime.providerSession.capabilities.turns.supportsNativeResume === true
               ? DEFAULT_IDLE_TIMEOUT_MS
               : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
         );
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
+      const maxLiveSessions = Math.max(0, options.maxLiveSessions ?? ENV_MAX_LIVE_SESSIONS ?? 0);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
         readonly issued: boolean;
@@ -1553,65 +1569,64 @@ export const layerWithOptions = (
           ([entry, releasedAt]) =>
             Option.match(entry, {
               onNone: () => Effect.void,
-              onSome: (entry) =>
-                Effect.gen(function* () {
-                  const detachedThread =
-                    input.detachedThreadId === undefined
-                      ? {}
-                      : { detachedThreadId: input.detachedThreadId };
-                  const releasedProviderThreads = yield* readReleasedProviderThreads({
+              onSome: Effect.fn("ProviderSessionManager.releaseEntry.onSome")(function* (entry) {
+                const detachedThread =
+                  input.detachedThreadId === undefined
+                    ? {}
+                    : { detachedThreadId: input.detachedThreadId };
+                const releasedProviderThreads = yield* readReleasedProviderThreads({
+                  entry,
+                  reason: input.reason,
+                  ...detachedThread,
+                });
+                if (input.cancelIdleFiber !== false) {
+                  yield* cancelIdleFiber(entry.idleFiber);
+                }
+                // Queued events can persist tool calls after the release-time scan.
+                const afterDrain = Effect.forEach(
+                  releasedProviderThreads,
+                  (thread) =>
+                    writeReleasedToolCallEvents(thread, releasedAt).pipe(
+                      Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
+                    ),
+                  { discard: true },
+                ).pipe(logReleaseFailure(input.providerSessionId));
+                if (input.gracefulSubscribers === true) {
+                  yield* endSubscribers(entry, afterDrain);
+                } else if (input.reason === "server_shutdown") {
+                  yield* interruptSubscribers(entry);
+                } else {
+                  yield* failSubscribers(
                     entry,
-                    reason: input.reason,
-                    ...detachedThread,
-                  });
-                  if (input.cancelIdleFiber !== false) {
-                    yield* cancelIdleFiber(entry.idleFiber);
-                  }
-                  // Queued events can persist tool calls after the release-time scan.
-                  const afterDrain = Effect.forEach(
-                    releasedProviderThreads,
-                    (thread) =>
-                      writeReleasedToolCallEvents(thread, releasedAt).pipe(
-                        Effect.andThen(writeReleasedSubagentEvents(thread, releasedAt)),
-                      ),
-                    { discard: true },
-                  ).pipe(logReleaseFailure(input.providerSessionId));
-                  if (input.gracefulSubscribers === true) {
-                    yield* endSubscribers(entry, afterDrain);
-                  } else if (input.reason === "server_shutdown") {
-                    yield* interruptSubscribers(entry);
-                  } else {
-                    yield* failSubscribers(
-                      entry,
-                      input.detail ?? `Provider session released: ${input.reason}.`,
-                      afterDrain,
-                      input.eventStreamCause,
-                      input.detachedThreadId,
-                    );
-                  }
-                  const closeExit = yield* closeScopeWithin(entry.scope, {
-                    providerSessionId: input.providerSessionId,
-                    reason: input.reason,
-                  });
-                  const records = {
-                    entry,
-                    reason: input.reason,
-                    ...(input.detail === undefined ? {} : { detail: input.detail }),
-                    releasedProviderThreads,
-                    releasedAt,
-                    ...detachedThread,
-                  };
-                  const recorded = yield* Effect.exit(
-                    writeReleaseRecords({ ...records, replaced: false }),
+                    input.detail ?? `Provider session released: ${input.reason}.`,
+                    afterDrain,
+                    input.eventStreamCause,
+                    input.detachedThreadId,
                   );
-                  if (Exit.isFailure(recorded)) {
-                    yield* retryReleaseRecords(records);
-                    return yield* recorded;
-                  }
-                  if (Option.isSome(closeExit) && Exit.isFailure(closeExit.value)) {
-                    return yield* Effect.failCause(closeExit.value.cause);
-                  }
-                }),
+                }
+                const closeExit = yield* closeScopeWithin(entry.scope, {
+                  providerSessionId: input.providerSessionId,
+                  reason: input.reason,
+                });
+                const records = {
+                  entry,
+                  reason: input.reason,
+                  ...(input.detail === undefined ? {} : { detail: input.detail }),
+                  releasedProviderThreads,
+                  releasedAt,
+                  ...detachedThread,
+                };
+                const recorded = yield* Effect.exit(
+                  writeReleaseRecords({ ...records, replaced: false }),
+                );
+                if (Exit.isFailure(recorded)) {
+                  yield* retryReleaseRecords(records);
+                  return yield* recorded;
+                }
+                if (Option.isSome(closeExit) && Exit.isFailure(closeExit.value)) {
+                  return yield* Effect.failCause(closeExit.value.cause);
+                }
+              }),
             }),
           ([entry]) =>
             Option.match(entry, {
@@ -1802,6 +1817,48 @@ export const layerWithOptions = (
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
         withActivityError(providerSessionId, scheduleIdleReleaseInternal(providerSessionId));
+
+      // Each live session owns a provider process, so the cap is enforced by releasing the oldest
+      // idle ones before another opens. A session with a turn in flight or pinned background work
+      // is never evicted; when nothing is evictable the new session still opens.
+      const evictForCapacity = Effect.fn("ProviderSessionManager.evictForCapacity")(function* () {
+        if (maxLiveSessions === 0) return;
+        const entries = [...(yield* Ref.get(sessions)).values()];
+        const excess = entries.length - maxLiveSessions + 1;
+        if (excess <= 0) return;
+        const evictable = entries
+          .filter((entry) => entry.busyTurns.size === 0 && entry.pinnedSinceMs === null)
+          .sort((left, right) => left.openedAtMs - right.openedAtMs)
+          .slice(0, excess);
+        if (evictable.length === 0) {
+          yield* Effect.logWarning("orchestration-v2.driver-session.capacity-reached", {
+            liveSessions: entries.length,
+            maxLiveSessions,
+          });
+          return;
+        }
+        yield* Effect.forEach(
+          evictable,
+          (entry) =>
+            releaseEntry({
+              providerSessionId: entry.runtime.providerSessionId,
+              reason: "idle_timeout",
+              detail: "Released to keep the number of live provider processes under the limit.",
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.driver-session.capacity-release-failed", {
+                  providerSessionId: entry.runtime.providerSessionId,
+                  cause,
+                }),
+              ),
+            ),
+          { concurrency: 1, discard: true },
+        );
+        yield* Effect.logInfo("orchestration-v2.driver-session.capacity-released", {
+          released: evictable.length,
+          maxLiveSessions,
+        });
+      });
 
       const touchActivity = (
         providerSessionId: ProviderSessionId,
@@ -3261,6 +3318,7 @@ export const layerWithOptions = (
                 return existing.exposedRuntime;
               }
 
+              yield* evictForCapacity();
               const adapter = yield* registry.get(input.modelSelection.instanceId).pipe(
                 Effect.mapError(
                   (cause) =>
@@ -3364,6 +3422,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                openedAtMs: yield* Clock.currentTimeMillis,
                 idleThreadUnloads: new Map(),
               };
               yield* Ref.update(sessions, (current) => {
