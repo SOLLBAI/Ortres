@@ -1166,6 +1166,16 @@ export default function ChatView(props: ChatViewProps) {
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
   const rightPanelOpen = rightPanelState.isOpen;
+  // The drawer and a panel terminal are alternative homes for the same shells, so only one shows.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reconciles the drawer and panel stores
+  useEffect(() => {
+    if (!rightPanelOpen || activeRightPanelSurface?.kind !== "terminal") return;
+    const threadRef = activeThreadKey === null ? null : parseScopedThreadKey(activeThreadKey);
+    if (threadRef === null) return;
+    const store = useTerminalUiStateStore.getState();
+    const drawer = selectThreadTerminalUiState(store.terminalUiStateByThreadKey, threadRef);
+    if (drawer.terminalOpen) store.setTerminalOpen(threadRef, false);
+  }, [activeRightPanelSurface?.kind, activeThreadKey, rightPanelOpen]);
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const rightPanelPresenceValue = {
@@ -3258,6 +3268,7 @@ export default function ChatView(props: ChatViewProps) {
     !activeEnvironmentUnavailable &&
     !activePendingUserInput &&
     true;
+  // oxlint-disable react/exhaustive-effect-dependencies -- the ref is only read for its live value, never a render input
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- switches the draft to local mode, then resends the waiting message once sending is idle
   useEffect(() => {
     if (!workLocallyResendReady || sendInFlightRef.current || false) {
@@ -3277,6 +3288,7 @@ export default function ChatView(props: ChatViewProps) {
     setDraftThreadContext,
     workLocallyResendReady,
   ]);
+  // oxlint-enable react/exhaustive-effect-dependencies
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow =
