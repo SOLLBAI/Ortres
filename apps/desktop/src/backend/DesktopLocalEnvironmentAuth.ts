@@ -70,20 +70,39 @@ export const make = Effect.gen(function* () {
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const httpClient = yield* HttpClient.HttpClient;
   const mac = yield* Mac.Mac;
-  const tokenRef = yield* Ref.make(Option.none<string>());
+  // A restarted backend rejects tokens minted by the previous run, so the pid keys the cache.
+  const tokenRef = yield* Ref.make<
+    Option.Option<{
+      readonly token: string;
+      readonly pid: number | undefined;
+      readonly expiresAt: number;
+    }>
+  >(Option.none());
   const mutex = yield* Semaphore.make(1);
+
+  const activePidOf = (instance: DesktopBackendPool.DesktopBackendInstance) =>
+    instance.snapshot.pipe(
+      Effect.map((snapshot) => Option.getOrUndefined(snapshot.activePid)),
+      Effect.orElseSucceed(() => undefined),
+    );
 
   const getBearerToken = mutex
     .withPermits(1)(
       Effect.gen(function* () {
-        const cached = yield* Ref.get(tokenRef);
-        if (Option.isSome(cached)) {
-          return cached.value;
-        }
-
         const instances = yield* pool.list;
         const primary = instances.find((instance) => instance.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
-        if (primary === undefined || !(yield* primary.waitForReady(Duration.infinity))) {
+        if (primary === undefined) {
+          return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
+        }
+        const cached = Option.getOrUndefined(yield* Ref.get(tokenRef));
+        if (cached !== undefined) {
+          const pid = yield* activePidOf(primary);
+          const sameBackend = pid === undefined || cached.pid === undefined || pid === cached.pid;
+          if (sameBackend && cached.expiresAt > (yield* Clock.currentTimeMillis)) {
+            return cached.token;
+          }
+        }
+        if (!(yield* primary.waitForReady(Duration.infinity))) {
           return yield* new DesktopLocalEnvironmentAuthBackendNotConfiguredError();
         }
         const configOption = yield* primary.currentConfig;
@@ -130,7 +149,16 @@ export const make = Effect.gen(function* () {
               : new DesktopLocalEnvironmentAuthSessionBootstrapError({ cause }),
           ),
         );
-        yield* Ref.set(tokenRef, Option.some(session.access_token));
+        const expiresAt =
+          (yield* Clock.currentTimeMillis) + Math.max(0, (session.expires_in - 60) * 1_000);
+        yield* Ref.set(
+          tokenRef,
+          Option.some({
+            token: session.access_token,
+            pid: yield* activePidOf(primary),
+            expiresAt,
+          }),
+        );
         return session.access_token;
       }),
     )

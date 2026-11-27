@@ -1847,6 +1847,14 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.host ?? null, input.baseUrl ?? null]),
       },
     }),
+    discoverHarnesses: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:discover-harnesses",
+      tag: WS_METHODS.serverDiscoverHarnesses,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.fresh === true]),
+      },
+    }),
     getInferenceUsage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:inference-usage",
       tag: WS_METHODS.serverGetInferenceUsage,
