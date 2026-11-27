@@ -37,7 +37,11 @@ import {
   createInboxReturnTracker,
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
-import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  activeThreadSortKey,
+  resolveSettledThreadTimestamp,
+  sortSettledThreads,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
   threadSearchMatchKey,
@@ -347,6 +351,7 @@ const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const SETTLED_TAIL_INITIAL_COUNT = 5;
 const SETTLED_TAIL_PAGE_COUNT = 25;
+const RECENT_THREAD_LIMIT = 5;
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:done-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
@@ -583,6 +588,25 @@ function useSidebarThreads(input: {
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
   }
+  // The five threads used most recently, whichever section they normally live in.
+  const recentThreads: EnvironmentThreadShell[] = [];
+  const recentEntries: Array<{ thread: EnvironmentThreadShell; ms: number }> = [];
+  for (const thread of [...activeThreads, ...workingThreads, ...settledThreads]) {
+    const timestamp = resolveSettledThreadTimestamp(thread);
+    const parsed = timestamp === null ? 0 : Date.parse(timestamp);
+    const ms = Number.isFinite(parsed) ? parsed : 0;
+    if (
+      recentEntries.length === RECENT_THREAD_LIMIT &&
+      ms <= recentEntries[recentEntries.length - 1]!.ms
+    ) {
+      continue;
+    }
+    let index = recentEntries.length;
+    while (index > 0 && recentEntries[index - 1]!.ms < ms) index -= 1;
+    recentEntries.splice(index, 0, { thread, ms });
+    if (recentEntries.length > RECENT_THREAD_LIMIT) recentEntries.pop();
+  }
+  for (const entry of recentEntries) recentThreads.push(entry.thread);
   return {
     ...partition,
     threads,
@@ -615,6 +639,7 @@ function useSidebarThreads(input: {
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
     },
     renderedSettledThreads,
+    recentThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
@@ -1373,6 +1398,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders,
     toggleProjectFolder,
     renderedSettledThreads,
+    recentThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys,
@@ -2015,15 +2041,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   };
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
+  const recentThreadKeys = new Set(recentThreads.map(threadShellKey));
+  const recentSettledCount = recentThreads.reduce(
+    (count, thread) =>
+      sectionByThreadKey.get(threadShellKey(thread)) === "settled" ? count + 1 : count,
+    0,
+  );
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
       section: SidebarSection,
     ): SidebarListItem[] =>
-      list.map((thread) => {
-        const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-        return { kind: "thread", key, section };
-      });
+      list
+        // Recent rows render above every section; keeping them here would duplicate their keys.
+        .filter((thread) => !recentThreadKeys.has(threadShellKey(thread)))
+        .map((thread) => {
+          const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+          return { kind: "thread", key, section };
+        });
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
@@ -2114,7 +2149,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : { ...current, targetSection: target?.section ?? null },
     );
   };
-  const sortableIds = sidebarListItems.map(sidebarListItemId);
+  const sortableIds = [
+    ...recentThreads.map((thread) => `recent:${threadShellKey(thread)}`),
+    ...sidebarListItems.map(sidebarListItemId),
+  ];
   // Keep non-drag orders constant to preserve sorting strategy and row identity during streaming.
   const { settledOrder: draggedSettledOrder, activeOrder: draggedActiveOrder } =
     dragState === null
@@ -3541,25 +3579,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         section: SidebarSection,
                         // The tree row of the project folder this row sits in.
                         folderRow?: string,
+                        // Recent rows sit outside the drag model, so they never move or accept a drop.
+                        recent = false,
                       ) => {
                         const threadKey = scopedThreadKey(
                           scopeThreadRef(thread.environmentId, thread.id),
                         );
                         const isCard =
                           section === "active" || section === "pinned" || section === "working";
-                        const rowVariant = folderRow
-                          ? folderRowsMultiline
-                            ? "folder-multiline"
-                            : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                        const rowVariant = recent
+                          ? "slim"
+                          : folderRow
+                            ? folderRowsMultiline
+                              ? "folder-multiline"
+                              : "folder"
+                            : isCard
+                              ? "card"
+                              : "slim";
                         return (
                           <SortableThreadRow
-                            key={threadKey}
-                            sortableId={threadKey}
+                            key={recent ? `recent:${threadKey}` : threadKey}
+                            sortableId={recent ? `recent:${threadKey}` : threadKey}
                             contextDrag={isContextDrag}
                             sortableDisabled={
+                              recent ||
                               renamingThreadKey === threadKey ||
                               !draggableThreadKeys.has(threadKey) ||
                               optimisticDrop !== null
@@ -3676,6 +3719,27 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onDraftContextMenu={handleDraftContextMenu}
                         />,
                       ];
+                      if (recentThreads.length > 0) {
+                        items.push(
+                          <li
+                            key="recent-header"
+                            data-thread-selection-safe
+                            className="relative mx-0.5 h-8"
+                          >
+                            <div className="flex h-8 items-center px-2 font-medium text-sidebar-muted-foreground text-xs">
+                              <span>{gt("Recent", { $context: "sidebar section" })}</span>
+                              <span className="ms-auto font-normal tabular-nums">
+                                {recentThreads.length}
+                              </span>
+                            </div>
+                          </li>,
+                        );
+                        for (const thread of recentThreads) {
+                          const section =
+                            sectionByThreadKey.get(threadShellKey(thread)) ?? "settled";
+                          items.push(renderThreadRow(thread, section, undefined, true));
+                        }
+                      }
                       for (const item of sidebarListItems) {
                         if (item.kind === "thread") {
                           // Folders draw active rows in their own place below.
@@ -3697,6 +3761,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               />,
                             );
                             for (const thread of folder.threads) {
+                              if (recentThreadKeys.has(threadShellKey(thread))) continue;
                               items.push(
                                 renderThreadRow(
                                   thread,
@@ -3788,10 +3853,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
                                 )}
                                 label={gt("Settled", { $context: "sidebar section" })}
-                                count={settledCount}
+                                count={settledCount - recentSettledCount}
                                 description={
                                   settledShelfExpanded && settledCount > 0
-                                    ? "Settled by you or when idle."
+                                    ? gt("Settled by you or when idle.")
                                     : undefined
                                 }
                                 dragging={from !== null}
