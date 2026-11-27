@@ -75,6 +75,7 @@ import {
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  LayersIcon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
@@ -90,6 +91,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { openParallelWorktreesDialog } from "../parallelWorktreesStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -1402,6 +1404,32 @@ function OpenCommandPaletteDialog(props: {
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: NEW_THREAD_IN_GROUP, label: gt("Projects"), items: projectThreadItems }],
+    });
+  }
+
+  const parallelBaseBranch = activeThread?.branch ?? null;
+  if (activeThread !== null && currentProject !== undefined && parallelBaseBranch !== null) {
+    const thread = activeThread;
+    const project = currentProject;
+    actionItems.push({
+      kind: "action",
+      value: "action:parallel-worktrees",
+      searchTerms: ["parallel", "worktree", "worktrees", "sessions", "split", "fan out"],
+      title: gt("Start parallel worktrees..."),
+      description: gt("One session per task, each in its own worktree"),
+      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openParallelWorktreesDialog({
+          environmentId: thread.environmentId,
+          projectId: thread.projectId,
+          projectTitle: project.title,
+          workspaceRoot: project.workspaceRoot,
+          baseBranch: parallelBaseBranch,
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+        });
+      },
     });
   }
 
