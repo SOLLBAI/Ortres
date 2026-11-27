@@ -1,0 +1,127 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Standalone CLI library: no Effect runtime is involved.
+import { afterEach, describe, expect, it } from "@effect/vitest";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import * as NodeOS from "node:os";
+
+import {
+  importLibrarySkill,
+  librarySkillsDirectory,
+  listLibrarySkills,
+  removeLibrarySkill,
+  slugifySkillName,
+  syncSkillsToDirectory,
+} from "./SkillLibrary.ts";
+
+const createdRoots: string[] = [];
+
+async function makeRoot(): Promise<string> {
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-skill-library-"));
+  createdRoots.push(root);
+  return root;
+}
+
+async function writeSkill(directory: string, name: string, description?: string): Promise<void> {
+  await NodeFSP.mkdir(directory, { recursive: true });
+  const frontmatter = [`name: ${name}`, ...(description ? [`description: ${description}`] : [])];
+  await NodeFSP.writeFile(
+    NodePath.join(directory, "SKILL.md"),
+    `---\n${frontmatter.join("\n")}\n---\n\n# ${name}\n`,
+    "utf8",
+  );
+}
+
+afterEach(async () => {
+  await Promise.all(
+    createdRoots.splice(0).map((root) => NodeFSP.rm(root, { recursive: true, force: true })),
+  );
+});
+
+describe("slugifySkillName", () => {
+  it("keeps a readable name and drops unsafe characters", () => {
+    expect(slugifySkillName("T3 Workflows!")).toBe("t3-workflows");
+    expect(slugifySkillName("  ")).toBe("skill");
+  });
+});
+
+describe("skill library", () => {
+  it("imports a skill folder and reads its description", async () => {
+    const base = await makeRoot();
+    const source = NodePath.join(base, "source", "deep-research");
+    await writeSkill(source, "Deep Research", "Cross-check evidence before answering");
+
+    const imported = await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+    expect(imported.name).toBe("deep-research");
+    expect(imported.description).toBe("Cross-check evidence before answering");
+    expect(await NodeFSP.readFile(NodePath.join(imported.directory, "SKILL.md"), "utf8")).toContain(
+      "Deep Research",
+    );
+    expect((await listLibrarySkills(base)).map((skill) => skill.name)).toEqual(["deep-research"]);
+  });
+
+  it("refuses to replace an existing skill without force", async () => {
+    const base = await makeRoot();
+    const source = NodePath.join(base, "source", "alpha");
+    await writeSkill(source, "alpha");
+    await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+    await expect(
+      importLibrarySkill({ baseDirectory: base, sourceDirectory: source }),
+    ).rejects.toThrow(/already exists/);
+  });
+
+  it("links skills into a harness and removes the links when the library loses them", async () => {
+    const base = await makeRoot();
+    const source = NodePath.join(base, "source", "alpha");
+    const target = NodePath.join(base, "claude", "skills");
+    await writeSkill(source, "alpha", "First skill");
+    await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+    const first = await syncSkillsToDirectory({ baseDirectory: base, targetDirectory: target });
+    expect(first.linked).toEqual(["alpha"]);
+    expect(await NodeFSP.readFile(NodePath.join(target, "alpha", "SKILL.md"), "utf8")).toContain(
+      "First skill",
+    );
+
+    const second = await syncSkillsToDirectory({ baseDirectory: base, targetDirectory: target });
+    expect(second.unchanged).toEqual(["alpha"]);
+    expect(second.linked).toEqual([]);
+
+    await NodeFSP.writeFile(
+      NodePath.join(source, "SKILL.md"),
+      "---\nname: alpha\n---\n\nupdated\n",
+      "utf8",
+    );
+    await importLibrarySkill({ baseDirectory: base, sourceDirectory: source, force: true });
+    expect(await NodeFSP.readFile(NodePath.join(target, "alpha", "SKILL.md"), "utf8")).toContain(
+      "updated",
+    );
+
+    await removeLibrarySkill({ baseDirectory: base, name: "alpha" });
+    expect(await listLibrarySkills(base)).toEqual([]);
+    const third = await syncSkillsToDirectory({ baseDirectory: base, targetDirectory: target });
+    expect(third.removed).toEqual(["alpha"]);
+    await expect(NodeFSP.stat(NodePath.join(target, "alpha"))).rejects.toThrow();
+  });
+
+  it("leaves a hand-installed skill alone", async () => {
+    const base = await makeRoot();
+    const source = NodePath.join(base, "source", "alpha");
+    const target = NodePath.join(base, "claude", "skills");
+    await writeSkill(source, "alpha");
+    await writeSkill(NodePath.join(target, "alpha"), "alpha");
+    await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+    const outcome = await syncSkillsToDirectory({ baseDirectory: base, targetDirectory: target });
+
+    expect(outcome.skipped).toEqual([{ name: "alpha", reason: "a real directory already exists" }]);
+    expect((await NodeFSP.lstat(NodePath.join(target, "alpha"))).isSymbolicLink()).toBe(false);
+  });
+
+  it("creates the library directory on demand", async () => {
+    const base = await makeRoot();
+    expect(await listLibrarySkills(base)).toEqual([]);
+    expect(NodePath.basename(librarySkillsDirectory(base))).toBe("skills");
+  });
+});
