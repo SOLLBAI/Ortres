@@ -73,6 +73,7 @@ import {
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  LayersIcon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
@@ -87,6 +88,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { openParallelWorktreesDialog } from "../parallelWorktreesStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -160,7 +162,6 @@ import {
 } from "../lib/chatThreadActions";
 import {
   appendBrowsePathSegment,
-  ensureBrowseDirectoryPath,
   getBrowseDirectoryPath,
   hasTrailingPathSeparator,
   inferProjectTitleFromPath,
@@ -1385,6 +1386,32 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  const parallelBaseBranch = activeThread?.branch ?? null;
+  if (activeThread !== null && currentProject !== undefined && parallelBaseBranch !== null) {
+    const thread = activeThread;
+    const project = currentProject;
+    actionItems.push({
+      kind: "action",
+      value: "action:parallel-worktrees",
+      searchTerms: ["parallel", "worktree", "worktrees", "sessions", "split", "fan out"],
+      title: gt("Start parallel worktrees..."),
+      description: gt("One session per task, each in its own worktree"),
+      icon: <LayersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        openParallelWorktreesDialog({
+          environmentId: thread.environmentId,
+          projectId: thread.projectId,
+          projectTitle: project.title,
+          workspaceRoot: project.workspaceRoot,
+          baseBranch: parallelBaseBranch,
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+        });
+      },
+    });
+  }
+
   if (scratchTargetEnvironmentId !== null) {
     actionItems.push({
       kind: "action",
@@ -1642,7 +1669,7 @@ function OpenCommandPaletteDialog(props: {
       "remote",
       "machine",
     ],
-    title: "Add project",
+    title: gt("Add project"),
     icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openAddProjectDialog();
@@ -1825,7 +1852,7 @@ function OpenCommandPaletteDialog(props: {
       "server",
       "offline",
     ],
-    title: "Use a local model",
+    title: gt("Use a local model"),
     icon: <CpuIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings/inference", search: { setup: "local" } });
