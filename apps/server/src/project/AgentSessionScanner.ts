@@ -2010,6 +2010,16 @@ export const make = Effect.gen(function* () {
   let cachedCandidates: Effect.Success<ReturnType<typeof collectCandidates>> | null = null;
 
   const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
+    );
+    // External transcripts are only read after the user turns history import on.
+    if (!settings.enableAgentHistoryImport) {
+      return {
+        candidates: [],
+        scannedAt: DateTime.formatIso(yield* DateTime.now),
+      };
+    }
     cachedCandidates = yield* collectCandidates();
     const { candidates: raw, truncated } = cachedCandidates;
 
@@ -2384,7 +2394,17 @@ export const make = Effect.gen(function* () {
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+  ) =>
+    Stream.unwrap(
+      serverSettings.getSettings.pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.flatMap((settings) =>
+          settings?.enableAgentHistoryImport === true
+            ? prepareRecentThreads(workspaceRoot, completedSources)
+            : Effect.succeed(Stream.empty),
+        ),
+      ),
+    );
 
   return AgentSessionScanner.of({ scan, recentThreads });
 });
