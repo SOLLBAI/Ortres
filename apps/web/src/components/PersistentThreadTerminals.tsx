@@ -81,6 +81,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const terminalUiState = useTerminalUiStateStore((state) =>
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
+  const setTerminalOpen = useTerminalUiStateStore((state) => state.setTerminalOpen);
   const visible = active && terminalUiState.terminalOpen;
   const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadId);
   const knownTerminalSessions = metadata?.sessions;
@@ -226,6 +227,14 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
           onSplitTerminal={splitTerminal}
           onSplitTerminalVertical={splitTerminalVertical}
           onNewTerminal={createNewTerminal}
+          onRequestCloseAll={() => {
+            if (!canOperateTerminal) return;
+            for (const terminalId of terminalUiState.terminalIds) {
+              terminalActions.closeTerminalSession(terminalId, threadRef);
+            }
+            setTerminalOpen(threadRef, false);
+            focusActiveDrawerTerminal(threadRef);
+          }}
           splitShortcutLabel={visible ? splitShortcutLabel : undefined}
           splitVerticalShortcutLabel={visible ? splitVerticalShortcutLabel : undefined}
           newShortcutLabel={visible ? newShortcutLabel : undefined}

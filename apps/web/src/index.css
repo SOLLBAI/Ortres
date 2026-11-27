@@ -1257,7 +1257,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --sidebar-stage-fade: var(--sidebar);
   --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
   --code-foreground: var(--foreground);
-  --terminal-background: var(--background);
+  --terminal-background: color-mix(in srgb, white 98%, black);
+  /* Panel chrome sits one step darker than the terminal surface it frames. */
+  --terminal-frame-background: color-mix(in srgb, white 96%, black);
   --terminal-foreground: var(--foreground);
   --terminal-cursor: rgb(38 56 78);
   --terminal-selection-background: rgb(37 63 99 / 20%);
@@ -1301,6 +1303,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --sidebar-row-active: var(--accent);
     --sidebar-row-selected: var(--muted);
     --sidebar-stage-fade: var(--card);
+    --terminal-background: color-mix(in srgb, var(--color-neutral-950) 94%, black);
+    --terminal-frame-background: color-mix(in srgb, var(--color-neutral-950) 90%, black);
     --terminal-cursor: rgb(180 203 255);
     --terminal-selection-background: rgb(180 203 255 / 25%);
   }
@@ -1482,7 +1486,8 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --sidebar-stage-fade: var(--app-theme-sidebar);
   --code-background: var(--app-theme-code-background);
   --code-foreground: var(--app-theme-code-foreground);
-  --terminal-background: var(--app-theme-terminal-background);
+  --terminal-background: color-mix(in srgb, var(--app-theme-terminal-background) 98%, black);
+  --terminal-frame-background: color-mix(in srgb, var(--app-theme-terminal-background) 96%, black);
   --terminal-foreground: var(--app-theme-terminal-foreground);
   --terminal-cursor: var(--app-theme-terminal-cursor);
   --terminal-selection-background: var(--app-theme-terminal-selection-background);
