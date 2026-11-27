@@ -153,6 +153,18 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       !hasTerminalWriteAccess()
     )
       return;
+    if (nextOpen) {
+      // The drawer and the right panel are alternative homes for the same terminals, never both.
+      const panelState = selectThreadRightPanelState(
+        useRightPanelStore.getState().byThreadKey,
+        activeThreadRef,
+      );
+      for (const surface of panelState.surfaces) {
+        if (surface.kind === "terminal") {
+          useRightPanelStore.getState().closeSurface(activeThreadRef, surface.id);
+        }
+      }
+    }
     if (nextOpen && hasTerminalWriteAccess() && terminalUiState.terminalIds.length === 0) {
       // Server-created setup terminals exist before this client's drawer mounts.
       // Reuse them before allocating a shell from the still-empty UI state.
@@ -188,6 +200,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     void launched.result;
   };
   const splitTerminalStable = useStableCallback(splitTerminal);
+  const splitTerminalVerticalStable = useStableCallback(() => splitTerminal("vertical"));
   const createNewTerminal = () => {
     if (!activeThreadRef) return;
     const launched = terminalActions.launchTerminal({
@@ -338,6 +351,23 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const runShellCommandStable = useStableCallback(runShellCommand);
   const addTerminalSurface = () => {
     if (!activeThreadRef) return;
+    // Show the terminals this thread already has instead of starting another shell.
+    const closingIds = new Set(closingTerminalIds(activeThreadRef));
+    const isReusablePanel = (terminalId: string) =>
+      !panelTerminalIds.has(terminalId) && !closingIds.has(terminalId);
+    const existingTerminalIds = [
+      ...new Set([...runningTerminalIds, ...activeServerOrderedTerminalIds]),
+    ].filter(isReusablePanel);
+    if (existingTerminalIds.length > 0) {
+      const panel = useRightPanelStore.getState();
+      for (const terminalId of existingTerminalIds) {
+        panel.openTerminal(activeThreadRef, terminalId);
+      }
+      // Move every shell to the panel and close the drawer so none is shown twice.
+      storeSetTerminalOpen(activeThreadRef, false);
+      focusTerminal(activeThreadRef, existingTerminalIds[0]!);
+      return;
+    }
     const launched = terminalActions.launchTerminal({
       place: (terminalId) =>
         useRightPanelStore.getState().openTerminal(activeThreadRef, terminalId),
@@ -459,14 +489,20 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   useEffect(() => {
     const onMenubarTerminal = (event: Event) => {
       const action = (event as CustomEvent<string>).detail;
-      if (action === "new") addTerminalSurfaceStable();
+      // The menubar speaks for the drawer; the right panel keeps its own terminal controls.
+      if (action === "new") createNewTerminalStable();
       else if (action === "toggle") toggleTerminalVisibilityStable();
-      else if (action === "split") splitPanelTerminalStable();
-      else if (action === "split-vertical") splitPanelTerminalStable("vertical");
+      else if (action === "split") splitTerminalStable();
+      else if (action === "split-vertical") splitTerminalVerticalStable();
     };
     window.addEventListener("t3:menubar-terminal", onMenubarTerminal);
     return () => window.removeEventListener("t3:menubar-terminal", onMenubarTerminal);
-  }, [addTerminalSurfaceStable, splitPanelTerminalStable, toggleTerminalVisibilityStable]);
+  }, [
+    createNewTerminalStable,
+    splitTerminalStable,
+    splitTerminalVerticalStable,
+    toggleTerminalVisibilityStable,
+  ]);
 
   return {
     shortcuts,
