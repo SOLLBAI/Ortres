@@ -47,7 +47,6 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
@@ -151,7 +150,9 @@ export function WelcomePage({
     canShare: canReadRelay && canWriteRelay,
     policy: useManagedPolicy(environmentId),
   });
-  const scans = useProjectScans([environmentId]);
+  // Agent transcripts stay unread until the person running the app asks for them.
+  const [historyImportEnabled, setHistoryImportEnabled] = useState(false);
+  const scans = useProjectScans([environmentId], historyImportEnabled);
   const [storedSelection, storeSelection] = useLocalStorage(
     welcomeImportSelectionKey(environmentId),
     null,
@@ -303,6 +304,12 @@ export function WelcomePage({
                 scan={scans[0]}
                 projectImport={projectImport}
                 isImporting={isImporting}
+                historyImportEnabled={historyImportEnabled}
+                onEnableHistoryImport={() => {
+                  setHistoryImportEnabled(true);
+                  // Scanning must not choose for the person: nothing is imported until they pick.
+                  projectImport.setSelectedKeys(new Set(), { optedOut: true });
+                }}
               />
               {showPhone ? <PhoneSection environmentId={environmentId} /> : null}
             </div>
@@ -781,10 +788,14 @@ function ProjectsSection({
   scan,
   projectImport,
   isImporting,
+  historyImportEnabled,
+  onEnableHistoryImport,
 }: {
   readonly scan: ReturnType<typeof useProjectScans>[number] | undefined;
   readonly projectImport: ReturnType<typeof useProjectImport>;
   readonly isImporting: boolean;
+  readonly historyImportEnabled: boolean;
+  readonly onEnableHistoryImport: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -801,6 +812,27 @@ function ProjectsSection({
     visibleImportError,
   } = projectImport;
   if (scan === undefined) return null;
+  if (!historyImportEnabled && scan.data === null) {
+    return (
+      <WelcomeSection title={gt("Projects")}>
+        <div className="flex min-h-10 items-center justify-between gap-4 py-1">
+          <p className="min-w-0 text-xs text-muted-foreground">
+            {gt(
+              "M3 Code can read your Claude Code, Codex, and Pi history to offer projects and threads. Nothing is read until you choose to look.",
+            )}
+          </p>
+          <Button
+            variant="ghost-muted"
+            size="xs"
+            disabled={isImporting}
+            onClick={onEnableHistoryImport}
+          >
+            {gt("Scan this computer")}
+          </Button>
+        </div>
+      </WelcomeSection>
+    );
+  }
   if (scan.isPending && candidates.length === 0) {
     return (
       <WelcomeSection title={gt("Projects")}>
