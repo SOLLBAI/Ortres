@@ -716,8 +716,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       case "RetryRequested":
         return QUICK_CONNECTION_PROBE_TIMEOUT;
       case "NetworkChanged":
+        // A loopback socket does not depend on the device's physical network.
+        if (routeKind === "loopback") return undefined;
         return next.network === "offline" ? QUICK_CONNECTION_PROBE_TIMEOUT : undefined;
       case "Wakeup":
+        if (routeKind === "loopback" && next.reason === "network-changed") {
+          return undefined;
+        }
         if (next.reason === "application-active") {
           return CONNECTION_PROBE_TIMEOUT;
         }

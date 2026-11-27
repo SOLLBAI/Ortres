@@ -28,6 +28,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerProvider,
+  isManagedDriverAllowed,
   resolveEnvironmentMachineKind,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -97,6 +98,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+import { DetectedHarnessesSection } from "./DetectedHarnessesSection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
@@ -583,6 +585,9 @@ export function EnvironmentProviderSettings({
   const canAddProvider =
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const acpHarnessesAllowed =
+    !readOnly && isManagedDriverAllowed(managedPolicy, ProviderDriverKind.make("acpRegistry"));
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
@@ -1024,6 +1029,12 @@ export function EnvironmentProviderSettings({
 
   return (
     <>
+      <DetectedHarnessesSection
+        environmentId={environmentId}
+        canManage={!readOnly && canManageProviders}
+        acpAllowed={acpHarnessesAllowed}
+        onSelectInstance={setSelectedInstanceId}
+      />
       <SettingsSection
         {...searchableSetting("providers")}
         variant="plain"

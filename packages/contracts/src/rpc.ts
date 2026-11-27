@@ -10,6 +10,7 @@ import {
   InferenceUsageSummary,
   InferenceUsageWindow,
 } from "./inference.ts";
+import { HarnessDiscoveryInput, HarnessDiscoveryResult } from "./harness.ts";
 import {
   LocalEngineControlInput,
   LocalEngineControlResult,
@@ -610,6 +611,7 @@ export const WS_METHODS = {
   serverRefreshProviders: "server.refreshProviders",
   serverRefreshInferenceServers: "server.refreshInferenceServers",
   serverDiscoverInferenceServers: "server.discoverInferenceServers",
+  serverDiscoverHarnesses: "server.discoverHarnesses",
   serverGetInferenceUsage: "server.getInferenceUsage",
   serverGetThreadInferenceRequest: "server.getThreadInferenceRequest",
   serverGetThreadInferenceStop: "server.getThreadInferenceStop",
@@ -831,6 +833,12 @@ const WsServerCheckInferenceModelImagesRpc = Rpc.make(WS_METHODS.serverCheckInfe
 const WsServerDiscoverInferenceServersRpc = Rpc.make(WS_METHODS.serverDiscoverInferenceServers, {
   payload: InferenceDiscoveryInput,
   success: InferenceDiscoveryResult,
+  error: Schema.Union([EnvironmentAuthorizationError]),
+});
+
+const WsServerDiscoverHarnessesRpc = Rpc.make(WS_METHODS.serverDiscoverHarnesses, {
+  payload: HarnessDiscoveryInput,
+  success: HarnessDiscoveryResult,
   error: Schema.Union([EnvironmentAuthorizationError]),
 });
 
@@ -2570,6 +2578,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshProvidersRpc,
   WsServerRefreshInferenceServersRpc,
   WsServerDiscoverInferenceServersRpc,
+  WsServerDiscoverHarnessesRpc,
   WsServerGetInferenceUsageRpc,
   WsServerGetThreadInferenceRequestRpc,
   WsServerGetThreadInferenceStopRpc,
