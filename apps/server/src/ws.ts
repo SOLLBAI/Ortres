@@ -24,7 +24,6 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
@@ -45,7 +44,6 @@ import {
   type DiscoveredLocalServerList,
   type EditorId,
   type FileManagerRevealKind,
-  type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
   type MessageId,
@@ -301,6 +299,7 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as InferenceDiscovery from "./inference/InferenceDiscovery.ts";
+import * as HarnessDiscovery from "./provider/HarnessDiscovery.ts";
 import * as LocalEngineManager from "./inference/LocalEngineManager.ts";
 import * as InferenceImageChecks from "./inference/InferenceImageChecks.ts";
 import * as InferenceStops from "./inference/InferenceStops.ts";
@@ -1415,7 +1414,7 @@ export const layerWsRpc = (
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
 
-      const providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const _providerSessionsV2 = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
       const mcpSignIn = yield* McpSignIn.McpSignIn;
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
@@ -1463,6 +1462,7 @@ export const layerWsRpc = (
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const inferenceServers = yield* InferenceServerRegistry.InferenceServerRegistry;
       const inferenceDiscovery = yield* InferenceDiscovery.InferenceDiscovery;
+      const harnessDiscovery = yield* HarnessDiscovery.HarnessDiscovery;
       const localEngineManager = yield* LocalEngineManager.LocalEngineManager;
       const inferenceStops = yield* InferenceStops.InferenceStops;
       const inferenceImageChecks = yield* InferenceImageChecks.InferenceImageChecks;
@@ -2023,7 +2023,7 @@ export const layerWsRpc = (
                   ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
-                  Effect.tap((result) => Effect.void),
+                  Effect.tap(() => Effect.void),
                   Effect.map((result) => ({ sequence: result.sequence })),
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
@@ -2498,6 +2498,7 @@ export const layerWsRpc = (
             .refresh(input.id)
             .pipe(Effect.map((snapshots) => ({ inferenceServers: snapshots }))),
         [WS_METHODS.serverDiscoverInferenceServers]: (input) => inferenceDiscovery.discover(input),
+        [WS_METHODS.serverDiscoverHarnesses]: (input) => harnessDiscovery.discover(input),
         [WS_METHODS.serverGetThreadInferenceStop]: (input) =>
           inferenceStops.latest(input.threadId).pipe(Effect.map((stop) => ({ stop }))),
         [WS_METHODS.serverCheckInferenceModelImages]: (input) => inferenceImageChecks.check(input),

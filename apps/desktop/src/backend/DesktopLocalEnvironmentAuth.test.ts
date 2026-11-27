@@ -6,6 +6,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
@@ -74,6 +75,13 @@ describe("DesktopLocalEnvironmentAuth", () => {
             id: PRIMARY_LOCAL_ENVIRONMENT_ID,
             label: Effect.succeed("Windows"),
             currentConfig: Effect.succeedSome(config),
+            snapshot: Effect.succeed({
+              desiredRunning: true,
+              ready: true,
+              activePid: Option.none(),
+              restartAttempt: 0,
+              restartScheduled: false,
+            }),
             waitForReady: (timeout: Duration.Duration) =>
               Deferred.succeed(waiting, undefined).pipe(
                 Effect.andThen(Deferred.await(ready)),
@@ -138,6 +146,13 @@ describe("DesktopLocalEnvironmentAuth", () => {
             {
               id: PRIMARY_LOCAL_ENVIRONMENT_ID,
               label: Effect.succeed("Windows"),
+              snapshot: Effect.succeed({
+                desiredRunning: true,
+                ready: true,
+                activePid: Option.none(),
+                restartAttempt: 0,
+                restartScheduled: false,
+              }),
               waitForReady: () => Effect.succeed(true),
               currentConfig: Effect.succeedSome({
                 ...config,
@@ -189,6 +204,13 @@ describe("DesktopLocalEnvironmentAuth", () => {
         id: PRIMARY_LOCAL_ENVIRONMENT_ID,
         label: Effect.succeed("Windows"),
         currentConfig: Effect.succeedSome(config),
+        snapshot: Effect.succeed({
+          desiredRunning: true,
+          ready: true,
+          activePid: Option.none(),
+          restartAttempt: 0,
+          restartScheduled: false,
+        }),
         waitForReady: () => Effect.succeed(true),
       },
     ]),
@@ -242,6 +264,13 @@ describe("DesktopLocalEnvironmentAuth", () => {
             id: PRIMARY_LOCAL_ENVIRONMENT_ID,
             label: Effect.succeed("Windows"),
             currentConfig: Effect.succeedSome(config),
+            snapshot: Effect.succeed({
+              desiredRunning: true,
+              ready: true,
+              activePid: Option.none(),
+              restartAttempt: 0,
+              restartScheduled: false,
+            }),
             waitForReady: () =>
               Ref.get(stopped).pipe(
                 Effect.flatMap((isStopped) =>
@@ -323,6 +352,71 @@ describe("DesktopLocalEnvironmentAuth", () => {
 
       assert.isTrue(Result.isSuccess(result));
       assert.strictEqual(yield* Ref.get(requestCount), 4);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("mints a new token after the backend restarts", () =>
+    Effect.gen(function* () {
+      const requestCount = yield* Ref.make(0);
+      const pid = yield* Ref.make(100);
+      const layerHttpClient = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.gen(function* () {
+            const count = (yield* Ref.get(requestCount)) + 1;
+            yield* Ref.set(requestCount, count);
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(
+                JSON.stringify({
+                  access_token: `desktop-bearer-token-${count}`,
+                  issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+                  token_type: "Bearer",
+                  expires_in: 3600,
+                  scope: "orchestration:read",
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }),
+        ),
+      );
+      const layerRestartingPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
+        list: Ref.get(pid).pipe(
+          Effect.map((activePid) => [
+            {
+              id: PRIMARY_LOCAL_ENVIRONMENT_ID,
+              label: Effect.succeed("Windows"),
+              currentConfig: Effect.succeedSome(config),
+              snapshot: Effect.succeed({
+                desiredRunning: true,
+                ready: true,
+                activePid: Option.some(activePid),
+                restartAttempt: 0,
+                restartScheduled: false,
+              }),
+              waitForReady: () => Effect.succeed(true),
+            },
+          ]),
+        ),
+      } as unknown as DesktopBackendPool.DesktopBackendPool["Service"]);
+      const auth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth.pipe(
+        Effect.provide(
+          DesktopLocalEnvironmentAuth.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(layerRestartingPool, layerHttpClient, NodeCrypto.layerMac),
+            ),
+          ),
+        ),
+      );
+
+      assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-1");
+      assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-1");
+      assert.strictEqual(yield* Ref.get(requestCount), 1);
+
+      yield* Ref.set(pid, 101);
+      assert.strictEqual(yield* auth.getBearerToken, "desktop-bearer-token-2");
+      assert.strictEqual(yield* Ref.get(requestCount), 2);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 });
