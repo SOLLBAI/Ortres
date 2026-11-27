@@ -4,8 +4,6 @@ import { WebSocket } from "@effect/platform-node/NodeWS";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind an isolated WebSocket negotiation fixture.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as Option from "effect/Option";
-import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -159,6 +157,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as InferenceDiscovery from "./inference/InferenceDiscovery.ts";
+import * as HarnessDiscovery from "./provider/HarnessDiscovery.ts";
 import * as LocalEngineManager from "./inference/LocalEngineManager.ts";
 import * as InferenceImageChecks from "./inference/InferenceImageChecks.ts";
 import * as InferenceStops from "./inference/InferenceStops.ts";
@@ -867,6 +866,10 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.succeed(
     InferenceDiscovery.InferenceDiscovery,
     InferenceDiscovery.InferenceDiscovery.of({ discover: () => Effect.die("unused") }),
+  ),
+  Layer.succeed(
+    HarnessDiscovery.HarnessDiscovery,
+    HarnessDiscovery.HarnessDiscovery.of({ discover: () => Effect.die("unused") }),
   ),
   Layer.mock(LocalEngineManager.LocalEngineManager)({}),
   Layer.succeed(
