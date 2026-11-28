@@ -2808,26 +2808,38 @@ code {
 
 /* A sandboxed HTML background paints behind the app; lift the shell above it and let the
    main surfaces show it through. */
-html[data-html-background="true"] body {
+html[data-html-background="true"] body,
+html[data-theme-effects-background="true"] body {
   background-color: transparent !important;
 }
 
-html[data-html-background="true"] #root {
+html[data-html-background="true"] #root,
+html[data-theme-effects-background="true"] #root {
   background-color: transparent;
 }
 
-html[data-html-background="true"] [data-slot="sidebar-wrapper"] {
+html[data-html-background="true"] [data-slot="sidebar-wrapper"],
+html[data-theme-effects-background="true"] [data-slot="sidebar-wrapper"] {
   position: relative;
   z-index: 1;
 }
 
-html[data-html-background="true"] [data-slot="sidebar-inset"] {
+html[data-html-background="true"] [data-slot="sidebar-inset"],
+html[data-theme-effects-background="true"] [data-slot="sidebar-inset"] {
   background-color: transparent !important;
   background-image: none !important;
 }
 
-html[data-html-background="true"] [data-slot="sidebar-inset"] .bg-background {
+html[data-html-background="true"] [data-slot="sidebar-inset"] .bg-background,
+html[data-theme-effects-background="true"] [data-slot="sidebar-inset"] .bg-background {
   background-color: transparent !important;
+}
+
+/* A custom scheme can paint a gradient behind the app instead of an HTML file. */
+html[data-theme-effects-background="true"] body {
+  background-image: var(--theme-effects-gradient);
+  background-size: cover;
+  background-attachment: fixed;
 }
 
 /* The bar under the composer holds Current checkout and the permission mode; keep it
@@ -2842,7 +2854,8 @@ html[data-html-background="true"] [data-slot="sidebar-inset"] .bg-background {
 
 /* The thread details card is the floating panel that holds Current checkout and the
    permission mode; let the background show through it while one is active. */
-html[data-html-background="true"] [data-thread-details-card] {
+html[data-html-background="true"] [data-thread-details-card],
+html[data-theme-effects-background="true"] [data-thread-details-card] {
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;

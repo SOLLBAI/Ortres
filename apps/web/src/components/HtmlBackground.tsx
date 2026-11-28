@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 
-import { loadHtmlBackground, useHtmlBackground } from "../htmlBackgroundStore";
+import { useActiveSchemeId } from "../hooks/useActiveScheme";
+import { loadHtmlBackgrounds, useHtmlBackground } from "../htmlBackgroundStore";
 
 const SANDBOX_CSP =
   "default-src 'none'; img-src data: blob: https:; media-src data: blob: https:; style-src 'unsafe-inline' https:; script-src 'unsafe-inline' 'unsafe-eval' blob: https:; font-src data: https:; connect-src https:; worker-src blob: https:;";
@@ -45,14 +46,15 @@ function prepareDocument(html: string): string {
 }
 
 export function HtmlBackground() {
-  const setting = useHtmlBackground();
+  const schemeId = useActiveSchemeId();
+  const setting = useHtmlBackground(schemeId);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const active = setting?.enabled === true;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates the background store from IndexedDB on mount
   useEffect(() => {
-    void loadHtmlBackground();
-  }, []);
+    void loadHtmlBackgrounds(schemeId);
+  }, [schemeId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- marks the document so app surfaces go transparent behind the iframe
   useEffect(() => {
@@ -91,7 +93,7 @@ export function HtmlBackground() {
       referrerPolicy="no-referrer"
       srcDoc={prepareDocument(setting.html)}
       className="pointer-events-none fixed inset-0 z-0 size-full border-0"
-      style={{ opacity: setting.opacity }}
+      style={{ opacity: setting.opacity, filter: "blur(var(--theme-effects-blur, 0px))" }}
     />
   );
 }
