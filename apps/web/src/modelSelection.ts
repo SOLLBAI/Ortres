@@ -272,22 +272,25 @@ export function resolveAppModelSelectionForInstance(
     (candidate) => candidate.instanceId === instanceId,
   );
   if (!entry) return null;
+  // A stale catalog can leave the provider instance id in the model slot; it is not a model.
+  const requestedModel =
+    normalizeCustomModelSlug(selectedModel) === instanceId ? null : selectedModel;
   const options = getAppModelOptionsForInstance(
     settings,
     entry,
-    resolutionOptions?.preserveUnavailableSelection ? selectedModel : null,
+    resolutionOptions?.preserveUnavailableSelection ? requestedModel : null,
   );
-  const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
+  const resolvedSelection = resolveSelectableModel(entry.driverKind, requestedModel, options);
   if (resolvedSelection) {
     return resolvedSelection;
   }
   if (resolutionOptions?.preserveUnavailableSelection && hasRuntimeModelCatalog(entry.driverKind)) {
-    const unavailableSelection = normalizeCustomModelSlug(selectedModel);
+    const unavailableSelection = normalizeCustomModelSlug(requestedModel);
     const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
     if (
       unavailableSelection &&
       !hiddenModels.includes(unavailableSelection) &&
-      resolveSelectableModel(entry.driverKind, selectedModel, entry.models) === null &&
+      resolveSelectableModel(entry.driverKind, requestedModel, entry.models) === null &&
       !isRuntimeModelDefaultAlias(entry.driverKind, unavailableSelection)
     ) {
       return unavailableSelection;
