@@ -51,6 +51,7 @@ import {
 } from "./themeInspector";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { getThemeEffects, setThemeEffects, type ThemeEffects } from "../../themeEffectsStore";
 
 const THEME_EDITOR_SIMPLE_ROLES: ReadonlyArray<ThemeColorRole> = ["canvas", "accent"];
 
@@ -362,6 +363,19 @@ export function ThemeEditorPanel({
   const [shouldRegenerateGuidedColors, setShouldRegenerateGuidedColors] = useState(false);
   const [css, setCss] = useState("");
   const [cssOpen, setCssOpen] = useState(false);
+  const [effectsDraft, setEffectsDraft] = useState<ThemeEffects | null>(null);
+  const effects = effectsDraft ?? getThemeEffects(editingTheme?.id) ?? {};
+  const gradientEffect = effects.gradient;
+  const activeColors = colorsByAppearance[activeAppearance];
+  const updateGradient = (gradient: ThemeEffects["gradient"]) =>
+    setEffectsDraft(
+      gradient ? { ...effects, gradient } : effects.blur ? { blur: effects.blur } : {},
+    );
+  const updateBlur = (blur: number) =>
+    setEffectsDraft({
+      ...(effects.gradient ? { gradient: effects.gradient } : {}),
+      ...(blur ? { blur } : {}),
+    });
   const [error, setError] = useState<string | null>(null);
   const [isMinimized, setIsMinimized] = useState(false);
   const [roleQuery, setRoleQuery] = useState("");
@@ -895,6 +909,7 @@ export function ThemeEditorPanel({
           }),
         );
       }
+      setThemeEffects(savedTheme.id, effects);
       if (
         !onSaved(savedTheme, {
           created: editingTheme === null && mergedAppearance === null,
@@ -902,6 +917,7 @@ export function ThemeEditorPanel({
         })
       ) {
         if (!editingTheme && mergedAppearance === null) {
+          setThemeEffects(savedTheme.id, {});
           try {
             removeCustomTheme(savedTheme.id);
           } catch {}
@@ -1313,6 +1329,97 @@ export function ThemeEditorPanel({
                   <ThemeCssEditor value={css} onChange={setCss} />
                 </>
               ) : null}
+            </div>
+            <div className="space-y-2 border-t border-border/70 pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-medium">
+                  <T>Background effect</T>
+                </h3>
+                <Switch
+                  aria-label={gt("Background gradient")}
+                  checked={gradientEffect !== undefined}
+                  onCheckedChange={(checked) =>
+                    updateGradient(
+                      checked
+                        ? { from: activeColors.canvas, to: activeColors.accent, angle: 160 }
+                        : undefined,
+                    )
+                  }
+                />
+              </div>
+              {gradientEffect === undefined ? null : (
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                    <T>From</T>
+                    <input
+                      type="color"
+                      aria-label={gt("Gradient start color")}
+                      className="h-7 w-full cursor-pointer rounded border border-border bg-transparent"
+                      value={gradientEffect.from}
+                      onChange={(event) =>
+                        updateGradient({ ...gradientEffect, from: event.currentTarget.value })
+                      }
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">
+                    <T>To</T>
+                    <input
+                      type="color"
+                      aria-label={gt("Gradient end color")}
+                      className="h-7 w-full cursor-pointer rounded border border-border bg-transparent"
+                      value={gradientEffect.to}
+                      onChange={(event) =>
+                        updateGradient({ ...gradientEffect, to: event.currentTarget.value })
+                      }
+                    />
+                  </label>
+                  <label className="col-span-2 flex items-center gap-3 text-xs text-muted-foreground">
+                    <T>Angle</T>
+                    <input
+                      type="range"
+                      min={0}
+                      max={360}
+                      step={5}
+                      value={gradientEffect.angle}
+                      aria-label={gt("Gradient angle")}
+                      className="settings-slider min-w-0 flex-1"
+                      onChange={(event) =>
+                        updateGradient({
+                          ...gradientEffect,
+                          angle: Number(event.currentTarget.value),
+                        })
+                      }
+                    />
+                    <output className="min-w-10 text-right font-mono text-xs tabular-nums text-foreground">
+                      {gradientEffect.angle}°
+                    </output>
+                  </label>
+                </div>
+              )}
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-muted-foreground">
+                  <T>Blur</T>
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={24}
+                  step={1}
+                  value={effects.blur ?? 0}
+                  aria-label={gt("Background blur")}
+                  className="settings-slider min-w-0 flex-1"
+                  onChange={(event) => updateBlur(Number(event.currentTarget.value))}
+                />
+                <output className="min-w-10 text-right font-mono text-xs tabular-nums text-foreground">
+                  {effects.blur ?? 0}px
+                </output>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                <T>
+                  Paints a gradient behind the app and softens an imported HTML background. The
+                  interface itself stays sharp.
+                </T>
+              </p>
             </div>
           </div>
           <div className="flex items-center justify-end gap-2 border-t border-border/70 px-3 py-2">

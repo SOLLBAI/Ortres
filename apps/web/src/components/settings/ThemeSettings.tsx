@@ -739,10 +739,31 @@ export function ThemeLibrary({
     />
   );
 
+  const activeCustomTheme =
+    customThemes.find((customTheme) => customTheme.id === activeThemeForAppearance?.id) ?? null;
+  const openCustomScheme = () => {
+    if (activeCustomTheme) {
+      openThemeEditor({
+        editingThemeId: activeCustomTheme.id,
+        seedThemeId: null,
+        seedName: null,
+        initialAppearance,
+      });
+      return;
+    }
+    const latestCustomTheme = customThemes.at(-1);
+    openThemeEditor({
+      editingThemeId: null,
+      seedThemeId: activeThemeForAppearance?.id ?? latestCustomTheme?.id ?? null,
+      seedName: latestCustomTheme ? null : "Custom",
+      initialAppearance,
+    });
+  };
+
   const renderModeTiles = () => (
     <div
       aria-label={gt("Appearance mode")}
-      className="grid w-full grid-cols-2 gap-3 sm:grid-cols-4"
+      className="grid w-full grid-cols-2 gap-3 sm:grid-cols-5"
       role="group"
     >
       {APPEARANCE_OPTIONS.map((option) => {
@@ -780,6 +801,44 @@ export function ThemeLibrary({
           </button>
         );
       })}
+      <button
+        aria-label={
+          activeCustomTheme
+            ? gt("Edit the custom color scheme")
+            : gt("Create a custom color scheme")
+        }
+        aria-pressed={activeCustomTheme !== null}
+        className={cn(
+          "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-7 focus-visible:outline-foreground/60",
+          activeCustomTheme
+            ? "border-transparent bg-accent/30 ring-2 ring-inset ring-ring"
+            : "border-border/70 bg-card/60 hover:bg-accent/10",
+        )}
+        data-custom-scheme-tile
+        onClick={openCustomScheme}
+        type="button"
+      >
+        <ThemeWireframe
+          className="h-[8.75rem]"
+          panes={[{ colors: wireframeColors(initialAppearance) }]}
+        />
+        <span
+          className={cn(
+            "flex items-center justify-center gap-1 text-xs font-medium",
+            activeCustomTheme ? "text-foreground" : "text-muted-foreground",
+          )}
+        >
+          <span className="truncate">{activeCustomTheme?.label ?? <T>Custom</T>}</span>
+          {activeCustomTheme ? (
+            <span
+              aria-hidden
+              className="flex size-5 shrink-0 items-center justify-center rounded border border-border/70 bg-background text-foreground"
+            >
+              <PenLineIcon className="size-3" />
+            </span>
+          ) : null}
+        </span>
+      </button>
     </div>
   );
 

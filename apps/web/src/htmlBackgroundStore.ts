@@ -4,7 +4,7 @@ export interface HtmlBackgroundSetting {
   readonly html: string;
   readonly name: string;
   readonly enabled: boolean;
-  /** 0.1Ã¢â‚¬â€œ1; the iframe opacity so the UI stays readable over it. */
+  /** 0.1–1; the iframe opacity so the UI stays readable over it. */
   readonly opacity: number;
   readonly updatedAt: string;
 }
@@ -12,9 +12,13 @@ export interface HtmlBackgroundSetting {
 const DB_NAME = "t3-html-background";
 const DB_VERSION = 1;
 const STORE_NAME = "background";
-const RECORD_KEY = "current";
+const RECORD_KEY = "backgrounds";
+const LEGACY_RECORD_KEY = "current";
+const DEFAULT_SCHEME_KEY = "__default";
 
-let current: HtmlBackgroundSetting | null = null;
+type BackgroundMap = Readonly<Record<string, HtmlBackgroundSetting>>;
+
+let backgrounds: BackgroundMap = {};
 let hydrated = false;
 let hydration: Promise<void> | null = null;
 const listeners = new Set<() => void>();
@@ -45,37 +49,47 @@ function openDatabase(): Promise<IDBDatabase | null> {
   });
 }
 
-async function readRecord(): Promise<HtmlBackgroundSetting | null> {
-  const database = await openDatabase();
-  if (database === null) return null;
-  return new Promise((resolve) => {
-    try {
-      const request = database
-        .transaction(STORE_NAME, "readonly")
-        .objectStore(STORE_NAME)
-        .get(RECORD_KEY);
-      request.onsuccess = () => {
-        const value = request.result as HtmlBackgroundSetting | undefined;
-        resolve(value ?? null);
-      };
-      request.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    } finally {
-      database.close();
-    }
-  });
+function readValue<T>(key: string): Promise<T | null> {
+  return openDatabase().then(
+    (database) =>
+      new Promise<T | null>((resolve) => {
+        if (database === null) {
+          resolve(null);
+          return;
+        }
+        try {
+          const request = database
+            .transaction(STORE_NAME, "readonly")
+            .objectStore(STORE_NAME)
+            .get(key);
+          request.onsuccess = () => resolve((request.result as T | undefined) ?? null);
+          request.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        } finally {
+          database.close();
+        }
+      }),
+  );
 }
 
-async function writeRecord(value: HtmlBackgroundSetting | null): Promise<void> {
+async function readRecord(fallbackSchemeId: string | null): Promise<BackgroundMap> {
+  const stored = await readValue<BackgroundMap>(RECORD_KEY);
+  if (stored !== null) return stored;
+  // A background imported before schemes existed belongs to the scheme that was active.
+  const legacy = await readValue<HtmlBackgroundSetting>(LEGACY_RECORD_KEY);
+  return legacy === null ? {} : { [keyFor(fallbackSchemeId)]: legacy };
+}
+
+async function writeRecord(value: BackgroundMap): Promise<void> {
   const database = await openDatabase();
   if (database === null) return;
   await new Promise<void>((resolve) => {
     try {
       const transaction = database.transaction(STORE_NAME, "readwrite");
       const store = transaction.objectStore(STORE_NAME);
-      if (value === null) store.delete(RECORD_KEY);
-      else store.put(value, RECORD_KEY);
+      store.put(value, RECORD_KEY);
+      store.delete(LEGACY_RECORD_KEY);
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => resolve();
       transaction.onabort = () => resolve();
@@ -87,56 +101,82 @@ async function writeRecord(value: HtmlBackgroundSetting | null): Promise<void> {
   });
 }
 
-export function loadHtmlBackground(): Promise<void> {
+export function loadHtmlBackgrounds(fallbackSchemeId: string | null = null): Promise<void> {
   if (hydrated) return Promise.resolve();
   if (hydration !== null) return hydration;
-  hydration = readRecord().then((value) => {
-    current = value;
+  hydration = readRecord(fallbackSchemeId).then((value) => {
+    backgrounds = value;
     hydrated = true;
     emit();
   });
   return hydration;
 }
 
-function getHtmlBackground(): HtmlBackgroundSetting | null {
-  return current;
+function keyFor(themeId: string | null): string {
+  return themeId ?? DEFAULT_SCHEME_KEY;
 }
 
-function subscribeHtmlBackground(listener: () => void): () => void {
+function subscribeHtmlBackgrounds(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-function commit(next: HtmlBackgroundSetting | null) {
-  current = next;
+function commit(next: BackgroundMap) {
+  backgrounds = next;
   emit();
   void writeRecord(next);
 }
 
-export function useHtmlBackground(): HtmlBackgroundSetting | null {
-  return useSyncExternalStore(subscribeHtmlBackground, getHtmlBackground, () => null);
+export function useHtmlBackground(themeId: string | null): HtmlBackgroundSetting | null {
+  return useSyncExternalStore(
+    subscribeHtmlBackgrounds,
+    () => backgrounds[keyFor(themeId)] ?? null,
+    () => null,
+  );
 }
 
-export function saveHtmlBackground(input: { html: string; name: string }): void {
+export function saveHtmlBackground(
+  themeId: string | null,
+  input: { html: string; name: string },
+): void {
+  const key = keyFor(themeId);
+  const existing = backgrounds[key];
   commit({
-    html: input.html,
-    name: input.name,
-    enabled: true,
-    opacity: 0.6,
-    updatedAt: new Date().toISOString(),
+    ...backgrounds,
+    [key]: {
+      html: input.html,
+      name: input.name,
+      enabled: existing?.enabled ?? true,
+      opacity: existing?.opacity ?? 0.6,
+      updatedAt: new Date().toISOString(),
+    },
   });
 }
 
-export function setHtmlBackgroundEnabled(enabled: boolean): void {
-  if (current === null) return;
-  commit({ ...current, enabled, updatedAt: new Date().toISOString() });
+export function setHtmlBackgroundEnabled(themeId: string | null, enabled: boolean): void {
+  const key = keyFor(themeId);
+  const existing = backgrounds[key];
+  if (existing === undefined) return;
+  commit({
+    ...backgrounds,
+    [key]: { ...existing, enabled, updatedAt: new Date().toISOString() },
+  });
 }
 
-export function setHtmlBackgroundOpacity(opacity: number): void {
-  if (current === null) return;
-  commit({ ...current, opacity, updatedAt: new Date().toISOString() });
+export function setHtmlBackgroundOpacity(themeId: string | null, opacity: number): void {
+  const key = keyFor(themeId);
+  const existing = backgrounds[key];
+  if (existing === undefined) return;
+  commit({
+    ...backgrounds,
+    [key]: { ...existing, opacity, updatedAt: new Date().toISOString() },
+  });
 }
 
-export function removeHtmlBackground(): void {
-  commit(null);
+export function removeHtmlBackground(themeId: string | null): void {
+  const key = keyFor(themeId);
+  if (backgrounds[key] === undefined) return;
+  const next = { ...backgrounds };
+  delete next[key];
+  commit(next);
 }

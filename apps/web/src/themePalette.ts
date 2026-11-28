@@ -33,6 +33,7 @@ import {
 import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
+import { getThemeEffects } from "./themeEffectsStore";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
@@ -1740,6 +1741,26 @@ export function applyThemeColorPreview(
   setThemePreviewAppearance(appearance);
 }
 
+function applyThemeEffectVariables(themeId: string | null): void {
+  const root = document.documentElement;
+  const effects = getThemeEffects(themeId);
+  if (effects?.gradient) {
+    const { angle, from, to } = effects.gradient;
+    root.style.setProperty(
+      "--theme-effects-gradient",
+      `linear-gradient(${angle}deg, ${from}, ${to})`,
+    );
+    root.style.setProperty("--theme-effects-gradient-from", from);
+    root.dataset.themeEffectsBackground = "true";
+  } else {
+    root.style.removeProperty("--theme-effects-gradient");
+    root.style.removeProperty("--theme-effects-gradient-from");
+    delete root.dataset.themeEffectsBackground;
+  }
+  if (effects?.blur) root.style.setProperty("--theme-effects-blur", `${effects.blur}px`);
+  else root.style.removeProperty("--theme-effects-blur");
+}
+
 export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppearance): void {
   if (typeof document === "undefined") return;
 
@@ -1759,6 +1780,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
     applyContextChipVariables(root, colors);
+    applyThemeEffectVariables(palette.id);
     return;
   }
 
@@ -1767,6 +1789,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
     root.style.removeProperty(variable);
   }
   applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
+  applyThemeEffectVariables(null);
 }
 
 export function resolveThemeAppearance(

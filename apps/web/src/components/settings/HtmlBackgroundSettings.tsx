@@ -9,6 +9,8 @@ import {
   setHtmlBackgroundOpacity,
   useHtmlBackground,
 } from "../../htmlBackgroundStore";
+import { useActiveSchemeId } from "../../hooks/useActiveScheme";
+import { getThemeDefinition } from "../../themePalette";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
@@ -40,7 +42,10 @@ requestAnimationFrame(f);
 
 export function HtmlBackgroundSettings() {
   const gt = useGT();
-  const setting = useHtmlBackground();
+  const schemeId = useActiveSchemeId();
+  const setting = useHtmlBackground(schemeId);
+  const schemeLabel =
+    (schemeId ? getThemeDefinition(schemeId)?.label : null) ?? gt("Default appearance");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [reading, setReading] = useState(false);
 
@@ -59,7 +64,7 @@ export function HtmlBackgroundSettings() {
     setReading(true);
     try {
       const html = await file.text();
-      saveHtmlBackground({ html, name: file.name });
+      saveHtmlBackground(schemeId, { html, name: file.name });
     } catch {
       toastManager.add({
         type: "error",
@@ -73,6 +78,9 @@ export function HtmlBackgroundSettings() {
 
   return (
     <div className="space-y-3 px-3 py-3 sm:px-4">
+      <p className="text-xs text-muted-foreground">
+        {gt("Saved for the {label} color scheme.", { label: schemeLabel })}
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
           ref={fileInputRef}
@@ -93,12 +101,14 @@ export function HtmlBackgroundSettings() {
         <Button
           size="xs"
           variant="ghost"
-          onClick={() => saveHtmlBackground({ html: SAMPLE_HTML, name: "Sample glow.html" })}
+          onClick={() =>
+            saveHtmlBackground(schemeId, { html: SAMPLE_HTML, name: "Sample glow.html" })
+          }
         >
           <T>Try sample</T>
         </Button>
         {setting === null ? null : (
-          <Button size="xs" variant="ghost" onClick={() => removeHtmlBackground()}>
+          <Button size="xs" variant="ghost" onClick={() => removeHtmlBackground(schemeId)}>
             <Trash2Icon className="mx-1 size-3.5" />
             <T>Remove</T>
           </Button>
@@ -120,7 +130,7 @@ export function HtmlBackgroundSettings() {
             <Switch
               checked={setting.enabled}
               aria-label={gt("Enable HTML background")}
-              onCheckedChange={(checked) => setHtmlBackgroundEnabled(checked)}
+              onCheckedChange={(checked) => setHtmlBackgroundEnabled(schemeId, checked)}
             />
           </div>
           <div className="flex items-center gap-3">
@@ -136,7 +146,7 @@ export function HtmlBackgroundSettings() {
               aria-label={gt("Background opacity")}
               className="settings-slider min-w-0 flex-1"
               onChange={(event) =>
-                setHtmlBackgroundOpacity(Number(event.currentTarget.value) / 100)
+                setHtmlBackgroundOpacity(schemeId, Number(event.currentTarget.value) / 100)
               }
             />
             <output className="min-w-10 text-right font-mono text-xs tabular-nums text-foreground">
