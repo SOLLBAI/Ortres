@@ -26,7 +26,6 @@ import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { HtmlBackgroundSettings } from "./HtmlBackgroundSettings";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -173,10 +172,6 @@ export function AppearanceSettingsPanel() {
             onImportOpenChange={setIsImportThemeOpen}
           />
         </div>
-      </SettingsSection>
-
-      <SettingsSection id="html-background" title={gt("HTML background")}>
-        <HtmlBackgroundSettings />
       </SettingsSection>
 
       <SettingsSection id="appearance-interface" title={gt("Interface")}>

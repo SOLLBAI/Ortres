@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, XIcon } from "lucide-react";
 
 import { useCustomSchemeEditStore } from "../customSchemeEditStore";
 import { useActiveSchemeId } from "../hooks/useActiveScheme";
+import {
+  removeHtmlBackground,
+  saveHtmlBackground,
+  setHtmlBackgroundOpacity,
+  useHtmlBackground,
+} from "../htmlBackgroundStore";
 import { refreshTheme, useRenderedAppearance } from "../hooks/useTheme";
 import {
   buildElementSelector,
@@ -21,6 +27,7 @@ import {
 import { inspectThemePaintTargetsAtElement } from "./settings/themeInspector";
 import { getThemeRoleLabel } from "./settings/ThemeColorPicker";
 import { Button } from "./ui/button";
+import { toastManager } from "./ui/toast";
 
 type EditMenu = Readonly<{
   x: number;
@@ -32,7 +39,8 @@ type EditMenu = Readonly<{
 }>;
 
 const MENU_WIDTH = 256;
-const MENU_HEIGHT = 250;
+const MENU_HEIGHT = 360;
+const MAX_HTML_BYTES = 25 * 1024 * 1024;
 
 function colorInputValue(value: string | undefined): string {
   return value !== undefined && /^#[0-9a-f]{6}/i.test(value)
@@ -59,7 +67,10 @@ export function CustomSchemeEditor() {
   const [menuTextColor, setMenuTextColor] = useState("#000000");
   const [menuPanelColor, setMenuPanelColor] = useState("#000000");
   const [blur, setBlur] = useState(0);
+  const [htmlReading, setHtmlReading] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const htmlFileRef = useRef<HTMLInputElement | null>(null);
+  const htmlBackground = useHtmlBackground(session?.themeId ?? null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- choosing another scheme leaves in-place editing
   useEffect(() => {
@@ -182,6 +193,33 @@ export function CustomSchemeEditor() {
     refreshTheme();
   };
 
+  const importHtmlBackground = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (file === undefined) return;
+    if (file.size > MAX_HTML_BYTES) {
+      toastManager.add({
+        type: "error",
+        title: gt("File is too large"),
+        description: gt("Choose an HTML file smaller than 25 MB."),
+      });
+      return;
+    }
+    setHtmlReading(true);
+    try {
+      const html = await file.text();
+      saveHtmlBackground(session.themeId, { html, name: file.name });
+    } catch {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not read file"),
+        description: gt("Try another HTML file."),
+      });
+    } finally {
+      setHtmlReading(false);
+    }
+  };
+
   const left = Math.max(8, Math.min(menu?.x ?? 0, window.innerWidth - MENU_WIDTH - 8));
   const top = Math.max(8, Math.min(menu?.y ?? 0, window.innerHeight - MENU_HEIGHT - 8));
 
@@ -241,6 +279,65 @@ export function CustomSchemeEditor() {
               onChange={(event) => updateBlur(Number(event.currentTarget.value))}
             />
             <output className="min-w-8 text-right font-mono text-xs tabular-nums">{blur}px</output>
+          </div>
+          <div className="space-y-1 border-t border-border/70 pt-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">
+                <T>HTML background</T>
+              </span>
+              <div className="flex items-center gap-1">
+                {htmlBackground === null ? null : (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => removeHtmlBackground(session.themeId)}
+                  >
+                    <T>Remove</T>
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={htmlReading}
+                  onClick={() => htmlFileRef.current?.click()}
+                >
+                  {htmlBackground === null ? <T>Choose file</T> : <T>Change</T>}
+                </Button>
+              </div>
+            </div>
+            {htmlBackground === null ? null : (
+              <>
+                <p className="truncate text-2xs text-muted-foreground">{htmlBackground.name}</p>
+                <label className="flex items-center gap-2 text-2xs text-muted-foreground">
+                  <T>Opacity</T>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={Math.round(htmlBackground.opacity * 100)}
+                    aria-label={gt("Background opacity")}
+                    className="settings-slider min-w-0 flex-1"
+                    onChange={(event) =>
+                      setHtmlBackgroundOpacity(
+                        session.themeId,
+                        Number(event.currentTarget.value) / 100,
+                      )
+                    }
+                  />
+                  <output className="min-w-8 text-right font-mono tabular-nums">
+                    {Math.round(htmlBackground.opacity * 100)}%
+                  </output>
+                </label>
+              </>
+            )}
+            <input
+              ref={htmlFileRef}
+              type="file"
+              accept=".html,.htm,text/html"
+              className="sr-only"
+              onChange={(event) => void importHtmlBackground(event)}
+            />
           </div>
           <div className="flex items-center justify-between gap-2">
             <p className="text-2xs text-muted-foreground">

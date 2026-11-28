@@ -1088,13 +1088,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "snap-shot-enabled",
   },
   {
-    id: "html-background",
-    title: msg("HTML background"),
-    to: "/settings/appearance",
-    targetId: "html-background",
-    searchTerms: [msg("wallpaper interactive animated canvas effect custom html")],
-  },
-  {
     id: "snap-shot-animations",
     title: msg("Capture animations"),
     to: "/settings/snap-shot",
