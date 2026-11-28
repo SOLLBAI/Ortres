@@ -167,6 +167,71 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
     );
   });
 
+  it("drops a cached model catalog when the installed version changed", () => {
+    const cachedCodex = makeProvider(CODEX_DRIVER, {
+      version: "3.0.69",
+      models: [
+        {
+          slug: "cline",
+          name: "Cline Usage-Billing",
+          isCustom: false,
+          isDefault: true,
+          capabilities: emptyCapabilities,
+        },
+      ],
+      message: "Cached ready status",
+    });
+    const fallbackCodex = makeProvider(CODEX_DRIVER, {
+      version: "3.0.76",
+      models: [
+        {
+          slug: "gpt-5.4",
+          name: "GPT-5.4",
+          isCustom: false,
+          isDefault: true,
+          capabilities: emptyCapabilities,
+        },
+      ],
+    });
+
+    const hydrated = hydrateCachedProvider({
+      cachedProvider: cachedCodex,
+      fallbackProvider: fallbackCodex,
+    });
+
+    assert.deepStrictEqual(hydrated.models, fallbackCodex.models);
+    assert.strictEqual(hydrated.version, "3.0.76");
+    assert.strictEqual(hydrated.status, cachedCodex.status);
+    assert.strictEqual(hydrated.checkedAt, cachedCodex.checkedAt);
+  });
+
+  it("does not add a second default model from the cache", () => {
+    const fallbackDefault = {
+      slug: "gpt-5.4",
+      name: "GPT-5.4",
+      isCustom: false,
+      isDefault: true,
+      capabilities: emptyCapabilities,
+    } as const;
+    const cachedDefault = {
+      slug: "gpt-5-mini",
+      name: "GPT-5 Mini",
+      isCustom: false,
+      isDefault: true,
+      capabilities: emptyCapabilities,
+    } as const;
+
+    const hydrated = hydrateCachedProvider({
+      cachedProvider: makeProvider(CODEX_DRIVER, { models: [cachedDefault] }),
+      fallbackProvider: makeProvider(CODEX_DRIVER, { models: [fallbackDefault] }),
+    });
+
+    assert.deepStrictEqual(hydrated.models, [
+      fallbackDefault,
+      { ...cachedDefault, isDefault: false },
+    ]);
+  });
+
   it("rejects cached snapshots that are not correlated to the fallback instance", () => {
     const fallbackCodex = makeProvider(CODEX_DRIVER, {
       models: [
