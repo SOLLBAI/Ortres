@@ -261,6 +261,87 @@ export function getCustomThemes(): ReadonlyArray<ThemeDefinition> {
 export const MIRRORED_CUSTOM_THEME_ID = "custom" as const;
 
 /**
+ * The standard look is painted from base tokens, not from a theme palette, so reading these
+ * resolved tokens lets Custom mirror the real light/dark default instead of an approximation.
+ */
+const BASE_THEME_TOKENS: Readonly<Partial<Record<ThemeColorRole, string>>> = {
+  canvas: "--background",
+  chrome: "--app-chrome-background",
+  toolbar: "--toolbar-background",
+  toolbarForeground: "--toolbar-foreground",
+  toolbarBorder: "--toolbar-border",
+  toolbarControl: "--toolbar-control",
+  toolbarControlForeground: "--toolbar-control-foreground",
+  toolbarControlHover: "--toolbar-control-hover",
+  surface: "--card",
+  surfaceRaised: "--surface-raised",
+  surfaceOverlay: "--popover",
+  text: "--foreground",
+  textMuted: "--muted-foreground",
+  border: "--border",
+  input: "--input",
+  focus: "--ring",
+  secondary: "--secondary",
+  secondaryForeground: "--secondary-foreground",
+  muted: "--muted",
+  mutedForeground: "--muted-foreground",
+  placeholder: "--placeholder",
+  secondaryLabel: "--secondary-label",
+  iconMuted: "--icon-muted",
+  accentSurface: "--accent",
+  accentSurfaceForeground: "--accent-foreground",
+  messageSurface: "--message-surface",
+  messageForeground: "--message-foreground",
+  messageAction: "--message-action",
+  messageActionForeground: "--message-action-foreground",
+  messageActionHover: "--message-action-hover",
+  error: "--error",
+  errorForeground: "--error-foreground",
+  errorSurface: "--error-surface",
+  warning: "--warning",
+  warningForeground: "--warning-foreground",
+  warningSurface: "--warning-surface",
+  update: "--update",
+  updateForeground: "--update-foreground",
+  sidebar: "--sidebar",
+  sidebarForeground: "--sidebar-foreground",
+  sidebarMutedForeground: "--sidebar-muted-foreground",
+  sidebarControlSurface: "--sidebar-control-surface",
+  sidebarRowHover: "--sidebar-row-hover",
+  sidebarRowActive: "--sidebar-row-active",
+  sidebarRowSelected: "--sidebar-row-selected",
+  sidebarBorder: "--sidebar-border",
+  codeBackground: "--code-background",
+  codeForeground: "--code-foreground",
+  terminalBackground: "--terminal-background",
+  terminalForeground: "--terminal-foreground",
+  terminalCursor: "--terminal-cursor",
+  terminalSelection: "--terminal-selection-background",
+};
+
+function standardBaseColors(appearance: ThemeAppearance): ThemeColors {
+  const fallback = getStandardPaintedThemeColors(appearance);
+  if (typeof document === "undefined" || document.body === null) return fallback;
+  const probe = document.createElement("span");
+  probe.style.cssText = "position:fixed;left:-9999px;top:0;visibility:hidden;pointer-events:none;";
+  document.body.append(probe);
+  const colors: Partial<Record<ThemeColorRole, string>> = {};
+  try {
+    for (const [role, token] of Object.entries(BASE_THEME_TOKENS) as Array<
+      [ThemeColorRole, string]
+    >) {
+      probe.style.color = "";
+      probe.style.color = `var(${token})`;
+      const value = toCanonicalThemeColor(getComputedStyle(probe).color.trim());
+      if (value !== null) colors[role] = value;
+    }
+  } finally {
+    probe.remove();
+  }
+  return { ...fallback, ...colors };
+}
+
+/**
  * The Custom scheme follows whichever standard scheme is selected: picking another scheme resets
  * Custom to that palette (and drops its per-element edits), so returning to Custom starts there.
  */
@@ -284,7 +365,7 @@ export function mirrorCustomSchemeFrom(
     : {
         ...rest,
         appearance,
-        colors: getStandardPaintedThemeColors(appearance),
+        colors: standardBaseColors(appearance),
       };
   try {
     updateCustomTheme(next);

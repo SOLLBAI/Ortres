@@ -146,20 +146,10 @@ export function saveHtmlBackground(
     [key]: {
       html: input.html,
       name: input.name,
-      enabled: existing?.enabled ?? true,
+      enabled: true,
       opacity: existing?.opacity ?? 0.6,
       updatedAt: new Date().toISOString(),
     },
-  });
-}
-
-export function setHtmlBackgroundEnabled(themeId: string | null, enabled: boolean): void {
-  const key = keyFor(themeId);
-  const existing = backgrounds[key];
-  if (existing === undefined) return;
-  commit({
-    ...backgrounds,
-    [key]: { ...existing, enabled, updatedAt: new Date().toISOString() },
   });
 }
 

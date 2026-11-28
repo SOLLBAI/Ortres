@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 
 import { useActiveSchemeId } from "../hooks/useActiveScheme";
+import { removeHtmlBackground } from "../htmlBackgroundStore";
 import { useRenderedAppearance, useTheme } from "../hooks/useTheme";
 import { mirrorCustomSchemeFrom, MIRRORED_CUSTOM_THEME_ID } from "../themePalette";
 
@@ -17,6 +18,7 @@ export function CustomSchemeMirror() {
   useEffect(() => {
     if (mirrorInUse) return;
     mirrorCustomSchemeFrom(activeSchemeId, appearance);
+    removeHtmlBackground(MIRRORED_CUSTOM_THEME_ID);
   }, [activeSchemeId, appearance, mirrorInUse]);
 
   return null;
