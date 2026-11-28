@@ -2858,11 +2858,16 @@ html[data-theme-effects-background="true"] [data-slot="sidebar-inset"] .bg-backg
   background-color: transparent !important;
 }
 
-/* A custom scheme can paint a gradient behind the app instead of an HTML file. */
-html[data-theme-effects-background="true"] body {
+/* A custom scheme can paint a gradient behind the app instead of an HTML file. The layer is
+   oversized so the theme blur never shows soft edges at the viewport rim. */
+html[data-theme-effects-background="true"] body::before {
+  content: "";
+  position: fixed;
+  inset: -2rem;
+  z-index: -1;
+  pointer-events: none;
   background-image: var(--theme-effects-gradient);
-  background-size: cover;
-  background-attachment: fixed;
+  filter: blur(var(--theme-effects-blur, 0px));
 }
 
 /* The bar under the composer holds Current checkout and the permission mode; keep it
