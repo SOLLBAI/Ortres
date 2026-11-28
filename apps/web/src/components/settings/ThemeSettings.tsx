@@ -777,7 +777,9 @@ export function ThemeLibrary({
       role="group"
     >
       {APPEARANCE_OPTIONS.map((option) => {
-        const isActive = isAppearanceOptionActive(option, appearanceMode, darkStyle);
+        // A custom scheme owns the whole look, so no standard appearance tile shows selected.
+        const isActive =
+          activeCustomTheme === null && isAppearanceOptionActive(option, appearanceMode, darkStyle);
         return (
           <button
             aria-label={
@@ -795,6 +797,12 @@ export function ThemeLibrary({
             )}
             key={option.key}
             onClick={() => {
+              // A standard appearance tile also leaves a custom scheme, restoring the standard palette.
+              if (activeCustomTheme !== null) {
+                if (!persistTheme(option.mode)) return;
+                if (!applyAppearanceOption(option, setAppearanceMode)) notifyThemeSaveFailure();
+                return;
+              }
               if (!applyAppearanceOption(option, setAppearanceMode)) notifyThemeSaveFailure();
             }}
             type="button"

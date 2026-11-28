@@ -33,6 +33,7 @@ import {
 import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
+import { elementOverridesCss } from "./themeElementOverrides";
 import { getThemeEffects } from "./themeEffectsStore";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
@@ -1807,7 +1808,9 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
 
   setThemePreviewAppearance(null);
   const palette = getThemeDefinition(theme);
-  applyThemeCss(palette?.css);
+  const elementCss = palette ? elementOverridesCss(palette.id) : null;
+  const themeCss = [palette?.css, elementCss].filter(Boolean).join("\n");
+  applyThemeCss(themeCss.length > 0 ? themeCss : undefined);
   applyThemeBackground(palette?.id);
 
   if (palette) {

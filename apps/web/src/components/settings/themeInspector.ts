@@ -389,32 +389,41 @@ export function inspectThemeRoleFromUtilitiesAtElement(
   return null;
 }
 
-export type ThemePaintRoles = Readonly<{
-  background: ThemeColorRole | null;
-  foreground: ThemeColorRole | null;
+export type ThemePaintTarget = Readonly<{
+  role: ThemeColorRole;
+  element: Element;
 }>;
 
-/** The nearest background and text roles behind an element, used by the in-place editor. */
-export function inspectThemePaintRolesAtElement(initialElement: Element): ThemePaintRoles {
-  const roles: { background: ThemeColorRole | null; foreground: ThemeColorRole | null } = {
+export type ThemePaintTargets = Readonly<{
+  background: ThemePaintTarget | null;
+  foreground: ThemePaintTarget | null;
+}>;
+
+/**
+ * The nearest painted background and text element behind an element, used by the in-place editor.
+ * The element is the one that carries the color utility, so an override can target just that panel
+ * or just that run of text.
+ */
+export function inspectThemePaintTargetsAtElement(initialElement: Element): ThemePaintTargets {
+  const targets: { background: ThemePaintTarget | null; foreground: ThemePaintTarget | null } = {
     background: null,
     foreground: null,
   };
-  if (initialElement.closest("[data-theme-editor-panel], [data-custom-edit-ui]")) return roles;
+  if (initialElement.closest("[data-theme-editor-panel], [data-custom-edit-ui]")) return targets;
   for (const candidate of themeInspectionCandidates(initialElement)) {
     for (const kind of ["background", "foreground"] as const) {
-      if (roles[kind] !== null) continue;
+      if (targets[kind] !== null) continue;
       for (const className of candidate.classList) {
         const role = themeRoleFromUtilityClass(className, kind);
         if (role) {
-          roles[kind] = role;
+          targets[kind] = { role, element: candidate };
           break;
         }
       }
     }
-    if (roles.background !== null && roles.foreground !== null) break;
+    if (targets.background !== null && targets.foreground !== null) break;
   }
-  return roles;
+  return targets;
 }
 
 export function highlightThemeRoleUsage(roles: ReadonlyArray<ThemeColorRole>): number {

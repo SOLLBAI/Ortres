@@ -1,31 +1,38 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, XIcon } from "lucide-react";
 
 import { useCustomSchemeEditStore } from "../customSchemeEditStore";
+import { useActiveSchemeId } from "../hooks/useActiveScheme";
 import { refreshTheme, useRenderedAppearance } from "../hooks/useTheme";
+import {
+  buildElementSelector,
+  getElementOverrides,
+  resetElementOverrides,
+  setElementOverride,
+} from "../themeElementOverrides";
 import { getThemeEffects, setThemeEffects } from "../themeEffectsStore";
 import {
   getThemeDefinition,
-  subscribeToCustomThemes,
-  updateCustomTheme,
   type ThemeAppearance,
   type ThemeColorRole,
   type ThemeDefinition,
 } from "../themePalette";
-import { inspectThemePaintRolesAtElement } from "./settings/themeInspector";
+import { inspectThemePaintTargetsAtElement } from "./settings/themeInspector";
 import { getThemeRoleLabel } from "./settings/ThemeColorPicker";
 import { Button } from "./ui/button";
 
 type EditMenu = Readonly<{
   x: number;
   y: number;
-  backgroundRole: ThemeColorRole;
+  textSelector: string;
   textRole: ThemeColorRole;
+  panelSelector: string;
+  panelRole: ThemeColorRole;
 }>;
 
 const MENU_WIDTH = 256;
-const MENU_HEIGHT = 218;
+const MENU_HEIGHT = 250;
 
 function colorInputValue(value: string | undefined): string {
   return value !== undefined && /^#[0-9a-f]{6}/i.test(value)
@@ -45,15 +52,19 @@ export function CustomSchemeEditor() {
   const messages = useMessages();
   const session = useCustomSchemeEditStore((store) => store.session);
   const end = useCustomSchemeEditStore((store) => store.end);
+  const cancel = useCustomSchemeEditStore((store) => store.cancel);
   const appearance = useRenderedAppearance();
-  const theme = useSyncExternalStore(
-    subscribeToCustomThemes,
-    () => (session ? (getThemeDefinition(session.themeId) ?? null) : null),
-    () => null,
-  );
+  const activeSchemeId = useActiveSchemeId();
   const [menu, setMenu] = useState<EditMenu | null>(null);
+  const [menuTextColor, setMenuTextColor] = useState("#000000");
+  const [menuPanelColor, setMenuPanelColor] = useState("#000000");
   const [blur, setBlur] = useState(0);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- choosing another scheme leaves in-place editing
+  useEffect(() => {
+    if (session && activeSchemeId !== session.themeId) end();
+  }, [activeSchemeId, session, end]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document needs to know while in-place editing owns right-click
   useEffect(() => {
@@ -78,14 +89,33 @@ export function CustomSchemeEditor() {
         setMenu(null);
         return;
       }
-      const roles = inspectThemePaintRolesAtElement(target);
+      const targets = inspectThemePaintTargetsAtElement(target);
+      const textElement = target;
+      const panelElement = targets.background?.element ?? target;
+      const textRole = targets.foreground?.role ?? "text";
+      const panelRole = targets.background?.role ?? "canvas";
+      const textSelector = buildElementSelector(textElement);
+      const panelSelector = buildElementSelector(panelElement);
+      const overrides = getElementOverrides(session.themeId);
+      const definition = getThemeDefinition(session.themeId);
+      const colors = definition ? colorsForAppearance(definition, appearance) : null;
+      const textOverride = overrides.find(
+        (entry) => entry.selector === textSelector && entry.property === "color",
+      );
+      const panelOverride = overrides.find(
+        (entry) => entry.selector === panelSelector && entry.property === "background-color",
+      );
+      setMenuTextColor(colorInputValue(textOverride?.value ?? colors?.[textRole]));
+      setMenuPanelColor(colorInputValue(panelOverride?.value ?? colors?.[panelRole]));
+      setBlur(getThemeEffects(session.themeId)?.blur ?? 0);
       setMenu({
         x: event.clientX,
         y: event.clientY,
-        backgroundRole: roles.background ?? "canvas",
-        textRole: roles.foreground ?? "text",
+        textSelector,
+        textRole,
+        panelSelector,
+        panelRole,
       });
-      setBlur(getThemeEffects(session.themeId)?.blur ?? 0);
     };
     const onPointerDown = (event: MouseEvent) => {
       if (menuRef.current === null) return;
@@ -108,27 +138,32 @@ export function CustomSchemeEditor() {
       document.removeEventListener("mousedown", onPointerDown, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [session, menu, end]);
+  }, [session, menu, end, appearance]);
 
   if (session === null) return null;
 
-  const colors = theme ? colorsForAppearance(theme, appearance) : null;
+  const applyTextColor = (value: string) => {
+    if (menu === null) return;
+    setMenuTextColor(value);
+    setElementOverride(session.themeId, menu.textSelector, "color", value);
+    refreshTheme();
+  };
 
-  const updateColor = (role: ThemeColorRole, value: string) => {
-    const current = getThemeDefinition(session.themeId);
-    if (!current) return;
-    const variant = appearance !== current.appearance ? current.variants?.[appearance] : undefined;
-    updateCustomTheme(
-      variant
-        ? {
-            ...current,
-            variants: {
-              ...current.variants,
-              [appearance]: { ...variant, [role]: value },
-            },
-          }
-        : { ...current, colors: { ...current.colors, [role]: value } },
-    );
+  const applyPanelColor = (value: string) => {
+    if (menu === null) return;
+    setMenuPanelColor(value);
+    setElementOverride(session.themeId, menu.panelSelector, "background-color", value);
+    refreshTheme();
+  };
+
+  const resetElement = () => {
+    if (menu === null) return;
+    resetElementOverrides(session.themeId, menu.textSelector);
+    resetElementOverrides(session.themeId, menu.panelSelector);
+    const definition = getThemeDefinition(session.themeId);
+    const colors = definition ? colorsForAppearance(definition, appearance) : null;
+    setMenuTextColor(colorInputValue(colors?.[menu.textRole]));
+    setMenuPanelColor(colorInputValue(colors?.[menu.panelRole]));
     refreshTheme();
   };
 
@@ -139,6 +174,11 @@ export function CustomSchemeEditor() {
       ...(current?.gradient ? { gradient: current.gradient } : {}),
       ...(next ? { blur: next } : {}),
     });
+    refreshTheme();
+  };
+
+  const cancelSession = () => {
+    cancel();
     refreshTheme();
   };
 
@@ -155,31 +195,36 @@ export function CustomSchemeEditor() {
         <span className="hidden text-muted-foreground sm:inline">
           <T>Right-click a panel or text to change it</T>
         </span>
+        <Button size="xs" variant="ghost" onClick={cancelSession}>
+          <XIcon />
+          <T>Cancel</T>
+        </Button>
         <Button size="xs" variant="secondary" onClick={end}>
           <CheckIcon />
           <T>Done</T>
         </Button>
       </div>
 
-      {menu === null || colors === null ? null : (
+      {menu === null ? null : (
         <div
           ref={menuRef}
           aria-label={gt("Edit colors")}
           className="fixed z-[121] w-64 space-y-2 rounded-xl border border-border/70 bg-popover p-3 text-popover-foreground shadow-xl"
-          data-custom-edit-menu=""
           data-custom-edit-ui=""
           role="dialog"
           style={{ left, top }}
         >
           <ColorRow
-            color={colorInputValue(colors[menu.backgroundRole])}
-            label={getThemeRoleLabel(menu.backgroundRole, messages)}
-            onChange={(value) => updateColor(menu.backgroundRole, value)}
+            color={menuTextColor}
+            hint={getThemeRoleLabel(menu.textRole, messages)}
+            label={gt("Text")}
+            onChange={applyTextColor}
           />
           <ColorRow
-            color={colorInputValue(colors[menu.textRole])}
-            label={getThemeRoleLabel(menu.textRole, messages)}
-            onChange={(value) => updateColor(menu.textRole, value)}
+            color={menuPanelColor}
+            hint={getThemeRoleLabel(menu.panelRole, messages)}
+            label={gt("Background")}
+            onChange={applyPanelColor}
           />
           <div className="flex items-center gap-2 border-t border-border/70 pt-2">
             <span className="min-w-12 text-xs text-muted-foreground">
@@ -197,9 +242,14 @@ export function CustomSchemeEditor() {
             />
             <output className="min-w-8 text-right font-mono text-xs tabular-nums">{blur}px</output>
           </div>
-          <p className="text-2xs text-muted-foreground">
-            <T>Saved to this color scheme.</T>
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-2xs text-muted-foreground">
+              <T>Only this element changes.</T>
+            </p>
+            <Button size="xs" variant="ghost" onClick={resetElement}>
+              <T>Reset</T>
+            </Button>
+          </div>
         </div>
       )}
     </>
@@ -208,16 +258,21 @@ export function CustomSchemeEditor() {
 
 function ColorRow({
   color,
+  hint,
   label,
   onChange,
 }: {
   color: string;
+  hint: string;
   label: string;
   onChange: (value: string) => void;
 }) {
   return (
     <label className="flex items-center justify-between gap-2 text-xs">
-      <span className="min-w-0 truncate text-muted-foreground">{label}</span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate">{label}</span>
+        <span className="truncate text-2xs text-muted-foreground">{hint}</span>
+      </span>
       <input
         type="color"
         aria-label={label}
