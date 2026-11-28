@@ -1307,6 +1307,9 @@ export function ThemeEditorPanel({
             <div className="space-y-3">
               {renderColorsHeader()}
               {renderColorFields()}
+              <p className="text-xs text-muted-foreground">
+                <T>The app menubar and the thread header keep the standard chrome.</T>
+              </p>
             </div>
             <div className="space-y-2">
               <Button

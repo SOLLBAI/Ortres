@@ -73,7 +73,10 @@ export function AppMenubar() {
   const terminalNewShortcut = shortcutLabelForCommand(keybindings, "terminal.new");
 
   return (
-    <div className="relative flex h-10 shrink-0 items-center gap-0.5 border-b border-border bg-background px-2 text-foreground">
+    <div
+      className="relative flex h-10 shrink-0 items-center gap-0.5 border-b border-border bg-background px-2 text-foreground"
+      data-app-menubar=""
+    >
       <div className="flex items-center pe-2">
         <M3Wordmark aria-label={gt("M3 Code")} className="h-3.5 w-auto" />
       </div>
