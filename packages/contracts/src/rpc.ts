@@ -10,6 +10,12 @@ import {
   InferenceUsageSummary,
   InferenceUsageWindow,
 } from "./inference.ts";
+import {
+  AgentAssetsError,
+  AgentAssetsInput,
+  AgentAssetsInstallSkillInput,
+  AgentAssetsResult,
+} from "./agentAssets.ts";
 import { HarnessDiscoveryInput, HarnessDiscoveryResult } from "./harness.ts";
 import {
   LocalEngineControlInput,
@@ -612,6 +618,8 @@ export const WS_METHODS = {
   serverRefreshInferenceServers: "server.refreshInferenceServers",
   serverDiscoverInferenceServers: "server.discoverInferenceServers",
   serverDiscoverHarnesses: "server.discoverHarnesses",
+  serverListAgentAssets: "server.listAgentAssets",
+  serverInstallAgentSkill: "server.installAgentSkill",
   serverGetInferenceUsage: "server.getInferenceUsage",
   serverGetThreadInferenceRequest: "server.getThreadInferenceRequest",
   serverGetThreadInferenceStop: "server.getThreadInferenceStop",
@@ -840,6 +848,18 @@ const WsServerDiscoverHarnessesRpc = Rpc.make(WS_METHODS.serverDiscoverHarnesses
   payload: HarnessDiscoveryInput,
   success: HarnessDiscoveryResult,
   error: Schema.Union([EnvironmentAuthorizationError]),
+});
+
+const WsServerListAgentAssetsRpc = Rpc.make(WS_METHODS.serverListAgentAssets, {
+  payload: AgentAssetsInput,
+  success: AgentAssetsResult,
+  error: Schema.Union([EnvironmentAuthorizationError]),
+});
+
+const WsServerInstallAgentSkillRpc = Rpc.make(WS_METHODS.serverInstallAgentSkill, {
+  payload: AgentAssetsInstallSkillInput,
+  success: AgentAssetsResult,
+  error: Schema.Union([AgentAssetsError, EnvironmentAuthorizationError]),
 });
 
 const WsLocalEnginesListRpc = Rpc.make(WS_METHODS.localEnginesList, {
@@ -2579,6 +2599,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRefreshInferenceServersRpc,
   WsServerDiscoverInferenceServersRpc,
   WsServerDiscoverHarnessesRpc,
+  WsServerListAgentAssetsRpc,
+  WsServerInstallAgentSkillRpc,
   WsServerGetInferenceUsageRpc,
   WsServerGetThreadInferenceRequestRpc,
   WsServerGetThreadInferenceStopRpc,

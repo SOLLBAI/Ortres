@@ -129,6 +129,7 @@ import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts"
 import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
+import * as AgentAssetsScanner from "./agentAssets/AgentAssetsScanner.ts";
 import * as HarnessDiscovery from "./provider/HarnessDiscovery.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
@@ -439,7 +440,7 @@ const layerHttpServer = Layer.unwrap(
         port: config.port,
         gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
         // Context takeover stays enabled (ws default) so the compression
-        // window is shared across frames — that also makes small frames cheap
+        // window is shared across frames â€” that also makes small frames cheap
         // to compress, so no size threshold is set (ws only honors
         // `threshold` when context takeover is disabled).
         websocket: { perMessageDeflate: true },
@@ -857,6 +858,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     ),
     Layer.provideMerge(InferenceDiscovery.layer),
     Layer.provideMerge(HarnessDiscovery.layer),
+    Layer.provideMerge(AgentAssetsScanner.layer),
     // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
     // reference, so the runtime layer shares it.
     Layer.provideMerge(ProviderInstallationGate.layer),
