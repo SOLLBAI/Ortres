@@ -2791,6 +2791,29 @@ code {
   --app-menubar-height: 2.5rem;
 }
 
+/* A custom scheme recolors panels and text; the app menubar and the thread header stay on the
+   standard chrome so the top of the window keeps its familiar contrast. */
+html[data-custom-scheme="true"] [data-app-menubar] {
+  --background: var(--header-background);
+  --foreground: var(--header-foreground);
+  --border: var(--header-border);
+  --muted-foreground: var(--header-muted-foreground);
+  --accent: var(--header-accent);
+  --accent-foreground: var(--header-accent-foreground);
+}
+
+html[data-custom-scheme="true"] [data-chat-header] {
+  --toolbar-background: var(--header-background);
+  --toolbar-foreground: var(--header-foreground);
+  --toolbar-border: var(--header-border);
+  --toolbar-control: var(--header-accent);
+  --toolbar-control-foreground: var(--header-foreground);
+  --toolbar-control-hover: var(--header-accent);
+  --contrast-toolbar-foreground: var(--header-foreground);
+  --contrast-toolbar-border: var(--header-border);
+  --contrast-toolbar-control-foreground: var(--header-foreground);
+}
+
 [data-app-shell-menubar] [data-slot="sidebar-container"] {
   top: var(--app-menubar-height);
   height: calc(100svh - var(--app-menubar-height));

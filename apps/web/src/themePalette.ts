@@ -1738,7 +1738,45 @@ export function applyThemeColorPreview(
   }
   applyContextChipVariables(root, colors);
   applyThemeCss(css);
+  // Draft previews are custom-scheme edits, so the header stays on the standard chrome.
+  setCustomSchemeChromeColors(appearance);
   setThemePreviewAppearance(appearance);
+}
+
+const CUSTOM_CHROME_VARIABLES = [
+  "--header-background",
+  "--header-foreground",
+  "--header-border",
+  "--header-muted-foreground",
+  "--header-accent",
+  "--header-accent-foreground",
+] as const;
+
+function clearCustomSchemeChrome(): void {
+  const root = document.documentElement;
+  delete root.dataset.customScheme;
+  for (const variable of CUSTOM_CHROME_VARIABLES) root.style.removeProperty(variable);
+}
+
+function setCustomSchemeChromeColors(appearance: ThemeAppearance): void {
+  const root = document.documentElement;
+  const colors = getStandardPaintedThemeColors(appearance);
+  root.dataset.customScheme = "true";
+  root.style.setProperty("--header-background", colors.canvas);
+  root.style.setProperty("--header-foreground", colors.text);
+  root.style.setProperty("--header-border", colors.border);
+  root.style.setProperty("--header-muted-foreground", colors.mutedForeground);
+  root.style.setProperty("--header-accent", colors.accent);
+  root.style.setProperty("--header-accent-foreground", colors.accentForeground);
+}
+
+/** A custom scheme recolors panels and text; the app and thread headers keep the standard chrome. */
+function applyCustomSchemeChrome(themeId: string, appearance: ThemeAppearance): void {
+  if (!getCustomThemes().some((theme) => theme.id === themeId)) {
+    clearCustomSchemeChrome();
+    return;
+  }
+  setCustomSchemeChromeColors(appearance);
 }
 
 function applyThemeEffectVariables(themeId: string | null): void {
@@ -1781,6 +1819,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
     }
     applyContextChipVariables(root, colors);
     applyThemeEffectVariables(palette.id);
+    applyCustomSchemeChrome(palette.id, mode);
     return;
   }
 
@@ -1790,6 +1829,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   }
   applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
   applyThemeEffectVariables(null);
+  clearCustomSchemeChrome();
 }
 
 export function resolveThemeAppearance(
