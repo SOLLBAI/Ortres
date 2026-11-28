@@ -11,12 +11,17 @@ import {
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import type { DarkStyle } from "@t3tools/contracts/settings";
+import { useCustomSchemeEditStore } from "../../customSchemeEditStore";
+import { m } from "../../i18n/messages";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
 import { useClientSettings } from "../../hooks/useSettings";
 import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import {
+  getStandardPaintedThemeColors,
+  getThemeColorsForMode,
   getThemeDefinition,
+  installCustomTheme,
   singleAppearanceOf,
   getThemeModes,
   removeCustomThemes,
@@ -62,7 +67,7 @@ import {
   type ThemeMode,
 } from "./ThemePreviewCircles";
 import { ThemeWireframe } from "./ThemeWireframe";
-import { T, useGT } from "gt-react";
+import { msg, T, useGT } from "gt-react";
 
 const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
   T3_CHAT_THEME,
@@ -592,6 +597,7 @@ export function ThemeLibrary({
   const setting = useSearchableSetting();
   const gt = useGT();
   const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
+  const beginCustomSchemeEdit = useCustomSchemeEditStore((store) => store.begin);
   const environmentThemes = useEnvironmentThemeDefinitions();
   const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
     theme: ThemeDefinition;
@@ -741,23 +747,27 @@ export function ThemeLibrary({
 
   const activeCustomTheme =
     customThemes.find((customTheme) => customTheme.id === activeThemeForAppearance?.id) ?? null;
-  const openCustomScheme = () => {
-    if (activeCustomTheme) {
-      openThemeEditor({
-        editingThemeId: activeCustomTheme.id,
-        seedThemeId: null,
-        seedName: null,
-        initialAppearance,
-      });
-      return;
+  const startCustomScheme = () => {
+    let target = activeCustomTheme ?? customThemes.at(-1) ?? null;
+    if (target === null) {
+      const seed = activeThemeForAppearance;
+      const colors = seed
+        ? (getThemeColorsForMode(seed, initialAppearance) ?? seed.colors)
+        : getStandardPaintedThemeColors(initialAppearance);
+      try {
+        target = installCustomTheme({
+          id: "custom",
+          label: m(msg("Custom")),
+          appearance: initialAppearance,
+          colors,
+        });
+      } catch {
+        notifyThemeSaveFailure();
+        return;
+      }
     }
-    const latestCustomTheme = customThemes.at(-1);
-    openThemeEditor({
-      editingThemeId: null,
-      seedThemeId: activeThemeForAppearance?.id ?? latestCustomTheme?.id ?? null,
-      seedName: latestCustomTheme ? null : "Custom",
-      initialAppearance,
-    });
+    if (activeCustomTheme?.id !== target.id && !persistTheme(target.id)) return;
+    beginCustomSchemeEdit({ themeId: target.id, label: target.label });
   };
 
   const renderModeTiles = () => (
@@ -815,7 +825,7 @@ export function ThemeLibrary({
             : "border-border/70 bg-card/60 hover:bg-accent/10",
         )}
         data-custom-scheme-tile
-        onClick={openCustomScheme}
+        onClick={startCustomScheme}
         type="button"
       >
         <ThemeWireframe

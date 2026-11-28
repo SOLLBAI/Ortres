@@ -389,6 +389,34 @@ export function inspectThemeRoleFromUtilitiesAtElement(
   return null;
 }
 
+export type ThemePaintRoles = Readonly<{
+  background: ThemeColorRole | null;
+  foreground: ThemeColorRole | null;
+}>;
+
+/** The nearest background and text roles behind an element, used by the in-place editor. */
+export function inspectThemePaintRolesAtElement(initialElement: Element): ThemePaintRoles {
+  const roles: { background: ThemeColorRole | null; foreground: ThemeColorRole | null } = {
+    background: null,
+    foreground: null,
+  };
+  if (initialElement.closest("[data-theme-editor-panel], [data-custom-edit-ui]")) return roles;
+  for (const candidate of themeInspectionCandidates(initialElement)) {
+    for (const kind of ["background", "foreground"] as const) {
+      if (roles[kind] !== null) continue;
+      for (const className of candidate.classList) {
+        const role = themeRoleFromUtilityClass(className, kind);
+        if (role) {
+          roles[kind] = role;
+          break;
+        }
+      }
+    }
+    if (roles.background !== null && roles.foreground !== null) break;
+  }
+  return roles;
+}
+
 export function highlightThemeRoleUsage(roles: ReadonlyArray<ThemeColorRole>): number {
   clearThemeInspectorAttribute(THEME_INSPECTOR_MATCH_ATTRIBUTE);
   const candidates = themeInspectorCandidates();
