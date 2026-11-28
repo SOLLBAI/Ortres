@@ -113,7 +113,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --command-content-inset: 1rem;
   --floating-content-inset: 0.75rem;
   /* App layer order: the bottom terminal drawer (45, above the timeline minimap),
-     docked sheets, then the floating preview player (47–49, see
+     docked sheets, then the floating preview player (47ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ49, see
      previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up). */
   --z-sheet: 46;
   --glass-blur: 12px;
@@ -301,7 +301,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   @keyframes skeleton {
     /* The single loading-bar breath used by every skeleton: one opacity pulse
        per container, stepped so however many bars sit under it, the compositor
-       draws a handful of discrete frames per cycle rather than one per vsync —
+       draws a handful of discrete frames per cycle rather than one per vsync ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
        which on a 120Hz display is the difference between ~14 and ~288 updates. */
     0%,
     42% {
@@ -2130,7 +2130,7 @@ code {
   vertical-align: middle;
 }
 
-/* Markdown assumes inline images — GitHub comments lay button images out in a row — and the
+/* Markdown assumes inline images ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â GitHub comments lay button images out in a row ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â and the
    Tailwind preflight's block-level img would stack them one per line. */
 .chat-markdown img {
   display: inline-block;
@@ -2804,4 +2804,48 @@ code {
 [data-app-shell-menubar] [data-slot="sidebar-inset"] {
   height: auto;
   min-height: 0;
+}
+
+/* A sandboxed HTML background paints behind the app; lift the shell above it and let the
+   main surfaces show it through. */
+html[data-html-background="true"] body {
+  background-color: transparent !important;
+}
+
+html[data-html-background="true"] #root {
+  background-color: transparent;
+}
+
+html[data-html-background="true"] [data-slot="sidebar-wrapper"] {
+  position: relative;
+  z-index: 1;
+}
+
+html[data-html-background="true"] [data-slot="sidebar-inset"] {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+
+html[data-html-background="true"] [data-slot="sidebar-inset"] .bg-background {
+  background-color: transparent !important;
+}
+
+/* The bar under the composer holds Current checkout and the permission mode; keep it
+   colourless so the app background shows through. */
+[data-slot="composer-context-strip"] {
+  background-color: transparent !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* The thread details card is the floating panel that holds Current checkout and the
+   permission mode; let the background show through it while one is active. */
+html[data-html-background="true"] [data-thread-details-card] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
