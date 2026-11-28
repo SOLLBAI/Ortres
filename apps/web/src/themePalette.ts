@@ -33,8 +33,8 @@ import {
 import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
-import { elementOverridesCss } from "./themeElementOverrides";
-import { getThemeEffects } from "./themeEffectsStore";
+import { elementOverridesCss, replaceElementOverrides } from "./themeElementOverrides";
+import { getThemeEffects, setThemeEffects } from "./themeEffectsStore";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
@@ -256,6 +256,43 @@ const EMPTY_CUSTOM_THEMES: ReadonlyArray<ThemeDefinition> = [];
 export function getCustomThemes(): ReadonlyArray<ThemeDefinition> {
   const snapshot = getCustomThemeLibrarySnapshot();
   return snapshot.status === "ready" ? snapshot.themes : EMPTY_CUSTOM_THEMES;
+}
+
+export const MIRRORED_CUSTOM_THEME_ID = "custom" as const;
+
+/**
+ * The Custom scheme follows whichever standard scheme is selected: picking another scheme resets
+ * Custom to that palette (and drops its per-element edits), so returning to Custom starts there.
+ */
+export function mirrorCustomSchemeFrom(
+  sourceThemeId: string | null,
+  appearance: ThemeAppearance,
+): void {
+  const target = getCustomThemes().find((theme) => theme.id === MIRRORED_CUSTOM_THEME_ID);
+  if (!target || sourceThemeId === target.id) return;
+  const source = sourceThemeId === null ? null : getThemeDefinition(sourceThemeId);
+  if (source && getCustomThemes().some((theme) => theme.id === source.id)) return;
+
+  const { variants: _ignoredVariants, ...rest } = target;
+  const next: ThemeDefinition = source
+    ? {
+        ...rest,
+        appearance: source.appearance,
+        colors: source.colors,
+        ...(source.variants ? { variants: source.variants } : {}),
+      }
+    : {
+        ...rest,
+        appearance,
+        colors: getStandardPaintedThemeColors(appearance),
+      };
+  try {
+    updateCustomTheme(next);
+  } catch {
+    return;
+  }
+  setThemeEffects(target.id, {});
+  replaceElementOverrides(target.id, []);
 }
 
 function publishedThemeColors(

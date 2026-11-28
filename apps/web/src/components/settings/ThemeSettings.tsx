@@ -19,6 +19,7 @@ import { readThemeHalvesRaw } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import {
   getStandardPaintedThemeColors,
+  MIRRORED_CUSTOM_THEME_ID,
   getThemeColorsForMode,
   getThemeDefinition,
   installCustomTheme,
@@ -745,10 +746,17 @@ export function ThemeLibrary({
     />
   );
 
+  const mirroredCustomTheme =
+    customThemes.find((customTheme) => customTheme.id === MIRRORED_CUSTOM_THEME_ID) ?? null;
+  const activeCustomScheme = activeThemeForAppearance
+    ? (customThemes.find((customTheme) => customTheme.id === activeThemeForAppearance.id) ?? null)
+    : null;
   const activeCustomTheme =
-    customThemes.find((customTheme) => customTheme.id === activeThemeForAppearance?.id) ?? null;
+    activeCustomScheme !== null && activeCustomScheme.id === mirroredCustomTheme?.id
+      ? activeCustomScheme
+      : null;
   const startCustomScheme = () => {
-    let target = activeCustomTheme ?? customThemes.at(-1) ?? null;
+    let target = mirroredCustomTheme;
     if (target === null) {
       const seed = activeThemeForAppearance;
       const colors = seed
@@ -756,7 +764,7 @@ export function ThemeLibrary({
         : getStandardPaintedThemeColors(initialAppearance);
       try {
         target = installCustomTheme({
-          id: "custom",
+          id: MIRRORED_CUSTOM_THEME_ID,
           label: m(msg("Custom")),
           appearance: initialAppearance,
           colors,
@@ -766,7 +774,7 @@ export function ThemeLibrary({
         return;
       }
     }
-    if (activeCustomTheme?.id !== target.id && !persistTheme(target.id)) return;
+    if (activeThemeForAppearance?.id !== target.id && !persistTheme(target.id)) return;
     beginCustomSchemeEdit({ themeId: target.id, label: target.label });
   };
 
@@ -779,7 +787,8 @@ export function ThemeLibrary({
       {APPEARANCE_OPTIONS.map((option) => {
         // A custom scheme owns the whole look, so no standard appearance tile shows selected.
         const isActive =
-          activeCustomTheme === null && isAppearanceOptionActive(option, appearanceMode, darkStyle);
+          activeCustomScheme === null &&
+          isAppearanceOptionActive(option, appearanceMode, darkStyle);
         return (
           <button
             aria-label={
@@ -798,7 +807,7 @@ export function ThemeLibrary({
             key={option.key}
             onClick={() => {
               // A standard appearance tile also leaves a custom scheme, restoring the standard palette.
-              if (activeCustomTheme !== null) {
+              if (activeCustomScheme !== null) {
                 if (!persistTheme(option.mode)) return;
                 if (!applyAppearanceOption(option, setAppearanceMode)) notifyThemeSaveFailure();
                 return;
@@ -846,7 +855,7 @@ export function ThemeLibrary({
             activeCustomTheme ? "text-foreground" : "text-muted-foreground",
           )}
         >
-          <span className="truncate">{activeCustomTheme?.label ?? <T>Custom</T>}</span>
+          <span className="truncate">{mirroredCustomTheme?.label ?? <T>Custom</T>}</span>
           {activeCustomTheme ? (
             <span
               aria-hidden
