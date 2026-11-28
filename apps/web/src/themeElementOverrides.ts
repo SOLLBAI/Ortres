@@ -89,9 +89,21 @@ export function replaceElementOverrides(
 export function elementOverridesCss(themeId: string): string | null {
   const overrides = overridesByTheme[themeId];
   if (!overrides || overrides.length === 0) return null;
-  return overrides
-    .map(({ property, selector, value }) => `${selector} { ${property}: ${value} !important; }`)
-    .join("\n");
+  const rules = overrides.map(
+    ({ property, selector, value }) => `${selector} { ${property}: ${value} !important; }`,
+  );
+  // The sidebar stage artwork sits above the header's own background; dim it so a chosen
+  // header background colour is visible.
+  if (
+    overrides.some(
+      (entry) =>
+        entry.property === "background-color" &&
+        entry.selector.includes("[data-sidebar-chrome-header]"),
+    )
+  ) {
+    rules.push("[data-sidebar-chrome-header] .sidebar-stage-backdrop { opacity: 0 !important; }");
+  }
+  return rules.join("\n");
 }
 
 function escapeAttributeValue(value: string): string {
@@ -115,6 +127,11 @@ export function buildElementSelector(element: Element): string {
     const testId = node.getAttribute("data-testid");
     const id = node.id;
     const slot = node.getAttribute("data-slot");
+    if (node.hasAttribute("data-sidebar-chrome-header")) {
+      parts.unshift("[data-sidebar-chrome-header]");
+      anchored = true;
+      break;
+    }
     if (testId) {
       parts.unshift(`[data-testid="${escapeAttributeValue(testId)}"]`);
       anchored = true;

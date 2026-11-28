@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { useActiveSchemeId } from "../hooks/useActiveScheme";
 import { loadHtmlBackgrounds, useHtmlBackground } from "../htmlBackgroundStore";
+import { getCustomThemes, subscribeToCustomThemes } from "../themePalette";
 
 const SANDBOX_CSP =
   "default-src 'none'; img-src data: blob: https:; media-src data: blob: https:; style-src 'unsafe-inline' https:; script-src 'unsafe-inline' 'unsafe-eval' blob: https:; font-src data: https:; connect-src https:; worker-src blob: https:;";
@@ -48,8 +49,14 @@ function prepareDocument(html: string): string {
 export function HtmlBackground() {
   const schemeId = useActiveSchemeId();
   const setting = useHtmlBackground(schemeId);
+  const customScheme = useSyncExternalStore(
+    subscribeToCustomThemes,
+    () => schemeId !== null && getCustomThemes().some((theme) => theme.id === schemeId),
+    () => false,
+  );
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const active = setting?.enabled === true;
+  // Standard schemes are always their default look; only a custom scheme may carry HTML.
+  const active = setting?.enabled === true && customScheme;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates the background store from IndexedDB on mount
   useEffect(() => {

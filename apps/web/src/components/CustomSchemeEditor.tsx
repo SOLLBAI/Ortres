@@ -101,12 +101,24 @@ export function CustomSchemeEditor() {
         return;
       }
       const targets = inspectThemePaintTargetsAtElement(target);
-      const textElement = target;
-      const panelElement = targets.background?.element ?? target;
-      const textRole = targets.foreground?.role ?? "text";
-      const panelRole = targets.background?.role ?? "canvas";
-      const textSelector = buildElementSelector(textElement);
-      const panelSelector = buildElementSelector(panelElement);
+      const chromeHeader = target.closest("[data-sidebar-chrome-header]");
+      let textSelector: string;
+      let panelSelector: string;
+      let textRole: ThemeColorRole;
+      let panelRole: ThemeColorRole;
+      if (chromeHeader) {
+        // The sidebar brand, environment pill and sidebar toggles share one editable header band.
+        const headerSelector = buildElementSelector(chromeHeader);
+        textSelector = `${headerSelector} *`;
+        panelSelector = headerSelector;
+        textRole = targets.foreground?.role ?? "sidebarForeground";
+        panelRole = "sidebar";
+      } else {
+        textSelector = buildElementSelector(target);
+        panelSelector = buildElementSelector(targets.background?.element ?? target);
+        textRole = targets.foreground?.role ?? "text";
+        panelRole = targets.background?.role ?? "canvas";
+      }
       const overrides = getElementOverrides(session.themeId);
       const definition = getThemeDefinition(session.themeId);
       const colors = definition ? colorsForAppearance(definition, appearance) : null;
