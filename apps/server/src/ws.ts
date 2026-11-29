@@ -47,6 +47,7 @@ import {
   type GitActionProgressEvent,
   type GitManagerServiceError,
   type MessageId,
+  type AcpRegistryConfigureClineProviderInput,
   type AcpRegistryDeleteSessionInput,
   type AcpRegistryDisableProviderInput,
   type AcpRegistryListProvidersInput,
@@ -179,6 +180,7 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
+import * as ClineProviderConfig from "./provider/ClineProviderConfig.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
@@ -1769,6 +1771,52 @@ export const layerWsRpc = (
         return { configured: true } as const;
       });
 
+      const configureClineProvider = Effect.fn("ws.acpRegistry.configureClineProvider")(function* (
+        input: AcpRegistryConfigureClineProviderInput,
+      ) {
+        const instance = yield* providerInstances.getInstance(input.instanceId);
+        const isCline =
+          instance !== undefined &&
+          instance.driverKind === ProviderDriverKind.make("acpRegistry") &&
+          (instance.displayName ?? instance.instanceId).toLowerCase().includes("cline");
+        if (!isCline) {
+          return yield* new AcpRegistryOperationError({
+            reason: "provider_configuration_failed",
+            message: "This provider instance is not Cline.",
+          });
+        }
+        if (!URL.canParse(input.baseUrl)) {
+          return yield* new AcpRegistryOperationError({
+            reason: "provider_configuration_failed",
+            message: "Enter a valid OpenAI-compatible base URL.",
+          });
+        }
+        const url = new URL(input.baseUrl);
+        if (url.protocol !== "http:" && url.protocol !== "https:") {
+          return yield* new AcpRegistryOperationError({
+            reason: "provider_configuration_failed",
+            message: "The base URL must use HTTP or HTTPS.",
+          });
+        }
+        const { filePath } = yield* ClineProviderConfig.writeClineOpenAiCompatibleProvider({
+          apiKey: input.apiKey,
+          baseUrl: input.baseUrl,
+          configDir: input.configDir,
+          model: input.model,
+        }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryOperationError({
+                reason: "provider_configuration_failed",
+                message: "Could not write Cline's provider configuration.",
+                cause,
+              }),
+          ),
+        );
+        yield* providerRegistry.refreshInstance(input.instanceId).pipe(Effect.ignore);
+        return { configured: true as const, filePath };
+      });
+
       const disableAcpRegistryProvider = Effect.fn("ws.acpRegistry.disableProvider")(function* (
         input: AcpRegistryDisableProviderInput,
       ) {
@@ -2444,6 +2492,10 @@ export const layerWsRpc = (
             "provider.instance_id": input.instanceId,
             "project.id": input.projectId,
           }).pipe(Effect.andThen(setAcpRegistryProvider(input))),
+        [WS_METHODS.serverConfigureClineProvider]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.instanceId }).pipe(
+            Effect.andThen(configureClineProvider(input)),
+          ),
         [WS_METHODS.serverDisableAcpRegistryProvider]: (input) =>
           Effect.annotateCurrentSpan({
             "provider.instance_id": input.instanceId,

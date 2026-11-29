@@ -21,6 +21,7 @@ import {
   useState,
 } from "react";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
@@ -566,6 +567,26 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         ) : (
           picker
         )}
+        {props.selectedModels === undefined &&
+        !docked &&
+        (activeEntry?.acpRegistryAgentId === "cline" ||
+          /cline/i.test(activeEntry?.displayName ?? "")) &&
+        props.onOpenProviderSetup !== undefined ? (
+          <div className="border-t px-3 py-2">
+            <Button
+              className="w-full"
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                if (activeEntry === null) return;
+                setIsMenuOpen(false);
+                props.onOpenProviderSetup?.(activeEntry.instanceId);
+              }}
+            >
+              <T>Connect OpenAI-compatible API</T>
+            </Button>
+          </div>
+        ) : null}
         {props.selectedModels === undefined && !docked ? (
           <ChatGptSharingControl provider={activeEntry?.snapshot ?? null} />
         ) : null}

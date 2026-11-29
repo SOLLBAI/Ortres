@@ -106,6 +106,8 @@ import {
   AcpRegistryImportSessionResult,
   AcpRegistryListSessionsInput,
   AcpRegistryListSessionsResult,
+  AcpRegistryConfigureClineProviderInput,
+  AcpRegistryConfigureClineProviderResult,
   AcpRegistryListProvidersInput,
   AcpRegistryListProvidersResult,
   AcpRegistryLogoutInput,
@@ -663,6 +665,7 @@ export const WS_METHODS = {
   serverDeleteAcpRegistrySession: "server.deleteAcpRegistrySession",
   serverListAcpRegistryProviders: "server.listAcpRegistryProviders",
   serverSetAcpRegistryProvider: "server.setAcpRegistryProvider",
+  serverConfigureClineProvider: "server.configureClineProvider",
   serverDisableAcpRegistryProvider: "server.disableAcpRegistryProvider",
   serverLogoutAcpRegistry: "server.logoutAcpRegistry",
   serverGetProcessDiagnostics: "server.getProcessDiagnostics",
@@ -1229,6 +1232,12 @@ const WsServerListAcpRegistryProvidersRpc = Rpc.make(WS_METHODS.serverListAcpReg
 const WsServerSetAcpRegistryProviderRpc = Rpc.make(WS_METHODS.serverSetAcpRegistryProvider, {
   payload: AcpRegistrySetProviderInput,
   success: AcpRegistrySetProviderResult,
+  error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerConfigureClineProviderRpc = Rpc.make(WS_METHODS.serverConfigureClineProvider, {
+  payload: AcpRegistryConfigureClineProviderInput,
+  success: AcpRegistryConfigureClineProviderResult,
   error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
 });
 
@@ -2660,6 +2669,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerDeleteAcpRegistrySessionRpc,
   WsServerListAcpRegistryProvidersRpc,
   WsServerSetAcpRegistryProviderRpc,
+  WsServerConfigureClineProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,
   WsServerLogoutAcpRegistryRpc,
   WsServerGetProcessDiagnosticsRpc,

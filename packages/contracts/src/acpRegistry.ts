@@ -244,6 +244,25 @@ export type AcpRegistrySetProviderInput = typeof AcpRegistrySetProviderInput.Typ
 export const AcpRegistrySetProviderResult = Schema.Struct({ configured: Schema.Literal(true) });
 export type AcpRegistrySetProviderResult = typeof AcpRegistrySetProviderResult.Type;
 
+/** Writes Cline's OpenAI-compatible provider entry to its own configuration directory. */
+export const AcpRegistryConfigureClineProviderInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  apiKey: TrimmedNonEmptyString.check(Schema.isMaxLength(8_192)),
+  baseUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+  model: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  /** Optional CLINE_DIR override; Cline's default is ~/.cline. */
+  configDir: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
+});
+export type AcpRegistryConfigureClineProviderInput =
+  typeof AcpRegistryConfigureClineProviderInput.Type;
+
+export const AcpRegistryConfigureClineProviderResult = Schema.Struct({
+  configured: Schema.Literal(true),
+  filePath: Schema.String,
+});
+export type AcpRegistryConfigureClineProviderResult =
+  typeof AcpRegistryConfigureClineProviderResult.Type;
+
 export const AcpRegistryDisableProviderInput = Schema.Struct({
   instanceId: ProviderInstanceId,
   projectId: ProjectId,
