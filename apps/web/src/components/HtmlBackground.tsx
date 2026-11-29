@@ -55,8 +55,9 @@ export function HtmlBackground() {
     () => false,
   );
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  // Standard schemes are always their default look; only a custom scheme may carry HTML.
+  // Standard schemes are always their default look; only a custom scheme may carry a background.
   const active = setting?.enabled === true && customScheme;
+  const imageBackground = setting?.kind === "image";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hydrates the background store from IndexedDB on mount
   useEffect(() => {
@@ -74,7 +75,7 @@ export function HtmlBackground() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forwards pointer input into the sandboxed iframe
   useEffect(() => {
-    if (!active) return;
+    if (!active || imageBackground) return;
     let lastSentAt = 0;
     const onPointerMove = (event: PointerEvent) => {
       const now = performance.now();
@@ -87,9 +88,27 @@ export function HtmlBackground() {
     };
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     return () => window.removeEventListener("pointermove", onPointerMove);
-  }, [active]);
+  }, [active, imageBackground]);
 
-  if (!active) return null;
+  if (!active || setting === null) return null;
+
+  const style = {
+    opacity: setting.opacity,
+    filter: "blur(var(--theme-effects-blur, 0px))",
+  };
+
+  if (imageBackground) {
+    return (
+      <img
+        alt=""
+        aria-hidden
+        draggable={false}
+        src={setting.html}
+        className="pointer-events-none fixed inset-0 z-0 size-full border-0 object-cover"
+        style={style}
+      />
+    );
+  }
 
   return (
     <iframe
@@ -100,7 +119,7 @@ export function HtmlBackground() {
       referrerPolicy="no-referrer"
       srcDoc={prepareDocument(setting.html)}
       className="pointer-events-none fixed inset-0 z-0 size-full border-0"
-      style={{ opacity: setting.opacity, filter: "blur(var(--theme-effects-blur, 0px))" }}
+      style={style}
     />
   );
 }

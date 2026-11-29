@@ -3,6 +3,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, XIcon } from "lucide-react";
 import { useRouter } from "@tanstack/react-router";
 
+import { backgroundFileKind } from "../lib/backgroundFile";
 import { useCustomSchemeEditStore } from "../customSchemeEditStore";
 import { useActiveSchemeId } from "../hooks/useActiveScheme";
 import {
@@ -63,7 +64,19 @@ type EditMenu = Readonly<{
 
 const MENU_WIDTH = 256;
 const MENU_HEIGHT = 360;
-const MAX_HTML_BYTES = 25 * 1024 * 1024;
+const MAX_BACKGROUND_BYTES = 40 * 1024 * 1024;
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("The file did not contain data."));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("The file could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
 
 function colorInputValue(value: string | undefined): string {
   return value !== undefined && /^#[0-9a-f]{6}/i.test(value)
@@ -533,23 +546,32 @@ export function CustomSchemeEditor() {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (file === undefined) return;
-    if (file.size > MAX_HTML_BYTES) {
+    const kind = backgroundFileKind(file);
+    if (kind === null) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not read file"),
+        description: gt("Choose an HTML or image file."),
+      });
+      return;
+    }
+    if (file.size >= MAX_BACKGROUND_BYTES) {
       toastManager.add({
         type: "error",
         title: gt("File is too large"),
-        description: gt("Choose an HTML file smaller than 25 MB."),
+        description: gt("Choose an HTML or image file smaller than 40 MB."),
       });
       return;
     }
     setHtmlReading(true);
     try {
-      const html = await file.text();
-      saveHtmlBackground(session.themeId, { html, name: file.name });
+      const source = kind === "image" ? await readAsDataUrl(file) : await file.text();
+      saveHtmlBackground(session.themeId, { html: source, kind, name: file.name });
     } catch {
       toastManager.add({
         type: "error",
         title: gt("Could not read file"),
-        description: gt("Try another HTML file."),
+        description: gt("Try another file."),
       });
     } finally {
       setHtmlReading(false);
@@ -695,7 +717,7 @@ export function CustomSchemeEditor() {
             <div className="space-y-1 border-t border-border/70 pt-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">
-                  <T>HTML background</T>
+                  <T>Background file</T>
                 </span>
                 <div className="flex items-center gap-1">
                   {htmlBackground === null ? null : (
@@ -746,7 +768,7 @@ export function CustomSchemeEditor() {
               <input
                 ref={htmlFileRef}
                 type="file"
-                accept=".html,.htm,text/html"
+                accept=".html,.htm,text/html,image/*"
                 className="sr-only"
                 onChange={(event) => void importHtmlBackground(event)}
               />

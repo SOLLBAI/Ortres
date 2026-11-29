@@ -1419,7 +1419,7 @@ export function ThemeEditorPanel({
               </div>
               <p className="text-xs text-muted-foreground">
                 <T>
-                  Paints a gradient behind the app and softens an imported HTML background. The
+                  Paints a gradient behind the app and softens an imported background file. The
                   interface itself stays sharp.
                 </T>
               </p>
