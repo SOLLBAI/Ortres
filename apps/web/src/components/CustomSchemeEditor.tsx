@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, XIcon } from "lucide-react";
+import { useRouter } from "@tanstack/react-router";
 
 import { useCustomSchemeEditStore } from "../customSchemeEditStore";
 import { useActiveSchemeId } from "../hooks/useActiveScheme";
@@ -14,18 +15,29 @@ import { refreshTheme, useRenderedAppearance } from "../hooks/useTheme";
 import {
   buildElementSelector,
   getElementOverrides,
+  transparencyPercentOf,
+  removeElementOverride,
   resetElementOverrides,
   setElementOverride,
 } from "../themeElementOverrides";
-import { getThemeEffects, setThemeEffects } from "../themeEffectsStore";
 import {
   getThemeDefinition,
   type ThemeAppearance,
   type ThemeColorRole,
   type ThemeDefinition,
 } from "../themePalette";
+import { getThemeEffects, setThemeEffects } from "../themeEffectsStore";
 import { inspectThemePaintTargetsAtElement } from "./settings/themeInspector";
 import { getThemeRoleLabel } from "./settings/ThemeColorPicker";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 
@@ -35,6 +47,12 @@ type EditMenu = Readonly<{
   textSelector: string;
   textRole: ThemeColorRole;
   panelSelector: string;
+  /** The panel paints through ::before, so its color must be set there too. */
+  panelPseudo: boolean;
+  /** HTML backgrounds belong to the app backdrop, not to panels like the sidebar or composer. */
+  allowHtmlBackground: boolean;
+  /** The element whose border the Border row recolors, when the panel has one. */
+  borderSelector: string | null;
   panelRole: ThemeColorRole;
 }>;
 
@@ -48,6 +66,71 @@ function colorInputValue(value: string | undefined): string {
     : "#000000";
 }
 
+function isPaintedColor(value: string): boolean {
+  if (!value || value === "transparent") return false;
+  // Computed colors end with their alpha when it is not 1: "rgba(0, 0, 0, 0)" or "... / 0)".
+  const alpha = /[,/]\s*([\d.]+%?)\s*\)$/.exec(value)?.[1];
+  if (alpha === undefined) return true;
+  const amount = alpha.endsWith("%") ? Number.parseFloat(alpha) / 100 : Number.parseFloat(alpha);
+  return amount > 0.02;
+}
+
+/**
+ * The element whose paint is actually visible behind the clicked point: the nearest ancestor with
+ * its own background, or one that paints through a ::before layer (the composer's glass).
+ */
+function findPaintedPanel(start: Element): { element: Element; pseudo: boolean } | null {
+  for (
+    let node: Element | null = start;
+    node !== null && node !== document.body && node !== document.documentElement;
+    node = node.parentElement
+  ) {
+    if (node.closest("[data-custom-edit-ui]")) return null;
+    const style = getComputedStyle(node);
+    if (isPaintedColor(style.backgroundColor)) return { element: node, pseudo: false };
+    const before = getComputedStyle(node, "::before");
+    if (
+      before.content !== "none" &&
+      before.position === "absolute" &&
+      isPaintedColor(before.backgroundColor)
+    ) {
+      return { element: node, pseudo: true };
+    }
+  }
+  return null;
+}
+
+/** The nearest element (self or a few levels up) that draws a visible border. */
+function findBorderedElement(start: Element): Element | null {
+  let node: Element | null = start;
+  for (let depth = 0; node !== null && depth < 6; depth += 1, node = node.parentElement) {
+    if (node === document.body || node === document.documentElement) return null;
+    const style = getComputedStyle(node);
+    const widths = [
+      [style.borderTopWidth, style.borderTopStyle],
+      [style.borderRightWidth, style.borderRightStyle],
+      [style.borderBottomWidth, style.borderBottomStyle],
+      [style.borderLeftWidth, style.borderLeftStyle],
+    ];
+    if (widths.some(([width, kind]) => Number.parseFloat(width ?? "0") > 0 && kind !== "none")) {
+      return node;
+    }
+  }
+  return null;
+}
+
+function rgbToHex(value: string): string | undefined {
+  const match = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(value);
+  if (!match) return undefined;
+  return `#${match
+    .slice(1, 4)
+    .map((part) => Number(part).toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+/** Background blur is stored in px (0-24) by the theme effects; the menu shows it as 0-100%. */
+const MAX_BACKGROUND_BLUR_PX = 24;
+
 function colorsForAppearance(
   theme: ThemeDefinition,
   appearance: ThemeAppearance,
@@ -59,14 +142,42 @@ export function CustomSchemeEditor() {
   const gt = useGT();
   const messages = useMessages();
   const session = useCustomSchemeEditStore((store) => store.session);
-  const end = useCustomSchemeEditStore((store) => store.end);
+  const endSession = useCustomSchemeEditStore((store) => store.end);
   const cancel = useCustomSchemeEditStore((store) => store.cancel);
+  const router = useRouter();
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  // Settings is hidden while editing so the whole app is visible; this is where to go back to.
+  const returnToRef = useRef<string | null>(null);
+  const sessionThemeId = session?.themeId ?? null;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starting an edit session leaves the settings page
+  useEffect(() => {
+    if (sessionThemeId === null) return;
+    const { pathname, href } = router.state.location;
+    if (!pathname.startsWith("/settings")) return;
+    returnToRef.current = href;
+    void router.navigate({ to: "/" });
+  }, [sessionThemeId, router]);
+
+  const returnToSettings = () => {
+    const returnTo = returnToRef.current;
+    returnToRef.current = null;
+    if (returnTo !== null) router.history.push(returnTo);
+  };
+
+  const end = () => {
+    setConfirmCancelOpen(false);
+    endSession();
+    returnToSettings();
+  };
   const appearance = useRenderedAppearance();
   const activeSchemeId = useActiveSchemeId();
   const [menu, setMenu] = useState<EditMenu | null>(null);
   const [menuTextColor, setMenuTextColor] = useState("#000000");
   const [menuPanelColor, setMenuPanelColor] = useState("#000000");
+  /** Panel menu: how see-through the panel is. Backdrop menu: how blurred the app background is. */
   const [blur, setBlur] = useState(0);
+  const [menuBorderColor, setMenuBorderColor] = useState("#000000");
   const [htmlReading, setHtmlReading] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const htmlFileRef = useRef<HTMLInputElement | null>(null);
@@ -74,8 +185,8 @@ export function CustomSchemeEditor() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- choosing another scheme leaves in-place editing
   useEffect(() => {
-    if (session && activeSchemeId !== session.themeId) end();
-  }, [activeSchemeId, session, end]);
+    if (session && activeSchemeId !== session.themeId) endSession();
+  }, [activeSchemeId, session, endSession]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document needs to know while in-place editing owns right-click
   useEffect(() => {
@@ -94,7 +205,6 @@ export function CustomSchemeEditor() {
       const target = event.target;
       if (!(target instanceof Element)) return;
       if (target.closest("[data-custom-edit-ui]")) return;
-      if (target.closest("input, textarea, [contenteditable='true']")) return;
       event.preventDefault();
       if (target.closest("[data-app-menubar], [data-chat-header]")) {
         setMenu(null);
@@ -106,6 +216,7 @@ export function CustomSchemeEditor() {
       let panelSelector: string;
       let textRole: ThemeColorRole;
       let panelRole: ThemeColorRole;
+      let panelPseudo = false;
       if (chromeHeader) {
         // The sidebar brand, environment pill and sidebar toggles share one editable header band.
         const headerSelector = buildElementSelector(chromeHeader);
@@ -115,7 +226,11 @@ export function CustomSchemeEditor() {
         panelRole = "sidebar";
       } else {
         textSelector = buildElementSelector(target);
-        panelSelector = buildElementSelector(targets.background?.element ?? target);
+        const painted = findPaintedPanel(target);
+        panelSelector = buildElementSelector(
+          painted?.element ?? targets.background?.element ?? target,
+        );
+        panelPseudo = painted?.pseudo ?? false;
         textRole = targets.foreground?.role ?? "text";
         panelRole = targets.background?.role ?? "canvas";
       }
@@ -130,38 +245,128 @@ export function CustomSchemeEditor() {
       );
       setMenuTextColor(colorInputValue(textOverride?.value ?? colors?.[textRole]));
       setMenuPanelColor(colorInputValue(panelOverride?.value ?? colors?.[panelRole]));
-      setBlur(getThemeEffects(session.themeId)?.blur ?? 0);
+      const allowHtmlBackground =
+        !panelPseudo &&
+        target.closest(
+          "[data-app-sidebar], [data-chat-composer-form], [data-sidebar-chrome-header]",
+        ) === null;
+      setBlur(
+        allowHtmlBackground
+          ? Math.round(
+              ((getThemeEffects(session.themeId)?.blur ?? 0) / MAX_BACKGROUND_BLUR_PX) * 100,
+            )
+          : transparencyPercentOf(
+              overrides.find(
+                (entry) => entry.selector === panelSelector && entry.property === "backdrop-filter",
+              )?.value,
+            ),
+      );
+      // The sidebar's edge lives on its outer container, and the composer draws its outline with
+      // an ::after ring, so neither is found by walking up from the click; anchor them directly.
+      const sidebarContainer = target
+        .closest("[data-app-sidebar]")
+        ?.closest('[data-slot="sidebar-container"], [data-app-sidebar]');
+      const composerShell = target.closest('[data-slot="composer-shell"]');
+      const borderElement = allowHtmlBackground
+        ? null
+        : (composerShell ?? sidebarContainer ?? findBorderedElement(target));
+      const borderSelector = composerShell
+        ? '[data-slot="composer-shell"]'
+        : sidebarContainer
+          ? "[data-app-sidebar]"
+          : borderElement
+            ? buildElementSelector(borderElement)
+            : null;
+      if (borderElement && borderSelector) {
+        const borderOverride = overrides.find(
+          (entry) => entry.selector === borderSelector && entry.property === "border-color",
+        );
+        const style = getComputedStyle(borderElement, composerShell ? "::after" : undefined);
+        const drawn = [
+          style.borderRightColor,
+          style.borderLeftColor,
+          style.borderTopColor,
+          style.borderBottomColor,
+        ].find(isPaintedColor);
+        setMenuBorderColor(
+          colorInputValue(borderOverride?.value ?? (drawn ? rgbToHex(drawn) : undefined)),
+        );
+      }
       setMenu({
+        allowHtmlBackground,
+        borderSelector,
         x: event.clientX,
         y: event.clientY,
         textSelector,
         textRole,
         panelSelector,
+        panelPseudo,
         panelRole,
       });
     };
+    // While editing, only the editor's own UI takes clicks: any other left click (buttons, links,
+    // the composer) would start real actions and leave the app stuck in edit mode.
+    const isEditorUi = (event: Event) =>
+      event.target instanceof Element && event.target.closest("[data-custom-edit-ui]") !== null;
+    // Only controls that would start a real action are blocked; plain panels and text stay
+    // clickable so a left click anywhere can still dismiss the color menu.
+    const isActionTarget = (event: Event) =>
+      event.target instanceof Element &&
+      event.target.closest(
+        // Inputs and the composer are blocked too: typing would start real actions mid-edit.
+        "button, a[href], input, select, textarea, label, summary, [contenteditable='true'], " +
+          "[role='button'], [role='link'], [role='menuitem'], [role='tab'], [role='option'], " +
+          "[role='checkbox'], [role='switch'], [role='treeitem'], [data-slot='sidebar-menu-button']",
+      ) !== null;
     const onPointerDown = (event: MouseEvent) => {
-      if (menuRef.current === null) return;
-      if (event.target instanceof Node && menuRef.current.contains(event.target)) return;
-      setMenu(null);
+      if (isEditorUi(event)) return;
+      // Close on pointerdown: blocking it suppresses the mousedown that follows.
+      if (event.button !== 2) setMenu(null);
+      if (event.button === 2 || !isActionTarget(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
     };
+    const onClickBlock = (event: MouseEvent) => {
+      if (isEditorUi(event) || event.button === 2 || !isActionTarget(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const blockedEvents = ["pointerdown", "mousedown"] as const;
+    const blockedClicks = ["click", "dblclick", "auxclick", "pointerup", "mouseup"] as const;
+    const isTextEntry = (target: EventTarget | null) =>
+      target instanceof Element &&
+      target.closest("[data-custom-edit-ui]") === null &&
+      target.closest("input, textarea, select, [contenteditable='true']") !== null;
+    // Something may already have focus when editing starts; drop it so nothing takes keystrokes.
+    if (isTextEntry(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    const onTypeBlock = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key === "Escape") return;
+      if (!isTextEntry(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const blockedTyping = ["keydown", "keypress", "beforeinput", "paste", "drop"] as const;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (menu !== null) {
         setMenu(null);
         return;
       }
-      end();
+      setConfirmCancelOpen(true);
     };
     document.addEventListener("contextmenu", onContextMenu, true);
-    document.addEventListener("mousedown", onPointerDown, true);
+    for (const type of blockedEvents) window.addEventListener(type, onPointerDown, true);
+    for (const type of blockedClicks) window.addEventListener(type, onClickBlock, true);
     window.addEventListener("keydown", onKeyDown);
+    for (const type of blockedTyping) window.addEventListener(type, onTypeBlock, true);
     return () => {
+      for (const type of blockedTyping) window.removeEventListener(type, onTypeBlock, true);
       document.removeEventListener("contextmenu", onContextMenu, true);
-      document.removeEventListener("mousedown", onPointerDown, true);
+      for (const type of blockedEvents) window.removeEventListener(type, onPointerDown, true);
+      for (const type of blockedClicks) window.removeEventListener(type, onClickBlock, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [session, menu, end, appearance]);
+  }, [session, menu, appearance]);
 
   if (session === null) return null;
 
@@ -176,6 +381,14 @@ export function CustomSchemeEditor() {
     if (menu === null) return;
     setMenuPanelColor(value);
     setElementOverride(session.themeId, menu.panelSelector, "background-color", value);
+    if (menu.panelPseudo) {
+      setElementOverride(
+        session.themeId,
+        `${menu.panelSelector}::before`,
+        "background-color",
+        value,
+      );
+    }
     refreshTheme();
   };
 
@@ -183,6 +396,11 @@ export function CustomSchemeEditor() {
     if (menu === null) return;
     resetElementOverrides(session.themeId, menu.textSelector);
     resetElementOverrides(session.themeId, menu.panelSelector);
+    resetElementOverrides(session.themeId, `${menu.panelSelector}::before`);
+    if (menu.borderSelector) {
+      removeElementOverride(session.themeId, menu.borderSelector, "border-color");
+    }
+    if (!menu.allowHtmlBackground) setBlur(0);
     const definition = getThemeDefinition(session.themeId);
     const colors = definition ? colorsForAppearance(definition, appearance) : null;
     setMenuTextColor(colorInputValue(colors?.[menu.textRole]));
@@ -190,19 +408,58 @@ export function CustomSchemeEditor() {
     refreshTheme();
   };
 
-  const updateBlur = (next: number) => {
+  const applyBorderColor = (value: string) => {
+    if (menu === null || menu.borderSelector === null) return;
+    setMenuBorderColor(value);
+    setElementOverride(session.themeId, menu.borderSelector, "border-color", value);
+    refreshTheme();
+  };
+
+  /** Panels: 100% makes the panel's fill fully see-through; what is behind shows as is. */
+  const updateTransparency = (next: number) => {
+    if (menu === null) return;
+    setBlur(next);
+    if (next > 0) {
+      setElementOverride(session.themeId, menu.panelSelector, "backdrop-filter", `${next}%`);
+      // Transparency fades the panel's fill, so pin its current color as that fill.
+      const hasFill = getElementOverrides(session.themeId).some(
+        (entry) => entry.selector === menu.panelSelector && entry.property === "background-color",
+      );
+      if (!hasFill) {
+        setElementOverride(session.themeId, menu.panelSelector, "background-color", menuPanelColor);
+        if (menu.panelPseudo) {
+          setElementOverride(
+            session.themeId,
+            `${menu.panelSelector}::before`,
+            "background-color",
+            menuPanelColor,
+          );
+        }
+      }
+    } else {
+      removeElementOverride(session.themeId, menu.panelSelector, "backdrop-filter");
+    }
+    refreshTheme();
+  };
+
+  /** App background: blurs the HTML background and gradient behind every panel. */
+  const updateBackgroundBlur = (next: number) => {
     setBlur(next);
     const current = getThemeEffects(session.themeId);
+    const px = Math.round((next / 100) * MAX_BACKGROUND_BLUR_PX);
     setThemeEffects(session.themeId, {
       ...(current?.gradient ? { gradient: current.gradient } : {}),
-      ...(next ? { blur: next } : {}),
+      ...(px ? { blur: px } : {}),
     });
     refreshTheme();
   };
 
   const cancelSession = () => {
+    setConfirmCancelOpen(false);
+    setMenu(null);
     cancel();
     refreshTheme();
+    returnToSettings();
   };
 
   const importHtmlBackground = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -245,7 +502,7 @@ export function CustomSchemeEditor() {
         <span className="hidden text-muted-foreground sm:inline">
           <T>Right-click a panel or text to change it</T>
         </span>
-        <Button size="xs" variant="ghost" onClick={cancelSession}>
+        <Button size="xs" variant="ghost" onClick={() => setConfirmCancelOpen(true)}>
           <XIcon />
           <T>Cancel</T>
         </Button>
@@ -254,6 +511,30 @@ export function CustomSchemeEditor() {
           <T>Done</T>
         </Button>
       </div>
+
+      <AlertDialog open={confirmCancelOpen} onOpenChange={setConfirmCancelOpen}>
+        <AlertDialogPopup data-custom-edit-ui="">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <T>Discard your changes?</T>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>
+                Are you sure you want to cancel? Your changes to this color scheme have not been
+                saved and will be lost.
+              </T>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Keep editing</T>
+            </AlertDialogClose>
+            <Button variant="destructive" onClick={cancelSession}>
+              <T>Discard changes</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
 
       {menu === null ? null : (
         <div
@@ -276,81 +557,95 @@ export function CustomSchemeEditor() {
             label={gt("Background")}
             onChange={applyPanelColor}
           />
+          {menu.borderSelector === null ? null : (
+            <ColorRow
+              color={menuBorderColor}
+              hint={gt("Panel edge")}
+              label={gt("Border")}
+              onChange={applyBorderColor}
+            />
+          )}
           <div className="flex items-center gap-2 border-t border-border/70 pt-2">
             <span className="min-w-12 text-xs text-muted-foreground">
-              <T>Blur</T>
+              {menu.allowHtmlBackground ? <T>Background blur</T> : <T>Transparency</T>}
             </span>
             <input
               type="range"
               min={0}
-              max={24}
-              step={1}
+              max={100}
+              step={5}
               value={blur}
-              aria-label={gt("Background blur")}
+              aria-label={menu.allowHtmlBackground ? gt("Background blur") : gt("Transparency")}
               className="settings-slider min-w-0 flex-1"
-              onChange={(event) => updateBlur(Number(event.currentTarget.value))}
+              onChange={(event) =>
+                menu.allowHtmlBackground
+                  ? updateBackgroundBlur(Number(event.currentTarget.value))
+                  : updateTransparency(Number(event.currentTarget.value))
+              }
             />
-            <output className="min-w-8 text-right font-mono text-xs tabular-nums">{blur}px</output>
+            <output className="min-w-8 text-right font-mono text-xs tabular-nums">{blur}%</output>
           </div>
-          <div className="space-y-1 border-t border-border/70 pt-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted-foreground">
-                <T>HTML background</T>
-              </span>
-              <div className="flex items-center gap-1">
-                {htmlBackground === null ? null : (
+          {menu.allowHtmlBackground ? (
+            <div className="space-y-1 border-t border-border/70 pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">
+                  <T>HTML background</T>
+                </span>
+                <div className="flex items-center gap-1">
+                  {htmlBackground === null ? null : (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => removeHtmlBackground(session.themeId)}
+                    >
+                      <T>Remove</T>
+                    </Button>
+                  )}
                   <Button
                     size="xs"
                     variant="ghost"
-                    onClick={() => removeHtmlBackground(session.themeId)}
+                    disabled={htmlReading}
+                    onClick={() => htmlFileRef.current?.click()}
                   >
-                    <T>Remove</T>
+                    {htmlBackground === null ? <T>Choose file</T> : <T>Change</T>}
                   </Button>
-                )}
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={htmlReading}
-                  onClick={() => htmlFileRef.current?.click()}
-                >
-                  {htmlBackground === null ? <T>Choose file</T> : <T>Change</T>}
-                </Button>
+                </div>
               </div>
+              {htmlBackground === null ? null : (
+                <>
+                  <p className="truncate text-2xs text-muted-foreground">{htmlBackground.name}</p>
+                  <label className="flex items-center gap-2 text-2xs text-muted-foreground">
+                    <T>Opacity</T>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      step={5}
+                      value={Math.round(htmlBackground.opacity * 100)}
+                      aria-label={gt("Background opacity")}
+                      className="settings-slider min-w-0 flex-1"
+                      onChange={(event) =>
+                        setHtmlBackgroundOpacity(
+                          session.themeId,
+                          Number(event.currentTarget.value) / 100,
+                        )
+                      }
+                    />
+                    <output className="min-w-8 text-right font-mono tabular-nums">
+                      {Math.round(htmlBackground.opacity * 100)}%
+                    </output>
+                  </label>
+                </>
+              )}
+              <input
+                ref={htmlFileRef}
+                type="file"
+                accept=".html,.htm,text/html"
+                className="sr-only"
+                onChange={(event) => void importHtmlBackground(event)}
+              />
             </div>
-            {htmlBackground === null ? null : (
-              <>
-                <p className="truncate text-2xs text-muted-foreground">{htmlBackground.name}</p>
-                <label className="flex items-center gap-2 text-2xs text-muted-foreground">
-                  <T>Opacity</T>
-                  <input
-                    type="range"
-                    min={10}
-                    max={100}
-                    step={5}
-                    value={Math.round(htmlBackground.opacity * 100)}
-                    aria-label={gt("Background opacity")}
-                    className="settings-slider min-w-0 flex-1"
-                    onChange={(event) =>
-                      setHtmlBackgroundOpacity(
-                        session.themeId,
-                        Number(event.currentTarget.value) / 100,
-                      )
-                    }
-                  />
-                  <output className="min-w-8 text-right font-mono tabular-nums">
-                    {Math.round(htmlBackground.opacity * 100)}%
-                  </output>
-                </label>
-              </>
-            )}
-            <input
-              ref={htmlFileRef}
-              type="file"
-              accept=".html,.htm,text/html"
-              className="sr-only"
-              onChange={(event) => void importHtmlBackground(event)}
-            />
-          </div>
+          ) : null}
           <div className="flex items-center justify-between gap-2">
             <p className="text-2xs text-muted-foreground">
               <T>Only this element changes.</T>
