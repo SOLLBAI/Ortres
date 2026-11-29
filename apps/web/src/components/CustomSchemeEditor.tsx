@@ -39,6 +39,7 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { Switch } from "./ui/switch";
 import { toastManager } from "./ui/toast";
 
 type EditMenu = Readonly<{
@@ -51,6 +52,8 @@ type EditMenu = Readonly<{
   panelPseudo: boolean;
   /** HTML backgrounds belong to the app backdrop, not to panels like the sidebar or composer. */
   allowHtmlBackground: boolean;
+  /** The app or chat header: only transparency is editable, so text and fill stay standard. */
+  headerOnly: boolean;
   /** The element whose border the Border row recolors, when the panel has one. */
   borderSelector: string | null;
   panelRole: ThemeColorRole;
@@ -178,6 +181,7 @@ export function CustomSchemeEditor() {
   /** Panel menu: how see-through the panel is. Backdrop menu: how blurred the app background is. */
   const [blur, setBlur] = useState(0);
   const [menuBorderColor, setMenuBorderColor] = useState("#000000");
+  const [menuBorderEnabled, setMenuBorderEnabled] = useState(true);
   const [htmlReading, setHtmlReading] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const htmlFileRef = useRef<HTMLInputElement | null>(null);
@@ -206,18 +210,23 @@ export function CustomSchemeEditor() {
       if (!(target instanceof Element)) return;
       if (target.closest("[data-custom-edit-ui]")) return;
       event.preventDefault();
-      if (target.closest("[data-app-menubar], [data-chat-header]")) {
-        setMenu(null);
-        return;
-      }
       const targets = inspectThemePaintTargetsAtElement(target);
+      const appHeader = target.closest("[data-app-menubar], [data-chat-header]");
       const chromeHeader = target.closest("[data-sidebar-chrome-header]");
+      const headerOnly = appHeader !== null;
       let textSelector: string;
       let panelSelector: string;
       let textRole: ThemeColorRole;
       let panelRole: ThemeColorRole;
       let panelPseudo = false;
-      if (chromeHeader) {
+      if (appHeader) {
+        // The header keeps its standard text and fill; only its transparency is editable.
+        const headerSelector = buildElementSelector(appHeader);
+        textSelector = headerSelector;
+        panelSelector = headerSelector;
+        textRole = "text";
+        panelRole = "canvas";
+      } else if (chromeHeader) {
         // The sidebar brand, environment pill and sidebar toggles share one editable header band.
         const headerSelector = buildElementSelector(chromeHeader);
         textSelector = `${headerSelector} *`;
@@ -244,8 +253,20 @@ export function CustomSchemeEditor() {
         (entry) => entry.selector === panelSelector && entry.property === "background-color",
       );
       setMenuTextColor(colorInputValue(textOverride?.value ?? colors?.[textRole]));
-      setMenuPanelColor(colorInputValue(panelOverride?.value ?? colors?.[panelRole]));
+      if (appHeader) {
+        // Header transparency pins the fill it already paints, so the alpha starts from that.
+        setMenuPanelColor(
+          colorInputValue(
+            panelOverride?.value ??
+              rgbToHex(getComputedStyle(appHeader).backgroundColor) ??
+              colors?.[panelRole],
+          ),
+        );
+      } else {
+        setMenuPanelColor(colorInputValue(panelOverride?.value ?? colors?.[panelRole]));
+      }
       const allowHtmlBackground =
+        !headerOnly &&
         !panelPseudo &&
         target.closest(
           "[data-app-sidebar], [data-chat-composer-form], [data-sidebar-chrome-header]",
@@ -267,34 +288,52 @@ export function CustomSchemeEditor() {
         .closest("[data-app-sidebar]")
         ?.closest('[data-slot="sidebar-container"], [data-app-sidebar]');
       const composerShell = target.closest('[data-slot="composer-shell"]');
-      const borderElement = allowHtmlBackground
+      const borderElement =
+        allowHtmlBackground || headerOnly
+          ? null
+          : (composerShell ?? sidebarContainer ?? findBorderedElement(target));
+      const borderSelector = headerOnly
         ? null
-        : (composerShell ?? sidebarContainer ?? findBorderedElement(target));
-      const borderSelector = composerShell
-        ? '[data-slot="composer-shell"]'
-        : sidebarContainer
-          ? "[data-app-sidebar]"
-          : borderElement
-            ? buildElementSelector(borderElement)
-            : null;
+        : composerShell
+          ? '[data-slot="composer-shell"]'
+          : sidebarContainer
+            ? "[data-app-sidebar]"
+            : borderElement
+              ? buildElementSelector(borderElement)
+              : null;
       if (borderElement && borderSelector) {
         const borderOverride = overrides.find(
           (entry) => entry.selector === borderSelector && entry.property === "border-color",
         );
-        const style = getComputedStyle(borderElement, composerShell ? "::after" : undefined);
+        // The composer draws its ring on the host's ::after layer, not on the shell itself.
+        const composerHost = composerShell?.querySelector('[data-slot="composer-host"]');
+        const style = getComputedStyle(
+          composerShell ? (composerHost ?? borderElement) : borderElement,
+          composerShell ? "::after" : undefined,
+        );
         const drawn = [
           style.borderRightColor,
           style.borderLeftColor,
           style.borderTopColor,
           style.borderBottomColor,
         ].find(isPaintedColor);
+        const storedBorder = borderOverride?.value;
+        const fallbackBorder = drawn ? rgbToHex(drawn) : undefined;
         setMenuBorderColor(
-          colorInputValue(borderOverride?.value ?? (drawn ? rgbToHex(drawn) : undefined)),
+          colorInputValue(
+            storedBorder !== undefined && storedBorder !== "transparent"
+              ? storedBorder
+              : fallbackBorder,
+          ),
         );
+        setMenuBorderEnabled(borderOverride?.value !== "transparent");
+      } else {
+        setMenuBorderEnabled(true);
       }
       setMenu({
         allowHtmlBackground,
         borderSelector,
+        headerOnly,
         x: event.clientX,
         y: event.clientY,
         textSelector,
@@ -399,6 +438,7 @@ export function CustomSchemeEditor() {
     resetElementOverrides(session.themeId, `${menu.panelSelector}::before`);
     if (menu.borderSelector) {
       removeElementOverride(session.themeId, menu.borderSelector, "border-color");
+      setMenuBorderEnabled(true);
     }
     if (!menu.allowHtmlBackground) setBlur(0);
     const definition = getThemeDefinition(session.themeId);
@@ -411,7 +451,21 @@ export function CustomSchemeEditor() {
   const applyBorderColor = (value: string) => {
     if (menu === null || menu.borderSelector === null) return;
     setMenuBorderColor(value);
+    setMenuBorderEnabled(true);
     setElementOverride(session.themeId, menu.borderSelector, "border-color", value);
+    refreshTheme();
+  };
+
+  /** Turning the border off keeps the panel in border mode but paints its edge transparent. */
+  const setBorderEnabled = (enabled: boolean) => {
+    if (menu === null || menu.borderSelector === null) return;
+    setMenuBorderEnabled(enabled);
+    setElementOverride(
+      session.themeId,
+      menu.borderSelector,
+      "border-color",
+      enabled ? menuBorderColor : "transparent",
+    );
     refreshTheme();
   };
 
@@ -545,29 +599,58 @@ export function CustomSchemeEditor() {
           role="dialog"
           style={{ left, top }}
         >
-          <ColorRow
-            color={menuTextColor}
-            hint={getThemeRoleLabel(menu.textRole, messages)}
-            label={gt("Text")}
-            onChange={applyTextColor}
-          />
-          <ColorRow
-            color={menuPanelColor}
-            hint={getThemeRoleLabel(menu.panelRole, messages)}
-            label={gt("Background")}
-            onChange={applyPanelColor}
-          />
-          {menu.borderSelector === null ? null : (
-            <ColorRow
-              color={menuBorderColor}
-              hint={gt("Panel edge")}
-              label={gt("Border")}
-              onChange={applyBorderColor}
-            />
+          {menu.headerOnly ? null : (
+            <>
+              <ColorRow
+                color={menuTextColor}
+                hint={getThemeRoleLabel(menu.textRole, messages)}
+                label={gt("Text")}
+                onChange={applyTextColor}
+              />
+              <ColorRow
+                color={menuPanelColor}
+                hint={getThemeRoleLabel(menu.panelRole, messages)}
+                label={gt("Background")}
+                onChange={applyPanelColor}
+              />
+              {menu.borderSelector === null ? null : (
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate">
+                      <T>Border</T>
+                    </span>
+                    <span className="truncate text-2xs text-muted-foreground">
+                      <T>Panel edge</T>
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    <input
+                      type="color"
+                      aria-label={gt("Border color")}
+                      className="h-7 w-10 cursor-pointer rounded border border-border bg-transparent p-0 disabled:cursor-default disabled:opacity-40"
+                      disabled={!menuBorderEnabled}
+                      value={menuBorderColor}
+                      onChange={(event) => applyBorderColor(event.currentTarget.value)}
+                    />
+                    <Switch
+                      aria-label={gt("Show border")}
+                      checked={menuBorderEnabled}
+                      onCheckedChange={setBorderEnabled}
+                    />
+                  </span>
+                </div>
+              )}
+            </>
           )}
           <div className="flex items-center gap-2 border-t border-border/70 pt-2">
             <span className="min-w-12 text-xs text-muted-foreground">
-              {menu.allowHtmlBackground ? <T>Background blur</T> : <T>Transparency</T>}
+              {menu.headerOnly ? (
+                <T>Header transparency</T>
+              ) : menu.allowHtmlBackground ? (
+                <T>Background blur</T>
+              ) : (
+                <T>Transparency</T>
+              )}
             </span>
             <input
               type="range"
@@ -575,7 +658,13 @@ export function CustomSchemeEditor() {
               max={100}
               step={5}
               value={blur}
-              aria-label={menu.allowHtmlBackground ? gt("Background blur") : gt("Transparency")}
+              aria-label={
+                menu.headerOnly
+                  ? gt("Header transparency")
+                  : menu.allowHtmlBackground
+                    ? gt("Background blur")
+                    : gt("Transparency")
+              }
               className="settings-slider min-w-0 flex-1"
               onChange={(event) =>
                 menu.allowHtmlBackground
