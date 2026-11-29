@@ -244,6 +244,56 @@ it("lists a model reported twice by one provider once, with contiguous jump shor
   );
 });
 
+it("keeps the provider rail visible and scopes search to the selected provider", async () => {
+  const entries = deriveProviderInstanceEntries(
+    ["Claude", "Codex"].map((name) => ({
+      instanceId: ProviderInstanceId.make(name.toLowerCase()),
+      driver: ProviderDriverKind.make(name === "Claude" ? "claudeAgent" : "codex"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready" as const,
+      auth: { status: "authenticated" as const },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: name.toLowerCase(), name: `${name} model`, isCustom: false, capabilities: {} },
+      ],
+      slashCommands: [],
+      skills: [],
+    })),
+  );
+  const claude = entries.find((entry) => entry.instanceId === "claude")!;
+  const codex = entries.find((entry) => entry.instanceId === "codex")!;
+  const options = new Map([
+    [claude.instanceId, [{ slug: "claude", name: "Claude model" }]],
+    [codex.instanceId, [{ slug: "codex", name: "Codex model" }]],
+  ]);
+
+  await using screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={claude.instanceId}
+      model="claude"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={options}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const search = page.getByPlaceholder("Search models...");
+  const rail = page.getByRole("toolbar", { name: "Providers" });
+  await expect.element(rail).toBeVisible();
+
+  await search.fill("Codex");
+  await expect.element(rail).toBeVisible();
+  await expect.element(page.getByRole("option", { name: /Codex model/ })).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: /^Codex/ }).click();
+  await expect.element(page.getByRole("option", { name: /Codex model/ })).toBeVisible();
+});
+
 it("opens on the active provider when every favorite belongs to a disabled provider", async () => {
   const entries = deriveProviderInstanceEntries(
     ["Codex", "Claude"].map((name) => ({
