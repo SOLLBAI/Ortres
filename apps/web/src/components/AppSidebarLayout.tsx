@@ -40,6 +40,7 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import { AppMenubar } from "./AppMenubar";
+import { AppRail } from "./AppRail";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
@@ -48,6 +49,7 @@ import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
+  APP_RAIL_WIDTH,
   clampThreadSidebarWidth,
   resolveInitialThreadSidebarWidth,
   resolveThreadSidebarMaximumWidth,
@@ -442,7 +444,10 @@ export function AppSidebarLayout({
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
   const [brandWidth, setBrandWidth] = useState(0);
   const sidebarMinimumWidth = resolveThreadSidebarMinimumWidth(brandWidth);
-  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(viewportWidth, sidebarMinimumWidth);
+  const sidebarMaximumWidth = resolveThreadSidebarMaximumWidth(
+    viewportWidth - APP_RAIL_WIDTH,
+    sidebarMinimumWidth,
+  );
   const resetSidebarWidth = () => {
     try {
       removeLocalStorageItem(THREAD_SIDEBAR_WIDTH_STORAGE_KEY);
@@ -479,6 +484,7 @@ export function AppSidebarLayout({
         <div className="flex min-h-0 min-w-0 flex-1">
           {showSidebar ? (
             <>
+              <AppRail />
               <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
               <Sidebar
                 side="left"
@@ -492,7 +498,8 @@ export function AppSidebarLayout({
                   minWidth: sidebarMinimumWidth,
                   shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
                     nextWidth <= currentWidth ||
-                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                    wrapper.clientWidth - APP_RAIL_WIDTH - nextWidth >=
+                      THREAD_MAIN_CONTENT_MIN_WIDTH,
                   storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
                   onResize: setSidebarWidth,
                 }}

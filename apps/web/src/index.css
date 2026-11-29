@@ -121,6 +121,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
+  /* Fixed activity rail left of the thread sidebar (see AppRail.tsx). */
+  --app-rail-width: 3.5rem;
   --workspace-controls-top: 0px;
   --workspace-controls-left: calc(env(safe-area-inset-left) + 0.75rem);
   --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
@@ -2821,6 +2823,25 @@ html[data-custom-scheme="true"] [data-chat-header] {
 
 [data-app-shell-menubar] [data-sidebar-control] {
   top: calc(var(--workspace-controls-top) + var(--app-menubar-height));
+}
+
+/* The activity rail sits left of the fixed sidebar, so shift the sidebar and its toggle. */
+@media (min-width: 768px) {
+  [data-app-shell-menubar]:has([data-app-rail])
+    [data-slot="sidebar"][data-side="left"]
+    [data-slot="sidebar-container"] {
+    left: var(--app-rail-width);
+  }
+
+  [data-app-shell-menubar]:has([data-app-rail])
+    [data-slot="sidebar"][data-side="left"][data-collapsible="offcanvas"]
+    [data-slot="sidebar-container"] {
+    left: calc(var(--app-rail-width) - var(--sidebar-width));
+  }
+
+  [data-app-shell-menubar]:has([data-app-rail]) [data-sidebar-control] {
+    left: calc(var(--workspace-controls-left) + var(--app-rail-width));
+  }
 }
 
 /* Route pages size to the viewport; below the global menubar they must fill the remaining row instead. */

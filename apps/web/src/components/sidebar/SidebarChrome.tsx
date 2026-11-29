@@ -199,7 +199,7 @@ function SidebarUtilityItem({
   onClick: () => void;
 }) {
   return (
-    <SidebarMenuItem className="shrink-0">
+    <SidebarMenuItem className="shrink-0 md:hidden">
       <Tooltip>
         <TooltipTrigger
           render={
@@ -260,7 +260,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   return (
     <SidebarMenu className="flex-row items-center">
       {isOnUtilityPage ? (
-        <SidebarMenuItem className="min-w-0 flex-1">
+        <SidebarMenuItem className="min-w-0 flex-1 md:hidden">
           <SidebarMenuButton onClick={handleBackClick}>
             <ArrowLeftIcon />
             <span>
