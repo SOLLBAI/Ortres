@@ -130,6 +130,7 @@ import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as AgentAssetsScanner from "./agentAssets/AgentAssetsScanner.ts";
+import * as MarketplaceManager from "./marketplace/MarketplaceManager.ts";
 import * as HarnessDiscovery from "./provider/HarnessDiscovery.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
@@ -859,6 +860,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(InferenceDiscovery.layer),
     Layer.provideMerge(HarnessDiscovery.layer),
     Layer.provideMerge(AgentAssetsScanner.layer),
+    Layer.provideMerge(MarketplaceManager.layer),
     // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
     // reference, so the runtime layer shares it.
     Layer.provideMerge(ProviderInstallationGate.layer),

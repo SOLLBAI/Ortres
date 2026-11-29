@@ -1871,6 +1871,79 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    listMarketplace: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:marketplace:list",
+      tag: WS_METHODS.marketplaceList,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    installMarketplaceItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:marketplace:install",
+      tag: WS_METHODS.marketplaceInstall,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.itemId]),
+      },
+    }),
+    configureMarketplaceItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:marketplace:configure",
+      tag: WS_METHODS.marketplaceConfigure,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.itemId]),
+      },
+    }),
+    assignMarketplaceItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:marketplace:assign",
+      tag: WS_METHODS.marketplaceAssign,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.itemId]),
+      },
+    }),
+    setMarketplaceEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:marketplace:set-enabled",
+      tag: WS_METHODS.marketplaceSetEnabled,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.itemId]),
+      },
+    }),
+    setMarketplaceTool: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:marketplace:set-tool",
+      tag: WS_METHODS.marketplaceSetTool,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.itemId, input.toolName]),
+      },
+    }),
+    testMarketplaceItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:marketplace:test",
+      tag: WS_METHODS.marketplaceTest,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.itemId]),
+      },
+    }),
+    updateMarketplaceItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:marketplace:update",
+      tag: WS_METHODS.marketplaceUpdate,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.itemId]),
+      },
+    }),
+    uninstallMarketplaceItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:marketplace:uninstall",
+      tag: WS_METHODS.marketplaceUninstall,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.itemId]),
+      },
+    }),
     getInferenceUsage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:inference-usage",
       tag: WS_METHODS.serverGetInferenceUsage,

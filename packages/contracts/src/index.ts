@@ -18,6 +18,7 @@ export * from "./provider.ts";
 export * from "./providerInstance.ts";
 export * from "./inference.ts";
 export * from "./agentAssets.ts";
+export * from "./marketplace.ts";
 export * from "./harness.ts";
 export * from "./localEngines.ts";
 export * from "./providerSetup.ts";
