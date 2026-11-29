@@ -1949,6 +1949,27 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
+  const CLINE_THINKING_LEVELS = new Set(["none", "low", "medium", "high", "xhigh"]);
+
+  const isClineLaunch = (agentId: string, command: string) =>
+    /cline/i.test(agentId) || /(^|[\\/])cline(?:\.cmd|\.ps1|\.exe)?$/i.test(command);
+
+  /**
+   * Cline takes its reasoning budget as a launch flag, not an ACP session option; append it only
+   * for a Cline executable so other registry agents never see an unknown argument.
+   */
+  const withClineThinking = (
+    args: ReadonlyArray<string>,
+    agentId: string,
+    command: string,
+    thinking: string,
+  ) => {
+    const level = thinking.trim().toLowerCase();
+    return CLINE_THINKING_LEVELS.has(level) && isClineLaunch(agentId, command)
+      ? [...args, "--thinking", level]
+      : args;
+  };
+
   const resolveWithRegistry = Effect.fn("AcpRegistryCatalog.resolveWithRegistry")(function* (
     settings: AcpRegistrySettings,
     cwd: string,
@@ -2001,6 +2022,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       );
       args = distribution.args;
     }
+    args = withClineThinking(args, agent.id, command, settings.thinking);
 
     const baseSpawnEnvironment = {
       ...effectiveEnvironment,
@@ -2056,7 +2078,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
           distribution: "local",
           spawn: {
             command: absoluteCommand,
-            args: settings.commandArgs,
+            args: withClineThinking(
+              settings.commandArgs,
+              settings.agentId,
+              absoluteCommand,
+              settings.thinking,
+            ),
             cwd,
             env,
             shell: false,
