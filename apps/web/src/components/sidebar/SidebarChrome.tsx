@@ -48,43 +48,35 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 
   return (
     <div
-      className={cn(
-        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
-        isElectron && "drag-region",
-      )}
+      className={cn("relative flex shrink-0 flex-col gap-1 pr-3 pb-1", isElectron && "drag-region")}
       data-sidebar-chrome-header=""
     >
-      <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
-        <SidebarTrigger
-          className="relative top-auto translate-y-0"
-          aria-label={gt("Toggle main sidebar")}
-        />
-      </div>
-      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
-          <SidebarBrand onBackdrop={false} />
-          <div className="flex items-center gap-1">
-            <Button
-              className="whitespace-nowrap"
-              disabled={newThreadDisabled}
-              size="compact"
-              variant="secondary"
-              onClick={onNewThread}
-            >
-              <SquarePenIcon className="size-3.5" />
-              <T>New thread</T>
-            </Button>
-            <Button
-              className="whitespace-nowrap"
-              size="compact"
-              variant="ghost"
-              onClick={onNewProject}
-            >
-              <FolderPlusIcon className="size-3.5" />
-              <T>New project</T>
-            </Button>
-          </div>
+      <div className="flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2">
+        <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
+          <SidebarTrigger
+            className="relative top-auto translate-y-0"
+            aria-label={gt("Toggle main sidebar")}
+          />
         </div>
+        <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center gap-x-2 overflow-hidden py-0.5">
+          <SidebarBrand onBackdrop={false} />
+        </div>
+      </div>
+      <div className="relative z-10 flex w-full flex-col gap-1 px-2">
+        <Button
+          className="w-full"
+          disabled={newThreadDisabled}
+          size="compact"
+          variant="secondary"
+          onClick={onNewThread}
+        >
+          <SquarePenIcon className="size-3.5" />
+          <T>New thread</T>
+        </Button>
+        <Button className="w-full" size="compact" variant="ghost" onClick={onNewProject}>
+          <FolderPlusIcon className="size-3.5" />
+          <T>New project</T>
+        </Button>
       </div>
     </div>
   );
