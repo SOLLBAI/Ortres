@@ -3,6 +3,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, XIcon } from "lucide-react";
 import { useRouter } from "@tanstack/react-router";
 
+import { backgroundFileKind } from "../lib/backgroundFile";
 import { useCustomSchemeEditStore } from "../customSchemeEditStore";
 import { useActiveSchemeId } from "../hooks/useActiveScheme";
 import {
@@ -54,6 +55,8 @@ type EditMenu = Readonly<{
   allowHtmlBackground: boolean;
   /** The app or chat header: only transparency is editable, so text and fill stay standard. */
   headerOnly: boolean;
+  /** The activity rail beside the sidebar; like the header, only transparency is editable. */
+  railOnly: boolean;
   /** The element whose border the Border row recolors, when the panel has one. */
   borderSelector: string | null;
   panelRole: ThemeColorRole;
@@ -61,7 +64,19 @@ type EditMenu = Readonly<{
 
 const MENU_WIDTH = 256;
 const MENU_HEIGHT = 360;
-const MAX_HTML_BYTES = 25 * 1024 * 1024;
+const MAX_BACKGROUND_BYTES = 40 * 1024 * 1024;
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("The file did not contain data."));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("The file could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
 
 function colorInputValue(value: string | undefined): string {
   return value !== undefined && /^#[0-9a-f]{6}/i.test(value)
@@ -211,7 +226,11 @@ export function CustomSchemeEditor() {
       if (target.closest("[data-custom-edit-ui]")) return;
       event.preventDefault();
       const targets = inspectThemePaintTargetsAtElement(target);
-      const appHeader = target.closest("[data-app-menubar], [data-chat-header]");
+      const menubar = target.closest("[data-app-menubar]");
+      const chatHeader = target.closest("[data-chat-header]");
+      const rail = target.closest("[data-app-rail]");
+      const appHeader = menubar ?? chatHeader ?? rail;
+      const railOnly = rail !== null;
       const chromeHeader = target.closest("[data-sidebar-chrome-header]");
       const headerOnly = appHeader !== null;
       let textSelector: string;
@@ -220,7 +239,7 @@ export function CustomSchemeEditor() {
       let panelRole: ThemeColorRole;
       let panelPseudo = false;
       if (appHeader) {
-        // The header keeps its standard text and fill; only its transparency is editable.
+        // The header keeps its standard text and fill; only transparency and its edge are editable.
         const headerSelector = buildElementSelector(appHeader);
         textSelector = headerSelector;
         panelSelector = headerSelector;
@@ -288,19 +307,25 @@ export function CustomSchemeEditor() {
         .closest("[data-app-sidebar]")
         ?.closest('[data-slot="sidebar-container"], [data-app-sidebar]');
       const composerShell = target.closest('[data-slot="composer-shell"]');
-      const borderElement =
-        allowHtmlBackground || headerOnly
-          ? null
-          : (composerShell ?? sidebarContainer ?? findBorderedElement(target));
-      const borderSelector = headerOnly
+      // The menubar and rail draw their own edge; the chat header has no divider to recolor.
+      const borderElement = allowHtmlBackground
         ? null
-        : composerShell
-          ? '[data-slot="composer-shell"]'
-          : sidebarContainer
-            ? "[data-app-sidebar]"
-            : borderElement
-              ? buildElementSelector(borderElement)
-              : null;
+        : (composerShell ??
+          sidebarContainer ??
+          rail ??
+          menubar ??
+          (chatHeader ? null : findBorderedElement(target)));
+      const borderSelector = composerShell
+        ? '[data-slot="composer-shell"]'
+        : sidebarContainer
+          ? "[data-app-sidebar]"
+          : rail
+            ? "[data-app-rail]"
+            : menubar
+              ? "[data-app-menubar]"
+              : borderElement
+                ? buildElementSelector(borderElement)
+                : null;
       if (borderElement && borderSelector) {
         const borderOverride = overrides.find(
           (entry) => entry.selector === borderSelector && entry.property === "border-color",
@@ -334,6 +359,7 @@ export function CustomSchemeEditor() {
         allowHtmlBackground,
         borderSelector,
         headerOnly,
+        railOnly,
         x: event.clientX,
         y: event.clientY,
         textSelector,
@@ -520,23 +546,32 @@ export function CustomSchemeEditor() {
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = "";
     if (file === undefined) return;
-    if (file.size > MAX_HTML_BYTES) {
+    const kind = backgroundFileKind(file);
+    if (kind === null) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not read file"),
+        description: gt("Choose an HTML or image file."),
+      });
+      return;
+    }
+    if (file.size >= MAX_BACKGROUND_BYTES) {
       toastManager.add({
         type: "error",
         title: gt("File is too large"),
-        description: gt("Choose an HTML file smaller than 25 MB."),
+        description: gt("Choose an HTML or image file smaller than 40 MB."),
       });
       return;
     }
     setHtmlReading(true);
     try {
-      const html = await file.text();
-      saveHtmlBackground(session.themeId, { html, name: file.name });
+      const source = kind === "image" ? await readAsDataUrl(file) : await file.text();
+      saveHtmlBackground(session.themeId, { html: source, kind, name: file.name });
     } catch {
       toastManager.add({
         type: "error",
         title: gt("Could not read file"),
-        description: gt("Try another HTML file."),
+        description: gt("Try another file."),
       });
     } finally {
       setHtmlReading(false);
@@ -613,38 +648,40 @@ export function CustomSchemeEditor() {
                 label={gt("Background")}
                 onChange={applyPanelColor}
               />
-              {menu.borderSelector === null ? null : (
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate">
-                      <T>Border</T>
-                    </span>
-                    <span className="truncate text-2xs text-muted-foreground">
-                      <T>Panel edge</T>
-                    </span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <input
-                      type="color"
-                      aria-label={gt("Border color")}
-                      className="h-7 w-10 cursor-pointer rounded border border-border bg-transparent p-0 disabled:cursor-default disabled:opacity-40"
-                      disabled={!menuBorderEnabled}
-                      value={menuBorderColor}
-                      onChange={(event) => applyBorderColor(event.currentTarget.value)}
-                    />
-                    <Switch
-                      aria-label={gt("Show border")}
-                      checked={menuBorderEnabled}
-                      onCheckedChange={setBorderEnabled}
-                    />
-                  </span>
-                </div>
-              )}
             </>
+          )}
+          {menu.borderSelector === null ? null : (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate">
+                  <T>Border</T>
+                </span>
+                <span className="truncate text-2xs text-muted-foreground">
+                  <T>Panel edge</T>
+                </span>
+              </span>
+              <span className="flex shrink-0 items-center gap-2">
+                <input
+                  type="color"
+                  aria-label={gt("Border color")}
+                  className="h-7 w-10 cursor-pointer rounded border border-border bg-transparent p-0 disabled:cursor-default disabled:opacity-40"
+                  disabled={!menuBorderEnabled}
+                  value={menuBorderColor}
+                  onChange={(event) => applyBorderColor(event.currentTarget.value)}
+                />
+                <Switch
+                  aria-label={gt("Show border")}
+                  checked={menuBorderEnabled}
+                  onCheckedChange={setBorderEnabled}
+                />
+              </span>
+            </div>
           )}
           <div className="flex items-center gap-2 border-t border-border/70 pt-2">
             <span className="min-w-12 text-xs text-muted-foreground">
-              {menu.headerOnly ? (
+              {menu.railOnly ? (
+                <T>Rail transparency</T>
+              ) : menu.headerOnly ? (
                 <T>Header transparency</T>
               ) : menu.allowHtmlBackground ? (
                 <T>Background blur</T>
@@ -659,11 +696,13 @@ export function CustomSchemeEditor() {
               step={5}
               value={blur}
               aria-label={
-                menu.headerOnly
-                  ? gt("Header transparency")
-                  : menu.allowHtmlBackground
-                    ? gt("Background blur")
-                    : gt("Transparency")
+                menu.railOnly
+                  ? gt("Rail transparency")
+                  : menu.headerOnly
+                    ? gt("Header transparency")
+                    : menu.allowHtmlBackground
+                      ? gt("Background blur")
+                      : gt("Transparency")
               }
               className="settings-slider min-w-0 flex-1"
               onChange={(event) =>
@@ -678,7 +717,7 @@ export function CustomSchemeEditor() {
             <div className="space-y-1 border-t border-border/70 pt-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">
-                  <T>HTML background</T>
+                  <T>Background file</T>
                 </span>
                 <div className="flex items-center gap-1">
                   {htmlBackground === null ? null : (
@@ -729,7 +768,7 @@ export function CustomSchemeEditor() {
               <input
                 ref={htmlFileRef}
                 type="file"
-                accept=".html,.htm,text/html"
+                accept=".html,.htm,text/html,image/*"
                 className="sr-only"
                 onChange={(event) => void importHtmlBackground(event)}
               />

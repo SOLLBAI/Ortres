@@ -166,8 +166,10 @@ export function elementOverridesCss(themeId: string): string | null {
       return `${selector} { background-color: ${fill} !important; --chat-composer-glass-surface: ${fill} !important; }`;
     }
     if (property === "border-color") {
-      // The composer draws its outline from --chat-composer-outline on an ::after ring.
-      return `${selector} { border-color: ${value} !important; --chat-composer-outline: ${value} !important; }`;
+      // The composer draws its outline from --chat-composer-outline on an ::after ring. Turning
+      // the border off removes its width too; a transparent 1px edge would show the page behind it.
+      const borderOff = value === "transparent";
+      return `${selector} { border-color: ${value} !important;${borderOff ? " border-style: none !important;" : ""} --chat-composer-outline: ${value} !important; }`;
     }
     return `${selector} { ${property}: ${value} !important; }`;
   });
@@ -208,6 +210,11 @@ export function buildElementSelector(element: Element): string {
     const slot = node.getAttribute("data-slot");
     if (node.hasAttribute("data-sidebar-chrome-header")) {
       parts.unshift("[data-sidebar-chrome-header]");
+      anchored = true;
+      break;
+    }
+    if (node.hasAttribute("data-app-rail")) {
+      parts.unshift("[data-app-rail]");
       anchored = true;
       break;
     }
