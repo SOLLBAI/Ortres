@@ -8,15 +8,25 @@ import {
   SunIcon,
   Trash2Icon,
   UploadIcon,
+  RotateCcwIcon,
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import type { DarkStyle } from "@t3tools/contracts/settings";
+import { useCustomSchemeEditStore } from "../../customSchemeEditStore";
+import { m } from "../../i18n/messages";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
 import { useClientSettings } from "../../hooks/useSettings";
-import { readThemeHalvesRaw } from "../../hooks/useTheme";
+import {
+  readThemeHalvesRaw,
+  readThemeSelection,
+  refreshTheme as repaintTheme,
+} from "../../hooks/useTheme";
+import { removeHtmlBackground } from "../../htmlBackgroundStore";
 import { cn } from "../../lib/utils";
 import {
+  MIRRORED_CUSTOM_THEME_ID,
   getThemeDefinition,
+  installCustomTheme,
   singleAppearanceOf,
   getThemeModes,
   removeCustomThemes,
@@ -29,6 +39,8 @@ import {
   GROVE_THEME,
   IRIS_THEME,
   OCEAN_THEME,
+  getDefaultCustomSchemeColors,
+  resetCustomSchemeToDefault,
 } from "../../themePalette";
 import {
   AlertDialog,
@@ -46,6 +58,7 @@ import {
   type AppearanceOption,
 } from "../CommandPaletteThemeItems";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { ThemeImportDialog } from "./ThemeImportDialog";
@@ -62,7 +75,7 @@ import {
   type ThemeMode,
 } from "./ThemePreviewCircles";
 import { ThemeWireframe } from "./ThemeWireframe";
-import { T, useGT } from "gt-react";
+import { msg, T, useGT } from "gt-react";
 
 const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
   T3_CHAT_THEME,
@@ -592,6 +605,7 @@ export function ThemeLibrary({
   const setting = useSearchableSetting();
   const gt = useGT();
   const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
+  const beginCustomSchemeEdit = useCustomSchemeEditStore((store) => store.begin);
   const environmentThemes = useEnvironmentThemeDefinitions();
   const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
     theme: ThemeDefinition;
@@ -725,28 +739,85 @@ export function ThemeLibrary({
       ? STANDARD_GRAY_DARK_PREVIEW_COLORS
       : pickColors(appearance === "light" ? lightOwner : darkOwner, appearance);
 
+  // The appearance tiles preview the standard Light/Dark/OLED looks. Custom paints one appearance
+  // only, so letting it own these previews turned every tile light (or dark) together.
+  const appearanceTileColors = (appearance: ThemeAppearance, style: DarkStyle = darkStyle) => {
+    const owner = appearance === "light" ? lightOwner : darkOwner;
+    if (owner !== MIRRORED_CUSTOM_THEME_ID) return wireframeColors(appearance, style);
+    return appearance === "dark" && style === "gray"
+      ? STANDARD_GRAY_DARK_PREVIEW_COLORS
+      : pickColors(null, appearance);
+  };
+
   const renderWireframe = (option: AppearanceOption) => (
     <ThemeWireframe
       className="h-[8.75rem]"
       panes={
         option.mode === "system"
           ? [
-              { clip: "left", colors: wireframeColors("light") },
-              { clip: "right", colors: wireframeColors("dark") },
+              { clip: "left", colors: appearanceTileColors("light") },
+              { clip: "right", colors: appearanceTileColors("dark") },
             ]
-          : [{ colors: wireframeColors(option.mode, option.darkStyle ?? darkStyle) }]
+          : [{ colors: appearanceTileColors(option.mode, option.darkStyle ?? darkStyle) }]
       }
     />
   );
 
+  const mirroredCustomTheme =
+    customThemes.find((customTheme) => customTheme.id === MIRRORED_CUSTOM_THEME_ID) ?? null;
+  const activeCustomScheme = activeThemeForAppearance
+    ? (customThemes.find((customTheme) => customTheme.id === activeThemeForAppearance.id) ?? null)
+    : null;
+  const activeCustomTheme =
+    activeCustomScheme !== null && activeCustomScheme.id === mirroredCustomTheme?.id
+      ? activeCustomScheme
+      : null;
+  /** Picking the Custom tile only selects it (it may already hold saved colors); Edit opens the editor. */
+  const selectCustomScheme = (): ThemeDefinition | null => {
+    let target = mirroredCustomTheme;
+    if (target === null) {
+      try {
+        // A new Custom always starts from the standard light look, whatever scheme was selected.
+        target = installCustomTheme({
+          id: MIRRORED_CUSTOM_THEME_ID,
+          label: m(msg("Custom")),
+          appearance: "light",
+          colors: getDefaultCustomSchemeColors(),
+          sidebarArtwork: true,
+        });
+      } catch {
+        notifyThemeSaveFailure();
+        return null;
+      }
+    }
+    if (activeThemeForAppearance?.id !== target.id && !persistTheme(target.id)) return null;
+    return target;
+  };
+
+  const editCustomScheme = () => {
+    // Cancel returns to whatever scheme was selected before, if editing had to switch to Custom.
+    const previousSelection = readThemeSelection();
+    const wasActive = activeCustomTheme !== null;
+    const target = selectCustomScheme();
+    if (target === null) return;
+    beginCustomSchemeEdit({
+      themeId: target.id,
+      label: target.label,
+      previousSelection: wasActive ? null : previousSelection,
+    });
+  };
+
   const renderModeTiles = () => (
     <div
       aria-label={gt("Appearance mode")}
-      className="grid w-full grid-cols-2 gap-3 sm:grid-cols-4"
+      className="grid w-full grid-cols-2 gap-3 sm:grid-cols-5"
       role="group"
     >
       {APPEARANCE_OPTIONS.map((option) => {
-        const isActive = isAppearanceOptionActive(option, appearanceMode, darkStyle);
+        // A custom scheme owns the whole look, so no standard appearance tile shows selected.
+        const isActive =
+          activeCustomScheme === null &&
+          isAppearanceOptionActive(option, appearanceMode, darkStyle);
         return (
           <button
             aria-label={
@@ -764,6 +835,12 @@ export function ThemeLibrary({
             )}
             key={option.key}
             onClick={() => {
+              // A standard appearance tile also leaves a custom scheme, restoring the standard palette.
+              if (activeCustomScheme !== null) {
+                if (!persistTheme(option.mode)) return;
+                if (!applyAppearanceOption(option, setAppearanceMode)) notifyThemeSaveFailure();
+                return;
+              }
               if (!applyAppearanceOption(option, setAppearanceMode)) notifyThemeSaveFailure();
             }}
             type="button"
@@ -780,6 +857,104 @@ export function ThemeLibrary({
           </button>
         );
       })}
+      <div className="flex flex-col gap-1.5">
+        <button
+          aria-label={gt("Use the custom color scheme")}
+          aria-pressed={activeCustomTheme !== null}
+          className={cn(
+            "flex cursor-pointer flex-col items-stretch gap-1.5 rounded-xl border p-2 outline-none transition-colors focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-7 focus-visible:outline-foreground/60",
+            activeCustomTheme
+              ? "border-transparent bg-accent/30 ring-2 ring-inset ring-ring"
+              : "border-border/70 bg-card/60 hover:bg-accent/10",
+          )}
+          data-custom-scheme-tile
+          onClick={() => void selectCustomScheme()}
+          type="button"
+        >
+          <ThemeWireframe
+            className="h-[8.75rem]"
+            // Custom keeps its own saved look, so its preview never follows the current appearance.
+            panes={
+              mirroredCustomTheme?.variants?.light && mirroredCustomTheme.variants.dark
+                ? [
+                    { clip: "left", colors: pickColors(mirroredCustomTheme.id, "light") },
+                    { clip: "right", colors: pickColors(mirroredCustomTheme.id, "dark") },
+                  ]
+                : [
+                    {
+                      colors: mirroredCustomTheme
+                        ? pickColors(mirroredCustomTheme.id, mirroredCustomTheme.appearance)
+                        : pickColors(null, "light"),
+                    },
+                  ]
+            }
+          />
+          <span
+            className={cn(
+              "flex items-center justify-center gap-1 text-xs font-medium",
+              activeCustomTheme ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            <span className="truncate">{mirroredCustomTheme?.label ?? <T>Custom</T>}</span>
+          </span>
+        </button>
+        {activeCustomTheme ? (
+          <div className="flex flex-col gap-1">
+            <Button
+              aria-label={gt("Edit the custom color scheme")}
+              className="w-full min-w-0"
+              size="xs"
+              variant="outline"
+              onClick={editCustomScheme}
+            >
+              <PenLineIcon />
+              <T>Edit</T>
+            </Button>
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    aria-label={gt("Reset the custom color scheme to a default look")}
+                    className="w-full min-w-0"
+                    size="xs"
+                    variant="outline"
+                  />
+                }
+              >
+                <RotateCcwIcon />
+                <span className="truncate">
+                  <T>Set as default</T>
+                </span>
+              </MenuTrigger>
+              <MenuPopup align="center">
+                {(
+                  [
+                    ["system", m(msg("System"))],
+                    ["light", m(msg("Light"))],
+                    ["dark", m(msg("Dark"))],
+                    ["oled", m(msg("OLED"))],
+                  ] as const
+                ).map(([base, label]) => (
+                  <MenuItem
+                    key={base}
+                    onClick={() => {
+                      // Custom starts over from this standard look; its edits are dropped.
+                      if (!resetCustomSchemeToDefault(base)) {
+                        notifyThemeSaveFailure();
+                        return;
+                      }
+                      removeHtmlBackground(MIRRORED_CUSTOM_THEME_ID);
+                      repaintTheme();
+                    }}
+                  >
+                    {label}
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 
