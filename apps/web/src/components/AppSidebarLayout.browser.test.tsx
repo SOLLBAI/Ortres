@@ -17,6 +17,26 @@ vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
 
+describe("activity rail", () => {
+  it("renders its destinations left of the sidebar", async () => {
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <AppSidebarLayout>
+        <div>Content</div>
+      </AppSidebarLayout>,
+    );
+
+    const rail = screen.container.querySelector("[data-app-rail]")!;
+    expect(rail.getAttribute("aria-label")).toBe("Primary navigation");
+    const labels = Array.from(rail.querySelectorAll("button")).map((button) =>
+      button.getAttribute("aria-label"),
+    );
+    expect(labels).toEqual(
+      expect.arrayContaining(["Threads", "Agents", "Marketplace", "Usage", "Settings"]),
+    );
+  });
+});
+
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
     await page.viewport(1280, 800);
