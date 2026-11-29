@@ -33,6 +33,8 @@ import {
 import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
+import { elementOverridesCss, replaceElementOverrides } from "./themeElementOverrides";
+import { getThemeEffects, setThemeEffects } from "./themeEffectsStore";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
@@ -195,6 +197,7 @@ function parseStoredTheme(value: unknown): ThemeDefinition | null {
     ...(collection ? { collection } : {}),
     ...(value.managed === true ? { managed: true } : {}),
     ...(isThemeCss(value.css) && value.css.length > 0 ? { css: value.css } : {}),
+    ...(value.sidebarArtwork === true ? { sidebarArtwork: true } : {}),
   };
 }
 
@@ -254,6 +257,175 @@ const EMPTY_CUSTOM_THEMES: ReadonlyArray<ThemeDefinition> = [];
 export function getCustomThemes(): ReadonlyArray<ThemeDefinition> {
   const snapshot = getCustomThemeLibrarySnapshot();
   return snapshot.status === "ready" ? snapshot.themes : EMPTY_CUSTOM_THEMES;
+}
+
+export const MIRRORED_CUSTOM_THEME_ID = "custom" as const;
+
+/**
+ * The standard look is painted from base tokens, not from a theme palette, so reading these
+ * resolved tokens lets Custom mirror the real light/dark default instead of an approximation.
+ */
+const BASE_THEME_TOKENS: Readonly<Partial<Record<ThemeColorRole, string>>> = {
+  canvas: "--background",
+  chrome: "--app-chrome-background",
+  toolbar: "--toolbar-background",
+  toolbarForeground: "--toolbar-foreground",
+  toolbarBorder: "--toolbar-border",
+  toolbarControl: "--toolbar-control",
+  toolbarControlForeground: "--toolbar-control-foreground",
+  toolbarControlHover: "--toolbar-control-hover",
+  surface: "--card",
+  surfaceRaised: "--surface-raised",
+  surfaceOverlay: "--popover",
+  text: "--foreground",
+  textMuted: "--muted-foreground",
+  border: "--border",
+  input: "--input",
+  focus: "--ring",
+  accent: "--primary",
+  accentForeground: "--primary-foreground",
+  secondary: "--secondary",
+  secondaryForeground: "--secondary-foreground",
+  muted: "--muted",
+  mutedForeground: "--muted-foreground",
+  placeholder: "--placeholder",
+  secondaryLabel: "--secondary-label",
+  iconMuted: "--icon-muted",
+  accentSurface: "--accent",
+  accentSurfaceForeground: "--accent-foreground",
+  messageSurface: "--message-surface",
+  messageForeground: "--message-foreground",
+  messageAction: "--message-action",
+  messageActionForeground: "--message-action-foreground",
+  messageActionHover: "--message-action-hover",
+  error: "--error",
+  errorForeground: "--error-foreground",
+  errorSurface: "--error-surface",
+  warning: "--warning",
+  warningForeground: "--warning-foreground",
+  warningSurface: "--warning-surface",
+  update: "--update",
+  updateForeground: "--update-foreground",
+  sidebar: "--sidebar",
+  sidebarForeground: "--sidebar-foreground",
+  sidebarMutedForeground: "--sidebar-muted-foreground",
+  sidebarControlSurface: "--sidebar-control-surface",
+  sidebarRowHover: "--sidebar-row-hover",
+  sidebarRowActive: "--sidebar-row-active",
+  sidebarRowSelected: "--sidebar-row-selected",
+  sidebarBorder: "--sidebar-border",
+  codeBackground: "--code-background",
+  codeForeground: "--code-foreground",
+  terminalBackground: "--terminal-background",
+  terminalForeground: "--terminal-foreground",
+  terminalCursor: "--terminal-cursor",
+  terminalSelection: "--terminal-selection-background",
+};
+
+function standardBaseColors(appearance: ThemeAppearance, darkStyle?: string): ThemeColors {
+  const fallback = getStandardPaintedThemeColors(appearance);
+  if (typeof document === "undefined" || document.body === null) return fallback;
+  // The mirror can run before the new scheme is painted, so the root may still carry the previous
+  // scheme's markers and appearance. Strip them while probing so only the standard tokens resolve.
+  const root = document.documentElement;
+  const previousThemeId = root.getAttribute("data-theme-id");
+  const previousCustomScheme = root.getAttribute("data-custom-scheme");
+  const previousDark = root.classList.contains("dark");
+  const previousDarkStyle = root.getAttribute("data-dark-style");
+  if (darkStyle) root.setAttribute("data-dark-style", darkStyle);
+  root.removeAttribute("data-theme-id");
+  root.removeAttribute("data-custom-scheme");
+  root.classList.toggle("dark", appearance === "dark");
+  const probe = document.createElement("span");
+  probe.style.cssText = "position:fixed;left:-9999px;top:0;visibility:hidden;pointer-events:none;";
+  document.body.append(probe);
+  // The sidebar redefines its own tokens under [data-app-sidebar] (OLED keeps it true black there),
+  // so sidebar roles must be read from inside such a subtree, not from the root.
+  const sidebarHost = document.createElement("div");
+  sidebarHost.setAttribute("data-app-sidebar", "");
+  sidebarHost.style.cssText = probe.style.cssText;
+  const sidebarProbe = document.createElement("span");
+  sidebarHost.append(sidebarProbe);
+  document.body.append(sidebarHost);
+  const colors: Partial<Record<ThemeColorRole, string>> = {};
+  try {
+    for (const [role, token] of Object.entries(BASE_THEME_TOKENS) as Array<
+      [ThemeColorRole, string]
+    >) {
+      const target = role.startsWith("sidebar") ? sidebarProbe : probe;
+      target.style.color = "";
+      target.style.color = `var(${token})`;
+      const value = toCanonicalThemeColor(getComputedStyle(target).color.trim());
+      if (value !== null) colors[role] = value;
+    }
+  } finally {
+    probe.remove();
+    sidebarHost.remove();
+    if (previousThemeId !== null) root.setAttribute("data-theme-id", previousThemeId);
+    if (previousCustomScheme !== null)
+      root.setAttribute("data-custom-scheme", previousCustomScheme);
+    root.classList.toggle("dark", previousDark);
+    if (previousDarkStyle !== null) root.setAttribute("data-dark-style", previousDarkStyle);
+    else root.removeAttribute("data-dark-style");
+  }
+  return { ...fallback, ...colors };
+}
+
+/** The colors a brand-new Custom scheme starts from: the standard light look. */
+export function getDefaultCustomSchemeColors(): ThemeColors {
+  return standardBaseColors("light");
+}
+
+/**
+ * "Set as default": puts Custom back to a standard look (Light, Dark or OLED) and drops every edit made to it
+ * (effects and per-element overrides). Custom never follows other schemes on its own.
+ */
+export type CustomSchemeBase = "system" | "light" | "dark" | "oled";
+
+export function resetCustomSchemeToDefault(base: CustomSchemeBase = "light"): boolean {
+  const target = getCustomThemes().find((theme) => theme.id === MIRRORED_CUSTOM_THEME_ID);
+  if (!target) return false;
+  const {
+    variants: _ignoredVariants,
+    css: _ignoredCss,
+    sidebarArtwork: _ignoredSidebarArtwork,
+    ...rest
+  } = target;
+  let next: ThemeDefinition;
+  if (base === "system") {
+    // System keeps both looks and lets the OS appearance pick one, like the standard System tile.
+    const light = getDefaultCustomSchemeColors();
+    const darkStyle =
+      typeof document === "undefined"
+        ? "gray"
+        : (document.documentElement.getAttribute("data-dark-style") ?? "gray");
+    const dark = standardBaseColors("dark", darkStyle);
+    next = {
+      ...rest,
+      appearance: "light",
+      colors: light,
+      variants: { light, dark },
+      sidebarArtwork: true,
+    };
+  } else {
+    next = {
+      ...rest,
+      appearance: base === "light" ? "light" : "dark",
+      colors:
+        base === "light"
+          ? getDefaultCustomSchemeColors()
+          : standardBaseColors("dark", base === "oled" ? "oled" : "gray"),
+      sidebarArtwork: true,
+    };
+  }
+  try {
+    updateCustomTheme(next);
+  } catch {
+    return false;
+  }
+  setThemeEffects(target.id, {});
+  replaceElementOverrides(target.id, []);
+  return true;
 }
 
 function publishedThemeColors(
@@ -1241,8 +1413,10 @@ export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | nu
 export function themeAllowsSidebarArtwork(theme: ThemePreference): boolean {
   const themeId = themeIdFromPreference(theme);
   return (
-    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId)?.sidebarArtwork ===
-    true
+    (
+      BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
+      getCustomThemes().find((definition) => definition.id === themeId)
+    )?.sidebarArtwork === true
   );
 }
 
@@ -1737,7 +1911,65 @@ export function applyThemeColorPreview(
   }
   applyContextChipVariables(root, colors);
   applyThemeCss(css);
+  // Draft previews are custom-scheme edits, so the header stays on the standard chrome.
+  setCustomSchemeChromeColors(appearance);
   setThemePreviewAppearance(appearance);
+}
+
+const CUSTOM_CHROME_VARIABLES = [
+  "--header-background",
+  "--header-foreground",
+  "--header-border",
+  "--header-muted-foreground",
+  "--header-accent",
+  "--header-accent-foreground",
+] as const;
+
+function clearCustomSchemeChrome(): void {
+  const root = document.documentElement;
+  delete root.dataset.customScheme;
+  for (const variable of CUSTOM_CHROME_VARIABLES) root.style.removeProperty(variable);
+}
+
+function setCustomSchemeChromeColors(appearance: ThemeAppearance): void {
+  const root = document.documentElement;
+  const colors = getStandardPaintedThemeColors(appearance);
+  root.dataset.customScheme = "true";
+  root.style.setProperty("--header-background", colors.canvas);
+  root.style.setProperty("--header-foreground", colors.text);
+  root.style.setProperty("--header-border", colors.border);
+  root.style.setProperty("--header-muted-foreground", colors.mutedForeground);
+  root.style.setProperty("--header-accent", colors.accent);
+  root.style.setProperty("--header-accent-foreground", colors.accentForeground);
+}
+
+/** A custom scheme recolors panels and text; the app and thread headers keep the standard chrome. */
+function applyCustomSchemeChrome(themeId: string, appearance: ThemeAppearance): void {
+  if (!getCustomThemes().some((theme) => theme.id === themeId)) {
+    clearCustomSchemeChrome();
+    return;
+  }
+  setCustomSchemeChromeColors(appearance);
+}
+
+function applyThemeEffectVariables(themeId: string | null): void {
+  const root = document.documentElement;
+  const effects = getThemeEffects(themeId);
+  if (effects?.gradient) {
+    const { angle, from, to } = effects.gradient;
+    root.style.setProperty(
+      "--theme-effects-gradient",
+      `linear-gradient(${angle}deg, ${from}, ${to})`,
+    );
+    root.style.setProperty("--theme-effects-gradient-from", from);
+    root.dataset.themeEffectsBackground = "true";
+  } else {
+    root.style.removeProperty("--theme-effects-gradient");
+    root.style.removeProperty("--theme-effects-gradient-from");
+    delete root.dataset.themeEffectsBackground;
+  }
+  if (effects?.blur) root.style.setProperty("--theme-effects-blur", `${effects.blur}px`);
+  else root.style.removeProperty("--theme-effects-blur");
 }
 
 export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppearance): void {
@@ -1748,7 +1980,9 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
 
   setThemePreviewAppearance(null);
   const palette = getThemeDefinition(theme);
-  applyThemeCss(palette?.css);
+  const elementCss = palette ? elementOverridesCss(palette.id) : null;
+  const themeCss = [palette?.css, elementCss].filter(Boolean).join("\n");
+  applyThemeCss(themeCss.length > 0 ? themeCss : undefined);
   applyThemeBackground(palette?.id);
 
   if (palette) {
@@ -1759,6 +1993,8 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
     applyContextChipVariables(root, colors);
+    applyThemeEffectVariables(palette.id);
+    applyCustomSchemeChrome(palette.id, mode);
     return;
   }
 
@@ -1767,6 +2003,8 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
     root.style.removeProperty(variable);
   }
   applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
+  applyThemeEffectVariables(null);
+  clearCustomSchemeChrome();
 }
 
 export function resolveThemeAppearance(

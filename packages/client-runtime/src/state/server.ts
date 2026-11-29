@@ -1855,6 +1855,22 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) => JSON.stringify([environmentId, input.fresh === true]),
       },
     }),
+    listAgentAssets: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:list-agent-assets",
+      tag: WS_METHODS.serverListAgentAssets,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    installAgentSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:install-agent-skill",
+      tag: WS_METHODS.serverInstallAgentSkill,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     getInferenceUsage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:inference-usage",
       tag: WS_METHODS.serverGetInferenceUsage,
