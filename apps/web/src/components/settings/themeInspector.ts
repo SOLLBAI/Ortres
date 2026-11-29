@@ -389,6 +389,43 @@ export function inspectThemeRoleFromUtilitiesAtElement(
   return null;
 }
 
+export type ThemePaintTarget = Readonly<{
+  role: ThemeColorRole;
+  element: Element;
+}>;
+
+export type ThemePaintTargets = Readonly<{
+  background: ThemePaintTarget | null;
+  foreground: ThemePaintTarget | null;
+}>;
+
+/**
+ * The nearest painted background and text element behind an element, used by the in-place editor.
+ * The element is the one that carries the color utility, so an override can target just that panel
+ * or just that run of text.
+ */
+export function inspectThemePaintTargetsAtElement(initialElement: Element): ThemePaintTargets {
+  const targets: { background: ThemePaintTarget | null; foreground: ThemePaintTarget | null } = {
+    background: null,
+    foreground: null,
+  };
+  if (initialElement.closest("[data-theme-editor-panel], [data-custom-edit-ui]")) return targets;
+  for (const candidate of themeInspectionCandidates(initialElement)) {
+    for (const kind of ["background", "foreground"] as const) {
+      if (targets[kind] !== null) continue;
+      for (const className of candidate.classList) {
+        const role = themeRoleFromUtilityClass(className, kind);
+        if (role) {
+          targets[kind] = { role, element: candidate };
+          break;
+        }
+      }
+    }
+    if (targets.background !== null && targets.foreground !== null) break;
+  }
+  return targets;
+}
+
 export function highlightThemeRoleUsage(roles: ReadonlyArray<ThemeColorRole>): number {
   clearThemeInspectorAttribute(THEME_INSPECTOR_MATCH_ATTRIBUTE);
   const candidates = themeInspectorCandidates();

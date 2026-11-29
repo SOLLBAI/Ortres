@@ -28,6 +28,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/skills"
   | "/settings/inference"
   | "/settings/threads"
   | "/settings/browser"
@@ -105,6 +106,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/skills": msg("Skills & MCP"),
   "/settings/inference": msg("Inference"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -156,6 +158,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/skills",
       "/settings/inference",
       "/settings/threads",
       "/settings/browser",
@@ -788,7 +791,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     searchTerms: [
       msg(
-        "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
+        "locale translation english german spanish french portuguese brazilian chinese japanese korean russian swedish language sprache idioma langue",
       ),
     ],
   },
@@ -1111,6 +1114,13 @@ export const SETTINGS_SEARCH_ITEMS = [
         "agents cli local models self-hosted ollama lm studio llama.cpp vllm sglang pi codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
       ),
     ],
+  },
+  {
+    id: "skills-and-mcp",
+    title: msg("Skills & MCP"),
+    to: "/settings/skills",
+    searchTerms: [msg("skills mcp servers library agent harness installed tools extensions")],
+    scope: "environment",
   },
   {
     id: "inference-servers",
@@ -1572,6 +1582,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/skills": "environment",
   "/settings/inference": null,
   "/settings/threads": null,
   "/settings/browser": null,

@@ -632,6 +632,26 @@ function clearThemeHalves(): boolean {
   return true;
 }
 
+/** Restores a whole saved selection: the theme plus any per-appearance mix it had. */
+export function restoreThemeSelection(theme: Theme, halvesRaw: string | null): boolean {
+  if (!setTheme(theme)) return false;
+  if (halvesRaw !== null) {
+    try {
+      window.localStorage.setItem(THEME_HALVES_STORAGE_KEY, halvesRaw);
+    } catch {}
+    refreshTheme();
+  }
+  return true;
+}
+
+export function readThemeSelection(): { theme: Theme; halvesRaw: string | null } {
+  let halvesRaw: string | null = null;
+  try {
+    halvesRaw = window.localStorage.getItem(THEME_HALVES_STORAGE_KEY);
+  } catch {}
+  return { theme: getStored(), halvesRaw };
+}
+
 export function refreshTheme({ preservePreview = false } = {}): void {
   if (typeof window === "undefined") return;
   lastAppliedTheme = null;

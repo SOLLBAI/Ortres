@@ -299,6 +299,7 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as InferenceDiscovery from "./inference/InferenceDiscovery.ts";
+import * as AgentAssetsScanner from "./agentAssets/AgentAssetsScanner.ts";
 import * as HarnessDiscovery from "./provider/HarnessDiscovery.ts";
 import * as LocalEngineManager from "./inference/LocalEngineManager.ts";
 import * as InferenceImageChecks from "./inference/InferenceImageChecks.ts";
@@ -743,7 +744,7 @@ const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 const ServerWsRpcGroup = WsRpcGroup;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
-// the group, so its type cost grows with handlers × RPCs. Near 200 methods that
+// the group, so its type cost grows with handlers Ãƒâ€” RPCs. Near 200 methods that
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
 // `any`, so the handlers are registered as two disjoint, smaller groups.
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
@@ -1463,6 +1464,7 @@ export const layerWsRpc = (
       const inferenceServers = yield* InferenceServerRegistry.InferenceServerRegistry;
       const inferenceDiscovery = yield* InferenceDiscovery.InferenceDiscovery;
       const harnessDiscovery = yield* HarnessDiscovery.HarnessDiscovery;
+      const agentAssetsScanner = yield* AgentAssetsScanner.AgentAssetsScanner;
       const localEngineManager = yield* LocalEngineManager.LocalEngineManager;
       const inferenceStops = yield* InferenceStops.InferenceStops;
       const inferenceImageChecks = yield* InferenceImageChecks.InferenceImageChecks;
@@ -2499,6 +2501,9 @@ export const layerWsRpc = (
             .pipe(Effect.map((snapshots) => ({ inferenceServers: snapshots }))),
         [WS_METHODS.serverDiscoverInferenceServers]: (input) => inferenceDiscovery.discover(input),
         [WS_METHODS.serverDiscoverHarnesses]: (input) => harnessDiscovery.discover(input),
+        [WS_METHODS.serverListAgentAssets]: () => agentAssetsScanner.scan,
+        [WS_METHODS.serverInstallAgentSkill]: (input) =>
+          agentAssetsScanner.installSkill(input.directory),
         [WS_METHODS.serverGetThreadInferenceStop]: (input) =>
           inferenceStops.latest(input.threadId).pipe(Effect.map((stop) => ({ stop }))),
         [WS_METHODS.serverCheckInferenceModelImages]: (input) => inferenceImageChecks.check(input),
