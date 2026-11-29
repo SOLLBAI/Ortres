@@ -37,7 +37,9 @@ export function transparencyPercentOf(value: string | undefined): number {
 }
 
 function isValidOverrideValue(property: ElementOverrideProperty, value: string): boolean {
-  return property === "backdrop-filter" ? BLUR_LENGTH.test(value) : HEX_COLOR.test(value);
+  if (property === "backdrop-filter") return BLUR_LENGTH.test(value);
+  if (property === "border-color" && value === "transparent") return true;
+  return HEX_COLOR.test(value);
 }
 
 let overridesByTheme: Readonly<Record<string, ReadonlyArray<ElementOverride>>> = readOverrides();
