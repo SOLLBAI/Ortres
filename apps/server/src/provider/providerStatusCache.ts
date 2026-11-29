@@ -20,10 +20,15 @@ const mergeProviderModels = (
   cachedModels: ReadonlyArray<ServerProvider["models"][number]>,
 ): ReadonlyArray<ServerProvider["models"][number]> => {
   const fallbackSlugs = new Set(fallbackModels.map((model) => model.slug));
+  const fallbackHasDefault = fallbackModels.some((model) => model.isDefault === true);
   // Settings already supply current custom models; cached rows could resurrect removed ones.
   return [
     ...fallbackModels,
-    ...cachedModels.filter((model) => !model.isCustom && !fallbackSlugs.has(model.slug)),
+    ...cachedModels
+      .filter((model) => !model.isCustom && !fallbackSlugs.has(model.slug))
+      .map((model) =>
+        fallbackHasDefault && model.isDefault === true ? { ...model, isDefault: false } : model,
+      ),
   ];
 };
 
@@ -83,11 +88,23 @@ export const hydrateCachedProvider = (input: {
   }
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
+  // A cached catalog belongs to the binary that reported it. After a CLI upgrade the
+  // old list can be actively wrong (Cline 3.0.69 reported its auth providers as models).
+  const cachedVersion = input.cachedProvider.version;
+  const currentVersion = input.fallbackProvider.version;
+  const versionChanged =
+    typeof cachedVersion === "string" &&
+    cachedVersion.length > 0 &&
+    typeof currentVersion === "string" &&
+    currentVersion.length > 0 &&
+    cachedVersion !== currentVersion;
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
-    models: mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
+    models: versionChanged
+      ? input.fallbackProvider.models
+      : mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models),
     installed: input.cachedProvider.installed,
-    version: input.cachedProvider.version,
+    version: versionChanged ? currentVersion : cachedVersion,
     status: input.cachedProvider.status,
     auth: input.cachedProvider.auth,
     checkedAt: input.cachedProvider.checkedAt,

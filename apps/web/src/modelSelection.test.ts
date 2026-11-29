@@ -336,6 +336,26 @@ describe("instance-scoped model selection", () => {
     ).toEqual(["claude-sonnet-4-6", "openai/gpt-5.5"]);
   });
 
+  it("ignores a stored selection that is the provider instance id", () => {
+    const providers = [
+      provider({
+        provider: ProviderDriverKind.make("acpRegistry"),
+        instanceId: "cline",
+        models: ["anthropic/claude-sonnet-4.5", "openai/gpt-5"],
+      }),
+    ];
+
+    expect(
+      resolveAppModelSelectionForInstance(
+        ProviderInstanceId.make("cline"),
+        settingsWithProviderInstances(),
+        providers,
+        "cline",
+        { preserveUnavailableSelection: true },
+      ),
+    ).toBe("anthropic/claude-sonnet-4.5");
+  });
+
   it("falls back when the selected model is hidden", () => {
     const providers = [
       provider({

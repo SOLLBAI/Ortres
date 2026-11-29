@@ -256,7 +256,7 @@ function ModelPickerProviderNotices({
       )}
       {offerLocalSetup ? (
         <p className="shrink-0 border-t border-border/70 px-3 py-2 text-xs leading-snug text-muted-foreground">
-          No model runs on your own hardware yet.{" "}
+          <T>No model runs on your own hardware yet.</T>{" "}
           <InlineButton
             onClick={() => {
               onRequestClose?.();
@@ -269,7 +269,7 @@ function ModelPickerProviderNotices({
               });
             }}
           >
-            Use a local model
+            <T>Use a local model</T>
           </InlineButton>
         </p>
       ) : null}
@@ -720,16 +720,24 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     return [...available, ...disabled];
   })();
-  const showSidebar = !isSearching && sidebarInstanceEntries.length > 0;
+  const showSidebar = sidebarInstanceEntries.length > 0;
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
 
-  const filteredModels = (() => {
+  // The rail stays visible while searching, so search follows the highlighted provider.
+  const selectedScopeModels = (() => {
     let result = flatModels;
+    if (lockedProvider !== null) {
+      result = result.filter((m) => matchesLockedProvider(m));
+    }
+    if (selectedInstanceId === "favorites") {
+      return result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
+    }
+    return result.filter((m) => m.instanceId === selectedInstanceId);
+  })();
 
+  const filteredModels = (() => {
     if (searchQuery.trim()) {
-      const candidates =
-        lockedProvider !== null ? result.filter((m) => matchesLockedProvider(m)) : result;
-      return rankModelPickerSearch(candidates, searchQuery, (model) => ({
+      return rankModelPickerSearch(selectedScopeModels, searchQuery, (model) => ({
         name: model.name,
         slug: model.slug,
         ...(model.shortName ? { shortName: model.shortName } : {}),
@@ -740,20 +748,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }));
     }
 
-    if (lockedProvider !== null) {
-      result = result.filter((m) => matchesLockedProvider(m));
-      if (selectedInstanceId === "favorites") {
-        result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-      } else {
-        result = result.filter((m) => m.instanceId === selectedInstanceId);
-      }
-    } else if (selectedInstanceId === "favorites") {
-      result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-    } else {
-      result = result.filter((m) => m.instanceId === selectedInstanceId);
-    }
-
-    return sortProviderModelItems(result, {
+    return sortProviderModelItems(selectedScopeModels, {
       favoriteModelKeys: favoritesSet,
       groupFavorites: selectedInstanceId !== "favorites",
       instanceOrder: selectedInstanceId === "favorites" ? instanceOrder : [],
