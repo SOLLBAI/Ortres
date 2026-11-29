@@ -1,10 +1,14 @@
 import { useSyncExternalStore } from "react";
 
+export type BackgroundKind = "html" | "image";
+
 export interface HtmlBackgroundSetting {
+  /** Older saves are HTML only; an image stores its data URL here. */
+  readonly kind?: BackgroundKind;
   readonly html: string;
   readonly name: string;
   readonly enabled: boolean;
-  /** 0.1–1; the iframe opacity so the UI stays readable over it. */
+  /** 0.1â€“1; the background layer opacity so the UI stays readable over it. */
   readonly opacity: number;
   readonly updatedAt: string;
 }
@@ -137,13 +141,14 @@ export function useHtmlBackground(themeId: string | null): HtmlBackgroundSetting
 
 export function saveHtmlBackground(
   themeId: string | null,
-  input: { html: string; name: string },
+  input: { html: string; kind?: BackgroundKind; name: string },
 ): void {
   const key = keyFor(themeId);
   const existing = backgrounds[key];
   commit({
     ...backgrounds,
     [key]: {
+      kind: input.kind ?? "html",
       html: input.html,
       name: input.name,
       enabled: true,

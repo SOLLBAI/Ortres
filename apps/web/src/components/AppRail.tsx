@@ -2,6 +2,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
   ChartNoAxesColumnIcon,
+  ListTodoIcon,
   MessageSquareIcon,
   SettingsIcon,
   StoreIcon,
@@ -10,9 +11,8 @@ import {
 import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 
-import { useIssuesSupported, usePullRequestsSupported } from "../state/environments";
+import { usePullRequestsSupported } from "../state/environments";
 import { readIssueListPreferences } from "./issue/issueListPreferences";
-import { IssueGlyph } from "./issue/issuePresentation";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { Button } from "./ui/button";
@@ -63,7 +63,6 @@ export function AppRail() {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const pullRequestsSupported = usePullRequestsSupported();
-  const issuesSupported = useIssuesSupported();
 
   const threadsActive =
     pathname === "/" ||
@@ -111,17 +110,13 @@ export function AppRail() {
           } satisfies RailItem,
         ]
       : []),
-    ...(issuesSupported
-      ? [
-          {
-            id: "issues",
-            label: gt("Issues"),
-            icon: IssueGlyph.issue,
-            active: pathname === "/issues",
-            onClick: () => void navigate({ to: "/issues", search: readIssueListPreferences() }),
-          } satisfies RailItem,
-        ]
-      : []),
+    {
+      id: "todo",
+      label: gt("To-do list"),
+      icon: ListTodoIcon,
+      active: pathname === "/issues",
+      onClick: () => void navigate({ to: "/issues", search: readIssueListPreferences() }),
+    },
     {
       id: "usage",
       label: gt("Usage"),
