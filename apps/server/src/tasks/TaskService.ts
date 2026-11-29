@@ -1,0 +1,705 @@
+import {
+  Task,
+  TaskId,
+  MAX_TASK_DEPTH,
+  ProjectId,
+  TASK_LIST_UPDATE_LIMIT,
+  type TaskActor,
+  type TaskArtifact,
+  type TaskAssignmentInput,
+  type TaskCriterion,
+  type TaskCreateInput,
+  type TaskDetailInput,
+  type TaskDetailResult,
+  type TaskDeleteInput,
+  type TaskDeleteResult,
+  type TaskListInput,
+  type TaskListResult,
+  type TaskMutationResult,
+  type TaskPhase,
+  type TaskPriority,
+  TaskError,
+  type TaskStatus,
+  type TaskStatusInput,
+  type TaskUpdate,
+  type TaskUpdateActionInput,
+  type TaskUpdateInput,
+  type TaskUpdateKind,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+
+type TaskRow = {
+  task_id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  status: string;
+  priority: string;
+  phase: string;
+  sort_index: number;
+  parent_task_id: string | null;
+  assigned_agent: string | null;
+  thread_id: string | null;
+  dependencies_json: string;
+  artifacts_json: string;
+  criteria_json: string;
+  expected_output: string | null;
+  blocked_reason: string | null;
+  progress: number | null;
+  due_at: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+  updated_at: string;
+  created_by_json: string;
+  updated_by_json: string;
+};
+
+type TaskUpdateRow = {
+  update_id: string;
+  task_id: string;
+  at: string;
+  actor_json: string;
+  kind: string;
+  message: string;
+  status: string | null;
+  progress: number | null;
+};
+
+const UserActor: TaskActor = { type: "user" };
+
+/**
+ * A person can move a task by hand without pretending the work happened.
+ * `in_progress`, `in_review`, `completed` and `failed` belong to execution, so
+ * only an agent's own status change may enter them.
+ */
+const MANUAL_STATUSES: ReadonlySet<TaskStatus> = new Set([
+  "backlog",
+  "todo",
+  "blocked",
+  "cancelled",
+]);
+
+const TaskActorSchema = Schema.Struct({
+  type: Schema.Literals(["user", "agent", "system"]),
+  id: Schema.optional(Schema.String),
+  label: Schema.optional(Schema.String),
+});
+
+const TaskArtifactSchema = Schema.Struct({
+  label: Schema.String,
+  path: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+});
+
+const TaskCriterionSchema = Schema.Struct({
+  label: Schema.String,
+  satisfied: Schema.Boolean,
+});
+
+/** `kind` is an open string, so an unknown value added later still decodes. */
+const TaskUpdateSchema = Schema.Struct({
+  id: Schema.String,
+  at: Schema.String,
+  actor: TaskActorSchema,
+  kind: Schema.String,
+  message: Schema.String,
+  status: Schema.optional(Schema.String),
+  progress: Schema.optional(Schema.Int),
+});
+
+const decodeActorJson = Schema.decodeUnknownOption(TaskActorSchema);
+const decodeArtifactsJson = Schema.decodeUnknownOption(Schema.Array(TaskArtifactSchema));
+const decodeCriteriaJson = Schema.decodeUnknownOption(Schema.Array(TaskCriterionSchema));
+
+/** A JSON column that survives a schema change: broken or unknown values fall back. */
+const fromJson = <A>(
+  decode: (input: unknown) => Option.Option<A>,
+  raw: string | null,
+  fallback: A,
+): A => {
+  if (raw === null || raw === "") return fallback;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+  return Option.getOrElse(decode(parsed), () => fallback);
+};
+
+/** Timestamps are ISO strings in the column, read through Effect's clock. */
+const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+
+/** Compiled once: building a decoder inside a call rebuilds it on every row. */
+const decodeTaskRow = Schema.decodeSync(Task);
+const decodeUpdateRowValue = Schema.decodeOption(TaskUpdateSchema);
+
+/** One row, its dependencies, and its updates. */
+const decodeRow = (
+  row: TaskRow,
+  dependencies: ReadonlyArray<TaskId>,
+  updates: ReadonlyArray<TaskUpdate>,
+): Task =>
+  decodeTaskRow({
+    id: TaskId.make(row.task_id),
+    projectId: ProjectId.make(row.project_id),
+    title: row.title,
+    description: row.description,
+    status: row.status as TaskStatus,
+    priority: row.priority as TaskPriority,
+    phase: row.phase as TaskPhase,
+    sortIndex: row.sort_index,
+    ...(row.parent_task_id === null ? {} : { parentTaskId: TaskId.make(row.parent_task_id) }),
+    ...(row.assigned_agent === null ? {} : { assignedAgent: row.assigned_agent }),
+    ...(row.thread_id === null ? {} : { threadId: row.thread_id }),
+    dependencies,
+    artifacts: fromJson(decodeArtifactsJson, row.artifacts_json, [] as ReadonlyArray<TaskArtifact>),
+    criteria: fromJson(decodeCriteriaJson, row.criteria_json, [] as ReadonlyArray<TaskCriterion>),
+    ...(row.expected_output === null ? {} : { expectedOutput: row.expected_output }),
+    ...(row.blocked_reason === null ? {} : { blockedReason: row.blocked_reason }),
+    ...(row.progress === null ? {} : { progress: row.progress }),
+    ...(row.due_at === null ? {} : { dueAt: row.due_at }),
+    createdAt: row.created_at,
+    ...(row.started_at === null ? {} : { startedAt: row.started_at }),
+    ...(row.completed_at === null ? {} : { completedAt: row.completed_at }),
+    updatedAt: row.updated_at,
+    createdBy: fromJson(decodeActorJson, row.created_by_json, UserActor),
+    updatedBy: fromJson(decodeActorJson, row.updated_by_json, UserActor),
+    updates,
+  }) as unknown as Task;
+
+/** One update row, decoded as its own value so a bad row never throws. */
+const decodeUpdateRow = (row: TaskUpdateRow): TaskUpdate =>
+  Option.getOrElse(
+    decodeUpdateRowValue({
+      id: TaskId.make(row.update_id),
+      at: row.at,
+      actor: fromJson(decodeActorJson, row.actor_json, UserActor),
+      kind: row.kind,
+      message: row.message,
+      ...(row.status === null ? {} : { status: row.status }),
+      ...(row.progress === null ? {} : { progress: row.progress }),
+    }),
+    () => ({
+      id: TaskId.make(row.update_id),
+      at: row.at,
+      actor: UserActor,
+      kind: "note",
+      message: row.message,
+    }),
+  ) as unknown as TaskUpdate;
+
+export class TaskService extends Context.Service<
+  TaskService,
+  {
+    readonly list: (input: TaskListInput) => Effect.Effect<TaskListResult, TaskError>;
+    readonly subscribeList: (input: TaskListInput) => Stream.Stream<TaskListResult, TaskError>;
+    readonly detail: (input: TaskDetailInput) => Effect.Effect<TaskDetailResult, TaskError>;
+    readonly create: (input: TaskCreateInput) => Effect.Effect<TaskMutationResult, TaskError>;
+    readonly update: (input: TaskUpdateInput) => Effect.Effect<TaskMutationResult, TaskError>;
+    readonly setStatus: (input: TaskStatusInput) => Effect.Effect<TaskMutationResult, TaskError>;
+    readonly assign: (input: TaskAssignmentInput) => Effect.Effect<TaskMutationResult, TaskError>;
+    readonly addUpdate: (
+      input: TaskUpdateActionInput,
+    ) => Effect.Effect<TaskMutationResult, TaskError>;
+    readonly delete: (input: TaskDeleteInput) => Effect.Effect<TaskDeleteResult, TaskError>;
+  }
+>()("t3/tasks/TaskService") {}
+
+export const layer = Layer.effect(
+  TaskService,
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const random = yield* SecureRandom.SecureRandom;
+
+    const changes = yield* PubSub.sliding<void>(1);
+    // Every write signals once; a slow subscriber only ever wants the newest one.
+    const notifyChanged = PubSub.publish(changes, undefined).pipe(Effect.asVoid);
+
+    const taskError = (message: string, taskId?: TaskId, cause?: unknown) =>
+      TaskError.make({
+        message,
+        ...(taskId ? { taskId } : {}),
+        ...(cause === undefined ? {} : { cause }),
+      });
+
+    const encodeJson = (value: unknown): string => JSON.stringify(value);
+
+    /**
+     * Reads the rows of one project and stitches a task from each. Dependencies
+     * and updates are joined through the task table so a project read never
+     * builds a dynamic `IN (...)` list.
+     */
+    const readProject = Effect.fn("TaskService.readProject")(function* (projectId: ProjectId) {
+      const rows = yield* sql<TaskRow>`
+          SELECT * FROM agent_tasks WHERE project_id = ${projectId}
+          ORDER BY sort_index ASC, created_at ASC
+        `;
+
+      if (rows.length === 0) return [] as ReadonlyArray<Task>;
+
+      const dependencyRows = yield* sql<{ task_id: string; depends_on_task_id: string }>`
+          SELECT d.task_id AS task_id, d.depends_on_task_id AS depends_on_task_id
+          FROM agent_task_dependencies d
+          JOIN agent_tasks t ON t.task_id = d.task_id
+          WHERE t.project_id = ${projectId}
+        `;
+
+      const updateRows = yield* sql<TaskUpdateRow>`
+          SELECT u.* FROM agent_task_updates u
+          JOIN agent_tasks t ON t.task_id = u.task_id
+          WHERE t.project_id = ${projectId}
+          ORDER BY u.at ASC
+        `;
+
+      const dependencies = new Map<string, ReadonlyArray<TaskId>>();
+      for (const row of dependencyRows) {
+        dependencies.set(row.task_id, [
+          ...(dependencies.get(row.task_id) ?? []),
+          TaskId.make(row.depends_on_task_id),
+        ]);
+      }
+
+      const updates = new Map<string, ReadonlyArray<TaskUpdate>>();
+      for (const row of updateRows) {
+        updates.set(row.task_id, [...(updates.get(row.task_id) ?? []), decodeUpdateRow(row)]);
+      }
+
+      return rows.map((row) =>
+        decodeRow(
+          row,
+          dependencies.get(row.task_id) ?? [],
+          (updates.get(row.task_id) ?? []).slice(-TASK_LIST_UPDATE_LIMIT),
+        ),
+      );
+    }, Effect.orDie);
+
+    const findRow = Effect.fn("TaskService.findRow")(function* (id: TaskId) {
+      const rows = yield* sql<TaskRow>`SELECT * FROM agent_tasks WHERE task_id = ${id}`;
+      return rows[0] ?? null;
+    }, Effect.orDie);
+
+    /** Depth from the row, so an over-deep nest is refused. */
+    const depthBelow = Effect.fn("TaskService.depthBelow")(function* (row: TaskRow) {
+      let depth = 0;
+      let parentId = row.parent_task_id;
+      const seen = new Set<string>([row.task_id]);
+      while (parentId !== null && depth < MAX_TASK_DEPTH) {
+        const parent = yield* findRow(TaskId.make(parentId));
+        // A cycle would otherwise walk forever; stop so the caller refuses.
+        if (parent === null || seen.has(parent.task_id)) return MAX_TASK_DEPTH;
+        seen.add(parent.task_id);
+        depth += 1;
+        parentId = parent.parent_task_id;
+      }
+      return depth;
+    }, Effect.orDie);
+
+    const readDependenciesOf = Effect.fn("TaskService.readDependenciesOf")(function* (id: TaskId) {
+      const rows = yield* sql<{ depends_on_task_id: string }>`
+          SELECT depends_on_task_id FROM agent_task_dependencies WHERE task_id = ${id}
+        `;
+      return rows.map((row) => TaskId.make(row.depends_on_task_id));
+    }, Effect.orDie);
+
+    /** Re-reads the task so a write returns exactly what a subscriber then sees. */
+    const requireTask = Effect.fn("TaskService.requireTask")(function* (id: TaskId) {
+      const row = yield* findRow(id);
+      if (row === null) return yield* taskError("That task no longer exists.", id);
+      const dependencies = yield* readDependenciesOf(id);
+      const updateRows = yield* sql<TaskUpdateRow>`
+          SELECT * FROM agent_task_updates WHERE task_id = ${id} ORDER BY at ASC
+        `;
+      const updates = updateRows.map(decodeUpdateRow) as ReadonlyArray<TaskUpdate>;
+      return decodeRow(row, dependencies, updates.slice(-TASK_LIST_UPDATE_LIMIT));
+    }, Effect.orDie);
+
+    const recordUpdate = Effect.fn("TaskService.recordUpdate")(function* (
+      id: TaskId,
+      entry: {
+        readonly kind: TaskUpdateKind;
+        readonly message: string;
+        readonly actor: TaskActor;
+        readonly status?: string;
+        readonly progress?: number;
+      },
+    ) {
+      const updateId = TaskId.make(`task-update:${yield* random.uuidV4()}`);
+      yield* sql`
+          INSERT INTO agent_task_updates (update_id, task_id, at, actor_json, kind, message, status, progress)
+          VALUES (${updateId}, ${id}, ${yield* nowIso}, ${encodeJson(entry.actor)}, ${entry.kind},
+                  ${entry.message}, ${entry.status ?? null}, ${entry.progress ?? null})
+        `;
+    }, Effect.orDie);
+
+    /**
+     * The shared write path. Re-checks the lifecycle rules that must hold for
+     * every status change, whoever asked for it.
+     */
+    const persistStatus = Effect.fn("TaskService.persistStatus")(function* (
+      id: TaskId,
+      status: TaskStatus,
+      actor: TaskActor,
+      options: { readonly blockedReason?: string; readonly progress?: number },
+    ) {
+      const row = yield* findRow(id);
+      if (row === null) return yield* taskError("That task no longer exists.", id);
+
+      // A person may only move a task sideways; only an agent can enter the
+      // execution states, so a hand edit never claims the work is done.
+      if (actor.type === "user" && !MANUAL_STATUSES.has(status)) {
+        return yield* taskError(
+          `Only the agent working the task can move it to ${status.replace(/_/g, " ")}.`,
+          id,
+        );
+      }
+
+      if (status === "blocked") {
+        // An existing reason carries over when the block is re-reported.
+        if ((options.blockedReason ?? row.blocked_reason ?? "") === "") {
+          return yield* taskError("A blocked task needs a reason.", id);
+        }
+      }
+
+      // Completion is the one state that asserts the work is finished, so a
+      // task with unmet acceptance criteria cannot be completed.
+      if (status === "completed") {
+        const criteria = fromJson(
+          decodeCriteriaJson,
+          row.criteria_json,
+          [] as ReadonlyArray<TaskCriterion>,
+        );
+        if (criteria.some((criterion) => !criterion.satisfied)) {
+          return yield* taskError(
+            "Every acceptance criterion has to be satisfied before the task completes.",
+            id,
+          );
+        }
+      }
+
+      const timestamp = yield* nowIso;
+      const startedAt =
+        status === "in_progress" && row.started_at === null ? timestamp : row.started_at;
+      // Only a transition into a terminal state dates it; moving back clears it.
+      const completedAt = status === "completed" || status === "cancelled" ? timestamp : null;
+
+      yield* sql`UPDATE agent_tasks SET
+          status = ${status},
+          blocked_reason = ${status === "blocked" ? (options.blockedReason ?? row.blocked_reason) : null},
+          progress = ${options.progress ?? row.progress},
+          started_at = ${startedAt},
+          completed_at = ${completedAt},
+          updated_at = ${timestamp},
+          updated_by_json = ${encodeJson(actor)}
+        WHERE task_id = ${id}`;
+
+      yield* recordUpdate(id, {
+        kind: "status",
+        message: `Status is now ${status.replace(/_/g, " ")}.`,
+        actor,
+        status,
+        ...(options.progress === undefined ? {} : { progress: options.progress }),
+      });
+
+      const task = yield* requireTask(id);
+      yield* notifyChanged;
+      return { task };
+    }, Effect.orDie);
+
+    const setStatus = Effect.fn("TaskService.setStatus")(function* (input: TaskStatusInput) {
+      const hasBlockedReason = input.blockedReason !== undefined;
+      const hasProgress = input.progress !== undefined;
+      return yield* persistStatus(
+        input.id,
+        input.status,
+        input.actor ?? UserActor,
+        hasBlockedReason || hasProgress
+          ? {
+              ...(hasBlockedReason ? { blockedReason: input.blockedReason } : {}),
+              ...(hasProgress ? { progress: input.progress } : {}),
+            }
+          : {},
+      );
+    }, Effect.orDie);
+
+    const list = Effect.fn("TaskService.list")(function* (input: TaskListInput) {
+      let tasks = yield* readProject(input.projectId);
+      if (input.assignedAgent !== undefined) {
+        tasks = tasks.filter((task) => task.assignedAgent === input.assignedAgent);
+      }
+      if (input.statuses !== undefined && input.statuses.length > 0) {
+        const wanted = new Set(input.statuses);
+        tasks = tasks.filter((task) => wanted.has(task.status));
+      }
+      return { tasks };
+    });
+
+    const subscribeList = (input: TaskListInput): Stream.Stream<TaskListResult, TaskError> =>
+      Stream.unwrap(
+        // Subscribe before the read, so a write during it is not lost.
+        PubSub.subscribe(changes).pipe(
+          Effect.map((subscription) =>
+            Stream.concat(
+              Stream.fromEffect(list(input)),
+              Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => list(input))),
+            ),
+          ),
+        ),
+      );
+
+    const detail = Effect.fn("TaskService.detail")(function* (input: TaskDetailInput) {
+      const task = yield* requireTask(input.id);
+      const childRows = yield* sql<TaskRow>`
+        SELECT * FROM agent_tasks WHERE parent_task_id = ${input.id}
+        ORDER BY sort_index ASC, created_at ASC
+      `;
+
+      const children: Array<Task> = [];
+      for (const row of childRows) {
+        children.push(yield* requireTask(TaskId.make(row.task_id)));
+      }
+
+      // A dependency that was deleted is dropped rather than failing the read.
+      const dependencies: Array<Task> = [];
+      for (const dependencyId of task.dependencies) {
+        const row = yield* findRow(dependencyId);
+        if (row !== null) dependencies.push(yield* requireTask(dependencyId));
+      }
+
+      return { task, children, dependencies };
+    }, Effect.orDie);
+
+    const create = Effect.fn("TaskService.create")(function* (input: TaskCreateInput) {
+      const parentTaskId = input.parentTaskId;
+      if (parentTaskId !== undefined) {
+        const parent = yield* findRow(parentTaskId);
+        if (parent === null)
+          return yield* taskError("That parent task no longer exists.", parentTaskId);
+        const parentDepth = yield* depthBelow(parent);
+        if (parentDepth + 1 >= MAX_TASK_DEPTH) {
+          return yield* taskError("That would nest the subtasks too deeply.", parentTaskId);
+        }
+      }
+
+      const id = input.id ?? TaskId.make(`task:${yield* random.uuidV4()}`);
+      const actor = input.actor ?? UserActor;
+      const timestamp = yield* nowIso;
+      const status = input.status ?? "todo";
+
+      yield* sql`INSERT INTO agent_tasks (
+        task_id, project_id, title, description, status, priority, phase, sort_index,
+        parent_task_id, assigned_agent, thread_id, dependencies_json, artifacts_json, criteria_json,
+        expected_output, blocked_reason, progress, due_at, created_at, started_at, completed_at,
+        updated_at, created_by_json, updated_by_json
+      ) VALUES (
+        ${id}, ${input.projectId}, ${input.title}, ${input.description ?? ""}, ${status},
+        ${input.priority ?? "medium"}, ${input.phase ?? "unscheduled"}, ${input.sortIndex ?? 0},
+        ${parentTaskId ?? null}, ${input.assignedAgent ?? null}, ${input.threadId ?? null},
+        '[]', '[]', ${encodeJson(input.criteria ?? [])}, ${input.expectedOutput ?? null},
+        '', ${null}, ${input.dueAt ?? null}, ${timestamp},
+        ${status === "in_progress" ? timestamp : null}, ${null}, ${timestamp},
+        ${encodeJson(actor)}, ${encodeJson(actor)}
+      )`;
+
+      for (const dependencyId of input.dependencies ?? []) {
+        yield* sql`
+          INSERT OR IGNORE INTO agent_task_dependencies (task_id, depends_on_task_id)
+          VALUES (${id}, ${dependencyId})
+        `;
+      }
+
+      yield* recordUpdate(id, { kind: "created", message: input.title, actor });
+
+      const task = yield* requireTask(id);
+      yield* notifyChanged;
+      return { task };
+    }, Effect.orDie);
+
+    const update = Effect.fn("TaskService.update")(function* (input: TaskUpdateInput) {
+      const row = yield* findRow(input.id);
+      if (row === null) return yield* taskError("That task no longer exists.", input.id);
+      const actor = input.actor ?? UserActor;
+
+      // A guarded lifecycle: an unblocked or reparented task is checked here.
+      const parentTaskId = input.parentTaskId ?? row.parent_task_id;
+      if (parentTaskId !== null) {
+        const parent = yield* findRow(TaskId.make(parentTaskId));
+        if (parent === null) {
+          return yield* taskError("That parent task no longer exists.", input.id);
+        }
+        if (parent.parent_task_id === row.task_id) {
+          return yield* taskError("That would make the subtasks a loop.", input.id);
+        }
+        const parentDepth = yield* depthBelow(parent);
+        if (parentDepth + 1 >= MAX_TASK_DEPTH) {
+          return yield* taskError("That would nest the subtasks too deeply.", input.id);
+        }
+      }
+
+      yield* sql`UPDATE agent_tasks SET
+        title = ${input.title ?? row.title},
+        description = ${input.description ?? row.description},
+        priority = ${input.priority ?? (row.priority as TaskPriority)},
+        phase = ${input.phase ?? (row.phase as TaskPhase)},
+        sort_index = ${input.sortIndex ?? row.sort_index},
+        parent_task_id = ${parentTaskId},
+        assigned_agent = ${input.assignedAgent === undefined ? row.assigned_agent : input.assignedAgent},
+        thread_id = ${input.threadId ?? row.thread_id},
+        expected_output = ${input.expectedOutput === undefined ? row.expected_output : input.expectedOutput},
+        due_at = ${input.dueAt === undefined ? row.due_at : input.dueAt},
+        artifacts_json = ${encodeJson(
+          input.artifacts ??
+            fromJson(decodeArtifactsJson, row.artifacts_json, [] as ReadonlyArray<TaskArtifact>),
+        )},
+        criteria_json = ${encodeJson(
+          input.criteria ??
+            fromJson(decodeCriteriaJson, row.criteria_json, [] as ReadonlyArray<TaskCriterion>),
+        )},
+        updated_at = ${yield* nowIso},
+        updated_by_json = ${encodeJson(actor)}
+      WHERE task_id = ${input.id}`;
+
+      if (input.dependencies !== undefined) {
+        yield* sql`DELETE FROM agent_task_dependencies WHERE task_id = ${input.id}`;
+        for (const dependencyId of input.dependencies) {
+          yield* sql`
+            INSERT OR IGNORE INTO agent_task_dependencies (task_id, depends_on_task_id)
+            VALUES (${input.id}, ${dependencyId})
+          `;
+        }
+      }
+
+      yield* recordUpdate(input.id, { kind: "note", message: "Task details updated.", actor });
+
+      const task = yield* requireTask(input.id);
+      yield* notifyChanged;
+      return { task };
+    }, Effect.orDie);
+
+    const assign = Effect.fn("TaskService.assign")(function* (input: TaskAssignmentInput) {
+      const row = yield* findRow(input.id);
+      if (row === null) return yield* taskError("That task no longer exists.", input.id);
+      const actor = input.actor ?? UserActor;
+
+      yield* sql`UPDATE agent_tasks SET
+        assigned_agent = ${input.assignedAgent},
+        updated_at = ${yield* nowIso},
+        updated_by_json = ${encodeJson(actor)}
+      WHERE task_id = ${input.id}`;
+
+      yield* recordUpdate(input.id, {
+        kind: "assignment",
+        message:
+          input.assignedAgent === null ? "Task unassigned." : `Assigned to ${input.assignedAgent}.`,
+        actor,
+      });
+
+      const task = yield* requireTask(input.id);
+      yield* notifyChanged;
+      return { task };
+    }, Effect.orDie);
+
+    const addUpdate = Effect.fn("TaskService.addUpdate")(function* (input: TaskUpdateActionInput) {
+      const row = yield* findRow(input.id);
+      if (row === null) return yield* taskError("That task no longer exists.", input.id);
+      const actor: TaskActor = input.actor ?? { type: "agent" };
+
+      if (input.artifact !== undefined) {
+        const artifacts = fromJson(
+          decodeArtifactsJson,
+          row.artifacts_json,
+          [] as ReadonlyArray<TaskArtifact>,
+        );
+        yield* sql`UPDATE agent_tasks SET
+          artifacts_json = ${encodeJson([...artifacts, input.artifact])},
+          updated_at = ${yield* nowIso},
+          updated_by_json = ${encodeJson(actor)}
+        WHERE task_id = ${input.id}`;
+      }
+
+      // An agent may carry a status with its update, which still runs the
+      // lifecycle checks rather than trusting the caller.
+      if (input.status !== undefined) {
+        return yield* persistStatus(input.id, input.status, actor, {
+          ...(row.blocked_reason === null ? {} : { blockedReason: row.blocked_reason }),
+          ...(input.progress === undefined ? {} : { progress: input.progress }),
+        });
+      }
+
+      yield* recordUpdate(input.id, {
+        kind: input.kind,
+        message: input.message,
+        actor,
+        ...(input.progress === undefined ? {} : { progress: input.progress }),
+      });
+
+      if (input.progress !== undefined) {
+        yield* sql`UPDATE agent_tasks SET
+          progress = ${input.progress}, updated_at = ${yield* nowIso}, updated_by_json = ${encodeJson(actor)}
+        WHERE task_id = ${input.id}`;
+      }
+
+      const task = yield* requireTask(input.id);
+      yield* notifyChanged;
+      return { task };
+    }, Effect.orDie);
+
+    const remove = Effect.fn("TaskService.delete")(function* (input: TaskDeleteInput) {
+      const row = yield* findRow(input.id);
+      if (row === null) return yield* taskError("That task no longer exists.", input.id);
+
+      let removed = 0;
+      if (input.cascade === true) {
+        const descendants = yield* sql<{ task_id: string }>`
+          WITH RECURSIVE subtree(task_id) AS (
+            SELECT task_id FROM agent_tasks WHERE task_id = ${input.id}
+            UNION ALL
+            SELECT t.task_id FROM agent_tasks t JOIN subtree s ON t.parent_task_id = s.task_id
+          )
+          SELECT task_id FROM subtree
+        `;
+        removed = descendants.length;
+        for (const entry of descendants) {
+          const id = TaskId.make(entry.task_id);
+          yield* sql`DELETE FROM agent_task_dependencies WHERE task_id = ${id}`;
+          yield* sql`DELETE FROM agent_task_updates WHERE task_id = ${id}`;
+          yield* sql`DELETE FROM agent_tasks WHERE task_id = ${id}`;
+        }
+      } else {
+        // Without a cascade the children are reparented, not orphaned.
+        yield* sql`UPDATE agent_tasks SET parent_task_id = ${row.parent_task_id} WHERE parent_task_id = ${input.id}`;
+        yield* sql`DELETE FROM agent_task_dependencies WHERE task_id = ${input.id}`;
+        yield* sql`DELETE FROM agent_task_updates WHERE task_id = ${input.id}`;
+        yield* sql`DELETE FROM agent_tasks WHERE task_id = ${input.id}`;
+        removed = 1;
+      }
+
+      // Anything waiting on a removed task can no longer be blocked by it.
+      yield* sql`DELETE FROM agent_task_dependencies WHERE depends_on_task_id = ${input.id}`;
+      yield* notifyChanged;
+      return { id: input.id, removed };
+    }, Effect.orDie);
+
+    return {
+      list,
+      subscribeList,
+      detail,
+      create,
+      update,
+      setStatus: setStatus,
+      assign,
+      addUpdate,
+      delete: remove,
+    };
+  }),
+);

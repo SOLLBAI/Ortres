@@ -129,6 +129,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as TaskList from "./tasks/TaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1425,6 +1426,7 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const taskList = yield* TaskList.TaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2420,6 +2422,32 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksGetWebhookDelivery]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
+          ),
+        [WS_METHODS.tasksSubscribe]: (_input) => taskList.subscribeList(_input),
+        [WS_METHODS.tasksGetDetail]: (input) => taskList.detail(input),
+        [WS_METHODS.tasksCreate]: (input) =>
+          Effect.annotateCurrentSpan({ "task.id": input.id ?? "new" }).pipe(
+            Effect.andThen(taskList.create(input)),
+          ),
+        [WS_METHODS.tasksUpdate]: (input) =>
+          Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
+            Effect.andThen(taskList.update(input)),
+          ),
+        [WS_METHODS.tasksSetStatus]: (input) =>
+          Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
+            Effect.andThen(taskList.setStatus(input)),
+          ),
+        [WS_METHODS.tasksAssign]: (input) =>
+          Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
+            Effect.andThen(taskList.assign(input)),
+          ),
+        [WS_METHODS.tasksAddUpdate]: (input) =>
+          Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
+            Effect.andThen(taskList.addUpdate(input)),
+          ),
+        [WS_METHODS.tasksDelete]: (input) =>
+          Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
+            Effect.andThen(taskList.delete(input)),
           ),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),

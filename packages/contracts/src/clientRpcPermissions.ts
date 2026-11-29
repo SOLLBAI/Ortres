@@ -97,6 +97,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+
+  // A task plan is what an agent will do on this environment, as a schedule is.
+  [WS_METHODS.tasksCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.tasksUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.tasksSetStatus]: AuthOrchestrationOperateScope,
+  [WS_METHODS.tasksAssign]: AuthOrchestrationOperateScope,
+  [WS_METHODS.tasksAddUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.tasksDelete]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,
