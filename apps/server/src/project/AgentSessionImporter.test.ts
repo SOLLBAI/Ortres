@@ -191,7 +191,7 @@ const makeImporter = Effect.fn(function* (
   settings: Layer.Layer<
     ServerSettings.ServerSettingsService,
     ServerSettingsError
-  > = ServerSettings.layerTest(),
+  > = ServerSettings.layerTest({ enableAgentHistoryImport: true }),
   realScan?: {
     readonly workspaceRoot: string;
     readonly scanner: AgentSessionScanner.AgentSessionScanner["Service"];
@@ -944,7 +944,7 @@ it.effect("imports under a policy ceiling in the project's default, kept under t
       undefined,
       undefined,
       ServerSettings.layerTest(
-        { defaultRuntimeMode: "full-access" },
+        { defaultRuntimeMode: "full-access", enableAgentHistoryImport: true },
         {
           organization: "Example Corp",
           lockedSettings: [],
@@ -1010,6 +1010,7 @@ it.effect("repeated imports reach linked-worktree sessions behind the scan budge
           Layer.mergeAll(
             ServerConfig.layerTest(claudeHome, { prefix: "t3-import-budget-config-" }),
             ServerSettings.layerTest({
+              enableAgentHistoryImport: true,
               providerInstances: {
                 [ProviderInstanceId.make("claudeAgent")]: {
                   driver: ProviderDriverKind.make("claudeAgent"),
