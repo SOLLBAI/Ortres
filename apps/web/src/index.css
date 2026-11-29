@@ -1315,7 +1315,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 /* Keep both sidebar implementations (default and legacy) on the same quiet
    zinc hierarchy: zinc-50 navigation, zinc-25 hover, and white selected/raised
    surfaces. */
-[data-app-sidebar] {
+[data-app-sidebar],
+[data-app-rail] {
   --background: var(--color-zinc-25);
   --foreground: var(--color-zinc-900);
   --card: var(--color-white);
@@ -1374,7 +1375,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-:where([data-dark-style="gray"]) [data-app-sidebar] {
+:where([data-dark-style="gray"]) :is([data-app-sidebar], [data-app-rail]) {
   @variant dark {
     --background: #191919;
     --card: #191919;
@@ -1658,7 +1659,7 @@ html[data-theme-id="t3-chat"] {
   }
 }
 
-html[data-theme-id] [data-app-sidebar] {
+html[data-theme-id] :is([data-app-sidebar], [data-app-rail]) {
   --background: var(--app-theme-canvas);
   --foreground: var(--app-theme-text);
   --card: var(--app-theme-surface);
@@ -2836,7 +2837,9 @@ html[data-custom-scheme="true"] [data-chat-header] {
   [data-app-shell-menubar]:has([data-app-rail])
     [data-slot="sidebar"][data-side="left"][data-collapsible="offcanvas"]
     [data-slot="sidebar-container"] {
-    left: calc(var(--app-rail-width) - var(--sidebar-width));
+    /* Clear the viewport instead of parking behind the rail: a transparent rail would show
+       the hidden sidebar's icons through it. */
+    left: calc(-1 * var(--sidebar-width));
   }
 
   [data-app-shell-menubar]:has([data-app-rail]) [data-sidebar-control] {
