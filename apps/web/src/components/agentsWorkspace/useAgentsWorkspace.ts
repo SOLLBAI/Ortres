@@ -1,0 +1,285 @@
+/* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync -- Workspace state persists to localStorage and ticks on a timer outside React. */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import {
+  hasActiveAgents,
+  orchestrationTick,
+  pauseAgents,
+  resetAgents,
+  resumeAgents,
+  startAgents,
+  workspaceStats,
+} from "./orchestration";
+import {
+  type AgentsWorkspaceState,
+  type EdgeCondition,
+  type EdgeKind,
+  type WorkspaceAgent,
+  type WorkspaceEdge,
+  type WorkspaceGroup,
+  type WorkspaceViewport,
+} from "./types";
+import { loadWorkspace, newId, nowIso, saveWorkspace } from "./workspaceData";
+
+export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
+
+export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: string }) {
+  const [state, setState] = useState<AgentsWorkspaceState>(() =>
+    loadWorkspace(input.projectId, input.workspaceRoot),
+  );
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
+  const [activeAgentId, setActiveAgentId] = useState<string | null>(
+    () => state.agents[0]?.id ?? null,
+  );
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chat");
+  const [connectMode, setConnectMode] = useState(false);
+  const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Persist after edits settle so progress ticks do not write on every frame.
+  useEffect(() => {
+    if (saveTimer.current !== null) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => saveWorkspace(state), 400);
+    return () => {
+      if (saveTimer.current !== null) clearTimeout(saveTimer.current);
+    };
+  }, [state]);
+
+  const active = hasActiveAgents(state);
+  useEffect(() => {
+    if (!active) return;
+    const interval = setInterval(() => setState((current) => orchestrationTick(current)), 550);
+    return () => clearInterval(interval);
+  }, [active]);
+
+  const activeAgent = useMemo(
+    () => state.agents.find((agent) => agent.id === activeAgentId) ?? null,
+    [activeAgentId, state.agents],
+  );
+  const stats = useMemo(() => workspaceStats(state), [state]);
+
+  const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
+    setState((current) => ({
+      ...current,
+      agents: current.agents.map((agent) =>
+        agent.id === id ? { ...agent, ...patch, updatedAt: nowIso() } : agent,
+      ),
+      updatedAt: nowIso(),
+    }));
+  }, []);
+
+  const addAgent = useCallback((agent: WorkspaceAgent) => {
+    setState((current) => ({
+      ...current,
+      agents: [...current.agents, agent],
+      ...(agent.parentId === null
+        ? {}
+        : {
+            edges: [
+              ...current.edges,
+              {
+                id: newId(),
+                source: agent.parentId,
+                target: agent.id,
+                kind: "delegation" as const,
+                condition: "always" as const,
+              },
+            ],
+          }),
+      updatedAt: nowIso(),
+    }));
+    setSelectedIds(new Set([agent.id]));
+    setActiveAgentId(agent.id);
+  }, []);
+
+  const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
+    const removed = new Set(ids);
+    setState((current) => ({
+      ...current,
+      agents: current.agents
+        .filter((agent) => !removed.has(agent.id))
+        .map((agent) =>
+          agent.parentId !== null && removed.has(agent.parentId)
+            ? { ...agent, parentId: null }
+            : agent,
+        ),
+      edges: current.edges.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target)),
+      tasks: current.tasks.filter((task) => !removed.has(task.agentId)),
+      updatedAt: nowIso(),
+    }));
+    setSelectedIds(new Set());
+    setActiveAgentId((current) => (current !== null && removed.has(current) ? null : current));
+  }, []);
+
+  const duplicateAgents = useCallback((ids: ReadonlyArray<string>) => {
+    setState((current) => {
+      const source = current.agents.filter((agent) => ids.includes(agent.id));
+      const copies = source.map((agent) => ({
+        ...agent,
+        id: newId(),
+        name: `${agent.name} copy`,
+        parentId: null,
+        status: "idle" as const,
+        progress: 0,
+        x: agent.x + 40,
+        y: agent.y + 40,
+        createdAt: nowIso(),
+      }));
+      return { ...current, agents: [...current.agents, ...copies], updatedAt: nowIso() };
+    });
+  }, []);
+
+  const addEdge = useCallback(
+    (
+      source: string,
+      target: string,
+      kind: EdgeKind = "delegation",
+      condition: EdgeCondition = "always",
+    ) => {
+      if (source === target) return;
+      setState((current) => {
+        if (
+          current.edges.some(
+            (edge) => edge.source === source && edge.target === target && edge.kind === kind,
+          )
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          edges: [...current.edges, { id: newId(), source, target, kind, condition }],
+          updatedAt: nowIso(),
+        };
+      });
+    },
+    [],
+  );
+
+  const updateEdge = useCallback((id: string, patch: Partial<WorkspaceEdge>) => {
+    setState((current) => ({
+      ...current,
+      edges: current.edges.map((edge) => (edge.id === id ? { ...edge, ...patch } : edge)),
+      updatedAt: nowIso(),
+    }));
+  }, []);
+
+  const removeEdge = useCallback((id: string) => {
+    setState((current) => ({
+      ...current,
+      edges: current.edges.filter((edge) => edge.id !== id),
+      updatedAt: nowIso(),
+    }));
+  }, []);
+
+  const groupAgents = useCallback((ids: ReadonlyArray<string>, name: string, color: string) => {
+    const group: WorkspaceGroup = { id: newId(), name, color, collapsed: false };
+    setState((current) => ({
+      ...current,
+      groups: [...current.groups, group],
+      agents: current.agents.map((agent) =>
+        ids.includes(agent.id) ? { ...agent, groupId: group.id } : agent,
+      ),
+      updatedAt: nowIso(),
+    }));
+  }, []);
+
+  const updateGroup = useCallback((id: string, patch: Partial<WorkspaceGroup>) => {
+    setState((current) => ({
+      ...current,
+      groups: current.groups.map((group) => (group.id === id ? { ...group, ...patch } : group)),
+      updatedAt: nowIso(),
+    }));
+  }, []);
+
+  const removeGroup = useCallback((id: string) => {
+    setState((current) => ({
+      ...current,
+      groups: current.groups.filter((group) => group.id !== id),
+      agents: current.agents.map((agent) =>
+        agent.groupId === id ? { ...agent, groupId: null } : agent,
+      ),
+      updatedAt: nowIso(),
+    }));
+  }, []);
+
+  const setViewport = useCallback((viewport: WorkspaceViewport) => {
+    setState((current) => ({ ...current, viewport }));
+  }, []);
+
+  const runSelected = useCallback(() => {
+    const ids = selectedIds.size > 0 ? [...selectedIds] : state.agents.map((agent) => agent.id);
+    setState((current) => startAgents(current, ids));
+  }, [selectedIds, state.agents]);
+
+  const toggleSelected = useCallback((id: string, additive: boolean) => {
+    setSelectedIds((current) => {
+      if (!additive) return new Set([id]);
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setActiveAgentId(id);
+  }, []);
+
+  const selectOnly = useCallback((id: string | null) => {
+    setSelectedIds(id === null ? new Set() : new Set([id]));
+    setActiveAgentId(id);
+  }, []);
+
+  const selectAll = useCallback(() => {
+    setSelectedIds(new Set(state.agents.map((agent) => agent.id)));
+  }, [state.agents]);
+
+  const addMessage = useCallback(
+    (agentId: string, text: string, role: "user" | "agent" | "system") => {
+      setState((current) => ({
+        ...current,
+        messages: {
+          ...current.messages,
+          [agentId]: [
+            ...(current.messages[agentId] ?? []),
+            { id: newId(), role, text, at: nowIso() },
+          ],
+        },
+        updatedAt: nowIso(),
+      }));
+    },
+    [],
+  );
+
+  return {
+    state,
+    stats,
+    selectedIds,
+    activeAgent,
+    activeAgentId,
+    inspectorTab,
+    connectMode,
+    showDependenciesOnly,
+    active,
+    setInspectorTab,
+    setConnectMode,
+    setShowDependenciesOnly,
+    setState,
+    updateAgent,
+    addAgent,
+    removeAgents,
+    duplicateAgents,
+    addEdge,
+    updateEdge,
+    removeEdge,
+    groupAgents,
+    updateGroup,
+    removeGroup,
+    setViewport,
+    runSelected,
+    toggleSelected,
+    selectOnly,
+    selectAll,
+    addMessage,
+    pause: () => setState((current) => pauseAgents(current)),
+    resume: () => setState((current) => resumeAgents(current)),
+    reset: () => setState((current) => resetAgents(current)),
+  };
+}

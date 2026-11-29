@@ -1,0 +1,146 @@
+export type AgentStatus =
+  | "idle"
+  | "planning"
+  | "running"
+  | "waiting"
+  | "blocked"
+  | "completed"
+  | "failed"
+  | "paused";
+
+export type EdgeKind = "delegation" | "dependency" | "communication" | "result";
+export type EdgeCondition = "always" | "success" | "failure" | "approval";
+
+export interface WorkspaceAgent {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly specialization: string;
+  readonly instructions: string;
+  readonly status: AgentStatus;
+  readonly progress: number;
+  readonly currentTask: string;
+  readonly providerInstanceId: string;
+  readonly providerLabel: string;
+  readonly model: string;
+  readonly harness: string;
+  readonly tools: ReadonlyArray<string>;
+  readonly skills: ReadonlyArray<string>;
+  readonly memory: "session" | "project" | "persistent";
+  readonly executionMode: "manual" | "supervised" | "autonomous";
+  readonly maxDelegationDepth: number;
+  readonly parentId: string | null;
+  readonly groupId: string | null;
+  readonly worktree: string;
+  readonly artifacts: ReadonlyArray<string>;
+  readonly color: string;
+  readonly x: number;
+  readonly y: number;
+  readonly collapsed: boolean;
+  readonly createdAt: string;
+}
+
+export interface WorkspaceEdge {
+  readonly id: string;
+  readonly source: string;
+  readonly target: string;
+  readonly kind: EdgeKind;
+  readonly condition: EdgeCondition;
+}
+
+export interface WorkspaceGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  readonly collapsed: boolean;
+}
+
+export interface WorkspaceTask {
+  readonly id: string;
+  readonly agentId: string;
+  readonly title: string;
+  readonly status: "queued" | "running" | "completed" | "failed";
+  readonly progress: number;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly result: string;
+}
+
+export interface WorkspaceMessage {
+  readonly id: string;
+  readonly role: "user" | "agent" | "system";
+  readonly text: string;
+  readonly at: string;
+}
+
+export interface WorkspaceEvent {
+  readonly id: string;
+  readonly at: string;
+  readonly agentId: string | null;
+  readonly text: string;
+  readonly tone: "info" | "success" | "warning" | "error";
+}
+
+export interface WorkspaceViewport {
+  readonly x: number;
+  readonly y: number;
+  readonly zoom: number;
+}
+
+export interface AgentsWorkspaceState {
+  readonly version: 1;
+  readonly projectId: string;
+  readonly agents: ReadonlyArray<WorkspaceAgent>;
+  readonly edges: ReadonlyArray<WorkspaceEdge>;
+  readonly groups: ReadonlyArray<WorkspaceGroup>;
+  readonly tasks: ReadonlyArray<WorkspaceTask>;
+  readonly messages: Readonly<Record<string, ReadonlyArray<WorkspaceMessage>>>;
+  readonly events: ReadonlyArray<WorkspaceEvent>;
+  readonly viewport: WorkspaceViewport;
+  readonly updatedAt: string;
+}
+
+export const AGENT_STATUS_LABELS: Record<AgentStatus, string> = {
+  idle: "Idle",
+  planning: "Planning",
+  running: "Running",
+  waiting: "Waiting",
+  blocked: "Blocked",
+  completed: "Completed",
+  failed: "Failed",
+  paused: "Paused",
+};
+
+export const AGENT_STATUS_TONES: Record<AgentStatus, string> = {
+  idle: "#8b98b8",
+  planning: "#7c9cff",
+  running: "#40c4ff",
+  waiting: "#f2b84b",
+  blocked: "#ff6b7a",
+  completed: "#53d69a",
+  failed: "#ff5c5c",
+  paused: "#b085ff",
+};
+
+export const EDGE_COLORS: Record<EdgeKind, string> = {
+  delegation: "#5b8cff",
+  dependency: "#f2b84b",
+  communication: "#b085ff",
+  result: "#53d69a",
+};
+
+export const ROLE_COLORS = [
+  "#5b8cff",
+  "#53d69a",
+  "#f2b84b",
+  "#ff8a65",
+  "#b085ff",
+  "#40c4ff",
+  "#ff6b7a",
+  "#7cd6c8",
+] as const;
+
+export const NODE_WIDTH = 264;
+export const NODE_HEIGHT = 168;
+export const NODE_COLLAPSED_HEIGHT = 92;
+export const GROUP_PADDING = 28;
