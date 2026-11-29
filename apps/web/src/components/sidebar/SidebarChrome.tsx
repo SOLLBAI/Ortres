@@ -11,6 +11,7 @@ import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { M3Wordmark } from "../M3Wordmark";
 import {
@@ -26,7 +27,6 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
-import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -63,21 +63,33 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
         <div className="flex shrink-0 items-center gap-1">
           <SidebarBrand onBackdrop={false} />
-          <SidebarHeaderIconButton
-            label={gt("New thread")}
-            disabled={newThreadDisabled}
-            onClick={onNewThread}
-          >
-            <SquarePenIcon />
-          </SidebarHeaderIconButton>
-          <SidebarHeaderIconButton label={gt("New project")} onClick={onNewProject}>
-            <FolderPlusIcon />
-          </SidebarHeaderIconButton>
+          <div className="flex items-center gap-1">
+            <Button
+              className="whitespace-nowrap"
+              disabled={newThreadDisabled}
+              size="compact"
+              variant="secondary"
+              onClick={onNewThread}
+            >
+              <SquarePenIcon className="size-3.5" />
+              <T>New thread</T>
+            </Button>
+            <Button
+              className="whitespace-nowrap"
+              size="compact"
+              variant="ghost"
+              onClick={onNewProject}
+            >
+              <FolderPlusIcon className="size-3.5" />
+              <T>New project</T>
+            </Button>
+          </div>
         </div>
       </div>
     </div>
   );
 });
+
 export function SidebarBrandWidthProbe({
   isElectron,
   onWidthChange,
