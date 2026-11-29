@@ -9,15 +9,11 @@ import {
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../../keybindings";
-import {
-  navigateHistory,
-  useCanNavigateHistory,
-  type HistoryDirection,
-} from "../../navigationHistory";
+import type { HistoryDirection } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 
 import { cn } from "../../lib/utils";
@@ -126,8 +122,8 @@ export function SidebarBrandWidthProbe({
 }
 
 function HistoryNavigationButton({ direction }: { direction: HistoryDirection }) {
+  const router = useRouter();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const enabled = useCanNavigateHistory(direction);
   const gt = useGT();
   const label = direction === "back" ? gt("Go back") : gt("Go forward");
   const shortcutLabel = shortcutLabelForCommand(
@@ -141,9 +137,11 @@ function HistoryNavigationButton({ direction }: { direction: HistoryDirection })
         render={
           <Button
             aria-label={label}
-            className="[-webkit-app-region:no-drag]"
-            disabled={!enabled}
-            onClick={() => navigateHistory(direction)}
+            className="pointer-events-auto [-webkit-app-region:no-drag]"
+            onClick={() => {
+              if (direction === "back") router.history.back();
+              else router.history.forward();
+            }}
             size="icon-sm"
             variant="ghost"
           />
