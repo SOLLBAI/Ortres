@@ -44,7 +44,10 @@ import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
+import {
+  useEnvironmentSettings,
+  usePersistEnvironmentProviderInstanceMutation,
+} from "../../hooks/useSettings";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -150,9 +153,11 @@ export function WelcomePage({
     canShare: canReadRelay && canWriteRelay,
     policy: useManagedPolicy(environmentId),
   });
-  // Agent transcripts stay unread until the person running the app asks for them.
+  // Agent transcripts stay unread until the person running the app asks for them. The environment
+  // setting is the lasting opt-in; this page adds its own confirmation for the first scan.
   const [historyImportEnabled, setHistoryImportEnabled] = useState(false);
-  const scans = useProjectScans([environmentId], historyImportEnabled);
+  const historyImportAllowed = useEnvironmentSettings(environmentId).enableAgentHistoryImport;
+  const scans = useProjectScans([environmentId], historyImportEnabled && historyImportAllowed);
   const [storedSelection, storeSelection] = useLocalStorage(
     welcomeImportSelectionKey(environmentId),
     null,
@@ -305,6 +310,7 @@ export function WelcomePage({
                 projectImport={projectImport}
                 isImporting={isImporting}
                 historyImportEnabled={historyImportEnabled}
+                historyImportAllowed={historyImportAllowed}
                 onEnableHistoryImport={() => {
                   setHistoryImportEnabled(true);
                   // Scanning must not choose for the person: nothing is imported until they pick.
@@ -789,12 +795,14 @@ function ProjectsSection({
   projectImport,
   isImporting,
   historyImportEnabled,
+  historyImportAllowed,
   onEnableHistoryImport,
 }: {
   readonly scan: ReturnType<typeof useProjectScans>[number] | undefined;
   readonly projectImport: ReturnType<typeof useProjectImport>;
   readonly isImporting: boolean;
   readonly historyImportEnabled: boolean;
+  readonly historyImportAllowed: boolean;
   readonly onEnableHistoryImport: () => void;
 }) {
   const gt = useGT();
@@ -817,18 +825,28 @@ function ProjectsSection({
       <WelcomeSection title={gt("Projects")}>
         <div className="flex min-h-10 items-center justify-between gap-4 py-1">
           <p className="min-w-0 text-xs text-muted-foreground">
-            {gt(
-              "M3 Code can read your Claude Code, Codex, and Pi history to offer projects and threads. Nothing is read until you choose to look.",
-            )}
+            {historyImportAllowed
+              ? gt(
+                  "M3 Code can read your Claude Code, Codex, and Pi history to offer projects and threads. Nothing is read until you choose to look.",
+                )
+              : gt(
+                  "Agent history import is off, so M3 Code only manages threads created here. Turn it on in Settings, Maintenance to look at Claude Code, Codex, or Pi projects.",
+                )}
           </p>
-          <Button
-            variant="ghost-muted"
-            size="xs"
-            disabled={isImporting}
-            onClick={onEnableHistoryImport}
-          >
-            {gt("Scan this computer")}
-          </Button>
+          {historyImportAllowed ? (
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              disabled={isImporting}
+              onClick={onEnableHistoryImport}
+            >
+              {gt("Scan this computer")}
+            </Button>
+          ) : (
+            <Button variant="outline" size="xs" render={<Link to="/settings/maintenance" />}>
+              {gt("Open settings")}
+            </Button>
+          )}
         </div>
       </WelcomeSection>
     );

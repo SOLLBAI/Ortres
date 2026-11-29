@@ -869,6 +869,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "agent-history-import",
+    title: msg("Agent history import"),
+    to: "/settings/maintenance",
+    searchTerms: [
+      msg("external claude code codex pi transcripts sessions import consent scan computer"),
+    ],
+    scope: "environment-defaults",
+  },
+  {
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",
