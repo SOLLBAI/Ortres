@@ -788,7 +788,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/general",
     searchTerms: [
       msg(
-        "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
+        "locale translation english german spanish french portuguese brazilian chinese japanese korean russian swedish language sprache idioma langue",
       ),
     ],
   },
@@ -978,10 +978,10 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "text-generation-fallback",
-    title: "Text generation fallback",
+    title: msg("Text generation fallback"),
     to: "/settings/threads",
     scope: "environment",
-    searchTerms: ["local models only cloud privacy background writing titles commit messages"],
+    searchTerms: [msg("local models only cloud privacy background writing titles commit messages")],
   },
   {
     id: "thread-title-instructions",
@@ -1105,10 +1105,12 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "inference-servers",
-    title: "Inference servers",
+    title: msg("Inference servers"),
     to: "/settings/inference",
     searchTerms: [
-      "local models self-hosted model server gpu ollama lm studio llama.cpp vllm sglang openai compatible base url api key context window concurrency load queue",
+      msg(
+        "local models self-hosted model server gpu ollama lm studio llama.cpp vllm sglang openai compatible base url api key context window concurrency load queue",
+      ),
     ],
     providerSettingsOnly: true,
   },
