@@ -197,6 +197,7 @@ function parseStoredTheme(value: unknown): ThemeDefinition | null {
     ...(collection ? { collection } : {}),
     ...(value.managed === true ? { managed: true } : {}),
     ...(isThemeCss(value.css) && value.css.length > 0 ? { css: value.css } : {}),
+    ...(value.sidebarArtwork === true ? { sidebarArtwork: true } : {}),
   };
 }
 
@@ -281,6 +282,8 @@ const BASE_THEME_TOKENS: Readonly<Partial<Record<ThemeColorRole, string>>> = {
   border: "--border",
   input: "--input",
   focus: "--ring",
+  accent: "--primary",
+  accentForeground: "--primary-foreground",
   secondary: "--secondary",
   secondaryForeground: "--secondary-foreground",
   muted: "--muted",
@@ -319,61 +322,110 @@ const BASE_THEME_TOKENS: Readonly<Partial<Record<ThemeColorRole, string>>> = {
   terminalSelection: "--terminal-selection-background",
 };
 
-function standardBaseColors(appearance: ThemeAppearance): ThemeColors {
+function standardBaseColors(appearance: ThemeAppearance, darkStyle?: string): ThemeColors {
   const fallback = getStandardPaintedThemeColors(appearance);
   if (typeof document === "undefined" || document.body === null) return fallback;
+  // The mirror can run before the new scheme is painted, so the root may still carry the previous
+  // scheme's markers and appearance. Strip them while probing so only the standard tokens resolve.
+  const root = document.documentElement;
+  const previousThemeId = root.getAttribute("data-theme-id");
+  const previousCustomScheme = root.getAttribute("data-custom-scheme");
+  const previousDark = root.classList.contains("dark");
+  const previousDarkStyle = root.getAttribute("data-dark-style");
+  if (darkStyle) root.setAttribute("data-dark-style", darkStyle);
+  root.removeAttribute("data-theme-id");
+  root.removeAttribute("data-custom-scheme");
+  root.classList.toggle("dark", appearance === "dark");
   const probe = document.createElement("span");
   probe.style.cssText = "position:fixed;left:-9999px;top:0;visibility:hidden;pointer-events:none;";
   document.body.append(probe);
+  // The sidebar redefines its own tokens under [data-app-sidebar] (OLED keeps it true black there),
+  // so sidebar roles must be read from inside such a subtree, not from the root.
+  const sidebarHost = document.createElement("div");
+  sidebarHost.setAttribute("data-app-sidebar", "");
+  sidebarHost.style.cssText = probe.style.cssText;
+  const sidebarProbe = document.createElement("span");
+  sidebarHost.append(sidebarProbe);
+  document.body.append(sidebarHost);
   const colors: Partial<Record<ThemeColorRole, string>> = {};
   try {
     for (const [role, token] of Object.entries(BASE_THEME_TOKENS) as Array<
       [ThemeColorRole, string]
     >) {
-      probe.style.color = "";
-      probe.style.color = `var(${token})`;
-      const value = toCanonicalThemeColor(getComputedStyle(probe).color.trim());
+      const target = role.startsWith("sidebar") ? sidebarProbe : probe;
+      target.style.color = "";
+      target.style.color = `var(${token})`;
+      const value = toCanonicalThemeColor(getComputedStyle(target).color.trim());
       if (value !== null) colors[role] = value;
     }
   } finally {
     probe.remove();
+    sidebarHost.remove();
+    if (previousThemeId !== null) root.setAttribute("data-theme-id", previousThemeId);
+    if (previousCustomScheme !== null)
+      root.setAttribute("data-custom-scheme", previousCustomScheme);
+    root.classList.toggle("dark", previousDark);
+    if (previousDarkStyle !== null) root.setAttribute("data-dark-style", previousDarkStyle);
+    else root.removeAttribute("data-dark-style");
   }
   return { ...fallback, ...colors };
 }
 
-/**
- * The Custom scheme follows whichever standard scheme is selected: picking another scheme resets
- * Custom to that palette (and drops its per-element edits), so returning to Custom starts there.
- */
-export function mirrorCustomSchemeFrom(
-  sourceThemeId: string | null,
-  appearance: ThemeAppearance,
-): void {
-  const target = getCustomThemes().find((theme) => theme.id === MIRRORED_CUSTOM_THEME_ID);
-  if (!target || sourceThemeId === target.id) return;
-  const source = sourceThemeId === null ? null : getThemeDefinition(sourceThemeId);
-  if (source && getCustomThemes().some((theme) => theme.id === source.id)) return;
+/** The colors a brand-new Custom scheme starts from: the standard light look. */
+export function getDefaultCustomSchemeColors(): ThemeColors {
+  return standardBaseColors("light");
+}
 
-  const { variants: _ignoredVariants, ...rest } = target;
-  const next: ThemeDefinition = source
-    ? {
-        ...rest,
-        appearance: source.appearance,
-        colors: source.colors,
-        ...(source.variants ? { variants: source.variants } : {}),
-      }
-    : {
-        ...rest,
-        appearance,
-        colors: standardBaseColors(appearance),
-      };
+/**
+ * "Set as default": puts Custom back to a standard look (Light, Dark or OLED) and drops every edit made to it
+ * (effects and per-element overrides). Custom never follows other schemes on its own.
+ */
+export type CustomSchemeBase = "system" | "light" | "dark" | "oled";
+
+export function resetCustomSchemeToDefault(base: CustomSchemeBase = "light"): boolean {
+  const target = getCustomThemes().find((theme) => theme.id === MIRRORED_CUSTOM_THEME_ID);
+  if (!target) return false;
+  const {
+    variants: _ignoredVariants,
+    css: _ignoredCss,
+    sidebarArtwork: _ignoredSidebarArtwork,
+    ...rest
+  } = target;
+  let next: ThemeDefinition;
+  if (base === "system") {
+    // System keeps both looks and lets the OS appearance pick one, like the standard System tile.
+    const light = getDefaultCustomSchemeColors();
+    const darkStyle =
+      typeof document === "undefined"
+        ? "gray"
+        : (document.documentElement.getAttribute("data-dark-style") ?? "gray");
+    const dark = standardBaseColors("dark", darkStyle);
+    next = {
+      ...rest,
+      appearance: "light",
+      colors: light,
+      variants: { light, dark },
+      sidebarArtwork: true,
+    };
+  } else {
+    next = {
+      ...rest,
+      appearance: base === "light" ? "light" : "dark",
+      colors:
+        base === "light"
+          ? getDefaultCustomSchemeColors()
+          : standardBaseColors("dark", base === "oled" ? "oled" : "gray"),
+      sidebarArtwork: true,
+    };
+  }
   try {
     updateCustomTheme(next);
   } catch {
-    return;
+    return false;
   }
   setThemeEffects(target.id, {});
   replaceElementOverrides(target.id, []);
+  return true;
 }
 
 function publishedThemeColors(
@@ -1361,8 +1413,10 @@ export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | nu
 export function themeAllowsSidebarArtwork(theme: ThemePreference): boolean {
   const themeId = themeIdFromPreference(theme);
   return (
-    BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId)?.sidebarArtwork ===
-    true
+    (
+      BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
+      getCustomThemes().find((definition) => definition.id === themeId)
+    )?.sidebarArtwork === true
   );
 }
 

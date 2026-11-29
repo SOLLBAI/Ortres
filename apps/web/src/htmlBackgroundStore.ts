@@ -170,3 +170,20 @@ export function removeHtmlBackground(themeId: string | null): void {
   delete next[key];
   commit(next);
 }
+
+export function getHtmlBackground(themeId: string | null): HtmlBackgroundSetting | null {
+  return backgrounds[keyFor(themeId)] ?? null;
+}
+
+/** Puts back exactly what a scheme had (or nothing), e.g. when an edit session is cancelled. */
+export function restoreHtmlBackground(
+  themeId: string | null,
+  setting: HtmlBackgroundSetting | null,
+): void {
+  const key = keyFor(themeId);
+  if ((backgrounds[key] ?? null) === setting) return;
+  const next = { ...backgrounds };
+  if (setting === null) delete next[key];
+  else next[key] = setting;
+  commit(next);
+}

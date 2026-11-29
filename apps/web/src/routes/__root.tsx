@@ -17,7 +17,6 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CustomSchemeEditor } from "../components/CustomSchemeEditor";
-import { CustomSchemeMirror } from "../components/CustomSchemeMirror";
 import { HtmlBackground } from "../components/HtmlBackground";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
@@ -143,7 +142,6 @@ function RootRouteView() {
   return (
     <>
       <HtmlBackground />
-      <CustomSchemeMirror />
       <CustomSchemeEditor />
       <ToastProvider>
         <AnchoredToastProvider>
