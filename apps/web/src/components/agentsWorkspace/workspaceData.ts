@@ -112,6 +112,9 @@ export function createAgent(input: {
   harness?: string;
   tools?: ReadonlyArray<string>;
   skills?: ReadonlyArray<string>;
+  mcpServers?: ReadonlyArray<string>;
+  mcpTools?: ReadonlyArray<string>;
+  integrations?: ReadonlyArray<string>;
   memory?: WorkspaceAgent["memory"];
   executionMode?: WorkspaceAgent["executionMode"];
   maxDelegationDepth?: number;
@@ -140,6 +143,9 @@ export function createAgent(input: {
     harness: input.harness ?? "ACP",
     tools: input.tools ?? [],
     skills: input.skills ?? [],
+    mcpServers: input.mcpServers ?? [],
+    mcpTools: input.mcpTools ?? [],
+    integrations: input.integrations ?? [],
     memory: input.memory ?? "session",
     executionMode: input.executionMode ?? "supervised",
     maxDelegationDepth: input.maxDelegationDepth ?? 2,

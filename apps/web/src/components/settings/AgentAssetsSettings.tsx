@@ -14,6 +14,7 @@ import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { MARKETPLACE_UPDATED_EVENT } from "../marketplace/marketplace.logic";
 
 const RESTART_REQUIRED_MESSAGE = msg(
   "Restart this environment to load Skills & MCP from its disk.",
@@ -131,28 +132,35 @@ export function AgentAssetsSettingsPanel() {
   useEffect(() => {
     if (environmentId === null) return;
     let active = true;
-    void runAtomCommand(
-      registry,
-      serverEnvironment.listAgentAssets,
-      { environmentId, input: {} },
-      { label: "list agent assets", reportFailure: false, reportDefect: true },
-    ).then((result) => {
-      if (!active) return;
-      if (result._tag === "Failure") {
-        const error = squashAtomCommandFailure(result);
-        const message = error instanceof Error ? error.message : "";
-        setScan({
-          status: "failed",
-          message: message.includes("Unknown request tag")
-            ? m(RESTART_REQUIRED_MESSAGE)
-            : message || m(msg("The scan failed.")),
-        });
-        return;
-      }
-      setScan({ status: "done", result: result.value });
-    });
+    const scanLibrary = () => {
+      setScan({ status: "scanning" });
+      void runAtomCommand(
+        registry,
+        serverEnvironment.listAgentAssets,
+        { environmentId, input: {} },
+        { label: "list agent assets", reportFailure: false, reportDefect: true },
+      ).then((result) => {
+        if (!active) return;
+        if (result._tag === "Failure") {
+          const error = squashAtomCommandFailure(result);
+          const message = error instanceof Error ? error.message : "";
+          setScan({
+            status: "failed",
+            message: message.includes("Unknown request tag")
+              ? m(RESTART_REQUIRED_MESSAGE)
+              : message || m(msg("The scan failed.")),
+          });
+          return;
+        }
+        setScan({ status: "done", result: result.value });
+      });
+    };
+
+    scanLibrary();
+    window.addEventListener(MARKETPLACE_UPDATED_EVENT, scanLibrary);
     return () => {
       active = false;
+      window.removeEventListener(MARKETPLACE_UPDATED_EVENT, scanLibrary);
     };
   }, [environmentId, registry]);
 

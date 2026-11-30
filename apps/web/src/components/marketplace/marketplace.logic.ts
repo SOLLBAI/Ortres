@@ -50,6 +50,19 @@ export function installedItems(
   return items.filter((item) => item.installation !== null);
 }
 
+export function installedMarketplaceItems(
+  items: ReadonlyArray<MarketplaceItem>,
+  category: MarketplaceCategory,
+): ReadonlyArray<MarketplaceItem> {
+  return items.filter((item) => item.category === category && item.installation !== null);
+}
+
+export const MARKETPLACE_UPDATED_EVENT = "nexus:marketplace-updated";
+
+export function notifyMarketplaceUpdated(): void {
+  window.dispatchEvent(new Event(MARKETPLACE_UPDATED_EVENT));
+}
+
 export function updateItems(items: ReadonlyArray<MarketplaceItem>): ReadonlyArray<MarketplaceItem> {
   return items.filter((item) => item.installation?.updateAvailable === true);
 }
