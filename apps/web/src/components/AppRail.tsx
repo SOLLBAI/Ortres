@@ -12,7 +12,6 @@ import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import { usePullRequestsSupported } from "../state/environments";
-import { readIssueListPreferences } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { Button } from "./ui/button";
@@ -114,8 +113,8 @@ export function AppRail() {
       id: "todo",
       label: gt("To-do list"),
       icon: ListTodoIcon,
-      active: pathname === "/issues",
-      onClick: () => void navigate({ to: "/issues", search: readIssueListPreferences() }),
+      active: pathname === "/tasks",
+      onClick: () => void navigate({ to: "/tasks" }),
     },
     {
       id: "usage",
