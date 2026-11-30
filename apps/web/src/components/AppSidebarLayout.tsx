@@ -498,6 +498,10 @@ export function AppSidebarLayout({
                 side="left"
                 collapsible="offcanvas"
                 data-app-sidebar=""
+                // The thread and project links are navigation, so they stay clickable while a
+                // custom scheme edit owns the page.
+
+                data-custom-edit-nav=""
                 {...sidebarArea}
                 role="navigation"
                 aria-label={gt("Threads")}

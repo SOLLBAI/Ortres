@@ -4,6 +4,7 @@ import { CheckIcon, XIcon } from "lucide-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { backgroundFileKind } from "../lib/backgroundFile";
+import { CUSTOM_SCHEME_PAGES, customSchemePageTo, normalizeRouteScope } from "../customSchemePages";
 import { useCustomSchemeEditStore } from "../customSchemeEditStore";
 import { useActiveSchemeId } from "../hooks/useActiveScheme";
 import {
@@ -15,11 +16,13 @@ import {
 import { refreshTheme, useRenderedAppearance } from "../hooks/useTheme";
 import {
   buildElementSelector,
+  GLOBAL_SCOPE,
   getElementOverrides,
   transparencyPercentOf,
   removeElementOverride,
   resetElementOverrides,
   setElementOverride,
+  type ElementOverrideScope,
 } from "../themeElementOverrides";
 import {
   getThemeDefinition,
@@ -60,6 +63,12 @@ type EditMenu = Readonly<{
   /** The element whose border the Border row recolors, when the panel has one. */
   borderSelector: string | null;
   panelRole: ThemeColorRole;
+  /**
+   * Page this edit is scoped to. Shared chrome (the rail, menubar, sidebar chrome header, and the
+   * sidebar itself) paints on every page, so those stay global; anything else belongs to the page
+   * being edited.
+   */
+  scope: ElementOverrideScope;
 }>;
 
 const MENU_WIDTH = 256;
@@ -162,20 +171,31 @@ export function CustomSchemeEditor() {
   const session = useCustomSchemeEditStore((store) => store.session);
   const endSession = useCustomSchemeEditStore((store) => store.end);
   const cancel = useCustomSchemeEditStore((store) => store.cancel);
+  const setRouteScope = useCustomSchemeEditStore((store) => store.setRouteScope);
   const router = useRouter();
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   // Settings is hidden while editing so the whole app is visible; this is where to go back to.
   const returnToRef = useRef<string | null>(null);
-  const sessionThemeId = session?.themeId ?? null;
-
+  const sessionRouteScope = session?.routeScope ?? null;
+  // Settings is hidden while editing so the whole app is visible; this is where to go back to.
+  // The edit starts on the page the user picked, not always the chat home.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starting an edit session leaves the settings page
   useEffect(() => {
-    if (sessionThemeId === null) return;
+    if (sessionRouteScope === null) return;
     const { pathname, href } = router.state.location;
     if (!pathname.startsWith("/settings")) return;
     returnToRef.current = href;
-    void router.navigate({ to: "/" });
-  }, [sessionThemeId, router]);
+    void router.navigate({ to: customSchemePageTo(sessionRouteScope) });
+  }, [sessionRouteScope, router]);
+
+  // The edited page follows the route: navigating with the rail or sidebar keeps the session open
+  // and moves the scope, so an edit made after navigating lands on the page now showing.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the edited page follows the current route
+  useEffect(() => {
+    if (sessionRouteScope === null) return;
+    const scope = normalizeRouteScope(router.state.location.pathname);
+    if (scope !== sessionRouteScope) setRouteScope(scope);
+  }, [sessionRouteScope, router, setRouteScope]);
 
   const returnToSettings = () => {
     const returnTo = returnToRef.current;
@@ -233,6 +253,12 @@ export function CustomSchemeEditor() {
       const railOnly = rail !== null;
       const chromeHeader = target.closest("[data-sidebar-chrome-header]");
       const headerOnly = appHeader !== null;
+      // Chrome the app draws on every page stays global. The sidebar and composer belong to the
+      // chat page like any other panel, so they follow the current route like the rest of the page.
+      const scope: ElementOverrideScope =
+        menubar !== null || rail !== null || chromeHeader !== null
+          ? GLOBAL_SCOPE
+          : (sessionRouteScope ?? GLOBAL_SCOPE);
       let textSelector: string;
       let panelSelector: string;
       let textRole: ThemeColorRole;
@@ -262,7 +288,7 @@ export function CustomSchemeEditor() {
         textRole = targets.foreground?.role ?? "text";
         panelRole = targets.background?.role ?? "canvas";
       }
-      const overrides = getElementOverrides(session.themeId);
+      const overrides = getElementOverrides(session.themeId, scope);
       const definition = getThemeDefinition(session.themeId);
       const colors = definition ? colorsForAppearance(definition, appearance) : null;
       const textOverride = overrides.find(
@@ -367,6 +393,7 @@ export function CustomSchemeEditor() {
         panelSelector,
         panelPseudo,
         panelRole,
+        scope,
       });
     };
     // While editing, only the editor's own UI takes clicks: any other left click (buttons, links,
@@ -375,8 +402,11 @@ export function CustomSchemeEditor() {
       event.target instanceof Element && event.target.closest("[data-custom-edit-ui]") !== null;
     // Only controls that would start a real action are blocked; plain panels and text stay
     // clickable so a left click anywhere can still dismiss the color menu.
+    // Navigation regions are exempt: moving to another page while editing is a way to reach the
+    // page you want to edit, not an action that starts work, so those clicks go through.
     const isActionTarget = (event: Event) =>
       event.target instanceof Element &&
+      event.target.closest("[data-custom-edit-nav]") === null &&
       event.target.closest(
         // Inputs and the composer are blocked too: typing would start real actions mid-edit.
         "button, a[href], input, select, textarea, label, summary, [contenteditable='true'], " +
@@ -431,27 +461,28 @@ export function CustomSchemeEditor() {
       for (const type of blockedClicks) window.removeEventListener(type, onClickBlock, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [session, menu, appearance]);
+  }, [session, menu, appearance, sessionRouteScope]);
 
   if (session === null) return null;
 
   const applyTextColor = (value: string) => {
     if (menu === null) return;
     setMenuTextColor(value);
-    setElementOverride(session.themeId, menu.textSelector, "color", value);
+    setElementOverride(session.themeId, menu.textSelector, "color", value, menu.scope);
     refreshTheme();
   };
 
   const applyPanelColor = (value: string) => {
     if (menu === null) return;
     setMenuPanelColor(value);
-    setElementOverride(session.themeId, menu.panelSelector, "background-color", value);
+    setElementOverride(session.themeId, menu.panelSelector, "background-color", value, menu.scope);
     if (menu.panelPseudo) {
       setElementOverride(
         session.themeId,
         `${menu.panelSelector}::before`,
         "background-color",
         value,
+        menu.scope,
       );
     }
     refreshTheme();
@@ -459,11 +490,11 @@ export function CustomSchemeEditor() {
 
   const resetElement = () => {
     if (menu === null) return;
-    resetElementOverrides(session.themeId, menu.textSelector);
-    resetElementOverrides(session.themeId, menu.panelSelector);
-    resetElementOverrides(session.themeId, `${menu.panelSelector}::before`);
+    resetElementOverrides(session.themeId, menu.textSelector, menu.scope);
+    resetElementOverrides(session.themeId, menu.panelSelector, menu.scope);
+    resetElementOverrides(session.themeId, `${menu.panelSelector}::before`, menu.scope);
     if (menu.borderSelector) {
-      removeElementOverride(session.themeId, menu.borderSelector, "border-color");
+      removeElementOverride(session.themeId, menu.borderSelector, "border-color", menu.scope);
       setMenuBorderEnabled(true);
     }
     if (!menu.allowHtmlBackground) setBlur(0);
@@ -478,7 +509,7 @@ export function CustomSchemeEditor() {
     if (menu === null || menu.borderSelector === null) return;
     setMenuBorderColor(value);
     setMenuBorderEnabled(true);
-    setElementOverride(session.themeId, menu.borderSelector, "border-color", value);
+    setElementOverride(session.themeId, menu.borderSelector, "border-color", value, menu.scope);
     refreshTheme();
   };
 
@@ -491,6 +522,7 @@ export function CustomSchemeEditor() {
       menu.borderSelector,
       "border-color",
       enabled ? menuBorderColor : "transparent",
+      menu.scope,
     );
     refreshTheme();
   };
@@ -500,24 +532,37 @@ export function CustomSchemeEditor() {
     if (menu === null) return;
     setBlur(next);
     if (next > 0) {
-      setElementOverride(session.themeId, menu.panelSelector, "backdrop-filter", `${next}%`);
+      setElementOverride(
+        session.themeId,
+        menu.panelSelector,
+        "backdrop-filter",
+        `${next}%`,
+        menu.scope,
+      );
       // Transparency fades the panel's fill, so pin its current color as that fill.
-      const hasFill = getElementOverrides(session.themeId).some(
+      const hasFill = getElementOverrides(session.themeId, menu.scope).some(
         (entry) => entry.selector === menu.panelSelector && entry.property === "background-color",
       );
       if (!hasFill) {
-        setElementOverride(session.themeId, menu.panelSelector, "background-color", menuPanelColor);
+        setElementOverride(
+          session.themeId,
+          menu.panelSelector,
+          "background-color",
+          menuPanelColor,
+          menu.scope,
+        );
         if (menu.panelPseudo) {
           setElementOverride(
             session.themeId,
             `${menu.panelSelector}::before`,
             "background-color",
             menuPanelColor,
+            menu.scope,
           );
         }
       }
     } else {
-      removeElementOverride(session.themeId, menu.panelSelector, "backdrop-filter");
+      removeElementOverride(session.themeId, menu.panelSelector, "backdrop-filter", menu.scope);
     }
     refreshTheme();
   };
@@ -584,21 +629,39 @@ export function CustomSchemeEditor() {
   return (
     <>
       <div
-        className="fixed bottom-4 left-1/2 z-[120] flex -translate-x-1/2 items-center gap-2 rounded-full border border-border/70 bg-popover/95 px-3 py-1.5 text-popover-foreground text-xs shadow-lg backdrop-blur"
+        className="fixed bottom-4 left-1/2 z-[120] flex -translate-x-1/2 flex-col items-center gap-2 rounded-xl border border-border/70 bg-popover/95 p-2 text-popover-foreground text-xs shadow-lg backdrop-blur"
         data-custom-edit-ui=""
       >
-        <span className="font-medium">{gt("Customizing {label}", { label: session.label })}</span>
-        <span className="hidden text-muted-foreground sm:inline">
-          <T>Right-click a panel or text to change it</T>
-        </span>
-        <Button size="xs" variant="ghost" onClick={() => setConfirmCancelOpen(true)}>
-          <XIcon />
-          <T>Cancel</T>
-        </Button>
-        <Button size="xs" variant="secondary" onClick={end}>
-          <CheckIcon />
-          <T>Done</T>
-        </Button>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <span className="font-medium">{gt("Customizing {label}", { label: session.label })}</span>
+          <span className="hidden text-muted-foreground sm:inline">
+            <T>Right-click a panel or text to change it</T>
+          </span>
+          <Button size="xs" variant="ghost" onClick={() => setConfirmCancelOpen(true)}>
+            <XIcon />
+            <T>Cancel</T>
+          </Button>
+          <Button size="xs" variant="secondary" onClick={end}>
+            <CheckIcon />
+            <T>Done</T>
+          </Button>
+        </div>
+        {/* Switching pages from here keeps the session open, so the page being edited moves too. */}
+        <div className="flex flex-wrap items-center justify-center gap-1">
+          <span className="text-2xs text-muted-foreground">
+            <T>Editing page</T>
+          </span>
+          {CUSTOM_SCHEME_PAGES.map((page) => (
+            <Button
+              key={page.id}
+              size="xs"
+              variant={page.scope === session.routeScope ? "secondary" : "ghost"}
+              onClick={() => void router.navigate({ to: page.to })}
+            >
+              {page.label}
+            </Button>
+          ))}
+        </div>
       </div>
 
       <AlertDialog open={confirmCancelOpen} onOpenChange={setConfirmCancelOpen}>
