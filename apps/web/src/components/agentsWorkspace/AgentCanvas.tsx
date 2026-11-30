@@ -314,10 +314,18 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
     const [spaceDown, setSpaceDown] = useState(false);
     const dragRef = useRef<{
       id: string;
-      offsetX: number;
-      offsetY: number;
+      startClientX: number;
+      startClientY: number;
+      startX: number;
+      startY: number;
       moved: boolean;
     } | null>(null);
+    // Writing every pointer move to the workspace re-renders the whole page and persists it, which
+    // made dragging lag and jump. Move a local preview instead and commit once on release.
+    const [dragPreview, setDragPreview] = useState<{ id: string; x: number; y: number } | null>(
+      null,
+    );
+    const [panPreview, setPanPreview] = useState<{ x: number; y: number } | null>(null);
     const panRef = useRef<{
       x: number;
       y: number;
@@ -325,38 +333,55 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
       startClientY: number;
     } | null>(null);
 
+    const view = useMemo(() => {
+      const base = props.state;
+      const agents =
+        dragPreview === null
+          ? base.agents
+          : base.agents.map((agent) =>
+              agent.id === dragPreview.id
+                ? { ...agent, x: dragPreview.x, y: dragPreview.y }
+                : agent,
+            );
+      const viewport =
+        panPreview === null
+          ? base.viewport
+          : { ...base.viewport, x: panPreview.x, y: panPreview.y };
+      return { ...base, agents, viewport };
+    }, [dragPreview, panPreview, props.state]);
+
     const collapsedGroups = useMemo(
-      () => props.state.groups.filter((group) => group.collapsed).map((group) => group.id),
-      [props.state.groups],
+      () => view.groups.filter((group) => group.collapsed).map((group) => group.id),
+      [view.groups],
     );
     const hiddenAgents = useMemo(
       () =>
         new Set(
-          props.state.agents
+          view.agents
             .filter((agent) => agent.groupId !== null && collapsedGroups.includes(agent.groupId))
             .map((agent) => agent.id),
         ),
-      [collapsedGroups, props.state.agents],
+      [collapsedGroups, view.agents],
     );
     const visibleAgents = useMemo(
-      () => props.state.agents.filter((agent) => !hiddenAgents.has(agent.id)),
-      [hiddenAgents, props.state.agents],
+      () => view.agents.filter((agent) => !hiddenAgents.has(agent.id)),
+      [hiddenAgents, view.agents],
     );
     const visibleEdges = useMemo(
       () =>
-        props.state.edges.filter(
+        view.edges.filter(
           (edge) => !hiddenAgents.has(edge.source) && !hiddenAgents.has(edge.target),
         ),
-      [hiddenAgents, props.state.edges],
+      [hiddenAgents, view.edges],
     );
     const agentById = useMemo(
-      () => new Map(props.state.agents.map((agent) => [agent.id, agent])),
-      [props.state.agents],
+      () => new Map(view.agents.map((agent) => [agent.id, agent])),
+      [view.agents],
     );
 
     const screenToWorld = (clientX: number, clientY: number) => {
       const rect = containerRef.current?.getBoundingClientRect();
-      const viewport = props.state.viewport;
+      const viewport = view.viewport;
       if (!rect) return { x: 0, y: 0 };
       return {
         x: (clientX - rect.left - viewport.x) / viewport.zoom,
@@ -390,13 +415,13 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
       reset: () => props.onSetViewport({ x: 20, y: 60, zoom: 0.85 }),
       zoomIn: () =>
         props.onSetViewport({
-          ...props.state.viewport,
-          zoom: clamp(props.state.viewport.zoom * 1.15, MIN_ZOOM, MAX_ZOOM),
+          ...view.viewport,
+          zoom: clamp(view.viewport.zoom * 1.15, MIN_ZOOM, MAX_ZOOM),
         }),
       zoomOut: () =>
         props.onSetViewport({
-          ...props.state.viewport,
-          zoom: clamp(props.state.viewport.zoom / 1.15, MIN_ZOOM, MAX_ZOOM),
+          ...view.viewport,
+          zoom: clamp(view.viewport.zoom / 1.15, MIN_ZOOM, MAX_ZOOM),
         }),
     }));
 
@@ -439,8 +464,10 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
       props.onSelect(agent.id, event.shiftKey);
       dragRef.current = {
         id: agent.id,
-        offsetX: event.clientX,
-        offsetY: event.clientY,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        startX: agent.x,
+        startY: agent.y,
         moved: false,
       };
     };
@@ -449,21 +476,17 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
       const onMove = (event: PointerEvent) => {
         if (dragRef.current) {
           const drag = dragRef.current;
-          const dx = (event.clientX - drag.offsetX) / props.state.viewport.zoom;
-          const dy = (event.clientY - drag.offsetY) / props.state.viewport.zoom;
-          if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+          const dx = (event.clientX - drag.startClientX) / view.viewport.zoom;
+          const dy = (event.clientY - drag.startClientY) / view.viewport.zoom;
+          if (drag.moved || Math.abs(dx) > 2 || Math.abs(dy) > 2) {
             drag.moved = true;
-            drag.offsetX = event.clientX;
-            drag.offsetY = event.clientY;
-            const agent = agentById.get(drag.id);
-            if (agent) props.onMoveAgent(drag.id, agent.x + dx, agent.y + dy);
+            setDragPreview({ id: drag.id, x: drag.startX + dx, y: drag.startY + dy });
           }
           return;
         }
         if (panRef.current) {
           const pan = panRef.current;
-          props.onSetViewport({
-            ...props.state.viewport,
+          setPanPreview({
             x: pan.x + (event.clientX - pan.startClientX),
             y: pan.y + (event.clientY - pan.startClientY),
           });
@@ -480,8 +503,16 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         }
       };
       const onUp = (event: PointerEvent) => {
+        if (dragRef.current !== null && dragPreview !== null) {
+          props.onMoveAgent(dragPreview.id, Math.round(dragPreview.x), Math.round(dragPreview.y));
+        }
+        if (panRef.current !== null && panPreview !== null) {
+          props.onSetViewport({ ...props.state.viewport, x: panPreview.x, y: panPreview.y });
+        }
         dragRef.current = null;
         panRef.current = null;
+        setDragPreview(null);
+        setPanPreview(null);
         if (wire) {
           const target = document
             .elementsFromPoint(event.clientX, event.clientY)
@@ -518,15 +549,15 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
       };
-    }, [agentById, marquee, props, visibleAgents, wire]);
+    }, [agentById, dragPreview, marquee, panPreview, props, view, visibleAgents, wire]);
 
     const onBackgroundPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
       if ((event.target as HTMLElement).closest("[data-agent-node]")) return;
       if (event.button === 1 || spaceDown) {
         event.preventDefault();
         panRef.current = {
-          x: props.state.viewport.x,
-          y: props.state.viewport.y,
+          x: view.viewport.x,
+          y: view.viewport.y,
           startClientX: event.clientX,
           startClientY: event.clientY,
         };
@@ -550,7 +581,7 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
       const onWheel = (event: WheelEvent) => {
         event.preventDefault();
         const rect = element.getBoundingClientRect();
-        const viewport = props.state.viewport;
+        const viewport = view.viewport;
         const factor = event.deltaY < 0 ? 1.08 : 1 / 1.08;
         const zoom = clamp(viewport.zoom * factor, MIN_ZOOM, MAX_ZOOM);
         const pointerX = event.clientX - rect.left;
@@ -563,10 +594,10 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
       };
       element.addEventListener("wheel", onWheel, { passive: false });
       return () => element.removeEventListener("wheel", onWheel);
-    }, [props.onSetViewport, props.state.viewport]);
+    }, [props.onSetViewport, view.viewport]);
 
-    const groupRects = props.state.groups
-      .map((group) => ({ group, bounds: groupBounds(group, props.state.agents) }))
+    const groupRects = view.groups
+      .map((group) => ({ group, bounds: groupBounds(group, view.agents) }))
       .filter(
         (
           entry,
@@ -585,7 +616,7 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         <div
           className="absolute left-0 top-0"
           style={{
-            transform: `translate(${props.state.viewport.x}px, ${props.state.viewport.y}px) scale(${props.state.viewport.zoom})`,
+            transform: `translate(${view.viewport.x}px, ${view.viewport.y}px) scale(${view.viewport.zoom})`,
             transformOrigin: "0 0",
           }}
         >
@@ -670,7 +701,7 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
           </svg>
 
           {groupRects.map(({ group, bounds }) => {
-            const members = props.state.agents.filter((agent) => agent.groupId === group.id);
+            const members = view.agents.filter((agent) => agent.groupId === group.id);
             return (
               <div
                 key={group.id}
@@ -695,12 +726,12 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
             );
           })}
 
-          {props.state.groups
+          {view.groups
             .filter((group) => group.collapsed)
             .map((group) => {
-              const bounds = groupBounds(group, props.state.agents);
+              const bounds = groupBounds(group, view.agents);
               if (!bounds) return null;
-              const members = props.state.agents.filter((agent) => agent.groupId === group.id);
+              const members = view.agents.filter((agent) => agent.groupId === group.id);
               return (
                 <button
                   key={`collapsed-${group.id}`}
@@ -724,13 +755,10 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
               key={agent.id}
               active={props.activeAgentId === agent.id}
               agent={agent}
-              childCount={
-                props.state.agents.filter((candidate) => candidate.parentId === agent.id).length
-              }
+              childCount={view.agents.filter((candidate) => candidate.parentId === agent.id).length}
               dependencies={
-                props.state.edges.filter(
-                  (edge) => edge.target === agent.id && edge.kind === "dependency",
-                ).length
+                view.edges.filter((edge) => edge.target === agent.id && edge.kind === "dependency")
+                  .length
               }
               selected={props.selectedIds.has(agent.id)}
               connectSource={connectSource === agent.id}

@@ -11,7 +11,7 @@ export interface WorkspaceTemplate {
   readonly color: string;
 }
 
-export const workspaceTemplates: ReadonlyArray<WorkspaceTemplate> = [
+const workspaceTemplates: ReadonlyArray<WorkspaceTemplate> = [
   {
     id: "software-dev",
     kind: "team",

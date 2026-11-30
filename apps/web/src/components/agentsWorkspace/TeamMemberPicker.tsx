@@ -1,0 +1,225 @@
+import { T, useGT } from "gt-react";
+import { CheckIcon, PlusIcon } from "lucide-react";
+import { useState } from "react";
+
+import { cn } from "~/lib/utils";
+import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Input } from "../ui/input";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import type { ProviderOption } from "./agentForm";
+import { ModelPicker } from "./ModelPicker";
+import { AgentAvatar } from "./WorkspaceChrome";
+import { newHarnessMember, type TeamMemberEntry } from "./teamDraft";
+import type { WorkspaceAgent } from "./types";
+
+type MemberSource = "existing" | "harness";
+
+const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
+
+/**
+ * Picks team members like adding contacts to a chat group: tick agents you already have, or add a
+ * harness with just a name. Used when creating a team and when adding members to one later.
+ */
+export function TeamMemberPicker({
+  agents,
+  providerOptions,
+  members,
+  onChange,
+}: {
+  agents: ReadonlyArray<WorkspaceAgent>;
+  providerOptions: ReadonlyArray<ProviderOption>;
+  members: ReadonlyArray<TeamMemberEntry>;
+  onChange: (members: ReadonlyArray<TeamMemberEntry>) => void;
+}) {
+  const gt = useGT();
+  const defaultProvider = providerOptions[0];
+  const [source, setSource] = useState<MemberSource>(agents.length > 0 ? "existing" : "harness");
+  const [query, setQuery] = useState("");
+  const [harnessId, setHarnessId] = useState(defaultProvider?.id ?? "");
+  const harness = providerOptions.find((option) => option.id === harnessId) ?? defaultProvider;
+  const [harnessModel, setHarnessModel] = useState(defaultProvider?.models[0] ?? "");
+  const [harnessName, setHarnessName] = useState("");
+  const setMemberList = onChange;
+
+  const pickedAgentIds = new Set(
+    members.flatMap((member) => (member.kind === "existing" ? [member.agentId] : [])),
+  );
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleAgents = agents.filter(
+    (agent) =>
+      normalizedQuery.length === 0 ||
+      [agent.name, agent.role, agent.harness, agent.providerLabel]
+        .join(" ")
+        .toLowerCase()
+        .includes(normalizedQuery),
+  );
+
+  const toggleExisting = (agent: WorkspaceAgent, checked: boolean) => {
+    if (checked) {
+      setMemberList([
+        ...members,
+        { key: `existing:${agent.id}`, kind: "existing", agentId: agent.id },
+      ]);
+    } else {
+      setMemberList(
+        members.filter((member) => !(member.kind === "existing" && member.agentId === agent.id)),
+      );
+    }
+  };
+
+  const addHarnessMember = () => {
+    if (harness === undefined) return;
+    setMemberList([
+      ...members,
+      newHarnessMember({
+        name: harnessName.trim() || `${harness.label} ${members.length + 1}`,
+        providerInstanceId: harness.id,
+        providerLabel: harness.label,
+        model: harnessModel || harness.models[0] || "",
+        index: members.length,
+      }),
+    ]);
+    setHarnessName("");
+  };
+
+  return (
+    <section className="grid gap-2">
+      <div className="flex items-center gap-1 rounded-lg bg-muted/70 p-0.5">
+        {(
+          [
+            ["existing", gt("Add existing agents")],
+            ["harness", gt("Add a harness")],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={cn(
+              "flex-1 rounded-md px-2 py-1.5 text-3xs font-medium transition-colors",
+              source === id
+                ? "bg-background text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+            onClick={() => setSource(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {source === "existing" ? (
+        <div className="rounded-xl border border-border">
+          <div className="border-b border-border/60 p-2">
+            <Input
+              size="sm"
+              value={query}
+              placeholder={gt("Search agents")}
+              onValueChange={setQuery}
+            />
+          </div>
+          <div className="max-h-64 overflow-y-auto p-1">
+            {agents.length === 0 ? (
+              <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
+                <T>You have no agents yet. Add a harness instead.</T>
+              </p>
+            ) : visibleAgents.length === 0 ? (
+              <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
+                <T>No agents match your search.</T>
+              </p>
+            ) : (
+              visibleAgents.map((agent) => {
+                const checked = pickedAgentIds.has(agent.id);
+                return (
+                  <label
+                    key={agent.id}
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-accent/60"
+                  >
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={(value) => toggleExisting(agent, value === true)}
+                    />
+                    <AgentAvatar name={agent.name} color={agent.color} size="sm" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium">{agent.name}</span>
+                      <span className="block truncate text-3xs text-muted-foreground">
+                        {agent.role} · {agent.harness || agent.providerLabel}
+                      </span>
+                    </span>
+                    {checked ? <CheckIcon className="size-3.5 text-primary" /> : null}
+                  </label>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-2 rounded-xl border border-border p-3 sm:grid-cols-2">
+          <label className="grid gap-1">
+            <span className={LABEL_CLASS}>
+              <T>Harness</T>
+            </span>
+            <Select
+              value={harness?.id ?? ""}
+              onValueChange={(value) => {
+                if (value === null) return;
+                setHarnessId(value);
+                const option = providerOptions.find((candidate) => candidate.id === value);
+                setHarnessModel(option?.models[0] ?? "");
+              }}
+            >
+              <SelectTrigger size="sm">
+                <SelectValue>{harness?.label ?? gt("No harness available")}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {providerOptions.map((option) => (
+                  <SelectItem key={option.id} value={option.id}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </label>
+          <label className="grid gap-1">
+            <span className={LABEL_CLASS}>
+              <T>Model</T>
+            </span>
+            <ModelPicker
+              models={harness?.models ?? []}
+              value={harnessModel}
+              onChange={setHarnessModel}
+            />
+          </label>
+          <label className="grid gap-1 sm:col-span-2">
+            <span className={LABEL_CLASS}>
+              <T>Name</T>
+            </span>
+            <Input
+              size="sm"
+              value={harnessName}
+              placeholder={gt("What the team calls it, e.g. Alex")}
+              onValueChange={setHarnessName}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") addHarnessMember();
+              }}
+            />
+          </label>
+          <div className="flex items-center justify-between gap-2 sm:col-span-2">
+            <p className="text-3xs text-muted-foreground">
+              <T>No role yet. Roles, skills and MCP servers can be set later.</T>
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={harness === undefined}
+              onClick={addHarnessMember}
+            >
+              <PlusIcon className="size-3.5" />
+              <T>Add to team</T>
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

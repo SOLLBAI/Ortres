@@ -51,6 +51,8 @@ export interface WorkspaceEdge {
   readonly target: string;
   readonly kind: EdgeKind;
   readonly condition: EdgeCondition;
+  /** How many times this link may be taken again in a loop (rework); unset means no cap. */
+  readonly maxLoops?: number;
 }
 
 export interface WorkspaceGroup {
@@ -58,7 +60,12 @@ export interface WorkspaceGroup {
   readonly name: string;
   readonly description?: string;
   readonly color: string;
+  /** The agent that receives team messages and delegates (the AI deputy for user-led teams). */
   readonly leaderId?: string | null;
+  /** The AI deputy of a team the user leads. */
+  readonly deputyId?: string | null;
+  /** The user is the team leader; the deputy coordinates the agents on their behalf. */
+  readonly ownerIsUser?: boolean;
   readonly favorite?: boolean;
   readonly collapsed: boolean;
 }

@@ -25,14 +25,14 @@ import { Textarea } from "../ui/textarea";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import { buildAgentFromDraft, initialAgentDraft, type AgentDraft } from "./agentForm";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
+import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
-import { ROLE_COLORS, type WorkspaceAgent, type WorkspaceGroup } from "./types";
+import { CreateTeamForm } from "./CreateTeamForm";
+import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 import {
-  createAgent,
   draftAgentFromDescription,
   executionModeOptions,
   memoryOptions,
-  newId,
   roleTemplates,
 } from "./workspaceData";
 import { findWorkspaceTemplate } from "./workspaceTemplates";
@@ -40,20 +40,12 @@ import { findWorkspaceTemplate } from "./workspaceTemplates";
 type CreateKind = "agent" | "team";
 type StepId = "basics" | "model" | "skills" | "behaviour" | "team";
 
-interface TeamMemberDraft {
-  readonly key: string;
-  readonly name: string;
-  readonly role: string;
-  readonly specialization: string;
-  readonly color: string;
-}
-
 const STEPS: ReadonlyArray<{ id: StepId; label: ReactNode }> = [
   { id: "basics", label: <T>Basics</T> },
   { id: "model", label: <T>Model & harness</T> },
   { id: "skills", label: <T>Skills & MCP</T> },
   { id: "behaviour", label: <T>Behaviour</T> },
-  { id: "team", label: <T>Team</T> },
+  { id: "team", label: <T>Placement</T> },
 ];
 
 const STEP_ICONS = {
@@ -66,17 +58,6 @@ const STEP_ICONS = {
 
 function templateRole(role: string) {
   return roleTemplates.find((template) => template.role === role) ?? roleTemplates[0]!;
-}
-
-function makeMember(role: string, index: number): TeamMemberDraft {
-  const template = templateRole(role);
-  return {
-    key: newId(),
-    name: role.replace(/\s*Agent$/, "") || role,
-    role,
-    specialization: template.specialization,
-    color: ROLE_COLORS[index % ROLE_COLORS.length] ?? ROLE_COLORS[0]!,
-  };
 }
 
 export function CreateWorkspaceFrame({
@@ -97,7 +78,8 @@ export function CreateWorkspaceFrame({
   const initialKind: CreateKind = initialType ?? template?.kind ?? "agent";
   const firstRole = template?.roles[0] ?? "Project Manager";
   const firstTemplate = templateRole(firstRole);
-  const [kind, setKind] = useState<CreateKind>(initialKind);
+  // The entry point decides the kind: "New agent" opens only the agent form, "New team" only the team form.
+  const kind = initialKind;
   const [step, setStep] = useState<StepId>("basics");
   const [draft, setDraft] = useState<AgentDraft>(() =>
     initialAgentDraft(providerOptions[0], {
@@ -110,23 +92,6 @@ export function CreateWorkspaceFrame({
       parentId: parentId ?? "",
     }),
   );
-  const [teamName, setTeamName] = useState(
-    template?.kind === "team"
-      ? messages(template.name)
-      : initialKind === "team"
-        ? gt("New Team")
-        : "",
-  );
-  const [teamDescription, setTeamDescription] = useState(
-    template?.kind === "team" ? messages(template.description) : "",
-  );
-  const [teamColor, setTeamColor] = useState(template?.color ?? ROLE_COLORS[0]!);
-  const [members, setMembers] = useState<ReadonlyArray<TeamMemberDraft>>(() =>
-    (template?.kind === "team" ? template.roles : [firstRole]).map((role, index) =>
-      makeMember(role, index),
-    ),
-  );
-  const [leaderKey, setLeaderKey] = useState(() => members[0]?.key ?? "");
   const [description, setDescription] = useState("");
   const [templateApplied, setTemplateApplied] = useState(template !== null);
 
@@ -138,38 +103,20 @@ export function CreateWorkspaceFrame({
 
   const update = (patch: Partial<AgentDraft>) => setDraft((current) => ({ ...current, ...patch }));
 
-  const toggleKind = (next: CreateKind) => {
-    setKind(next);
-    if (next === "team" && teamName.trim().length === 0) {
-      setTeamName(gt("New Team"));
-    }
-  };
-
-  const applyTeamTemplate = (id: string) => {
+  const applyAgentTemplate = (id: string) => {
     const next = findWorkspaceTemplate(id);
-    if (next === null) return;
+    if (next === null || next.kind !== "agent") return;
     setTemplateApplied(true);
-    if (next.kind === "team") {
-      setKind("team");
-      setTeamName(messages(next.name));
-      setTeamDescription(messages(next.description));
-      setTeamColor(next.color);
-      const nextMembers = next.roles.map((role, index) => makeMember(role, index));
-      setMembers(nextMembers);
-      setLeaderKey(nextMembers[0]?.key ?? "");
-    } else {
-      setKind("agent");
-      const role = next.roles[0] ?? "Project Manager";
-      const roleTemplate = templateRole(role);
-      update({
-        name: messages(next.name),
-        role,
-        specialization: roleTemplate.specialization,
-        instructions: roleTemplate.instructions,
-        tools: roleTemplate.tools.join(", "),
-        color: next.color,
-      });
-    }
+    const role = next.roles[0] ?? "Project Manager";
+    const roleTemplate = templateRole(role);
+    update({
+      name: messages(next.name),
+      role,
+      specialization: roleTemplate.specialization,
+      instructions: roleTemplate.instructions,
+      tools: roleTemplate.tools.join(", "),
+      color: next.color,
+    });
   };
 
   const generateDraft = () => {
@@ -228,76 +175,9 @@ export function CreateWorkspaceFrame({
     });
   };
 
-  const addMember = (role: string) => {
-    const member = makeMember(role, members.length);
-    setMembers((current) => [...current, member]);
-    if (leaderKey.length === 0) setLeaderKey(member.key);
-  };
-
-  const removeMember = (key: string) => {
-    setMembers((current) => current.filter((member) => member.key !== key));
-    if (leaderKey === key) {
-      setLeaderKey(members.find((member) => member.key !== key)?.key ?? "");
-    }
-  };
-
-  const updateMember = (key: string, patch: Partial<TeamMemberDraft>) => {
-    setMembers((current) =>
-      current.map((member) => (member.key === key ? { ...member, ...patch } : member)),
-    );
-  };
-
   const close = () => navigate({ href: "/agents" });
 
   const save = () => {
-    if (kind === "team") {
-      const leaderMember = members.find((member) => member.key === leaderKey) ?? members[0];
-      if (leaderMember === undefined) return;
-      const build = (member: TeamMemberDraft, parent: string | null): WorkspaceAgent =>
-        createAgent({
-          name: member.name.trim() || member.role,
-          role: member.role,
-          specialization: member.specialization,
-          description: member.specialization,
-          instructions: draft.instructions,
-          providerInstanceId: draft.providerInstanceId,
-          providerLabel: draft.providerLabel,
-          model: draft.model,
-          harness: draft.harness || "ACP",
-          tools: templateRole(member.role).tools,
-          skills: draft.skills
-            .split(",")
-            .map((v) => v.trim())
-            .filter(Boolean),
-          mcpServers: draft.mcpServers,
-          mcpTools: draft.mcpTools,
-          integrations: draft.integrations,
-          memory: draft.memory,
-          executionMode: draft.executionMode,
-          maxDelegationDepth: draft.maxDelegationDepth,
-          parentId: parent,
-          worktree: draft.worktree,
-          color: member.color,
-        });
-      const leader = build(leaderMember, parentId ?? null);
-      const others = members
-        .filter((member) => member.key !== leaderMember.key)
-        .map((member) => build(member, leader.id));
-      const group: WorkspaceGroup = {
-        id: newId(),
-        name: teamName.trim() || gt("New Team"),
-        description: teamDescription.trim() || gt("A coordinated team of agents."),
-        color: teamColor,
-        leaderId: leader.id,
-        favorite: false,
-        collapsed: false,
-      };
-      workspace.addTeam({ group, agents: [leader, ...others], leaderId: leader.id });
-      selectConversation({ kind: "group", id: group.id });
-      close();
-      return;
-    }
-
     const agent = buildAgentFromDraft(draft);
     workspace.addAgent(agent);
     selectConversation({ kind: "agent", id: agent.id });
@@ -316,112 +196,127 @@ export function CreateWorkspaceFrame({
     if (before !== undefined) setStep(before.id);
   };
 
-  const canCreate = kind === "team" ? members.length > 0 && teamName.trim().length > 0 : true;
-
   return (
-    <AppRouteModal label={kind === "team" ? gt("New team") : gt("New agent")} onClose={close}>
+    <AppRouteModal
+      label={kind === "team" ? gt("New team") : gt("New agent")}
+      onClose={close}
+      // A clearer frame so the window stands out from the dark app behind it.
+      className="sm:border-foreground/25 sm:ring-1 sm:ring-foreground/10"
+    >
       <div className="relative flex min-h-0 flex-1">
-        <nav className="hidden w-56 shrink-0 flex-col border-e border-border bg-muted/30 p-3 sm:flex">
+        <nav className="hidden w-56 shrink-0 flex-col border-e border-foreground/15 bg-muted/30 p-3 sm:flex">
           <div className="mb-4 flex items-start gap-2.5 border-b border-border/60 px-1 pb-4">
             <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-background">
-              <UsersIcon className="size-4 text-primary" />
+              {kind === "team" ? (
+                <UsersIcon className="size-4 text-primary" />
+              ) : (
+                <BotIcon className="size-4 text-primary" />
+              )}
             </span>
             <div className="min-w-0">
               <p className="text-sm font-semibold">
-                <T>Agent workspace</T>
+                {kind === "team" ? <T>New team</T> : <T>New agent</T>}
               </p>
               <p className="mt-0.5 text-3xs leading-relaxed text-muted-foreground">
-                <T>Build one specialist or a coordinated team.</T>
+                {kind === "team" ? (
+                  <T>You lead the team; one AI deputy coordinates the members.</T>
+                ) : (
+                  <T>One specialist, set up step by step.</T>
+                )}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1 rounded-lg bg-muted/70 p-0.5">
-            {(
-              [
-                ["agent", gt("Single agent")],
-                ["team", gt("Team")],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className={cn(
-                  "flex-1 rounded-md px-2 py-1.5 text-3xs font-medium transition-colors",
-                  kind === id
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                onClick={() => toggleKind(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <ol className="mt-4 space-y-0.5">
-            {STEPS.map((entry, index) => {
-              const Icon = STEP_ICONS[entry.id];
-              const active = entry.id === step;
-              const complete = index < stepIndex;
-              return (
-                <li key={entry.id}>
-                  <button
-                    type="button"
-                    className={cn(
-                      "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
-                      active
-                        ? "bg-accent text-foreground"
-                        : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                    )}
-                    onClick={() => setStep(entry.id)}
-                  >
-                    <span
+          {kind === "team" ? (
+            <ul className="mt-4 space-y-2 px-1 text-3xs leading-relaxed text-muted-foreground">
+              <li>
+                <T>Pick agents you already have, or add a harness with just a name.</T>
+              </li>
+              <li>
+                <T>One AI member is your deputy: it receives team messages and delegates.</T>
+              </li>
+              <li>
+                <T>Roles, skills and MCP servers can be set later.</T>
+              </li>
+            </ul>
+          ) : (
+            <ol className="mt-4 space-y-0.5">
+              {STEPS.map((entry, index) => {
+                const Icon = STEP_ICONS[entry.id];
+                const active = entry.id === step;
+                const complete = index < stepIndex;
+                return (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
                       className={cn(
-                        "grid size-5 shrink-0 place-items-center rounded-full border text-4xs",
+                        "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
                         active
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : complete
-                            ? "border-primary/40 text-primary"
-                            : "border-border",
+                          ? "bg-accent text-foreground"
+                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                       )}
+                      onClick={() => setStep(entry.id)}
                     >
-                      {complete ? <CheckIcon className="size-3" /> : index + 1}
-                    </span>
-                    <Icon className="size-3.5 shrink-0" />
-                    <span className="truncate">{entry.label}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
+                      <span
+                        className={cn(
+                          "grid size-5 shrink-0 place-items-center rounded-full border text-4xs",
+                          active
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : complete
+                              ? "border-primary/40 text-primary"
+                              : "border-border",
+                        )}
+                      >
+                        {complete ? <CheckIcon className="size-3" /> : index + 1}
+                      </span>
+                      <Icon className="size-3.5 shrink-0" />
+                      <span className="truncate">{entry.label}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
         </nav>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">
-                {kind === "team" ? gt("Create a team") : gt("Create an agent")}
-              </p>
-              <p className="truncate text-3xs text-muted-foreground">
-                {step === "basics"
-                  ? gt("Name the workspace and describe its job.")
-                  : step === "model"
-                    ? gt("Choose the provider, model, and harness.")
-                    : step === "skills"
-                      ? gt("Equip installed marketplace resources.")
-                      : step === "behaviour"
-                        ? gt("Set instructions, memory, and autonomy.")
-                        : kind === "team"
-                          ? gt("Choose the leader and members.")
+        {kind === "team" ? (
+          <CreateTeamForm
+            agents={workspace.state.agents}
+            providerOptions={providerOptions}
+            parentId={parentId ?? null}
+            initialName={template?.kind === "team" ? messages(template.name) : ""}
+            initialDescription={template?.kind === "team" ? messages(template.description) : ""}
+            initialColor={template?.color ?? ROLE_COLORS[0]!}
+            initialRoles={template?.kind === "team" ? template.roles : []}
+            onCancel={close}
+            onCreate={({ group, agents }) => {
+              workspace.addTeam({ group, agents, leaderId: group.leaderId ?? agents[0]!.id });
+              selectConversation({ kind: "group", id: group.id });
+              close();
+            }}
+          />
+        ) : (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold">{gt("Create an agent")}</p>
+                <p className="truncate text-3xs text-muted-foreground">
+                  {step === "basics"
+                    ? gt("Name the workspace and describe its job.")
+                    : step === "model"
+                      ? gt("Choose the provider, model, and harness.")
+                      : step === "skills"
+                        ? gt("Equip installed marketplace resources.")
+                        : step === "behaviour"
+                          ? gt("Set instructions, memory, and autonomy.")
                           : gt("Place the agent in the org chart.")}
-              </p>
-            </div>
-            <AppRouteModalClose />
-          </header>
+                </p>
+              </div>
+              <AppRouteModalClose />
+            </header>
 
-          <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-            {step === "basics" ? (
-              <div className="mx-auto grid max-w-2xl gap-4">
-                {kind === "agent" ? (
+            <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+              {step === "basics" ? (
+                <div className="mx-auto grid max-w-2xl gap-4">
                   <div className="rounded-xl border border-border bg-muted/20 p-3">
                     <p className="text-xs font-semibold">
                       <T>Describe the role</T>
@@ -449,66 +344,32 @@ export function CreateWorkspaceFrame({
                       </Button>
                     </div>
                   </div>
-                ) : null}
 
-                {!templateApplied ? (
-                  <label className="grid gap-1">
-                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                      <T>Start from a template</T>
-                    </span>
-                    <Select
-                      value="custom"
-                      onValueChange={(value) => {
-                        if (value !== null && value !== "custom") applyTeamTemplate(value);
-                      }}
-                    >
-                      <SelectTrigger size="sm">
-                        <SelectValue>{gt("Custom configuration")}</SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="custom">{gt("Custom configuration")}</SelectItem>
-                        <SelectItem value="software-dev">{gt("Software Dev Team")}</SelectItem>
-                        <SelectItem value="solo-backend">{gt("Backend Platform Agent")}</SelectItem>
-                        <SelectItem value="solo-reviewer">{gt("Quality Reviewer")}</SelectItem>
-                      </SelectPopup>
-                    </Select>
-                  </label>
-                ) : null}
+                  {!templateApplied ? (
+                    <label className="grid gap-1">
+                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                        <T>Start from a template</T>
+                      </span>
+                      <Select
+                        value="custom"
+                        onValueChange={(value) => {
+                          if (value !== null && value !== "custom") applyAgentTemplate(value);
+                        }}
+                      >
+                        <SelectTrigger size="sm">
+                          <SelectValue>{gt("Custom configuration")}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="custom">{gt("Custom configuration")}</SelectItem>
+                          <SelectItem value="solo-backend">
+                            {gt("Backend Platform Agent")}
+                          </SelectItem>
+                          <SelectItem value="solo-reviewer">{gt("Quality Reviewer")}</SelectItem>
+                        </SelectPopup>
+                      </Select>
+                    </label>
+                  ) : null}
 
-                {kind === "team" ? (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="grid gap-1 sm:col-span-2">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                        <T>Team name</T>
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <AgentAvatar name={teamName || "Team"} color={teamColor} square />
-                        <Input
-                          size="sm"
-                          value={teamName}
-                          placeholder={gt("Product Delivery")}
-                          onValueChange={setTeamName}
-                        />
-                      </div>
-                    </label>
-                    <label className="grid gap-1 sm:col-span-2">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                        <T>Description</T>
-                      </span>
-                      <Input
-                        size="sm"
-                        value={teamDescription}
-                        placeholder={gt("A software development team")}
-                        onValueChange={setTeamDescription}
-                      />
-                    </label>
-                    <ColorField
-                      label={gt("Team color")}
-                      value={teamColor}
-                      onChange={setTeamColor}
-                    />
-                  </div>
-                ) : (
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="grid gap-1">
                       <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
@@ -551,325 +412,232 @@ export function CreateWorkspaceFrame({
                       onChange={(color) => update({ color })}
                     />
                   </div>
-                )}
-              </div>
-            ) : null}
+                </div>
+              ) : null}
 
-            {step === "model" ? (
-              <div className="mx-auto grid max-w-2xl gap-3 sm:grid-cols-2">
-                <label className="grid gap-1">
-                  <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                    <T>Provider</T>
-                  </span>
-                  <Select
-                    value={draft.providerInstanceId}
-                    onValueChange={(value) => {
-                      if (value === null) return;
-                      const option = providerOptions.find((candidate) => candidate.id === value);
-                      update({
-                        providerInstanceId: value,
-                        providerLabel: option?.label ?? value,
-                        model: option?.models[0] ?? "",
-                      });
-                    }}
-                  >
-                    <SelectTrigger size="sm">
-                      <SelectValue>{draft.providerLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {providerOptions.map((option) => (
-                        <SelectItem key={option.id} value={option.id}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </label>
-                <label className="grid gap-1">
-                  <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                    <T>Model</T>
-                  </span>
-                  <Select
-                    value={draft.model}
-                    onValueChange={(value) => {
-                      if (value !== null) update({ model: value });
-                    }}
-                  >
-                    <SelectTrigger size="sm">
-                      <SelectValue>{draft.model || gt("Model ID")}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {(
+              {step === "model" ? (
+                <div className="mx-auto grid max-w-2xl gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1">
+                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <T>Provider</T>
+                    </span>
+                    <Select
+                      value={draft.providerInstanceId}
+                      onValueChange={(value) => {
+                        if (value === null) return;
+                        const option = providerOptions.find((candidate) => candidate.id === value);
+                        update({
+                          providerInstanceId: value,
+                          providerLabel: option?.label ?? value,
+                          model: option?.models[0] ?? "",
+                        });
+                      }}
+                    >
+                      <SelectTrigger size="sm">
+                        <SelectValue>{draft.providerLabel}</SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {providerOptions.map((option) => (
+                          <SelectItem key={option.id} value={option.id}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </label>
+                  <label className="grid gap-1">
+                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <T>Model</T>
+                    </span>
+                    <ModelPicker
+                      models={
                         providerOptions.find((option) => option.id === draft.providerInstanceId)
                           ?.models ?? []
-                      ).map((model) => (
-                        <SelectItem key={model} value={model}>
-                          {model}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </label>
-                <label className="grid gap-1">
-                  <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                    <T>Harness</T>
-                  </span>
-                  <Input
-                    size="sm"
-                    value={draft.harness}
-                    onValueChange={(value) => update({ harness: value })}
-                  />
-                </label>
-                <label className="grid gap-1">
-                  <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                    <T>Worktree</T>
-                  </span>
-                  <Input
-                    size="sm"
-                    value={draft.worktree}
-                    placeholder={gt("Optional worktree path")}
-                    onValueChange={(value) => update({ worktree: value })}
-                  />
-                </label>
-              </div>
-            ) : null}
-
-            {step === "skills" ? (
-              <div className="mx-auto grid max-w-3xl gap-3 md:grid-cols-3">
-                <CapabilityColumn
-                  title={gt("Skills")}
-                  empty={gt("No installed skills")}
-                  items={installedSkills.map((item) => ({
-                    id: item.id,
-                    label: item.name,
-                    checked: draft.skills
-                      .split(",")
-                      .map((value) => value.trim())
-                      .includes(item.name),
-                    onChange: (checked) => toggleSkill(item.name, checked),
-                  }))}
-                />
-                <div className="min-w-0 space-y-1">
-                  <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                    <T>MCP servers</T>
-                  </p>
-                  {installedMcpServers.length === 0 ? (
-                    <p className="text-2xs text-muted-foreground">
-                      <T>No installed MCP servers</T>
-                    </p>
-                  ) : (
-                    installedMcpServers.map((item) => {
-                      const checked = draft.mcpServers.includes(item.id);
-                      const tools = (item.installation?.tools ?? []).filter((tool) => tool.enabled);
-                      return (
-                        <div key={item.id}>
-                          <label className="flex items-center gap-2 rounded-md px-1 py-1 text-xs">
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={(value) => toggleMcpServer(item, value)}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                            <span className="text-3xs text-muted-foreground">{tools.length}</span>
-                          </label>
-                          {checked
-                            ? tools.map((tool) => (
-                                <label
-                                  key={tool.name}
-                                  className="ms-6 flex items-center gap-2 rounded-md px-1 py-0.5 text-2xs text-muted-foreground"
-                                >
-                                  <Checkbox
-                                    checked={draft.mcpTools.includes(tool.name)}
-                                    onCheckedChange={(value) => toggleMcpTool(tool.name, value)}
-                                  />
-                                  <span className="truncate">{tool.name}</span>
-                                </label>
-                              ))
-                            : null}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-                <CapabilityColumn
-                  title={gt("Integrations")}
-                  empty={gt("No connected integrations")}
-                  items={installedIntegrations.map((item) => ({
-                    id: item.id,
-                    label: item.name,
-                    checked: draft.integrations.includes(item.id),
-                    onChange: (checked) => toggleIntegration(item.id, checked),
-                  }))}
-                />
-              </div>
-            ) : null}
-
-            {step === "behaviour" ? (
-              <div className="mx-auto grid max-w-2xl gap-3">
-                <label className="grid gap-1">
-                  <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                    <T>Instructions</T>
-                  </span>
-                  <Textarea
-                    className="min-h-32"
-                    value={draft.instructions}
-                    onChange={(event) => update({ instructions: event.target.value })}
-                  />
-                </label>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="grid gap-1">
-                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                      <T>Memory</T>
-                    </span>
-                    <Select
-                      value={draft.memory}
-                      onValueChange={(value) => {
-                        if (value !== null) {
-                          update({ memory: value as WorkspaceAgent["memory"] });
-                        }
-                      }}
-                    >
-                      <SelectTrigger size="sm">
-                        <SelectValue>{draft.memory}</SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {memoryOptions.map((memory) => (
-                          <SelectItem key={memory} value={memory}>
-                            {memory}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
+                      }
+                      value={draft.model}
+                      placeholder={gt("Model ID")}
+                      onChange={(model) => update({ model })}
+                    />
                   </label>
                   <label className="grid gap-1">
                     <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                      <T>Execution mode</T>
-                    </span>
-                    <Select
-                      value={draft.executionMode}
-                      onValueChange={(value) => {
-                        if (value !== null) {
-                          update({
-                            executionMode: value as WorkspaceAgent["executionMode"],
-                          });
-                        }
-                      }}
-                    >
-                      <SelectTrigger size="sm">
-                        <SelectValue>{draft.executionMode}</SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        {executionModeOptions.map((mode) => (
-                          <SelectItem key={mode} value={mode}>
-                            {mode}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
-                  </label>
-                  <label className="grid gap-1">
-                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                      <T>Delegation depth</T>
+                      <T>Harness</T>
                     </span>
                     <Input
                       size="sm"
-                      type="number"
-                      min={0}
-                      max={8}
-                      value={draft.maxDelegationDepth}
-                      onValueChange={(value) => update({ maxDelegationDepth: Number(value) || 0 })}
+                      value={draft.harness}
+                      onValueChange={(value) => update({ harness: value })}
+                    />
+                  </label>
+                  <label className="grid gap-1">
+                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <T>Worktree</T>
+                    </span>
+                    <Input
+                      size="sm"
+                      value={draft.worktree}
+                      placeholder={gt("Optional worktree path")}
+                      onValueChange={(value) => update({ worktree: value })}
                     />
                   </label>
                 </div>
-              </div>
-            ) : null}
+              ) : null}
 
-            {step === "team" ? (
-              <div className="mx-auto grid max-w-2xl gap-3">
-                {kind === "team" ? (
-                  <>
-                    <p className="text-2xs text-muted-foreground">
-                      <T>
-                        Pick a leader, then add the specialists that work under them. Every member
-                        shares the model, skills, and behaviour from the previous steps.
-                      </T>
+              {step === "skills" ? (
+                <div className="mx-auto grid max-w-3xl gap-3 md:grid-cols-3">
+                  <CapabilityColumn
+                    title={gt("Skills")}
+                    empty={gt("No installed skills")}
+                    items={installedSkills.map((item) => ({
+                      id: item.id,
+                      label: item.name,
+                      checked: draft.skills
+                        .split(",")
+                        .map((value) => value.trim())
+                        .includes(item.name),
+                      onChange: (checked) => toggleSkill(item.name, checked),
+                    }))}
+                  />
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <T>MCP servers</T>
                     </p>
-                    <div className="space-y-2">
-                      {members.map((member) => (
-                        <div
-                          key={member.key}
-                          className="grid gap-2 rounded-xl border border-border bg-card/50 p-2.5 sm:grid-cols-[auto_1fr_1fr_auto] sm:items-center"
-                        >
-                          <AgentAvatar name={member.name} color={member.color} />
-                          <Input
-                            size="sm"
-                            value={member.name}
-                            aria-label={gt("Member name")}
-                            onValueChange={(value) => updateMember(member.key, { name: value })}
-                          />
-                          <Select
-                            value={member.role}
-                            onValueChange={(value) => {
-                              if (value !== null) {
-                                const template = templateRole(value);
-                                updateMember(member.key, {
-                                  role: value,
-                                  specialization: template.specialization,
-                                });
-                              }
-                            }}
-                          >
-                            <SelectTrigger size="sm">
-                              <SelectValue>{member.role}</SelectValue>
-                            </SelectTrigger>
-                            <SelectPopup>
-                              {roleTemplates.map((role) => (
-                                <SelectItem key={role.role} value={role.role}>
-                                  {role.role}
-                                </SelectItem>
-                              ))}
-                            </SelectPopup>
-                          </Select>
-                          <div className="flex items-center gap-1">
-                            <label className="flex items-center gap-1 text-3xs text-muted-foreground">
-                              <input
-                                type="radio"
-                                name="team-leader"
-                                className="accent-primary"
-                                checked={leaderKey === member.key}
-                                onChange={() => setLeaderKey(member.key)}
+                    {installedMcpServers.length === 0 ? (
+                      <p className="text-2xs text-muted-foreground">
+                        <T>No installed MCP servers</T>
+                      </p>
+                    ) : (
+                      installedMcpServers.map((item) => {
+                        const checked = draft.mcpServers.includes(item.id);
+                        const tools = (item.installation?.tools ?? []).filter(
+                          (tool) => tool.enabled,
+                        );
+                        return (
+                          <div key={item.id}>
+                            <label className="flex items-center gap-2 rounded-md px-1 py-1 text-xs">
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={(value) => toggleMcpServer(item, value)}
                               />
-                              <T>Leader</T>
+                              <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                              <span className="text-3xs text-muted-foreground">{tools.length}</span>
                             </label>
-                            <Button
-                              aria-label={gt("Remove member")}
-                              size="icon-sm"
-                              variant="ghost"
-                              disabled={members.length <= 1}
-                              onClick={() => removeMember(member.key)}
-                            >
-                              ×
-                            </Button>
+                            {checked
+                              ? tools.map((tool) => (
+                                  <label
+                                    key={tool.name}
+                                    className="ms-6 flex items-center gap-2 rounded-md px-1 py-0.5 text-2xs text-muted-foreground"
+                                  >
+                                    <Checkbox
+                                      checked={draft.mcpTools.includes(tool.name)}
+                                      onCheckedChange={(value) => toggleMcpTool(tool.name, value)}
+                                    />
+                                    <span className="truncate">{tool.name}</span>
+                                  </label>
+                                ))
+                              : null}
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-3xs text-muted-foreground">
-                        <T>Add member</T>
+                        );
+                      })
+                    )}
+                  </div>
+                  <CapabilityColumn
+                    title={gt("Integrations")}
+                    empty={gt("No connected integrations")}
+                    items={installedIntegrations.map((item) => ({
+                      id: item.id,
+                      label: item.name,
+                      checked: draft.integrations.includes(item.id),
+                      onChange: (checked) => toggleIntegration(item.id, checked),
+                    }))}
+                  />
+                </div>
+              ) : null}
+
+              {step === "behaviour" ? (
+                <div className="mx-auto grid max-w-2xl gap-3">
+                  <label className="grid gap-1">
+                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <T>Instructions</T>
+                    </span>
+                    <Textarea
+                      className="min-h-32"
+                      value={draft.instructions}
+                      onChange={(event) => update({ instructions: event.target.value })}
+                    />
+                  </label>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="grid gap-1">
+                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                        <T>Memory</T>
                       </span>
-                      {roleTemplates.slice(0, 6).map((role) => (
-                        <Button
-                          key={role.role}
-                          size="micro"
-                          variant="outline"
-                          onClick={() => addMember(role.role)}
-                        >
-                          + {role.role.replace(/\s*Agent$/, "")}
-                        </Button>
-                      ))}
-                    </div>
-                  </>
-                ) : (
+                      <Select
+                        value={draft.memory}
+                        onValueChange={(value) => {
+                          if (value !== null) {
+                            update({ memory: value as WorkspaceAgent["memory"] });
+                          }
+                        }}
+                      >
+                        <SelectTrigger size="sm">
+                          <SelectValue>{draft.memory}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {memoryOptions.map((memory) => (
+                            <SelectItem key={memory} value={memory}>
+                              {memory}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                        <T>Execution mode</T>
+                      </span>
+                      <Select
+                        value={draft.executionMode}
+                        onValueChange={(value) => {
+                          if (value !== null) {
+                            update({
+                              executionMode: value as WorkspaceAgent["executionMode"],
+                            });
+                          }
+                        }}
+                      >
+                        <SelectTrigger size="sm">
+                          <SelectValue>{draft.executionMode}</SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {executionModeOptions.map((mode) => (
+                            <SelectItem key={mode} value={mode}>
+                              {mode}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </label>
+                    <label className="grid gap-1">
+                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                        <T>Delegation depth</T>
+                      </span>
+                      <Input
+                        size="sm"
+                        type="number"
+                        min={0}
+                        max={8}
+                        value={draft.maxDelegationDepth}
+                        onValueChange={(value) =>
+                          update({ maxDelegationDepth: Number(value) || 0 })
+                        }
+                      />
+                    </label>
+                  </div>
+                </div>
+              ) : null}
+
+              {step === "team" ? (
+                <div className="mx-auto grid max-w-2xl gap-3">
                   <div className="rounded-xl border border-border bg-muted/20 p-3">
                     <p className="text-xs font-semibold">
                       <T>Standalone agent</T>
@@ -909,51 +677,44 @@ export function CreateWorkspaceFrame({
                       </Select>
                     </label>
                   </div>
-                )}
-                <div className="rounded-xl border border-border bg-muted/20 p-3">
-                  <p className="text-xs font-semibold">
-                    <T>Summary</T>
-                  </p>
-                  <p className="mt-1 text-2xs text-muted-foreground">
-                    {kind === "team"
-                      ? gt("{count} members, led by {leader}.", {
-                          count: members.length,
-                          leader:
-                            members.find((member) => member.key === leaderKey)?.name ??
-                            gt("the first member"),
-                        })
-                      : gt("{name} will be created as a standalone agent.", {
-                          name: draft.name || gt("New Agent"),
-                        })}
-                  </p>
+                  <div className="rounded-xl border border-border bg-muted/20 p-3">
+                    <p className="text-xs font-semibold">
+                      <T>Summary</T>
+                    </p>
+                    <p className="mt-1 text-2xs text-muted-foreground">
+                      {gt("{name} will be created as a standalone agent.", {
+                        name: draft.name || gt("New Agent"),
+                      })}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            ) : null}
-          </div>
+              ) : null}
+            </div>
 
-          <footer className="flex h-14 shrink-0 items-center gap-2 border-t border-border px-4">
-            <Button size="sm" variant="ghost-muted" disabled={stepIndex === 0} onClick={previous}>
-              <ArrowLeftIcon className="size-3.5" />
-              {gt("Back")}
-            </Button>
-            <span className="ms-auto text-3xs text-muted-foreground">
-              {gt("Step {current} of {total}", {
-                current: stepIndex + 1,
-                total: STEPS.length,
-              })}
-            </span>
-            {stepIndex < STEPS.length - 1 ? (
-              <Button size="sm" variant="outline" onClick={next}>
-                {gt("Next")}
-                <ArrowRightIcon className="size-3.5" />
+            <footer className="flex h-14 shrink-0 items-center gap-2 border-t border-border px-4">
+              <Button size="sm" variant="ghost-muted" disabled={stepIndex === 0} onClick={previous}>
+                <ArrowLeftIcon className="size-3.5" />
+                {gt("Back")}
               </Button>
-            ) : null}
-            <Button size="sm" disabled={!canCreate} onClick={save}>
-              <CheckIcon className="size-3.5" />
-              {kind === "team" ? gt("Create team") : gt("Create agent")}
-            </Button>
-          </footer>
-        </div>
+              <span className="ms-auto text-3xs text-muted-foreground">
+                {gt("Step {current} of {total}", {
+                  current: stepIndex + 1,
+                  total: STEPS.length,
+                })}
+              </span>
+              {stepIndex < STEPS.length - 1 ? (
+                <Button size="sm" variant="outline" onClick={next}>
+                  {gt("Next")}
+                  <ArrowRightIcon className="size-3.5" />
+                </Button>
+              ) : null}
+              <Button size="sm" onClick={save}>
+                <CheckIcon className="size-3.5" />
+                {gt("Create agent")}
+              </Button>
+            </footer>
+          </div>
+        )}
       </div>
     </AppRouteModal>
   );

@@ -1,18 +1,20 @@
 import { T, useGT } from "gt-react";
 import {
-  AtSignIcon,
   ChevronRightIcon,
   ListChecksIcon,
   PaperclipIcon,
   SendIcon,
   SmileIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { extractMermaidBlock } from "./workflowMermaid";
 import { AgentAvatar } from "./WorkspaceChrome";
 import type { WorkspaceAgent, WorkspaceMessage } from "./types";
-import { routeMention } from "./workspaceChat";
+import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
 
 function formatTime(value: string): string {
   const date = new Date(value);
@@ -27,6 +29,7 @@ export function TeamChat({
   onSendMessage,
   onOpenTasks,
   onOpenAgent,
+  onApplyMermaid,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -34,11 +37,16 @@ export function TeamChat({
   onSendMessage: (text: string) => void;
   onOpenTasks: () => void;
   onOpenAgent: (agentId: string) => void;
+  /** A team member replied with a ```mermaid workflow; apply it to the team's canvas. */
+  onApplyMermaid?: ((code: string) => void) | undefined;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState("");
-  const [mentionOpen, setMentionOpen] = useState(false);
+  // The "@…" typed at the caret; the member list follows it like a chat app's mention picker.
+  const [typedMention, setTypedMention] = useState<{ start: number; query: string } | null>(null);
+  const [highlight, setHighlight] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const mentionTarget = routeMention(draft, members, leader?.id ?? null);
   const byId = new Map(members.map((member) => [member.id, member]));
@@ -48,12 +56,37 @@ export function TeamChat({
     if (text.length === 0) return;
     onSendMessage(text);
     setDraft("");
-    setMentionOpen(false);
+  };
+
+  const candidates =
+    typedMention !== null ? mentionCandidates(members, typedMention.query) : members;
+  const pickerOpen = typedMention !== null && candidates.length > 0;
+
+  const syncMention = (text: string, caret: number) => {
+    const next = activeMention(text, caret);
+    setTypedMention(next);
+    if (next !== null) setHighlight(0);
   };
 
   const insertMention = (member: WorkspaceAgent) => {
-    setDraft((current) => `${current}${current.length > 0 ? " " : ""}@${member.name} `);
-    setMentionOpen(false);
+    let base = draft;
+    let mention = typedMention;
+    if (mention === null) {
+      // Picked from the @ button: add an "@" at the caret (after a space) and fill it in.
+      const caret = inputRef.current?.selectionStart ?? draft.length;
+      const prefix = caret > 0 && !/\s/u.test(draft[caret - 1]!) ? " @" : "@";
+      base = `${draft.slice(0, caret)}${prefix}${draft.slice(caret)}`;
+      mention = { start: caret + prefix.length - 1, query: "" };
+    }
+    const result = insertMentionAt(base, mention, member.name);
+    setDraft(result.text);
+    setTypedMention(null);
+    requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (input === null) return;
+      input.focus();
+      input.setSelectionRange(result.caret, result.caret);
+    });
   };
 
   return (
@@ -156,8 +189,19 @@ export function TeamChat({
                     <span className="text-4xs text-muted-foreground">{formatTime(message.at)}</span>
                   </div>
                   <div className="mt-0.5 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
-                    {message.text}
+                    <span className="whitespace-pre-wrap">{message.text}</span>
                   </div>
+                  {onApplyMermaid !== undefined && extractMermaidBlock(message.text) !== null ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="mt-1"
+                      onClick={() => onApplyMermaid(extractMermaidBlock(message.text)!)}
+                    >
+                      <WorkflowIcon className="size-3.5" />
+                      <T>Apply workflow</T>
+                    </Button>
+                  ) : null}
                 </div>
               </div>
             );
@@ -166,21 +210,38 @@ export function TeamChat({
       </div>
 
       <div className="relative shrink-0 border-t border-border p-2.5">
-        {mentionOpen ? (
-          <div className="absolute bottom-full left-2.5 z-10 mb-1 w-64 rounded-lg border border-border bg-popover p-1 shadow-md">
+        {pickerOpen ? (
+          <div
+            role="listbox"
+            className="absolute bottom-full left-2.5 z-10 mb-1 max-h-64 w-72 overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-md"
+          >
             <p className="px-2 py-1 text-4xs uppercase tracking-widest text-muted-foreground">
               <T>Mention an agent</T>
             </p>
-            {members.map((member) => (
+            {candidates.map((member, index) => (
               <button
                 key={member.id}
                 type="button"
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
+                role="option"
+                aria-selected={index === highlight}
+                className={cn(
+                  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent",
+                  index === highlight && "bg-accent",
+                )}
+                // Keep focus in the composer so typing continues after picking.
+                onMouseDown={(event) => event.preventDefault()}
+                onMouseEnter={() => setHighlight(index)}
                 onClick={() => insertMention(member)}
               >
                 <AgentAvatar name={member.name} color={member.color} size="sm" />
-                <span className="min-w-0 flex-1 truncate">{member.name}</span>
-                <span className="truncate text-4xs text-muted-foreground">{member.role}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{member.name}</span>
+                  <span className="block truncate text-4xs text-muted-foreground">
+                    {[member.harness || member.providerLabel, member.model]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </span>
               </button>
             ))}
           </div>
@@ -205,22 +266,40 @@ export function TeamChat({
               event.target.value = "";
             }}
           />
-          <Button
-            aria-label={gt("Mention an agent")}
-            aria-pressed={mentionOpen}
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => setMentionOpen((open) => !open)}
-          >
-            <AtSignIcon className="size-4" />
-          </Button>
           <textarea
+            ref={inputRef}
             rows={1}
             value={draft}
             placeholder={gt("Message the team…")}
             className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              syncMention(event.target.value, event.target.selectionStart);
+            }}
+            onSelect={(event) =>
+              syncMention(event.currentTarget.value, event.currentTarget.selectionStart)
+            }
+            onBlur={() => setTypedMention(null)}
             onKeyDown={(event) => {
+              if (pickerOpen) {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  const step = event.key === "ArrowDown" ? 1 : -1;
+                  setHighlight((index) => (index + step + candidates.length) % candidates.length);
+                  return;
+                }
+                if (event.key === "Enter" || event.key === "Tab") {
+                  event.preventDefault();
+                  const member = candidates[Math.min(highlight, candidates.length - 1)];
+                  if (member !== undefined) insertMention(member);
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setTypedMention(null);
+                  return;
+                }
+              }
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 send();

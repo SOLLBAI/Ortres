@@ -2,12 +2,19 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { WorkspaceAgent, WorkspaceEdge, WorkspaceGroup } from "./types";
 import {
+  activeMention,
+  canAgentMessage,
   derivePipeline,
+  formatElapsed,
+  insertMentionAt,
+  mentionCandidates,
   pipelineState,
   routeMention,
   teamLeader,
+  teamSessions,
   teamStatus,
 } from "./workspaceChat";
+import { createAgent } from "./workspaceData";
 
 function agent(id: string, name: string, role: string, status: WorkspaceAgent["status"]) {
   return {
@@ -103,5 +110,88 @@ describe("workspace chat logic", () => {
     );
     expect(teamStatus([agent("a", "A", "A", "completed")])).toBe("completed");
     expect(pipelineState("waiting")).toBe("pending");
+  });
+});
+
+describe("chat mentions", () => {
+  const member = (name: string, harness = "Codex") =>
+    createAgent({ name, harness, model: "gpt-5" });
+
+  it("detects the @ being typed at the caret", () => {
+    expect(activeMention("hi @Ba", 6)).toEqual({ start: 3, query: "Ba" });
+    expect(activeMention("@", 1)).toEqual({ start: 0, query: "" });
+    expect(activeMention("mail a@b", 8)).toBeNull();
+    expect(activeMention("no mention", 10)).toBeNull();
+  });
+
+  it("matches names ignoring case and accents, best first", () => {
+    const members = [member("Quản lý"), member("Công nhân"), member("Reviewer", "Claude Code")];
+    expect(mentionCandidates(members, "cong").map((agent) => agent.name)).toEqual(["Công nhân"]);
+    expect(mentionCandidates(members, "claude").map((agent) => agent.name)).toEqual(["Reviewer"]);
+    expect(mentionCandidates(members, "")).toHaveLength(3);
+  });
+
+  it("replaces the typed mention with the full name", () => {
+    expect(insertMentionAt("hi @co please", { start: 3, query: "co" }, "Công nhân")).toEqual({
+      text: "hi @Công nhân please",
+      caret: 14,
+    });
+  });
+});
+
+describe("canAgentMessage", () => {
+  it("lets agents talk only along links or manager lines", () => {
+    const manager = { id: "m", parentId: null };
+    const worker = { id: "w", parentId: "m" };
+    const other = { id: "o", parentId: null };
+    const agents = [manager, worker, other];
+    const edges = [{ source: "o", target: "w" }];
+    expect(canAgentMessage("w", "m", agents, edges)).toBe(true);
+    expect(canAgentMessage("m", "w", agents, edges)).toBe(true);
+    expect(canAgentMessage("w", "o", agents, edges)).toBe(true);
+    expect(canAgentMessage("m", "o", agents, edges)).toBe(false);
+    expect(canAgentMessage("m", "m", agents, edges)).toBe(false);
+  });
+});
+
+describe("teamSessions", () => {
+  it("lists live sessions busiest first with their task, and counts resting agents", () => {
+    const running = {
+      ...createAgent({ name: "Backend", harness: "Codex", model: "gpt-5" }),
+      status: "running" as const,
+      progress: 60,
+    };
+    const waiting = { ...createAgent({ name: "Frontend" }), status: "waiting" as const };
+    const idle = createAgent({ name: "QA" });
+    const done = { ...createAgent({ name: "Docs" }), status: "completed" as const };
+    const tasks = [
+      {
+        id: "t",
+        agentId: running.id,
+        title: "API login",
+        status: "running" as const,
+        progress: 60,
+        startedAt: "2026-12-01T10:00:00.000Z",
+        finishedAt: null,
+        result: "",
+      },
+    ];
+    const sessions = teamSessions([waiting, idle, running, done], tasks);
+    expect(sessions.live.map((session) => session.name)).toEqual(["Backend", "Frontend"]);
+    expect(sessions.live[0]).toMatchObject({
+      runtime: "Codex · gpt-5",
+      taskTitle: "API login",
+      progress: 60,
+      startedAt: "2026-12-01T10:00:00.000Z",
+    });
+    expect(sessions.resting).toBe(2);
+  });
+
+  it("formats elapsed time", () => {
+    const start = "2026-12-01T10:00:00.000Z";
+    const at = (seconds: number) => Date.parse(start) + seconds * 1000;
+    expect(formatElapsed(start, at(45))).toBe("45s");
+    expect(formatElapsed(start, at(12 * 60))).toBe("12m");
+    expect(formatElapsed(start, at(125 * 60))).toBe("2h 5m");
   });
 });

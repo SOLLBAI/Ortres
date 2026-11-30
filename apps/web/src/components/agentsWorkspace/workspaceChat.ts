@@ -1,4 +1,10 @@
-import type { AgentStatus, WorkspaceAgent, WorkspaceEdge, WorkspaceGroup } from "./types";
+import type {
+  AgentStatus,
+  WorkspaceAgent,
+  WorkspaceEdge,
+  WorkspaceGroup,
+  WorkspaceTask,
+} from "./types";
 
 export type PipelineState =
   | "done"
@@ -165,4 +171,171 @@ export function teamTaskCount(
 ): number {
   const ids = new Set(members.map((agent) => agent.id));
   return tasks.filter((task) => ids.has(task.agentId)).length;
+}
+
+/** Folds case and Vietnamese/Latin accents so "@cong" finds "Công nhân". */
+function foldForSearch(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
+}
+
+/**
+ * The "@…" being typed right before the caret, as in a chat app: an @ at the start or after a
+ * space, followed by the text typed so far (names may contain spaces). Null when not mentioning.
+ */
+export function activeMention(
+  text: string,
+  caret: number,
+): { readonly start: number; readonly query: string } | null {
+  const before = text.slice(0, caret);
+  const at = before.lastIndexOf("@");
+  if (at === -1) return null;
+  if (at > 0 && !/\s/u.test(before[at - 1]!)) return null;
+  const query = before.slice(at + 1);
+  if (query.includes("\n") || query.length > 40) return null;
+  return { start: at, query };
+}
+
+/** Members whose name, role, harness or model matches the typed mention, best matches first. */
+export function mentionCandidates(
+  members: ReadonlyArray<WorkspaceAgent>,
+  query: string,
+): ReadonlyArray<WorkspaceAgent> {
+  const needle = foldForSearch(query.trim());
+  if (needle.length === 0) return members;
+  const scored = members.flatMap((member) => {
+    const name = foldForSearch(member.name);
+    const rest = foldForSearch(
+      `${member.role} ${member.harness} ${member.providerLabel} ${member.model}`,
+    );
+    const score = name.startsWith(needle)
+      ? 0
+      : name.includes(needle)
+        ? 1
+        : rest.includes(needle)
+          ? 2
+          : -1;
+    return score === -1 ? [] : [{ member, score }];
+  });
+  return scored.sort((a, b) => a.score - b.score).map((entry) => entry.member);
+}
+
+/** Replaces the "@query" being typed with "@Name " and returns the new text and caret. */
+export function insertMentionAt(
+  text: string,
+  mention: { readonly start: number; readonly query: string },
+  name: string,
+): { readonly text: string; readonly caret: number } {
+  const end = mention.start + 1 + mention.query.length;
+  const inserted = `@${name} `;
+  return {
+    text: `${text.slice(0, mention.start)}${inserted}${text.slice(end).replace(/^ /, "")}`,
+    caret: mention.start + inserted.length,
+  };
+}
+
+/**
+ * Agents only talk along the workflow: A may message B when a link joins them (either way) or
+ * one manages the other. Without this, every agent in a group chat greets every other agent.
+ * The user can always message anyone.
+ */
+export function canAgentMessage(
+  fromId: string,
+  toId: string,
+  agents: ReadonlyArray<Pick<WorkspaceAgent, "id" | "parentId">>,
+  edges: ReadonlyArray<Pick<WorkspaceEdge, "source" | "target">>,
+): boolean {
+  if (fromId === toId) return false;
+  if (
+    edges.some(
+      (edge) =>
+        (edge.source === fromId && edge.target === toId) ||
+        (edge.source === toId && edge.target === fromId),
+    )
+  ) {
+    return true;
+  }
+  const parentOf = (id: string) => agents.find((agent) => agent.id === id)?.parentId ?? null;
+  return parentOf(fromId) === toId || parentOf(toId) === fromId;
+}
+
+/** One agent's live session in a team, for the sessions box under the team in the list. */
+export interface TeamSession {
+  readonly agentId: string;
+  readonly name: string;
+  readonly color: string;
+  /** Harness (or provider) and model, e.g. "Codex · gpt-5". */
+  readonly runtime: string;
+  readonly status: AgentStatus;
+  readonly taskTitle: string | null;
+  readonly progress: number;
+  /** When the current task started, for the elapsed time. */
+  readonly startedAt: string | null;
+}
+
+const LIVE_SESSION_STATUSES: ReadonlyArray<AgentStatus> = [
+  "running",
+  "planning",
+  "waiting",
+  "blocked",
+  "paused",
+  "failed",
+];
+const SESSION_ORDER: Readonly<Record<AgentStatus, number>> = {
+  running: 0,
+  planning: 1,
+  blocked: 2,
+  failed: 3,
+  waiting: 4,
+  paused: 5,
+  idle: 6,
+  completed: 7,
+};
+
+/**
+ * The team's sessions: agents with live work (running, waiting, blocked, paused or failed),
+ * busiest first, and how many are resting (idle or done).
+ */
+export function teamSessions(
+  members: ReadonlyArray<WorkspaceAgent>,
+  tasks: ReadonlyArray<WorkspaceTask>,
+): { readonly live: ReadonlyArray<TeamSession>; readonly resting: number } {
+  const live = members
+    .filter((agent) => LIVE_SESSION_STATUSES.includes(agent.status))
+    .map((agent): TeamSession => {
+      const task =
+        [...tasks]
+          .filter(
+            (candidate) =>
+              candidate.agentId === agent.id &&
+              (candidate.status === "running" || candidate.status === "queued"),
+          )
+          .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null;
+      return {
+        agentId: agent.id,
+        name: agent.name,
+        color: agent.color,
+        runtime: [agent.harness || agent.providerLabel, agent.model].filter(Boolean).join(" · "),
+        status: agent.status,
+        taskTitle:
+          task?.title ?? (agent.currentTask === "No active task" ? null : agent.currentTask),
+        progress: agent.progress,
+        startedAt: task?.startedAt ?? null,
+      };
+    })
+    .sort((a, b) => SESSION_ORDER[a.status] - SESSION_ORDER[b.status]);
+  return { live, resting: members.length - live.length };
+}
+
+/** "45s", "12m", "2h 5m": how long a session has been on its task. */
+export function formatElapsed(startedAt: string, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }

@@ -1,12 +1,20 @@
 import type { MarketplaceItem } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, ChevronRightIcon, CrownIcon, XIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ChevronRightIcon,
+  CrownIcon,
+  ShieldIcon,
+  UserPlusIcon,
+  WorkflowIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { AgentInspector } from "./AgentInspector";
-import { AgentAvatar, PipelineStrip, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
+import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
 import type {
   WorkspaceAgent,
@@ -17,7 +25,7 @@ import type {
   WorkspaceTask,
 } from "./types";
 import type { InspectorTab } from "./useAgentsWorkspace";
-import { derivePipeline, teamStatus } from "./workspaceChat";
+import { teamStatus } from "./workspaceChat";
 
 type OverviewTab = "members" | "workflow" | "tasks";
 
@@ -38,10 +46,12 @@ const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
 function MemberRow({
   member,
   isLeader,
+  isDeputy = false,
   onOpen,
 }: {
   member: WorkspaceAgent;
   isLeader: boolean;
+  isDeputy?: boolean;
   onOpen: () => void;
 }) {
   return (
@@ -58,6 +68,11 @@ function MemberRow({
             <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
               <CrownIcon className="size-2.5" />
               <T>Team Leader</T>
+            </span>
+          ) : isDeputy ? (
+            <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
+              <ShieldIcon className="size-2.5" />
+              <T>Deputy</T>
             </span>
           ) : null}
         </span>
@@ -90,6 +105,8 @@ export function TeamOverview({
   onUpdateAgent,
   onAddMessage,
   onAddChild,
+  onAddMembers,
+  onDesignWorkflow,
   onDelete,
   onPause,
   onRun,
@@ -113,6 +130,10 @@ export function TeamOverview({
   onUpdateAgent: (id: string, patch: Partial<WorkspaceAgent>) => void;
   onAddMessage: (id: string, text: string) => void;
   onAddChild: (id: string) => void;
+  /** Opens the add-agents dialog for this team. */
+  onAddMembers?: (() => void) | undefined;
+  /** Opens the drag-and-drop workflow designer for this team. */
+  onDesignWorkflow?: (() => void) | undefined;
   onDelete: (id: string) => void;
   onPause: (id: string) => void;
   onRun: (id: string) => void;
@@ -180,7 +201,6 @@ export function TeamOverview({
 
   const isTeam = group !== null;
   const status = isTeam ? teamStatus(members) : (agent?.status ?? "idle");
-  const pipeline = isTeam ? derivePipeline(members, edges) : [];
   const teamTasks = tasks;
 
   return (
@@ -253,11 +273,42 @@ export function TeamOverview({
 
             {tab === "members" ? (
               <div className="px-2 pb-3">
+                {onAddMembers === undefined ? null : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="mb-1.5 w-full"
+                    onClick={onAddMembers}
+                  >
+                    <UserPlusIcon className="size-3.5" />
+                    <T>Add agent</T>
+                  </Button>
+                )}
+                {group?.ownerIsUser === true ? (
+                  // The user leads this team; the AI deputy coordinates the members.
+                  <div className="flex items-center gap-2 rounded-lg px-2 py-2">
+                    <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
+                      <CrownIcon className="size-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1">
+                        <span className="truncate text-xs font-medium">
+                          <T>You</T>
+                        </span>
+                        <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
+                          <CrownIcon className="size-2.5" />
+                          <T>Team Leader</T>
+                        </span>
+                      </span>
+                    </span>
+                  </div>
+                ) : null}
                 {members.map((member) => (
                   <MemberRow
                     key={member.id}
                     member={member}
-                    isLeader={member.id === leader?.id}
+                    isLeader={group?.ownerIsUser !== true && member.id === leader?.id}
+                    isDeputy={group?.ownerIsUser === true && member.id === group.deputyId}
                     onOpen={() => {
                       setDetailAgentId(member.id);
                       setDetailsOpen(true);
@@ -267,9 +318,12 @@ export function TeamOverview({
               </div>
             ) : tab === "workflow" ? (
               <div className="space-y-3 px-2 pb-3">
-                <div className="overflow-hidden rounded-lg border border-border">
-                  <PipelineStrip stages={pipeline} />
-                </div>
+                {onDesignWorkflow === undefined ? null : (
+                  <Button size="sm" variant="outline" className="w-full" onClick={onDesignWorkflow}>
+                    <WorkflowIcon className="size-3.5" />
+                    <T>Design workflow</T>
+                  </Button>
+                )}
                 <div className="space-y-1">
                   {edges.map((edge) => {
                     const source = members.find((member) => member.id === edge.source);

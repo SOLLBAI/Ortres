@@ -1,10 +1,9 @@
-import { msg, useGT, useMessages } from "gt-react";
-import { BotIcon, ChevronRightIcon } from "lucide-react";
+import { msg, useMessages } from "gt-react";
+import { BotIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { AGENT_STATUS_TONES, type AgentStatus } from "./types";
-import type { PipelineStage, PipelineState } from "./workspaceChat";
 
 const STATUS_MESSAGES: Record<AgentStatus, string> = {
   idle: msg("Idle"),
@@ -15,17 +14,6 @@ const STATUS_MESSAGES: Record<AgentStatus, string> = {
   completed: msg("Completed"),
   failed: msg("Failed"),
   paused: msg("Paused"),
-};
-
-const PIPELINE_MESSAGES: Record<PipelineState, string> = {
-  done: msg("Done"),
-  working: msg("Working"),
-  planning: msg("Planning"),
-  pending: msg("Pending"),
-  queued: msg("Queued"),
-  blocked: msg("Blocked"),
-  paused: msg("Paused"),
-  failed: msg("Failed"),
 };
 
 export function AgentAvatar({
@@ -133,35 +121,6 @@ export function SegmentedTabs<T extends string>({
           )}
         </button>
       ))}
-    </div>
-  );
-}
-
-export function PipelineStrip({ stages }: { stages: ReadonlyArray<PipelineStage> }) {
-  const messages = useMessages();
-  const gt = useGT();
-  if (stages.length === 0) return null;
-  return (
-    <div className="flex items-center gap-1 overflow-x-auto border-b border-border bg-muted/20 px-3 py-2">
-      {stages.map((stage, index) => (
-        <div key={stage.agent.id} className="flex shrink-0 items-center gap-1">
-          {index > 0 ? <ChevronRightIcon className="size-3 text-muted-foreground/50" /> : null}
-          <div className="flex items-center gap-1.5 rounded-full border border-border bg-background py-0.5 pe-2 ps-0.5">
-            <AgentAvatar name={stage.agent.name} color={stage.agent.color} size="sm" />
-            <span className="max-w-24 truncate text-3xs font-medium">{stage.agent.name}</span>
-            <span
-              className="size-1.5 rounded-full"
-              style={{ backgroundColor: AGENT_STATUS_TONES[stage.agent.status] }}
-            />
-            <span className="text-4xs text-muted-foreground">
-              {messages(PIPELINE_MESSAGES[stage.state])}
-            </span>
-          </div>
-        </div>
-      ))}
-      <span className="ms-auto shrink-0 ps-2 text-4xs text-muted-foreground">
-        {gt("{count} stages", { count: stages.length })}
-      </span>
     </div>
   );
 }

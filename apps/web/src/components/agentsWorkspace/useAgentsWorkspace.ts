@@ -10,6 +10,7 @@ import {
   startAgents,
   workspaceStats,
 } from "./orchestration";
+import { canAgentMessage } from "./workspaceChat";
 import {
   type AgentsWorkspaceState,
   type EdgeCondition,
@@ -251,17 +252,29 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
 
   const addConversationMessage = useCallback(
     (conversationId: string, message: Omit<WorkspaceMessage, "id" | "at">) => {
-      setState((current) => ({
-        ...current,
-        messages: {
-          ...current.messages,
-          [conversationId]: [
-            ...(current.messages[conversationId] ?? []),
-            { ...message, id: newId(), at: nowIso() },
-          ],
-        },
-        updatedAt: nowIso(),
-      }));
+      setState((current) => {
+        // An agent may only message an agent it is linked to; other agent-to-agent chatter is
+        // dropped so a group chat stays the conversations the workflow defines.
+        if (
+          message.role === "agent" &&
+          message.senderId != null &&
+          message.recipientId != null &&
+          !canAgentMessage(message.senderId, message.recipientId, current.agents, current.edges)
+        ) {
+          return current;
+        }
+        return {
+          ...current,
+          messages: {
+            ...current.messages,
+            [conversationId]: [
+              ...(current.messages[conversationId] ?? []),
+              { ...message, id: newId(), at: nowIso() },
+            ],
+          },
+          updatedAt: nowIso(),
+        };
+      });
     },
     [],
   );

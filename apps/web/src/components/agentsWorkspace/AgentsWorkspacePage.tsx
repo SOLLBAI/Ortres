@@ -16,6 +16,7 @@ import {
   UsersIcon,
   ZoomInIcon,
   ZoomOutIcon,
+  WorkflowIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -32,11 +33,16 @@ import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { startAgents } from "./orchestration";
 import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
-import { AgentAvatar, PipelineStrip, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
-import { AGENT_STATUS_TONES, type AgentStatus } from "./types";
+import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
+import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
+import { MermaidWorkflowPanel } from "./MermaidWorkflowPanel";
+import { TeamWorkflowChecks } from "./WorkflowIssues";
+import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
+import { buildMembersForTeam } from "./teamDraft";
+import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
+import { AGENT_STATUS_TONES, type AgentStatus, type AgentsWorkspaceState } from "./types";
 import type { WorkspaceTask } from "./types";
-import { derivePipeline, routeMention, teamStatus, teamTaskCount } from "./workspaceChat";
-import type { WorkspaceTemplate } from "./workspaceTemplates";
+import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
 type MiddleTab = "chat" | "workflow" | "tasks" | "activity";
 type MobilePane = "list" | "chat";
@@ -84,7 +90,49 @@ function AgentsWorkspaceLayout() {
   const gt = useGT();
   const navigate = useNavigate();
   const isWide = useMediaQuery("xl");
-  const canvasRef = useRef<AgentCanvasHandle | null>(null);
+  const [designerOpen, setDesignerOpen] = useState(false);
+  /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
+  const applyTeamMermaid = (code: string) => {
+    if (activeGroup === null) return;
+    const harness = providerOptions[0];
+    workspace.setState((current) =>
+      applyMermaidWorkflow(current, {
+        groupId: activeGroup.id,
+        parentId: activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null,
+        code,
+        harness:
+          harness === undefined
+            ? null
+            : { id: harness.id, label: harness.label, model: harness.models[0] ?? "" },
+      }),
+    );
+  };
+
+  /** Asks the deputy to design the workflow; its ```mermaid reply can be applied from the chat. */
+  const askDeputyToDesign = () => {
+    if (activeGroup === null) return;
+    const deputyId = activeGroup.deputyId ?? leader?.id ?? null;
+    const deputy = members.find((member) => member.id === deputyId);
+    workspace.addConversationMessage(activeGroup.id, {
+      role: "user",
+      recipientId: deputyId,
+      text: gt(
+        '@{deputy} Please design this team\'s workflow and write each member\'s system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; --> delegates, -.-> depends on, ==> returns a result, --- talks to; add |success|, |failure| or |approval| for conditions and "max N" on any loop. For each member add lines like "%% prompt Node: what it owns, how it works, what it hands back". You may add members the work needs.',
+        {
+          deputy: deputy?.name ?? gt("Deputy"),
+          members: members.map((member) => member.name).join(", "),
+        },
+      ),
+    });
+    setDesignerOpen(false);
+    setMiddleTab("chat");
+  };
+
+  const openAgentChat = (id: string) => {
+    selectConversation({ kind: "agent", id });
+    setMiddleTab("chat");
+  };
+  const [addMembersOpen, setAddMembersOpen] = useState(false);
   const {
     project,
     workspace,
@@ -97,6 +145,12 @@ function AgentsWorkspaceLayout() {
     selectConversation,
   } = useAgentsWorkspaceContext();
   const state = workspace.state;
+  // New members created from Mermaid code use the first available harness.
+  const firstHarness = providerOptions[0];
+  const mermaidHarness =
+    firstHarness === undefined
+      ? null
+      : { id: firstHarness.id, label: firstHarness.label, model: firstHarness.models[0] ?? "" };
   const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
   const [mobilePane, setMobilePane] = useState<MobilePane>("list");
   const [overviewPreference, setOverviewPreference] = useState<boolean | null>(null);
@@ -109,10 +163,19 @@ function AgentsWorkspaceLayout() {
   const isGroup = activeGroup !== null;
 
   const rows = useMemo<ReadonlyArray<ConversationRow>>(() => {
+    const lastMessage = (id: string) => {
+      const log = state.messages[id] ?? [];
+      const message = log[log.length - 1];
+      return message === undefined
+        ? {}
+        : { lastMessageAt: message.at, lastMessageRole: message.role };
+    };
     const groupRows = state.groups.map((group) => {
       const groupMembers = state.agents.filter((candidate) => candidate.groupId === group.id);
       const taskCount = teamTaskCount(groupMembers, state.tasks);
+      const sessions = teamSessions(groupMembers, state.tasks);
       return {
+        ...lastMessage(group.id),
         key: `group:${group.id}`,
         kind: "group" as const,
         id: group.id,
@@ -121,11 +184,14 @@ function AgentsWorkspaceLayout() {
         color: group.color,
         status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
+        sessions: sessions.live,
+        restingCount: sessions.resting,
       };
     });
     const agentRows = state.agents
       .filter((candidate) => candidate.groupId === null)
       .map((candidate) => ({
+        ...lastMessage(candidate.id),
         key: `agent:${candidate.id}`,
         kind: "agent" as const,
         id: candidate.id,
@@ -136,7 +202,7 @@ function AgentsWorkspaceLayout() {
         favorite: candidate.favorite ?? false,
       }));
     return [...groupRows, ...agentRows];
-  }, [gt, state.agents, state.groups, state.tasks]);
+  }, [gt, state.agents, state.groups, state.messages, state.tasks]);
 
   const selectedKey = conversation === null ? null : `${conversation.kind}:${conversation.id}`;
 
@@ -161,14 +227,9 @@ function AgentsWorkspaceLayout() {
 
   const status: AgentStatus = isGroup ? teamStatus(members) : (agent?.status ?? "idle");
   const favorite = activeGroup?.favorite ?? agent?.favorite ?? false;
-  const pipelines = isGroup ? derivePipeline(members, state.edges) : [];
 
   const openCreate = (search?: string) => {
     navigate({ href: search === undefined ? "/agents/new" : `/agents/new?${search}` });
-  };
-
-  const openTemplate = (template: WorkspaceTemplate) => {
-    openCreate(`type=${template.kind}&template=${template.id}`);
   };
 
   const selectRow = (row: ConversationRow) => {
@@ -237,8 +298,9 @@ function AgentsWorkspaceLayout() {
             onSelect={selectRow}
             onNewAgent={() => openCreate("type=agent")}
             onNewTeam={() => openCreate("type=team")}
-            onUseTemplate={openTemplate}
-            onViewAllTemplates={() => openCreate("type=team")}
+            onOpenSession={openAgentChat}
+            onPauseSession={(id) => workspace.updateAgent(id, { status: "paused" })}
+            onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
           />
         </div>
 
@@ -377,7 +439,6 @@ function AgentsWorkspaceLayout() {
 
               {middleTab === "chat" ? (
                 <>
-                  {isGroup ? <PipelineStrip stages={pipelines} /> : null}
                   <TeamChat
                     members={chatMembers}
                     leader={chatLeader}
@@ -388,72 +449,13 @@ function AgentsWorkspaceLayout() {
                       selectConversation({ kind: "agent", id });
                       setMiddleTab("chat");
                     }}
+                    onApplyMermaid={isGroup ? applyTeamMermaid : undefined}
                   />
                 </>
               ) : null}
 
               {middleTab === "workflow" ? (
-                <div className="relative min-h-0 flex-1">
-                  <AgentCanvas
-                    ref={canvasRef}
-                    state={state}
-                    selectedIds={workspace.selectedIds}
-                    activeAgentId={workspace.activeAgentId}
-                    connectMode={workspace.connectMode}
-                    dependenciesOnly={workspace.showDependenciesOnly}
-                    onClearSelection={() => workspace.selectOnly(null)}
-                    onConnect={(source, target) => {
-                      if (source.length > 0 && target.length > 0) {
-                        workspace.addEdge(source, target, "delegation");
-                      }
-                    }}
-                    onDeleteEdge={workspace.removeEdge}
-                    onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
-                    onOpenAgent={(id) => {
-                      selectConversation({ kind: "agent", id });
-                      setMiddleTab("chat");
-                    }}
-                    onPauseAgent={(id) => workspace.updateAgent(id, { status: "paused" })}
-                    onRunAgent={(id) => {
-                      workspace.setState((current) => startAgents(current, [id]));
-                    }}
-                    onSelect={workspace.toggleSelected}
-                    onSetViewport={workspace.setViewport}
-                    onToggleGroup={(id) => {
-                      const group = state.groups.find((candidate) => candidate.id === id);
-                      if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
-                    }}
-                  />
-                  <div className="absolute end-2 top-2 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-0.5 backdrop-blur">
-                    <Button
-                      aria-label={gt("Fit workflow")}
-                      size="icon-sm"
-                      variant="ghost"
-                      onClick={() => canvasRef.current?.fit()}
-                    >
-                      <MaximizeIcon className="size-3.5" />
-                    </Button>
-                    <Button
-                      aria-label={gt("Zoom out")}
-                      size="icon-sm"
-                      variant="ghost"
-                      onClick={() => canvasRef.current?.zoomOut()}
-                    >
-                      <ZoomOutIcon className="size-3.5" />
-                    </Button>
-                    <span className="w-8 text-center text-4xs text-muted-foreground">
-                      {Math.round(state.viewport.zoom * 100)}%
-                    </span>
-                    <Button
-                      aria-label={gt("Zoom in")}
-                      size="icon-sm"
-                      variant="ghost"
-                      onClick={() => canvasRef.current?.zoomIn()}
-                    >
-                      <ZoomInIcon className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
+                <WorkflowCanvasPanel scope={state} onOpenAgent={openAgentChat} />
               ) : null}
 
               {middleTab === "tasks" ? (
@@ -508,6 +510,8 @@ function AgentsWorkspaceLayout() {
                   );
                 }}
                 onAddChild={(id) => openCreate(`parent=${id}`)}
+                onAddMembers={isGroup ? () => setAddMembersOpen(true) : undefined}
+                onDesignWorkflow={isGroup ? () => setDesignerOpen(true) : undefined}
                 onDelete={(id) => {
                   workspace.removeAgents([id]);
                   selectConversation(null);
@@ -521,6 +525,58 @@ function AgentsWorkspaceLayout() {
           </>
         ) : null}
       </div>
+      {activeGroup !== null ? (
+        <>
+          <WorkflowDesignerDialog
+            open={designerOpen}
+            onOpenChange={setDesignerOpen}
+            teamName={activeGroup.name}
+            checks={
+              <TeamWorkflowChecks
+                state={state}
+                groupId={activeGroup.id}
+                deputyId={activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null}
+                harness={mermaidHarness}
+              />
+            }
+            mermaid={
+              <MermaidWorkflowPanel
+                key={`${activeGroup.id}:${designerOpen}`}
+                currentCode={workflowToMermaid(
+                  members,
+                  state.edges.filter(
+                    (edge) =>
+                      members.some((member) => member.id === edge.source) &&
+                      members.some((member) => member.id === edge.target),
+                  ),
+                )}
+                members={members}
+                onApply={applyTeamMermaid}
+                onAskDeputy={askDeputyToDesign}
+                checkState={state}
+                checkGroupId={activeGroup.id}
+                checkDeputyId={activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null}
+                checkHarness={mermaidHarness}
+              />
+            }
+          >
+            <LegacyWorkflowDesigner onClose={() => setDesignerOpen(false)} />
+          </WorkflowDesignerDialog>
+          <AddTeamMembersDialog
+            open={addMembersOpen}
+            onOpenChange={setAddMembersOpen}
+            teamName={activeGroup.name}
+            agents={state.agents.filter((candidate) => candidate.groupId !== activeGroup.id)}
+            providerOptions={providerOptions}
+            onAdd={(entries) => {
+              const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
+              for (const member of buildMembersForTeam(entries, state.agents, parent)) {
+                workspace.addAgent({ ...member, groupId: activeGroup.id });
+              }
+            }}
+          />
+        </>
+      ) : null}
     </SidebarInset>
   );
 }
@@ -677,6 +733,90 @@ function ActivityPanel({
           );
         })}
       </ol>
+    </div>
+  );
+}
+
+/** The drag-and-drop workflow canvas, for the whole workspace or one team's members. */
+function WorkflowCanvasPanel({
+  scope,
+  onOpenAgent,
+}: {
+  scope: AgentsWorkspaceState;
+  onOpenAgent: (id: string) => void;
+}) {
+  const gt = useGT();
+  const { workspace } = useAgentsWorkspaceContext();
+  const canvasRef = useRef<AgentCanvasHandle | null>(null);
+  const canvas = (
+    <AgentCanvas
+      ref={canvasRef}
+      state={scope}
+      selectedIds={workspace.selectedIds}
+      activeAgentId={workspace.activeAgentId}
+      connectMode={workspace.connectMode}
+      dependenciesOnly={workspace.showDependenciesOnly}
+      onClearSelection={() => workspace.selectOnly(null)}
+      onConnect={(source, target) => {
+        if (source.length > 0 && target.length > 0) {
+          workspace.addEdge(source, target, "delegation");
+        }
+      }}
+      onDeleteEdge={workspace.removeEdge}
+      onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
+      onOpenAgent={onOpenAgent}
+      onPauseAgent={(id) => workspace.updateAgent(id, { status: "paused" })}
+      onRunAgent={(id) => {
+        workspace.setState((current) => startAgents(current, [id]));
+      }}
+      onSelect={workspace.toggleSelected}
+      onSetViewport={workspace.setViewport}
+      onToggleGroup={(id) => {
+        const group = scope.groups.find((candidate) => candidate.id === id);
+        if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
+      }}
+    />
+  );
+  return (
+    <div className="relative min-h-0 flex-1">
+      {canvas}
+      <div className="absolute end-2 top-2 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-0.5 backdrop-blur">
+        <Button
+          aria-label={gt("Connect agents")}
+          size="icon-sm"
+          variant={workspace.connectMode ? "secondary" : "ghost"}
+          onClick={() => workspace.setConnectMode(!workspace.connectMode)}
+        >
+          <WorkflowIcon className="size-3.5" />
+        </Button>
+        <Button
+          aria-label={gt("Fit workflow")}
+          size="icon-sm"
+          variant="ghost"
+          onClick={() => canvasRef.current?.fit()}
+        >
+          <MaximizeIcon className="size-3.5" />
+        </Button>
+        <Button
+          aria-label={gt("Zoom out")}
+          size="icon-sm"
+          variant="ghost"
+          onClick={() => canvasRef.current?.zoomOut()}
+        >
+          <ZoomOutIcon className="size-3.5" />
+        </Button>
+        <span className="w-8 text-center text-4xs text-muted-foreground">
+          {Math.round(scope.viewport.zoom * 100)}%
+        </span>
+        <Button
+          aria-label={gt("Zoom in")}
+          size="icon-sm"
+          variant="ghost"
+          onClick={() => canvasRef.current?.zoomIn()}
+        >
+          <ZoomInIcon className="size-3.5" />
+        </Button>
+      </div>
     </div>
   );
 }
