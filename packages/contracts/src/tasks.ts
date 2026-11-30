@@ -87,6 +87,14 @@ export const TaskCriterion = Schema.Struct({
 });
 export type TaskCriterion = typeof TaskCriterion.Type;
 
+/**
+ * How a task sits in time. Kept apart from `status` so a task can be scheduled
+ * without being running, or running without a promised end. A task with neither
+ * bound is `unscheduled` and lands in the side panel, never in the grid.
+ */
+export const TaskSchedulingType = Schema.Literals(["unscheduled", "fixed_window", "all_day"]);
+export type TaskSchedulingType = typeof TaskSchedulingType.Type;
+
 export const MAX_TASK_DEPTH = 8;
 
 /**
@@ -116,6 +124,12 @@ export const Task = Schema.Struct({
   blockedReason: Schema.optionalKey(Schema.String),
   progress: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
   dueAt: Schema.optional(IsoDateTime),
+  /** Scheduling metadata. Absent means the task has no place in the calendar yet. */
+  scheduledStart: Schema.optional(IsoDateTime),
+  scheduledEnd: Schema.optional(IsoDateTime),
+  /** IANA zone the window was authored in, so an all-day task stays on the right date. */
+  timezone: Schema.optional(TrimmedNonEmptyString),
+  schedulingType: Schema.optional(TaskSchedulingType),
   createdAt: IsoDateTime,
   startedAt: Schema.optional(IsoDateTime),
   completedAt: Schema.optional(IsoDateTime),
@@ -157,6 +171,28 @@ export const TaskDetailResult = Schema.Struct({
 });
 export type TaskDetailResult = typeof TaskDetailResult.Type;
 
+/**
+ * A calendar reads one window at a time, so the query is an overlap test rather
+ * than a full project read. A task with no window is never in the grid; it is
+ * returned separately for the unscheduled panel.
+ */
+export const TaskCalendarInput = Schema.Struct({
+  projectId: ProjectId,
+  windowStart: IsoDateTime,
+  windowEnd: IsoDateTime,
+  /** Also return tasks that have no scheduling window. */
+  includeUnscheduled: Schema.optional(Schema.Boolean),
+});
+export type TaskCalendarInput = typeof TaskCalendarInput.Type;
+
+export const TaskCalendarResult = Schema.Struct({
+  /** Tasks whose scheduling window overlaps the requested range. */
+  scheduled: ForwardCompatibleArray(Task),
+  /** Tasks with no scheduling window, when asked for. */
+  unscheduled: ForwardCompatibleArray(Task),
+});
+export type TaskCalendarResult = typeof TaskCalendarResult.Type;
+
 /** A shared write shape. Omitted fields keep their stored value. */
 export const TaskWriteInput = Schema.Struct({
   title: Schema.optional(TrimmedNonEmptyString),
@@ -171,6 +207,11 @@ export const TaskWriteInput = Schema.Struct({
   criteria: Schema.optional(ForwardCompatibleArray(TaskCriterion)),
   expectedOutput: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   dueAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Scheduling metadata. Null clears a window and returns the task to unscheduled. */
+  scheduledStart: Schema.optional(Schema.NullOr(IsoDateTime)),
+  scheduledEnd: Schema.optional(Schema.NullOr(IsoDateTime)),
+  timezone: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  schedulingType: Schema.optional(TaskSchedulingType),
   sortIndex: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   actor: Schema.optional(TaskActor),
 });
@@ -190,6 +231,10 @@ export const TaskCreateInput = Schema.Struct({
   criteria: Schema.optional(ForwardCompatibleArray(TaskCriterion)),
   expectedOutput: Schema.optional(TrimmedNonEmptyString),
   dueAt: Schema.optional(IsoDateTime),
+  scheduledStart: Schema.optional(IsoDateTime),
+  scheduledEnd: Schema.optional(IsoDateTime),
+  timezone: Schema.optional(TrimmedNonEmptyString),
+  schedulingType: Schema.optional(TaskSchedulingType),
   sortIndex: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   status: Schema.optional(TaskStatus),
   actor: Schema.optional(TaskActor),
