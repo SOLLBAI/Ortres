@@ -482,9 +482,9 @@ export function AppSidebarLayout({
       >
         <AppMenubar />
         <div className="flex min-h-0 min-w-0 flex-1">
-          {showSidebar ? (
+          {showSidebar ? <AppRail /> : null}
+          {showSidebar && pathname !== "/agents" ? (
             <>
-              <AppRail />
               <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
               <Sidebar
                 side="left"
@@ -512,7 +512,7 @@ export function AppSidebarLayout({
           ) : null}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
           <BackgroundThreadAnnouncer />
-          <SidebarControl showSidebar={showSidebar} />
+          <SidebarControl showSidebar={showSidebar && pathname !== "/agents"} />
           {isElectron ? <HistorySwipeNavigation /> : null}
         </div>
       </SidebarProvider>
