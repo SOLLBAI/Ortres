@@ -570,23 +570,23 @@ export function AgentInspector(props: AgentInspectorProps) {
                 values={agent.skills}
                 onChange={(skills) => props.onUpdate({ skills })}
               />
-              <div className="space-y-2 rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
-                <p className="text-3xs font-medium uppercase tracking-widest text-white/40">
+              <div className="space-y-2 rounded-lg border border-border/70 bg-sidebar p-2.5">
+                <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
                   <T>Marketplace capabilities</T>
                 </p>
                 <div className="space-y-1">
-                  <p className="text-3xs text-white/45">
+                  <p className="text-3xs text-muted-foreground">
                     <T>Skills</T>
                   </p>
                   {marketplaceSkills.length === 0 ? (
-                    <p className="text-2xs text-white/35">
+                    <p className="text-2xs text-muted-foreground/70">
                       <T>None installed</T>
                     </p>
                   ) : (
                     marketplaceSkills.map((item) => (
                       <label
                         key={item.id}
-                        className="flex items-center gap-2 text-2xs text-white/75"
+                        className="flex items-center gap-2 text-2xs text-foreground"
                       >
                         <Checkbox
                           checked={agent.skills.includes(item.name)}
@@ -598,11 +598,11 @@ export function AgentInspector(props: AgentInspectorProps) {
                   )}
                 </div>
                 <div className="space-y-1">
-                  <p className="text-3xs text-white/45">
+                  <p className="text-3xs text-muted-foreground">
                     <T>MCP servers and tools</T>
                   </p>
                   {marketplaceMcpServers.length === 0 ? (
-                    <p className="text-2xs text-white/35">
+                    <p className="text-2xs text-muted-foreground/70">
                       <T>None installed</T>
                     </p>
                   ) : (
@@ -611,19 +611,21 @@ export function AgentInspector(props: AgentInspectorProps) {
                       const tools = (item.installation?.tools ?? []).filter((tool) => tool.enabled);
                       return (
                         <div key={item.id}>
-                          <label className="flex items-center gap-2 text-2xs text-white/75">
+                          <label className="flex items-center gap-2 text-2xs text-foreground">
                             <Checkbox
                               checked={selected}
                               onCheckedChange={(checked) => toggleMcpServer(item, checked)}
                             />
                             <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                            <span className="text-3xs text-white/35">{tools.length}</span>
+                            <span className="text-3xs text-muted-foreground/70">
+                              {tools.length}
+                            </span>
                           </label>
                           {selected
                             ? tools.map((tool) => (
                                 <label
                                   key={tool.name}
-                                  className="ms-5 mt-1 flex items-center gap-2 text-3xs text-white/50"
+                                  className="ms-5 mt-1 flex items-center gap-2 text-3xs text-muted-foreground/80"
                                 >
                                   <Checkbox
                                     checked={(agent.mcpTools ?? []).includes(tool.name)}
@@ -639,18 +641,18 @@ export function AgentInspector(props: AgentInspectorProps) {
                   )}
                 </div>
                 <div className="space-y-1">
-                  <p className="text-3xs text-white/45">
+                  <p className="text-3xs text-muted-foreground">
                     <T>Integrations</T>
                   </p>
                   {marketplaceIntegrations.length === 0 ? (
-                    <p className="text-2xs text-white/35">
+                    <p className="text-2xs text-muted-foreground/70">
                       <T>None connected</T>
                     </p>
                   ) : (
                     marketplaceIntegrations.map((item) => (
                       <label
                         key={item.id}
-                        className="flex items-center gap-2 text-2xs text-white/75"
+                        className="flex items-center gap-2 text-2xs text-foreground"
                       >
                         <Checkbox
                           checked={(agent.integrations ?? []).includes(item.id)}
