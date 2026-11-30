@@ -461,7 +461,7 @@ export function MarketplacePage() {
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex h-full min-h-0 min-w-0 flex-col">
+      <div className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar">
         <WorkspacePageHeader electron={isElectron} className="border-b">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <StoreIcon className="size-4 shrink-0 text-muted-foreground" />
