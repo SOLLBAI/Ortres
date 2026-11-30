@@ -436,6 +436,7 @@ export function AppSidebarLayout({
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const pathname = useLocation({ select: (location) => location.pathname });
+  const showThreadSidebar = showSidebar && pathname !== "/marketplace";
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
@@ -482,9 +483,9 @@ export function AppSidebarLayout({
       >
         <AppMenubar />
         <div className="flex min-h-0 min-w-0 flex-1">
-          {showSidebar ? (
+          {showSidebar ? <AppRail /> : null}
+          {showThreadSidebar ? (
             <>
-              <AppRail />
               <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
               <Sidebar
                 side="left"
@@ -512,7 +513,7 @@ export function AppSidebarLayout({
           ) : null}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
           <BackgroundThreadAnnouncer />
-          <SidebarControl showSidebar={showSidebar} />
+          <SidebarControl showSidebar={showThreadSidebar} />
           {isElectron ? <HistorySwipeNavigation /> : null}
         </div>
       </SidebarProvider>

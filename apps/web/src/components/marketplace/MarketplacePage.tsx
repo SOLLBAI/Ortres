@@ -49,8 +49,10 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Switch } from "~/components/ui/switch";
-import { AppRouteModal, AppRouteModalClose } from "~/components/AppRouteModal";
+import { SidebarInset } from "~/components/ui/sidebar";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
+import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
+import { isElectron } from "~/env";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironments } from "~/state/environments";
@@ -458,14 +460,17 @@ export function MarketplacePage() {
   };
 
   return (
-    <AppRouteModal label={gt("Marketplace")}>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
-          <div className="flex min-w-0 items-center gap-2">
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <div className="flex h-full min-h-0 min-w-0 flex-col">
+        <WorkspacePageHeader electron={isElectron} className="border-b">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <StoreIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-semibold">{gt("Marketplace")}</span>
+            <h1 className="truncate text-sm font-semibold">
+              {gt("Marketplace")} <span className="text-muted-foreground">/</span>{" "}
+              {m(MARKETPLACE_SECTION_LABELS[section])}
+            </h1>
           </div>
-          <div className="ms-auto flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
             <Button
               onClick={() => void load()}
               size="icon-sm"
@@ -474,12 +479,22 @@ export function MarketplacePage() {
             >
               <RefreshCcwIcon className={cn("size-4", loading && "animate-spin")} />
             </Button>
-            <AppRouteModalClose />
           </div>
-        </header>
+        </WorkspacePageHeader>
 
         <div className="flex min-h-0 flex-1">
           <nav className="hidden w-56 shrink-0 border-e bg-sidebar p-3 md:block">
+            <div className="mb-4 flex items-start gap-2.5 border-b border-border/60 px-2 pb-4">
+              <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-border/70 bg-muted/40">
+                <StoreIcon className="size-4 text-muted-foreground" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold">{gt("Marketplace")}</h2>
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                  {gt("Discover and manage capabilities for your agents")}
+                </p>
+              </div>
+            </div>
             <div className="space-y-1">
               {SECTIONS.map((value) => {
                 const count =
@@ -1215,6 +1230,6 @@ export function MarketplacePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </AppRouteModal>
+    </SidebarInset>
   );
 }

@@ -35,6 +35,42 @@ describe("activity rail", () => {
       expect.arrayContaining(["Threads", "Agents", "Marketplace", "Usage", "Settings"]),
     );
   });
+
+  it("hides the thread sidebar on Marketplace but keeps the activity rail", async () => {
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <AppSidebarLayout>
+        <div>Marketplace content</div>
+      </AppSidebarLayout>,
+      { router: "/marketplace" },
+    );
+
+    expect(screen.container.querySelector("[data-app-rail]")).not.toBeNull();
+    expect(screen.container.querySelector("[data-app-sidebar]")).toBeNull();
+    expect(screen.getByText("Marketplace content")).toBeTruthy();
+  });
+
+  it("removes the sidebar only while Marketplace is the active route", async () => {
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <AppSidebarLayout>
+        <div>Section content</div>
+      </AppSidebarLayout>,
+    );
+
+    expect(screen.container.querySelector("[data-app-sidebar]")).not.toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Marketplace" }));
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector("[data-app-sidebar]")).toBeNull();
+    });
+    expect(screen.container.querySelector("[data-app-rail]")).not.toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Threads" }));
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector("[data-app-sidebar]")).not.toBeNull();
+    });
+  });
 });
 
 describe("sidebar toggle shortcut", () => {
