@@ -486,6 +486,21 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  TaskAssignmentInput,
+  TaskCreateInput,
+  TaskDeleteInput,
+  TaskDeleteResult,
+  TaskDetailInput,
+  TaskDetailResult,
+  TaskError,
+  TaskListInput,
+  TaskListResult,
+  TaskMutationResult,
+  TaskStatusInput,
+  TaskUpdateActionInput,
+  TaskUpdateInput,
+} from "./tasks.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   ProjectCloneActionInput,
@@ -700,6 +715,15 @@ export const WS_METHODS = {
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+
+  tasksSubscribe: "tasks.subscribe",
+  tasksGetDetail: "tasks.getDetail",
+  tasksCreate: "tasks.create",
+  tasksUpdate: "tasks.update",
+  tasksSetStatus: "tasks.setStatus",
+  tasksAssign: "tasks.assign",
+  tasksAddUpdate: "tasks.addUpdate",
+  tasksDelete: "tasks.delete",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2567,6 +2591,55 @@ const WsScheduledTasksGetWebhookDeliveryRpc = Rpc.make(
   },
 );
 
+const WsTasksSubscribeRpc = Rpc.make(WS_METHODS.tasksSubscribe, {
+  payload: TaskListInput,
+  success: TaskListResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsTasksGetDetailRpc = Rpc.make(WS_METHODS.tasksGetDetail, {
+  payload: TaskDetailInput,
+  success: TaskDetailResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
+const WsTasksCreateRpc = Rpc.make(WS_METHODS.tasksCreate, {
+  payload: TaskCreateInput,
+  success: TaskMutationResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
+const WsTasksUpdateRpc = Rpc.make(WS_METHODS.tasksUpdate, {
+  payload: TaskUpdateInput,
+  success: TaskMutationResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
+const WsTasksSetStatusRpc = Rpc.make(WS_METHODS.tasksSetStatus, {
+  payload: TaskStatusInput,
+  success: TaskMutationResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
+const WsTasksAssignRpc = Rpc.make(WS_METHODS.tasksAssign, {
+  payload: TaskAssignmentInput,
+  success: TaskMutationResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
+const WsTasksAddUpdateRpc = Rpc.make(WS_METHODS.tasksAddUpdate, {
+  payload: TaskUpdateActionInput,
+  success: TaskMutationResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
+const WsTasksDeleteRpc = Rpc.make(WS_METHODS.tasksDelete, {
+  payload: TaskDeleteInput,
+  success: TaskDeleteResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2700,6 +2773,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsSecretsAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsTasksSubscribeRpc,
+  WsTasksGetDetailRpc,
+  WsTasksCreateRpc,
+  WsTasksUpdateRpc,
+  WsTasksSetStatusRpc,
+  WsTasksAssignRpc,
+  WsTasksAddUpdateRpc,
+  WsTasksDeleteRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
