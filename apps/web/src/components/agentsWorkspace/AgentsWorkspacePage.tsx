@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, shadcn/no-arbitrary-values, shadcn/no-restyle, shadcn/no-raw-colors -- The orchestration workspace has its own dark density and data-driven colors. */
+/* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, shadcn/no-restyle -- The orchestration workspace has its own dark density and data-driven colors. */
 import {
   BotIcon,
   CirclePauseIcon,
@@ -22,14 +22,12 @@ import {
   ZoomOutIcon,
 } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { isElectron } from "~/env";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentInspector } from "./AgentInspector";
@@ -38,17 +36,16 @@ import { startAgents } from "./orchestration";
 import { AGENT_STATUS_TONES, ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { useAgentsWorkspace, type InspectorTab } from "./useAgentsWorkspace";
 import { createAgent, nodePosition } from "./workspaceData";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
 
 type WorkspaceProject = ReturnType<typeof useProjects>[number];
 
-const PANEL_BORDER = "1px solid rgba(255,255,255,0.08)";
+const PANEL_BORDER = "1px solid var(--border)";
 
 function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
   return (
-    <div className="rounded-lg border border-white/8 bg-white/[0.03] px-2 py-1.5">
-      <p className="text-4xs uppercase tracking-widest text-white/40">{label}</p>
-      <p className="text-sm font-semibold" style={{ color: tone ?? "#dbe4f5" }}>
+    <div className="rounded-lg border border-border bg-muted/50 px-2 py-1.5">
+      <p className="text-4xs uppercase tracking-widest text-muted-foreground">{label}</p>
+      <p className="text-sm font-semibold" style={{ color: tone ?? "var(--foreground)" }}>
         {value}
       </p>
     </div>
@@ -85,19 +82,18 @@ function ToolButton({
 export function AgentsWorkspacePage() {
   const projects = useProjects();
   const providersByEnvironment = useEnvironmentProviders();
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
-  const project = projects.find((candidate) => candidate.id === projectId) ?? projects[0] ?? null;
+  const project = projects[0] ?? null;
 
   if (project === null) {
     return (
       <SidebarInset className="h-dvh min-h-0 overflow-hidden">
-        <div className="grid h-full place-items-center bg-[#070b16] p-8 text-white">
+        <div className="grid h-full place-items-center bg-background p-8 text-foreground">
           <div className="max-w-sm text-center">
-            <BotIcon className="mx-auto size-8 text-white/40" />
+            <BotIcon className="mx-auto size-8 text-muted-foreground" />
             <h1 className="mt-3 text-lg font-semibold">
               <T>Agent workspace</T>
             </h1>
-            <p className="mt-1 text-sm text-white/50">
+            <p className="mt-1 text-sm text-muted-foreground">
               <T>Add a project to start designing your AI team.</T>
             </p>
           </div>
@@ -107,32 +103,20 @@ export function AgentsWorkspacePage() {
   }
 
   const providers = providersByEnvironment.get(project.environmentId) ?? [];
-  return (
-    <AgentsWorkspace
-      key={project.id}
-      project={project}
-      projects={projects}
-      providers={providers}
-      onProjectChange={setProjectId}
-    />
-  );
+  return <AgentsWorkspace key={project.id} project={project} providers={providers} />;
 }
 
 function AgentsWorkspace({
   project,
-  projects,
   providers,
-  onProjectChange,
 }: {
   project: WorkspaceProject;
-  projects: ReadonlyArray<WorkspaceProject>;
   providers: ReadonlyArray<{
     instanceId: string;
     displayName?: string | undefined;
     enabled: boolean;
     models: ReadonlyArray<{ slug: string }>;
   }>;
-  onProjectChange: (projectId: string) => void;
 }) {
   const gt = useGT();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
@@ -272,62 +256,28 @@ function AgentsWorkspace({
   );
 
   return (
-    <SidebarInset
-      className="h-dvh min-h-0 overflow-hidden"
-      style={
-        {
-          backgroundColor: "#070b16",
-          color: "#dbe4f5",
-          "--workspace-muted": "#8b98b8",
-        } as CSSProperties
-      }
-    >
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden bg-background text-foreground">
       <div className="flex h-full min-h-0 flex-col">
-        <WorkspacePageHeader
-          electron={isElectron}
-          className="border-b bg-[#080d1a]"
-          style={{ borderColor: "rgba(255,255,255,0.08)" }}
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/5">
-              <UsersIcon className="size-4 text-[#8fb0ff]" />
-            </span>
-            <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold text-white">
-                <T>Agent Workspace</T>
-              </h1>
-              <p className="truncate text-3xs text-white/40">
-                {project.title} · {workspace.stats.total} {gt("agents")} ·{" "}
-                {workspace.stats.progress}% {gt("complete")}
-              </p>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Select value={project.id} onValueChange={(value) => value && onProjectChange(value)}>
-              <SelectTrigger size="sm" className="max-w-48">
-                <SelectValue>{project.title}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {projects.map((candidate) => (
-                  <SelectItem key={candidate.id} value={candidate.id}>
-                    {candidate.title}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-            <Button size="sm" variant="outline" onClick={() => openCreate(null)}>
-              <PlusIcon className="size-3.5" />
-              {gt("Create agent")}
-            </Button>
-          </div>
-        </WorkspacePageHeader>
-
         <div className="flex min-h-0 flex-1">
           <aside
-            className="flex w-64 shrink-0 flex-col bg-[#080d1a]"
+            className="flex w-64 shrink-0 flex-col bg-background"
             style={{ borderRight: PANEL_BORDER }}
           >
-            <div className="border-b border-white/8 p-2.5">
+            <div className="border-b border-border p-2.5">
+              <div className="mb-2.5 flex items-center gap-2">
+                <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-muted/60">
+                  <UsersIcon className="size-4 text-primary" />
+                </span>
+                <div className="min-w-0">
+                  <h1 className="truncate text-sm font-semibold text-foreground">
+                    <T>Agent Workspace</T>
+                  </h1>
+                  <p className="truncate text-3xs text-muted-foreground">
+                    {project.title} - {workspace.stats.total} {gt("agents")} -{" "}
+                    {workspace.stats.progress}% {gt("complete")}
+                  </p>
+                </div>
+              </div>
               <div className="grid grid-cols-4 gap-1.5">
                 <Stat label={gt("Total")} value={workspace.stats.total} />
                 <Stat
@@ -346,20 +296,29 @@ function AgentsWorkspace({
                   tone={AGENT_STATUS_TONES.completed}
                 />
               </div>
-              <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/10">
+              <Button
+                className="mt-2 w-full"
+                size="sm"
+                variant="outline"
+                onClick={() => openCreate(null)}
+              >
+                <PlusIcon className="size-3.5" />
+                {gt("Create agent")}
+              </Button>
+              <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full rounded-full bg-[#5b8cff] transition-[width] duration-500"
+                  className="h-full rounded-full bg-primary transition-[width] duration-500"
                   style={{ width: `${workspace.stats.progress}%` }}
                 />
               </div>
             </div>
 
-            <div className="border-b border-white/8 p-2.5">
+            <div className="border-b border-border p-2.5">
               <div className="relative">
-                <SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-white/35" />
+                <SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   size="sm"
-                  className="border-white/10 bg-white/5 pl-7 text-white placeholder:text-white/30"
+                  className="border-border bg-muted/60 pl-7 text-foreground placeholder:text-muted-foreground"
                   placeholder={gt("Find an agent")}
                   value={query}
                   onValueChange={setQuery}
@@ -374,8 +333,8 @@ function AgentsWorkspace({
                   type="button"
                   className={
                     workspace.activeAgentId === agent.id
-                      ? "flex w-full items-center gap-2 border-l-2 border-[#5b8cff] bg-white/[0.07] px-2.5 py-1.5 text-left"
-                      : "flex w-full items-center gap-2 border-l-2 border-transparent px-2.5 py-1.5 text-left hover:bg-white/[0.04]"
+                      ? "flex w-full items-center gap-2 border-l-2 border-primary bg-accent px-2.5 py-1.5 text-left"
+                      : "flex w-full items-center gap-2 border-l-2 border-transparent px-2.5 py-1.5 text-left hover:bg-accent/50"
                   }
                   onClick={() => {
                     workspace.selectOnly(agent.id);
@@ -383,16 +342,20 @@ function AgentsWorkspace({
                   }}
                 >
                   <span
-                    className="grid size-6 shrink-0 place-items-center rounded-md text-4xs font-semibold text-white"
-                    style={{ backgroundColor: `color-mix(in srgb, ${agent.color} 30%, #0b1120)` }}
+                    className="grid size-6 shrink-0 place-items-center rounded-md text-4xs font-semibold text-foreground"
+                    style={{
+                      backgroundColor: `color-mix(in srgb, ${agent.color} 30%, var(--card))`,
+                    }}
                   >
                     {agent.name.slice(0, 2).toUpperCase()}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-2xs font-medium text-white/85">
+                    <span className="block truncate text-2xs font-medium text-foreground">
                       {agent.name}
                     </span>
-                    <span className="block truncate text-4xs text-white/35">{agent.role}</span>
+                    <span className="block truncate text-4xs text-muted-foreground">
+                      {agent.role}
+                    </span>
                   </span>
                   <span
                     className="size-1.5 shrink-0 rounded-full"
@@ -402,20 +365,20 @@ function AgentsWorkspace({
               ))}
             </div>
 
-            <div className="border-t border-white/8 p-2">
-              <p className="px-1 pb-1 text-4xs uppercase tracking-widest text-white/35">
+            <div className="border-t border-border p-2">
+              <p className="px-1 pb-1 text-4xs uppercase tracking-widest text-muted-foreground">
                 <T>Teams</T>
               </p>
               <div className="grid gap-0.5">
                 {workspace.state.groups.length === 0 ? (
-                  <p className="px-1 py-1 text-3xs text-white/30">
+                  <p className="px-1 py-1 text-3xs text-muted-foreground">
                     <T>No teams yet. Select agents and create a team.</T>
                   </p>
                 ) : (
                   workspace.state.groups.map((group) => (
                     <div
                       key={group.id}
-                      className="flex items-center gap-1 rounded px-1 py-0.5 text-3xs hover:bg-white/5"
+                      className="flex items-center gap-1 rounded px-1 py-0.5 text-3xs hover:bg-muted/60"
                     >
                       <button
                         type="button"
@@ -428,8 +391,8 @@ function AgentsWorkspace({
                           className="size-1.5 rounded-full"
                           style={{ backgroundColor: group.color }}
                         />
-                        <span className="truncate text-white/70">{group.name}</span>
-                        <span className="text-white/30">
+                        <span className="truncate text-muted-foreground">{group.name}</span>
+                        <span className="text-muted-foreground">
                           {
                             workspace.state.agents.filter((agent) => agent.groupId === group.id)
                               .length
@@ -439,7 +402,7 @@ function AgentsWorkspace({
                       <button
                         type="button"
                         aria-label={gt("Delete team {name}", { name: group.name })}
-                        className="text-white/30 hover:text-red-300"
+                        className="text-muted-foreground hover:text-destructive"
                         onClick={() => workspace.removeGroup(group.id)}
                       >
                         <Trash2Icon className="size-3" />
@@ -450,15 +413,18 @@ function AgentsWorkspace({
               </div>
             </div>
 
-            <div className="max-h-36 overflow-y-auto border-t border-white/8 p-2">
-              <p className="px-1 pb-1 text-4xs uppercase tracking-widest text-white/35">
+            <div className="max-h-36 overflow-y-auto border-t border-border p-2">
+              <p className="px-1 pb-1 text-4xs uppercase tracking-widest text-muted-foreground">
                 <T>Activity</T>
               </p>
               {workspace.state.events
                 .slice(-6)
                 .reverse()
                 .map((event) => (
-                  <p key={event.id} className="px-1 py-0.5 text-4xs leading-snug text-white/45">
+                  <p
+                    key={event.id}
+                    className="px-1 py-0.5 text-4xs leading-snug text-muted-foreground"
+                  >
                     <span
                       className="mr-1 inline-block size-1 rounded-full align-middle"
                       style={{
@@ -477,7 +443,7 @@ function AgentsWorkspace({
           </aside>
 
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className="flex flex-wrap items-center gap-1 border-b border-white/8 bg-[#080d1a] px-2 py-1.5">
+            <div className="flex flex-wrap items-center gap-1 border-b border-border bg-background px-2 py-1.5">
               <ToolButton disabled={!workspace.activeAgent} label={gt("Child")} onClick={addChild}>
                 <BotIcon className="size-3.5" />
               </ToolButton>
@@ -505,7 +471,7 @@ function AgentsWorkspace({
               >
                 <WaypointsIcon className="size-3.5" />
               </ToolButton>
-              <span className="mx-1 h-4 w-px bg-white/10" />
+              <span className="mx-1 h-4 w-px bg-muted" />
               <ToolButton
                 label={gt("Run")}
                 onClick={() => workspace.runSelected()}
@@ -519,7 +485,7 @@ function AgentsWorkspace({
               <ToolButton label={gt("Resume")} onClick={workspace.resume}>
                 <RotateCcwIcon className="size-3.5" />
               </ToolButton>
-              <span className="mx-1 h-4 w-px bg-white/10" />
+              <span className="mx-1 h-4 w-px bg-muted" />
               <ToolButton label={gt("Collapse all")} onClick={() => toggleAllGroups(true)}>
                 <MinimizeIcon className="size-3.5" />
               </ToolButton>
@@ -540,7 +506,7 @@ function AgentsWorkspace({
               >
                 <ShrinkIcon className="size-3.5" />
               </ToolButton>
-              <span className="mx-1 h-4 w-px bg-white/10" />
+              <span className="mx-1 h-4 w-px bg-muted" />
               <ToolButton
                 label={gt("Duplicate")}
                 disabled={selectedAgents.length === 0}
@@ -565,7 +531,7 @@ function AgentsWorkspace({
                 <ToolButton label={gt("Zoom out")} onClick={() => canvasRef.current?.zoomOut()}>
                   <ZoomOutIcon className="size-3.5" />
                 </ToolButton>
-                <span className="w-9 text-center text-3xs text-white/45">
+                <span className="w-9 text-center text-3xs text-muted-foreground">
                   {Math.round(workspace.state.viewport.zoom * 100)}%
                 </span>
                 <ToolButton label={gt("Zoom in")} onClick={() => canvasRef.current?.zoomIn()}>
@@ -603,8 +569,8 @@ function AgentsWorkspace({
               }}
             />
 
-            <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-white/8 bg-[#080d1a] px-2">
-              <span className="shrink-0 text-4xs uppercase tracking-widest text-white/30">
+            <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-border bg-background px-2">
+              <span className="shrink-0 text-4xs uppercase tracking-widest text-muted-foreground">
                 <T>Sessions</T>
               </span>
               {workspace.state.agents.slice(0, 12).map((agent) => (
@@ -613,8 +579,8 @@ function AgentsWorkspace({
                   type="button"
                   className={
                     workspace.activeAgentId === agent.id
-                      ? "flex shrink-0 items-center gap-1.5 rounded border border-white/15 bg-white/10 px-1.5 py-0.5 text-3xs text-white"
-                      : "flex shrink-0 items-center gap-1.5 rounded border border-transparent px-1.5 py-0.5 text-3xs text-white/55 hover:bg-white/5"
+                      ? "flex shrink-0 items-center gap-1.5 rounded border border-border bg-muted px-1.5 py-0.5 text-3xs text-foreground"
+                      : "flex shrink-0 items-center gap-1.5 rounded border border-transparent px-1.5 py-0.5 text-3xs text-muted-foreground hover:bg-muted/60"
                   }
                   onClick={() => workspace.selectOnly(agent.id)}
                 >
@@ -624,11 +590,11 @@ function AgentsWorkspace({
                   />
                   {agent.name}
                   {agent.progress > 0 && agent.status !== "completed" ? (
-                    <span className="text-4xs text-white/35">{agent.progress}%</span>
+                    <span className="text-4xs text-muted-foreground">{agent.progress}%</span>
                   ) : null}
                 </button>
               ))}
-              <span className="ml-auto shrink-0 text-4xs text-white/30">
+              <span className="ml-auto shrink-0 text-4xs text-muted-foreground">
                 {workspace.stats.activeTasks} {gt("active tasks")}
               </span>
             </div>
