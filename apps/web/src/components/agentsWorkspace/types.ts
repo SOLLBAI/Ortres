@@ -26,6 +26,9 @@ export interface WorkspaceAgent {
   readonly harness: string;
   readonly tools: ReadonlyArray<string>;
   readonly skills: ReadonlyArray<string>;
+  readonly mcpServers?: ReadonlyArray<string>;
+  readonly mcpTools?: ReadonlyArray<string>;
+  readonly integrations?: ReadonlyArray<string>;
   readonly memory: "session" | "project" | "persistent";
   readonly executionMode: "manual" | "supervised" | "autonomous";
   readonly maxDelegationDepth: number;

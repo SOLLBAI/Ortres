@@ -68,6 +68,7 @@ import {
   filterMarketplaceItems,
   installedItems,
   installedScopeLabel,
+  notifyMarketplaceUpdated,
   searchSuggestions,
   statusLabel,
   updateItems,
@@ -115,6 +116,9 @@ export function MarketplacePage() {
     reportFailure: false,
   });
   const assignCommand = useAtomCommand(serverEnvironment.assignMarketplaceItem, {
+    reportFailure: false,
+  });
+  const setEnabledCommand = useAtomCommand(serverEnvironment.setMarketplaceEnabled, {
     reportFailure: false,
   });
   const setToolCommand = useAtomCommand(serverEnvironment.setMarketplaceTool, {
@@ -247,8 +251,10 @@ export function MarketplacePage() {
               credentials: credentialEntries,
             },
           });
-          if (result._tag === "Success") setSnapshot(result.value as MarketplaceSnapshot);
-          else throw squashAtomCommandFailure(result);
+          if (result._tag === "Success") {
+            setSnapshot(result.value as MarketplaceSnapshot);
+            notifyMarketplaceUpdated();
+          } else throw squashAtomCommandFailure(result);
         }
         const result = await assignCommand({
           environmentId,
@@ -273,6 +279,7 @@ export function MarketplacePage() {
         const result = await installCommand({ environmentId, input });
         if (result._tag === "Success") {
           setSnapshot(result.value as MarketplaceSnapshot);
+          notifyMarketplaceUpdated();
           toastManager.add({
             type: "success",
             title: gt("Installed"),
@@ -300,6 +307,29 @@ export function MarketplacePage() {
       await action();
     } finally {
       setBusyItemId(null);
+    }
+  };
+
+  const toggleEnabled = async (item: MarketplaceItem, enabled: boolean) => {
+    if (environmentId === null) return;
+    const result = await setEnabledCommand({
+      environmentId,
+      input: { itemId: item.id, enabled },
+    });
+    if (result._tag === "Success") {
+      setSnapshot(result.value as MarketplaceSnapshot);
+      notifyMarketplaceUpdated();
+      toastManager.add({
+        type: "success",
+        title: enabled ? gt("Enabled") : gt("Disabled"),
+        description: item.name,
+      });
+    } else {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not change status"),
+        description: (squashAtomCommandFailure(result) as Error).message,
+      });
     }
   };
 
@@ -352,6 +382,7 @@ export function MarketplacePage() {
       const result = await updateCommand({ environmentId, input: { itemId: item.id } });
       if (result._tag === "Success") {
         setSnapshot(result.value as MarketplaceSnapshot);
+        notifyMarketplaceUpdated();
         toastManager.add({ type: "success", title: gt("Updated"), description: item.name });
       } else {
         toastManager.add({
@@ -369,6 +400,7 @@ export function MarketplacePage() {
       const result = await uninstallCommand({ environmentId, input: { itemId: item.id } });
       if (result._tag === "Success") {
         setSnapshot(result.value as MarketplaceSnapshot);
+        notifyMarketplaceUpdated();
         setSelectedId(null);
         toastManager.add({ type: "success", title: gt("Uninstalled"), description: item.name });
       } else {
@@ -387,8 +419,10 @@ export function MarketplacePage() {
       environmentId,
       input: { itemId: item.id, toolName, enabled },
     });
-    if (result._tag === "Success") setSnapshot(result.value as MarketplaceSnapshot);
-    else
+    if (result._tag === "Success") {
+      setSnapshot(result.value as MarketplaceSnapshot);
+      notifyMarketplaceUpdated();
+    } else
       toastManager.add({
         type: "error",
         title: gt("Could not update tool"),
@@ -972,6 +1006,16 @@ export function MarketplacePage() {
                         >
                           <Settings2Icon className="size-3.5" />
                           {gt("Configure")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            void toggleEnabled(selectedItem, !selectedItem.installation?.enabled)
+                          }
+                          disabled={busyItemId === selectedItem.id}
+                        >
+                          {selectedItem.installation?.enabled ? gt("Disable") : gt("Enable")}
                         </Button>
                         {selectedItem.installation.updateAvailable ? (
                           <Button

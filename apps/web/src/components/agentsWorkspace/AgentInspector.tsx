@@ -1,4 +1,5 @@
 /* oxlint-disable shadcn/no-raw-colors, shadcn/no-arbitrary-values -- Role status colors are data-driven and the panel uses workspace density. */
+import type { MarketplaceItem } from "@t3tools/contracts";
 import {
   BotIcon,
   CirclePauseIcon,
@@ -14,11 +15,13 @@ import { msg, T, useGT } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { AGENT_STATUS_LABELS, AGENT_STATUS_TONES, type WorkspaceAgent } from "./types";
 import { executionModeOptions, memoryOptions } from "./workspaceData";
+import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import type { InspectorTab } from "./useAgentsWorkspace";
 
 interface ProviderOption {
@@ -33,6 +36,7 @@ interface AgentInspectorProps {
   projectTitle: string;
   workspaceRoot: string;
   providerOptions: ReadonlyArray<ProviderOption>;
+  marketplaceItems: ReadonlyArray<MarketplaceItem>;
   messages: ReadonlyArray<{
     id: string;
     role: "user" | "agent" | "system";
@@ -127,6 +131,51 @@ export function AgentInspector(props: AgentInspectorProps) {
   }
 
   const agent = props.agent;
+  const marketplaceSkills = installedMarketplaceItems(props.marketplaceItems, "skill");
+  const marketplaceMcpServers = installedMarketplaceItems(props.marketplaceItems, "mcp");
+  const marketplaceIntegrations = installedMarketplaceItems(props.marketplaceItems, "integration");
+
+  const toggleSkills = (name: string, checked: boolean) => {
+    props.onUpdate({
+      skills: checked
+        ? [...new Set([...agent.skills, name])]
+        : agent.skills.filter((skill) => skill !== name),
+    });
+  };
+
+  const toggleMcpServer = (item: MarketplaceItem, checked: boolean) => {
+    const currentServers = agent.mcpServers ?? [];
+    const currentTools = agent.mcpTools ?? [];
+    const serverTools = (item.installation?.tools ?? [])
+      .filter((tool) => tool.enabled)
+      .map((tool) => tool.name);
+    props.onUpdate({
+      mcpServers: checked
+        ? [...new Set([...currentServers, item.id])]
+        : currentServers.filter((id) => id !== item.id),
+      mcpTools: checked
+        ? [...new Set([...currentTools, ...serverTools])]
+        : currentTools.filter((name) => !serverTools.includes(name)),
+    });
+  };
+
+  const toggleMcpTool = (toolName: string, checked: boolean) => {
+    const currentTools = agent.mcpTools ?? [];
+    props.onUpdate({
+      mcpTools: checked
+        ? [...new Set([...currentTools, toolName])]
+        : currentTools.filter((name) => name !== toolName),
+    });
+  };
+
+  const toggleIntegration = (itemId: string, checked: boolean) => {
+    const current = agent.integrations ?? [];
+    props.onUpdate({
+      integrations: checked
+        ? [...new Set([...current, itemId])]
+        : current.filter((id) => id !== itemId),
+    });
+  };
 
   return (
     <aside className="flex w-[340px] shrink-0 flex-col border-l border-white/10 bg-[#0a101d]/95">
@@ -522,6 +571,98 @@ export function AgentInspector(props: AgentInspectorProps) {
                 values={agent.skills}
                 onChange={(skills) => props.onUpdate({ skills })}
               />
+              <div className="space-y-2 rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+                <p className="text-3xs font-medium uppercase tracking-widest text-white/40">
+                  <T>Marketplace capabilities</T>
+                </p>
+                <div className="space-y-1">
+                  <p className="text-3xs text-white/45">
+                    <T>Skills</T>
+                  </p>
+                  {marketplaceSkills.length === 0 ? (
+                    <p className="text-2xs text-white/35">
+                      <T>None installed</T>
+                    </p>
+                  ) : (
+                    marketplaceSkills.map((item) => (
+                      <label
+                        key={item.id}
+                        className="flex items-center gap-2 text-2xs text-white/75"
+                      >
+                        <Checkbox
+                          checked={agent.skills.includes(item.name)}
+                          onCheckedChange={(checked) => toggleSkills(item.name, checked)}
+                        />
+                        <span className="truncate">{item.name}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <p className="text-3xs text-white/45">
+                    <T>MCP servers and tools</T>
+                  </p>
+                  {marketplaceMcpServers.length === 0 ? (
+                    <p className="text-2xs text-white/35">
+                      <T>None installed</T>
+                    </p>
+                  ) : (
+                    marketplaceMcpServers.map((item) => {
+                      const selected = (agent.mcpServers ?? []).includes(item.id);
+                      const tools = (item.installation?.tools ?? []).filter((tool) => tool.enabled);
+                      return (
+                        <div key={item.id}>
+                          <label className="flex items-center gap-2 text-2xs text-white/75">
+                            <Checkbox
+                              checked={selected}
+                              onCheckedChange={(checked) => toggleMcpServer(item, checked)}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                            <span className="text-3xs text-white/35">{tools.length}</span>
+                          </label>
+                          {selected
+                            ? tools.map((tool) => (
+                                <label
+                                  key={tool.name}
+                                  className="ms-5 mt-1 flex items-center gap-2 text-3xs text-white/50"
+                                >
+                                  <Checkbox
+                                    checked={(agent.mcpTools ?? []).includes(tool.name)}
+                                    onCheckedChange={(checked) => toggleMcpTool(tool.name, checked)}
+                                  />
+                                  <span className="truncate">{tool.name}</span>
+                                </label>
+                              ))
+                            : null}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <p className="text-3xs text-white/45">
+                    <T>Integrations</T>
+                  </p>
+                  {marketplaceIntegrations.length === 0 ? (
+                    <p className="text-2xs text-white/35">
+                      <T>None connected</T>
+                    </p>
+                  ) : (
+                    marketplaceIntegrations.map((item) => (
+                      <label
+                        key={item.id}
+                        className="flex items-center gap-2 text-2xs text-white/75"
+                      >
+                        <Checkbox
+                          checked={(agent.integrations ?? []).includes(item.id)}
+                          onCheckedChange={(checked) => toggleIntegration(item.id, checked)}
+                        />
+                        <span className="truncate">{item.name}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
+              </div>
               <Field label={gt("Status")}>
                 <Select
                   value={agent.status}

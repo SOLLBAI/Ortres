@@ -38,6 +38,7 @@ import { startAgents } from "./orchestration";
 import { AGENT_STATUS_TONES, ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { useAgentsWorkspace, type InspectorTab } from "./useAgentsWorkspace";
 import { createAgent, nodePosition } from "./workspaceData";
+import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 
 type WorkspaceProject = ReturnType<typeof useProjects>[number];
@@ -143,6 +144,7 @@ function AgentsWorkspace({
     projectId: project.id,
     workspaceRoot: project.workspaceRoot,
   });
+  const marketplace = useMarketplaceCatalog(project.environmentId);
 
   const providerOptions = useMemo(
     () =>
@@ -640,6 +642,7 @@ function AgentsWorkspace({
             projectTitle={project.title}
             workspaceRoot={project.workspaceRoot}
             providerOptions={providerOptions}
+            marketplaceItems={marketplace.items}
             messages={
               workspace.activeAgentId
                 ? (workspace.state.messages[workspace.activeAgentId] ?? [])
@@ -677,6 +680,8 @@ function AgentsWorkspace({
         <CreateAgentDialog
           agents={workspace.state.agents}
           defaultParentId={createParentId}
+          marketplaceItems={marketplace.items}
+          marketplaceLoading={marketplace.loading}
           providerOptions={providerOptions}
           onClose={() => setCreateOpen(false)}
           onCreate={(agent: WorkspaceAgent) => {
