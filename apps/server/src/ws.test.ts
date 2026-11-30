@@ -877,7 +877,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.succeed(
     AgentAssetsScanner.AgentAssetsScanner,
     AgentAssetsScanner.AgentAssetsScanner.of({
-      scan: Effect.die("unused"),
+      scan: () => Effect.die("unused"),
       installSkill: () => Effect.die("unused"),
     }),
   ),

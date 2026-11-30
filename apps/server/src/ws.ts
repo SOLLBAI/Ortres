@@ -2584,7 +2584,7 @@ export const layerWsRpc = (
             .pipe(Effect.map((snapshots) => ({ inferenceServers: snapshots }))),
         [WS_METHODS.serverDiscoverInferenceServers]: (input) => inferenceDiscovery.discover(input),
         [WS_METHODS.serverDiscoverHarnesses]: (input) => harnessDiscovery.discover(input),
-        [WS_METHODS.serverListAgentAssets]: () => agentAssetsScanner.scan,
+        [WS_METHODS.serverListAgentAssets]: (input) => agentAssetsScanner.scan(input),
         [WS_METHODS.serverInstallAgentSkill]: (input) =>
           agentAssetsScanner.installSkill(input.directory),
         [WS_METHODS.marketplaceList]: () => marketplaceManager.list(),

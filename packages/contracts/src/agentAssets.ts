@@ -2,6 +2,9 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
+export const AgentAssetOrigin = Schema.Literals(["library", "project"]);
+export type AgentAssetOrigin = typeof AgentAssetOrigin.Type;
+
 /** A skill folder found on disk: the global library or a harness skills directory. */
 export const AgentAssetSkill = Schema.Struct({
   /** Frontmatter name when present, otherwise the folder name. */
@@ -13,6 +16,8 @@ export const AgentAssetSkill = Schema.Struct({
   directory: TrimmedNonEmptyString,
   /** Harness or library that owns the folder, for example `Claude Code`. */
   source: TrimmedNonEmptyString,
+  /** `library` assets are shared with every harness; `project` ones live in one project folder. */
+  origin: Schema.optionalKey(AgentAssetOrigin),
 });
 export type AgentAssetSkill = typeof AgentAssetSkill.Type;
 
@@ -26,6 +31,7 @@ export const AgentAssetMcpServer = Schema.Struct({
   command: Schema.NullOr(TrimmedNonEmptyString),
   url: Schema.NullOr(TrimmedNonEmptyString),
   disabled: Schema.Boolean,
+  origin: Schema.optionalKey(AgentAssetOrigin),
 });
 export type AgentAssetMcpServer = typeof AgentAssetMcpServer.Type;
 
@@ -43,7 +49,16 @@ export class AgentAssetsError extends Schema.TaggedError<AgentAssetsError>()("Ag
   }
 }
 
-export const AgentAssetsInput = Schema.Struct({});
+/** A project folder whose own `.claude/skills` and `.mcp.json` should be listed too. */
+export const AgentAssetsProjectRoot = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+});
+export type AgentAssetsProjectRoot = typeof AgentAssetsProjectRoot.Type;
+
+export const AgentAssetsInput = Schema.Struct({
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
+});
 export type AgentAssetsInput = typeof AgentAssetsInput.Type;
 
 export const AgentAssetsResult = Schema.Struct({
