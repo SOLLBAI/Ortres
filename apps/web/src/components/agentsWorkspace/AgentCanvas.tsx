@@ -139,10 +139,10 @@ function AgentCard({
     <article
       data-agent-node={agent.id}
       className={cn(
-        "group/node absolute flex select-none flex-col overflow-hidden rounded-xl border bg-[var(--agent-card)] shadow-[0_18px_40px_-24px_rgba(0,0,0,0.9)] backdrop-blur-sm transition-shadow",
+        "group/node absolute flex select-none flex-col overflow-hidden rounded-xl border bg-[var(--agent-card)] shadow-lg backdrop-blur-sm transition-shadow",
         selected && "ring-2 ring-[var(--agent-accent)]",
         active && !selected && "border-[var(--agent-accent)]",
-        !selected && !active && "border-white/10 hover:border-white/25",
+        !selected && !active && "border-border hover:border-border",
       )}
       style={
         {
@@ -151,7 +151,7 @@ function AgentCard({
           width: NODE_WIDTH,
           height: nodeHeight(agent),
           "--agent-accent": agent.color,
-          "--agent-card": "color-mix(in srgb, #0d1424 88%, transparent)",
+          "--agent-card": "var(--card)",
         } as React.CSSProperties
       }
       onPointerDown={onPointerDown}
@@ -163,23 +163,27 @@ function AgentCard({
       />
       <div className="flex min-w-0 items-start gap-2 px-3 pt-2">
         <span
-          className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg text-3xs font-semibold text-white"
-          style={{ backgroundColor: `color-mix(in srgb, ${agent.color} 28%, #0b1120)` }}
+          className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg text-3xs font-semibold text-foreground"
+          style={{ backgroundColor: `color-mix(in srgb, ${agent.color} 28%, var(--card))` }}
         >
           {agent.name.slice(0, 2).toUpperCase()}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <h3 className="min-w-0 truncate text-[13px] font-semibold text-white">{agent.name}</h3>
+            <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">
+              {agent.name}
+            </h3>
             {connectSource ? (
-              <span className="rounded bg-white/10 px-1 text-4xs uppercase tracking-wider text-white/70">
+              <span className="rounded bg-muted px-1 text-4xs uppercase tracking-wider text-muted-foreground">
                 <T>source</T>
               </span>
             ) : null}
           </div>
-          <p className="truncate text-3xs uppercase tracking-widest text-white/45">{agent.role}</p>
+          <p className="truncate text-3xs uppercase tracking-widest text-muted-foreground">
+            {agent.role}
+          </p>
         </div>
-        <span className="flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-black/20 px-1.5 py-0.5 text-4xs font-medium text-white/75">
+        <span className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-4xs font-medium text-foreground/75">
           <StatusDot status={agent.status} />
           {AGENT_STATUS_LABELS[agent.status]}
         </span>
@@ -187,14 +191,14 @@ function AgentCard({
 
       {agent.collapsed ? null : (
         <div className="flex min-h-0 flex-1 flex-col px-3 pt-2">
-          <p className="line-clamp-2 text-2xs leading-snug text-white/62">
+          <p className="line-clamp-2 text-2xs leading-snug text-muted-foreground">
             {agent.specialization || agent.instructions || gt("No specialization yet.")}
           </p>
-          <div className="mt-2 flex items-center gap-2 text-3xs text-white/45">
+          <div className="mt-2 flex items-center gap-2 text-3xs text-muted-foreground">
             <span className="min-w-0 flex-1 truncate">{agent.currentTask}</span>
             <span className="shrink-0">{agent.progress}%</span>
           </div>
-          <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
+          <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
             <div
               className="h-full rounded-full transition-[width] duration-500"
               style={{
@@ -208,7 +212,7 @@ function AgentCard({
               }}
             />
           </div>
-          <div className="mt-auto flex items-center justify-between gap-2 pb-1 pt-2 text-4xs text-white/40">
+          <div className="mt-auto flex items-center justify-between gap-2 pb-1 pt-2 text-4xs text-muted-foreground">
             <span className="flex min-w-0 items-center gap-2">
               <span className="flex items-center gap-1">
                 <WaypointsIcon className="size-3" />
@@ -225,7 +229,7 @@ function AgentCard({
                 type="button"
                 data-no-drag
                 aria-label={gt("Run {agent}", { agent: agent.name })}
-                className="grid size-6 place-items-center rounded text-white/60 hover:bg-white/10 hover:text-white"
+                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-muted hover:text-foreground"
                 onClick={(event) => {
                   event.stopPropagation();
                   onQuickRun();
@@ -237,7 +241,7 @@ function AgentCard({
                 type="button"
                 data-no-drag
                 aria-label={gt("Pause {agent}", { agent: agent.name })}
-                className="grid size-6 place-items-center rounded text-white/60 hover:bg-white/10 hover:text-white"
+                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-muted hover:text-foreground"
                 onClick={(event) => {
                   event.stopPropagation();
                   onQuickPause();
@@ -249,7 +253,7 @@ function AgentCard({
                 type="button"
                 data-no-drag
                 aria-label={gt("Inspect {agent}", { agent: agent.name })}
-                className="grid size-6 place-items-center rounded text-white/60 hover:bg-white/10 hover:text-white"
+                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-muted hover:text-foreground"
                 onClick={(event) => {
                   event.stopPropagation();
                   onOpen();
@@ -261,7 +265,7 @@ function AgentCard({
                 type="button"
                 data-no-drag
                 aria-label={gt("Configure {agent}", { agent: agent.name })}
-                className="grid size-6 place-items-center rounded text-white/60 hover:bg-white/10 hover:text-white"
+                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-muted hover:text-foreground"
                 onClick={(event) => {
                   event.stopPropagation();
                   onOpen();
@@ -279,7 +283,7 @@ function AgentCard({
         data-no-drag
         data-connect-handle
         aria-label={gt("Connect from {agent}", { agent: agent.name })}
-        className="absolute -right-2 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-[#0b1120] text-white/70 opacity-0 transition-opacity hover:opacity-100 group-hover/node:opacity-100"
+        className="absolute -right-2 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground opacity-0 transition-opacity hover:opacity-100 group-hover/node:opacity-100"
         onPointerDown={onConnectStart}
       >
         <span className="size-1.5 rounded-full" style={{ backgroundColor: agent.color }} />
@@ -575,14 +579,8 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
     return (
       <div
         ref={containerRef}
-        className="relative min-h-0 flex-1 overflow-hidden"
+        className="relative min-h-0 flex-1 overflow-hidden bg-background"
         onPointerDown={onBackgroundPointerDown}
-        style={{
-          backgroundColor: "#070b16",
-          backgroundImage:
-            "radial-gradient(circle at 20% 0%, rgba(50, 88, 180, 0.24), transparent 55%), radial-gradient(circle at 90% 90%, rgba(28, 74, 96, 0.2), transparent 50%), radial-gradient(rgba(255,255,255,0.09) 1px, transparent 1px)",
-          backgroundSize: "auto, auto, 26px 26px",
-        }}
       >
         <div
           className="absolute left-0 top-0"
@@ -652,7 +650,7 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
               <path
                 d={`M ${wire.startX} ${wire.startY} C ${wire.startX + 80} ${wire.startY}, ${wire.x - 80} ${wire.y}, ${wire.x} ${wire.y}`}
                 fill="none"
-                stroke="#9db7ff"
+                stroke="var(--primary)"
                 strokeWidth={2}
                 strokeDasharray="6 5"
               />
@@ -663,8 +661,8 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                 y={Math.min(marquee.startY, marquee.y)}
                 width={Math.abs(marquee.x - marquee.startX)}
                 height={Math.abs(marquee.y - marquee.startY)}
-                fill="rgba(91,140,255,0.12)"
-                stroke="rgba(140,175,255,0.75)"
+                fill="color-mix(in srgb, var(--primary) 14%, transparent)"
+                stroke="var(--primary)"
                 strokeWidth={1}
                 rx={6}
               />
@@ -681,7 +679,7 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
               >
                 <button
                   type="button"
-                  className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-white/10 bg-black/30 px-2 py-0.5 text-3xs font-medium text-white/75 backdrop-blur"
+                  className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-3xs font-medium text-foreground/75 backdrop-blur"
                   style={{ color: group.color }}
                   onClick={() => props.onToggleGroup(group.id)}
                 >
@@ -691,7 +689,7 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                     <ChevronDownIcon className="size-3" />
                   )}
                   {group.name}
-                  <span className="text-white/40">{members.length}</span>
+                  <span className="text-muted-foreground">{members.length}</span>
                 </button>
               </div>
             );
@@ -707,14 +705,14 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                 <button
                   key={`collapsed-${group.id}`}
                   type="button"
-                  className="absolute flex h-16 w-64 flex-col items-start justify-center rounded-xl border border-white/15 bg-[#0c1322]/90 px-4 text-left shadow-xl"
+                  className="absolute flex h-16 w-64 flex-col items-start justify-center rounded-xl border border-border bg-card px-4 text-left shadow-xl"
                   style={{ left: bounds.x, top: bounds.y + 22 }}
                   onClick={() => props.onToggleGroup(group.id)}
                 >
                   <span className="text-2xs font-semibold" style={{ color: group.color }}>
                     {group.name}
                   </span>
-                  <span className="text-3xs text-white/50">
+                  <span className="text-3xs text-muted-foreground">
                     {members.length} {gt("agents")} · {gt("collapsed")}
                   </span>
                 </button>
@@ -760,18 +758,18 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
 
         {visibleAgents.length === 0 ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center">
-            <div className="max-w-sm rounded-2xl border border-white/10 bg-[#0b1120]/80 px-6 py-5 text-center">
-              <p className="text-sm font-medium text-white">
+            <div className="max-w-sm rounded-2xl border border-border bg-card px-6 py-5 text-center">
+              <p className="text-sm font-medium text-foreground">
                 <T>Your agent canvas is empty</T>
               </p>
-              <p className="mt-1 text-xs text-white/55">
+              <p className="mt-1 text-xs text-muted-foreground">
                 <T>Create an agent or start from a template to build your team.</T>
               </p>
             </div>
           </div>
         ) : null}
 
-        <div className="pointer-events-none absolute bottom-3 left-3 rounded-md border border-white/10 bg-black/35 px-2 py-1 text-3xs text-white/45 backdrop-blur">
+        <div className="pointer-events-none absolute bottom-3 left-3 rounded-md border border-border bg-muted/60 px-2 py-1 text-3xs text-muted-foreground backdrop-blur">
           {gt("Drag to select · Space or middle-drag to pan · Wheel to zoom")}
         </div>
       </div>

@@ -505,6 +505,8 @@ import {
   TaskDeleteResult,
   TaskDetailInput,
   TaskDetailResult,
+  TaskCalendarInput,
+  TaskCalendarResult,
   TaskError,
   TaskListInput,
   TaskListResult,
@@ -739,6 +741,7 @@ export const WS_METHODS = {
 
   tasksSubscribe: "tasks.subscribe",
   tasksGetDetail: "tasks.getDetail",
+  tasksCalendar: "tasks.calendar",
   tasksCreate: "tasks.create",
   tasksUpdate: "tasks.update",
   tasksSetStatus: "tasks.setStatus",
@@ -2679,6 +2682,12 @@ const WsTasksGetDetailRpc = Rpc.make(WS_METHODS.tasksGetDetail, {
   error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
 });
 
+const WsTasksCalendarRpc = Rpc.make(WS_METHODS.tasksCalendar, {
+  payload: TaskCalendarInput,
+  success: TaskCalendarResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
 const WsTasksCreateRpc = Rpc.make(WS_METHODS.tasksCreate, {
   payload: TaskCreateInput,
   success: TaskMutationResult,
@@ -2859,6 +2868,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsTasksSubscribeRpc,
   WsTasksGetDetailRpc,
+  WsTasksCalendarRpc,
   WsTasksCreateRpc,
   WsTasksUpdateRpc,
   WsTasksSetStatusRpc,

@@ -1,4 +1,3 @@
-/* oxlint-disable shadcn/no-raw-colors, shadcn/no-arbitrary-values -- Role status colors are data-driven and the panel uses workspace density. */
 import type { MarketplaceItem } from "@t3tools/contracts";
 import {
   BotIcon,
@@ -71,7 +70,7 @@ const TABS: ReadonlyArray<{ id: InspectorTab; label: string; icon: typeof BotIco
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="grid gap-1">
-      <span className="text-3xs font-medium uppercase tracking-widest text-[var(--workspace-muted)]">
+      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
         {label}
       </span>
       {children}
@@ -112,16 +111,16 @@ export function AgentInspector(props: AgentInspectorProps) {
 
   if (props.agent === null) {
     return (
-      <aside className="flex w-[340px] shrink-0 flex-col border-l border-white/10 bg-[#0a101d]/95">
+      <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-background">
         <div className="grid flex-1 place-items-center p-8 text-center">
           <div>
-            <span className="mx-auto grid size-10 place-items-center rounded-xl border border-white/10 bg-white/5">
-              <BotIcon className="size-5 text-white/50" />
+            <span className="mx-auto grid size-10 place-items-center rounded-xl border border-border bg-muted/60">
+              <BotIcon className="size-5 text-muted-foreground" />
             </span>
-            <p className="mt-3 text-xs font-medium text-white/80">
+            <p className="mt-3 text-xs font-medium text-muted-foreground">
               <T>Select an agent</T>
             </p>
-            <p className="mt-1 text-2xs leading-relaxed text-white/45">
+            <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">
               <T>Open an agent to chat, inspect its worktree, and change its configuration.</T>
             </p>
           </div>
@@ -178,23 +177,23 @@ export function AgentInspector(props: AgentInspectorProps) {
   };
 
   return (
-    <aside className="flex w-[340px] shrink-0 flex-col border-l border-white/10 bg-[#0a101d]/95">
-      <header className="border-b border-white/10 px-4 py-3">
+    <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-background">
+      <header className="border-b border-border px-4 py-3">
         <div className="flex items-start gap-2.5">
           <span
-            className="grid size-9 shrink-0 place-items-center rounded-lg text-2xs font-semibold text-white"
-            style={{ backgroundColor: `color-mix(in srgb, ${agent.color} 30%, #0b1120)` }}
+            className="grid size-9 shrink-0 place-items-center rounded-lg text-2xs font-semibold text-foreground"
+            style={{ backgroundColor: `color-mix(in srgb, ${agent.color} 30%, var(--card))` }}
           >
             {agent.name.slice(0, 2).toUpperCase()}
           </span>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-sm font-semibold text-white">{agent.name}</h2>
-            <p className="truncate text-3xs uppercase tracking-widest text-white/45">
+            <h2 className="truncate text-sm font-semibold text-foreground">{agent.name}</h2>
+            <p className="truncate text-3xs uppercase tracking-widest text-muted-foreground">
               {agent.role}
             </p>
           </div>
           <span
-            className="mt-0.5 flex shrink-0 items-center gap-1 rounded-full border border-white/10 px-2 py-0.5 text-4xs"
+            className="mt-0.5 flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-4xs"
             style={{ color: AGENT_STATUS_TONES[agent.status] }}
           >
             <span
@@ -226,28 +225,28 @@ export function AgentInspector(props: AgentInspectorProps) {
             <Trash2Icon className="size-3.5" />
           </Button>
         </div>
-        <div className="mt-3 h-1 overflow-hidden rounded-full bg-white/10">
+        <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted">
           <div
             className="h-full rounded-full transition-[width] duration-500"
             style={{ width: `${agent.progress}%`, backgroundColor: agent.color }}
           />
         </div>
-        <p className="mt-1 flex items-center justify-between text-3xs text-white/40">
+        <p className="mt-1 flex items-center justify-between text-3xs text-muted-foreground">
           <span className="truncate">{agent.currentTask}</span>
           <span>{agent.progress}%</span>
         </p>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col">
-        <nav className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-white/10 px-2 py-1.5">
+        <nav className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-border px-2 py-1.5">
           {TABS.map((tab) => (
             <button
               key={tab.id}
               type="button"
               className={
                 props.tab === tab.id
-                  ? "flex shrink-0 items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-3xs font-medium text-white"
-                  : "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-3xs font-medium text-white/50 hover:bg-white/5 hover:text-white/80"
+                  ? "flex shrink-0 items-center gap-1 rounded-md bg-muted px-2 py-1 text-3xs font-medium text-foreground"
+                  : "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-3xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-muted-foreground"
               }
               onClick={() => props.onTabChange(tab.id)}
             >
@@ -262,7 +261,7 @@ export function AgentInspector(props: AgentInspectorProps) {
             <div className="flex h-full min-h-0 flex-col gap-2">
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
                 {props.messages.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-white/10 p-3 text-2xs text-white/40">
+                  <p className="rounded-lg border border-dashed border-border p-3 text-2xs text-muted-foreground">
                     <T>Ask for a status update, add instructions, or review a result.</T>
                   </p>
                 ) : null}
@@ -271,8 +270,8 @@ export function AgentInspector(props: AgentInspectorProps) {
                     key={message.id}
                     className={
                       message.role === "user"
-                        ? "ml-5 rounded-lg rounded-br-sm bg-white/10 px-2.5 py-2 text-2xs text-white/85"
-                        : "mr-2 rounded-lg border border-white/8 bg-[#0e1728] px-2.5 py-2 text-2xs text-white/70"
+                        ? "ml-5 rounded-lg rounded-br-sm bg-muted px-2.5 py-2 text-2xs text-foreground"
+                        : "mr-2 rounded-lg border border-border bg-muted px-2.5 py-2 text-2xs text-muted-foreground"
                     }
                   >
                     {message.text}
@@ -320,34 +319,34 @@ export function AgentInspector(props: AgentInspectorProps) {
                 />
               </Field>
               <div className="grid grid-cols-2 gap-2 text-3xs">
-                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2">
-                  <p className="text-white/40">
+                <div className="rounded-lg border border-border bg-muted/50 p-2">
+                  <p className="text-muted-foreground">
                     <T>Project</T>
                   </p>
-                  <p className="truncate text-white/80">{props.projectTitle}</p>
+                  <p className="truncate text-muted-foreground">{props.projectTitle}</p>
                 </div>
-                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2">
-                  <p className="text-white/40">
+                <div className="rounded-lg border border-border bg-muted/50 p-2">
+                  <p className="text-muted-foreground">
                     <T>Memory</T>
                   </p>
-                  <p className="capitalize text-white/80">{agent.memory}</p>
+                  <p className="capitalize text-muted-foreground">{agent.memory}</p>
                 </div>
-                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2">
-                  <p className="text-white/40">
+                <div className="rounded-lg border border-border bg-muted/50 p-2">
+                  <p className="text-muted-foreground">
                     <T>Delegation depth</T>
                   </p>
-                  <p className="text-white/80">
+                  <p className="text-muted-foreground">
                     {agent.maxDelegationDepth}{" "}
-                    <span className="text-white/40">
+                    <span className="text-muted-foreground">
                       <T>levels</T>
                     </span>
                   </p>
                 </div>
-                <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2">
-                  <p className="text-white/40">
+                <div className="rounded-lg border border-border bg-muted/50 p-2">
+                  <p className="text-muted-foreground">
                     <T>Parent</T>
                   </p>
-                  <p className="truncate text-white/80">
+                  <p className="truncate text-muted-foreground">
                     {agent.parentId ? gt("Assigned") : gt("Root agent")}
                   </p>
                 </div>
@@ -365,29 +364,29 @@ export function AgentInspector(props: AgentInspectorProps) {
                   onValueChange={(value) => props.onUpdate({ worktree: value })}
                 />
               </Field>
-              <div className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-2xs text-white/60">
+              <div className="rounded-lg border border-border bg-muted/50 p-3 text-2xs text-foreground/60">
                 <p className="flex items-center justify-between">
                   <span>
                     <T>Branch</T>
                   </span>
-                  <span className="text-white/80">{gt("Not created")}</span>
+                  <span className="text-muted-foreground">{gt("Not created")}</span>
                 </p>
                 <p className="mt-2 flex items-center justify-between">
                   <span>
                     <T>Changes</T>
                   </span>
-                  <span className="text-white/80">0</span>
+                  <span className="text-muted-foreground">0</span>
                 </p>
                 <p className="mt-2 flex items-center justify-between">
                   <span>
                     <T>Status</T>
                   </span>
-                  <span className="text-emerald-300">
+                  <span className="text-primary">
                     <T>Clean</T>
                   </span>
                 </p>
               </div>
-              <p className="text-3xs leading-relaxed text-white/40">
+              <p className="text-3xs leading-relaxed text-muted-foreground">
                 <T>
                   Worktrees are attached when the agent starts a real thread. This workspace tracks
                   the assignment without creating branches.
@@ -399,16 +398,16 @@ export function AgentInspector(props: AgentInspectorProps) {
           {props.tab === "files" ? (
             <div className="grid gap-2">
               {agent.artifacts.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-white/10 p-3 text-2xs text-white/40">
+                <p className="rounded-lg border border-dashed border-border p-3 text-2xs text-muted-foreground">
                   <T>No generated artifacts yet. Run the agent to collect results.</T>
                 </p>
               ) : (
                 agent.artifacts.map((artifact) => (
                   <div
                     key={artifact}
-                    className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-2 text-2xs text-white/70"
+                    className="flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-2.5 py-2 text-2xs text-muted-foreground"
                   >
-                    <FilesIcon className="size-3.5 text-white/40" />
+                    <FilesIcon className="size-3.5 text-muted-foreground" />
                     <span className="truncate">{artifact}</span>
                   </div>
                 ))
@@ -419,29 +418,29 @@ export function AgentInspector(props: AgentInspectorProps) {
           {props.tab === "tasks" ? (
             <div className="grid gap-2">
               {props.tasks.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-white/10 p-3 text-2xs text-white/40">
+                <p className="rounded-lg border border-dashed border-border p-3 text-2xs text-muted-foreground">
                   <T>No tasks yet.</T>
                 </p>
               ) : (
                 props.tasks.map((task) => (
                   <div
                     key={task.id}
-                    className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-2"
+                    className="rounded-lg border border-border bg-muted/50 px-2.5 py-2"
                   >
                     <div className="flex items-center justify-between gap-2 text-2xs">
-                      <span className="truncate text-white/80">{task.title}</span>
-                      <span className="shrink-0 text-4xs uppercase tracking-wider text-white/45">
+                      <span className="truncate text-muted-foreground">{task.title}</span>
+                      <span className="shrink-0 text-4xs uppercase tracking-wider text-muted-foreground">
                         {task.status}
                       </span>
                     </div>
-                    <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
+                    <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
                       <div
                         className="h-full rounded-full"
                         style={{ width: `${task.progress}%`, backgroundColor: agent.color }}
                       />
                     </div>
                     {task.result ? (
-                      <p className="mt-1 truncate text-3xs text-white/40">{task.result}</p>
+                      <p className="mt-1 truncate text-3xs text-muted-foreground">{task.result}</p>
                     ) : null}
                   </div>
                 ))

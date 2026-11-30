@@ -25,6 +25,9 @@ import {
   type TaskUpdateActionInput,
   type TaskUpdateInput,
   type TaskUpdateKind,
+  type TaskSchedulingType,
+  type TaskCalendarInput,
+  type TaskCalendarResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -56,6 +59,10 @@ type TaskRow = {
   blocked_reason: string | null;
   progress: number | null;
   due_at: string | null;
+  scheduled_start: string | null;
+  scheduled_end: string | null;
+  timezone: string | null;
+  scheduling_type: string;
   created_at: string;
   started_at: string | null;
   completed_at: string | null;
@@ -169,6 +176,10 @@ const decodeRow = (
     ...(row.blocked_reason === null ? {} : { blockedReason: row.blocked_reason }),
     ...(row.progress === null ? {} : { progress: row.progress }),
     ...(row.due_at === null ? {} : { dueAt: row.due_at }),
+    ...(row.scheduled_start === null ? {} : { scheduledStart: row.scheduled_start }),
+    ...(row.scheduled_end === null ? {} : { scheduledEnd: row.scheduled_end }),
+    ...(row.timezone === null ? {} : { timezone: row.timezone }),
+    schedulingType: row.scheduling_type as TaskSchedulingType,
     createdAt: row.created_at,
     ...(row.started_at === null ? {} : { startedAt: row.started_at }),
     ...(row.completed_at === null ? {} : { completedAt: row.completed_at }),
@@ -205,6 +216,9 @@ export class TaskService extends Context.Service<
     readonly list: (input: TaskListInput) => Effect.Effect<TaskListResult, TaskError>;
     readonly subscribeList: (input: TaskListInput) => Stream.Stream<TaskListResult, TaskError>;
     readonly detail: (input: TaskDetailInput) => Effect.Effect<TaskDetailResult, TaskError>;
+    readonly calendar: (
+      input: TaskCalendarInput,
+    ) => Effect.Effect<TaskCalendarResult, TaskError>;
     readonly create: (input: TaskCreateInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly update: (input: TaskUpdateInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly setStatus: (input: TaskStatusInput) => Effect.Effect<TaskMutationResult, TaskError>;
@@ -444,6 +458,113 @@ export const layer = Layer.effect(
       return { tasks };
     });
 
+    /**
+     * Reads only the visible window: the overlap test uses migration 140's
+     * index, and dependencies and updates are joined once per set.
+     */
+    const calendar = Effect.fn("TaskService.calendar")(function* (input: TaskCalendarInput) {
+      const scheduledRows = yield* sql<TaskRow>`
+        SELECT * FROM agent_tasks
+        WHERE project_id = ${input.projectId}
+          AND scheduled_start IS NOT NULL
+          AND scheduled_start < ${input.windowEnd}
+          AND (scheduled_end IS NULL OR scheduled_end > ${input.windowStart})
+        ORDER BY scheduled_start ASC, sort_index ASC
+      `;
+
+      const unscheduledRows = yield* sql<TaskRow>`
+        SELECT * FROM agent_tasks
+        WHERE project_id = ${input.projectId}
+          AND (scheduling_type = 'unscheduled' OR scheduled_start IS NULL)
+        ORDER BY sort_index ASC, created_at ASC
+      `;
+
+      // Both joins are scoped to the same window, so neither scans the project.
+      const scheduledDependencyRows = yield* sql<{ task_id: string; depends_on_task_id: string }>`
+        SELECT d.task_id AS task_id, d.depends_on_task_id AS depends_on_task_id
+        FROM agent_task_dependencies d
+        JOIN agent_tasks t ON t.task_id = d.task_id
+        WHERE t.project_id = ${input.projectId}
+          AND t.scheduled_start IS NOT NULL
+          AND t.scheduled_start < ${input.windowEnd}
+          AND (t.scheduled_end IS NULL OR t.scheduled_end > ${input.windowStart})
+      `;
+
+      const scheduledUpdateRows = yield* sql<TaskUpdateRow>`
+        SELECT u.* FROM agent_task_updates u
+        JOIN agent_tasks t ON t.task_id = u.task_id
+        WHERE t.project_id = ${input.projectId}
+          AND t.scheduled_start IS NOT NULL
+          AND t.scheduled_start < ${input.windowEnd}
+          AND (t.scheduled_end IS NULL OR t.scheduled_end > ${input.windowStart})
+        ORDER BY u.at ASC
+      `;
+
+      const unscheduledDependencyRows = yield* sql<{ task_id: string; depends_on_task_id: string }>`
+        SELECT d.task_id AS task_id, d.depends_on_task_id AS depends_on_task_id
+        FROM agent_task_dependencies d
+        JOIN agent_tasks t ON t.task_id = d.task_id
+        WHERE t.project_id = ${input.projectId}
+          AND (t.scheduling_type = 'unscheduled' OR t.scheduled_start IS NULL)
+      `;
+
+      const unscheduledUpdateRows = yield* sql<TaskUpdateRow>`
+        SELECT u.* FROM agent_task_updates u
+        JOIN agent_tasks t ON t.task_id = u.task_id
+        WHERE t.project_id = ${input.projectId}
+          AND (t.scheduling_type = 'unscheduled' OR t.scheduled_start IS NULL)
+        ORDER BY u.at ASC
+      `;
+
+      const groupDependencies = (rows: ReadonlyArray<{ task_id: string; depends_on_task_id: string }>) => {
+        const grouped = new Map<string, ReadonlyArray<TaskId>>();
+        for (const row of rows) {
+          grouped.set(row.task_id, [
+            ...(grouped.get(row.task_id) ?? []),
+            TaskId.make(row.depends_on_task_id),
+          ]);
+        }
+        return grouped;
+      };
+
+      const groupUpdates = (rows: ReadonlyArray<TaskUpdateRow>) => {
+        const grouped = new Map<string, ReadonlyArray<TaskUpdate>>();
+        for (const row of rows) {
+          grouped.set(row.task_id, [...(grouped.get(row.task_id) ?? []), decodeUpdateRow(row)]);
+        }
+        return grouped;
+      };
+
+      const hydrate = (
+        rows: ReadonlyArray<TaskRow>,
+        dependencies: ReadonlyMap<string, ReadonlyArray<TaskId>>,
+        updates: ReadonlyMap<string, ReadonlyArray<TaskUpdate>>,
+      ): ReadonlyArray<Task> =>
+        rows.map((row) =>
+          decodeRow(
+            row,
+            dependencies.get(row.task_id) ?? [],
+            (updates.get(row.task_id) ?? []).slice(-TASK_LIST_UPDATE_LIMIT),
+          ),
+        );
+
+      return {
+        scheduled: hydrate(
+          scheduledRows,
+          groupDependencies(scheduledDependencyRows),
+          groupUpdates(scheduledUpdateRows),
+        ),
+        unscheduled:
+          input.includeUnscheduled === true
+            ? hydrate(
+                unscheduledRows,
+                groupDependencies(unscheduledDependencyRows),
+                groupUpdates(unscheduledUpdateRows),
+              )
+            : [],
+      };
+    }, Effect.orDie);
+
     const subscribeList = (input: TaskListInput): Stream.Stream<TaskListResult, TaskError> =>
       Stream.unwrap(
         // Subscribe before the read, so a write during it is not lost.
@@ -499,14 +620,17 @@ export const layer = Layer.effect(
       yield* sql`INSERT INTO agent_tasks (
         task_id, project_id, title, description, status, priority, phase, sort_index,
         parent_task_id, assigned_agent, thread_id, dependencies_json, artifacts_json, criteria_json,
-        expected_output, blocked_reason, progress, due_at, created_at, started_at, completed_at,
+        expected_output, blocked_reason, progress, due_at, scheduled_start, scheduled_end, timezone,
+        scheduling_type, created_at, started_at, completed_at,
         updated_at, created_by_json, updated_by_json
       ) VALUES (
         ${id}, ${input.projectId}, ${input.title}, ${input.description ?? ""}, ${status},
         ${input.priority ?? "medium"}, ${input.phase ?? "unscheduled"}, ${input.sortIndex ?? 0},
         ${parentTaskId ?? null}, ${input.assignedAgent ?? null}, ${input.threadId ?? null},
         '[]', '[]', ${encodeJson(input.criteria ?? [])}, ${input.expectedOutput ?? null},
-        '', ${null}, ${input.dueAt ?? null}, ${timestamp},
+        '', ${null}, ${input.dueAt ?? null},
+        ${input.scheduledStart ?? null}, ${input.scheduledEnd ?? null},
+        ${input.timezone ?? null}, ${input.schedulingType ?? "unscheduled"}, ${timestamp},
         ${status === "in_progress" ? timestamp : null}, ${null}, ${timestamp},
         ${encodeJson(actor)}, ${encodeJson(actor)}
       )`;
@@ -557,6 +681,10 @@ export const layer = Layer.effect(
         thread_id = ${input.threadId ?? row.thread_id},
         expected_output = ${input.expectedOutput === undefined ? row.expected_output : input.expectedOutput},
         due_at = ${input.dueAt === undefined ? row.due_at : input.dueAt},
+        scheduled_start = ${input.scheduledStart === undefined ? row.scheduled_start : input.scheduledStart},
+        scheduled_end = ${input.scheduledEnd === undefined ? row.scheduled_end : input.scheduledEnd},
+        timezone = ${input.timezone === undefined ? row.timezone : input.timezone},
+        scheduling_type = ${input.schedulingType ?? row.scheduling_type},
         artifacts_json = ${encodeJson(
           input.artifacts ??
             fromJson(decodeArtifactsJson, row.artifacts_json, [] as ReadonlyArray<TaskArtifact>),
@@ -694,6 +822,7 @@ export const layer = Layer.effect(
       list,
       subscribeList,
       detail,
+      calendar,
       create,
       update,
       setStatus: setStatus,
