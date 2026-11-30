@@ -436,7 +436,14 @@ export function AppSidebarLayout({
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const showThreadSidebar = showSidebar && pathname !== "/marketplace" && pathname !== "/agents";
+  const showThreadSidebar =
+    showSidebar &&
+    pathname !== "/marketplace" &&
+    pathname !== "/agents" &&
+    // The task list and its calendar are workspaces of their own, so each needs
+    // the whole width.
+    pathname !== "/tasks" &&
+    pathname !== "/calendar";
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
