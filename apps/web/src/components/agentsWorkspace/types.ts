@@ -16,6 +16,8 @@ export interface WorkspaceAgent {
   readonly name: string;
   readonly role: string;
   readonly specialization: string;
+  readonly description?: string;
+  readonly favorite?: boolean;
   readonly instructions: string;
   readonly status: AgentStatus;
   readonly progress: number;
@@ -54,7 +56,10 @@ export interface WorkspaceEdge {
 export interface WorkspaceGroup {
   readonly id: string;
   readonly name: string;
+  readonly description?: string;
   readonly color: string;
+  readonly leaderId?: string | null;
+  readonly favorite?: boolean;
   readonly collapsed: boolean;
 }
 
@@ -74,6 +79,10 @@ export interface WorkspaceMessage {
   readonly role: "user" | "agent" | "system";
   readonly text: string;
   readonly at: string;
+  readonly senderId?: string | null;
+  readonly recipientId?: string | null;
+  readonly kind?: "text" | "task";
+  readonly taskId?: string;
 }
 
 export interface WorkspaceEvent {

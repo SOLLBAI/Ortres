@@ -17,6 +17,7 @@ import {
   type WorkspaceAgent,
   type WorkspaceEdge,
   type WorkspaceGroup,
+  type WorkspaceMessage,
   type WorkspaceViewport,
 } from "./types";
 import { loadWorkspace, newId, nowIso, saveWorkspace } from "./workspaceData";
@@ -248,6 +249,54 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
     [],
   );
 
+  const addConversationMessage = useCallback(
+    (conversationId: string, message: Omit<WorkspaceMessage, "id" | "at">) => {
+      setState((current) => ({
+        ...current,
+        messages: {
+          ...current.messages,
+          [conversationId]: [
+            ...(current.messages[conversationId] ?? []),
+            { ...message, id: newId(), at: nowIso() },
+          ],
+        },
+        updatedAt: nowIso(),
+      }));
+    },
+    [],
+  );
+
+  const addTeam = useCallback(
+    (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
+      const group = input.group;
+      const memberIds = new Set(input.agents.map((agent) => agent.id));
+      setState((current) => ({
+        ...current,
+        groups: [...current.groups, group],
+        agents: [
+          ...current.agents,
+          ...input.agents.map((agent) => ({ ...agent, groupId: group.id })),
+        ],
+        edges: [
+          ...current.edges,
+          ...input.agents
+            .filter((agent) => agent.id !== input.leaderId)
+            .map((agent) => ({
+              id: newId(),
+              source: input.leaderId,
+              target: agent.id,
+              kind: "delegation" as const,
+              condition: "always" as const,
+            })),
+        ],
+        updatedAt: nowIso(),
+      }));
+      setSelectedIds(new Set(memberIds));
+      setActiveAgentId(input.leaderId);
+    },
+    [],
+  );
+
   return {
     state,
     stats,
@@ -278,6 +327,8 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
     selectOnly,
     selectAll,
     addMessage,
+    addConversationMessage,
+    addTeam,
     pause: () => setState((current) => pauseAgents(current)),
     resume: () => setState((current) => resumeAgents(current)),
     reset: () => setState((current) => resetAgents(current)),

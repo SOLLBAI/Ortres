@@ -170,7 +170,7 @@ export function MarketplaceItemCard({
           variant={isInstalled ? "outline" : "secondary"}
         >
           {busy ? <Spinner className="size-3" /> : null}
-          {isInstalled ? gt("Manage") : gt(installLabel(item))}
+          {isInstalled ? gt("Manage") : m(installLabel(item))}
         </Button>
       </div>
     </article>

@@ -12,7 +12,7 @@ import {
   CircleXIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useProjects } from "~/state/entities";
@@ -63,7 +63,15 @@ const PHASE_ORDER: ReadonlyArray<TaskPhase> = [
 const VIEWS = ["month", "agenda"] as const;
 type CalendarView = (typeof VIEWS)[number];
 
-const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+const WEEKDAY_LABELS = [
+  msg("Mon"),
+  msg("Tue"),
+  msg("Wed"),
+  msg("Thu"),
+  msg("Fri"),
+  msg("Sat"),
+  msg("Sun"),
+] as const;
 
 interface Project {
   readonly id: string;
@@ -172,6 +180,7 @@ const EventChip = ({
 
 export function TaskCalendarPage() {
   const gt = useGT();
+  const m = useMessages();
   const projects = useProjects();
   // No project switcher on this page yet, so the first project is the scope.
   const project: Project | null = projects[0] ?? null;
@@ -392,7 +401,7 @@ export function TaskCalendarPage() {
                       key={label}
                       className="px-2 py-1.5 text-[10px] uppercase tracking-wide text-muted-foreground"
                     >
-                      <T>{label}</T>
+                      {m(label)}
                     </div>
                   ))}
                 </div>
@@ -430,7 +439,7 @@ export function TaskCalendarPage() {
                           ))}
                           {dayTasks.length > 3 ? (
                             <span className="px-1 text-[10px] text-muted-foreground">
-                              <T>{`+${dayTasks.length - 3} more`}</T>
+                              {gt("+{count} more", { count: dayTasks.length - 3 })}
                             </span>
                           ) : null}
                         </div>

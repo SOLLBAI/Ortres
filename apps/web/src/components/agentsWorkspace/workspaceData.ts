@@ -1,7 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orchestration events and role templates are user data, not static UI chrome. */
 import {
-  NODE_HEIGHT,
-  NODE_WIDTH,
   ROLE_COLORS,
   type AgentStatus,
   type AgentsWorkspaceState,
@@ -60,6 +58,13 @@ export const roleTemplates: ReadonlyArray<{
       "Reproduce the behavior first. Prove the fix with a failing test before the change and a passing test after.",
   },
   {
+    role: "DevOps Agent",
+    specialization: "Owns builds, deployments, environments, and release safety.",
+    tools: ["terminal", "run-tests", "deploy", "monitoring"],
+    instructions:
+      "Automate the path to production. Make every deploy observable, reversible, and safe to retry.",
+  },
+  {
     role: "Database Agent",
     specialization: "Owns schemas, queries, indexes, and data integrity.",
     tools: ["read-files", "sql", "run-tests"],
@@ -104,6 +109,8 @@ export function createAgent(input: {
   name: string;
   role?: string;
   specialization?: string;
+  description?: string;
+  favorite?: boolean;
   instructions?: string;
   status?: AgentStatus;
   providerInstanceId?: string;
@@ -133,6 +140,8 @@ export function createAgent(input: {
     name: input.name.trim() || "New Agent",
     role,
     specialization: input.specialization ?? "",
+    description: input.description ?? input.specialization ?? "",
+    favorite: input.favorite ?? false,
     instructions: input.instructions ?? "",
     status: input.status ?? "idle",
     progress: input.progress ?? 0,
@@ -229,15 +238,18 @@ export function seedWorkspace(projectId: string, workspaceRoot: string): AgentsW
   });
   const backendGroup: WorkspaceGroup = {
     id: newId(),
-    name: "Delivery",
+    name: "Product Delivery",
+    description: "A software development team",
     color: "#5b8cff",
+    leaderId: manager.id,
+    favorite: true,
     collapsed: false,
   };
-  const agents = [manager, architect, backend, frontend, qa].map((agent) =>
-    agent === architect || agent === backend || agent === frontend || agent === qa
-      ? { ...agent, groupId: backendGroup.id, worktree: workspaceRoot }
-      : agent,
-  );
+  const agents = [manager, architect, backend, frontend, qa].map((agent) => ({
+    ...agent,
+    groupId: backendGroup.id,
+    worktree: workspaceRoot,
+  }));
   return {
     version: 1,
     projectId,
@@ -264,7 +276,39 @@ export function seedWorkspace(projectId: string, workspaceRoot: string): AgentsW
     ],
     groups: [backendGroup],
     tasks: [],
-    messages: {},
+    messages: {
+      [backendGroup.id]: [
+        {
+          id: newId(),
+          role: "agent",
+          senderId: manager.id,
+          text: "Team is ready. Share the goal and I will split it into tasks.",
+          at: nowIso(),
+        },
+        {
+          id: newId(),
+          role: "user",
+          text: "Ship the authentication flow this week.",
+          at: nowIso(),
+          recipientId: manager.id,
+        },
+        {
+          id: newId(),
+          role: "agent",
+          senderId: backend.id,
+          text: "I will start with the API contract and rate limiting.",
+          at: nowIso(),
+        },
+        {
+          id: newId(),
+          role: "agent",
+          senderId: manager.id,
+          text: "Task assigned to Backend Agent - Implement authentication endpoint with rate limiting.",
+          at: nowIso(),
+          kind: "task",
+        },
+      ],
+    },
     events: [
       {
         id: newId(),
@@ -343,8 +387,9 @@ export function draftAgentFromDescription(description: string): {
     { template: roleTemplates[2]!, pattern: /api|server|backend|database|data/g },
     { template: roleTemplates[3]!, pattern: /design|ui|frontend|react|css/g },
     { template: roleTemplates[4]!, pattern: /test|qa|verify|regression/g },
-    { template: roleTemplates[6]!, pattern: /security|auth|permission/g },
-    { template: roleTemplates[7]!, pattern: /doc|guide|readme/g },
+    { template: roleTemplates[5]!, pattern: /deploy|devops|infra|ci\b|release/g },
+    { template: roleTemplates[7]!, pattern: /security|auth|permission/g },
+    { template: roleTemplates[8]!, pattern: /doc|guide|readme/g },
     { template: roleTemplates[1]!, pattern: /architect|system|tradeoff/g },
   ];
   let template = roleTemplates[1]!;
@@ -365,12 +410,5 @@ export function draftAgentFromDescription(description: string): {
     executionMode: /autonomous|end-to-end|own|lead|manage/.test(lower)
       ? "autonomous"
       : "supervised",
-  };
-}
-
-export function nodePosition(index: number): { x: number; y: number } {
-  return {
-    x: 80 + (index % 3) * (NODE_WIDTH + 80),
-    y: 60 + Math.floor(index / 3) * (NODE_HEIGHT + 90),
   };
 }

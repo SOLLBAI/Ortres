@@ -439,7 +439,7 @@ export function AppSidebarLayout({
   const showThreadSidebar =
     showSidebar &&
     pathname !== "/marketplace" &&
-    pathname !== "/agents" &&
+    !pathname.startsWith("/agents") &&
     // The task list and its calendar are workspaces of their own, so each needs
     // the whole width.
     pathname !== "/tasks" &&

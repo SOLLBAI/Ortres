@@ -1054,7 +1054,7 @@ export function MarketplacePage() {
                   ) : (
                     <div className="flex flex-wrap gap-2">
                       <Button onClick={() => openInstall(selectedItem)}>
-                        {gt(installLabel(selectedItem))}
+                        {m(installLabel(selectedItem))}
                       </Button>
                     </div>
                   )}
