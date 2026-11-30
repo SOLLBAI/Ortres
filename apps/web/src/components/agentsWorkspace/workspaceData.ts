@@ -1,0 +1,370 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Orchestration events and role templates are user data, not static UI chrome. */
+import {
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  ROLE_COLORS,
+  type AgentStatus,
+  type AgentsWorkspaceState,
+  type WorkspaceAgent,
+  type WorkspaceEdge,
+  type WorkspaceGroup,
+  type WorkspaceViewport,
+} from "./types";
+
+const WORKSPACE_STORAGE_PREFIX = "nexus.agents-workspace.v1";
+
+const DEFAULT_VIEWPORT: WorkspaceViewport = { x: 0, y: 0, zoom: 1 };
+
+export const memoryOptions = ["session", "project", "persistent"] as const;
+export const executionModeOptions = ["manual", "supervised", "autonomous"] as const;
+
+export const roleTemplates: ReadonlyArray<{
+  readonly role: string;
+  readonly specialization: string;
+  readonly tools: ReadonlyArray<string>;
+  readonly instructions: string;
+}> = [
+  {
+    role: "Project Manager",
+    specialization: "Plans work, delegates tasks, reviews results, and unblocks the team.",
+    tools: ["task-planning", "delegation", "review", "status-report"],
+    instructions:
+      "Break the goal into clear tasks. Delegate only when a task needs another specialist. Track progress, validate results, and escalate blockers.",
+  },
+  {
+    role: "Architecture Agent",
+    specialization: "Owns system design, boundaries, and technical tradeoffs.",
+    tools: ["read-files", "search", "design-doc"],
+    instructions:
+      "Map the current architecture before changing it. Produce decisions with tradeoffs and keep interfaces small.",
+  },
+  {
+    role: "Backend Agent",
+    specialization: "Builds APIs, data flows, and server-side behavior.",
+    tools: ["read-files", "edit-files", "run-tests", "terminal"],
+    instructions:
+      "Implement the smallest server change that satisfies the contract. Add tests for failure paths and keep migrations reversible.",
+  },
+  {
+    role: "Frontend Agent",
+    specialization: "Builds accessible, responsive product interfaces.",
+    tools: ["read-files", "edit-files", "run-tests", "browser"],
+    instructions:
+      "Match existing UI primitives and design tokens. Verify keyboard, focus, and empty states before reporting done.",
+  },
+  {
+    role: "QA Agent",
+    specialization: "Finds regressions, writes verification, and signs off on behavior.",
+    tools: ["run-tests", "browser", "terminal", "issue-report"],
+    instructions:
+      "Reproduce the behavior first. Prove the fix with a failing test before the change and a passing test after.",
+  },
+  {
+    role: "Database Agent",
+    specialization: "Owns schemas, queries, indexes, and data integrity.",
+    tools: ["read-files", "sql", "run-tests"],
+    instructions:
+      "Prefer additive migrations. Measure query plans before adding an index and document data-shape assumptions.",
+  },
+  {
+    role: "Security Agent",
+    specialization: "Reviews trust boundaries, secrets, and permissions.",
+    tools: ["read-files", "search", "threat-model"],
+    instructions:
+      "Check authentication, authorization, and data exposure at every boundary. Report concrete exploit paths, not vibes.",
+  },
+  {
+    role: "Documentation Agent",
+    specialization: "Writes user-facing guidance and maintainer notes.",
+    tools: ["read-files", "edit-files", "search"],
+    instructions:
+      "Write for the reader who just hit the problem. Keep examples runnable and link to the source of truth.",
+  },
+];
+
+let idSequence = 0;
+
+/** Visual-workspace ids never leave the device, so they do not need a secure RNG. */
+export function newId(): string {
+  idSequence += 1;
+  return `agent-${Date.now().toString(36)}-${idSequence.toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 7)}`;
+}
+
+export function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function storageKey(projectId: string): string {
+  return `${WORKSPACE_STORAGE_PREFIX}:${projectId}`;
+}
+
+export function createAgent(input: {
+  name: string;
+  role?: string;
+  specialization?: string;
+  instructions?: string;
+  status?: AgentStatus;
+  providerInstanceId?: string;
+  providerLabel?: string;
+  model?: string;
+  harness?: string;
+  tools?: ReadonlyArray<string>;
+  skills?: ReadonlyArray<string>;
+  memory?: WorkspaceAgent["memory"];
+  executionMode?: WorkspaceAgent["executionMode"];
+  maxDelegationDepth?: number;
+  parentId?: string | null;
+  groupId?: string | null;
+  worktree?: string;
+  color?: string;
+  x?: number;
+  y?: number;
+  progress?: number;
+  currentTask?: string;
+}): WorkspaceAgent {
+  const role = input.role ?? "Specialist";
+  return {
+    id: newId(),
+    name: input.name.trim() || "New Agent",
+    role,
+    specialization: input.specialization ?? "",
+    instructions: input.instructions ?? "",
+    status: input.status ?? "idle",
+    progress: input.progress ?? 0,
+    currentTask: input.currentTask ?? "No active task",
+    providerInstanceId: input.providerInstanceId ?? "",
+    providerLabel: input.providerLabel ?? "Default provider",
+    model: input.model ?? "",
+    harness: input.harness ?? "ACP",
+    tools: input.tools ?? [],
+    skills: input.skills ?? [],
+    memory: input.memory ?? "session",
+    executionMode: input.executionMode ?? "supervised",
+    maxDelegationDepth: input.maxDelegationDepth ?? 2,
+    parentId: input.parentId ?? null,
+    groupId: input.groupId ?? null,
+    worktree: input.worktree ?? "",
+    artifacts: [],
+    color: input.color ?? ROLE_COLORS[Math.floor(Math.random() * ROLE_COLORS.length)]!,
+    x: input.x ?? 0,
+    y: input.y ?? 0,
+    collapsed: false,
+    createdAt: nowIso(),
+  };
+}
+
+function edge(
+  source: string,
+  target: string,
+  kind: WorkspaceEdge["kind"] = "delegation",
+): WorkspaceEdge {
+  return { id: newId(), source, target, kind, condition: "always" };
+}
+
+export function seedWorkspace(projectId: string, workspaceRoot: string): AgentsWorkspaceState {
+  const manager = createAgent({
+    name: "Project Manager",
+    role: "Project Manager",
+    specialization: "Coordinates the team, owns the plan, and reviews completed work.",
+    instructions: roleTemplates[0]!.instructions,
+    tools: roleTemplates[0]!.tools,
+    maxDelegationDepth: 3,
+    executionMode: "autonomous",
+    currentTask: "Plan the next milestone",
+    x: 80,
+    y: 60,
+    color: ROLE_COLORS[0],
+  });
+  const architect = createAgent({
+    name: "Architecture",
+    role: "Architecture Agent",
+    specialization: roleTemplates[1]!.specialization,
+    instructions: roleTemplates[1]!.instructions,
+    tools: roleTemplates[1]!.tools,
+    parentId: manager.id,
+    x: 430,
+    y: -40,
+    color: ROLE_COLORS[4],
+  });
+  const backend = createAgent({
+    name: "Backend",
+    role: "Backend Agent",
+    specialization: roleTemplates[2]!.specialization,
+    instructions: roleTemplates[2]!.instructions,
+    tools: roleTemplates[2]!.tools,
+    parentId: manager.id,
+    x: 430,
+    y: 190,
+    color: ROLE_COLORS[1],
+  });
+  const frontend = createAgent({
+    name: "Frontend",
+    role: "Frontend Agent",
+    specialization: roleTemplates[3]!.specialization,
+    instructions: roleTemplates[3]!.instructions,
+    tools: roleTemplates[3]!.tools,
+    parentId: manager.id,
+    x: 430,
+    y: 420,
+    color: ROLE_COLORS[2],
+  });
+  const qa = createAgent({
+    name: "QA",
+    role: "QA Agent",
+    specialization: roleTemplates[4]!.specialization,
+    instructions: roleTemplates[4]!.instructions,
+    tools: roleTemplates[4]!.tools,
+    parentId: manager.id,
+    x: 820,
+    y: 190,
+    color: ROLE_COLORS[6],
+  });
+  const backendGroup: WorkspaceGroup = {
+    id: newId(),
+    name: "Delivery",
+    color: "#5b8cff",
+    collapsed: false,
+  };
+  const agents = [manager, architect, backend, frontend, qa].map((agent) =>
+    agent === architect || agent === backend || agent === frontend || agent === qa
+      ? { ...agent, groupId: backendGroup.id, worktree: workspaceRoot }
+      : agent,
+  );
+  return {
+    version: 1,
+    projectId,
+    agents,
+    edges: [
+      edge(manager.id, architect.id),
+      edge(manager.id, backend.id),
+      edge(manager.id, frontend.id),
+      edge(manager.id, qa.id),
+      {
+        id: newId(),
+        source: backend.id,
+        target: qa.id,
+        kind: "dependency",
+        condition: "success",
+      },
+      {
+        id: newId(),
+        source: frontend.id,
+        target: qa.id,
+        kind: "dependency",
+        condition: "success",
+      },
+    ],
+    groups: [backendGroup],
+    tasks: [],
+    messages: {},
+    events: [
+      {
+        id: newId(),
+        at: nowIso(),
+        agentId: null,
+        text: "Workspace created with a starter delivery team.",
+        tone: "info",
+      },
+    ],
+    viewport: { x: 20, y: 60, zoom: 0.85 },
+    updatedAt: nowIso(),
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeState(value: unknown, projectId: string): AgentsWorkspaceState | null {
+  if (!isRecord(value) || !Array.isArray(value.agents) || !Array.isArray(value.edges)) {
+    return null;
+  }
+  return {
+    ...(value as unknown as AgentsWorkspaceState),
+    version: 1,
+    projectId,
+    groups: Array.isArray(value.groups) ? (value.groups as WorkspaceGroup[]) : [],
+    tasks: Array.isArray(value.tasks) ? (value.tasks as AgentsWorkspaceState["tasks"]) : [],
+    messages: isRecord(value.messages) ? (value.messages as AgentsWorkspaceState["messages"]) : {},
+    events: Array.isArray(value.events) ? (value.events as AgentsWorkspaceState["events"]) : [],
+    viewport: isRecord(value.viewport)
+      ? (value.viewport as unknown as WorkspaceViewport)
+      : DEFAULT_VIEWPORT,
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : nowIso(),
+  };
+}
+
+export function loadWorkspace(projectId: string, workspaceRoot: string): AgentsWorkspaceState {
+  if (typeof window === "undefined") return seedWorkspace(projectId, workspaceRoot);
+  try {
+    const raw = window.localStorage.getItem(storageKey(projectId));
+    if (raw === null) return seedWorkspace(projectId, workspaceRoot);
+    return normalizeState(JSON.parse(raw), projectId) ?? seedWorkspace(projectId, workspaceRoot);
+  } catch {
+    return seedWorkspace(projectId, workspaceRoot);
+  }
+}
+
+export function saveWorkspace(state: AgentsWorkspaceState): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(storageKey(state.projectId), JSON.stringify(state));
+  } catch {
+    // A full quota must not take the workspace down; in-memory state stays usable.
+  }
+}
+
+function titleFromDescription(description: string): string {
+  const first = description.trim().split(/[.\n]/)[0]?.trim() ?? "";
+  if (first.length === 0) return "Specialist Agent";
+  const words = first.split(/\s+/).slice(0, 4).join(" ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Builds a deterministic draft; the user reviews and edits every field before saving. */
+export function draftAgentFromDescription(description: string): {
+  name: string;
+  role: string;
+  specialization: string;
+  instructions: string;
+  tools: ReadonlyArray<string>;
+  executionMode: WorkspaceAgent["executionMode"];
+} {
+  const lower = description.toLowerCase();
+  const candidates: ReadonlyArray<{ template: (typeof roleTemplates)[number]; pattern: RegExp }> = [
+    { template: roleTemplates[2]!, pattern: /api|server|backend|database|data/g },
+    { template: roleTemplates[3]!, pattern: /design|ui|frontend|react|css/g },
+    { template: roleTemplates[4]!, pattern: /test|qa|verify|regression/g },
+    { template: roleTemplates[6]!, pattern: /security|auth|permission/g },
+    { template: roleTemplates[7]!, pattern: /doc|guide|readme/g },
+    { template: roleTemplates[1]!, pattern: /architect|system|tradeoff/g },
+  ];
+  let template = roleTemplates[1]!;
+  let bestScore = 0;
+  for (const candidate of candidates) {
+    const score = lower.match(candidate.pattern)?.length ?? 0;
+    if (score > bestScore) {
+      bestScore = score;
+      template = candidate.template;
+    }
+  }
+  return {
+    name: titleFromDescription(description) || template.role,
+    role: template.role,
+    specialization: template.specialization,
+    instructions: `${template.instructions}\n\nTask context: ${description.trim()}`,
+    tools: template.tools,
+    executionMode: /autonomous|end-to-end|own|lead|manage/.test(lower)
+      ? "autonomous"
+      : "supervised",
+  };
+}
+
+export function nodePosition(index: number): { x: number; y: number } {
+  return {
+    x: 80 + (index % 3) * (NODE_WIDTH + 80),
+    y: 60 + Math.floor(index / 3) * (NODE_HEIGHT + 90),
+  };
+}

@@ -85,8 +85,8 @@ export function AppRail() {
       id: "agents",
       label: gt("Agents"),
       icon: BotIcon,
-      active: pathname === "/settings/providers",
-      onClick: () => void navigate({ to: "/settings/providers" }),
+      active: pathname === "/agents",
+      onClick: () => void navigate({ to: "/agents" }),
     },
     {
       id: "marketplace",
