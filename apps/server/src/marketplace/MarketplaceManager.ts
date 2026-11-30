@@ -1,0 +1,1150 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Marketplace installers own the app library files and provider boundaries.
+// @effect-diagnostics globalDate:off
+// @effect-diagnostics globalFetch:off
+// @effect-diagnostics globalTimers:off
+// @effect-diagnostics globalJsonInEffect:off
+// @effect-diagnostics catchToIgnore:off
+// @effect-diagnostics effectFnOpportunity:off
+// @effect-diagnostics anyUnknownInErrorContext:off
+// @effect-diagnostics missingEffectError:off
+// @effect-diagnostics missingEffectContext:off
+/* eslint-disable t3code/prefer-effect-fn -- service methods retain Effect.gen for readability */
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import {
+  MarketplaceError,
+  type MarketplaceInstallInput,
+  type MarketplaceInstallation,
+  type MarketplaceItem,
+  type MarketplaceSnapshot,
+  type MarketplaceTestResult,
+  type MarketplaceTool,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { findMarketplaceItem, MARKETPLACE_CATALOG } from "./catalog.ts";
+
+const STATE_FILE_NAME = "marketplace-state.json";
+const SKILL_FILE_NAME = "SKILL.md";
+const MAX_HEALTH_MESSAGE = 300;
+
+interface StoredInstallation {
+  readonly itemId: string;
+  readonly version: string | null;
+  readonly installedAt: string;
+  readonly updatedAt: string;
+  readonly enabled: boolean;
+  readonly scope: MarketplaceInstallInput["scope"];
+  readonly projectIds: ReadonlyArray<string>;
+  readonly agentIds: ReadonlyArray<string>;
+  readonly health: MarketplaceInstallation["health"];
+  readonly healthMessage: string | null;
+  readonly accountLabel: string | null;
+  readonly configuredCredentialKeys: ReadonlyArray<string>;
+  readonly tools: ReadonlyArray<MarketplaceTool & { readonly enabled: boolean }>;
+  readonly lastCheckedAt: string | null;
+}
+
+interface MarketplaceState {
+  readonly version: 1;
+  readonly installations: Readonly<Record<string, StoredInstallation>>;
+}
+
+interface ManagerOptions {
+  readonly homeDirectory?: string;
+  readonly dataDirectory?: string;
+}
+
+interface IntegrationCheck {
+  readonly accountLabel: string;
+  readonly message: string | null;
+}
+
+const EMPTY_STATE: MarketplaceState = { version: 1, installations: {} };
+
+function dataDirectoryOf(options: ManagerOptions): string {
+  return (
+    options.dataDirectory ??
+    process.env.T3CODE_HOME?.trim() ??
+    NodePath.join(options.homeDirectory ?? NodeOS.homedir(), ".t3")
+  );
+}
+
+function libraryDirectoryOf(options: ManagerOptions): string {
+  return NodePath.join(dataDirectoryOf(options), "library");
+}
+
+function statePathOf(options: ManagerOptions): string {
+  return NodePath.join(libraryDirectoryOf(options), STATE_FILE_NAME);
+}
+
+function slugOf(itemId: string): string {
+  return itemId.slice(itemId.indexOf(":") + 1).replace(/[^a-zA-Z0-9._-]+/g, "-");
+}
+
+function installationKey(itemId: string): string {
+  return `marketplace-${slugOf(itemId)}`;
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function errorDetail(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+function bounded(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.length > MAX_HEALTH_MESSAGE
+    ? `${trimmed.slice(0, MAX_HEALTH_MESSAGE - 1)}…`
+    : trimmed;
+}
+
+function stringField(value: unknown, key: string): string | null {
+  if (value === null || typeof value !== "object") return null;
+  const field = Reflect.get(value, key);
+  return typeof field === "string" && field.trim().length > 0 ? field.trim() : null;
+}
+
+function booleanField(value: unknown, key: string): boolean {
+  return value !== null && typeof value === "object" && Reflect.get(value, key) === true;
+}
+
+function parseCredentials(input: ReadonlyArray<{ readonly key: string; readonly value: string }>) {
+  const values: Record<string, string> = {};
+  for (const entry of input) {
+    const value = entry.value.trim();
+    if (value !== "") values[entry.key] = value;
+  }
+  return values;
+}
+
+async function readJson(path: string): Promise<unknown> {
+  try {
+    return JSON.parse(await NodeFSP.readFile(path, "utf8")) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await NodeFSP.access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function writeJson(path: string, value: unknown, mode = 0o600): Promise<void> {
+  await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
+  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
+  await NodeFSP.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
+    encoding: "utf8",
+    mode,
+  });
+  await NodeFSP.rename(temporary, path);
+  await NodeFSP.chmod(path, mode).catch(() => undefined);
+}
+
+async function readState(options: ManagerOptions): Promise<MarketplaceState> {
+  const parsed = await readJson(statePathOf(options));
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY_STATE;
+  const installations = Reflect.get(parsed, "installations");
+  if (installations === null || typeof installations !== "object" || Array.isArray(installations)) {
+    return EMPTY_STATE;
+  }
+  return {
+    version: 1,
+    installations: installations as Readonly<Record<string, StoredInstallation>>,
+  };
+}
+
+async function writeState(options: ManagerOptions, state: MarketplaceState): Promise<void> {
+  await writeJson(statePathOf(options), state);
+}
+
+function toInstallation(
+  item: MarketplaceItem,
+  stored: StoredInstallation | undefined,
+): MarketplaceInstallation | null {
+  if (stored === undefined) return null;
+  return {
+    itemId: item.id,
+    version: stored.version,
+    installedAt: stored.installedAt,
+    updatedAt: stored.updatedAt,
+    enabled: stored.enabled,
+    scope: stored.scope,
+    projectIds: [...stored.projectIds],
+    agentIds: [...stored.agentIds],
+    health: stored.health,
+    healthMessage: stored.healthMessage,
+    accountLabel: stored.accountLabel,
+    configuredCredentialKeys: [...stored.configuredCredentialKeys],
+    tools: stored.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      enabled: tool.enabled,
+    })),
+    updateAvailable: item.version !== null && stored.version !== item.version,
+    lastCheckedAt: stored.lastCheckedAt,
+  };
+}
+
+function makeSnapshot(
+  options: ManagerOptions,
+  state: MarketplaceState,
+  items: ReadonlyArray<MarketplaceItem> = MARKETPLACE_CATALOG,
+): MarketplaceSnapshot {
+  return {
+    items: items.map((item) => ({
+      ...item,
+      installation: toInstallation(item, state.installations[item.id]),
+    })),
+    libraryPath: libraryDirectoryOf(options),
+    checkedAt: nowIso(),
+  };
+}
+
+async function fetchJson(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 12_000,
+): Promise<{ readonly status: number; readonly body: unknown }> {
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  } catch {
+    throw new Error("The provider could not be reached.");
+  }
+  let body: unknown = null;
+  try {
+    body = (await response.json()) as unknown;
+  } catch {
+    body = null;
+  }
+  return { status: response.status, body };
+}
+
+function requireOk(status: number, body: unknown, provider: string): void {
+  if (status < 200 || status >= 300) {
+    const detail = stringField(body, "message") ?? stringField(body, "error_description");
+    throw new Error(
+      detail === null
+        ? `${provider} rejected the credential (HTTP ${status}).`
+        : `${provider} rejected the credential: ${detail}`,
+    );
+  }
+}
+
+async function testIntegration(item: MarketplaceItem, token: string): Promise<IntegrationCheck> {
+  switch (item.id) {
+    case "integration:github": {
+      const response = await fetchJson("https://api.github.com/user", {
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "User-Agent": "Nexus-Marketplace",
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      });
+      requireOk(response.status, response.body, "GitHub");
+      const login = stringField(response.body, "login");
+      if (login === null) throw new Error("GitHub did not return an account identity.");
+      return { accountLabel: `@${login}`, message: "Connected to GitHub." };
+    }
+    case "integration:gitlab": {
+      const response = await fetchJson("https://gitlab.com/api/v4/user", {
+        headers: { "PRIVATE-TOKEN": token, Accept: "application/json" },
+      });
+      requireOk(response.status, response.body, "GitLab");
+      const username = stringField(response.body, "username");
+      if (username === null) throw new Error("GitLab did not return an account identity.");
+      return { accountLabel: `@${username}`, message: "Connected to GitLab." };
+    }
+    case "integration:slack": {
+      const response = await fetchJson("https://slack.com/api/auth.test", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+      });
+      requireOk(response.status, response.body, "Slack");
+      if (!booleanField(response.body, "ok")) {
+        throw new Error(stringField(response.body, "error") ?? "Slack rejected the bot token.");
+      }
+      const team = stringField(response.body, "team");
+      const user = stringField(response.body, "user");
+      if (team === null && user === null) throw new Error("Slack did not return a workspace.");
+      return {
+        accountLabel: [team, user === null ? null : `@${user}`].filter(Boolean).join(" · "),
+        message: "Connected to Slack.",
+      };
+    }
+    case "integration:discord": {
+      const response = await fetchJson("https://discord.com/api/v10/users/@me", {
+        headers: { Authorization: `Bot ${token}`, Accept: "application/json" },
+      });
+      requireOk(response.status, response.body, "Discord");
+      const username = stringField(response.body, "username");
+      if (username === null) throw new Error("Discord did not return a bot identity.");
+      return { accountLabel: `@${username}`, message: "Connected to Discord." };
+    }
+    case "integration:telegram": {
+      const response = await fetchJson(
+        `https://api.telegram.org/bot${encodeURIComponent(token)}/getMe`,
+        { headers: { Accept: "application/json" } },
+      );
+      requireOk(response.status, response.body, "Telegram");
+      if (!booleanField(response.body, "ok")) throw new Error("Telegram rejected the bot token.");
+      const result =
+        response.body !== null && typeof response.body === "object"
+          ? Reflect.get(response.body, "result")
+          : null;
+      const username = stringField(result, "username");
+      const name = stringField(result, "first_name");
+      if (username === null && name === null) {
+        throw new Error("Telegram did not return a bot identity.");
+      }
+      return {
+        accountLabel: (username === null ? name : `@${username}`) as string,
+        message: "Connected to Telegram.",
+      };
+    }
+    case "integration:notion": {
+      const response = await fetchJson("https://api.notion.com/v1/users/me", {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Notion-Version": "2022-06-28",
+          Accept: "application/json",
+        },
+      });
+      requireOk(response.status, response.body, "Notion");
+      const name = stringField(response.body, "name");
+      const type = stringField(response.body, "type");
+      return {
+        accountLabel: name ?? type ?? "Notion integration",
+        message: "Connected to Notion.",
+      };
+    }
+    case "integration:linear": {
+      const response = await fetchJson("https://api.linear.app/graphql", {
+        method: "POST",
+        headers: {
+          Authorization: token,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ query: "query MarketplaceViewer { viewer { name email } }" }),
+      });
+      requireOk(response.status, response.body, "Linear");
+      const data =
+        response.body !== null && typeof response.body === "object"
+          ? Reflect.get(response.body, "data")
+          : null;
+      const viewer = data !== null && typeof data === "object" ? Reflect.get(data, "viewer") : null;
+      const name = stringField(viewer, "name") ?? stringField(viewer, "email");
+      if (name === null) throw new Error("Linear did not return a viewer identity.");
+      return { accountLabel: name, message: "Connected to Linear." };
+    }
+    default:
+      throw new Error("This integration does not have a connection test yet.");
+  }
+}
+
+interface RpcMessage {
+  readonly id?: number;
+  readonly result?: unknown;
+  readonly error?: unknown;
+}
+
+function parseMcpResponse(message: RpcMessage): {
+  readonly id: number;
+  readonly result: unknown;
+  readonly error: unknown;
+} | null {
+  return typeof message.id === "number"
+    ? { id: message.id, result: message.result, error: message.error }
+    : null;
+}
+
+function decodeTools(result: unknown): MarketplaceTool[] {
+  if (result === null || typeof result !== "object") return [];
+  const tools = Reflect.get(result, "tools");
+  if (!Array.isArray(tools)) return [];
+  return tools.flatMap((tool): MarketplaceTool[] => {
+    const name = stringField(tool, "name");
+    if (name === null) return [];
+    return [{ name, description: stringField(tool, "description") }];
+  });
+}
+
+async function runStdioHandshake(
+  command: string,
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string>>,
+): Promise<ReadonlyArray<MarketplaceTool>> {
+  const executable =
+    HostProcess.Platform.defaultValue() === "win32" && (command === "npx" || command === "npm")
+      ? `${command}.cmd`
+      : command;
+  const child = NodeChildProcess.spawn(executable, [...args], {
+    env: { ...process.env, ...env },
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  child.stdin.setDefaultEncoding("utf8");
+  child.stdout.setEncoding("utf8");
+
+  return await new Promise<ReadonlyArray<MarketplaceTool>>((resolve, reject) => {
+    let settled = false;
+    let buffer = "";
+    const finish = (outcome: ReadonlyArray<MarketplaceTool> | Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill();
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+    };
+    const send = (message: unknown) => {
+      child.stdin.write(`${JSON.stringify(message)}\n`);
+    };
+    const timer = setTimeout(
+      () => finish(new Error("The MCP server did not answer the connection test in time.")),
+      20_000,
+    );
+    child.on("error", () => finish(new Error("The MCP server command could not be started.")));
+    child.on("exit", (code) => {
+      if (!settled)
+        finish(new Error(`The MCP server exited before responding (code ${code ?? "?"}).`));
+    });
+    child.stdout.on("data", (chunk: string) => {
+      buffer += chunk;
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (line !== "") {
+          let parsed: RpcMessage | null = null;
+          try {
+            parsed = JSON.parse(line) as RpcMessage;
+          } catch {
+            parsed = null;
+          }
+          if (parsed !== null) {
+            const response = parseMcpResponse(parsed);
+            if (response !== null && response.id === 1) {
+              if (response.error !== undefined) {
+                finish(new Error("The MCP server rejected the initialize handshake."));
+              } else {
+                send({ jsonrpc: "2.0", method: "notifications/initialized" });
+                send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+              }
+            } else if (response !== null && response.id === 2) {
+              if (response.error !== undefined) {
+                finish(new Error("The MCP server did not expose a tool list."));
+              } else {
+                finish(decodeTools(response.result));
+              }
+            }
+          }
+        }
+        newline = buffer.indexOf("\n");
+      }
+    });
+    send({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "nexus-marketplace", version: "1.0.0" },
+      },
+    });
+  });
+}
+
+async function runHttpHandshake(
+  url: string,
+  headers: Readonly<Record<string, string>>,
+): Promise<ReadonlyArray<MarketplaceTool>> {
+  const response = await fetchJson(
+    url,
+    {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "nexus-marketplace", version: "1.0.0" },
+        },
+      }),
+    },
+    20_000,
+  );
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`The MCP server rejected the connection (HTTP ${response.status}).`);
+  }
+  const result =
+    response.body !== null && typeof response.body === "object"
+      ? Reflect.get(response.body, "result")
+      : null;
+  if (result === null) throw new Error("The MCP server did not complete the initialize handshake.");
+  throw new Error(
+    "The remote MCP server initialized, but this build only performs full tool discovery over stdio.",
+  );
+}
+
+export class MarketplaceManager extends Context.Service<
+  MarketplaceManager,
+  {
+    readonly list: () => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+    readonly install: (
+      input: MarketplaceInstallInput,
+    ) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+    readonly configure: (input: {
+      readonly itemId: string;
+      readonly configuration: MarketplaceInstallInput["configuration"];
+      readonly credentials: MarketplaceInstallInput["credentials"];
+    }) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+    readonly assign: (input: {
+      readonly itemId: string;
+      readonly scope: MarketplaceInstallInput["scope"];
+      readonly projectIds: ReadonlyArray<string>;
+      readonly agentIds: ReadonlyArray<string>;
+    }) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+    readonly setEnabled: (input: {
+      readonly itemId: string;
+      readonly enabled: boolean;
+    }) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+    readonly setTool: (input: {
+      readonly itemId: string;
+      readonly toolName: string;
+      readonly enabled: boolean;
+    }) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+    readonly test: (itemId: string) => Effect.Effect<MarketplaceTestResult, MarketplaceError>;
+    readonly update: (itemId: string) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+    readonly uninstall: (itemId: string) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+  }
+>()("t3/marketplace/MarketplaceManager") {}
+
+const make = (options: ManagerOptions = {}) =>
+  Effect.gen(function* () {
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const writePermit = yield* Semaphore.make(1);
+    const library = libraryDirectoryOf(options);
+    const skillsDirectory = NodePath.join(library, "skills");
+    const disabledDirectory = NodePath.join(library, ".marketplace-disabled");
+    const templatesDirectory = NodePath.join(library, "agent-templates");
+    const mcpConfigPath = NodePath.join(library, "mcp.json");
+
+    const fsEffect = <A>(operation: () => Promise<A>) =>
+      Effect.tryPromise({
+        try: operation,
+        catch: (cause) =>
+          new MarketplaceError({
+            detail: bounded(errorDetail(cause)) || "Marketplace operation failed.",
+          }),
+      });
+
+    const readInstallation = (itemId: string) =>
+      Effect.map(
+        Effect.promise(() => readState(options)),
+        (state) => state.installations[itemId],
+      );
+
+    const saveSecret = (itemId: string, credentials: Readonly<Record<string, string>>) =>
+      Effect.gen(function* () {
+        const bytes = new TextEncoder().encode(JSON.stringify(credentials));
+        yield* secrets.set(installationKey(itemId), bytes).pipe(
+          Effect.mapError(
+            () =>
+              new MarketplaceError({
+                detail: "Could not store the credential in the secure secret store.",
+              }),
+          ),
+        );
+      });
+
+    const readSecret = (itemId: string) =>
+      secrets.get(installationKey(itemId)).pipe(
+        Effect.map((value) =>
+          Option.match(value, {
+            onNone: () => null,
+            onSome: (bytes) => {
+              try {
+                const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+                return parsed === null || typeof parsed !== "object"
+                  ? null
+                  : (parsed as Record<string, string>);
+              } catch {
+                return null;
+              }
+            },
+          }),
+        ),
+        Effect.mapError(
+          () =>
+            new MarketplaceError({
+              detail: "Could not read the integration credential from the secure secret store.",
+            }),
+        ),
+      );
+
+    const removeSecret = (itemId: string) =>
+      secrets.remove(installationKey(itemId)).pipe(Effect.catch(() => Effect.void));
+
+    const readMcpConfig = async (): Promise<Record<string, unknown>> => {
+      const parsed = await readJson(mcpConfigPath);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const record = parsed as Record<string, unknown>;
+      const servers =
+        record.mcpServers !== null &&
+        typeof record.mcpServers === "object" &&
+        !Array.isArray(record.mcpServers)
+          ? (record.mcpServers as Record<string, unknown>)
+          : {};
+      return { ...record, mcpServers: servers };
+    };
+
+    const writeMcpServer = async (
+      item: MarketplaceItem,
+      credentials: Readonly<Record<string, string>>,
+      enabled: boolean,
+    ): Promise<void> => {
+      if (item.mcp === null) throw new Error("The catalog item has no MCP configuration.");
+      const config = await readMcpConfig();
+      const servers = config.mcpServers as Record<string, unknown>;
+      const env: Record<string, string> = {};
+      for (const required of item.mcp.requiredEnv) {
+        const value = credentials[required.key];
+        if (value !== undefined) env[required.key] = value;
+      }
+      servers[slugOf(item.id)] = {
+        ...(item.mcp.transport === "stdio"
+          ? {
+              command: item.mcp.command,
+              args: [...item.mcp.args],
+              ...(Object.keys(env).length > 0 ? { env } : {}),
+            }
+          : { type: item.mcp.transport, url: item.mcp.url }),
+        disabled: !enabled,
+      };
+      await writeJson(mcpConfigPath, config);
+    };
+
+    const removeMcpServer = async (itemId: string): Promise<void> => {
+      const config = await readMcpConfig();
+      const servers = config.mcpServers as Record<string, unknown>;
+      delete servers[slugOf(itemId)];
+      await writeJson(mcpConfigPath, config);
+    };
+
+    const skillDirectory = async (itemId: string): Promise<string> => {
+      const slug = slugOf(itemId);
+      const active = NodePath.join(skillsDirectory, slug);
+      if (await pathExists(active)) return active;
+      return NodePath.join(disabledDirectory, slug);
+    };
+
+    const writeSkill = async (item: MarketplaceItem): Promise<void> => {
+      if (item.skill === null) throw new Error("The catalog item has no skill files.");
+      const root = NodePath.join(skillsDirectory, slugOf(item.id));
+      await NodeFSP.rm(root, { recursive: true, force: true });
+      for (const file of item.skill.files) {
+        const target = NodePath.resolve(root, file.path);
+        const relative = NodePath.relative(root, target);
+        if (relative.startsWith("..") || NodePath.isAbsolute(relative)) {
+          throw new Error("The skill package contains an unsafe file path.");
+        }
+        await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
+        await NodeFSP.writeFile(target, file.contents, "utf8");
+      }
+      await NodeFSP.rm(NodePath.join(disabledDirectory, slugOf(item.id)), {
+        recursive: true,
+        force: true,
+      });
+    };
+
+    const setSkillEnabled = async (itemId: string, enabled: boolean): Promise<void> => {
+      const slug = slugOf(itemId);
+      const active = NodePath.join(skillsDirectory, slug);
+      const disabled = NodePath.join(disabledDirectory, slug);
+      if (enabled) {
+        if (!(await pathExists(active)) && (await pathExists(disabled))) {
+          await NodeFSP.mkdir(skillsDirectory, { recursive: true });
+          await NodeFSP.rename(disabled, active);
+        }
+      } else if (await pathExists(active)) {
+        await NodeFSP.mkdir(disabledDirectory, { recursive: true });
+        await NodeFSP.rm(disabled, { recursive: true, force: true });
+        await NodeFSP.rename(active, disabled);
+      }
+    };
+
+    const removeSkill = async (itemId: string): Promise<void> => {
+      const slug = slugOf(itemId);
+      await NodeFSP.rm(NodePath.join(skillsDirectory, slug), { recursive: true, force: true });
+      await NodeFSP.rm(NodePath.join(disabledDirectory, slug), { recursive: true, force: true });
+    };
+
+    const writeTemplate = async (item: MarketplaceItem): Promise<void> => {
+      if (item.agentTemplate === null) throw new Error("The catalog item has no agent template.");
+      const payload = {
+        id: item.id,
+        name: item.name,
+        version: item.version,
+        ...item.agentTemplate,
+      } satisfies Record<string, unknown>;
+      await writeJson(NodePath.join(templatesDirectory, `${slugOf(item.id)}.json`), payload);
+    };
+
+    const removeTemplate = async (itemId: string): Promise<void> => {
+      const active = NodePath.join(templatesDirectory, `${slugOf(itemId)}.json`);
+      await NodeFSP.rm(active, { force: true });
+    };
+
+    const discoverMcpTools = Effect.fn("MarketplaceManager.discoverMcpTools")(function* (
+      item: MarketplaceItem,
+      credentials: Readonly<Record<string, string>>,
+    ) {
+      if (item.mcp === null) {
+        return yield* new MarketplaceError({ detail: "This resource has no MCP configuration." });
+      }
+      const tools = yield* fsEffect(async () => {
+        if (item.mcp?.transport === "stdio") {
+          if (item.mcp.command === null) {
+            throw new Error("The MCP server has no command to start.");
+          }
+          return runStdioHandshake(item.mcp.command, item.mcp.args, credentials);
+        }
+        if (item.mcp?.url === null || item.mcp?.url === undefined) {
+          throw new Error("The remote MCP server has no URL.");
+        }
+        return runHttpHandshake(item.mcp.url, {});
+      });
+      return [...tools];
+    });
+
+    const runIntegrationTest = Effect.fn("MarketplaceManager.runIntegrationTest")(function* (
+      item: MarketplaceItem,
+      token: string,
+    ) {
+      return yield* fsEffect(() => testIntegration(item, token));
+    });
+
+    const saveUpdatedState = (
+      itemId: string,
+      update: (current: StoredInstallation | undefined) => StoredInstallation | null,
+    ) =>
+      writePermit.withPermits(1)(
+        Effect.gen(function* () {
+          const state = yield* fsEffect(() => readState(options));
+          const current = state.installations[itemId];
+          const next = update(current);
+          const installations = { ...state.installations };
+          if (next === null) delete installations[itemId];
+          else installations[itemId] = next;
+          yield* fsEffect(() => writeState(options, { version: 1, installations }));
+          return makeSnapshot(options, { version: 1, installations });
+        }),
+      );
+
+    const list: MarketplaceManager["Service"]["list"] = () =>
+      Effect.gen(function* () {
+        const state = yield* fsEffect(() => readState(options));
+        return makeSnapshot(options, state);
+      });
+
+    const install: MarketplaceManager["Service"]["install"] = (input) =>
+      Effect.gen(function* () {
+        const item = findMarketplaceItem(input.itemId);
+        if (item === undefined) {
+          return yield* new MarketplaceError({ detail: "This marketplace item no longer exists." });
+        }
+        const credentials = parseCredentials(input.credentials);
+        let health: StoredInstallation["health"] =
+          item.category === "integration" || item.category === "mcp" ? "needs-setup" : "ready";
+        let healthMessage: string | null = null;
+        let accountLabel: string | null = null;
+        let tools: StoredInstallation["tools"] = [];
+
+        if (item.category === "integration") {
+          const token = credentials.token;
+          if (token !== undefined) {
+            const checked = yield* runIntegrationTest(item, token);
+            yield* saveSecret(item.id, credentials);
+            health = "connected";
+            healthMessage = checked.message;
+            accountLabel = checked.accountLabel;
+          }
+        }
+
+        if (item.category === "mcp") {
+          if (Object.keys(credentials).length > 0) {
+            yield* saveSecret(item.id, credentials);
+          }
+          yield* fsEffect(() => writeMcpServer(item, credentials, true));
+          const missing = item.mcp?.requiredEnv.filter(
+            (field) => field.required && credentials[field.key] === undefined,
+          );
+          if ((missing?.length ?? 0) > 0) {
+            health = "needs-setup";
+            healthMessage = `Missing ${missing?.map((field) => field.label).join(", ")}.`;
+          } else {
+            health = "ready";
+            healthMessage = "Configuration saved. Test the server to discover tools.";
+          }
+        }
+
+        if (item.category === "skill") {
+          yield* fsEffect(() => writeSkill(item));
+          healthMessage = "Installed in the shared app skill library.";
+        }
+
+        if (item.category === "agent-template") {
+          yield* fsEffect(() => writeTemplate(item));
+          healthMessage = "Template installed. Assign its recommended capabilities before use.";
+        }
+
+        const timestamp = nowIso();
+        const snapshot = yield* saveUpdatedState(item.id, (current) => ({
+          itemId: item.id,
+          version: item.version,
+          installedAt: current?.installedAt ?? timestamp,
+          updatedAt: timestamp,
+          enabled: true,
+          scope: input.scope,
+          projectIds: [...input.projectIds],
+          agentIds: [...input.agentIds],
+          health,
+          healthMessage,
+          accountLabel,
+          configuredCredentialKeys: Object.keys(credentials),
+          tools,
+          lastCheckedAt: health === "connected" ? timestamp : null,
+        }));
+        return snapshot;
+      });
+
+    const configure: MarketplaceManager["Service"]["configure"] = (input) =>
+      Effect.gen(function* () {
+        const item = findMarketplaceItem(input.itemId);
+        if (item === undefined) {
+          return yield* new MarketplaceError({ detail: "This marketplace item no longer exists." });
+        }
+        const current = yield* readInstallation(item.id);
+        if (current === undefined) {
+          return yield* new MarketplaceError({
+            detail: "Install this resource before configuring it.",
+          });
+        }
+        const provided = parseCredentials(input.credentials);
+        const storedSecret = yield* readSecret(item.id);
+        const credentials =
+          storedSecret === null ? { ...provided } : { ...storedSecret, ...provided };
+        let health = current.health;
+        let healthMessage = current.healthMessage;
+        let accountLabel = current.accountLabel;
+        let lastCheckedAt = current.lastCheckedAt;
+
+        if (item.category === "integration") {
+          if (provided.token === undefined) {
+            return yield* new MarketplaceError({
+              detail: "Enter a new credential to reconnect this integration.",
+            });
+          }
+          const checked = yield* runIntegrationTest(item, provided.token);
+          yield* saveSecret(item.id, credentials);
+          health = "connected";
+          healthMessage = checked.message;
+          accountLabel = checked.accountLabel;
+          lastCheckedAt = nowIso();
+        } else if (item.category === "mcp") {
+          yield* saveSecret(item.id, credentials);
+          yield* fsEffect(() => writeMcpServer(item, credentials, current.enabled));
+          health = "ready";
+          healthMessage = "Configuration saved. Test the server to discover tools.";
+        } else if (item.category === "skill") {
+          yield* fsEffect(() => writeSkill(item));
+          health = "ready";
+          healthMessage = "Skill files refreshed.";
+        } else {
+          yield* fsEffect(() => writeTemplate(item));
+          health = "ready";
+          healthMessage = "Template configuration refreshed.";
+        }
+
+        return yield* saveUpdatedState(item.id, (stored) =>
+          stored === undefined
+            ? null
+            : {
+                ...stored,
+                updatedAt: nowIso(),
+                health,
+                healthMessage,
+                accountLabel,
+                configuredCredentialKeys: Object.keys(credentials),
+                lastCheckedAt,
+              },
+        );
+      });
+
+    const assign: MarketplaceManager["Service"]["assign"] = (input) =>
+      Effect.gen(function* () {
+        const current = yield* readInstallation(input.itemId);
+        if (current === undefined) {
+          return yield* new MarketplaceError({ detail: "This resource is not installed." });
+        }
+        return yield* saveUpdatedState(input.itemId, (stored) =>
+          stored === undefined
+            ? null
+            : {
+                ...stored,
+                updatedAt: nowIso(),
+                scope: input.scope,
+                projectIds: [...input.projectIds],
+                agentIds: [...input.agentIds],
+              },
+        );
+      });
+
+    const setEnabled: MarketplaceManager["Service"]["setEnabled"] = (input) =>
+      Effect.gen(function* () {
+        const item = findMarketplaceItem(input.itemId);
+        const current = yield* readInstallation(input.itemId);
+        if (item === undefined || current === undefined) {
+          return yield* new MarketplaceError({ detail: "This resource is not installed." });
+        }
+        if (item.category === "mcp") {
+          const credentials = (yield* readSecret(item.id)) ?? {};
+          yield* fsEffect(() => writeMcpServer(item, credentials, input.enabled));
+        } else if (item.category === "skill") {
+          yield* fsEffect(() => setSkillEnabled(item.id, input.enabled));
+        }
+        return yield* saveUpdatedState(input.itemId, (stored) =>
+          stored === undefined
+            ? null
+            : {
+                ...stored,
+                updatedAt: nowIso(),
+                enabled: input.enabled,
+                health: input.enabled
+                  ? stored.health === "disabled"
+                    ? "ready"
+                    : stored.health
+                  : "disabled",
+                healthMessage: input.enabled
+                  ? stored.healthMessage
+                  : "Disabled in the marketplace.",
+              },
+        );
+      });
+
+    const setTool: MarketplaceManager["Service"]["setTool"] = (input) =>
+      Effect.gen(function* () {
+        const current = yield* readInstallation(input.itemId);
+        if (current === undefined) {
+          return yield* new MarketplaceError({ detail: "This MCP server is not installed." });
+        }
+        if (!current.tools.some((tool) => tool.name === input.toolName)) {
+          return yield* new MarketplaceError({ detail: "The server did not discover that tool." });
+        }
+        return yield* saveUpdatedState(input.itemId, (stored) =>
+          stored === undefined
+            ? null
+            : {
+                ...stored,
+                updatedAt: nowIso(),
+                tools: stored.tools.map((tool) =>
+                  tool.name === input.toolName ? { ...tool, enabled: input.enabled } : tool,
+                ),
+              },
+        );
+      });
+
+    const test: MarketplaceManager["Service"]["test"] = (itemId) =>
+      Effect.gen(function* () {
+        const item = findMarketplaceItem(itemId);
+        const current = yield* readInstallation(itemId);
+        if (item === undefined || current === undefined) {
+          return yield* new MarketplaceError({ detail: "This resource is not installed." });
+        }
+        if (!current.enabled) {
+          return {
+            health: "disabled" as const,
+            message: "Enable this resource before testing it.",
+            accountLabel: current.accountLabel,
+            tools: current.tools,
+            checkedAt: nowIso(),
+          };
+        }
+
+        let result: MarketplaceTestResult;
+        if (item.category === "integration") {
+          const credentials = yield* readSecret(item.id);
+          const token = credentials?.token;
+          if (token === undefined) {
+            result = {
+              health: "needs-setup",
+              message: "Add a credential to connect this integration.",
+              accountLabel: null,
+              tools: [],
+              checkedAt: nowIso(),
+            };
+          } else {
+            const checked = yield* runIntegrationTest(item, token);
+            result = {
+              health: "connected",
+              message: checked.message,
+              accountLabel: checked.accountLabel,
+              tools: [],
+              checkedAt: nowIso(),
+            };
+          }
+        } else if (item.category === "mcp") {
+          const credentials = (yield* readSecret(item.id)) ?? {};
+          const discovered = yield* discoverMcpTools(item, credentials);
+          const previous = new Map(current.tools.map((tool) => [tool.name, tool.enabled]));
+          result = {
+            health: "connected",
+            message:
+              discovered.length === 0
+                ? "Connected, but the server reported no tools."
+                : `Connected. Discovered ${discovered.length} tool${discovered.length === 1 ? "" : "s"}.`,
+            accountLabel: null,
+            tools: discovered.map((tool) => ({
+              ...tool,
+              enabled:
+                previous.get(tool.name) ??
+                current.tools.find((entry) => entry.name === tool.name)?.enabled ??
+                true,
+            })),
+            checkedAt: nowIso(),
+          };
+        } else if (item.category === "skill") {
+          const directory = yield* fsEffect(() => skillDirectory(item.id));
+          const exists = yield* fsEffect(() =>
+            pathExists(NodePath.join(directory, SKILL_FILE_NAME)),
+          );
+          result = {
+            health: exists ? "ready" : "error",
+            message: exists
+              ? "Skill files are present in the app library."
+              : "The skill folder is missing. Reinstall or update it.",
+            accountLabel: null,
+            tools: [],
+            checkedAt: nowIso(),
+          };
+        } else {
+          const exists = yield* fsEffect(() =>
+            pathExists(NodePath.join(templatesDirectory, `${slugOf(item.id)}.json`)),
+          );
+          result = {
+            health: exists ? "ready" : "error",
+            message: exists
+              ? "Agent template is installed."
+              : "The agent template file is missing. Reinstall it.",
+            accountLabel: null,
+            tools: [],
+            checkedAt: nowIso(),
+          };
+        }
+
+        yield* saveUpdatedState(item.id, (stored) =>
+          stored === undefined
+            ? null
+            : {
+                ...stored,
+                updatedAt: nowIso(),
+                health: result.health,
+                healthMessage: result.message,
+                accountLabel: result.accountLabel,
+                tools: result.tools,
+                lastCheckedAt: result.checkedAt,
+              },
+        );
+        return result;
+      });
+
+    const update: MarketplaceManager["Service"]["update"] = (itemId) =>
+      Effect.gen(function* () {
+        const item = findMarketplaceItem(itemId);
+        const current = yield* readInstallation(itemId);
+        if (item === undefined || current === undefined) {
+          return yield* new MarketplaceError({ detail: "This resource is not installed." });
+        }
+        if (item.category === "mcp") {
+          const credentials = (yield* readSecret(item.id)) ?? {};
+          yield* fsEffect(() => writeMcpServer(item, credentials, current.enabled));
+        } else if (item.category === "skill") {
+          yield* fsEffect(() => writeSkill(item));
+        } else if (item.category === "agent-template") {
+          yield* fsEffect(() => writeTemplate(item));
+        }
+        return yield* saveUpdatedState(item.id, (stored) =>
+          stored === undefined
+            ? null
+            : {
+                ...stored,
+                version: item.version,
+                updatedAt: nowIso(),
+                health: stored.enabled ? "ready" : "disabled",
+                healthMessage: "Updated to the current catalog version.",
+              },
+        );
+      });
+
+    const uninstall: MarketplaceManager["Service"]["uninstall"] = (itemId) =>
+      Effect.gen(function* () {
+        const item = findMarketplaceItem(itemId);
+        if (item === undefined) {
+          return yield* new MarketplaceError({ detail: "This marketplace item no longer exists." });
+        }
+        if (item.category === "mcp") {
+          yield* fsEffect(() => removeMcpServer(item.id));
+        } else if (item.category === "skill") {
+          yield* fsEffect(() => removeSkill(item.id));
+        } else if (item.category === "agent-template") {
+          yield* fsEffect(() => removeTemplate(item.id));
+        } else {
+          yield* removeSecret(item.id);
+        }
+        return yield* saveUpdatedState(item.id, () => null);
+      });
+
+    return {
+      list,
+      install,
+      configure,
+      assign,
+      setEnabled,
+      setTool,
+      test,
+      update,
+      uninstall,
+    } satisfies MarketplaceManager["Service"];
+  });
+
+export const layer = Layer.effect(MarketplaceManager, make());

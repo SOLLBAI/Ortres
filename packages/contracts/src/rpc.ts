@@ -16,6 +16,18 @@ import {
   AgentAssetsInstallSkillInput,
   AgentAssetsResult,
 } from "./agentAssets.ts";
+import {
+  MarketplaceAssignmentInput,
+  MarketplaceConfigureInput,
+  MarketplaceError,
+  MarketplaceInstallInput,
+  MarketplaceItemInput,
+  MarketplaceListInput,
+  MarketplaceSetEnabledInput,
+  MarketplaceSetToolInput,
+  MarketplaceSnapshot,
+  MarketplaceTestResult,
+} from "./marketplace.ts";
 import { HarnessDiscoveryInput, HarnessDiscoveryResult } from "./harness.ts";
 import {
   LocalEngineControlInput,
@@ -637,6 +649,15 @@ export const WS_METHODS = {
   serverDiscoverHarnesses: "server.discoverHarnesses",
   serverListAgentAssets: "server.listAgentAssets",
   serverInstallAgentSkill: "server.installAgentSkill",
+  marketplaceList: "marketplace.list",
+  marketplaceInstall: "marketplace.install",
+  marketplaceConfigure: "marketplace.configure",
+  marketplaceAssign: "marketplace.assign",
+  marketplaceSetEnabled: "marketplace.setEnabled",
+  marketplaceSetTool: "marketplace.setTool",
+  marketplaceTest: "marketplace.test",
+  marketplaceUpdate: "marketplace.update",
+  marketplaceUninstall: "marketplace.uninstall",
   serverGetInferenceUsage: "server.getInferenceUsage",
   serverGetThreadInferenceRequest: "server.getThreadInferenceRequest",
   serverGetThreadInferenceStop: "server.getThreadInferenceStop",
@@ -887,6 +908,60 @@ const WsServerInstallAgentSkillRpc = Rpc.make(WS_METHODS.serverInstallAgentSkill
   payload: AgentAssetsInstallSkillInput,
   success: AgentAssetsResult,
   error: Schema.Union([AgentAssetsError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceListRpc = Rpc.make(WS_METHODS.marketplaceList, {
+  payload: MarketplaceListInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceInstallRpc = Rpc.make(WS_METHODS.marketplaceInstall, {
+  payload: MarketplaceInstallInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceConfigureRpc = Rpc.make(WS_METHODS.marketplaceConfigure, {
+  payload: MarketplaceConfigureInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceAssignRpc = Rpc.make(WS_METHODS.marketplaceAssign, {
+  payload: MarketplaceAssignmentInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceSetEnabledRpc = Rpc.make(WS_METHODS.marketplaceSetEnabled, {
+  payload: MarketplaceSetEnabledInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceSetToolRpc = Rpc.make(WS_METHODS.marketplaceSetTool, {
+  payload: MarketplaceSetToolInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceTestRpc = Rpc.make(WS_METHODS.marketplaceTest, {
+  payload: MarketplaceItemInput,
+  success: MarketplaceTestResult,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceUpdateRpc = Rpc.make(WS_METHODS.marketplaceUpdate, {
+  payload: MarketplaceItemInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceUninstallRpc = Rpc.make(WS_METHODS.marketplaceUninstall, {
+  payload: MarketplaceItemInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
 });
 
 const WsLocalEnginesListRpc = Rpc.make(WS_METHODS.localEnginesList, {
@@ -2683,6 +2758,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerDiscoverHarnessesRpc,
   WsServerListAgentAssetsRpc,
   WsServerInstallAgentSkillRpc,
+  WsMarketplaceListRpc,
+  WsMarketplaceInstallRpc,
+  WsMarketplaceConfigureRpc,
+  WsMarketplaceAssignRpc,
+  WsMarketplaceSetEnabledRpc,
+  WsMarketplaceSetToolRpc,
+  WsMarketplaceTestRpc,
+  WsMarketplaceUpdateRpc,
+  WsMarketplaceUninstallRpc,
   WsServerGetInferenceUsageRpc,
   WsServerGetThreadInferenceRequestRpc,
   WsServerGetThreadInferenceStopRpc,

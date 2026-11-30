@@ -1,0 +1,215 @@
+import type {
+  MarketplaceCategory,
+  MarketplaceInstallation,
+  MarketplaceItem,
+} from "@t3tools/contracts";
+import { msg } from "gt-react";
+
+export type MarketplaceSection = "discover" | MarketplaceCategory | "installed" | "updates";
+export type MarketplaceSort = "recommended" | "recent" | "name" | "publisher";
+
+export const MARKETPLACE_CATEGORY_LABELS: Readonly<Record<MarketplaceCategory, string>> = {
+  integration: msg("Integrations"),
+  mcp: msg("MCP Servers"),
+  skill: msg("Skills"),
+  "agent-template": msg("Agent Templates"),
+};
+
+export const MARKETPLACE_SECTION_LABELS: Readonly<Record<MarketplaceSection, string>> = {
+  discover: msg("Discover"),
+  integration: msg("Integrations"),
+  mcp: msg("MCP Servers"),
+  skill: msg("Skills"),
+  "agent-template": msg("Agent Templates"),
+  installed: msg("Installed"),
+  updates: msg("Updates"),
+};
+
+export const MARKETPLACE_CATEGORY_DESCRIPTIONS: Readonly<Record<MarketplaceCategory, string>> = {
+  integration: msg(
+    "Connect external services with explicit credentials and test the account before agents can use it.",
+  ),
+  mcp: msg("Install MCP servers, discover their tools, and decide which tools stay available."),
+  skill: msg(
+    "Add reusable instructions and workflows to the shared skill library used by compatible agents.",
+  ),
+  "agent-template": msg(
+    "Start from a focused role with recommended instructions, tools, skills, and MCP servers.",
+  ),
+};
+
+export function categoryOf(section: MarketplaceSection): MarketplaceCategory | null {
+  return section === "discover" || section === "installed" || section === "updates"
+    ? null
+    : section;
+}
+
+export function installedItems(
+  items: ReadonlyArray<MarketplaceItem>,
+): ReadonlyArray<MarketplaceItem> {
+  return items.filter((item) => item.installation !== null);
+}
+
+export function updateItems(items: ReadonlyArray<MarketplaceItem>): ReadonlyArray<MarketplaceItem> {
+  return items.filter((item) => item.installation?.updateAvailable === true);
+}
+
+export function allTags(items: ReadonlyArray<MarketplaceItem>): ReadonlyArray<string> {
+  const tags = new Set<string>();
+  for (const item of items) {
+    for (const tag of item.tags) tags.add(tag);
+  }
+  return [...tags].sort((left, right) => left.localeCompare(right));
+}
+
+export function filterMarketplaceItems(
+  items: ReadonlyArray<MarketplaceItem>,
+  options: {
+    readonly category?: MarketplaceCategory | null;
+    readonly query?: string;
+    readonly tag?: string | null;
+    readonly sort?: MarketplaceSort;
+    readonly installedOnly?: boolean;
+    readonly updatesOnly?: boolean;
+  } = {},
+): ReadonlyArray<MarketplaceItem> {
+  const query = options.query?.trim().toLowerCase() ?? "";
+  const tag = options.tag ?? null;
+  const filtered = items.filter((item) => {
+    if (options.category != null && item.category !== options.category) return false;
+    if (options.installedOnly === true && item.installation === null) return false;
+    if (options.updatesOnly === true && item.installation?.updateAvailable !== true) return false;
+    if (tag !== null && !item.tags.includes(tag)) return false;
+    if (query === "") return true;
+    const haystack = [
+      item.name,
+      item.summary,
+      item.description,
+      item.publisher,
+      item.category,
+      ...item.tags,
+      ...item.capabilities,
+    ]
+      .join("\n")
+      .toLowerCase();
+    return haystack.includes(query);
+  });
+
+  const sort = options.sort ?? "recommended";
+  if (sort === "name") {
+    return [...filtered].sort((left, right) => left.name.localeCompare(right.name));
+  }
+  if (sort === "publisher") {
+    return [...filtered].sort(
+      (left, right) =>
+        left.publisher.localeCompare(right.publisher) || left.name.localeCompare(right.name),
+    );
+  }
+  if (sort === "recent") {
+    return [...filtered].sort((left, right) => {
+      const leftTime = left.updatedAt === null ? -1 : Date.parse(left.updatedAt);
+      const rightTime = right.updatedAt === null ? -1 : Date.parse(right.updatedAt);
+      return rightTime - leftTime || left.name.localeCompare(right.name);
+    });
+  }
+  return filtered;
+}
+
+export function searchSuggestions(
+  items: ReadonlyArray<MarketplaceItem>,
+  query: string,
+  limit = 6,
+): ReadonlyArray<MarketplaceItem> {
+  const normalized = query.trim().toLowerCase();
+  if (normalized.length < 2) return [];
+  const scored = items
+    .map((item) => {
+      const name = item.name.toLowerCase();
+      const tags = item.tags.map((tag) => tag.toLowerCase());
+      const score = name.startsWith(normalized)
+        ? 0
+        : name.includes(normalized)
+          ? 1
+          : tags.some((tag) => tag.includes(normalized))
+            ? 2
+            : item.summary.toLowerCase().includes(normalized)
+              ? 3
+              : 4;
+      return { item, score };
+    })
+    .filter((entry) => entry.score < 4)
+    .sort(
+      (left, right) => left.score - right.score || left.item.name.localeCompare(right.item.name),
+    );
+  return scored.slice(0, limit).map((entry) => entry.item);
+}
+
+export type MarketplaceDependencyKind = "skill" | "mcp";
+
+export interface MarketplaceDependency {
+  readonly id: string;
+  readonly label: string;
+  readonly kind: MarketplaceDependencyKind;
+  readonly installed: boolean;
+}
+
+export function agentTemplateDependencies(
+  item: MarketplaceItem,
+  items: ReadonlyArray<MarketplaceItem>,
+): ReadonlyArray<MarketplaceDependency> {
+  if (item.agentTemplate === null) return [];
+  const byId = new Map(items.map((entry) => [entry.id, entry]));
+  return [
+    ...item.agentTemplate.recommendedSkillIds.map((id) => ({
+      id,
+      label: byId.get(id)?.name ?? id,
+      kind: "skill" as const,
+      installed: byId.get(id)?.installation != null,
+    })),
+    ...item.agentTemplate.suggestedMcpServerIds.map((id) => ({
+      id,
+      label: byId.get(id)?.name ?? id,
+      kind: "mcp" as const,
+      installed: byId.get(id)?.installation != null,
+    })),
+  ];
+}
+
+export function statusLabel(installation: MarketplaceInstallation): string {
+  if (!installation.enabled) return msg("Disabled");
+  switch (installation.health) {
+    case "connected":
+      return msg("Connected");
+    case "needs-setup":
+      return msg("Needs setup");
+    case "error":
+      return msg("Error");
+    case "disabled":
+      return msg("Disabled");
+    case "ready":
+      return msg("Installed");
+    case "unknown":
+      return msg("Installed");
+  }
+}
+
+export function installedScopeLabel(installation: MarketplaceInstallation): string {
+  switch (installation.scope) {
+    case "global":
+      return msg("Global");
+    case "project":
+      return installation.projectIds.length === 0
+        ? msg("Project")
+        : msg("{count} project{suffix}", {
+            count: installation.projectIds.length,
+            suffix: installation.projectIds.length === 1 ? "" : "s",
+          });
+    case "agent":
+      return installation.agentIds.length === 0
+        ? msg("Agent-specific")
+        : msg("{count} agent{suffix}", {
+            count: installation.agentIds.length,
+            suffix: installation.agentIds.length === 1 ? "" : "s",
+          });
+  }
+}

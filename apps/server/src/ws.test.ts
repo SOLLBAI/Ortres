@@ -159,6 +159,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as InferenceDiscovery from "./inference/InferenceDiscovery.ts";
 import * as AgentAssetsScanner from "./agentAssets/AgentAssetsScanner.ts";
+import * as MarketplaceManager from "./marketplace/MarketplaceManager.ts";
 import * as HarnessDiscovery from "./provider/HarnessDiscovery.ts";
 import * as LocalEngineManager from "./inference/LocalEngineManager.ts";
 import * as InferenceImageChecks from "./inference/InferenceImageChecks.ts";
@@ -880,6 +881,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
       installSkill: () => Effect.die("unused"),
     }),
   ),
+  Layer.mock(MarketplaceManager.MarketplaceManager)({}),
   Layer.mock(LocalEngineManager.LocalEngineManager)({}),
   Layer.succeed(
     InferenceImageChecks.InferenceImageChecks,

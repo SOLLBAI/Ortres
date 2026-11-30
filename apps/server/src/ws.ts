@@ -303,6 +303,7 @@ import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as InferenceDiscovery from "./inference/InferenceDiscovery.ts";
 import * as AgentAssetsScanner from "./agentAssets/AgentAssetsScanner.ts";
+import * as MarketplaceManager from "./marketplace/MarketplaceManager.ts";
 import * as HarnessDiscovery from "./provider/HarnessDiscovery.ts";
 import * as LocalEngineManager from "./inference/LocalEngineManager.ts";
 import * as InferenceImageChecks from "./inference/InferenceImageChecks.ts";
@@ -1469,6 +1470,7 @@ export const layerWsRpc = (
       const inferenceDiscovery = yield* InferenceDiscovery.InferenceDiscovery;
       const harnessDiscovery = yield* HarnessDiscovery.HarnessDiscovery;
       const agentAssetsScanner = yield* AgentAssetsScanner.AgentAssetsScanner;
+      const marketplaceManager = yield* MarketplaceManager.MarketplaceManager;
       const localEngineManager = yield* LocalEngineManager.LocalEngineManager;
       const inferenceStops = yield* InferenceStops.InferenceStops;
       const inferenceImageChecks = yield* InferenceImageChecks.InferenceImageChecks;
@@ -2584,6 +2586,15 @@ export const layerWsRpc = (
         [WS_METHODS.serverListAgentAssets]: () => agentAssetsScanner.scan,
         [WS_METHODS.serverInstallAgentSkill]: (input) =>
           agentAssetsScanner.installSkill(input.directory),
+        [WS_METHODS.marketplaceList]: () => marketplaceManager.list(),
+        [WS_METHODS.marketplaceInstall]: (input) => marketplaceManager.install(input),
+        [WS_METHODS.marketplaceConfigure]: (input) => marketplaceManager.configure(input),
+        [WS_METHODS.marketplaceAssign]: (input) => marketplaceManager.assign(input),
+        [WS_METHODS.marketplaceSetEnabled]: (input) => marketplaceManager.setEnabled(input),
+        [WS_METHODS.marketplaceSetTool]: (input) => marketplaceManager.setTool(input),
+        [WS_METHODS.marketplaceTest]: (input) => marketplaceManager.test(input.itemId),
+        [WS_METHODS.marketplaceUpdate]: (input) => marketplaceManager.update(input.itemId),
+        [WS_METHODS.marketplaceUninstall]: (input) => marketplaceManager.uninstall(input.itemId),
         [WS_METHODS.serverGetThreadInferenceStop]: (input) =>
           inferenceStops.latest(input.threadId).pipe(Effect.map((stop) => ({ stop }))),
         [WS_METHODS.serverCheckInferenceModelImages]: (input) => inferenceImageChecks.check(input),

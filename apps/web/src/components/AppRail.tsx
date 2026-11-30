@@ -92,8 +92,8 @@ export function AppRail() {
       id: "marketplace",
       label: gt("Marketplace"),
       icon: StoreIcon,
-      active: pathname === "/settings/skills",
-      onClick: () => void navigate({ to: "/settings/skills" }),
+      active: pathname === "/marketplace",
+      onClick: () => void navigate({ href: "/marketplace" }),
     },
     ...(pullRequestsSupported
       ? [
