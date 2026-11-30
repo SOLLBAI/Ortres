@@ -31,6 +31,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { TaskViewTabs } from "./TaskViewTabs";
 
 const COLUMNS: ReadonlyArray<{
   status: TaskStatus;
@@ -364,6 +365,7 @@ function ProjectTasksContent({
               <h1 className="text-sm font-semibold">
                 <T>Tasks</T>
               </h1>
+              <TaskViewTabs />
               <span className="text-xs text-muted-foreground">
                 {tasks.length} {gt("tasks")}
               </span>

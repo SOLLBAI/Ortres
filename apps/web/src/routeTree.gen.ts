@@ -26,6 +26,7 @@ import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-reques
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatMarketplaceRouteImport } from './routes/_chat.marketplace'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
+import { Route as ChatCalendarRouteImport } from './routes/_chat.calendar'
 import { Route as ChatAgentsRouteImport } from './routes/_chat.agents'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
@@ -143,6 +144,11 @@ const ChatMarketplaceRoute = ChatMarketplaceRouteImport.update({
 const ChatIssuesRoute = ChatIssuesRouteImport.update({
   id: '/issues',
   path: '/issues',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCalendarRoute = ChatCalendarRouteImport.update({
+  id: '/calendar',
+  path: '/calendar',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatAgentsRoute = ChatAgentsRouteImport.update({
@@ -334,6 +340,7 @@ export interface FileRoutesByFullPath {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/agents': typeof ChatAgentsRoute
+  '/calendar': typeof ChatCalendarRoute
   '/issues': typeof ChatIssuesRoute
   '/marketplace': typeof ChatMarketplaceRoute
   '/new': typeof ChatNewRoute
@@ -385,6 +392,7 @@ export interface FileRoutesByTo {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/agents': typeof ChatAgentsRoute
+  '/calendar': typeof ChatCalendarRoute
   '/issues': typeof ChatIssuesRoute
   '/marketplace': typeof ChatMarketplaceRoute
   '/new': typeof ChatNewRoute
@@ -439,6 +447,7 @@ export interface FileRoutesById {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/_chat/agents': typeof ChatAgentsRoute
+  '/_chat/calendar': typeof ChatCalendarRoute
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/marketplace': typeof ChatMarketplaceRoute
   '/_chat/new': typeof ChatNewRoute
@@ -494,6 +503,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/agents'
+    | '/calendar'
     | '/issues'
     | '/marketplace'
     | '/new'
@@ -545,6 +555,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/agents'
+    | '/calendar'
     | '/issues'
     | '/marketplace'
     | '/new'
@@ -598,6 +609,7 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/_chat/agents'
+    | '/_chat/calendar'
     | '/_chat/issues'
     | '/_chat/marketplace'
     | '/_chat/new'
@@ -774,6 +786,13 @@ declare module '@tanstack/react-router' {
       path: '/issues'
       fullPath: '/issues'
       preLoaderRoute: typeof ChatIssuesRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/calendar': {
+      id: '/_chat/calendar'
+      path: '/calendar'
+      fullPath: '/calendar'
+      preLoaderRoute: typeof ChatCalendarRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/agents': {
@@ -1087,6 +1106,7 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 
 interface ChatRouteChildren {
   ChatAgentsRoute: typeof ChatAgentsRoute
+  ChatCalendarRoute: typeof ChatCalendarRoute
   ChatIssuesRoute: typeof ChatIssuesRoute
   ChatMarketplaceRoute: typeof ChatMarketplaceRoute
   ChatNewRoute: typeof ChatNewRoute
@@ -1103,6 +1123,7 @@ interface ChatRouteChildren {
 
 const ChatRouteChildren: ChatRouteChildren = {
   ChatAgentsRoute: ChatAgentsRoute,
+  ChatCalendarRoute: ChatCalendarRoute,
   ChatIssuesRoute: ChatIssuesRoute,
   ChatMarketplaceRoute: ChatMarketplaceRoute,
   ChatNewRoute: ChatNewRoute,
