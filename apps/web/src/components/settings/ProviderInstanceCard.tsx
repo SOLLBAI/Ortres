@@ -961,7 +961,10 @@ export function ProviderInstanceCard({
     label: `${inferenceServerDisplayName(id, config)}${config.enabled ? "" : " (disabled)"}`,
   }));
   if (inferenceLink.kind === "missing") {
-    inferenceServerOptions.push({ id: inferenceLink.id, label: `${inferenceLink.id} (removed)` });
+    inferenceServerOptions.push({
+      id: inferenceLink.id,
+      label: gt("{name} (removed)", { name: inferenceLink.id }),
+    });
   }
   const selectedInferenceServer = instance.inferenceServerId ?? NO_INFERENCE_SERVER;
   const updateInferenceServer = (value: string) => {
@@ -1426,8 +1429,13 @@ export function ProviderInstanceCard({
         />
         {inferenceServerOptions.length > 0 ? (
           <SettingsRow
-            title="Inference server"
-            description="The registered server this instance's models run on. Manage servers in Settings, Inference."
+            title={<T>Inference server</T>}
+            description={
+              <T>
+                The registered server this instance's models run on. Manage servers in Settings,
+                Inference.
+              </T>
+            }
             control={
               <div className="w-full @min-[32rem]/settings-row:w-48">
                 <Select
@@ -1437,15 +1445,21 @@ export function ProviderInstanceCard({
                     if (typeof value === "string") updateInferenceServer(value);
                   }}
                 >
-                  <SelectTrigger size="sm" className="w-full min-w-0" aria-label="Inference server">
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full min-w-0"
+                    aria-label={gt("Inference server")}
+                  >
                     <SelectValue>
                       {inferenceServerOptions.find(
                         (option) => option.id === selectedInferenceServer,
-                      )?.label ?? "None"}
+                      )?.label ?? gt("None")}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup align="end" alignItemWithTrigger={false}>
-                    <SelectItem value={NO_INFERENCE_SERVER}>None</SelectItem>
+                    <SelectItem value={NO_INFERENCE_SERVER}>
+                      <T>None</T>
+                    </SelectItem>
                     {inferenceServerOptions.map((option) => (
                       <SelectItem key={option.id} value={option.id}>
                         {option.label}
@@ -1462,29 +1476,40 @@ export function ProviderInstanceCard({
             title={
               <span className="flex items-center gap-1.5">
                 <AlertTriangleIcon className="size-3.5 shrink-0 text-warning" aria-hidden />
-                Inference server unavailable
+                <T>Inference server unavailable</T>
               </span>
             }
             description={
               inferenceLink.kind === "disabled"
-                ? `${inferenceLink.name} is disabled in Settings, Inference. Enable it or pick another server.`
-                : `The linked server ${inferenceLink.id} is no longer registered. Pick another server or None.`
+                ? gt(
+                    "{name} is disabled in Settings, Inference. Enable it or pick another server.",
+                    { name: inferenceLink.name },
+                  )
+                : gt(
+                    "The linked server {name} is no longer registered. Pick another server or None.",
+                    { name: inferenceLink.id },
+                  )
             }
           />
         ) : null}
         <SettingsRow
-          title="Runs local models"
+          title={<T>Runs local models</T>}
           description={
-            inferenceLink.kind === "enabled"
-              ? `Linked to ${inferenceLink.name}`
-              : "Every model this instance can select runs on hardware you control. Local instances come first and handle background writing such as titles and commit messages."
+            inferenceLink.kind === "enabled" ? (
+              gt("Linked to {name}", { name: inferenceLink.name })
+            ) : (
+              <T>
+                Every model this instance can select runs on hardware you control. Local instances
+                come first and handle background writing such as titles and commit messages.
+              </T>
+            )
           }
           control={
             <Switch
               checked={inferenceLink.kind === "enabled" || instance.inference === "local"}
               disabled={readOnly || inferenceLink.kind === "enabled"}
               onCheckedChange={(checked) => updateInference(Boolean(checked))}
-              aria-label="Runs local models"
+              aria-label={gt("Runs local models")}
             />
           }
         />
@@ -1580,6 +1605,25 @@ export function ProviderInstanceCard({
           provider={liveProvider}
           projects={acpProjects}
           readOnly={readOnly}
+          acpRegistryAgentId={
+            readConfigString(instance.config, "source") === "local"
+              ? undefined
+              : (readConfigString(instance.config, "agentId") ?? undefined)
+          }
+          acpRegistryCommandPath={readConfigString(instance.config, "commandPath") ?? undefined}
+          additionalModels={customModels.map((model) => model.slug)}
+          onAdditionalModelsChange={(slugs) =>
+            updateCustomModels(
+              slugs.map(
+                (slug) =>
+                  customModels.find((model) => model.slug === slug) ?? {
+                    slug,
+                    name: slug,
+                    capabilities: null,
+                  },
+              ),
+            )
+          }
         />
       ) : null}
 

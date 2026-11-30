@@ -13,6 +13,33 @@ const AcpRegistryAgentId = TrimmedNonEmptyString.check(
 const ACP_REGISTRY_CDN_HOSTNAME = "cdn.agentclientprotocol.com";
 const ACP_REGISTRY_AGENT_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
 
+/** Levels Cline accepts as `--thinking`, in increasing effort order. */
+export const CLINE_THINKING_LEVELS = ["none", "low", "medium", "high", "xhigh"] as const;
+export type ClineThinkingLevel = (typeof CLINE_THINKING_LEVELS)[number];
+
+/** Synthetic ACP option id carried in a model selection; Cline applies it at launch. */
+export const CLINE_THINKING_OPTION_ID = "cline_thinking";
+
+const CLINE_EXECUTABLE_PATTERN = /^cline(?:\.(?:cmd|bat|ps1|exe))?$/i;
+
+/**
+ * One Cline check for the registry catalog, the server RPC, and the web picker. The registry
+ * agent id and launch command are authoritative; a display name is only the last fallback so a
+ * renamed instance is still recognized.
+ */
+export function isClineAcpRegistryAgent(input: {
+  readonly agentId?: string | null | undefined;
+  readonly command?: string | null | undefined;
+  readonly displayName?: string | null | undefined;
+}): boolean {
+  const agentId = input.agentId?.trim() ?? "";
+  if (agentId.length > 0 && /cline/i.test(agentId)) return true;
+  const command = input.command?.trim() ?? "";
+  const executable = command.split(/[\\/]/).pop() ?? "";
+  if (executable.length > 0 && CLINE_EXECUTABLE_PATTERN.test(executable)) return true;
+  return /cline/i.test(input.displayName ?? "");
+}
+
 export function officialAcpRegistryIconUrlForAgentId(
   agentId: string | null | undefined,
 ): string | null {
@@ -244,11 +271,20 @@ export type AcpRegistrySetProviderInput = typeof AcpRegistrySetProviderInput.Typ
 export const AcpRegistrySetProviderResult = Schema.Struct({ configured: Schema.Literal(true) });
 export type AcpRegistrySetProviderResult = typeof AcpRegistrySetProviderResult.Type;
 
-/** Writes Cline's OpenAI-compatible provider entry to its own configuration directory. */
+/** Writes Cline's third-party provider entry to its own configuration directory. */
+export const AcpRegistryClineProviderProtocol = Schema.Literals([
+  "openai-compatible",
+  "openrouter",
+]);
+export type AcpRegistryClineProviderProtocol = typeof AcpRegistryClineProviderProtocol.Type;
+
+export const CLINE_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+
 export const AcpRegistryConfigureClineProviderInput = Schema.Struct({
   instanceId: ProviderInstanceId,
+  provider: Schema.optionalKey(AcpRegistryClineProviderProtocol),
   apiKey: TrimmedNonEmptyString.check(Schema.isMaxLength(8_192)),
-  baseUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(2_048)),
+  baseUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
   model: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
   /** Optional CLINE_DIR override; Cline's default is ~/.cline. */
   configDir: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),

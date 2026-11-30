@@ -5,11 +5,12 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-const PROVIDER_ID = "openai-compatible";
+type ClineProviderId = "openai-compatible" | "openrouter";
 
 interface ClineProviderConfigInput {
+  readonly provider?: ClineProviderId | undefined;
   readonly apiKey: string;
-  readonly baseUrl: string;
+  readonly baseUrl?: string | undefined;
   readonly configDir?: string | undefined;
   readonly model: string;
 }
@@ -33,7 +34,7 @@ const serializeJson = (value: unknown): string => `${JSON.stringify(value, null,
  * Writes the same provider entry `cline auth -p openai-compatible` writes, preserving the rest of
  * Cline's configuration. Cline reads this file at startup, so a running agent must be reconnected.
  */
-export const writeClineOpenAiCompatibleProvider = Effect.fn("ClineProviderConfig.write")(function* (
+export const writeClineProvider = Effect.fn("ClineProviderConfig.write")(function* (
   input: ClineProviderConfigInput,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -46,6 +47,8 @@ export const writeClineOpenAiCompatibleProvider = Effect.fn("ClineProviderConfig
   const dataDir = environment.CLINE_DATA_DIR?.trim() || path.join(configDir, "data");
   const filePath = path.join(dataDir, "settings", "providers.json");
 
+  const providerId = input.provider ?? "openai-compatible";
+  const baseUrl = input.baseUrl?.trim();
   const existingText = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => "{}"));
   const existing = parseObject(existingText);
   const providers = isRecord(existing.providers) ? existing.providers : {};
@@ -53,15 +56,15 @@ export const writeClineOpenAiCompatibleProvider = Effect.fn("ClineProviderConfig
   const next = {
     ...existing,
     version: typeof existing.version === "number" ? existing.version : 1,
-    lastUsedProvider: PROVIDER_ID,
+    lastUsedProvider: providerId,
     providers: {
       ...providers,
-      [PROVIDER_ID]: {
+      [providerId]: {
         settings: {
-          provider: PROVIDER_ID,
+          provider: providerId,
           apiKey: input.apiKey,
           model: input.model,
-          baseUrl: input.baseUrl,
+          ...(baseUrl === undefined || baseUrl.length === 0 ? {} : { baseUrl }),
         },
         updatedAt: DateTime.formatIso(yield* DateTime.now),
         tokenSource: "manual",

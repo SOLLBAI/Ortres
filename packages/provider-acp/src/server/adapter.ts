@@ -512,6 +512,16 @@ export interface AcpAdapterV2Flavor {
   readonly unsetOptionDefaults?: Effect.Effect<NonNullable<ModelSelection["options"]>>;
   readonly resolveModelId?: (selection: ModelSelection) => string | undefined;
   /**
+   * Agents whose launch arguments encode a model-selection option (Cline's `--thinking`) apply
+   * it here before the runtime starts.
+   */
+  readonly prepareRuntimeSelection?: (selection: ModelSelection) => void;
+  /** Whether a changed selection needs a fresh runtime so launch arguments pick it up. */
+  readonly selectionRequiresRuntimeRestart?: (
+    previous: ModelSelection,
+    next: ModelSelection,
+  ) => boolean;
+  /**
    * The agent advertises its model option only after `session/new` returns
    * (Kiro sends it in a `config_option_update`), so in-session model switching
    * is not inferred from the setup result.
@@ -8205,6 +8215,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         // Read before the session exists: its own config updates replace what the client showed.
         const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
+        flavor.prepareRuntimeSelection?.(input.modelSelection);
         const initialStart = yield* Effect.result(
           startAcpRuntime(input.threadId, input.initialNativeThreadId),
         );
@@ -9696,6 +9707,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
+            const previousSelection = yield* Ref.get(activeSelection);
+            const selectionNeedsRestart =
+              previousSelection !== null &&
+              !modelSelectionsEqual(previousSelection, turnInput.modelSelection) &&
+              flavor.selectionRequiresRuntimeRestart?.(
+                previousSelection,
+                turnInput.modelSelection,
+              ) === true;
+            flavor.prepareRuntimeSelection?.(turnInput.modelSelection);
+            if (selectionNeedsRestart) yield* Ref.set(runtimeRestartRequired, true);
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
