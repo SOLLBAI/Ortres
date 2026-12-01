@@ -29,26 +29,31 @@ export const CUSTOM_SCHEME_PAGES: ReadonlyArray<CustomSchemePage> = [
 ];
 
 /**
- * Routes that all show the chat surface. One scope is what a user expects: a composer or sidebar
- * tuned while one thread is open should still be tuned when the next thread opens.
+ * First path segments of pages that are not the chat surface. Everything else is chat: thread
+ * routes are "/<environmentId>/<threadId>", so their first segment is an id, not a fixed word,
+ * and a thread tuned in one environment must look the same as a thread in the next one.
  */
-const CHAT_SCOPE_SEGMENTS: ReadonlySet<string> = new Set([
-  "threads",
-  "draft",
-  "linked",
-  "projects",
-  "new",
+const NON_CHAT_SEGMENTS: ReadonlySet<string> = new Set([
+  ...CUSTOM_SCHEME_PAGES.map((page) => page.scope.slice(1)).filter((segment) => segment !== ""),
+  "approve-agent",
+  "calendar",
+  "connect",
+  "connect-agent",
+  "guest",
+  "pair",
+  "settings",
+  "welcome",
+  "workflows",
 ]);
 
 /**
  * Collapses a live pathname to the page scope it belongs to. The first path segment is enough:
- * "/marketplace" and "/marketplace/anything" are one page, while "/threads/a/b" and "/" are the
- * chat page. Anything without a segment is the chat home itself.
+ * "/marketplace" and "/marketplace/anything" are one page, while threads, drafts and "/" are all
+ * the chat page.
  */
 export function normalizeRouteScope(pathname: string): string {
   const segment = pathname.split("/")[1] ?? "";
-  if (segment === "" || CHAT_SCOPE_SEGMENTS.has(segment)) return "/";
-  return `/${segment}`;
+  return NON_CHAT_SEGMENTS.has(segment) ? `/${segment}` : "/";
 }
 
 /** The tile matching a pathname, for marking the page currently being edited. */

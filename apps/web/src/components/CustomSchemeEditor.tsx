@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { T, useGT, useMessages } from "gt-react";
 import { CheckIcon, XIcon } from "lucide-react";
-import { useRouter } from "@tanstack/react-router";
+import { useLocation, useRouter } from "@tanstack/react-router";
 
 import { backgroundFileKind } from "../lib/backgroundFile";
 import { CUSTOM_SCHEME_PAGES, customSchemePageTo, normalizeRouteScope } from "../customSchemePages";
@@ -177,6 +177,7 @@ export function CustomSchemeEditor() {
   // Settings is hidden while editing so the whole app is visible; this is where to go back to.
   const returnToRef = useRef<string | null>(null);
   const sessionRouteScope = session?.routeScope ?? null;
+  const pathname = useLocation({ select: (location) => location.pathname });
   // Settings is hidden while editing so the whole app is visible; this is where to go back to.
   // The edit starts on the page the user picked, not always the chat home.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starting an edit session leaves the settings page
@@ -193,9 +194,11 @@ export function CustomSchemeEditor() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the edited page follows the current route
   useEffect(() => {
     if (sessionRouteScope === null) return;
-    const scope = normalizeRouteScope(router.state.location.pathname);
+    // Settings is left by the effect above; it is never the page being edited.
+    if (pathname.startsWith("/settings")) return;
+    const scope = normalizeRouteScope(pathname);
     if (scope !== sessionRouteScope) setRouteScope(scope);
-  }, [sessionRouteScope, router, setRouteScope]);
+  }, [sessionRouteScope, pathname, setRouteScope]);
 
   const returnToSettings = () => {
     const returnTo = returnToRef.current;
