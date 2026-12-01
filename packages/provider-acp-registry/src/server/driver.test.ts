@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AcpRegistryOperationError,
+  CLINE_THINKING_OPTION_ID,
   DEFAULT_SERVER_SETTINGS,
   ProviderInstanceId,
   type ServerProvider,
@@ -243,6 +244,31 @@ describe("acpRegistrySnapshotReadiness", () => {
         [],
       ).auth.status,
     ).toBe("unknown");
+  });
+
+  it("adds Cline's synthetic thinking option to live models", () => {
+    const provider = providerWithModels([{ id: "m", name: "M", description: null }], "m");
+    const updated = applyAcpRegistryLiveConfiguration(
+      provider,
+      {
+        models: [{ id: "m", name: "M", description: null }],
+        currentModelId: "m",
+        configOptions: [],
+        modelsFromModelSelect: true,
+      },
+      [],
+      provider.models,
+      "high",
+    );
+    const options =
+      updated.models.find((model) => model.slug === "m")?.capabilities?.optionDescriptors ?? [];
+    expect(options).toContainEqual(
+      expect.objectContaining({
+        id: CLINE_THINKING_OPTION_ID,
+        role: "reasoning",
+        currentValue: "high",
+      }),
+    );
   });
 
   it("overlays live configuration without dropping probe-owned session capabilities", () => {

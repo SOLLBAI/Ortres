@@ -2,6 +2,8 @@ import {
   ACP_REGISTRY_MAX_AGENTS,
   AcpRegistryOperationError,
   AcpRegistryOperationErrorReason,
+  CLINE_THINKING_LEVELS,
+  isClineAcpRegistryAgent,
   TrimmedNonEmptyString,
   type AcpRegistryManagedBinaryUninstallInput,
   type AcpRegistryManagedBinaryUninstallResult,
@@ -1949,11 +1951,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
-  const CLINE_THINKING_LEVELS = new Set(["none", "low", "medium", "high", "xhigh"]);
-
-  const isClineLaunch = (agentId: string, command: string) =>
-    /cline/i.test(agentId) || /(^|[\\/])cline(?:\.cmd|\.ps1|\.exe)?$/i.test(command);
-
   /**
    * Cline takes its reasoning budget as a launch flag, not an ACP session option; append it only
    * for a Cline executable so other registry agents never see an unknown argument.
@@ -1965,7 +1962,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     thinking: string,
   ) => {
     const level = thinking.trim().toLowerCase();
-    return CLINE_THINKING_LEVELS.has(level) && isClineLaunch(agentId, command)
+    return CLINE_THINKING_LEVELS.includes(level as (typeof CLINE_THINKING_LEVELS)[number]) &&
+      isClineAcpRegistryAgent({ agentId, command })
       ? [...args, "--thinking", level]
       : args;
   };

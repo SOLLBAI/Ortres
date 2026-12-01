@@ -1,10 +1,14 @@
 import {
+  CLINE_THINKING_LEVELS,
+  CLINE_THINKING_OPTION_ID,
+  isClineAcpRegistryAgent,
   officialAcpRegistryIconUrlForAgentId,
   ProviderDriverKind,
   resolveOfficialAcpRegistryIconUrl,
   type AcpRegistryOperationError,
   type AcpRegistryProbeModel,
   type CustomModelSetting,
+  type ProviderOptionDescriptor,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
@@ -108,8 +112,9 @@ export function updateAcpRegistryEnrichmentCache(input: {
   readonly configuration: AcpRegistryLiveConfiguration;
   readonly customModels: ReadonlyArray<CustomModelSetting>;
   readonly now: number;
+  readonly clineThinking?: string | undefined;
 }): AcpRegistryEnrichmentCache {
-  const { cache, configuration, customModels, now } = input;
+  const { cache, configuration, customModels, now, clineThinking } = input;
   if (cache.entry === null) {
     // No probe has landed yet, but the live session published its
     // configuration to the snapshot. Advance the cache epoch so a probe that
@@ -120,6 +125,8 @@ export function updateAcpRegistryEnrichmentCache(input: {
     cache.entry.provider,
     configuration,
     customModels,
+    cache.entry.provider.models,
+    clineThinking,
   );
   if (Equal.equals(provider, cache.entry.provider)) return cache;
   return {
@@ -141,6 +148,50 @@ const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   packageName: null,
 });
 
+const CLINE_THINKING_CHOICES = [
+  { id: "default", label: "Default", isDefault: true },
+  { id: "none", label: "None" },
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
+  { id: "xhigh", label: "Extra high" },
+] as const;
+
+function clineThinkingDescriptor(thinking: string): ProviderOptionDescriptor {
+  const level = thinking.trim().toLowerCase();
+  const currentValue = CLINE_THINKING_LEVELS.includes(
+    level as (typeof CLINE_THINKING_LEVELS)[number],
+  )
+    ? level
+    : "default";
+  return {
+    id: CLINE_THINKING_OPTION_ID,
+    label: "Thinking effort",
+    description: "Sets Cline's --thinking launch argument; changing it restarts the session.",
+    type: "select",
+    role: "reasoning",
+    currentValue,
+    options: CLINE_THINKING_CHOICES.map((choice) => ({ ...choice })),
+  };
+}
+
+function withClineThinkingOption(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  thinking: string | undefined,
+): ReadonlyArray<ProviderOptionDescriptor> {
+  if (thinking === undefined) return descriptors;
+  if (
+    descriptors.some(
+      (descriptor) =>
+        descriptor.id === CLINE_THINKING_OPTION_ID ||
+        (descriptor.type === "select" && descriptor.role === "reasoning"),
+    )
+  ) {
+    return descriptors;
+  }
+  return [...descriptors, clineThinkingDescriptor(thinking)];
+}
+
 function modelsFromDiscovery(
   discovery:
     | Pick<
@@ -150,12 +201,17 @@ function modelsFromDiscovery(
     | undefined,
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = [],
+  clineThinking: string | undefined = undefined,
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
   const capabilities =
     discovery === undefined || discovery.configOptions.length === 0
-      ? EMPTY_CAPABILITIES
-      : createModelCapabilities({ optionDescriptors: discovery.configOptions });
+      ? createModelCapabilities({
+          optionDescriptors: withClineThinkingOption([], clineThinking),
+        })
+      : createModelCapabilities({
+          optionDescriptors: withClineThinkingOption(discovery.configOptions, clineThinking),
+        });
   // Model-specific options describe only the session's current model; other
   // models keep the shared ones plus what an earlier session reported for them.
   const modelOptionIds = new Set(discovery?.modelOptionIds ?? []);
@@ -175,7 +231,10 @@ function modelsFromDiscovery(
           descriptor.type !== "select" ||
           descriptor.role !== "reasoning"),
     );
-    const optionDescriptors = [...shared, ...own, ...(reasoningEffort ? [reasoningEffort] : [])];
+    const optionDescriptors = withClineThinkingOption(
+      [...shared, ...own, ...(reasoningEffort ? [reasoningEffort] : [])],
+      clineThinking,
+    );
     return optionDescriptors.length === 0
       ? EMPTY_CAPABILITIES
       : createModelCapabilities({ optionDescriptors });
@@ -284,6 +343,13 @@ function baseSnapshot(
       ? null
       : (resolveOfficialAcpRegistryIconUrl(input.probe?.probe.icon) ??
         officialAcpRegistryIconUrlForAgentId(input.settings.agentId));
+  const clineThinking = isClineAcpRegistryAgent({
+    agentId: input.settings.source === "local" ? "" : input.settings.agentId,
+    command: input.settings.commandPath,
+    displayName: input.displayName,
+  })
+    ? input.settings.thinking
+    : undefined;
   return {
     instanceId: input.instanceId,
     driver: DRIVER_KIND,
@@ -309,7 +375,7 @@ function baseSnapshot(
             : input.settings.agentId.length > 0),
     },
     ...(input.message ? { message: input.message } : {}),
-    models: modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+    models: modelsFromDiscovery(input.probe?.probe, input.settings.customModels, [], clineThinking),
     ...(input.probe === undefined
       ? {}
       : {
@@ -341,6 +407,7 @@ export function applyAcpRegistryLiveConfiguration(
   configuration: AcpRegistryLiveConfiguration,
   customModels: ReadonlyArray<CustomModelSetting>,
   previousModels: ReadonlyArray<ServerProviderModel> = provider.models,
+  clineThinking: string | undefined = undefined,
 ): ServerProvider {
   const { message: _staleProbeMessage, ...snapshot } = provider;
   // session/load may omit models (Kimi returns `{}`); keep the probed list
@@ -383,6 +450,7 @@ export function applyAcpRegistryLiveConfiguration(
             discovery,
             customModels,
             previousModels.filter((model) => !model.isCustom),
+            clineThinking,
           ),
   };
 }
@@ -655,6 +723,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       continuationKey: continuationIdentity.continuationKey,
     };
     const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
+    const clineThinking = isClineAcpRegistryAgent({
+      agentId: effectiveConfig.source === "local" ? "" : effectiveConfig.agentId,
+      command: effectiveConfig.commandPath,
+      displayName,
+    })
+      ? effectiveConfig.thinking
+      : undefined;
     const processEnvironment = yield* mergeProviderInstanceEnvironment(
       environment,
       hostEnvironment,
@@ -706,7 +781,13 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         yield* learnedModelOptions.learn(reported.modelId, reported.options, "live");
       }
       return withAcpRegistryLearnedModelOptions(
-        applyAcpRegistryLiveConfiguration(provider, configuration, effectiveConfig.customModels),
+        applyAcpRegistryLiveConfiguration(
+          provider,
+          configuration,
+          effectiveConfig.customModels,
+          provider.models,
+          clineThinking,
+        ),
         yield* learnedModelOptions.get,
       );
     });
