@@ -1,8 +1,4 @@
-import {
-  GitCommandError,
-  isClineAcpRegistryAgent,
-  OrchestrationDispatchCommandError,
-} from "@t3tools/contracts";
+import { GitCommandError, OrchestrationDispatchCommandError } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -28,7 +24,6 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
@@ -52,7 +47,6 @@ import {
   type GitActionProgressEvent,
   type GitManagerServiceError,
   type MessageId,
-  type AcpRegistryConfigureClineProviderInput,
   type AcpRegistryDeleteSessionInput,
   type AcpRegistryDisableProviderInput,
   type AcpRegistryListProvidersInput,
@@ -186,12 +180,10 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
-import * as ClineProviderConfig from "./provider/ClineProviderConfig.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
-import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
@@ -318,7 +310,6 @@ import * as InferenceServerRegistry from "./inference/InferenceServerRegistry.ts
 import * as InferenceRequests from "./persistence/InferenceRequests.ts";
 import { requestUrl } from "./requestUrl.ts";
 
-const decodeAcpRegistrySettings = Schema.decodeOption(AcpRegistrySettings);
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 
 const resolveDiscoveryForConfig = <A, E, R>(
@@ -1782,81 +1773,6 @@ export const layerWsRpc = (
         return { configured: true } as const;
       });
 
-      const configureClineProvider = Effect.fn("ws.acpRegistry.configureClineProvider")(function* (
-        input: AcpRegistryConfigureClineProviderInput,
-      ) {
-        const instance = yield* providerInstances.getInstance(input.instanceId);
-        const settings = yield* serverSettings.getSettings.pipe(
-          Effect.mapError(
-            (cause) =>
-              new AcpRegistryOperationError({
-                reason: "provider_configuration_failed",
-                message: "Could not read provider settings.",
-                cause,
-              }),
-          ),
-        );
-        const instanceConfig = settings.providerInstances[input.instanceId];
-        const registrySettings = Option.getOrUndefined(
-          decodeAcpRegistrySettings(instanceConfig?.config ?? {}),
-        );
-        const isCline =
-          instance !== undefined &&
-          instance.driverKind === ProviderDriverKind.make("acpRegistry") &&
-          isClineAcpRegistryAgent({
-            agentId: registrySettings?.source === "local" ? "" : registrySettings?.agentId,
-            command: registrySettings?.commandPath,
-            displayName: instance.displayName ?? instance.instanceId,
-          });
-        if (!isCline) {
-          return yield* new AcpRegistryOperationError({
-            reason: "provider_configuration_failed",
-            message: "This provider instance is not Cline.",
-          });
-        }
-        const providerId = input.provider ?? "openai-compatible";
-        const baseUrl = input.baseUrl?.trim();
-        if (providerId === "openai-compatible" && (baseUrl === undefined || baseUrl.length === 0)) {
-          return yield* new AcpRegistryOperationError({
-            reason: "provider_configuration_failed",
-            message: "Enter a valid OpenAI-compatible base URL.",
-          });
-        }
-        if (baseUrl !== undefined && baseUrl.length > 0) {
-          if (!URL.canParse(baseUrl)) {
-            return yield* new AcpRegistryOperationError({
-              reason: "provider_configuration_failed",
-              message: "Enter a valid provider base URL.",
-            });
-          }
-          const url = new URL(baseUrl);
-          if (url.protocol !== "http:" && url.protocol !== "https:") {
-            return yield* new AcpRegistryOperationError({
-              reason: "provider_configuration_failed",
-              message: "The base URL must use HTTP or HTTPS.",
-            });
-          }
-        }
-        const { filePath } = yield* ClineProviderConfig.writeClineProvider({
-          provider: providerId,
-          apiKey: input.apiKey,
-          baseUrl,
-          configDir: input.configDir,
-          model: input.model,
-        }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new AcpRegistryOperationError({
-                reason: "provider_configuration_failed",
-                message: "Could not write Cline's provider configuration.",
-                cause,
-              }),
-          ),
-        );
-        yield* providerRegistry.refreshInstance(input.instanceId).pipe(Effect.ignore);
-        return { configured: true as const, filePath };
-      });
-
       const disableAcpRegistryProvider = Effect.fn("ws.acpRegistry.disableProvider")(function* (
         input: AcpRegistryDisableProviderInput,
       ) {
@@ -2559,10 +2475,6 @@ export const layerWsRpc = (
             "provider.instance_id": input.instanceId,
             "project.id": input.projectId,
           }).pipe(Effect.andThen(setAcpRegistryProvider(input))),
-        [WS_METHODS.serverConfigureClineProvider]: (input) =>
-          Effect.annotateCurrentSpan({ "provider.instance_id": input.instanceId }).pipe(
-            Effect.andThen(configureClineProvider(input)),
-          ),
         [WS_METHODS.serverDisableAcpRegistryProvider]: (input) =>
           Effect.annotateCurrentSpan({
             "provider.instance_id": input.instanceId,
