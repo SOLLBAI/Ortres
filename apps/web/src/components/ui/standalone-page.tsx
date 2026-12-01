@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import { M3Wordmark } from "../M3Wordmark";
+import { OrtresWordmark } from "../OrtresWordmark";
 
 export function StandalonePage({ children }: { readonly children: ReactNode }) {
   return (
@@ -23,10 +24,13 @@ export function StandalonePageHeader({
   return (
     <>
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
-        <span className="flex items-baseline gap-1.5" role="img" aria-label="M3 Code">
-          <M3Wordmark className="h-3 w-auto shrink-0 text-foreground" aria-hidden />
-          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-          <span className="text-lg font-medium tracking-tight">Code</span>
+        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
+        <span className="flex items-center gap-2" role="img" aria-label="Ortres">
+          <M3Wordmark className="size-6 shrink-0 self-center" aria-hidden />
+          <OrtresWordmark
+            className="h-3.5 w-auto shrink-0 self-center text-foreground"
+            aria-hidden
+          />
         </span>
         {context ? <span className="text-sm">{context}</span> : null}
       </div>
