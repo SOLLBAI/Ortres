@@ -512,6 +512,14 @@ function AgentsWorkspaceLayout() {
                 onAddChild={(id) => openCreate(`parent=${id}`)}
                 onAddMembers={isGroup ? () => setAddMembersOpen(true) : undefined}
                 onDesignWorkflow={isGroup ? () => setDesignerOpen(true) : undefined}
+                onDissolveTeam={
+                  isGroup && activeGroup !== null
+                    ? () => {
+                        workspace.removeGroup(activeGroup.id);
+                        selectConversation(null);
+                      }
+                    : undefined
+                }
                 onDelete={(id) => {
                   workspace.removeAgents([id]);
                   selectConversation(null);
