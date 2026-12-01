@@ -51,12 +51,11 @@ import {
 import { Switch } from "~/components/ui/switch";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
-import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
-import { isElectron } from "~/env";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironments } from "~/state/environments";
 import { useProjects } from "~/state/entities";
+import { AgentAssetsLibrary } from "../settings/AgentAssetsSettings";
 import { usePrimaryEnvironmentId, useEnvironmentProviders } from "~/state/environments";
 import { cn } from "~/lib/utils";
 
@@ -461,29 +460,9 @@ export function MarketplacePage() {
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex h-full min-h-0 min-w-0 flex-col bg-sidebar">
-        <WorkspacePageHeader electron={isElectron} className="border-b">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <StoreIcon className="size-4 shrink-0 text-muted-foreground" />
-            <h1 className="truncate text-sm font-semibold">
-              {gt("Marketplace")} <span className="text-muted-foreground">/</span>{" "}
-              {m(MARKETPLACE_SECTION_LABELS[section])}
-            </h1>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              onClick={() => void load()}
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt("Refresh")}
-            >
-              <RefreshCcwIcon className={cn("size-4", loading && "animate-spin")} />
-            </Button>
-          </div>
-        </WorkspacePageHeader>
-
+      <div className="flex h-full min-h-0 min-w-0 flex-col bg-background">
         <div className="flex min-h-0 flex-1">
-          <nav className="hidden w-56 shrink-0 border-e bg-sidebar p-3 md:block">
+          <nav className="hidden w-56 shrink-0 border-e bg-background p-3 md:block">
             <div className="mb-4 flex items-start gap-2.5 border-b border-border/60 px-2 pb-4">
               <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg border border-border/70 bg-muted/40">
                 <StoreIcon className="size-4 text-muted-foreground" />
@@ -662,6 +641,23 @@ export function MarketplacePage() {
                   </div>
                 </>
               )}
+              {section === "installed" ? (
+                // Everything installed outside the catalog too: the shared library (used by every
+                // harness) and each project's own skills and MCP servers.
+                <div className="space-y-4">
+                  <div className="space-y-1">
+                    <h2 className="text-lg font-semibold tracking-tight">
+                      {gt("Skills & MCP servers")}
+                    </h2>
+                    <p className="max-w-2xl text-sm text-muted-foreground">
+                      {gt(
+                        "Install once and every harness gets it. Project skills and MCP servers only apply inside their project.",
+                      )}
+                    </p>
+                  </div>
+                  <AgentAssetsLibrary environmentId={environmentId} />
+                </div>
+              ) : null}
             </WorkspacePageContainer>
           </ScrollArea>
         </div>

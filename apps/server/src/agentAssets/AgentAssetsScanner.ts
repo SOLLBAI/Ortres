@@ -6,6 +6,7 @@ import {
   AgentAssetsError,
   type AgentAssetMcpServer,
   type AgentAssetSkill,
+  type AgentAssetsProjectRoot,
   type AgentAssetsResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -23,6 +24,8 @@ const MCP_FILE_NAME = "mcp.json";
 
 export interface AgentAssetsScanInput {
   readonly homeDirectory: string;
+  /** Project folders whose own `.claude/skills` and `.mcp.json` are listed as well. */
+  readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
   /** Defaults to T3CODE_HOME or the `.t3` folder in the home directory. */
   readonly dataDirectory?: string;
   /** ISO timestamp for the result; the caller owns the clock. */
@@ -33,7 +36,7 @@ function bounded(value: string): string {
   return value.trim().slice(0, MAX_NAME_LENGTH);
 }
 
-function dataDirectoryOf(
+export function dataDirectoryOf(
   input: Pick<AgentAssetsScanInput, "homeDirectory" | "dataDirectory">,
 ): string {
   return (
@@ -82,7 +85,11 @@ function parseFrontmatter(contents: string): { name?: string; description?: stri
   return fields;
 }
 
-async function scanSkillDirectory(root: string): Promise<ReadonlyArray<AgentAssetSkill>> {
+async function scanSkillDirectory(
+  root: string,
+  source: string = LIBRARY_SOURCE,
+  origin: "library" | "project" = "library",
+): Promise<ReadonlyArray<AgentAssetSkill>> {
   let entries;
   try {
     entries = await NodeFSP.readdir(root, { withFileTypes: true });
@@ -102,7 +109,8 @@ async function scanSkillDirectory(root: string): Promise<ReadonlyArray<AgentAsse
       slug: bounded(entry.name) || entry.name,
       description: frontmatter.description?.trim() ? bounded(frontmatter.description) : null,
       directory,
-      source: LIBRARY_SOURCE,
+      source,
+      origin,
     });
   }
   return skills.sort((left, right) => left.name.localeCompare(right.name));
@@ -134,6 +142,7 @@ function readMcpEntries(value: unknown, seen: Set<string>): AgentAssetMcpServer[
       transport: stringValue(entry.type) ?? stringValue(entry.transport),
       disabled: entry.disabled === true,
       source: LIBRARY_SOURCE,
+      origin: "library",
       path: "",
     });
   }
@@ -157,10 +166,34 @@ function readLibraryMcpServers(contents: string): AgentAssetMcpServer[] {
   ].sort((left, right) => left.name.localeCompare(right.name));
 }
 
+/** Project skills live in `<project>/.claude/skills`, project MCP servers in `<project>/.mcp.json`. */
+async function scanProjectAssets(
+  root: AgentAssetsProjectRoot,
+  scannedPaths: string[],
+): Promise<{ skills: AgentAssetSkill[]; mcpServers: AgentAssetMcpServer[] }> {
+  const source = bounded(`Project · ${root.title}`) || "Project";
+  const skillsDirectory = NodePath.join(root.path, ".claude", "skills");
+  const skills = [...(await scanSkillDirectory(skillsDirectory, source, "project"))];
+  if (skills.length > 0) scannedPaths.push(skillsDirectory);
+  const mcpPath = NodePath.join(root.path, ".mcp.json");
+  const contents = await readFileOrNull(mcpPath);
+  const mcpServers =
+    contents === null
+      ? []
+      : readLibraryMcpServers(contents).map((server) => ({
+          ...server,
+          source,
+          origin: "project" as const,
+          path: mcpPath,
+        }));
+  if (mcpServers.length > 0) scannedPaths.push(mcpPath);
+  return { skills, mcpServers };
+}
+
 export async function scanAgentAssets(input: AgentAssetsScanInput): Promise<AgentAssetsResult> {
   const skillsDirectory = librarySkillsDirectory(dataDirectoryOf(input));
   const scannedPaths: string[] = [];
-  const skills = await scanSkillDirectory(skillsDirectory);
+  const skills = [...(await scanSkillDirectory(skillsDirectory))];
   if (skills.length > 0) scannedPaths.push(skillsDirectory);
 
   const mcpPath = NodePath.join(dataDirectoryOf(input), "library", MCP_FILE_NAME);
@@ -176,6 +209,16 @@ export async function scanAgentAssets(input: AgentAssetsScanInput): Promise<Agen
     }
   }
 
+  const seenProjects = new Set<string>();
+  for (const root of input.projectRoots ?? []) {
+    const key = NodePath.resolve(root.path).toLowerCase();
+    if (seenProjects.has(key)) continue;
+    seenProjects.add(key);
+    const project = await scanProjectAssets(root, scannedPaths);
+    skills.push(...project.skills);
+    mcpServers.push(...project.mcpServers);
+  }
+
   return {
     skills,
     mcpServers,
@@ -188,7 +231,9 @@ export async function scanAgentAssets(input: AgentAssetsScanInput): Promise<Agen
 export class AgentAssetsScanner extends Context.Service<
   AgentAssetsScanner,
   {
-    readonly scan: Effect.Effect<AgentAssetsResult>;
+    readonly scan: (input?: {
+      readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
+    }) => Effect.Effect<AgentAssetsResult>;
     readonly installSkill: (
       directory: string,
     ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
@@ -197,11 +242,19 @@ export class AgentAssetsScanner extends Context.Service<
 
 export const layer = Layer.effect(
   AgentAssetsScanner,
-  Effect.gen(function* () {
+  Effect.sync(() => {
     const homeDirectory = NodeOS.homedir();
-    const scan = Effect.gen(function* () {
+    const scan = Effect.fn("AgentAssetsScanner.scan")(function* (input?: {
+      readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
+    }) {
       const now = DateTime.formatIso(yield* DateTime.now);
-      return yield* Effect.promise(() => scanAgentAssets({ homeDirectory, now }));
+      return yield* Effect.promise(() =>
+        scanAgentAssets({
+          homeDirectory,
+          now,
+          ...(input?.projectRoots === undefined ? {} : { projectRoots: input.projectRoots }),
+        }),
+      );
     });
     const installSkill = Effect.fn("AgentAssetsScanner.installSkill")(function* (
       directory: string,
@@ -216,8 +269,108 @@ export const layer = Layer.effect(
             detail: cause instanceof Error ? cause.message : String(cause),
           }),
       });
-      return yield* scan;
+      return yield* scan();
     });
     return { scan, installSkill };
   }),
 ).pipe(Layer.orDie);
+
+/** An enabled MCP server from the shared library, in the shape harness SDKs accept. */
+export type LibraryMcpServerConfig =
+  | {
+      readonly type: "stdio";
+      readonly command: string;
+      readonly args: ReadonlyArray<string>;
+      readonly env?: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly type: "http" | "sse";
+      readonly url: string;
+      readonly headers?: Readonly<Record<string, string>>;
+    };
+
+function stringRecord(value: unknown): Record<string, string> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string",
+  );
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+/**
+ * The shared library's enabled MCP servers, keyed by name. Every harness session gets these, so
+ * a server installed once (Marketplace or Settings) works everywhere without per-harness setup.
+ */
+export async function readLibraryMcpServerConfigs(
+  dataDirectory: string,
+): Promise<Record<string, LibraryMcpServerConfig>> {
+  const contents = await readFileOrNull(NodePath.join(dataDirectory, "library", MCP_FILE_NAME));
+  if (contents === null) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(contents);
+  } catch {
+    return {};
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  const record = parsed as Record<string, unknown>;
+  const servers: Record<string, LibraryMcpServerConfig> = {};
+  for (const group of [record.mcpServers, record.mcp, record.servers]) {
+    if (group === null || typeof group !== "object" || Array.isArray(group)) continue;
+    for (const [name, raw] of Object.entries(group)) {
+      if (name in servers || raw === null || typeof raw !== "object" || Array.isArray(raw))
+        continue;
+      const entry = raw as Record<string, unknown>;
+      if (entry.disabled === true) continue;
+      const headers = stringRecord(entry.headers);
+      const env = stringRecord(entry.env);
+      const url = typeof entry.url === "string" ? entry.url.trim() : "";
+      if (typeof entry.command === "string" && entry.command.trim() !== "") {
+        servers[name] = {
+          type: "stdio",
+          command: entry.command,
+          args: Array.isArray(entry.args) ? entry.args.map(String) : [],
+          ...(env === undefined ? {} : { env }),
+        };
+      } else if (url !== "") {
+        servers[name] = {
+          type: entry.type === "sse" || entry.transport === "sse" ? "sse" : "http",
+          url,
+          ...(headers === undefined ? {} : { headers }),
+        };
+      }
+    }
+  }
+  return servers;
+}
+
+/**
+ * Makes the shared library loadable as a Claude Code plugin: Claude reads `skills/` from a
+ * plugin root, and the library already keeps its skills there. Returns the plugin directory, or
+ * null when the library has no skills (or the manifest cannot be written).
+ */
+export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<string | null> {
+  const libraryDirectory = NodePath.join(dataDirectory, "library");
+  const skills = await scanSkillDirectory(librarySkillsDirectory(dataDirectory));
+  if (skills.length === 0) return null;
+  const manifestDirectory = NodePath.join(libraryDirectory, ".claude-plugin");
+  const manifestPath = NodePath.join(manifestDirectory, "plugin.json");
+  const manifest = `${JSON.stringify(
+    {
+      name: "shared-library",
+      description: "Skills shared with every harness from the app library.",
+      version: "1.0.0",
+    },
+    null,
+    2,
+  )}\n`;
+  try {
+    if ((await readFileOrNull(manifestPath)) !== manifest) {
+      await NodeFSP.mkdir(manifestDirectory, { recursive: true });
+      await NodeFSP.writeFile(manifestPath, manifest, "utf8");
+    }
+  } catch {
+    return null;
+  }
+  return libraryDirectory;
+}

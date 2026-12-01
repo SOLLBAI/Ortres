@@ -1,4 +1,9 @@
-import type { AgentAssetMcpServer, AgentAssetSkill, AgentAssetsResult } from "@t3tools/contracts";
+import type {
+  AgentAssetMcpServer,
+  AgentAssetSkill,
+  AgentAssetsResult,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -8,6 +13,7 @@ import { FolderPlusIcon, PuzzleIcon, ServerIcon } from "lucide-react";
 import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
+import { useProjects } from "../../state/entities";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
@@ -37,6 +43,17 @@ function AssetPath({ children }: { children: string }) {
   return <p className="truncate font-mono text-2xs text-muted-foreground/60">{children}</p>;
 }
 
+/** Library assets are shared with every harness; project ones only apply inside that project. */
+function OriginBadge({ origin, source }: { origin: string | undefined; source: string }) {
+  return origin === "project" ? (
+    <Badge variant="outline">{source}</Badge>
+  ) : (
+    <Badge variant="secondary">
+      <T>Shared · all harnesses</T>
+    </Badge>
+  );
+}
+
 function SkillRow({ skill }: { skill: AgentAssetSkill }) {
   return (
     <div className="flex items-start gap-3 px-3 py-2.5 sm:px-4">
@@ -49,6 +66,7 @@ function SkillRow({ skill }: { skill: AgentAssetSkill }) {
           {skill.slug === skill.name ? null : (
             <span className="font-mono text-2xs text-muted-foreground/70">{skill.slug}</span>
           )}
+          <OriginBadge origin={skill.origin} source={skill.source} />
         </div>
         {skill.description === null ? null : (
           <p className="line-clamp-2 text-xs text-muted-foreground">{skill.description}</p>
@@ -69,6 +87,7 @@ function McpRow({ server }: { server: AgentAssetMcpServer }) {
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex flex-wrap items-center gap-x-2">
           <span className="truncate text-sm font-medium text-foreground">{server.name}</span>
+          <OriginBadge origin={server.origin} source={server.source} />
           {server.disabled ? (
             <Badge variant="outline">
               <T>Disabled</T>
@@ -119,10 +138,29 @@ function EmptyLibrary({
 }
 
 export function AgentAssetsSettingsPanel() {
+  const { environment } = useSettingsScope();
+  return (
+    <SettingsPageContainer>
+      <AgentAssetsLibrary environmentId={environment?.environmentId ?? null} />
+    </SettingsPageContainer>
+  );
+}
+
+/**
+ * Every skill and MCP server the app knows about: the shared library (installed once, injected
+ * into every harness session) plus each project's own `.claude/skills` and `.mcp.json`.
+ * Used by Settings and by Marketplace > Installed.
+ */
+export function AgentAssetsLibrary({ environmentId }: { environmentId: EnvironmentId | null }) {
   const gt = useGT();
   const registry = useContext(RegistryContext);
-  const { environment } = useSettingsScope();
-  const environmentId = environment?.environmentId ?? null;
+  const projects = useProjects();
+  // A stable key so the scan re-runs only when the set of project folders changes.
+  const projectRootsKey = JSON.stringify(
+    projects
+      .filter((project) => project.environmentId === environmentId && project.isScratch !== true)
+      .map((project) => ({ path: project.workspaceRoot, title: project.title })),
+  );
   const [scan, setScan] = useState<ScanState>({ status: "scanning" });
   const [importing, setImporting] = useState(false);
   const api = readLocalApi();
@@ -131,13 +169,14 @@ export function AgentAssetsSettingsPanel() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the scan reads the app library from the environment disk
   useEffect(() => {
     if (environmentId === null) return;
+    const projectRoots = JSON.parse(projectRootsKey) as Array<{ path: string; title: string }>;
     let active = true;
     const scanLibrary = () => {
       setScan({ status: "scanning" });
       void runAtomCommand(
         registry,
         serverEnvironment.listAgentAssets,
-        { environmentId, input: {} },
+        { environmentId, input: { projectRoots } },
         { label: "list agent assets", reportFailure: false, reportDefect: true },
       ).then((result) => {
         if (!active) return;
@@ -162,7 +201,7 @@ export function AgentAssetsSettingsPanel() {
       active = false;
       window.removeEventListener(MARKETPLACE_UPDATED_EVENT, scanLibrary);
     };
-  }, [environmentId, registry]);
+  }, [environmentId, registry, projectRootsKey]);
 
   const result = scan.status === "done" ? scan.result : null;
   const scanning = scan.status === "scanning" && environmentId !== null;
@@ -192,7 +231,7 @@ export function AgentAssetsSettingsPanel() {
   };
 
   return (
-    <SettingsPageContainer>
+    <>
       <SettingsSection
         id="skills"
         title={gt("Skills")}
@@ -221,7 +260,7 @@ export function AgentAssetsSettingsPanel() {
             icon={<PuzzleIcon aria-hidden className="size-4" />}
             title={gt("No skills installed")}
             hint={gt(
-              "Skills you import live in the app library and are available to every thread.",
+              "Skills you import live in the app library and are shared with every harness.",
             )}
             path={result.libraryPath}
           />
@@ -239,7 +278,9 @@ export function AgentAssetsSettingsPanel() {
           <EmptyLibrary
             icon={<ServerIcon aria-hidden className="size-4" />}
             title={gt("No MCP servers installed")}
-            hint={gt("Add server entries to mcp.json in the app library; they appear here.")}
+            hint={gt(
+              "Install MCP servers from the Marketplace or add them to mcp.json in the app library; every harness gets them.",
+            )}
             path={result.libraryPath}
           />
         ) : (
@@ -259,6 +300,6 @@ export function AgentAssetsSettingsPanel() {
           <T>Choose an environment to load its app library.</T>
         </p>
       ) : null}
-    </SettingsPageContainer>
+    </>
   );
 }
