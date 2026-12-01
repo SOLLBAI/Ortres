@@ -77,6 +77,7 @@ export type ElectronDialogError = typeof ElectronDialogError.Type;
 export interface ElectronDialogPickFolderInput {
   readonly owner: Option.Option<Electron.BrowserWindow>;
   readonly defaultPath: Option.Option<string>;
+  readonly title?: string;
 }
 
 export interface ElectronDialogPickFilesInput {
@@ -115,10 +116,12 @@ export const make = ElectronDialog.of({
     const openDialogOptions: Electron.OpenDialogOptions = Option.match(input.defaultPath, {
       onNone: () => ({
         properties: ["openDirectory", "createDirectory"],
+        ...(input.title === undefined ? {} : { title: input.title }),
       }),
       onSome: (defaultPath) => ({
         properties: ["openDirectory", "createDirectory"],
         defaultPath,
+        ...(input.title === undefined ? {} : { title: input.title }),
       }),
     });
     const result = yield* Effect.tryPromise({

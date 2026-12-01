@@ -1,4 +1,4 @@
-/* oxlint-disable shadcn/no-arbitrary-values -- Task columns use status tone colors for priority and progress. */
+/* oxlint-disable shadcn/no-arbitrary-values -- Task columns use status tone colors for priority and progress, and the board uses its own compact density. */
 import { useAtomValue } from "@effect/atom-react";
 import type { Task, TaskPhase, TaskPriority, TaskStatus } from "@t3tools/contracts";
 import {
@@ -6,6 +6,7 @@ import {
   CircleDashedIcon,
   CircleDotIcon,
   CirclePauseIcon,
+  CircleXIcon,
   CornerDownRightIcon,
   PlusIcon,
   Trash2Icon,
@@ -23,6 +24,7 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogPanel,
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
@@ -45,6 +47,22 @@ const COLUMNS: ReadonlyArray<{
   { status: "in_review", label: msg("In review"), tone: "#b085ff", icon: CircleDotIcon },
   { status: "blocked", label: msg("Blocked"), tone: "#ff6b7a", icon: CirclePauseIcon },
   { status: "completed", label: msg("Completed"), tone: "#53d69a", icon: CircleCheckIcon },
+];
+
+const ALL_STATUSES: ReadonlyArray<{
+  status: TaskStatus;
+  label: string;
+  tone: string;
+  icon: typeof CircleDotIcon;
+}> = [
+  { status: "backlog", label: msg("Backlog"), tone: "#8b98b8", icon: CircleDashedIcon },
+  { status: "todo", label: msg("To do"), tone: "#7c9cff", icon: CircleDotIcon },
+  { status: "in_progress", label: msg("In progress"), tone: "#40c4ff", icon: CircleDotIcon },
+  { status: "in_review", label: msg("In review"), tone: "#b085ff", icon: CircleDotIcon },
+  { status: "blocked", label: msg("Blocked"), tone: "#ff6b7a", icon: CirclePauseIcon },
+  { status: "completed", label: msg("Completed"), tone: "#53d69a", icon: CircleCheckIcon },
+  { status: "cancelled", label: msg("Cancelled"), tone: "#6b7590", icon: CircleDashedIcon },
+  { status: "failed", label: msg("Failed"), tone: "#ff5c5c", icon: CircleXIcon },
 ];
 
 const PRIORITIES: ReadonlyArray<{ value: TaskPriority; label: string; color: string }> = [
@@ -241,6 +259,187 @@ function CreateTaskDialog({
   );
 }
 
+function EditTaskDialog({
+  task,
+  onClose,
+  onSave,
+  onStatus,
+  onDelete,
+}: {
+  task: Task;
+  onClose: () => void;
+  onSave: (input: {
+    title: string;
+    description: string;
+    priority: TaskPriority;
+    phase: TaskPhase;
+    assignedAgent: string | null;
+  }) => void;
+  onStatus: (status: TaskStatus, blockedReason?: string) => void;
+  onDelete: () => void;
+}) {
+  const gt = useGT();
+  const [title, setTitle] = useState(task.title);
+  const [description, setDescription] = useState(task.description);
+  const [priority, setPriority] = useState<TaskPriority>(task.priority);
+  const [phase, setPhase] = useState<TaskPhase>(task.phase);
+  const [agent, setAgent] = useState(task.assignedAgent ?? "");
+  const [status, setStatus] = useState<TaskStatus>(task.status);
+  const [blockedReason, setBlockedReason] = useState(task.blockedReason ?? "");
+
+  const trimmedTitle = title.trim();
+  const statusChanged = status !== task.status;
+  const needsReason = statusChanged && status === "blocked" && blockedReason.trim().length === 0;
+  const canSave = trimmedTitle.length > 0 && !needsReason;
+
+  const save = () => {
+    if (!canSave) return;
+    onSave({
+      title: trimmedTitle,
+      description: description.trim(),
+      priority,
+      phase,
+      assignedAgent: agent.trim().length === 0 ? null : agent.trim(),
+    });
+    if (statusChanged) onStatus(status, status === "blocked" ? blockedReason.trim() : undefined);
+    onClose();
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogPopup className="sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>
+            <T>Edit task</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>Update the details, assignment, and status of this task.</T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <Input
+            aria-label={gt("Task title")}
+            placeholder={gt("Task title")}
+            value={title}
+            onValueChange={setTitle}
+          />
+          <Textarea
+            placeholder={gt("What needs to happen?")}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            className="min-h-24"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <Select
+              value={priority}
+              onValueChange={(value) => value && setPriority(value as TaskPriority)}
+            >
+              <SelectTrigger>
+                <SelectValue>{priority}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {PRIORITIES.map((entry) => (
+                  <SelectItem key={entry.value} value={entry.value}>
+                    {entry.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            <Select value={phase} onValueChange={(value) => value && setPhase(value as TaskPhase)}>
+              <SelectTrigger>
+                <SelectValue>{phase}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {PHASES.map((entry) => (
+                  <SelectItem key={entry} value={entry}>
+                    {entry.replace("_", " ")}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          </div>
+          <Input
+            aria-label={gt("Assigned agent")}
+            placeholder={gt("Assigned agent")}
+            value={agent}
+            onValueChange={setAgent}
+          />
+          <div>
+            <p className="text-3xs uppercase tracking-wider text-muted-foreground">
+              <T>Status</T>
+            </p>
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {ALL_STATUSES.map((entry) => (
+                <Button
+                  key={entry.status}
+                  size="xs"
+                  variant={entry.status === status ? "secondary" : "outline"}
+                  onClick={() => setStatus(entry.status)}
+                >
+                  <entry.icon className="size-3.5" style={{ color: entry.tone }} />
+                  {entry.label}
+                </Button>
+              ))}
+            </div>
+            {status === "blocked" ? (
+              <div className="mt-2">
+                <Input
+                  aria-label={gt("Blocker reason")}
+                  placeholder={gt("Blocker reason")}
+                  value={blockedReason}
+                  onValueChange={setBlockedReason}
+                />
+                {needsReason ? (
+                  <p className="mt-1 text-3xs text-warning-foreground">
+                    <T>A blocked task needs a reason.</T>
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          {task.updates.length > 0 ? (
+            <div>
+              <p className="text-3xs uppercase tracking-wider text-muted-foreground">
+                <T>Updates</T>
+              </p>
+              <div className="mt-1.5 space-y-1.5">
+                {task.updates
+                  .slice(-6)
+                  .reverse()
+                  .map((update) => (
+                    <div
+                      key={update.id}
+                      className="rounded-md border border-border/70 bg-muted/40 px-2 py-1.5 text-3xs"
+                    >
+                      <p className="text-foreground/80">{update.message}</p>
+                      <p className="text-muted-foreground">
+                        {update.kind} · {new Date(update.at).toLocaleString()}
+                      </p>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          ) : null}
+        </DialogPanel>
+        <DialogFooter className="sm:justify-between">
+          <Button size="sm" variant="ghost-destructive" onClick={onDelete}>
+            <Trash2Icon className="size-3.5" />
+            {gt("Delete task")}
+          </Button>
+          <div className="flex gap-2">
+            <Button size="sm" variant="ghost-muted" onClick={onClose}>
+              {gt("Cancel")}
+            </Button>
+            <Button size="sm" disabled={!canSave} onClick={save}>
+              {gt("Save changes")}
+            </Button>
+          </div>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
 export function ProjectTasksPage() {
   const projects = useProjects();
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
@@ -248,6 +447,7 @@ export function ProjectTasksPage() {
     projects[0] ??
     null) as Project | null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
 
   if (project === null) {
@@ -275,6 +475,8 @@ export function ProjectTasksPage() {
       onProjectChange={setProjectId}
       selectedId={selectedId}
       onSelect={setSelectedId}
+      editingId={editingId}
+      onEditingChange={setEditingId}
       createOpen={createOpen}
       onCreateOpenChange={setCreateOpen}
     />
@@ -287,6 +489,8 @@ function ProjectTasksContent({
   onProjectChange,
   selectedId,
   onSelect,
+  editingId,
+  onEditingChange,
   createOpen,
   onCreateOpenChange,
 }: {
@@ -295,6 +499,8 @@ function ProjectTasksContent({
   onProjectChange: (id: string) => void;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  editingId: string | null;
+  onEditingChange: (id: string | null) => void;
   createOpen: boolean;
   onCreateOpenChange: (open: boolean) => void;
 }) {
@@ -306,7 +512,7 @@ function ProjectTasksContent({
     }) as never,
   ) as { data?: { tasks: ReadonlyArray<Task> } };
   const tasks = tasksQuery.data?.tasks ?? [];
-  const selected = tasks.find((task) => task.id === selectedId) ?? null;
+  const editing = tasks.find((task) => task.id === editingId) ?? null;
   const createTask = useAtomCommand(serverEnvironment.createTask, { reportFailure: false });
   const setTaskStatus = useAtomCommand(serverEnvironment.setTaskStatus, {
     reportFailure: false,
@@ -336,24 +542,52 @@ function ProjectTasksContent({
     });
     if (result._tag === "Success") {
       onSelect(result.value.task.id);
+      onEditingChange(null);
       onCreateOpenChange(false);
     }
   };
 
-  const setStatus = async (status: TaskStatus) => {
-    if (selected === null) return;
-    await setTaskStatus({
+  const saveEdit = async (input: {
+    title: string;
+    description: string;
+    priority: TaskPriority;
+    phase: TaskPhase;
+    assignedAgent: string | null;
+  }) => {
+    if (editing === null) return;
+    await updateTask({
       environmentId: project.environmentId as never,
-      input: { id: selected.id, status },
+      input: {
+        id: editing.id,
+        title: input.title,
+        description: input.description,
+        priority: input.priority,
+        phase: input.phase,
+        assignedAgent: input.assignedAgent,
+      },
     });
   };
 
-  const assign = async (assignedAgent: string) => {
-    if (selected === null) return;
-    await updateTask({
+  const changeStatus = async (status: TaskStatus, blockedReason?: string) => {
+    if (editing === null) return;
+    await setTaskStatus({
       environmentId: project.environmentId as never,
-      input: { id: selected.id, assignedAgent: assignedAgent.trim() || null },
+      input: {
+        id: editing.id,
+        status,
+        ...(blockedReason === undefined ? {} : { blockedReason }),
+      },
     });
+  };
+
+  const removeTask = async () => {
+    if (editing === null) return;
+    await deleteTask({
+      environmentId: project.environmentId as never,
+      input: { id: editing.id },
+    });
+    onSelect(null);
+    onEditingChange(null);
   };
 
   return (
@@ -414,7 +648,10 @@ function ProjectTasksContent({
                             key={task.id}
                             task={task}
                             selected={task.id === selectedId}
-                            onClick={() => onSelect(task.id)}
+                            onClick={() => {
+                              onSelect(task.id);
+                              onEditingChange(task.id);
+                            }}
                           />
                         ))
                       )}
@@ -425,93 +662,18 @@ function ProjectTasksContent({
             </div>
           </div>
         </div>
-
-        <aside className="flex w-80 shrink-0 flex-col border-l bg-background">
-          {selected === null ? (
-            <div className="grid flex-1 place-items-center p-6 text-center">
-              <p className="text-xs text-muted-foreground">
-                <T>Select a task to edit it.</T>
-              </p>
-            </div>
-          ) : (
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <div className="flex items-start justify-between gap-2">
-                <h2 className="min-w-0 text-sm font-semibold">{selected.title}</h2>
-                <Button
-                  size="icon"
-                  variant="ghost-muted"
-                  aria-label={gt("Delete task")}
-                  onClick={() =>
-                    void deleteTask({
-                      environmentId: project.environmentId as never,
-                      input: { id: selected.id },
-                    }).then(() => onSelect(null))
-                  }
-                >
-                  <Trash2Icon className="size-3.5" />
-                </Button>
-              </div>
-              <p className="mt-1 text-3xs text-muted-foreground">
-                {selected.status.replace("_", " ")} · {selected.priority} ·{" "}
-                {selected.phase.replace("_", " ")}
-              </p>
-              <div className="mt-3 grid grid-cols-2 gap-1">
-                {COLUMNS.map((column) => (
-                  <Button
-                    key={column.status}
-                    size="xs"
-                    variant={selected.status === column.status ? "secondary" : "outline"}
-                    onClick={() => void setStatus(column.status)}
-                  >
-                    {column.label}
-                  </Button>
-                ))}
-              </div>
-              <label className="mt-4 grid gap-1">
-                <span className="text-3xs uppercase tracking-wider text-muted-foreground">
-                  <T>Assigned agent</T>
-                </span>
-                <Input
-                  size="sm"
-                  value={selected.assignedAgent ?? ""}
-                  onValueChange={(value) => void assign(value)}
-                />
-              </label>
-              <div className="mt-4">
-                <p className="text-3xs uppercase tracking-wider text-muted-foreground">
-                  <T>Description</T>
-                </p>
-                <p className="mt-1 whitespace-pre-wrap text-xs text-foreground/80">
-                  {selected.description || gt("No description.")}
-                </p>
-              </div>
-              {selected.updates.length > 0 ? (
-                <div className="mt-4">
-                  <p className="text-3xs uppercase tracking-wider text-muted-foreground">
-                    <T>Updates</T>
-                  </p>
-                  <div className="mt-1 space-y-1.5">
-                    {selected.updates
-                      .slice(-6)
-                      .reverse()
-                      .map((update) => (
-                        <div
-                          key={update.id}
-                          className="rounded-md border border-border/70 bg-muted/40 px-2 py-1.5 text-3xs"
-                        >
-                          <p className="text-foreground/80">{update.message}</p>
-                          <p className="text-muted-foreground">
-                            {update.kind} · {new Date(update.at).toLocaleString()}
-                          </p>
-                        </div>
-                      ))}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          )}
-        </aside>
       </div>
+
+      {editing === null ? null : (
+        <EditTaskDialog
+          key={editing.id}
+          task={editing}
+          onClose={() => onEditingChange(null)}
+          onSave={(input) => void saveEdit(input)}
+          onStatus={(status, blockedReason) => void changeStatus(status, blockedReason)}
+          onDelete={() => void removeTask()}
+        />
+      )}
 
       {createOpen ? (
         <CreateTaskDialog

@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import {
   AcpRegistryManagedBinaryUninstallInput,
   AcpRegistryManagedBinaryUninstallResult,
+  isClineAcpRegistryAgent,
   officialAcpRegistryIconUrlForAgentId,
   resolveOfficialAcpRegistryIconUrl,
 } from "./acpRegistry.ts";
@@ -43,5 +44,24 @@ describe("ACP Registry contracts", () => {
       removed: false,
     });
     expect(() => decodeUninstallInput({ agentId: "../example-agent" })).toThrow();
+  });
+
+  it("recognizes Cline by registry id, executable, then display name", () => {
+    expect(isClineAcpRegistryAgent({ agentId: "cline" })).toBe(true);
+    expect(isClineAcpRegistryAgent({ agentId: "custom-agent", command: "/opt/cline" })).toBe(true);
+    expect(
+      isClineAcpRegistryAgent({
+        agentId: "custom-agent",
+        command: "C:\\tools\\cline.cmd",
+      }),
+    ).toBe(true);
+    expect(
+      isClineAcpRegistryAgent({
+        agentId: "custom-agent",
+        command: "C:\\tools\\cline-helper.exe",
+      }),
+    ).toBe(false);
+    expect(isClineAcpRegistryAgent({ displayName: "My Cline" })).toBe(true);
+    expect(isClineAcpRegistryAgent({ agentId: "devin", displayName: "Devin" })).toBe(false);
   });
 });

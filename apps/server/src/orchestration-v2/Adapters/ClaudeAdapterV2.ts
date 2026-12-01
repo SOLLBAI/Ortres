@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- the shared library lives under the home directory.
+import * as NodeOS from "node:os";
+import * as AgentAssetsScanner from "../../agentAssets/AgentAssetsScanner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -2538,6 +2541,8 @@ export function makeClaudeQueryOptions(input: {
   readonly sdkSettings?: string | ClaudeSdkSettings;
   readonly environment?: NodeJS.ProcessEnv;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+  /** The shared app library, loaded as a plugin so its skills reach every Claude session. */
+  readonly libraryPluginDirectory?: string;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
@@ -2583,8 +2588,12 @@ export function makeClaudeQueryOptions(input: {
   if (requestThinkingSummaries && extraArgs["thinking-display"] === undefined) {
     extraArgs["thinking-display"] = "summarized";
   }
-  const pluginDirectories =
-    input.settings === undefined ? [] : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
+  const pluginDirectories = [
+    ...(input.settings === undefined
+      ? []
+      : claudeLaunchArgPluginDirectories(input.settings.launchArgs)),
+    ...(input.libraryPluginDirectory === undefined ? [] : [input.libraryPluginDirectory]),
+  ];
   // A bare --plugin-dir still reaches Claude, which reports the missing path.
   if (launchArgPluginDir === null) extraArgs["plugin-dir"] = null;
   const threadIdentity: ClaudeAgentSdkThreadIdentity = input.resume
@@ -2642,7 +2651,8 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
-  const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  const hasT3McpServer = input.mcpServers?.["t3-code"] !== undefined;
+  const deviceInstructions = hasT3McpServer && input.deviceToolsAvailable === true;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -2700,7 +2710,7 @@ export function makeClaudeQueryOptions(input: {
           harness: "Claude Code",
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
-          (input.mcpServers === undefined
+          (!hasT3McpServer
             ? ""
             : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
@@ -13523,6 +13533,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
+          // Skills and MCP servers installed once in the shared library apply to every session.
+          const sharedLibrary = yield* Effect.promise(async () => {
+            const dataDirectory = AgentAssetsScanner.dataDirectoryOf({
+              homeDirectory: NodeOS.homedir(),
+            });
+            const [servers, pluginDirectory] = await Promise.all([
+              AgentAssetsScanner.readLibraryMcpServerConfigs(dataDirectory).catch(() => ({})),
+              AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory).catch(() => null),
+            ]);
+            return { servers, pluginDirectory };
+          });
+          const libraryMcpServers = sharedLibrary.servers as NonNullable<
+            ClaudeQueryOptions["mcpServers"]
+          >;
+          const mergedMcpServers =
+            Object.keys(libraryMcpServers).length === 0
+              ? mcpOverrides.mcpServers
+              : // The app's own server wins a name clash with a library entry.
+                { ...libraryMcpServers, ...mcpOverrides.mcpServers };
           const queryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
             mcpOverrides,
@@ -13728,9 +13757,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.allowedTools === undefined
               ? {}
               : { allowedTools: mcpOverrides.allowedTools }),
-            ...(mcpOverrides.mcpServers === undefined
+            ...(mergedMcpServers === undefined ? {} : { mcpServers: mergedMcpServers }),
+            ...(sharedLibrary.pluginDirectory === null
               ? {}
-              : { mcpServers: mcpOverrides.mcpServers }),
+              : { libraryPluginDirectory: sharedLibrary.pluginDirectory }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined

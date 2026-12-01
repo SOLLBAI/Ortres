@@ -82,6 +82,10 @@ export function AppMenubar() {
       </div>
       <nav
         aria-label={gt("Main menu")}
+        // Navigation stays clickable while a custom scheme edit owns the page: moving to another
+        // page is how the user reaches the page they want to edit.
+
+        data-custom-edit-nav=""
         className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
       >
         <Menu>

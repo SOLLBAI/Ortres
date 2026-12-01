@@ -1,5 +1,6 @@
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
+  isClineAcpRegistryAgent,
   type InferenceServerId,
   type ProviderInstanceId,
   type EnvironmentId,
@@ -569,8 +570,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         )}
         {props.selectedModels === undefined &&
         !docked &&
-        (activeEntry?.acpRegistryAgentId === "cline" ||
-          /cline/i.test(activeEntry?.displayName ?? "")) &&
+        isClineAcpRegistryAgent({
+          agentId: activeEntry?.acpRegistryAgentId,
+          displayName: activeEntry?.displayName,
+        }) &&
         props.onOpenProviderSetup !== undefined ? (
           <div className="border-t px-3 py-2">
             <Button

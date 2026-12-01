@@ -20,7 +20,14 @@ import {
   makeCopilotSubagentRouting,
 } from "./copilotAcp.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
-import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
+import {
+  CLINE_THINKING_LEVELS,
+  CLINE_THINKING_OPTION_ID,
+  defaultInstanceIdForDriver,
+  isClineAcpRegistryAgent,
+  ProviderDriverKind,
+  type ModelSelection,
+} from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -75,6 +82,7 @@ const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 export interface AcpRegistryAdapterV2Options {
   readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
   readonly settings: AcpRegistrySettings;
+  readonly displayName?: string | undefined;
   readonly environment: NodeJS.ProcessEnv;
   readonly selfInvocation: SelfInvocation;
   readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
@@ -139,6 +147,7 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
+  clineThinking?: () => string,
 ) {
   return (
     input: AcpAdapterV2RuntimeInput,
@@ -149,17 +158,19 @@ function makeAcpRegistryRuntime(
   > =>
     Effect.gen(function* () {
       const { processEnvironment, ...runtimeInput } = input;
-      const resolved = yield* catalog
-        .resolve(options.settings, input.cwd, options.environment)
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new EffectAcpErrors.AcpSpawnError({
-                command: options.settings.agentId || ACP_REGISTRY_PROVIDER,
-                cause,
-              }),
-          ),
-        );
+      const settings =
+        clineThinking === undefined
+          ? options.settings
+          : { ...options.settings, thinking: clineThinking() };
+      const resolved = yield* catalog.resolve(settings, input.cwd, options.environment).pipe(
+        Effect.mapError(
+          (cause) =>
+            new EffectAcpErrors.AcpSpawnError({
+              command: options.settings.agentId || ACP_REGISTRY_PROVIDER,
+              cause,
+            }),
+        ),
+      );
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
@@ -194,6 +205,20 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     yield* Effect.serviceOption(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator),
   );
   const registryAgentId = options.settings.source === "local" ? "" : options.settings.agentId;
+  const isCline = isClineAcpRegistryAgent({
+    agentId: registryAgentId,
+    command: options.settings.commandPath,
+    displayName: options.displayName,
+  });
+  const clineDefaultThinking = options.settings.thinking;
+  let clineThinking = clineDefaultThinking;
+  const readClineThinking = (selection: ModelSelection | null): string => {
+    const raw = selection?.options?.find((option) => option.id === CLINE_THINKING_OPTION_ID)?.value;
+    if (typeof raw !== "string" || raw === "default") return clineDefaultThinking;
+    return CLINE_THINKING_LEVELS.includes(raw as (typeof CLINE_THINKING_LEVELS)[number])
+      ? raw
+      : clineDefaultThinking;
+  };
   const startupKey =
     options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
   const isDevin = registryAgentId === "devin";
@@ -273,6 +298,18 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       : AcpProviderCapabilitiesV2,
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     compactViaAdvertisedCommand: true,
+    ...(isCline
+      ? {
+          // `--thinking` is a launch flag, so picking a level restarts the runtime and the
+          // generic ACP option loop must not try to send this synthetic id.
+          ownedModelOptionIds: [CLINE_THINKING_OPTION_ID],
+          prepareRuntimeSelection: (selection: ModelSelection) => {
+            clineThinking = readClineThinking(selection);
+          },
+          selectionRequiresRuntimeRestart: (previous: ModelSelection, next: ModelSelection) =>
+            readClineThinking(previous) !== readClineThinking(next),
+        }
+      : {}),
     ...(isAntigravityCli ? { wakeOnDetachedRequest: true, replyEndsWithUsageUpdate: true } : {}),
     promptFailure: (cause) =>
       acpRegistryPromptFailure(isVibe ? "mistral-vibe" : registryAgentId, cause),
@@ -343,7 +380,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           alwaysSetModel: true,
         }),
     mcpOverHttp: useHttpMcpServers,
-    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
+    makeRuntime:
+      options.makeRuntime ??
+      makeAcpRegistryRuntime(runtimeOptions, catalog, isCline ? () => clineThinking : undefined),
     ...(runtimeCoordinator === undefined
       ? {}
       : {
@@ -442,6 +481,7 @@ export const AcpRegistryAdapterV2Driver: ProviderAdapterDriver<
       return yield* makeAcpRegistryAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
+        displayName: input.displayName,
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         selfInvocation,
         continuationRequests: yield* ProviderContinuationRequests.ProviderContinuationRequests,

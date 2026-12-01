@@ -97,6 +97,7 @@ import { previewBridge } from "./preview/previewBridge";
 import {
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useId,
   useReducer,
   useRef,
@@ -110,6 +111,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { useOpenProjectFolder } from "../hooks/useOpenProjectFolder";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import {
@@ -503,6 +505,16 @@ function OpenCommandPaletteDialog(props: {
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const addProjectAtPath = useAddProjectAtPath();
+  const openProjectFolder = useOpenProjectFolder();
+  const attemptAddProjectIntent = useEffectEvent(async () => {
+    if (props.openIntent?.kind !== "add-project") return;
+    const result = await openProjectFolder();
+    if (result !== "fallback") props.setOpen(false);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the native desktop picker for an add-project intent while the palette is mounted
+  useEffect(() => {
+    void attemptAddProjectIntent();
+  }, []);
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
   const startTriage = useStartTriage();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
@@ -1127,6 +1139,12 @@ function OpenCommandPaletteDialog(props: {
         icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
         keepOpen: true,
         run: async () => {
+          const result = await openProjectFolder({ environmentId });
+          if (result === "added") {
+            setOpen(false);
+            return;
+          }
+          if (result === "cancelled") return;
           await startAddProjectBrowse(environmentId);
         },
       },
