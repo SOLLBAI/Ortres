@@ -21,7 +21,9 @@ describe("InferenceRetry", () => {
     expect(rejectedField("unsupported field", body)).toBeUndefined();
     expect(rejectedField({ error: { param: "metadata" } }, { model: "local" })).toBeUndefined();
     expect(rejectedField({ error: { param: "stream_options" } }, null)).toBeUndefined();
-    expect(rejectedField({ error: { param: "stream_options" } }, ["stream_options"])).toBeUndefined();
+    expect(
+      rejectedField({ error: { param: "stream_options" } }, ["stream_options"]),
+    ).toBeUndefined();
     expect(
       recoverField(encode({ error: { param: "stream_options" } }), encode(null)),
     ).toBeUndefined();

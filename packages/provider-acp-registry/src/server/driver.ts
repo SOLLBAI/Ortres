@@ -192,6 +192,26 @@ function withClineThinkingOption(
   return [...descriptors, clineThinkingDescriptor(thinking)];
 }
 
+/**
+ * Gives every model of a Cline provider the thinking option. Snapshots can carry models from an
+ * older cache or another code path, so this runs on the final snapshot as well.
+ */
+function withClineThinkingOnModels(
+  provider: ServerProvider,
+  thinking: string | undefined,
+): ServerProvider {
+  if (thinking === undefined) return provider;
+  let changed = false;
+  const models = provider.models.map((model): ServerProviderModel => {
+    const current = model.capabilities?.optionDescriptors ?? [];
+    const next = withClineThinkingOption(current, thinking);
+    if (next === current) return model;
+    changed = true;
+    return { ...model, capabilities: createModelCapabilities({ optionDescriptors: next }) };
+  });
+  return changed ? { ...provider, models } : provider;
+}
+
 function modelsFromDiscovery(
   discovery:
     | Pick<
@@ -346,6 +366,7 @@ function baseSnapshot(
   const clineThinking = isClineAcpRegistryAgent({
     agentId: input.settings.source === "local" ? "" : input.settings.agentId,
     command: input.settings.commandPath,
+    args: input.settings.commandArgs,
     displayName: input.displayName,
   })
     ? input.settings.thinking
@@ -726,6 +747,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     const clineThinking = isClineAcpRegistryAgent({
       agentId: effectiveConfig.source === "local" ? "" : effectiveConfig.agentId,
       command: effectiveConfig.commandPath,
+      args: effectiveConfig.commandArgs,
       displayName,
     })
       ? effectiveConfig.thinking
@@ -805,7 +827,10 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ? { ...input, auth: { ...input.auth, status: "authenticated" as const } }
           : input;
       if (Option.isNone(runtimeCoordinator)) {
-        return withAcpRegistryLearnedModelOptions(provider, yield* learnedModelOptions.get);
+        return withClineThinkingOnModels(
+          withAcpRegistryLearnedModelOptions(provider, yield* learnedModelOptions.get),
+          clineThinking,
+        );
       }
       const coordinator = runtimeCoordinator.value;
       const withCommands = applyAcpRegistryAvailableCommands(
@@ -816,9 +841,12 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const withConfiguration = Option.isSome(configuration)
         ? yield* applyLiveConfiguration(withCommands, configuration.value)
         : withAcpRegistryLearnedModelOptions(withCommands, yield* learnedModelOptions.get);
-      return applyAcpRegistryUrlAuthAction(
-        withConfiguration,
-        yield* coordinator.getUrlAuthAction(instanceId),
+      return withClineThinkingOnModels(
+        applyAcpRegistryUrlAuthAction(
+          withConfiguration,
+          yield* coordinator.getUrlAuthAction(instanceId),
+        ),
+        clineThinking,
       );
     });
     // A local executable's version comes only from probing it, so readiness checks reuse the last report.
@@ -1023,6 +1051,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                           configuration,
                           customModels: effectiveConfig.customModels,
                           now,
+                          // Without it the cached snapshot drops Cline's thinking option again.
+                          clineThinking,
                         }),
                       ),
                     ),

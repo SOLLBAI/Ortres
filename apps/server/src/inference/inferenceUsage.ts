@@ -224,11 +224,7 @@ function readBody(api: InferenceApi, body: unknown, tally: Tally): boolean {
   if (api === "responses") {
     readResponsesUsage(usage, tally);
     readResponseId(body, tally);
-    if (
-      body.status === "completed" ||
-      body.status === "incomplete" ||
-      body.status === "failed"
-    ) {
+    if (body.status === "completed" || body.status === "incomplete" || body.status === "failed") {
       tally.terminal = true;
     }
     if (nonEmpty(body.output_text)) return true;

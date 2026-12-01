@@ -972,6 +972,17 @@ export const UsageLimitSourceConfig = Schema.Struct({
 });
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
 
+/** The reasoning_effort values a model can be asked for, in Pi's thinking-level vocabulary. */
+export const InferenceThinkingLevel = Schema.Literals([
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+export type InferenceThinkingLevel = typeof InferenceThinkingLevel.Type;
+
 export const InferenceServerConfig = Schema.Struct({
   displayName: Schema.optional(TrimmedNonEmptyString),
   /** OpenAI-compatible root such as http://localhost:8080/v1; credentials belong in apiKey. */
@@ -983,6 +994,11 @@ export const InferenceServerConfig = Schema.Struct({
   fallbackServerId: Schema.optional(InferenceServerId),
   /** T3's gateway stops a reply that loops, only thinks, or goes silent; on unless turned off. */
   watchdog: Schema.optional(Schema.Struct({ enabled: Schema.optional(Schema.Boolean) })),
+  /**
+   * Thinking levels (sent as reasoning_effort) this server's models accept, for servers whose model
+   * list does not report them. Lets Pi/OpenCode show a thinking picker for third-party models.
+   */
+  thinkingLevels: Schema.optional(Schema.Array(InferenceThinkingLevel)),
 });
 export type InferenceServerConfig = typeof InferenceServerConfig.Type;
 

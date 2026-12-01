@@ -116,6 +116,19 @@ const ModelList = Schema.fromJsonString(Schema.Struct({ data: Schema.Array(Schem
 const decodeModelList = Schema.decodeUnknownOption(ModelList);
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
+/**
+ * Most OpenAI-compatible servers do not list the reasoning efforts a model accepts, so the
+ * user can declare them per server; what the server reports itself always wins.
+ */
+export function withConfiguredThinkingLevels(
+  model: InferenceServerModel,
+  thinkingLevels: ReadonlyArray<string> | undefined,
+): InferenceServerModel {
+  if ((model.reasoningEfforts?.length ?? 0) > 0) return model;
+  if (thinkingLevels === undefined || thinkingLevels.length === 0) return model;
+  return { ...model, reasoningEfforts: [...thinkingLevels] };
+}
+
 function readModel(raw: unknown): InferenceServerModel | undefined {
   if (!isRecord(raw) || typeof raw.id !== "string" || raw.id.trim() === "") return undefined;
   const served = positiveInt(raw.context_length) ?? positiveInt(raw.max_model_len);
@@ -565,9 +578,9 @@ export const make = Effect.gen(function* () {
       const image =
         checkedImages(model.id) ??
         (vision === undefined ? undefined : { supported: vision, source: "reported" as const });
-      return image === undefined
-        ? model
-        : { ...model, capabilities: { ...model.capabilities, image } };
+      const withImage =
+        image === undefined ? model : { ...model, capabilities: { ...model.capabilities, image } };
+      return withConfiguredThinkingLevels(withImage, config.thinkingLevels);
     });
     const totals =
       metricsText._tag === "Response" && metricsText.status >= 200 && metricsText.status < 300

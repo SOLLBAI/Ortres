@@ -587,3 +587,54 @@ export const TraitsPicker = memo(function TraitsPicker({
     </Menu>
   );
 });
+
+/** A small composer chip that only picks the model's thinking level. */
+export const ThinkingEffortPicker = memo(function ThinkingEffortPicker({
+  size = "sm",
+  hidden = false,
+  disabled = false,
+  ...props
+}: TraitsSelectionInput & {
+  size?: ComposerControlSize;
+  hidden?: boolean;
+  disabled?: boolean;
+}) {
+  const [isMenuOpen, setIsMenuOpen] = useComposerMenuState(hidden || disabled);
+  const traits = useTraitsSelection(props);
+  const descriptor =
+    traits.selectDescriptors.find((entry) => entry.role === "reasoning") ??
+    traits.primarySelectDescriptor;
+  if (!descriptor || descriptor.type !== "select" || traits.modelIsUnavailable) return null;
+  const value = traits.selectValue(descriptor);
+  const choices = selectableProviderOptionChoices(descriptor);
+  const label = choices.find((option) => option.id === value)?.label ?? value;
+  return (
+    <Menu open={isMenuOpen} onOpenChange={(open) => setIsMenuOpen(open && !disabled)}>
+      <MenuTrigger
+        render={
+          <ComposerControl
+            disabled={disabled}
+            aria-label={`${descriptor.label}: ${label}`}
+            size={size}
+            className="shrink-0 whitespace-nowrap"
+          />
+        }
+      >
+        <ComposerControlIcon icon={GaugeIcon} size={size} />
+        <span data-composer-control-label>{label}</span>
+      </MenuTrigger>
+      <MenuPopup align="start">
+        <MenuRadioGroup
+          value={value}
+          onValueChange={(next) => traits.changeSelect(descriptor, next)}
+        >
+          {choices.map((option) => (
+            <MenuRadioItem key={option.id} value={option.id} hideIndicator closeOnClick>
+              {option.label}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuPopup>
+    </Menu>
+  );
+});

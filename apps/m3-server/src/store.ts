@@ -1,7 +1,7 @@
 import * as NodeCrypto from "node:crypto";
-import * as NodeFs from "node:fs";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import * as NodeSqlite from "node:sqlite";
 
 export interface M3EnvironmentRecord {
   readonly id: string;
@@ -41,14 +41,14 @@ const DEFAULT_ONLINE_TTL_MS = 90_000;
 const DEFAULT_PAIRING_TTL_MS = 5 * 60_000;
 
 export class M3ServerStore {
-  readonly #db: DatabaseSync;
+  readonly #db: NodeSqlite.DatabaseSync;
   readonly #onlineTtlMs: number;
 
   constructor(dbPath: string, options?: { readonly onlineTtlMs?: number }) {
     if (dbPath !== ":memory:") {
-      NodeFs.mkdirSync(NodePath.dirname(dbPath), { recursive: true });
+      NodeFS.mkdirSync(NodePath.dirname(dbPath), { recursive: true });
     }
-    this.#db = new DatabaseSync(dbPath);
+    this.#db = new NodeSqlite.DatabaseSync(dbPath);
     this.#onlineTtlMs = options?.onlineTtlMs ?? DEFAULT_ONLINE_TTL_MS;
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
@@ -117,9 +117,9 @@ export class M3ServerStore {
   }
 
   getEnvironment(id: string, now = Date.now()): M3EnvironmentPublic | null {
-    const row = this.#db
-      .prepare("SELECT * FROM m3_environments WHERE id = ?")
-      .get(id) as Record<string, unknown> | undefined;
+    const row = this.#db.prepare("SELECT * FROM m3_environments WHERE id = ?").get(id) as
+      | Record<string, unknown>
+      | undefined;
     return row ? this.#rowToEnv(row, now) : null;
   }
 
@@ -167,9 +167,7 @@ export class M3ServerStore {
       .prepare("SELECT * FROM m3_pairing_codes WHERE code = ? AND expires_at > ?")
       .get(normalized, now) as Record<string, unknown> | undefined;
     if (!row) return null;
-    const deleted = this.#db
-      .prepare("DELETE FROM m3_pairing_codes WHERE code = ?")
-      .run(normalized);
+    const deleted = this.#db.prepare("DELETE FROM m3_pairing_codes WHERE code = ?").run(normalized);
     if (Number(deleted.changes) === 0) return null;
     const environment = this.getEnvironment(String(row.environment_id), now);
     if (!environment) return null;

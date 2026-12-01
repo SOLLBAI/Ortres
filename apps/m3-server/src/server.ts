@@ -83,17 +83,16 @@ function parseRegisterInput(body: unknown): RegisterEnvironmentInput | null {
       ? body.platform.trim()
       : null;
   const version =
-    typeof body.version === "string" && body.version.trim().length > 0
-      ? body.version.trim()
-      : null;
+    typeof body.version === "string" && body.version.trim().length > 0 ? body.version.trim() : null;
   return { id, label, endpoints, mcpUrl, e2eeFingerprint, platform, version };
 }
 
 export async function startM3Server(options: M3ServerOptions): Promise<RunningM3Server> {
   const host = options.host ?? "127.0.0.1";
-  const store = new M3ServerStore(options.dbPath, {
-    ...(options.onlineTtlMs === undefined ? {} : { onlineTtlMs: options.onlineTtlMs }),
-  });
+  const store = new M3ServerStore(
+    options.dbPath,
+    options.onlineTtlMs === undefined ? {} : { onlineTtlMs: options.onlineTtlMs },
+  );
 
   const requireAuth = (req: NodeHttp.IncomingMessage, res: NodeHttp.ServerResponse): boolean => {
     const header = req.headers.authorization ?? "";
@@ -229,7 +228,8 @@ export async function startM3Server(options: M3ServerOptions): Promise<RunningM3
   });
 
   const address = server.address();
-  const actualPort = typeof address === "object" && address !== null ? address.port : (options.port ?? 8787);
+  const actualPort =
+    typeof address === "object" && address !== null ? address.port : (options.port ?? 8787);
   const url = `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${actualPort}`;
 
   return {

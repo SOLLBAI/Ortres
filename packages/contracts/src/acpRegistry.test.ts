@@ -64,4 +64,19 @@ describe("ACP Registry contracts", () => {
     expect(isClineAcpRegistryAgent({ displayName: "My Cline" })).toBe(true);
     expect(isClineAcpRegistryAgent({ agentId: "devin", displayName: "Devin" })).toBe(false);
   });
+
+  it("recognizes a local Cline launched through node", () => {
+    expect(
+      isClineAcpRegistryAgent({
+        command: "C:\\Program Files\\nodejs\\node.EXE",
+        args: ["C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\cline\\bin\\cline", "--acp"],
+      }),
+    ).toBe(true);
+    expect(
+      isClineAcpRegistryAgent({
+        command: "/usr/bin/node",
+        args: ["--no-warnings", "/opt/tools/other-agent/bin/agent.js", "--acp"],
+      }),
+    ).toBe(false);
+  });
 });

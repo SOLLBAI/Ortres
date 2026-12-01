@@ -877,6 +877,28 @@ describe("acpRegistryEnrichmentCache", () => {
     expect(updated.generation).toBe(2);
   });
 
+  it("keeps Cline's thinking option when live configuration refreshes the cache", () => {
+    const provider = providerWithModels(
+      [{ id: "smodel", name: "Default", description: null }],
+      "smodel",
+    );
+    const cache = { generation: 1, entry: { provider, expiresAt: 1_000 } };
+
+    const updated = updateAcpRegistryEnrichmentCache({
+      cache,
+      configuration: settledConfiguration,
+      customModels: [],
+      now: 5_000,
+      clineThinking: "",
+    });
+
+    for (const model of updated.entry?.provider.models ?? []) {
+      expect(model.capabilities?.optionDescriptors ?? []).toContainEqual(
+        expect.objectContaining({ id: CLINE_THINKING_OPTION_ID, role: "reasoning" }),
+      );
+    }
+  });
+
   it("advances the cache epoch when a live update arrives before any probe lands", () => {
     const cache = { generation: 4, entry: null };
 

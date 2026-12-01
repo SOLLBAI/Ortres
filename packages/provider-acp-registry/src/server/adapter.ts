@@ -208,6 +208,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const isCline = isClineAcpRegistryAgent({
     agentId: registryAgentId,
     command: options.settings.commandPath,
+    args: options.settings.commandArgs,
     displayName: options.displayName,
   });
   const clineDefaultThinking = options.settings.thinking;

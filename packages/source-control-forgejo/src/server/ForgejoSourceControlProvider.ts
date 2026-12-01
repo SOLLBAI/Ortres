@@ -41,12 +41,7 @@ export const discovery = {
     "--json",
     "host,user,active,credential_available,verified,error",
   ],
-  remoteRefinementArgs: () => [
-    "auth",
-    "status",
-    "--json",
-    "host,user,active,credential_available",
-  ],
+  remoteRefinementArgs: () => ["auth", "status", "--json", "host,user,active,credential_available"],
   parseAuth: (input) => {
     const logins = ForgejoCli.parseForgejoLogins(input.stdout);
     const login = logins.find((entry) => entry.default) ?? logins[0];
