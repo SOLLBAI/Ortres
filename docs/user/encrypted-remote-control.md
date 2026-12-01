@@ -48,8 +48,8 @@ client also checks the host's identity, so someone in the middle cannot pose as 
 
 ## Which one do I want?
 
-| Situation | Use |
-| --- | --- |
-| Only your own devices over Tailscale or SSH | **Private transports only** is enough. |
-| Reaching the host through a tunnel or an untrusted network | **End-to-end encryption**, paired from a fresh link. |
-| Both | Turn both on. Tunnels are then refused, and the rest is encrypted. |
+| Situation                                                  | Use                                                                |
+| ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| Only your own devices over Tailscale or SSH                | **Private transports only** is enough.                             |
+| Reaching the host through a tunnel or an untrusted network | **End-to-end encryption**, paired from a fresh link.               |
+| Both                                                       | Turn both on. Tunnels are then refused, and the rest is encrypted. |

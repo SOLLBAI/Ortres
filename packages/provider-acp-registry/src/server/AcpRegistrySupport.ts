@@ -1963,7 +1963,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   ) => {
     const level = thinking.trim().toLowerCase();
     return CLINE_THINKING_LEVELS.includes(level as (typeof CLINE_THINKING_LEVELS)[number]) &&
-      isClineAcpRegistryAgent({ agentId, command })
+      isClineAcpRegistryAgent({ agentId, command, args })
       ? [...args, "--thinking", level]
       : args;
   };

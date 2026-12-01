@@ -30,13 +30,25 @@ const CLINE_EXECUTABLE_PATTERN = /^cline(?:\.(?:cmd|bat|ps1|exe))?$/i;
 export function isClineAcpRegistryAgent(input: {
   readonly agentId?: string | null | undefined;
   readonly command?: string | null | undefined;
+  /** Launch arguments: a local Cline often runs as `node …/node_modules/cline/bin/cline --acp`. */
+  readonly args?: ReadonlyArray<string> | null | undefined;
   readonly displayName?: string | null | undefined;
 }): boolean {
   const agentId = input.agentId?.trim() ?? "";
   if (agentId.length > 0 && /cline/i.test(agentId)) return true;
-  const command = input.command?.trim() ?? "";
-  const executable = command.split(/[\\/]/).pop() ?? "";
-  if (executable.length > 0 && CLINE_EXECUTABLE_PATTERN.test(executable)) return true;
+  const isClineExecutable = (path: string) => {
+    const executable = path.trim().split(/[\\/]/).pop() ?? "";
+    return executable.length > 0 && CLINE_EXECUTABLE_PATTERN.test(executable);
+  };
+  if (isClineExecutable(input.command ?? "")) return true;
+  // When the command is a runtime such as node, its first non-flag argument is the script.
+  const script = (input.args ?? []).find((arg) => !arg.startsWith("-"));
+  if (
+    script !== undefined &&
+    (isClineExecutable(script) || /[\\/]node_modules[\\/]cline[\\/]/i.test(script))
+  ) {
+    return true;
+  }
   return /cline/i.test(input.displayName ?? "");
 }
 
@@ -335,7 +347,7 @@ export const AcpRegistryProbeResult = Schema.Struct({
   icon: Schema.NullOr(AcpRegistryUrl),
   agentVersion: Schema.optionalKey(AcpRegistryProbeText),
   authMethods: Schema.Array(AcpRegistryProbeAuthMethod).check(Schema.isMaxLength(32)),
-  models: Schema.Array(AcpRegistryProbeModel).check(Schema.isMaxLength(256)),
+  models: Schema.Array(AcpRegistryProbeModel).check(Schema.isMaxLength(512)),
   currentModelId: Schema.NullOr(AcpRegistryProbeText),
   configOptions: Schema.Array(ProviderOptionDescriptor).check(Schema.isMaxLength(16)),
   // configOptions ids that describe only the current model (ACP thought_level / model_config).

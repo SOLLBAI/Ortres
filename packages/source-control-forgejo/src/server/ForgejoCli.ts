@@ -373,12 +373,10 @@ export const make = Effect.gen(function* () {
       return publicLogins(keys.success, input.remoteUrl);
     }
     return parseForgejoLogins(
-      (
-        yield* execute({
-          cwd: input.cwd,
-          args: ["auth", "status", "--json", "host,user,active,credential_available"],
-        })
-      ).stdout,
+      (yield* execute({
+        cwd: input.cwd,
+        args: ["auth", "status", "--json", "host,user,active,credential_available"],
+      })).stdout,
     );
   });
 

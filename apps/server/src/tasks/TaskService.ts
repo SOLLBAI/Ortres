@@ -216,9 +216,7 @@ export class TaskService extends Context.Service<
     readonly list: (input: TaskListInput) => Effect.Effect<TaskListResult, TaskError>;
     readonly subscribeList: (input: TaskListInput) => Stream.Stream<TaskListResult, TaskError>;
     readonly detail: (input: TaskDetailInput) => Effect.Effect<TaskDetailResult, TaskError>;
-    readonly calendar: (
-      input: TaskCalendarInput,
-    ) => Effect.Effect<TaskCalendarResult, TaskError>;
+    readonly calendar: (input: TaskCalendarInput) => Effect.Effect<TaskCalendarResult, TaskError>;
     readonly create: (input: TaskCreateInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly update: (input: TaskUpdateInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly setStatus: (input: TaskStatusInput) => Effect.Effect<TaskMutationResult, TaskError>;
@@ -516,7 +514,9 @@ export const layer = Layer.effect(
         ORDER BY u.at ASC
       `;
 
-      const groupDependencies = (rows: ReadonlyArray<{ task_id: string; depends_on_task_id: string }>) => {
+      const groupDependencies = (
+        rows: ReadonlyArray<{ task_id: string; depends_on_task_id: string }>,
+      ) => {
         const grouped = new Map<string, ReadonlyArray<TaskId>>();
         for (const row of rows) {
           grouped.set(row.task_id, [
