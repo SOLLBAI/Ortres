@@ -78,7 +78,8 @@ export function AppMenubar() {
       data-app-menubar=""
     >
       <div className="flex items-center pe-2">
-        <M3Wordmark aria-label={gt("M3 Code")} className="h-3.5 w-auto" />
+        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
+        <M3Wordmark aria-label={"Ortres"} className="size-7 rounded-md" />
       </div>
       <nav
         aria-label={gt("Main menu")}
