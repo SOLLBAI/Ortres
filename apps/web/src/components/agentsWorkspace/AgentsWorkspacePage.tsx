@@ -1,84 +1,58 @@
-/* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, shadcn/no-restyle -- The orchestration workspace has its own dark density and data-driven colors. */
+/* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, shadcn/no-restyle -- The orchestration workspace derives conversations from live orchestration state. */
+import { Outlet, useNavigate } from "@tanstack/react-router";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
+  ActivityIcon,
+  ArrowLeftIcon,
   BotIcon,
-  CirclePauseIcon,
   CirclePlayIcon,
   CopyIcon,
-  ExpandIcon,
-  GitBranchIcon,
-  LayoutGridIcon,
-  Link2Icon,
-  ListTodoIcon,
+  Settings2Icon,
+  ListChecksIcon,
   MaximizeIcon,
-  MinimizeIcon,
-  PlusIcon,
-  RotateCcwIcon,
-  SearchIcon,
-  ShrinkIcon,
+  MoreHorizontalIcon,
+  StarIcon,
   Trash2Icon,
   UsersIcon,
-  WaypointsIcon,
   ZoomInIcon,
   ZoomOutIcon,
+  WorkflowIcon,
 } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
+import { AgentsConversationList, type ConversationRow } from "./AgentsConversationList";
+import { AgentsWorkspaceProvider, useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
-import { AgentInspector } from "./AgentInspector";
-import { CreateAgentDialog } from "./CreateAgentDialog";
 import { startAgents } from "./orchestration";
-import { AGENT_STATUS_TONES, ROLE_COLORS, type WorkspaceAgent } from "./types";
-import { useAgentsWorkspace, type InspectorTab } from "./useAgentsWorkspace";
-import { createAgent, nodePosition } from "./workspaceData";
-import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
+import { TeamChat } from "./TeamChat";
+import { TeamOverview } from "./TeamOverview";
+import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
+import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
+import { MermaidWorkflowPanel } from "./MermaidWorkflowPanel";
+import { TeamWorkflowChecks } from "./WorkflowIssues";
+import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
+import { buildMembersForTeam } from "./teamDraft";
+import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
+import { AGENT_STATUS_TONES, type AgentStatus, type AgentsWorkspaceState } from "./types";
+import type { WorkspaceTask } from "./types";
+import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
-type WorkspaceProject = ReturnType<typeof useProjects>[number];
+type MiddleTab = "chat" | "workflow" | "tasks" | "activity";
+type MobilePane = "list" | "chat";
 
-const PANEL_BORDER = "1px solid var(--border)";
-
-function Stat({ label, value, tone }: { label: string; value: number; tone?: string }) {
-  return (
-    <div className="rounded-lg border border-border bg-muted/50 px-2 py-1.5">
-      <p className="text-4xs uppercase tracking-widest text-muted-foreground">{label}</p>
-      <p className="text-sm font-semibold" style={{ color: tone ?? "var(--foreground)" }}>
-        {value}
-      </p>
-    </div>
-  );
-}
-
-function ToolButton({
-  active,
-  children,
-  disabled,
-  label,
-  onClick,
-}: {
-  active?: boolean;
-  children: React.ReactNode;
-  disabled?: boolean;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      aria-pressed={active}
-      disabled={disabled}
-      size="xs"
-      variant={active ? "secondary" : "outline"}
-      onClick={onClick}
-    >
-      {children}
-      <span className="hidden lg:inline">{label}</span>
-    </Button>
-  );
-}
+const TASK_COLUMNS = [
+  ["queued", msg("Queued")],
+  ["running", msg("In progress")],
+  ["completed", msg("Completed")],
+  ["failed", msg("Failed")],
+] as const;
 
 export function AgentsWorkspacePage() {
   const projects = useProjects();
@@ -104,558 +78,745 @@ export function AgentsWorkspacePage() {
   }
 
   const providers = providersByEnvironment.get(project.environmentId) ?? [];
-  return <AgentsWorkspace key={project.id} project={project} providers={providers} />;
+  return (
+    <AgentsWorkspaceProvider project={project} providers={providers}>
+      <AgentsWorkspaceLayout />
+      <Outlet />
+    </AgentsWorkspaceProvider>
+  );
 }
 
-function AgentsWorkspace({
-  project,
-  providers,
-}: {
-  project: WorkspaceProject;
-  providers: ReadonlyArray<{
-    instanceId: string;
-    displayName?: string | undefined;
-    enabled: boolean;
-    models: ReadonlyArray<{ slug: string }>;
-  }>;
-}) {
+function AgentsWorkspaceLayout() {
   const gt = useGT();
-  const canvasRef = useRef<AgentCanvasHandle | null>(null);
-  const [query, setQuery] = useState("");
-  const [createOpen, setCreateOpen] = useState(false);
-  const [createParentId, setCreateParentId] = useState<string | null>(null);
-  const workspace = useAgentsWorkspace({
-    projectId: project.id,
-    workspaceRoot: project.workspaceRoot,
-  });
-  const marketplace = useMarketplaceCatalog(project.environmentId);
-
-  const providerOptions = useMemo(
-    () =>
-      providers
-        .filter((provider) => provider.enabled)
-        .map((provider) => ({
-          id: provider.instanceId,
-          label: provider.displayName ?? provider.instanceId,
-          models: provider.models.map((model) => model.slug),
-        })),
-    [providers],
-  );
-
-  const filteredAgents = workspace.state.agents.filter((agent) => {
-    const needle = query.trim().toLowerCase();
-    if (needle.length === 0) return true;
-    return (
-      agent.name.toLowerCase().includes(needle) ||
-      agent.role.toLowerCase().includes(needle) ||
-      agent.status.includes(needle)
+  const navigate = useNavigate();
+  const isWide = useMediaQuery("xl");
+  const [designerOpen, setDesignerOpen] = useState(false);
+  /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
+  const applyTeamMermaid = (code: string) => {
+    if (activeGroup === null) return;
+    const harness = providerOptions[0];
+    workspace.setState((current) =>
+      applyMermaidWorkflow(current, {
+        groupId: activeGroup.id,
+        parentId: activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null,
+        code,
+        harness:
+          harness === undefined
+            ? null
+            : { id: harness.id, label: harness.label, model: harness.models[0] ?? "" },
+      }),
     );
-  });
+  };
 
-  const selectedAgents = workspace.state.agents.filter((agent) =>
-    workspace.selectedIds.has(agent.id),
-  );
+  /** Asks the deputy to design the workflow; its ```mermaid reply can be applied from the chat. */
+  const askDeputyToDesign = () => {
+    if (activeGroup === null) return;
+    const deputyId = activeGroup.deputyId ?? leader?.id ?? null;
+    const deputy = members.find((member) => member.id === deputyId);
+    workspace.addConversationMessage(activeGroup.id, {
+      role: "user",
+      recipientId: deputyId,
+      text: gt(
+        '@{deputy} Please design this team\'s workflow and write each member\'s system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; --> delegates, -.-> depends on, ==> returns a result, --- talks to; add |success|, |failure| or |approval| for conditions and "max N" on any loop. For each member add lines like "%% prompt Node: what it owns, how it works, what it hands back". You may add members the work needs.',
+        {
+          deputy: deputy?.name ?? gt("Deputy"),
+          members: members.map((member) => member.name).join(", "),
+        },
+      ),
+    });
+    setDesignerOpen(false);
+    setMiddleTab("chat");
+  };
+
+  const openAgentChat = (id: string) => {
+    selectConversation({ kind: "agent", id });
+    setMiddleTab("chat");
+  };
+  const [addMembersOpen, setAddMembersOpen] = useState(false);
+  const {
+    project,
+    workspace,
+    providerOptions,
+    marketplace,
+    conversation,
+    activeGroup,
+    members,
+    leader,
+    selectConversation,
+  } = useAgentsWorkspaceContext();
+  const state = workspace.state;
+  // New members created from Mermaid code use the first available harness.
+  const firstHarness = providerOptions[0];
+  const mermaidHarness =
+    firstHarness === undefined
+      ? null
+      : { id: firstHarness.id, label: firstHarness.label, model: firstHarness.models[0] ?? "" };
+  const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
+  const [mobilePane, setMobilePane] = useState<MobilePane>("list");
+  const [overviewPreference, setOverviewPreference] = useState<boolean | null>(null);
+  const overviewOpen = overviewPreference ?? isWide;
+
+  const agent =
+    conversation?.kind === "agent"
+      ? (state.agents.find((candidate) => candidate.id === conversation.id) ?? null)
+      : null;
+  const isGroup = activeGroup !== null;
+
+  const rows = useMemo<ReadonlyArray<ConversationRow>>(() => {
+    const lastMessage = (id: string) => {
+      const log = state.messages[id] ?? [];
+      const message = log[log.length - 1];
+      return message === undefined
+        ? {}
+        : { lastMessageAt: message.at, lastMessageRole: message.role };
+    };
+    const groupRows = state.groups.map((group) => {
+      const groupMembers = state.agents.filter((candidate) => candidate.groupId === group.id);
+      const taskCount = teamTaskCount(groupMembers, state.tasks);
+      const sessions = teamSessions(groupMembers, state.tasks);
+      return {
+        ...lastMessage(group.id),
+        key: `group:${group.id}`,
+        kind: "group" as const,
+        id: group.id,
+        name: group.name,
+        subtitle: `${groupMembers.length} ${gt("members")} • ${taskCount} ${gt("tasks")}`,
+        color: group.color,
+        status: teamStatus(groupMembers),
+        favorite: group.favorite ?? false,
+        sessions: sessions.live,
+        restingCount: sessions.resting,
+      };
+    });
+    const agentRows = state.agents
+      .filter((candidate) => candidate.groupId === null)
+      .map((candidate) => ({
+        ...lastMessage(candidate.id),
+        key: `agent:${candidate.id}`,
+        kind: "agent" as const,
+        id: candidate.id,
+        name: candidate.name,
+        subtitle: `${candidate.role} • ${candidate.providerLabel}`,
+        color: candidate.color,
+        status: candidate.status,
+        favorite: candidate.favorite ?? false,
+      }));
+    return [...groupRows, ...agentRows];
+  }, [gt, state.agents, state.groups, state.messages, state.tasks]);
+
+  const selectedKey = conversation === null ? null : `${conversation.kind}:${conversation.id}`;
+
+  const chatMembers = isGroup ? members : agent === null ? [] : [agent];
+  const chatLeader = isGroup ? leader : agent;
+  const conversationMessages = conversation === null ? [] : (state.messages[conversation.id] ?? []);
+  const conversationTasks = useMemo<ReadonlyArray<WorkspaceTask>>(() => {
+    if (isGroup) {
+      const ids = new Set(members.map((member) => member.id));
+      return state.tasks.filter((task) => ids.has(task.agentId));
+    }
+    return agent === null ? [] : state.tasks.filter((task) => task.agentId === agent.id);
+  }, [agent, isGroup, members, state.tasks]);
+
+  const conversationEvents = useMemo(() => {
+    if (isGroup) {
+      const ids = new Set(members.map((member) => member.id));
+      return state.events.filter((event) => event.agentId === null || ids.has(event.agentId));
+    }
+    return state.events.filter((event) => event.agentId === null || event.agentId === agent?.id);
+  }, [agent, isGroup, members, state.events]);
+
+  const status: AgentStatus = isGroup ? teamStatus(members) : (agent?.status ?? "idle");
+  const favorite = activeGroup?.favorite ?? agent?.favorite ?? false;
+
+  const openCreate = (search?: string) => {
+    navigate({ href: search === undefined ? "/agents/new" : `/agents/new?${search}` });
+  };
+
+  const selectRow = (row: ConversationRow) => {
+    selectConversation({ kind: row.kind, id: row.id });
+    setMiddleTab("chat");
+    setMobilePane("chat");
+  };
+
+  const sendMessage = (text: string) => {
+    if (conversation === null) return;
+    if (isGroup && activeGroup !== null) {
+      const route = routeMention(text, members, leader?.id ?? null);
+      workspace.addConversationMessage(activeGroup.id, {
+        role: "user",
+        text,
+        recipientId: route.targetAgentId,
+      });
+      return;
+    }
+    if (agent !== null) {
+      workspace.addConversationMessage(agent.id, {
+        role: "user",
+        text,
+        recipientId: agent.id,
+      });
+      workspace.addConversationMessage(agent.id, {
+        role: "system",
+        text: gt("Instruction queued. The agent will apply it on its next step."),
+      });
+    }
+  };
+
+  const toggleFavorite = () => {
+    if (activeGroup !== null) {
+      workspace.updateGroup(activeGroup.id, { favorite: !favorite });
+    } else if (agent !== null) {
+      workspace.updateAgent(agent.id, { favorite: !favorite });
+    }
+  };
+
+  const runConversation = () => {
+    const ids = isGroup ? members.map((member) => member.id) : agent === null ? [] : [agent.id];
+    if (ids.length > 0) workspace.setState((current) => startAgents(current, ids));
+  };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-      ) {
-        return;
-      }
-      if (event.key === "Delete" || event.key === "Backspace") {
-        if (workspace.selectedIds.size > 0) {
-          event.preventDefault();
-          workspace.removeAgents([...workspace.selectedIds]);
-        }
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
-        event.preventDefault();
-        workspace.selectAll();
+      if (event.key !== "Escape") return;
+      if (overviewOpen) {
+        setOverviewPreference(false);
+      } else if (mobilePane === "chat") {
+        setMobilePane("list");
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [workspace]);
-
-  const openCreate = (parentId: string | null) => {
-    setCreateParentId(parentId);
-    setCreateOpen(true);
-  };
-
-  const addChild = () => {
-    openCreate(workspace.activeAgentId);
-  };
-
-  const createTeam = () => {
-    const parentId = workspace.activeAgentId;
-    const base = workspace.state.agents.length;
-    const roles = [
-      ["Team Lead", "Coordinates the team and reports results."],
-      ["Builder", "Implements the assigned slice."],
-      ["Reviewer", "Verifies quality and signs off."],
-    ] as const;
-    const ids: string[] = [];
-    roles.forEach(([role, specialization], index) => {
-      const position = nodePosition(base + index);
-      const agent = createAgent({
-        name: role,
-        role,
-        specialization,
-        parentId,
-        providerInstanceId: providerOptions[0]?.id ?? "",
-        providerLabel: providerOptions[0]?.label ?? msg("Default provider"),
-        model: providerOptions[0]?.models[0] ?? "",
-        tools: role === "Reviewer" ? ["run-tests", "browser"] : ["read-files", "edit-files"],
-        x: position.x + 340,
-        y: position.y,
-        color: ROLE_COLORS[(base + index) % ROLE_COLORS.length] ?? "#5b8cff",
-      });
-      ids.push(agent.id);
-      workspace.addAgent(agent);
-    });
-    workspace.groupAgents(ids, `${gt("Team")} ${workspace.state.groups.length + 1}`, "#5b8cff");
-  };
-
-  const createWorkflow = () => {
-    const ordered = [...selectedAgents].sort((a, b) => a.x - b.x || a.y - b.y);
-    for (let index = 1; index < ordered.length; index += 1) {
-      workspace.addEdge(ordered[index - 1]!.id, ordered[index]!.id, "dependency", "success");
-    }
-  };
-
-  const groupSelected = () => {
-    if (selectedAgents.length === 0) return;
-    workspace.groupAgents(
-      selectedAgents.map((agent) => agent.id),
-      `${gt("Team")} ${workspace.state.groups.length + 1}`,
-      ROLE_COLORS[workspace.state.groups.length % ROLE_COLORS.length]!,
-    );
-  };
-
-  const ungroupSelected = () => {
-    selectedAgents.forEach((agent) => workspace.updateAgent(agent.id, { groupId: null }));
-  };
-
-  const toggleAllGroups = (collapsed: boolean) => {
-    workspace.state.groups.forEach((group) => workspace.updateGroup(group.id, { collapsed }));
-  };
-
-  const runAgent = (id: string) => {
-    workspace.setState((current) => startAgents(current, [id]));
-  };
-
-  const pauseAgent = (id: string) => {
-    workspace.updateAgent(id, { status: "paused" });
-  };
-
-  const setInspectorTab = (tab: InspectorTab) => workspace.setInspectorTab(tab);
-
-  const activeTasks = workspace.state.tasks.filter(
-    (task) => task.agentId === workspace.activeAgentId,
-  );
+  }, [mobilePane, overviewOpen]);
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden bg-background text-foreground">
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex min-h-0 flex-1">
-          <aside
-            className="flex w-64 shrink-0 flex-col bg-background"
-            style={{ borderRight: PANEL_BORDER }}
-          >
-            <div className="border-b border-border p-2.5">
-              <div className="mb-2.5 flex items-center gap-2">
-                <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-border bg-muted/60">
-                  <UsersIcon className="size-4 text-primary" />
-                </span>
-                <div className="min-w-0">
-                  <h1 className="truncate text-sm font-semibold text-foreground">
-                    <T>Agent Workspace</T>
-                  </h1>
+      <div className="relative flex h-full min-h-0">
+        <div className={cn("flex min-h-0 shrink-0", mobilePane === "chat" && "max-md:hidden")}>
+          <AgentsConversationList
+            rows={rows}
+            selectedKey={selectedKey}
+            onSelect={selectRow}
+            onNewAgent={() => openCreate("type=agent")}
+            onNewTeam={() => openCreate("type=team")}
+            onOpenSession={openAgentChat}
+            onPauseSession={(id) => workspace.updateAgent(id, { status: "paused" })}
+            onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
+          />
+        </div>
+
+        <main
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col bg-background",
+            mobilePane === "list" && "max-md:hidden",
+          )}
+        >
+          {conversation === null ? (
+            <EmptyWorkspace
+              onCreate={() => openCreate("type=team")}
+              onBrowse={() => openCreate("type=team&template=software-dev")}
+            />
+          ) : (
+            <>
+              <header className="flex min-h-11 shrink-0 items-center gap-2 border-b border-border px-2.5">
+                <Button
+                  aria-label={gt("Back to agents")}
+                  className="md:hidden"
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => setMobilePane("list")}
+                >
+                  <ArrowLeftIcon className="size-4" />
+                </Button>
+                <AgentAvatar
+                  name={isGroup ? (activeGroup?.name ?? "") : (agent?.name ?? "")}
+                  color={activeGroup?.color ?? agent?.color ?? "var(--primary)"}
+                  square={isGroup}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="truncate text-sm font-semibold">
+                      {isGroup ? activeGroup?.name : agent?.name}
+                    </h2>
+                    <button
+                      type="button"
+                      aria-label={favorite ? gt("Remove from favourites") : gt("Add to favourites")}
+                      aria-pressed={favorite}
+                      className={cn(
+                        "rounded p-0.5 transition-colors hover:bg-accent",
+                        favorite ? "text-primary" : "text-muted-foreground",
+                      )}
+                      onClick={toggleFavorite}
+                    >
+                      <StarIcon className="size-3.5" fill={favorite ? "currentColor" : "none"} />
+                    </button>
+                  </div>
                   <p className="truncate text-3xs text-muted-foreground">
-                    {project.title} - {workspace.stats.total} {gt("agents")} -{" "}
-                    {workspace.stats.progress}% {gt("complete")}
+                    {isGroup
+                      ? `${members.length} ${gt("members")} • ${
+                          state.edges.length > 0 ? gt("Structured Team") : gt("Team")
+                        }`
+                      : `${agent?.role ?? ""} • ${agent?.providerLabel ?? ""}`}
                   </p>
                 </div>
-              </div>
-              <div className="grid grid-cols-4 gap-1.5">
-                <Stat label={gt("Total")} value={workspace.stats.total} />
-                <Stat
-                  label={gt("Running")}
-                  value={workspace.stats.running}
-                  tone={AGENT_STATUS_TONES.running}
-                />
-                <Stat
-                  label={gt("Blocked")}
-                  value={workspace.stats.blocked}
-                  tone={AGENT_STATUS_TONES.blocked}
-                />
-                <Stat
-                  label={gt("Done")}
-                  value={workspace.stats.completed}
-                  tone={AGENT_STATUS_TONES.completed}
-                />
-              </div>
-              <Button
-                className="mt-2 w-full"
-                size="sm"
-                variant="outline"
-                onClick={() => openCreate(null)}
-              >
-                <PlusIcon className="size-3.5" />
-                {gt("Create agent")}
-              </Button>
-              <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-primary transition-[width] duration-500"
-                  style={{ width: `${workspace.stats.progress}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="border-b border-border p-2.5">
-              <div className="relative">
-                <SearchIcon className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  size="sm"
-                  className="border-border bg-muted/60 pl-7 text-foreground placeholder:text-muted-foreground"
-                  placeholder={gt("Find an agent")}
-                  value={query}
-                  onValueChange={setQuery}
-                />
-              </div>
-            </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto py-1">
-              {filteredAgents.map((agent) => (
-                <button
-                  key={agent.id}
-                  type="button"
-                  className={
-                    workspace.activeAgentId === agent.id
-                      ? "flex w-full items-center gap-2 border-l-2 border-primary bg-accent px-2.5 py-1.5 text-left"
-                      : "flex w-full items-center gap-2 border-l-2 border-transparent px-2.5 py-1.5 text-left hover:bg-accent/50"
-                  }
-                  onClick={() => {
-                    workspace.selectOnly(agent.id);
-                    setInspectorTab("chat");
-                  }}
+                <StatusPill status={status} />
+                <Button
+                  aria-label={gt("Team members")}
+                  aria-pressed={overviewOpen}
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => setOverviewPreference(!overviewOpen)}
                 >
-                  <span
-                    className="grid size-6 shrink-0 place-items-center rounded-md text-4xs font-semibold text-foreground"
-                    style={{
-                      backgroundColor: `color-mix(in srgb, ${agent.color} 30%, var(--card))`,
-                    }}
+                  <UsersIcon className="size-4" />
+                </Button>
+                <Button
+                  aria-label={gt("Settings")}
+                  size="icon-sm"
+                  variant="ghost"
+                  onClick={() => setOverviewPreference(true)}
+                >
+                  <Settings2Icon className="size-4" />
+                </Button>
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button aria-label={gt("More actions")} size="icon-sm" variant="ghost" />
+                    }
                   >
-                    {agent.name.slice(0, 2).toUpperCase()}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-2xs font-medium text-foreground">
-                      {agent.name}
-                    </span>
-                    <span className="block truncate text-4xs text-muted-foreground">
-                      {agent.role}
-                    </span>
-                  </span>
-                  <span
-                    className="size-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: AGENT_STATUS_TONES[agent.status] }}
-                  />
-                </button>
-              ))}
-            </div>
+                    <MoreHorizontalIcon className="size-4" />
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuItem
+                      onClick={() => {
+                        if (agent !== null) openCreate(`parent=${agent.id}`);
+                        else openCreate("type=agent");
+                      }}
+                    >
+                      <BotIcon className="size-3.5" />
+                      <MenuItemLabel>{gt("New agent")}</MenuItemLabel>
+                    </MenuItem>
+                    {agent !== null ? (
+                      <MenuItem
+                        onClick={() => {
+                          workspace.duplicateAgents([agent.id]);
+                        }}
+                      >
+                        <CopyIcon className="size-3.5" />
+                        <MenuItemLabel>{gt("Duplicate")}</MenuItemLabel>
+                      </MenuItem>
+                    ) : null}
+                    <MenuSeparator />
+                    <MenuItem
+                      onClick={() => {
+                        if (activeGroup !== null) {
+                          workspace.removeGroup(activeGroup.id);
+                          selectConversation(null);
+                        } else if (agent !== null) {
+                          workspace.removeAgents([agent.id]);
+                          selectConversation(null);
+                        }
+                      }}
+                    >
+                      <Trash2Icon className="size-3.5" />
+                      <MenuItemLabel>{gt("Delete")}</MenuItemLabel>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              </header>
 
-            <div className="border-t border-border p-2">
-              <p className="px-1 pb-1 text-4xs uppercase tracking-widest text-muted-foreground">
-                <T>Teams</T>
+              <div className="flex h-9 shrink-0 items-center border-b border-border px-2">
+                <SegmentedTabs
+                  className="max-w-xl"
+                  value={middleTab}
+                  onChange={setMiddleTab}
+                  tabs={[
+                    { id: "chat", label: isGroup ? gt("Team Chat") : gt("Chat") },
+                    { id: "workflow", label: gt("Workflow") },
+                    { id: "tasks", label: gt("Tasks"), badge: conversationTasks.length },
+                    { id: "activity", label: gt("Activity") },
+                  ]}
+                />
+              </div>
+
+              {middleTab === "chat" ? (
+                <>
+                  <TeamChat
+                    members={chatMembers}
+                    leader={chatLeader}
+                    messages={conversationMessages}
+                    onSendMessage={sendMessage}
+                    onOpenTasks={() => setMiddleTab("tasks")}
+                    onOpenAgent={(id) => {
+                      selectConversation({ kind: "agent", id });
+                      setMiddleTab("chat");
+                    }}
+                    onApplyMermaid={isGroup ? applyTeamMermaid : undefined}
+                  />
+                </>
+              ) : null}
+
+              {middleTab === "workflow" ? (
+                <WorkflowCanvasPanel scope={state} onOpenAgent={openAgentChat} />
+              ) : null}
+
+              {middleTab === "tasks" ? (
+                <TasksPanel
+                  tasks={conversationTasks}
+                  members={chatMembers}
+                  onRun={runConversation}
+                />
+              ) : null}
+
+              {middleTab === "activity" ? (
+                <ActivityPanel events={conversationEvents} members={chatMembers} />
+              ) : null}
+            </>
+          )}
+        </main>
+
+        {overviewOpen && conversation !== null ? (
+          <>
+            <button
+              type="button"
+              aria-label={gt("Close overview")}
+              className="absolute inset-0 z-20 bg-foreground/10 xl:hidden"
+              onClick={() => setOverviewPreference(false)}
+            />
+            <div className="absolute inset-y-0 end-0 z-30 flex max-xl:shadow-2xl xl:static">
+              <TeamOverview
+                key={selectedKey}
+                group={isGroup ? activeGroup : null}
+                agent={isGroup ? null : agent}
+                members={members}
+                leader={leader}
+                edges={state.edges}
+                tasks={conversationTasks}
+                events={conversationEvents}
+                messageLog={state.messages}
+                projectTitle={project.title}
+                workspaceRoot={project.workspaceRoot}
+                providerOptions={providerOptions}
+                marketplaceItems={marketplace.items}
+                inspectorTab={workspace.inspectorTab}
+                inspectorAgent={isGroup ? leader : agent}
+                onClose={() => setOverviewPreference(false)}
+                onSetInspectorTab={workspace.setInspectorTab}
+                onUpdateAgent={(id, patch) => workspace.updateAgent(id, patch)}
+                onAddMessage={(id, text) => {
+                  workspace.addMessage(id, text, "user");
+                  workspace.addMessage(
+                    id,
+                    gt("Instruction queued. The agent will apply it on its next step."),
+                    "system",
+                  );
+                }}
+                onAddChild={(id) => openCreate(`parent=${id}`)}
+                onAddMembers={isGroup ? () => setAddMembersOpen(true) : undefined}
+                onDesignWorkflow={isGroup ? () => setDesignerOpen(true) : undefined}
+                onDelete={(id) => {
+                  workspace.removeAgents([id]);
+                  selectConversation(null);
+                }}
+                onPause={(id) => workspace.updateAgent(id, { status: "paused" })}
+                onRun={(id) => {
+                  workspace.setState((current) => startAgents(current, [id]));
+                }}
+              />
+            </div>
+          </>
+        ) : null}
+      </div>
+      {activeGroup !== null ? (
+        <>
+          <WorkflowDesignerDialog
+            open={designerOpen}
+            onOpenChange={setDesignerOpen}
+            teamName={activeGroup.name}
+            checks={
+              <TeamWorkflowChecks
+                state={state}
+                groupId={activeGroup.id}
+                deputyId={activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null}
+                harness={mermaidHarness}
+              />
+            }
+            mermaid={
+              <MermaidWorkflowPanel
+                key={`${activeGroup.id}:${designerOpen}`}
+                currentCode={workflowToMermaid(
+                  members,
+                  state.edges.filter(
+                    (edge) =>
+                      members.some((member) => member.id === edge.source) &&
+                      members.some((member) => member.id === edge.target),
+                  ),
+                )}
+                members={members}
+                onApply={applyTeamMermaid}
+                onAskDeputy={askDeputyToDesign}
+                checkState={state}
+                checkGroupId={activeGroup.id}
+                checkDeputyId={activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null}
+                checkHarness={mermaidHarness}
+              />
+            }
+          >
+            <LegacyWorkflowDesigner onClose={() => setDesignerOpen(false)} />
+          </WorkflowDesignerDialog>
+          <AddTeamMembersDialog
+            open={addMembersOpen}
+            onOpenChange={setAddMembersOpen}
+            teamName={activeGroup.name}
+            agents={state.agents.filter((candidate) => candidate.groupId !== activeGroup.id)}
+            providerOptions={providerOptions}
+            onAdd={(entries) => {
+              const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
+              for (const member of buildMembersForTeam(entries, state.agents, parent)) {
+                workspace.addAgent({ ...member, groupId: activeGroup.id });
+              }
+            }}
+          />
+        </>
+      ) : null}
+    </SidebarInset>
+  );
+}
+
+function EmptyWorkspace({ onCreate, onBrowse }: { onCreate: () => void; onBrowse: () => void }) {
+  const gt = useGT();
+  return (
+    <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
+      <div className="max-w-sm">
+        <UsersIcon className="mx-auto size-8 text-muted-foreground" />
+        <h2 className="mt-3 text-lg font-semibold">
+          <T>No agents yet</T>
+        </h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          <T>Create an agent or start from a team template to begin.</T>
+        </p>
+        <div className="mt-4 flex items-center justify-center gap-2">
+          <Button size="sm" onClick={onCreate}>
+            <UsersIcon className="size-3.5" />
+            {gt("Create a team")}
+          </Button>
+          <Button size="sm" variant="outline" onClick={onBrowse}>
+            {gt("Browse templates")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TasksPanel({
+  tasks,
+  members,
+  onRun,
+}: {
+  tasks: ReadonlyArray<WorkspaceTask>;
+  members: ReadonlyArray<{ id: string; name: string }>;
+  onRun: () => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  if (tasks.length === 0) {
+    return (
+      <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
+        <div>
+          <ListChecksIcon className="mx-auto size-7 text-muted-foreground" />
+          <p className="mt-2 text-xs font-medium">
+            <T>No tasks yet</T>
+          </p>
+          <p className="mt-1 text-3xs text-muted-foreground">
+            <T>Start the conversation to create work for its agents.</T>
+          </p>
+          <Button className="mt-3" size="sm" onClick={onRun}>
+            <CirclePlayIcon className="size-3.5" />
+            {gt("Start")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div className="grid gap-3 md:grid-cols-2">
+        {TASK_COLUMNS.map(([status, label]) => {
+          const columnTasks = tasks.filter((task) => task.status === status);
+          return (
+            <div key={status} className="rounded-xl border border-border bg-card/40 p-2">
+              <p className="mb-2 flex items-center justify-between px-1 text-3xs font-medium text-muted-foreground">
+                <span>{messages(label)}</span>
+                <span>{columnTasks.length}</span>
               </p>
-              <div className="grid gap-0.5">
-                {workspace.state.groups.length === 0 ? (
-                  <p className="px-1 py-1 text-3xs text-muted-foreground">
-                    <T>No teams yet. Select agents and create a team.</T>
+              <div className="space-y-1.5">
+                {columnTasks.length === 0 ? (
+                  <p className="px-1 py-3 text-center text-4xs text-muted-foreground">
+                    <T>Nothing here</T>
                   </p>
                 ) : (
-                  workspace.state.groups.map((group) => (
+                  columnTasks.map((task) => (
                     <div
-                      key={group.id}
-                      className="flex items-center gap-1 rounded px-1 py-0.5 text-3xs hover:bg-muted/60"
+                      key={task.id}
+                      className="rounded-lg border border-border bg-background p-2"
                     >
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                        onClick={() =>
-                          workspace.updateGroup(group.id, { collapsed: !group.collapsed })
-                        }
-                      >
-                        <span
-                          className="size-1.5 rounded-full"
-                          style={{ backgroundColor: group.color }}
+                      <p className="text-xs font-medium">{task.title}</p>
+                      <p className="mt-0.5 text-4xs text-muted-foreground">
+                        {members.find((member) => member.id === task.agentId)?.name ?? task.agentId}
+                      </p>
+                      <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-primary"
+                          style={{ width: `${task.progress}%` }}
                         />
-                        <span className="truncate text-muted-foreground">{group.name}</span>
-                        <span className="text-muted-foreground">
-                          {
-                            workspace.state.agents.filter((agent) => agent.groupId === group.id)
-                              .length
-                          }
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={gt("Delete team {name}", { name: group.name })}
-                        className="text-muted-foreground hover:text-destructive"
-                        onClick={() => workspace.removeGroup(group.id)}
-                      >
-                        <Trash2Icon className="size-3" />
-                      </button>
+                      </div>
                     </div>
                   ))
                 )}
               </div>
             </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
-            <div className="max-h-36 overflow-y-auto border-t border-border p-2">
-              <p className="px-1 pb-1 text-4xs uppercase tracking-widest text-muted-foreground">
-                <T>Activity</T>
-              </p>
-              {workspace.state.events
-                .slice(-6)
-                .reverse()
-                .map((event) => (
-                  <p
-                    key={event.id}
-                    className="px-1 py-0.5 text-4xs leading-snug text-muted-foreground"
-                  >
-                    <span
-                      className="mr-1 inline-block size-1 rounded-full align-middle"
-                      style={{
-                        backgroundColor:
-                          event.tone === "error"
-                            ? AGENT_STATUS_TONES.failed
-                            : event.tone === "success"
-                              ? AGENT_STATUS_TONES.completed
-                              : "#5b8cff",
-                      }}
-                    />
-                    {event.text}
-                  </p>
-                ))}
-            </div>
-          </aside>
-
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className="flex flex-wrap items-center gap-1 border-b border-border bg-background px-2 py-1.5">
-              <ToolButton disabled={!workspace.activeAgent} label={gt("Child")} onClick={addChild}>
-                <BotIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton label={gt("Team")} onClick={createTeam}>
-                <UsersIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                label={gt("Workflow")}
-                disabled={selectedAgents.length < 2}
-                onClick={createWorkflow}
-              >
-                <GitBranchIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                active={workspace.connectMode}
-                label={gt("Connect")}
-                onClick={() => workspace.setConnectMode(!workspace.connectMode)}
-              >
-                <Link2Icon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                active={workspace.showDependenciesOnly}
-                label={gt("Dependencies")}
-                onClick={() => workspace.setShowDependenciesOnly(!workspace.showDependenciesOnly)}
-              >
-                <WaypointsIcon className="size-3.5" />
-              </ToolButton>
-              <span className="mx-1 h-4 w-px bg-muted" />
-              <ToolButton
-                label={gt("Run")}
-                onClick={() => workspace.runSelected()}
-                disabled={workspace.state.agents.length === 0}
-              >
-                <CirclePlayIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton label={gt("Pause all")} onClick={workspace.pause}>
-                <CirclePauseIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton label={gt("Resume")} onClick={workspace.resume}>
-                <RotateCcwIcon className="size-3.5" />
-              </ToolButton>
-              <span className="mx-1 h-4 w-px bg-muted" />
-              <ToolButton label={gt("Collapse all")} onClick={() => toggleAllGroups(true)}>
-                <MinimizeIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton label={gt("Expand all")} onClick={() => toggleAllGroups(false)}>
-                <ExpandIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                label={gt("Group")}
-                disabled={selectedAgents.length === 0}
-                onClick={groupSelected}
-              >
-                <LayoutGridIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                label={gt("Ungroup")}
-                disabled={selectedAgents.length === 0}
-                onClick={ungroupSelected}
-              >
-                <ShrinkIcon className="size-3.5" />
-              </ToolButton>
-              <span className="mx-1 h-4 w-px bg-muted" />
-              <ToolButton
-                label={gt("Duplicate")}
-                disabled={selectedAgents.length === 0}
-                onClick={() => workspace.duplicateAgents([...workspace.selectedIds])}
-              >
-                <CopyIcon className="size-3.5" />
-              </ToolButton>
-              <ToolButton
-                label={gt("Delete")}
-                disabled={selectedAgents.length === 0}
-                onClick={() => workspace.removeAgents([...workspace.selectedIds])}
-              >
-                <Trash2Icon className="size-3.5" />
-              </ToolButton>
-              <span className="ml-auto flex items-center gap-1">
-                <ToolButton label={gt("Fit")} onClick={() => canvasRef.current?.fit()}>
-                  <MaximizeIcon className="size-3.5" />
-                </ToolButton>
-                <ToolButton label={gt("Reset")} onClick={() => canvasRef.current?.reset()}>
-                  <ListTodoIcon className="size-3.5" />
-                </ToolButton>
-                <ToolButton label={gt("Zoom out")} onClick={() => canvasRef.current?.zoomOut()}>
-                  <ZoomOutIcon className="size-3.5" />
-                </ToolButton>
-                <span className="w-9 text-center text-3xs text-muted-foreground">
-                  {Math.round(workspace.state.viewport.zoom * 100)}%
-                </span>
-                <ToolButton label={gt("Zoom in")} onClick={() => canvasRef.current?.zoomIn()}>
-                  <ZoomInIcon className="size-3.5" />
-                </ToolButton>
-              </span>
-            </div>
-
-            <AgentCanvas
-              ref={canvasRef}
-              state={workspace.state}
-              selectedIds={workspace.selectedIds}
-              activeAgentId={workspace.activeAgentId}
-              connectMode={workspace.connectMode}
-              dependenciesOnly={workspace.showDependenciesOnly}
-              onClearSelection={() => workspace.selectOnly(null)}
-              onConnect={(source, target) => {
-                if (source.length > 0 && target.length > 0) {
-                  workspace.addEdge(source, target, "delegation");
-                }
-              }}
-              onDeleteEdge={workspace.removeEdge}
-              onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
-              onOpenAgent={(id) => {
-                workspace.selectOnly(id);
-                setInspectorTab("chat");
-              }}
-              onPauseAgent={pauseAgent}
-              onRunAgent={runAgent}
-              onSelect={workspace.toggleSelected}
-              onSetViewport={workspace.setViewport}
-              onToggleGroup={(id) => {
-                const group = workspace.state.groups.find((candidate) => candidate.id === id);
-                if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
-              }}
-            />
-
-            <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-border bg-background px-2">
-              <span className="shrink-0 text-4xs uppercase tracking-widest text-muted-foreground">
-                <T>Sessions</T>
-              </span>
-              {workspace.state.agents.slice(0, 12).map((agent) => (
-                <button
-                  key={agent.id}
-                  type="button"
-                  className={
-                    workspace.activeAgentId === agent.id
-                      ? "flex shrink-0 items-center gap-1.5 rounded border border-border bg-muted px-1.5 py-0.5 text-3xs text-foreground"
-                      : "flex shrink-0 items-center gap-1.5 rounded border border-transparent px-1.5 py-0.5 text-3xs text-muted-foreground hover:bg-muted/60"
-                  }
-                  onClick={() => workspace.selectOnly(agent.id)}
-                >
-                  <span
-                    className="size-1.5 rounded-full"
-                    style={{ backgroundColor: AGENT_STATUS_TONES[agent.status] }}
-                  />
-                  {agent.name}
-                  {agent.progress > 0 && agent.status !== "completed" ? (
-                    <span className="text-4xs text-muted-foreground">{agent.progress}%</span>
-                  ) : null}
-                </button>
-              ))}
-              <span className="ml-auto shrink-0 text-4xs text-muted-foreground">
-                {workspace.stats.activeTasks} {gt("active tasks")}
-              </span>
-            </div>
-          </main>
-
-          <AgentInspector
-            agent={workspace.activeAgent}
-            tab={workspace.inspectorTab}
-            projectTitle={project.title}
-            workspaceRoot={project.workspaceRoot}
-            providerOptions={providerOptions}
-            marketplaceItems={marketplace.items}
-            messages={
-              workspace.activeAgentId
-                ? (workspace.state.messages[workspace.activeAgentId] ?? [])
-                : []
-            }
-            tasks={activeTasks}
-            onAddMessage={(text) => {
-              if (workspace.activeAgentId === null) return;
-              workspace.addMessage(workspace.activeAgentId, text, "user");
-              workspace.addMessage(
-                workspace.activeAgentId,
-                "Instruction queued. The agent will apply it on its next step.",
-                "system",
-              );
-            }}
-            onAddChild={addChild}
-            onDelete={() => {
-              if (workspace.activeAgentId) workspace.removeAgents([workspace.activeAgentId]);
-            }}
-            onPause={() => {
-              if (workspace.activeAgentId) pauseAgent(workspace.activeAgentId);
-            }}
-            onRun={() => {
-              if (workspace.activeAgentId) runAgent(workspace.activeAgentId);
-            }}
-            onTabChange={setInspectorTab}
-            onUpdate={(patch) => {
-              if (workspace.activeAgentId) workspace.updateAgent(workspace.activeAgentId, patch);
-            }}
-          />
+function ActivityPanel({
+  events,
+  members,
+}: {
+  events: ReadonlyArray<{
+    id: string;
+    text: string;
+    tone: "info" | "success" | "warning" | "error";
+    agentId: string | null;
+    at: string;
+  }>;
+  members: ReadonlyArray<{ id: string; name: string; color: string }>;
+}) {
+  const gt = useGT();
+  if (events.length === 0) {
+    return (
+      <div className="grid min-h-0 flex-1 place-items-center text-center text-muted-foreground">
+        <div>
+          <ActivityIcon className="mx-auto size-7" />
+          <p className="mt-2 text-xs">
+            <T>No activity yet</T>
+          </p>
         </div>
       </div>
+    );
+  }
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <ol className="relative ms-3 border-s border-border">
+        {[...events].reverse().map((event) => {
+          const member = members.find((candidate) => candidate.id === event.agentId);
+          return (
+            <li key={event.id} className="ms-3 pb-3">
+              <span
+                className="absolute -start-1.5 mt-1 size-2.5 rounded-full border-2 border-background"
+                style={{
+                  backgroundColor:
+                    event.tone === "error"
+                      ? AGENT_STATUS_TONES.failed
+                      : event.tone === "success"
+                        ? AGENT_STATUS_TONES.completed
+                        : AGENT_STATUS_TONES.running,
+                }}
+              />
+              <p className="text-xs">{event.text}</p>
+              <p className="mt-0.5 text-4xs text-muted-foreground">
+                {member?.name ?? gt("Workspace")} · {new Date(event.at).toLocaleTimeString()}
+              </p>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
 
-      {createOpen ? (
-        <CreateAgentDialog
-          agents={workspace.state.agents}
-          defaultParentId={createParentId}
-          marketplaceItems={marketplace.items}
-          marketplaceLoading={marketplace.loading}
-          providerOptions={providerOptions}
-          onClose={() => setCreateOpen(false)}
-          onCreate={(agent: WorkspaceAgent) => {
-            workspace.addAgent(agent);
-            setInspectorTab("chat");
-          }}
-        />
-      ) : null}
-    </SidebarInset>
+/** The drag-and-drop workflow canvas, for the whole workspace or one team's members. */
+function WorkflowCanvasPanel({
+  scope,
+  onOpenAgent,
+}: {
+  scope: AgentsWorkspaceState;
+  onOpenAgent: (id: string) => void;
+}) {
+  const gt = useGT();
+  const { workspace } = useAgentsWorkspaceContext();
+  const canvasRef = useRef<AgentCanvasHandle | null>(null);
+  const canvas = (
+    <AgentCanvas
+      ref={canvasRef}
+      state={scope}
+      selectedIds={workspace.selectedIds}
+      activeAgentId={workspace.activeAgentId}
+      connectMode={workspace.connectMode}
+      dependenciesOnly={workspace.showDependenciesOnly}
+      onClearSelection={() => workspace.selectOnly(null)}
+      onConnect={(source, target) => {
+        if (source.length > 0 && target.length > 0) {
+          workspace.addEdge(source, target, "delegation");
+        }
+      }}
+      onDeleteEdge={workspace.removeEdge}
+      onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
+      onOpenAgent={onOpenAgent}
+      onPauseAgent={(id) => workspace.updateAgent(id, { status: "paused" })}
+      onRunAgent={(id) => {
+        workspace.setState((current) => startAgents(current, [id]));
+      }}
+      onSelect={workspace.toggleSelected}
+      onSetViewport={workspace.setViewport}
+      onToggleGroup={(id) => {
+        const group = scope.groups.find((candidate) => candidate.id === id);
+        if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
+      }}
+    />
+  );
+  return (
+    <div className="relative min-h-0 flex-1">
+      {canvas}
+      <div className="absolute end-2 top-2 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-0.5 backdrop-blur">
+        <Button
+          aria-label={gt("Connect agents")}
+          size="icon-sm"
+          variant={workspace.connectMode ? "secondary" : "ghost"}
+          onClick={() => workspace.setConnectMode(!workspace.connectMode)}
+        >
+          <WorkflowIcon className="size-3.5" />
+        </Button>
+        <Button
+          aria-label={gt("Fit workflow")}
+          size="icon-sm"
+          variant="ghost"
+          onClick={() => canvasRef.current?.fit()}
+        >
+          <MaximizeIcon className="size-3.5" />
+        </Button>
+        <Button
+          aria-label={gt("Zoom out")}
+          size="icon-sm"
+          variant="ghost"
+          onClick={() => canvasRef.current?.zoomOut()}
+        >
+          <ZoomOutIcon className="size-3.5" />
+        </Button>
+        <span className="w-8 text-center text-4xs text-muted-foreground">
+          {Math.round(scope.viewport.zoom * 100)}%
+        </span>
+        <Button
+          aria-label={gt("Zoom in")}
+          size="icon-sm"
+          variant="ghost"
+          onClick={() => canvasRef.current?.zoomIn()}
+        >
+          <ZoomInIcon className="size-3.5" />
+        </Button>
+      </div>
+    </div>
   );
 }

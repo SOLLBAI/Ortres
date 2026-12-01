@@ -1,0 +1,197 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import type { WorkspaceAgent, WorkspaceEdge, WorkspaceGroup } from "./types";
+import {
+  activeMention,
+  canAgentMessage,
+  derivePipeline,
+  formatElapsed,
+  insertMentionAt,
+  mentionCandidates,
+  pipelineState,
+  routeMention,
+  teamLeader,
+  teamSessions,
+  teamStatus,
+} from "./workspaceChat";
+import { createAgent } from "./workspaceData";
+
+function agent(id: string, name: string, role: string, status: WorkspaceAgent["status"]) {
+  return {
+    id,
+    name,
+    role,
+    specialization: role,
+    instructions: "",
+    status,
+    progress: 0,
+    currentTask: "",
+    providerInstanceId: "",
+    providerLabel: "",
+    model: "",
+    harness: "ACP",
+    tools: [],
+    skills: [],
+    memory: "session",
+    executionMode: "supervised",
+    maxDelegationDepth: 2,
+    parentId: null,
+    groupId: "team",
+    worktree: "",
+    artifacts: [],
+    color: "#5b8cff",
+    x: 0,
+    y: 0,
+    collapsed: false,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  } satisfies WorkspaceAgent;
+}
+
+function edge(source: string, target: string): WorkspaceEdge {
+  return { id: `${source}-${target}`, source, target, kind: "delegation", condition: "always" };
+}
+
+describe("workspace chat logic", () => {
+  it("derives pipeline stages from workflow edges", () => {
+    const lead = agent("lead", "Lead", "Project Manager", "running");
+    const backend = agent("backend", "Backend Agent", "Backend Agent", "planning");
+    const frontend = agent("frontend", "Frontend Agent", "Frontend Agent", "idle");
+    const qa = agent("qa", "QA Agent", "QA Agent", "idle");
+    const stages = derivePipeline(
+      [lead, backend, frontend, qa],
+      [edge("lead", "backend"), edge("lead", "frontend"), edge("backend", "qa")],
+    );
+
+    expect(stages.map((stage) => stage.agent.id)).toEqual(["lead", "backend", "frontend", "qa"]);
+    expect(stages.map((stage) => stage.state)).toEqual(["working", "planning", "queued", "queued"]);
+  });
+
+  it("keeps every member when the workflow has a cycle", () => {
+    const a = agent("a", "A", "A", "idle");
+    const b = agent("b", "B", "B", "idle");
+    const stages = derivePipeline([a, b], [edge("a", "b"), edge("b", "a")]);
+    expect(stages.map((stage) => stage.agent.id)).toEqual(["a", "b"]);
+  });
+
+  it("routes mentions by longest matching name and falls back to the leader", () => {
+    const lead = agent("lead", "Lead", "Project Manager", "idle");
+    const backend = agent("backend", "Backend Agent", "Backend Agent", "idle");
+    const backendOps = agent("ops", "Backend Agent Ops", "DevOps Agent", "idle");
+
+    expect(
+      routeMention("@Backend Agent Ops check the deploy", [lead, backend, backendOps], lead.id),
+    ).toEqual({ targetAgentId: "ops", mention: "Backend Agent Ops" });
+    expect(
+      routeMention("@Backend Agent ship the API", [lead, backend, backendOps], lead.id),
+    ).toEqual({ targetAgentId: "backend", mention: "Backend Agent" });
+    expect(routeMention("How is it going?", [lead, backend, backendOps], lead.id)).toEqual({
+      targetAgentId: "lead",
+      mention: null,
+    });
+  });
+
+  it("resolves the explicit leader or the root member", () => {
+    const lead = agent("lead", "Lead", "Project Manager", "idle");
+    const member = { ...agent("member", "Member", "Backend Agent", "idle"), parentId: lead.id };
+    const group: WorkspaceGroup = {
+      id: "team",
+      name: "Team",
+      color: "#fff",
+      collapsed: false,
+      leaderId: null,
+    };
+    expect(teamLeader(group, [member, lead])?.id).toBe("lead");
+    expect(teamLeader({ ...group, leaderId: "member" }, [member, lead])?.id).toBe("member");
+  });
+
+  it("summarizes team status", () => {
+    expect(teamStatus([agent("a", "A", "A", "completed"), agent("b", "B", "B", "planning")])).toBe(
+      "running",
+    );
+    expect(teamStatus([agent("a", "A", "A", "completed")])).toBe("completed");
+    expect(pipelineState("waiting")).toBe("pending");
+  });
+});
+
+describe("chat mentions", () => {
+  const member = (name: string, harness = "Codex") =>
+    createAgent({ name, harness, model: "gpt-5" });
+
+  it("detects the @ being typed at the caret", () => {
+    expect(activeMention("hi @Ba", 6)).toEqual({ start: 3, query: "Ba" });
+    expect(activeMention("@", 1)).toEqual({ start: 0, query: "" });
+    expect(activeMention("mail a@b", 8)).toBeNull();
+    expect(activeMention("no mention", 10)).toBeNull();
+  });
+
+  it("matches names ignoring case and accents, best first", () => {
+    const members = [member("Quản lý"), member("Công nhân"), member("Reviewer", "Claude Code")];
+    expect(mentionCandidates(members, "cong").map((agent) => agent.name)).toEqual(["Công nhân"]);
+    expect(mentionCandidates(members, "claude").map((agent) => agent.name)).toEqual(["Reviewer"]);
+    expect(mentionCandidates(members, "")).toHaveLength(3);
+  });
+
+  it("replaces the typed mention with the full name", () => {
+    expect(insertMentionAt("hi @co please", { start: 3, query: "co" }, "Công nhân")).toEqual({
+      text: "hi @Công nhân please",
+      caret: 14,
+    });
+  });
+});
+
+describe("canAgentMessage", () => {
+  it("lets agents talk only along links or manager lines", () => {
+    const manager = { id: "m", parentId: null };
+    const worker = { id: "w", parentId: "m" };
+    const other = { id: "o", parentId: null };
+    const agents = [manager, worker, other];
+    const edges = [{ source: "o", target: "w" }];
+    expect(canAgentMessage("w", "m", agents, edges)).toBe(true);
+    expect(canAgentMessage("m", "w", agents, edges)).toBe(true);
+    expect(canAgentMessage("w", "o", agents, edges)).toBe(true);
+    expect(canAgentMessage("m", "o", agents, edges)).toBe(false);
+    expect(canAgentMessage("m", "m", agents, edges)).toBe(false);
+  });
+});
+
+describe("teamSessions", () => {
+  it("lists live sessions busiest first with their task, and counts resting agents", () => {
+    const running = {
+      ...createAgent({ name: "Backend", harness: "Codex", model: "gpt-5" }),
+      status: "running" as const,
+      progress: 60,
+    };
+    const waiting = { ...createAgent({ name: "Frontend" }), status: "waiting" as const };
+    const idle = createAgent({ name: "QA" });
+    const done = { ...createAgent({ name: "Docs" }), status: "completed" as const };
+    const tasks = [
+      {
+        id: "t",
+        agentId: running.id,
+        title: "API login",
+        status: "running" as const,
+        progress: 60,
+        startedAt: "2026-12-01T10:00:00.000Z",
+        finishedAt: null,
+        result: "",
+      },
+    ];
+    const sessions = teamSessions([waiting, idle, running, done], tasks);
+    expect(sessions.live.map((session) => session.name)).toEqual(["Backend", "Frontend"]);
+    expect(sessions.live[0]).toMatchObject({
+      runtime: "Codex · gpt-5",
+      taskTitle: "API login",
+      progress: 60,
+      startedAt: "2026-12-01T10:00:00.000Z",
+    });
+    expect(sessions.resting).toBe(2);
+  });
+
+  it("formats elapsed time", () => {
+    const start = "2026-12-01T10:00:00.000Z";
+    const at = (seconds: number) => Date.parse(start) + seconds * 1000;
+    expect(formatElapsed(start, at(45))).toBe("45s");
+    expect(formatElapsed(start, at(12 * 60))).toBe("12m");
+    expect(formatElapsed(start, at(125 * 60))).toBe("2h 5m");
+  });
+});
