@@ -440,8 +440,9 @@ export function AppSidebarLayout({
     showSidebar &&
     pathname !== "/marketplace" &&
     !pathname.startsWith("/agents") &&
-    // The task list and its calendar are workspaces of their own, so each needs
-    // the whole width.
+    // Pull requests, the task list, and its calendar are workspaces of their
+    // own, so each needs the whole width.
+    pathname !== "/pull-requests" &&
     pathname !== "/tasks" &&
     pathname !== "/calendar";
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
