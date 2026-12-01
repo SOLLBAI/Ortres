@@ -67,6 +67,7 @@ import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommand
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
+import { normalizeRouteScope } from "./customSchemePages";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
@@ -159,6 +160,20 @@ function windowTitleThreadStatus(
  * Names the open thread and its project in the window title, or the app when none is open.
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
+/**
+ * Publishes the showing route as a `data-route` attribute so page-scoped custom scheme overrides
+ * can match it from CSS: a scoped rule is written as `html[data-route="..."]` plus its selector, so
+ * it only paints while its page is open. That is what keeps one page's edits off another's.
+ */
+function startDocumentRouteScope(router: AppRouter): void {
+  const write = () => {
+    document.documentElement.dataset.route = normalizeRouteScope(router.state.location.pathname);
+  };
+  write();
+  router.subscribe("onRendered", write);
+  router.subscribe("onResolved", write);
+}
+
 function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
@@ -289,6 +304,7 @@ export function startAppServices(): AppRouter {
   startEnvironmentThemeRepaint();
   startThemeBackground();
   startBrowserChromeThemeSync(router);
+  startDocumentRouteScope(router);
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
   startAgentOpenedPreviews();

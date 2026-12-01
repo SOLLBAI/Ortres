@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
 import type { DarkStyle } from "@t3tools/contracts/settings";
+import { CUSTOM_SCHEME_PAGES, normalizeRouteScope } from "../../customSchemePages";
+import { getMainAppPathname } from "../sidebar/mainAppLocation";
 import { useCustomSchemeEditStore } from "../../customSchemeEditStore";
 import { m } from "../../i18n/messages";
 import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
@@ -794,7 +796,13 @@ export function ThemeLibrary({
     return target;
   };
 
+  const [schemeEditPageOpen, setSchemeEditPageOpen] = useState(false);
   const editCustomScheme = () => {
+    // Nothing changes yet: the scheme is only switched once a page is picked, so closing the
+    // picker leaves the current scheme exactly as it was.
+    setSchemeEditPageOpen(true);
+  };
+  const beginSchemeEdit = (routeScope: string) => {
     // Cancel returns to whatever scheme was selected before, if editing had to switch to Custom.
     const previousSelection = readThemeSelection();
     const wasActive = activeCustomTheme !== null;
@@ -803,9 +811,14 @@ export function ThemeLibrary({
     beginCustomSchemeEdit({
       themeId: target.id,
       label: target.label,
+      routeScope,
       previousSelection: wasActive ? null : previousSelection,
     });
+    setSchemeEditPageOpen(false);
   };
+  // Settings opens over the main app page, so that is the page already on screen and the sensible
+  // default; with no remembered page fall back to the chat home.
+  const defaultSchemePageScope = normalizeRouteScope(getMainAppPathname() ?? "/");
 
   const renderModeTiles = () => (
     <div
@@ -1244,6 +1257,39 @@ export function ThemeLibrary({
                   : gt("Remove selected")
                 : gt("Remove theme")}
             </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+
+      <AlertDialog open={schemeEditPageOpen} onOpenChange={setSchemeEditPageOpen}>
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              <T>Which page do you want to edit?</T>
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              <T>
+                Your edits apply to the page you pick. Shared parts like the rail stay the same
+                everywhere.
+              </T>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="grid grid-cols-2 gap-2 px-6 pb-2">
+            {CUSTOM_SCHEME_PAGES.map((page) => (
+              <Button
+                key={page.id}
+                size="sm"
+                variant={page.scope === defaultSchemePageScope ? "secondary" : "outline"}
+                onClick={() => beginSchemeEdit(page.scope)}
+              >
+                {page.label}
+              </Button>
+            ))}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogClose render={<Button variant="outline" />}>
+              <T>Cancel</T>
+            </AlertDialogClose>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

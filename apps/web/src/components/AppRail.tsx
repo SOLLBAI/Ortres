@@ -138,6 +138,10 @@ export function AppRail() {
       aria-label={gt("Primary navigation")}
       className="surface-grain relative z-20 hidden h-full w-(--app-rail-width) shrink-0 flex-col items-center gap-1.5 border-r border-sidebar-border bg-sidebar pt-2 pb-2 text-sidebar-foreground md:flex"
       data-app-rail=""
+      // The rail is how the user moves between pages, so it stays clickable while a custom
+      // scheme edit owns the page instead of blocking every navigation.
+
+      data-custom-edit-nav=""
     >
       {items.map(({ active, icon: Icon, id, label, onClick }) => (
         <RailButton active={active} key={id} label={label} onClick={onClick}>

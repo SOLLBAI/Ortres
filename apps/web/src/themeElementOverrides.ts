@@ -14,11 +14,27 @@ export type ElementOverrideProperty =
   | "border-color"
   | "backdrop-filter";
 
+/**
+ * Which page an override belongs to. `"global"` paints on every page; a route path
+ * (for example `"/marketplace"`) paints only while that page is showing.
+ *
+ * Saves from before scoping carried no scope at all, and they are read back as global so
+ * nothing a user already tuned disappears.
+ */
+export type ElementOverrideScope = "global" | (string & {});
+
 export type ElementOverride = Readonly<{
   selector: string;
   property: ElementOverrideProperty;
   value: string;
+  /**
+   * The page this override paints on, or "global" for every page. Left out by saves written
+   * before scoping existed; those are read back as global so nothing already tuned disappears.
+   */
+  scope?: ElementOverrideScope;
 }>;
+
+export const GLOBAL_SCOPE = "global" as const;
 
 const STORAGE_KEY = "t3code:theme-element-overrides:v1";
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -42,6 +58,20 @@ function isValidOverrideValue(property: ElementOverrideProperty, value: string):
   return HEX_COLOR.test(value);
 }
 
+/**
+ * A stored scope is either the global marker or an absolute route path. Anything else
+ * (an older save with no scope, or a hand-edited one) is treated as global, so the entry
+ * still paints exactly where it painted before scoping existed.
+ */
+function normalizeStoredScope(value: unknown): ElementOverrideScope {
+  return typeof value === "string" && value.startsWith("/") ? value : GLOBAL_SCOPE;
+}
+
+/** The scope a stored entry paints on, treating a missing one as global. */
+function entryScope(entry: ElementOverride): ElementOverrideScope {
+  return normalizeStoredScope(entry.scope);
+}
+
 let overridesByTheme: Readonly<Record<string, ReadonlyArray<ElementOverride>>> = readOverrides();
 
 function readOverrides(): Record<string, ElementOverride[]> {
@@ -56,7 +86,7 @@ function readOverrides(): Record<string, ElementOverride[]> {
       if (!Array.isArray(value)) continue;
       next[themeId] = value.flatMap((entry): ElementOverride[] => {
         if (typeof entry !== "object" || entry === null) return [];
-        const { property, selector, value: color } = entry as Record<string, unknown>;
+        const { property, selector, value: color, scope } = entry as Record<string, unknown>;
         if (typeof selector !== "string" || selector.length === 0) return [];
         if (
           property !== "color" &&
@@ -66,7 +96,7 @@ function readOverrides(): Record<string, ElementOverride[]> {
         )
           return [];
         if (typeof color !== "string" || !isValidOverrideValue(property, color)) return [];
-        return [{ selector, property, value: color }];
+        return [{ selector, property, value: color, scope: normalizeStoredScope(scope) }];
       });
     }
     return next;
@@ -91,8 +121,19 @@ function withTheme(
   persist();
 }
 
-export function getElementOverrides(themeId: string): ReadonlyArray<ElementOverride> {
-  return overridesByTheme[themeId] ?? [];
+/**
+ * Overrides for a scheme. Without a scope this is every entry; with one it is the entries that
+ * paint on that page, which is global entries plus the ones scoped to it, since the editor shows
+ * what the user is actually seeing on the current page.
+ */
+export function getElementOverrides(
+  themeId: string,
+  scope?: ElementOverrideScope,
+): ReadonlyArray<ElementOverride> {
+  const all = overridesByTheme[themeId] ?? [];
+  if (scope === undefined) return all;
+  const target = normalizeStoredScope(scope);
+  return all.filter((entry) => entryScope(entry) === GLOBAL_SCOPE || entryScope(entry) === target);
 }
 
 export function setElementOverride(
@@ -100,11 +141,16 @@ export function setElementOverride(
   selector: string,
   property: ElementOverrideProperty,
   value: string,
+  scope: ElementOverrideScope = GLOBAL_SCOPE,
 ): void {
   if (!isValidOverrideValue(property, value)) return;
+  const target = normalizeStoredScope(scope);
   withTheme(themeId, (current) => [
-    ...current.filter((entry) => entry.selector !== selector || entry.property !== property),
-    { selector, property, value },
+    ...current.filter(
+      (entry) =>
+        entry.selector !== selector || entry.property !== property || entryScope(entry) !== target,
+    ),
+    { selector, property, value, scope: target },
   ]);
 }
 
@@ -112,73 +158,104 @@ export function removeElementOverride(
   themeId: string,
   selector: string,
   property: ElementOverrideProperty,
+  scope: ElementOverrideScope = GLOBAL_SCOPE,
 ): void {
+  const target = normalizeStoredScope(scope);
   withTheme(themeId, (current) =>
-    current.filter((entry) => entry.selector !== selector || entry.property !== property),
+    current.filter(
+      (entry) =>
+        entry.selector !== selector || entry.property !== property || entryScope(entry) !== target,
+    ),
   );
 }
 
-export function resetElementOverrides(themeId: string, selector: string): void {
-  withTheme(themeId, (current) => current.filter((entry) => entry.selector !== selector));
+export function resetElementOverrides(
+  themeId: string,
+  selector: string,
+  scope: ElementOverrideScope = GLOBAL_SCOPE,
+): void {
+  const target = normalizeStoredScope(scope);
+  withTheme(themeId, (current) =>
+    current.filter((entry) => entry.selector !== selector || entryScope(entry) !== target),
+  );
 }
 
 export function replaceElementOverrides(
   themeId: string,
   overrides: ReadonlyArray<ElementOverride>,
 ): void {
-  withTheme(themeId, () => [...overrides]);
+  // Cancel restores a snapshot taken before editing. Normalize here too: a legacy entry with no
+  // scope has to go back as global rather than as a route literally named "undefined".
+  withTheme(themeId, () => overrides.map((entry) => ({ ...entry, scope: entryScope(entry) })));
+}
+
+/** A scoped override only paints while its page is the one showing; global has no prefix. */
+function scopedSelector(scope: ElementOverrideScope, selector: string): string {
+  return `${scope === GLOBAL_SCOPE ? "" : `html[data-route="${escapeAttributeValue(scope)}"] `}${selector}`;
 }
 
 export function elementOverridesCss(themeId: string): string | null {
-  const overrides = overridesByTheme[themeId];
-  if (!overrides || overrides.length === 0) return null;
-  const transparencyBySelector = new Map(
+  const stored = overridesByTheme[themeId];
+  if (!stored || stored.length === 0) return null;
+  // Legacy saves carry no scope; read them back as global so every rule below is explicit.
+  const overrides = stored.map((entry) => ({ ...entry, scope: entryScope(entry) }));
+  // Both maps are keyed by scope as well as selector: the same positional path can appear on two
+  // pages with different values, and the transparent fill must be resolved per page.
+  const transparencyByKey = new Map(
     overrides
       .filter((entry) => entry.property === "backdrop-filter")
-      .map((entry) => [entry.selector, transparencyPercentOf(entry.value)] as const),
+      .map((entry) => [
+        `${entry.scope}\u0000${entry.selector}`,
+        transparencyPercentOf(entry.value),
+      ]),
   );
   const pseudoFilled = new Set(
     overrides
       .filter(
         (entry) => entry.property === "background-color" && entry.selector.endsWith("::before"),
       )
-      .map((entry) => entry.selector.replace(/::before$/, "")),
+      .map((entry) => `${entry.scope}\u0000${entry.selector.replace(/::before$/, "")}`),
   );
-  const rules = overrides.map(({ property, selector, value }) => {
+  const rules = overrides.map(({ property, selector, value, scope }) => {
+    const target = scopedSelector(scope, selector);
     if (property === "backdrop-filter") {
       if (transparencyPercentOf(value) === 0) return "";
       // A see-through panel shows what is behind it as is: drop its own frosting (the composer
       // glass blur) and the grain texture, which would otherwise leave it looking cloudy.
-      return `${selector}, ${selector}::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; --glass-blur: 0px !important; background-image: none !important; }`;
+      return `${target}, ${scopedSelector(scope, `${selector}::before`)} { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; --glass-blur: 0px !important; background-image: none !important; }`;
     }
     if (property === "background-color") {
       const base = selector.replace(/::before$/, "");
-      const transparency = transparencyBySelector.get(base) ?? 0;
+      const transparency = transparencyByKey.get(`${scope}\u0000${base}`) ?? 0;
       let fill = value;
       if (transparency > 0) {
         // 100% leaves no fill at all. When the panel paints through ::before, only that layer
         // keeps the fill; stacking two see-through fills would make the panel denser.
         const opacity =
-          selector === base && pseudoFilled.has(base) ? 0 : Math.max(0, 100 - transparency);
+          selector === base && pseudoFilled.has(`${scope}\u0000${base}`)
+            ? 0
+            : Math.max(0, 100 - transparency);
         fill = `color-mix(in srgb, ${value} ${opacity}%, transparent)`;
       }
       // Some panels paint through a token instead of their own background (the composer glass).
-      return `${selector} { background-color: ${fill} !important; --chat-composer-glass-surface: ${fill} !important; }`;
+      return `${target} { background-color: ${fill} !important; --chat-composer-glass-surface: ${fill} !important; }`;
     }
     if (property === "border-color") {
       // The composer draws its outline from --chat-composer-outline on an ::after ring. Turning
       // the border off removes its width too; a transparent 1px edge would show the page behind it.
       const borderOff = value === "transparent";
-      return `${selector} { border-color: ${value} !important;${borderOff ? " border-style: none !important;" : ""} --chat-composer-outline: ${value} !important; }`;
+      return `${target} { border-color: ${value} !important;${borderOff ? " border-style: none !important;" : ""} --chat-composer-outline: ${value} !important; }`;
     }
-    return `${selector} { ${property}: ${value} !important; }`;
+    return `${target} { ${property}: ${value} !important; }`;
   });
   // The sidebar stage artwork sits above the header's own background; dim it so a chosen
-  // header background colour is visible.
+  // header background colour is visible. The header is shared chrome, so only a global edit to
+  // it dims the artwork on every page.
   if (
     overrides.some(
       (entry) =>
         entry.property === "background-color" &&
+        entry.scope === GLOBAL_SCOPE &&
         entry.selector.includes("[data-sidebar-chrome-header]"),
     )
   ) {
@@ -228,17 +305,23 @@ export function buildElementSelector(element: Element): string {
       anchored = true;
       break;
     }
-    if (
-      slot &&
-      document.querySelectorAll(`[data-slot="${escapeAttributeValue(slot)}"]`).length === 1
-    ) {
-      parts.unshift(`[data-slot="${escapeAttributeValue(slot)}"]`);
-      anchored = true;
-      break;
+    if (slot) {
+      // Only a slot unique across the whole document is a safe anchor. One that repeats belongs to
+      // a repeated control (a list row), so it is skipped and the walk continues upward to a
+      // stable ancestor rather than pinning a path that matches the wrong copy elsewhere.
+      if (document.querySelectorAll(`[data-slot="${escapeAttributeValue(slot)}"]`).length === 1) {
+        parts.unshift(`[data-slot="${escapeAttributeValue(slot)}"]`);
+        anchored = true;
+        break;
+      }
     }
     parts.unshift(elementSegment(node));
     node = node.parentElement;
   }
   const path = parts.join(" > ");
-  return anchored ? path : `body > ${path}`;
+  // An unanchored path would have to start from <body> with nth-child steps, which is the most
+  // fragile kind of selector: any page whose children shift breaks it. Prefer the document root,
+  // which is a single stable element no re-render can move. The route scope keeps the rule on its
+  // own page, so it never bleeds onto another route the way a bare body path would.
+  return anchored ? path : `html > ${path}`;
 }
