@@ -5,6 +5,7 @@ import {
   ChevronRightIcon,
   CrownIcon,
   ShieldIcon,
+  UngroupIcon,
   UserPlusIcon,
   WorkflowIcon,
   XIcon,
@@ -107,6 +108,7 @@ export function TeamOverview({
   onAddChild,
   onAddMembers,
   onDesignWorkflow,
+  onDissolveTeam,
   onDelete,
   onPause,
   onRun,
@@ -134,6 +136,8 @@ export function TeamOverview({
   onAddMembers?: (() => void) | undefined;
   /** Opens the drag-and-drop workflow designer for this team. */
   onDesignWorkflow?: (() => void) | undefined;
+  /** Disbands this team; its agents stay in the workspace as specialists. */
+  onDissolveTeam?: (() => void) | undefined;
   onDelete: (id: string) => void;
   onPause: (id: string) => void;
   onRun: (id: string) => void;
@@ -419,6 +423,20 @@ export function TeamOverview({
           </div>
         ) : null}
       </div>
+
+      {isTeam && onDissolveTeam !== undefined ? (
+        <div className="shrink-0 border-t border-border p-2.5">
+          <Button
+            className="w-full"
+            size="sm"
+            variant="destructive-outline"
+            onClick={onDissolveTeam}
+          >
+            <UngroupIcon className="size-3.5" />
+            <T>Dissolve team</T>
+          </Button>
+        </div>
+      ) : null}
     </aside>
   );
 }
