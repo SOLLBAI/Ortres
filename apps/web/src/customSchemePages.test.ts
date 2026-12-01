@@ -19,6 +19,9 @@ describe("normalizeRouteScope", () => {
     expect(normalizeRouteScope("/linked/abc")).toBe("/");
     expect(normalizeRouteScope("/projects/ws-1/proj-1")).toBe("/");
     expect(normalizeRouteScope("/new")).toBe("/");
+    // Real thread routes start with the environment id.
+    expect(normalizeRouteScope("/env-7f3a/thread-91")).toBe("/");
+    expect(normalizeRouteScope("/another-env/thread-2")).toBe("/");
   });
 
   it("scopes other pages by their first segment", () => {
@@ -58,7 +61,7 @@ describe("customSchemePageFor", () => {
 
   it("returns null for a route with no tile", () => {
     expect(customSchemePageFor("/settings/appearance")).toBeNull();
-    expect(customSchemePageFor("/nowhere")).toBeNull();
+    expect(customSchemePageFor("/calendar")).toBeNull();
   });
 });
 
