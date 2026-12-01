@@ -2124,14 +2124,6 @@ export function createServerEnvironmentAtoms<R, E>(
           `${environmentId}:${input.instanceId}:${input.projectId}:${input.providerId}`,
       },
     }),
-    configureClineProvider: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:acp-registry:configure-cline-provider",
-      tag: WS_METHODS.serverConfigureClineProvider,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => `${environmentId}:${input.instanceId}`,
-      },
-    }),
     disableAcpRegistryProvider: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:disable-provider",
       tag: WS_METHODS.serverDisableAcpRegistryProvider,

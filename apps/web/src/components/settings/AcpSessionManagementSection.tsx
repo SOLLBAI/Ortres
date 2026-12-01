@@ -3,12 +3,10 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
-  CLINE_OPENROUTER_BASE_URL,
   isClineAcpRegistryAgent,
 } from "@t3tools/contracts";
 import { useEnvironmentScope, readEnvironmentScope } from "~/state/session";
 import type {
-  AcpRegistryClineProviderProtocol,
   AcpRegistryConfigurableProvider,
   AcpRegistrySession,
   EnvironmentId,
@@ -150,16 +148,6 @@ function InstanceSessionManagement(
   const [providers, setProviders] = useState<ReadonlyArray<AcpRegistryConfigurableProvider>>([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
   const [savingProviderId, setSavingProviderId] = useState<string | null>(null);
-  const [clineProvider, setClineProvider] =
-    useState<AcpRegistryClineProviderProtocol>("openai-compatible");
-  const [clineApiKey, setClineApiKey] = useState("");
-  const [clineBaseUrl, setClineBaseUrl] = useState("");
-  const [clineModel, setClineModel] = useState("");
-  const [clineConfigDir, setClineConfigDir] = useState("");
-  const [clineCustomModels, setClineCustomModels] = useState(
-    props.additionalModels?.join(", ") ?? "",
-  );
-  const [savingCline, setSavingCline] = useState(false);
   const [providerDrafts, setProviderDrafts] = useState<
     Readonly<Record<string, { apiType: string; baseUrl: string; headers: string }>>
   >({});
@@ -192,9 +180,6 @@ function InstanceSessionManagement(
     reportFailure: false,
   });
   const disableProvider = useAtomCommand(serverEnvironment.disableAcpRegistryProvider, {
-    reportFailure: false,
-  });
-  const configureClineProvider = useAtomCommand(serverEnvironment.configureClineProvider, {
     reportFailure: false,
   });
   const logout = useAtomCommand(serverEnvironment.logoutAcpRegistry, { reportFailure: false });
@@ -434,53 +419,6 @@ function InstanceSessionManagement(
       return;
     }
     reportFailure(gt("Could not log out of ACP agent"), result);
-  };
-
-  const saveClineProvider = async () => {
-    if (
-      props.readOnly ||
-      savingCline ||
-      !readEnvironmentScope(props.environmentId, AuthProvidersManageScope)
-    ) {
-      return;
-    }
-    const apiKey = clineApiKey.trim();
-    const baseUrl = clineBaseUrl.trim();
-    const model = clineModel.trim();
-    const needsBaseUrl = clineProvider === "openai-compatible";
-    if (apiKey.length === 0 || model.length === 0 || (needsBaseUrl && baseUrl.length === 0)) {
-      toastManager.add({
-        type: "error",
-        title: gt("Missing provider details"),
-        description: needsBaseUrl
-          ? gt("Enter the base URL, API key, and model.")
-          : gt("Enter the API key and model."),
-      });
-      return;
-    }
-    setSavingCline(true);
-    const result = await configureClineProvider({
-      environmentId: props.environmentId,
-      input: {
-        instanceId: props.instanceId,
-        provider: clineProvider,
-        apiKey,
-        ...(baseUrl.length === 0 ? {} : { baseUrl }),
-        model,
-        ...(clineConfigDir.trim().length === 0 ? {} : { configDir: clineConfigDir.trim() }),
-      },
-    });
-    setSavingCline(false);
-    if (result._tag !== "Success") {
-      reportFailure(gt("Could not configure Cline"), result);
-      return;
-    }
-    setClineApiKey("");
-    toastManager.add({
-      type: "success",
-      title: gt("Cline provider configured"),
-      description: gt("Reconnect Cline to use the new provider."),
-    });
   };
 
   return (
@@ -796,120 +734,18 @@ function InstanceSessionManagement(
       ) : null}
 
       {isCline ? (
-        <div className="grid gap-3 border-t border-border/60 px-3 py-3 sm:px-4">
-          <div>
-            <p className="text-xs font-medium text-foreground">
-              <T>Third-party provider</T>
-            </p>
-            <p className="text-xs text-muted-foreground">
-              <T>
-                Connect an OpenAI-compatible endpoint or OpenRouter. Cline stores it in its own
-                configuration.
-              </T>
-            </p>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Select
-              value={clineProvider}
-              onValueChange={(value) => {
-                if (value === null) return;
-                const next = value as AcpRegistryClineProviderProtocol;
-                setClineProvider(next);
-                if (next === "openrouter" && clineBaseUrl.trim().length === 0) {
-                  setClineBaseUrl(CLINE_OPENROUTER_BASE_URL);
-                }
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={gt("Cline provider")}>
-                <SelectValue>
-                  {clineProvider === "openrouter" ? <T>OpenRouter</T> : <T>OpenAI-compatible</T>}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="openai-compatible">
-                  <T>OpenAI-compatible</T>
-                </SelectItem>
-                <SelectItem value="openrouter">
-                  <T>OpenRouter</T>
-                </SelectItem>
-              </SelectPopup>
-            </Select>
-            <Input
-              size="sm"
-              type="url"
-              aria-label={gt("Provider base URL")}
-              placeholder={
-                clineProvider === "openrouter"
-                  ? CLINE_OPENROUTER_BASE_URL
-                  : "https://api.example.com/v1"
-              }
-              value={clineBaseUrl}
-              disabled={props.readOnly || savingCline}
-              onValueChange={setClineBaseUrl}
-            />
-            <Input
-              size="sm"
-              type="password"
-              aria-label={gt("Provider API key")}
-              placeholder={gt("API key")}
-              value={clineApiKey}
-              disabled={props.readOnly || savingCline}
-              onValueChange={setClineApiKey}
-            />
-            <Input
-              size="sm"
-              aria-label={gt("Provider model")}
-              placeholder={gt("Model ID")}
-              value={clineModel}
-              disabled={props.readOnly || savingCline}
-              onValueChange={setClineModel}
-            />
-            <Input
-              size="sm"
-              aria-label={gt("Cline configuration directory")}
-              placeholder={gt("Config directory (optional)")}
-              value={clineConfigDir}
-              disabled={props.readOnly || savingCline}
-              onValueChange={setClineConfigDir}
-            />
-            <Input
-              size="sm"
-              className="sm:col-span-2"
-              aria-label={gt("Additional model IDs")}
-              placeholder={gt("Extra model IDs, comma separated")}
-              value={clineCustomModels}
-              disabled={props.readOnly || props.onAdditionalModelsChange === undefined}
-              onValueChange={(value) => {
-                setClineCustomModels(value);
-                props.onAdditionalModelsChange?.(
-                  value
-                    .split(",")
-                    .map((model) => model.trim())
-                    .filter(Boolean),
-                );
-              }}
-            />
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-3xs text-muted-foreground">
-              <T>Reconnect Cline after saving; the provider appears in its model picker.</T>
-            </p>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={
-                props.readOnly ||
-                savingCline ||
-                clineApiKey.trim().length === 0 ||
-                (clineProvider === "openai-compatible" && clineBaseUrl.trim().length === 0) ||
-                clineModel.trim().length === 0
-              }
-              onClick={() => void saveClineProvider()}
-            >
-              {savingCline ? gt("Saving") : gt("Save provider")}
-            </Button>
-          </div>
+        <div className="grid gap-1 rounded-lg border border-border/70 p-3">
+          <p className="text-xs font-medium">
+            <T>Your own models</T>
+          </p>
+          <p className="text-2xs text-muted-foreground">
+            <T>
+              Cline in ACP mode only signs in with a Cline account, ClinePass or a ChatGPT
+              subscription; API keys saved with cline auth are ignored. To use your own model or an
+              OpenAI-compatible endpoint, add it in Settings &gt; Inference and link a Pi or
+              OpenCode agent to it. Thinking effort for Cline is chosen per chat in the composer.
+            </T>
+          </p>
         </div>
       ) : null}
     </div>
