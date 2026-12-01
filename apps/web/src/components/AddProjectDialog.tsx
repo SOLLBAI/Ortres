@@ -28,7 +28,7 @@ import {
   useState,
 } from "react";
 import { create } from "zustand";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { connectSshEnvironment as connectSshEnvironmentAtom } from "../connection/onboarding";
@@ -242,11 +242,14 @@ function MachineStep({
       <>
         <DialogHeader>
           <DialogTitle>
-            <T>Connecting to {connectingHost.alias}…</T>
+            <T>
+              Connecting to <Var>{connectingHost.alias}</Var>…
+            </T>
           </DialogTitle>
           <DialogDescription>
             <T>
-              The first time, this installs M3 Code on {connectingHost.alias}. It can take a minute.
+              The first time, this installs M3 Code on <Var>{connectingHost.alias}</Var>. It can
+              take a minute.
             </T>
           </DialogDescription>
         </DialogHeader>
@@ -521,7 +524,9 @@ function FolderStep({
     >
       <DialogHeader>
         <DialogTitle>
-          <T>Add project on {label}</T>
+          <T>
+            Add project on <Var>{label}</Var>
+          </T>
         </DialogTitle>
         <DialogDescription>
           <T>Pick a folder. A missing folder is created.</T>

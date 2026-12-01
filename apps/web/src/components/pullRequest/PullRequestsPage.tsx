@@ -89,6 +89,7 @@ import {
 } from "./usePullRequestListView";
 import { pullRequestGroups, pullRequestListEntryId } from "./pullRequestListGroups.logic";
 import { PullRequestListEmptyState } from "./PullRequestListEmptyState";
+import { GitHubRepositoryAccess } from "./GitHubRepositoryAccess";
 import { PullRequestListGhost } from "./PullRequestGhosts";
 import { type PullRequestRowTarget } from "./PullRequestRow";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
@@ -224,6 +225,11 @@ export function PullRequestsPage() {
     expectedHosts,
     projectsKnown,
   } = usePullRequestScope(search, hostReads);
+  const repositoryAccessEnvironmentId =
+    scopedEnvironmentId ??
+    environmentQueries[0]?.environmentId ??
+    capableEnvironments[0]?.environmentId ??
+    null;
   const rightPanelRef = capableEnvironments.length === 0 ? null : PULL_REQUESTS_PANEL_REF;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(rightPanelRef);
   const rightPanelState = useRightPanelStore((state) =>
@@ -1251,6 +1257,13 @@ export function PullRequestsPage() {
     shownCount === 0 &&
     typedQuery.length === 0 &&
     (!querySettled || (showingCarried && listQuery.isPending));
+  const repositoryAccessControl =
+    repositoryAccessEnvironmentId === null ? null : (
+      <GitHubRepositoryAccess
+        environmentId={repositoryAccessEnvironmentId}
+        onChanged={() => void refreshFromHost()}
+      />
+    );
   const listBody = (
     <>
       {!capabilityKnown ? (
@@ -1288,6 +1301,7 @@ export function PullRequestsPage() {
           loadingMore={loadingMore}
           onClearQuery={() => updateListScope({ q: undefined })}
           onLoadMore={loadMore}
+          repositoryAccessControl={repositoryAccessControl}
         />
       ) : (
         <PullRequestListGroups
@@ -1442,6 +1456,7 @@ export function PullRequestsPage() {
         onApply={(preferences) => updateListScope(pullRequestSavedViewPatch(preferences))}
       />
     ),
+    repositoryAccessControl,
     rightPanelControl: !pullRequestsSupported ? null : (
       <span
         aria-hidden

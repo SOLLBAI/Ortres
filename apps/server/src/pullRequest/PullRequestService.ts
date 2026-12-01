@@ -760,6 +760,39 @@ function httpRemoteHost(remoteUrl: string): string | null {
   }
 }
 
+function normalizeRepositoryName(repository: string): string {
+  return repository
+    .trim()
+    .toLowerCase()
+    .replace(/\.git\/?$/, "")
+    .split(/[/:]/)
+    .filter((segment) => segment.length > 0)
+    .slice(-2)
+    .join("/");
+}
+
+function isRepositoryAuthorized(
+  authorized: ReadonlyArray<string> | undefined,
+  repository: string,
+): boolean {
+  if (authorized === undefined) return false;
+  const target = normalizeRepositoryName(repository);
+  return authorized.some((entry) => normalizeRepositoryName(entry) === target);
+}
+
+/** Hosts where the GitHub App sign-in is active, so repository access is explicit. */
+function githubAppSignInHosts(settings: {
+  readonly sourceControlHosts: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+}): ReadonlySet<string> {
+  const signIns = settings.sourceControlHosts.github?.signIns;
+  if (typeof signIns !== "object" || signIns === null) return new Set();
+  return new Set(
+    Object.entries(signIns).flatMap(([host, session]) =>
+      typeof session === "string" && session.trim().length > 0 ? [host] : [],
+    ),
+  );
+}
+
 /** Whether `expected` names `head`: the full SHA, or a hex prefix of at least 7 characters. */
 export const isHeadSha = (head: string, expected: string) => {
   const wanted = expected.toLowerCase();
@@ -947,105 +980,135 @@ export const make = Effect.gen(function* () {
   const readWorkspaceProjects = (
     filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
-    (filter.projectId === undefined
-      ? projects.listShells(
-          filter.projectIds === undefined ? undefined : { projectIds: filter.projectIds },
-        )
-      : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
-    ).pipe(
+    serverSettings.getSettings.pipe(
       Effect.mapError(
         (error) =>
           new PullRequestOperationError({
-            operation: "listProjects",
-            detail: "The project list could not be read.",
+            operation: "readSettings",
+            detail: "Source control repository access settings could not be read.",
             cause: error,
           }),
       ),
-      Effect.flatMap((projects) =>
-        Effect.forEach(
-          projects,
-          (project) =>
-            project.repositoryIdentity != null
-              ? Effect.succeed(project)
-              : repositoryIdentities
-                  .resolve(project.workspaceRoot)
-                  .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
-          { concurrency: REPOSITORY_CONCURRENCY },
-        ),
-      ),
-      Effect.flatMap((projects) =>
-        resolveRemoteHosts(projects, filter).pipe(
-          Effect.map((remoteHosts) => ({ remoteHosts, projects })),
-        ),
-      ),
-      Effect.map(({ remoteHosts, projects }) => {
-        const supported: SupportedProject[] = [];
-        const unimplemented = new Map<
-          string,
-          { kind: SourceControlProviderKind; projectCount: number }
-        >();
-        const viewerRoots = new Map<string, string[]>();
-        const refinedProjectIdsByHost = new Map<string, ProjectId[]>();
-        const seen = new Set<string>();
-        for (const project of projects) {
-          if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
-          if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
-          const identity = project.repositoryIdentity;
-          let kind = identity?.provider;
-          const repository = sourceControlDefinitions.repositorySelector(
-            project.repositoryIdentity,
-          );
-          if (!identity || kind === undefined || repository === null) continue;
-          const recognized = sourceControlDefinitions.recognizeRemote(identity.locator.remoteUrl);
-          const remote =
-            recognized === null
-              ? undefined
-              : remoteHosts.get(remoteHostKey(recognized, identity.locator.remoteUrl));
-          kind = remote?.kind ?? kind;
-          const host = remote?.host ?? sourceControlDefinitions.changeRequestHost(identity, kind);
-          if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
-            continue;
-          }
-          if (host !== sourceControlDefinitions.changeRequestHost(identity, identity.provider)) {
-            const projectIds = refinedProjectIdsByHost.get(host);
-            if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
-            else projectIds.push(project.id);
-          }
-          const registered = registry.get(kind);
-          const api = registered?.servesHost?.(host) === false ? null : registered;
-          if (api !== null) {
-            const roots = viewerRoots.get(host);
-            if (roots === undefined) viewerRoots.set(host, [project.workspaceRoot]);
-            else if (!roots.includes(project.workspaceRoot)) roots.push(project.workspaceRoot);
-          }
-          const repositoryKey =
-            api?.repositoryKey?.({ canonicalKey: identity.canonicalKey }) ?? null;
-          const key = listCursorKey(host, repositoryKey ?? repository);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          if (api === null) {
-            const counted = unimplemented.get(host);
-            if (counted === undefined) unimplemented.set(host, { kind, projectCount: 1 });
-            else counted.projectCount += 1;
-            continue;
-          }
-          supported.push({
-            cursorKey: key,
-            project,
-            api: withRateLimitBackoff(api, host, rateLimits),
-            kind,
-            repository,
-            host,
-            remote:
-              repositoryKey ??
-              sourceControlDefinitions.repositoryKeyFromRemote(`https://${host}/${repository}`),
-            repositoryKey:
-              repositoryKey === null
-                ? null
-                : sourceControlDefinitions.canonicalRepositoryKey(repositoryKey.toLowerCase()),
-          });
-        }
-        return { projects, supported, unimplemented, viewerRoots, refinedProjectIdsByHost };
+      Effect.flatMap((settings) => {
+        const appSignedInHosts = githubAppSignInHosts(settings);
+        const authorizedGithub = settings.sourceControlAuthorizedRepositories;
+        return (
+          filter.projectId === undefined
+            ? projects.listShells(
+                filter.projectIds === undefined ? undefined : { projectIds: filter.projectIds },
+              )
+            : projects.getShell(filter.projectId).pipe(Effect.map(Option.toArray))
+        ).pipe(
+          Effect.mapError(
+            (error) =>
+              new PullRequestOperationError({
+                operation: "listProjects",
+                detail: "The project list could not be read.",
+                cause: error,
+              }),
+          ),
+          Effect.flatMap((projects) =>
+            Effect.forEach(
+              projects,
+              (project) =>
+                project.repositoryIdentity != null
+                  ? Effect.succeed(project)
+                  : repositoryIdentities
+                      .resolve(project.workspaceRoot)
+                      .pipe(
+                        Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
+                      ),
+              { concurrency: REPOSITORY_CONCURRENCY },
+            ),
+          ),
+          Effect.flatMap((projects) =>
+            resolveRemoteHosts(projects, filter).pipe(
+              Effect.map((remoteHosts) => ({ remoteHosts, projects })),
+            ),
+          ),
+          Effect.map(({ remoteHosts, projects }) => {
+            const supported: SupportedProject[] = [];
+            const unimplemented = new Map<
+              string,
+              { kind: SourceControlProviderKind; projectCount: number }
+            >();
+            const viewerRoots = new Map<string, string[]>();
+            const refinedProjectIdsByHost = new Map<string, ProjectId[]>();
+            const seen = new Set<string>();
+            for (const project of projects) {
+              if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
+              if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id))
+                continue;
+              const identity = project.repositoryIdentity;
+              let kind = identity?.provider;
+              const repository = sourceControlDefinitions.repositorySelector(
+                project.repositoryIdentity,
+              );
+              if (!identity || kind === undefined || repository === null) continue;
+              const recognized = sourceControlDefinitions.recognizeRemote(
+                identity.locator.remoteUrl,
+              );
+              const remote =
+                recognized === null
+                  ? undefined
+                  : remoteHosts.get(remoteHostKey(recognized, identity.locator.remoteUrl));
+              kind = remote?.kind ?? kind;
+              const host =
+                remote?.host ?? sourceControlDefinitions.changeRequestHost(identity, kind);
+              if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
+                continue;
+              }
+              if (
+                kind === "github" &&
+                appSignedInHosts.has(host.toLowerCase()) &&
+                !isRepositoryAuthorized(authorizedGithub[host.toLowerCase()], repository)
+              ) {
+                continue;
+              }
+              if (
+                host !== sourceControlDefinitions.changeRequestHost(identity, identity.provider)
+              ) {
+                const projectIds = refinedProjectIdsByHost.get(host);
+                if (projectIds === undefined) refinedProjectIdsByHost.set(host, [project.id]);
+                else projectIds.push(project.id);
+              }
+              const registered = registry.get(kind);
+              const api = registered?.servesHost?.(host) === false ? null : registered;
+              if (api !== null) {
+                const roots = viewerRoots.get(host);
+                if (roots === undefined) viewerRoots.set(host, [project.workspaceRoot]);
+                else if (!roots.includes(project.workspaceRoot)) roots.push(project.workspaceRoot);
+              }
+              const repositoryKey =
+                api?.repositoryKey?.({ canonicalKey: identity.canonicalKey }) ?? null;
+              const key = listCursorKey(host, repositoryKey ?? repository);
+              if (seen.has(key)) continue;
+              seen.add(key);
+              if (api === null) {
+                const counted = unimplemented.get(host);
+                if (counted === undefined) unimplemented.set(host, { kind, projectCount: 1 });
+                else counted.projectCount += 1;
+                continue;
+              }
+              supported.push({
+                cursorKey: key,
+                project,
+                api: withRateLimitBackoff(api, host, rateLimits),
+                kind,
+                repository,
+                host,
+                remote:
+                  repositoryKey ??
+                  sourceControlDefinitions.repositoryKeyFromRemote(`https://${host}/${repository}`),
+                repositoryKey:
+                  repositoryKey === null
+                    ? null
+                    : sourceControlDefinitions.canonicalRepositoryKey(repositoryKey.toLowerCase()),
+              });
+            }
+            return { projects, supported, unimplemented, viewerRoots, refinedProjectIdsByHost };
+          }),
+        );
       }),
     );
 

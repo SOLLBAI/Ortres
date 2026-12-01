@@ -535,6 +535,8 @@ import {
   SourceControlRepositoryLookupInput,
   SourceControlAppAccess,
   SourceControlAppAccessInput,
+  SourceControlAppRepositories,
+  SourceControlAppRepositoriesInput,
   SourceControlStarredInput,
   SourceControlSignInError,
   SourceControlSignInInput,
@@ -811,6 +813,7 @@ export const WS_METHODS = {
   sourceControlSignInWait: "sourceControl.signInWait",
   sourceControlSignInCancel: "sourceControl.signInCancel",
   sourceControlAppAccess: "sourceControl.appAccess",
+  sourceControlAppRepositories: "sourceControl.appRepositories",
   sourceControlStarred: "sourceControl.starred",
   sourceControlStar: "sourceControl.star",
   projectCloneStart: "projectClone.start",
@@ -1800,6 +1803,12 @@ const WsSourceControlAppAccessRpc = Rpc.make(WS_METHODS.sourceControlAppAccess, 
   payload: SourceControlAppAccessInput,
   success: SourceControlAppAccess,
   error: EnvironmentAuthorizationError,
+});
+
+const WsSourceControlAppRepositoriesRpc = Rpc.make(WS_METHODS.sourceControlAppRepositories, {
+  payload: SourceControlAppRepositoriesInput,
+  success: SourceControlAppRepositories,
+  error: Schema.Union([SourceControlSignInError, EnvironmentAuthorizationError]),
 });
 
 // False when the server's forge account has not starred the repository or the forge cannot say.
@@ -2920,6 +2929,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSourceControlSignInWaitRpc,
   WsSourceControlSignInCancelRpc,
   WsSourceControlAppAccessRpc,
+  WsSourceControlAppRepositoriesRpc,
   WsSourceControlStarredRpc,
   WsSourceControlStarRpc,
   WsProjectCloneStartRpc,

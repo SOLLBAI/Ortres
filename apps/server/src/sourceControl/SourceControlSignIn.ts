@@ -1,6 +1,8 @@
 import {
   type SourceControlAppAccess,
   type SourceControlAppAccessInput,
+  type SourceControlAppRepositories,
+  type SourceControlAppRepositoriesInput,
   SourceControlSignInError,
   type SourceControlSignInInput,
   type SourceControlSignInPrompt,
@@ -27,6 +29,9 @@ export class SourceControlSignIn extends Context.Service<
       input: SourceControlSignInInput,
     ) => Effect.Effect<void, SourceControlSignInError>;
     readonly access: (input: SourceControlAppAccessInput) => Effect.Effect<SourceControlAppAccess>;
+    readonly repositories: (
+      input: SourceControlAppRepositoriesInput,
+    ) => Effect.Effect<SourceControlAppRepositories, SourceControlSignInError>;
     readonly starred: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
     readonly star: (input: SourceControlStarredInput) => Effect.Effect<boolean>;
   }
@@ -65,6 +70,11 @@ const make = Effect.gen(function* () {
         status:
           signIn === undefined ? "signed-out" : yield* signIn.access(input.host, input.repository),
       } satisfies SourceControlAppAccess;
+    }),
+    repositories: Effect.fn("SourceControlSignIn.repositories")(function* (input) {
+      const signIn = drivers.find(({ driver }) => driver.kind === input.provider)?.instance.signIn;
+      if (signIn?.repositories === undefined) return { repositories: [] };
+      return yield* signIn.repositories(input.host);
     }),
     starred: Effect.fn("SourceControlSignIn.starred")(function* (input) {
       const isStarred = drivers.find(({ driver }) => driver.kind === input.provider)?.instance
