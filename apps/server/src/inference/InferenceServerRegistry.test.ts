@@ -735,3 +735,20 @@ describe("readPromptCache", () => {
     expect(InferenceServerRegistry.readPromptCache(totals(counted(1, 2)), undefined)).toEqual({});
   });
 });
+
+const { withConfiguredThinkingLevels } = InferenceServerRegistry;
+
+describe("withConfiguredThinkingLevels", () => {
+  it("adds the configured levels only when the server reports none", () => {
+    expect(withConfiguredThinkingLevels({ id: "m" }, ["low", "high"])).toEqual({
+      id: "m",
+      reasoningEfforts: ["low", "high"],
+    });
+    expect(withConfiguredThinkingLevels({ id: "m", reasoningEfforts: ["max"] }, ["low"])).toEqual({
+      id: "m",
+      reasoningEfforts: ["max"],
+    });
+    expect(withConfiguredThinkingLevels({ id: "m" }, [])).toEqual({ id: "m" });
+    expect(withConfiguredThinkingLevels({ id: "m" }, undefined)).toEqual({ id: "m" });
+  });
+});

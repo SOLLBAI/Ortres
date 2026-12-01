@@ -10,6 +10,8 @@ import {
   inferenceServerOriginHost,
   inferenceServerRemovalPatch,
   normalizeInferenceServerBaseUrl,
+  draftFromInferenceServer,
+  orderedThinkingLevels,
 } from "./InferenceSettings.logic";
 
 describe("normalizeInferenceServerBaseUrl", () => {
@@ -187,5 +189,37 @@ describe("inferenceServerOffers", () => {
       ]),
     ).toBe("192.168.1.122");
     expect(inferenceServerOriginHost("My PC")).toBeNull();
+  });
+});
+
+describe("inference server thinking levels", () => {
+  it("keeps the chosen levels in order and round-trips them through the draft", () => {
+    expect(orderedThinkingLevels(["high", "low", "high", "medium"])).toEqual([
+      "low",
+      "medium",
+      "high",
+    ]);
+    const result = inferenceServerFromDraft(
+      {
+        ...EMPTY_INFERENCE_SERVER_DRAFT,
+        baseUrl: "http://localhost:4000/v1",
+        thinkingLevels: ["high", "low"],
+      },
+      new Set(),
+      { mode: "add" },
+    );
+    expect(Result.isSuccess(result)).toBe(true);
+    if (!Result.isSuccess(result)) return;
+    expect(result.success.config.thinkingLevels).toEqual(["low", "high"]);
+    expect(draftFromInferenceServer(result.success.config).thinkingLevels).toEqual(["low", "high"]);
+  });
+
+  it("leaves thinking levels out when none are chosen", () => {
+    const result = inferenceServerFromDraft(
+      { ...EMPTY_INFERENCE_SERVER_DRAFT, baseUrl: "http://localhost:4000/v1" },
+      new Set(),
+      { mode: "add" },
+    );
+    expect(Result.isSuccess(result) && "thinkingLevels" in result.success.config).toBe(false);
   });
 });

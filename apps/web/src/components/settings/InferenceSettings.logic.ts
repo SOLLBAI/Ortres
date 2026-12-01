@@ -1,6 +1,7 @@
 import {
   InferenceServerId,
   type InferenceServerConfig,
+  type InferenceThinkingLevel,
   type SecretReference,
 } from "@t3tools/contracts";
 import {
@@ -61,6 +62,8 @@ export interface InferenceServerDraft {
   readonly maxConcurrency: string;
   /** Another registered server's id, or "" for none. */
   readonly fallbackServerId: string;
+  /** Thinking levels its models accept, when the server does not report them. */
+  readonly thinkingLevels: ReadonlyArray<InferenceThinkingLevel>;
 }
 
 export const EMPTY_INFERENCE_SERVER_DRAFT: InferenceServerDraft = {
@@ -69,6 +72,7 @@ export const EMPTY_INFERENCE_SERVER_DRAFT: InferenceServerDraft = {
   apiKey: "",
   maxConcurrency: "",
   fallbackServerId: "",
+  thinkingLevels: [],
 };
 
 export function draftFromInferenceServer(config: InferenceServerConfig): InferenceServerDraft {
@@ -79,6 +83,7 @@ export function draftFromInferenceServer(config: InferenceServerConfig): Inferen
     apiKey: config.apiKey,
     maxConcurrency: config.maxConcurrency === undefined ? "" : String(config.maxConcurrency),
     fallbackServerId: config.fallbackServerId ?? "",
+    thinkingLevels: config.thinkingLevels ?? [],
   };
 }
 
@@ -143,6 +148,9 @@ export function inferenceServerFromDraft(
       enabled: target.mode === "edit" ? target.enabled : true,
       ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
       ...(fallbackServerId === undefined ? {} : { fallbackServerId }),
+      ...(draft.thinkingLevels.length === 0
+        ? {}
+        : { thinkingLevels: orderedThinkingLevels(draft.thinkingLevels) }),
     },
   });
 }
@@ -228,4 +236,22 @@ export function inferenceServerOffers(
     });
   }
   return offers;
+}
+
+/** Pi's thinking levels in order, lowest first. */
+export const INFERENCE_THINKING_LEVELS: ReadonlyArray<InferenceThinkingLevel> = [
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+/** Keeps the chosen levels in the canonical order, without duplicates. */
+export function orderedThinkingLevels(
+  levels: ReadonlyArray<InferenceThinkingLevel>,
+): ReadonlyArray<InferenceThinkingLevel> {
+  const chosen = new Set(levels);
+  return INFERENCE_THINKING_LEVELS.filter((level) => chosen.has(level));
 }
