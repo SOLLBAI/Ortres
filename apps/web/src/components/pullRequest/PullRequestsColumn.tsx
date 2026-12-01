@@ -89,6 +89,7 @@ export function PullRequestsColumn({
   sortMenu,
   filtersMenu,
   savedViewsMenu,
+  repositoryAccessControl,
   rightPanelControl,
   titlebarControls,
   rightPanelOpen,
@@ -110,6 +111,7 @@ export function PullRequestsColumn({
   sortMenu: ReactNode;
   filtersMenu: ReactNode;
   savedViewsMenu: ReactNode;
+  repositoryAccessControl?: ReactNode;
   rightPanelControl: ReactNode;
   titlebarControls: ReactNode;
   rightPanelOpen: boolean;
@@ -266,6 +268,7 @@ export function PullRequestsColumn({
                 options={hostMenuOptions}
                 onChange={(next) => onHost(next === "" ? undefined : next)}
               />
+              {repositoryAccessControl}
               {!condensed ? (
                 <PullRequestRefreshControl refreshing={refreshing} onRefresh={onRefresh} />
               ) : null}

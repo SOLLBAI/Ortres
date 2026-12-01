@@ -1672,6 +1672,14 @@ export const ServerSettings = Schema.Struct({
   sourceControlHosts: Schema.Record(Schema.String, SourceControlHostSettings).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  /**
+   * Repositories a signed-in GitHub App may query, by host (`owner/name`). Hosts with an app
+   * sign-in read only these; hosts using a saved token or CLI login are unaffected.
+   */
+  sourceControlAuthorizedRepositories: Schema.Record(
+    Schema.String,
+    Schema.Array(TrimmedString),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Hosts the add and publish project pickers offer, by kind. An unset host is off, except the default one. */
   offeredSourceControlProviders: Schema.Record(Schema.String, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
@@ -2069,6 +2077,9 @@ export const ServerSettingsPatch = Schema.Struct({
   pullRequestMergeMethod: Schema.optionalKey(Schema.NullOr(PullRequestMergeMethod)),
   /** Merges per host, replacing patched fields whole; redaction markers retain secrets, empty secrets remove them. A non-empty token map keeps the saved tokens of hosts it omits; an empty map clears them all. */
   sourceControlHosts: Schema.optionalKey(Schema.Record(Schema.String, SourceControlHostSettings)),
+  sourceControlAuthorizedRepositories: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Array(TrimmedString)),
+  ),
   offeredSourceControlProviders: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   // Replace whole maps to avoid half-merged driver configs.
   providerInstances: Schema.optionalKey(Schema.Record(ProviderInstanceId, ProviderInstanceConfig)),

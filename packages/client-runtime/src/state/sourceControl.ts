@@ -25,6 +25,10 @@ export function createSourceControlEnvironmentAtoms<R, E>(
       label: "environment-data:source-control:app-access",
       tag: WS_METHODS.sourceControlAppAccess,
     }),
+    appRepositories: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:source-control:app-repositories",
+      tag: WS_METHODS.sourceControlAppRepositories,
+    }),
     // One check, as after cloning, where no view keeps the query mounted.
     checkAppAccess: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:source-control:check-app-access",

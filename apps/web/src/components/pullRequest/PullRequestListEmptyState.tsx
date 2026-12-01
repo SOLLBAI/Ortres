@@ -2,6 +2,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon, SearchIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { openAddProjectDialog } from "../AddProjectDialog";
 import { Button } from "../ui/button";
@@ -58,6 +59,7 @@ export function PullRequestListEmptyState({
   onClearQuery,
   onLoadMore,
   onRefresh,
+  repositoryAccessControl,
 }: {
   query: string;
   filtered: boolean;
@@ -69,6 +71,7 @@ export function PullRequestListEmptyState({
   onClearQuery: () => void;
   onLoadMore: () => void;
   onRefresh: () => void;
+  repositoryAccessControl?: ReactNode;
 }) {
   const gt = useGT();
   const shownQuery =
@@ -158,6 +161,7 @@ export function PullRequestListEmptyState({
           <RefreshIcon size="sm" refreshing={refreshing} />
           {refreshing ? gt("Checking...") : gt("Check again")}
         </Button>
+        {repositoryAccessControl}
       </div>
     </Empty>
   );

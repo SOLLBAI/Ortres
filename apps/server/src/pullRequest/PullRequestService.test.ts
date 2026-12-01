@@ -915,6 +915,51 @@ it.effect("tells two hosts of one kind apart in the switcher and the filter", ()
   }),
 );
 
+it.effect("restricts a signed-in GitHub App to authorized repositories", () =>
+  Effect.gen(function* () {
+    const asked: string[] = [];
+    const settings = (authorized: ReadonlyArray<string>) => ({
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlHosts: { github: { signIns: { "github.com": "session" } } },
+      sourceControlAuthorizedRepositories: { "github.com": authorized },
+    });
+    const projects = [
+      project({ id: "p1", title: "one", workspaceRoot: "/one", repository: "acme/one" }),
+      project({ id: "p2", title: "two", workspaceRoot: "/two", repository: "acme/two" }),
+    ];
+    const providers = [
+      fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        listChangeRequests: ({ repository }) =>
+          Effect.sync(() => {
+            asked.push(repository);
+            return {
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            };
+          }),
+      }),
+    ];
+
+    const none = yield* makeService({ settings: settings([]), projects, providers });
+    const empty = yield* none.list({ state: "open" });
+    assert.deepStrictEqual(empty.entries, []);
+    assert.deepStrictEqual(asked, []);
+
+    const selected = yield* makeService({
+      settings: settings(["acme/one"]),
+      projects,
+      providers,
+    });
+    const listed = yield* selected.list({ state: "open" });
+    assert.deepStrictEqual(
+      listed.entries.map((entry) => entry.repository),
+      ["acme/one"],
+    );
+    assert.deepStrictEqual(asked, ["acme/one"]);
+  }),
+);
+
 it.effect("retains an unavailable host's summary when it is the only queried host", () =>
   Effect.gen(function* () {
     for (const reason of ["missing-tool", "unauthenticated"] as const) {

@@ -605,6 +605,43 @@ describe("GitHubAppAccess", () => {
     });
   });
 
+  it.effect("lists the repositories the app installations reach", () => {
+    const { layer, requests } = harness({
+      signIns: { "github.com": session() },
+      handle: (sent) =>
+        sent.path === "/user/installations"
+          ? {
+              body: {
+                installations: [
+                  { id: 1, repository_selection: "selected", account: { login: "acme" } },
+                  { id: 2, repository_selection: "all", account: { login: "pingdotgg" } },
+                ],
+              },
+            }
+          : sent.path === "/user/installations/1/repositories"
+            ? {
+                body: {
+                  repositories: [{ full_name: "acme/one", private: true }],
+                },
+              }
+            : sent.path === "/user/installations/2/repositories"
+              ? {
+                  body: {
+                    repositories: [{ full_name: "pingdotgg/t3code", private: false }],
+                  },
+                }
+              : { status: 404, body: {} },
+    });
+    return Effect.gen(function* () {
+      const access = yield* GitHubAppAccess.GitHubAppAccess;
+      expect(yield* access.repositories("github.com")).toEqual([
+        { nameWithOwner: "acme/one", account: "acme", private: true },
+        { nameWithOwner: "pingdotgg/t3code", account: "pingdotgg", private: false },
+      ]);
+      expect(new Set(requests.map((sent) => sent.token))).toEqual(new Set(["ghu_current"]));
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("names the account the app sign-in acts as", () => {
     const { layer } = harness({
       signIns: { "github.com": session() },

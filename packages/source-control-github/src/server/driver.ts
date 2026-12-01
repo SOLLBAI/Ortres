@@ -54,6 +54,29 @@ const makeSignIn = Effect.gen(function* () {
       ),
     cancel: appSignIn.cancel,
     access: appAccess.reach,
+    repositories: (host) =>
+      appAccess.repositories(host).pipe(
+        Effect.map((repositories) => ({
+          repositories: repositories.map((repository) => ({
+            nameWithOwner: repository.nameWithOwner,
+            account: repository.account,
+            url: `https://${host}/${repository.nameWithOwner}`,
+            sshUrl: `git@${host}:${repository.nameWithOwner}.git`,
+            private: repository.private,
+          })),
+        })),
+        Effect.mapError(
+          (cause) =>
+            new SourceControlSignInError({
+              provider: kind,
+              host,
+              reason: "failed",
+              detail:
+                "Signed in, but GitHub would not list the repositories this account can access.",
+              cause,
+            }),
+        ),
+      ),
   } satisfies SourceControlSignIn;
 });
 

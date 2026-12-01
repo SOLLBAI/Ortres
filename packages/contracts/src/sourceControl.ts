@@ -226,6 +226,27 @@ export const SourceControlAppAccess = Schema.Struct({
 });
 export type SourceControlAppAccess = typeof SourceControlAppAccess.Type;
 
+export const SourceControlAppRepositoriesInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  host: TrimmedNonEmptyString,
+});
+export type SourceControlAppRepositoriesInput = typeof SourceControlAppRepositoriesInput.Type;
+
+/** A repository the signed-in forge app can reach, as the app installation reports it. */
+export const SourceControlAppRepository = Schema.Struct({
+  nameWithOwner: TrimmedNonEmptyString,
+  account: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  sshUrl: TrimmedNonEmptyString,
+  private: Schema.Boolean,
+});
+export type SourceControlAppRepository = typeof SourceControlAppRepository.Type;
+
+export const SourceControlAppRepositories = Schema.Struct({
+  repositories: Schema.Array(SourceControlAppRepository),
+});
+export type SourceControlAppRepositories = typeof SourceControlAppRepositories.Type;
+
 export const SourceControlStarredInput = Schema.Struct({
   provider: SourceControlProviderKind,
   host: TrimmedNonEmptyString,

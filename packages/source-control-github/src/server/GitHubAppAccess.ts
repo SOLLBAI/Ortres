@@ -24,7 +24,11 @@ const Installations = Schema.fromJsonString(
 );
 
 const InstallationRepositories = Schema.fromJsonString(
-  Schema.Struct({ repositories: Schema.Array(Schema.Struct({ full_name: Schema.String })) }),
+  Schema.Struct({
+    repositories: Schema.Array(
+      Schema.Struct({ full_name: Schema.String, private: Schema.optional(Schema.Boolean) }),
+    ),
+  }),
 );
 
 const Viewer = Schema.fromJsonString(Schema.Struct({ login: Schema.String }));
@@ -45,6 +49,13 @@ interface AppCoverage {
   readonly repositories: ReadonlySet<string>;
 }
 
+/** One repository the signed-in app installation can reach. */
+export interface GitHubAppRepository {
+  readonly nameWithOwner: string;
+  readonly account: string;
+  readonly private: boolean;
+}
+
 export class GitHubAppAccess extends Context.Service<
   GitHubAppAccess,
   {
@@ -55,6 +66,10 @@ export class GitHubAppAccess extends Context.Service<
     readonly reach: (host: string, repository: string) => Effect.Effect<GitHubAppReach>;
     /** The login the app sign-in acts as. */
     readonly viewer: (host: string) => Effect.Effect<string, GitHubRequestPolicy.GitHubApiError>;
+    /** Every repository the app installations behind this sign-in can reach. */
+    readonly repositories: (
+      host: string,
+    ) => Effect.Effect<ReadonlyArray<GitHubAppRepository>, GitHubRequestPolicy.GitHubApiError>;
     /**
      * The credential for work pinned to one repository: the app's only where an installation is
      * confirmed to cover it, the user's own otherwise when there is one.
@@ -200,6 +215,68 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const readRepositories = Effect.fn("GitHubAppAccess.repositories")(function* (host: string) {
+    const found: GitHubAppRepository[] = [];
+    const seen = new Set<string>();
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const listed = yield* readAsApp(
+        host,
+        "appInstallations",
+        `user/installations?per_page=${PAGE_SIZE}&page=${page}`,
+        Installations,
+      );
+      if (Option.isNone(listed)) return [];
+      for (const installation of listed.value.installations) {
+        const account = installation.account?.login;
+        if (account === undefined) continue;
+        for (let repositoryPage = 1; repositoryPage <= MAX_PAGES; repositoryPage++) {
+          const repos = yield* readAsApp(
+            host,
+            "appInstallationRepositories",
+            `user/installations/${installation.id}/repositories?per_page=${PAGE_SIZE}&page=${repositoryPage}`,
+            InstallationRepositories,
+          );
+          if (Option.isNone(repos)) return [];
+          for (const repository of repos.value.repositories) {
+            const key = repository.full_name.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            found.push({
+              nameWithOwner: repository.full_name,
+              account,
+              private: repository.private ?? false,
+            });
+          }
+          if (repos.value.repositories.length < PAGE_SIZE) break;
+          if (repositoryPage === MAX_PAGES) return found;
+        }
+      }
+      if (listed.value.installations.length < PAGE_SIZE) break;
+    }
+    return found.toSorted(
+      (left, right) =>
+        left.account.localeCompare(right.account) ||
+        left.nameWithOwner.localeCompare(right.nameWithOwner),
+    );
+  });
+
+  const repositories: GitHubAppAccess["Service"]["repositories"] = (rawHost) => {
+    const host = rawHost.trim().toLowerCase();
+    return readRepositories(host).pipe(
+      Effect.catchTags({
+        SchemaError: () =>
+          Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host,
+              operation: "appRepositories",
+              status: 200,
+              githubErrors: ["GitHub returned an unreadable repository list."],
+            }),
+          ),
+      }),
+    );
+  };
+
   const credentialFor: GitHubAppAccess["Service"]["credentialFor"] = Effect.fn(
     "GitHubAppAccess.credentialFor",
   )(function* (host, repository) {
@@ -210,7 +287,7 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.catch(() => api.credential(host)));
   });
 
-  return GitHubAppAccess.of({ reach, viewer, credentialFor });
+  return GitHubAppAccess.of({ reach, viewer, repositories, credentialFor });
 });
 
 export const layer = Layer.effect(GitHubAppAccess, make);

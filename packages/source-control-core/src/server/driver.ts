@@ -1,5 +1,6 @@
 import type {
   SourceControlAppAccess,
+  SourceControlAppRepositories,
   SourceControlProviderKind,
   SourceControlSignInError,
   SourceControlSignInPrompt,
@@ -48,6 +49,10 @@ export interface SourceControlSignIn {
     host: string,
     repository: string,
   ) => Effect.Effect<SourceControlAppAccess["status"]>;
+  /** Repositories the sign-in's app installation can reach. */
+  readonly repositories?: (
+    host: string,
+  ) => Effect.Effect<SourceControlAppRepositories, SourceControlSignInError>;
 }
 
 export interface SourceControlDriverInstance {
