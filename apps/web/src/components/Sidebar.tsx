@@ -136,7 +136,6 @@ import {
   useThreadActions,
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
-import { useAddProjectAtPath } from "../hooks/useAddProjectAtPath";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -265,7 +264,6 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
-import { getEnvironmentBrowsePlatform } from "./CommandPalette.logic";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipProvider } from "./ui/tooltip";
@@ -1053,7 +1051,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const newThreadContext = useHandleNewThread();
-  const addProjectAtPath = useAddProjectAtPath();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -3143,28 +3140,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const handleNewProjectClick = () => {
-    const api = readLocalApi();
-    if (
-      api === undefined ||
-      typeof window === "undefined" ||
-      window.desktopBridge === undefined ||
-      primaryEnvironmentId === null
-    ) {
-      openAddProjectDialog();
-      return;
-    }
-    const environmentId = primaryEnvironmentId;
-    void (async () => {
-      const pickedPath = await api.dialogs.pickFolder();
-      if (!pickedPath) return;
-      const serverConfig = serverConfigs.get(environmentId);
-      await addProjectAtPath({
-        environmentId,
-        rawCwd: pickedPath,
-        platform: getEnvironmentBrowsePlatform(serverConfig?.environment.platform.os),
-        currentProjectCwd: null,
-      });
-    })();
+    openAddProjectDialog();
   };
 
   const newThreadShortcutLabel =

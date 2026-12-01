@@ -1,0 +1,104 @@
+import {
+  canCreateProjectInEnvironment,
+  getAddProjectInitialQuery,
+} from "@t3tools/client-runtime/operations/projects";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+
+import { getEnvironmentBrowsePlatform } from "../components/CommandPalette.logic";
+import { desktopLocalBackendId, isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
+import { readLocalApi } from "../localApi";
+import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { useAddProjectAtPath } from "./useAddProjectAtPath";
+
+export type OpenProjectFolderResult = "added" | "cancelled" | "fallback";
+
+export interface NativeProjectFolderTarget {
+  readonly environmentId: EnvironmentId;
+  readonly targetEnvironmentId: string;
+}
+
+export function resolveNativeProjectFolderTarget(input: {
+  readonly environmentId: EnvironmentId | null;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly hasDesktopBridge: boolean;
+  readonly canCreateProject: boolean;
+  readonly isDesktopLocal: boolean;
+  readonly isWsl: boolean;
+  readonly desktopInstanceId: string | null;
+}): NativeProjectFolderTarget | null {
+  const environmentId = input.environmentId ?? input.primaryEnvironmentId;
+  if (environmentId === null || !input.hasDesktopBridge || !input.canCreateProject || input.isWsl) {
+    return null;
+  }
+  if (environmentId === input.primaryEnvironmentId) {
+    return { environmentId, targetEnvironmentId: environmentId };
+  }
+  if (input.isDesktopLocal && input.desktopInstanceId !== null) {
+    return { environmentId, targetEnvironmentId: input.desktopInstanceId };
+  }
+  return null;
+}
+
+export interface OpenProjectFolderOptions {
+  readonly environmentId?: EnvironmentId;
+  readonly initialPath?: string | null;
+}
+
+/** Opens the native desktop picker for a local target, or asks the caller to use its in-app browser. */
+export function useOpenProjectFolder() {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const desktopLocalBootstraps = useDesktopLocalBootstraps();
+  const addProjectAtPath = useAddProjectAtPath();
+
+  return async (options: OpenProjectFolderOptions = {}): Promise<OpenProjectFolderResult> => {
+    const requestedEnvironmentId = options.environmentId ?? null;
+    const environmentId = requestedEnvironmentId ?? primaryEnvironmentId;
+    const environment = environments.find((candidate) => candidate.environmentId === environmentId);
+    const backendId = environment ? desktopLocalBackendId(environment.entry.target) : null;
+    const desktopInstanceId =
+      environment?.displayUrl === null || environment?.displayUrl === undefined
+        ? null
+        : (desktopLocalBootstraps.find(
+            (bootstrap) => bootstrap.httpBaseUrl === environment.displayUrl,
+          )?.id ?? null);
+    const target = resolveNativeProjectFolderTarget({
+      environmentId: requestedEnvironmentId,
+      primaryEnvironmentId,
+      hasDesktopBridge: typeof window !== "undefined" && window.desktopBridge !== undefined,
+      canCreateProject: canCreateProjectInEnvironment(environment?.connection.phase),
+      isDesktopLocal:
+        environment !== undefined && isDesktopLocalConnectionTarget(environment.entry.target),
+      isWsl: backendId?.startsWith("wsl:") === true,
+      desktopInstanceId,
+    });
+    const api = readLocalApi();
+    if (target === null || api === undefined) return "fallback";
+
+    const initialPath =
+      options.initialPath ??
+      getAddProjectInitialQuery(environment?.serverConfig?.settings.addProjectBaseDirectory);
+    let pickedPath: string | null;
+    try {
+      pickedPath = await api.dialogs.pickFolder({
+        targetEnvironmentId: target.targetEnvironmentId,
+        title: gt("Choose a project folder"),
+        ...(initialPath.trim().length > 0 ? { initialPath } : {}),
+      });
+    } catch {
+      return "fallback";
+    }
+    if (pickedPath === null) return "cancelled";
+
+    const added = await addProjectAtPath({
+      environmentId: target.environmentId,
+      rawCwd: pickedPath,
+      platform: getEnvironmentBrowsePlatform(environment?.serverConfig?.environment.platform.os),
+      currentProjectCwd: null,
+    });
+    return added ? "added" : "cancelled";
+  };
+}
