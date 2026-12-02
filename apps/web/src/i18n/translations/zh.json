@@ -13601,5 +13601,8 @@
   "27d76249d09eb69f": "审查导览已就绪",
   "faa3bb26abb39c93": "审查导览生成失败",
   "b7df38b7d8792d78": "打开导览",
-  "9e91e9a77b664e4e": "无法开始生成审查导览"
+  "9e91e9a77b664e4e": "无法开始生成审查导览",
+  "d349c4697952a35e": "Custom background unavailable",
+  "893ab618ea7c4a47": "The saved background could not be loaded. Showing the default background.",
+  "7222c5e5c22f59b5": "The background could not be displayed. Showing the default background."
 }

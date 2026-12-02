@@ -13589,5 +13589,8 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "d349c4697952a35e": "Custom background unavailable",
+  "893ab618ea7c4a47": "The saved background could not be loaded. Showing the default background.",
+  "7222c5e5c22f59b5": "The background could not be displayed. Showing the default background."
 }
