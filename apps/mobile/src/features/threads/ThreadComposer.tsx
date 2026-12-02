@@ -123,6 +123,8 @@ import {
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
+import { WorkspaceStatusLine } from "./WorkspaceStatusLine";
+import type { ThreadWorkspaceStatus } from "@t3tools/client-runtime/workspace-status";
 import {
   useThreadSettingsSheetPresentation,
   type NavigationWithFinishTransitioning,
@@ -162,6 +164,7 @@ export interface ThreadComposerProps {
   readonly canStopThread: boolean;
   readonly environmentId: EnvironmentId;
   readonly projectCwd: string | null;
+  readonly workspaceStatus?: ThreadWorkspaceStatus | null;
   readonly sendBlockedReason?: string | null;
   readonly interactionLocked?: boolean;
   readonly draftKey?: string;
@@ -586,7 +589,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "M3 Code",
+      projectTitle: props.environmentLabel ?? gt("M3 Code"),
     });
   };
 
@@ -615,6 +618,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ) ?? null;
   const openSettings = () => {
     settingsSheetPresentation.open();
+  };
+  const openWorkspaceControls = () => {
+    if (props.isDraft) return;
+    Keyboard.dismiss();
+    navigation.navigate("GitBranches", {
+      environmentId: String(props.environmentId),
+      threadId: String(props.selectedThread.id),
+    });
   };
 
   useFocusEffect(() => {
@@ -1148,6 +1159,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             </ComposerDictationToolbar>
           </Animated.View>
         </ComposerSurface>
+
+        {!props.isDraft && props.workspaceStatus ? (
+          <WorkspaceStatusLine status={props.workspaceStatus} onPress={openWorkspaceControls} />
+        ) : null}
 
         {props.connectionState === "connected" && operateDenied ? (
           <Text className="pt-2 text-xs text-foreground-muted">

@@ -688,6 +688,11 @@ it.effect.each(["branch", "detached", "nested", "aliased-root", "aliased-nested"
         spawnedArgs.length = 0;
         const originalStatus = yield* driver.statusDetailsLocal(creationCwd);
         assert.equal(originalStatus.branch, location === "detached" ? null : initialBranch);
+        if (location === "detached") {
+          assert.equal(originalStatus.headCommit, yield* git(cwd, ["rev-parse", "HEAD"]));
+        } else {
+          assert.isUndefined(originalStatus.headCommit);
+        }
         const originalRefs = yield* driver.listRefs({ cwd: creationCwd });
         assert.equal(originalRefs.isAtRepositoryRoot, !isNested);
         assert.deepStrictEqual(

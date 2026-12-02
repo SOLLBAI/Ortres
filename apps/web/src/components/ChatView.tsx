@@ -206,6 +206,7 @@ import { GuestPendingMessages } from "./chat/GuestShareControls";
 import { useDeviceState } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
+import { ComposerWorkspaceStatus } from "./chat/ComposerWorkspaceStatus";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -2409,6 +2410,16 @@ export default function ChatView(props: ChatViewProps) {
         currentGitBranch: gitStatusQuery.data?.refName ?? null,
       })
     : null;
+  // The status line names the branch; its click opens the existing branch/workspace controls.
+  const openComposerWorkspaceControls = () => {
+    if (branchToolbarRef.current) {
+      branchToolbarRef.current.openBranchPicker();
+      return;
+    }
+    if (activeThreadRef !== null) {
+      useRightPanelStore.getState().setThreadPanelOpen(activeThreadRef, "popover", true);
+    }
+  };
   const publishComposerOverlayHeight = (height: number) => {
     const nextHeight = Math.ceil(height);
     if (nextHeight <= 0) return;
@@ -3978,6 +3989,20 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </ComposerSurface.Host>
+                        {isServerThread && (!showComposerContextStrip || !isGitRepo) ? (
+                          <ComposerWorkspaceStatus
+                            branch={gitStatusQuery.data?.refName ?? activeThreadBranch}
+                            headCommit={gitStatusQuery.data?.headCommit}
+                            worktreePath={activeThread.worktreePath}
+                            isRepo={
+                              activeProjectIsScratch
+                                ? false
+                                : (liveIsGitRepo ??
+                                  recallCheckoutIsRepo(environmentId, gitStatusCwd))
+                            }
+                            onOpenControls={openComposerWorkspaceControls}
+                          />
+                        ) : null}
                         <div className="min-h-0">
                           <div
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
