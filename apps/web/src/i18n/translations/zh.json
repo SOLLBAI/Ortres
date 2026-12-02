@@ -3704,10 +3704,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "位于打开此页面的计算机上"
-      ],
+      "c": [" ", "位于打开此页面的计算机上"],
       "i": 2,
       "t": "span"
     }
@@ -3719,10 +3716,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· 运行它的任何人都会获得此访问权限"
-      ],
+      "c": [" ", "· 运行它的任何人都会获得此访问权限"],
       "i": 2,
       "t": "span"
     }
@@ -3838,6 +3832,8 @@
   "164d3295a763dbad": "快照已不可用。",
   "f77ce9bc81a68882": "快照尚未准备好复制。",
   "68a4461e56df0896": "正在准备语音输入",
+  "170415e787cf52e7": "Can't compact this thread",
+  "4b48c28551ff5531": "Compaction is not available right now",
   "4bc6e68c58cbb173": "仍在把附加的上下文放入这条消息。",
   "62bf4adef45b9830": "标签加载完成后请再次发送。",
   "d0e9c30191edf07e": "回复 {titles}",
@@ -3976,6 +3972,17 @@
   "1f096fe18e675975": "更多输入框控件",
   "8520b1297f0efd9b": "大约 {tokens} token 时会自动压缩。",
   "e4b9b6e99d9b6da1": "上下文会在需要时自动压缩。",
+  "1dc1a16cdb440645": "You don't have permission to compact this thread.",
+  "093151b5b0285c9a": "Start a conversation before compacting.",
+  "d6699fb1bf85a4e6": "Only threads running on the server can be compacted.",
+  "1a2adef208098ff1": "This provider does not support compaction.",
+  "8f1310c0bdf80915": "This thread has no earlier conversation to compact yet.",
+  "8fd1ca7c30d28167": "Wait for the current turn to finish before compacting.",
+  "3c2de430f01b23f5": "Answer the pending request before compacting.",
+  "bb98c5a1a97369a0": "Wait for the checkpoint revert to finish.",
+  "6038cf8ca6df9197": "Wait for the thread to finish loading.",
+  "f0a2951176e8df46": "Wait for the worktree to finish preparing.",
+  "518627ed38c7c4cb": "Reconnect the environment before compacting.",
   "57e30468577bb989": "正在等待服务器，之后才能发送文件附件",
   "41b61e8d92343d7f": "这个服务器目前不接受文件附件。请移除文件后再发送。",
   "c1faef1435412551": "图片附件",
@@ -5198,6 +5205,7 @@
   "929781439a221aae": "在新的侧聊中问一个旁支问题",
   "378c3404c430fc05": "与 /side 相同",
   "8ce7ee2a95c49bdb": "以全新的上下文重新开始，之前的消息仍会显示",
+  "68ca9b5965a33efe": "Summarize the conversation to reduce context usage",
   "f78d0be9dbf90eab": "运行提供方命令",
   "d4a41672458638b7": "{scope} 技能",
   "ea4a21a729045dd9": "运行提供方技能",

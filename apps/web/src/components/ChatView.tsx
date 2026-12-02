@@ -355,7 +355,10 @@ import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/Compos
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
-import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
+import {
+  hasAvailableCompactionProvider,
+  manualCompactionUnavailableReason,
+} from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
@@ -2638,20 +2641,22 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     providerStatuses,
   );
-  const compactThreadUnavailable =
-    !canOperateThread ||
-    !activeThread ||
-    !activeThreadHasCompactableConversation ||
-    !activeProject ||
-    !isServerThread ||
-    !manualCompactionProviderAvailable ||
-    isWorking ||
-    isRevertingCheckpoint ||
-    threadDetailLoading ||
-    isPreparingWorktree ||
-    activeEnvironmentUnavailable ||
-    pendingApprovals.length > 0 ||
-    pendingUserInputs.length > 0;
+  const compactUnavailableReason = manualCompactionUnavailableReason({
+    canOperateThread,
+    hasThread: activeThread !== null,
+    hasCompactableConversation: activeThreadHasCompactableConversation,
+    hasProject: activeProject !== null,
+    isServerThread,
+    providerAvailable: manualCompactionProviderAvailable,
+    isWorking,
+    isRevertingCheckpoint,
+    threadDetailLoading,
+    isPreparingWorktree,
+    environmentUnavailable: activeEnvironmentUnavailable,
+    pendingApprovals: pendingApprovals.length,
+    pendingUserInputs: pendingUserInputs.length,
+  });
+  const compactThreadUnavailable = compactUnavailableReason !== null;
   const compactDisabled = compactThreadUnavailable;
   const freshSessionAvailable =
     activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
@@ -3905,6 +3910,7 @@ export default function ChatView(props: ChatViewProps) {
                                 projectName={activeProject?.title}
                                 compactThreadUnavailable={compactThreadUnavailable}
                                 compactDisabled={compactDisabled}
+                                compactUnavailableReason={compactUnavailableReason}
                                 resolvedTheme={resolvedTheme}
                                 settings={settings}
                                 keybindings={keybindings}
