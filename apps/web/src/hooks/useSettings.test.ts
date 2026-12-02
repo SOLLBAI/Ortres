@@ -36,6 +36,7 @@ afterEach(() => {
 describe("client settings hydration", () => {
   const savedSettings = {
     ...DEFAULT_CLIENT_SETTINGS,
+    projectFoldersDefaultApplied: true,
     timestampFormat: "12-hour" as const,
     favorites: [{ provider: ProviderInstanceId.make("codex_work"), model: "gpt-5.6" }],
   };
@@ -163,6 +164,34 @@ describe("client settings hydration", () => {
     const expected = { ...savedSettings, onboardingCompletedAt, wordWrap: true };
     expect(getClientSettings()).toEqual(expected);
     expect(durableSettings).toEqual(expected);
+  });
+});
+
+describe("project folders default upgrade", () => {
+  it("turns project folders on once for settings saved before they were the default", async () => {
+    persistenceMocks.getClientSettings.mockResolvedValue({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      projectFoldersDefaultApplied: false,
+    });
+    await ensureClientSettingsHydrated();
+    expect(getClientSettings().boringSidebarEnabled).toBe(true);
+    await vi.waitFor(() =>
+      expect(persistenceMocks.setClientSettings).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ boringSidebarEnabled: true, projectFoldersDefaultApplied: true }),
+      ),
+    );
+  });
+
+  it("keeps an opt-out made after the upgrade", async () => {
+    persistenceMocks.getClientSettings.mockResolvedValue({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+      projectFoldersDefaultApplied: true,
+    });
+    await ensureClientSettingsHydrated();
+    expect(getClientSettings().boringSidebarEnabled).toBe(false);
+    expect(persistenceMocks.setClientSettings).not.toHaveBeenCalled();
   });
 });
 
