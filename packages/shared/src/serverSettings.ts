@@ -420,6 +420,32 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+/** Bound each harness's tally; the picker only ever shows five, so older rows are noise. */
+const MAX_MODEL_USAGE_PER_PROVIDER = 25;
+
+function capModelUsagePerProvider(
+  usage: ServerSettings["modelUsage"],
+): ServerSettings["modelUsage"] {
+  type Entry = ServerSettings["modelUsage"][number];
+  const keyOf = (entry: Entry) => `${entry.provider}\u0000${entry.model}`;
+  const byProvider = new Map<ProviderInstanceId, Entry[]>();
+  for (const entry of usage) {
+    const list = byProvider.get(entry.provider);
+    if (list) list.push(entry);
+    else byProvider.set(entry.provider, [entry]);
+  }
+  const dropped = new Set<string>();
+  for (const list of byProvider.values()) {
+    if (list.length <= MAX_MODEL_USAGE_PER_PROVIDER) continue;
+    const ranked = [...list].sort(
+      (left, right) => right.count - left.count || right.lastUsedAt - left.lastUsedAt,
+    );
+    for (const entry of ranked.slice(MAX_MODEL_USAGE_PER_PROVIDER)) dropped.add(keyOf(entry));
+  }
+  // Keep the caller's order; only the surplus entries are removed.
+  return dropped.size === 0 ? usage : usage.filter((entry) => !dropped.has(keyOf(entry)));
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -432,6 +458,8 @@ export function applyServerSettingsPatch(
     setModelsHidden,
     setProviderModelOrder,
     providerModelPreferences,
+    recordModelUsage,
+    resetModelUsage,
     automaticGitFetchInterval,
     providerHealthRefreshInterval,
     backgroundActivityProfile,
@@ -505,6 +533,20 @@ export function applyServerSettingsPatch(
       },
       [...(initialFavorites ?? [])],
     ) ?? initialFavorites;
+  let nextModelUsage: ServerSettings["modelUsage"] = resetModelUsage ? [] : [...current.modelUsage];
+  if (recordModelUsage !== undefined) {
+    const { provider, model, lastUsedAt } = recordModelUsage;
+    const existingIndex = nextModelUsage.findIndex(
+      (entry) => entry.provider === provider && entry.model === model,
+    );
+    nextModelUsage =
+      existingIndex >= 0
+        ? nextModelUsage.map((entry, index) =>
+            index === existingIndex ? { ...entry, count: entry.count + 1, lastUsedAt } : entry,
+          )
+        : [...nextModelUsage, { provider, model, count: 1, lastUsedAt }];
+    nextModelUsage = capModelUsagePerProvider(nextModelUsage);
+  }
   const initialModelPreferences =
     providerModelPreferences ??
     current.providerModelPreferences ??
@@ -544,6 +586,7 @@ export function applyServerSettingsPatch(
     ...next,
     favorites,
     providerModelPreferences: nextModelPreferences,
+    modelUsage: nextModelUsage,
     ...(worktreeCleanupPatch === undefined
       ? {}
       : {

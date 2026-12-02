@@ -441,6 +441,7 @@ export interface ChatComposerProps {
 
   compactThreadUnavailable: boolean;
   compactDisabled: boolean;
+  compactUnavailableReason: string | null;
 
   resolvedTheme: "light" | "dark";
   settings: UnifiedSettings;
@@ -574,6 +575,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectName,
     compactThreadUnavailable,
     compactDisabled,
+    compactUnavailableReason,
     resolvedTheme,
     settings,
     keybindings,
@@ -1209,16 +1211,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerEnvironmentContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
-  const compactSlashCommandAvailable =
-    composerTrigger?.kind === "slash-command" &&
-    prompt.slice(0, composerTrigger.rangeStart).trim() === "" &&
-    !compactThreadUnavailable &&
-    prompt.slice(composerTrigger.rangeEnd).trim() === "" &&
-    composerImages.length + composerFiles.length === 0 &&
-    composerDraft.persistedAttachments.length === 0 &&
-    composerTerminalContexts.length === 0 &&
-    composerPreviewAnnotations.length === 0 &&
-    composerReviewComments.length === 0;
+  const compactSlashCommand =
+    activeThreadId !== null
+      ? {
+          enabled: !compactThreadUnavailable && !compactDisabled,
+          reason: compactUnavailableReason,
+        }
+      : null;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
   const {
     items: composerMenuItems,
@@ -1236,7 +1235,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
     freshSessionAvailable: props.onFreshSession !== undefined,
-    compactSlashCommandAvailable,
+    compactSlashCommand,
     selectedProvider,
     selectedProviderSkills,
     selectedProviderSlashCommands,
@@ -2109,6 +2108,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           setComposerHighlightedItemId(null);
           props.onFreshSession?.();
         }
+        return;
+      }
+      if (item.command === "compact") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        });
+        if (!applied) return;
+        setComposerHighlightedItemId(null);
+        if (compactThreadUnavailable || compactDisabled) {
+          toastManager.add({
+            type: "info",
+            title: gt("Can't compact this thread"),
+            description: compactUnavailableReason ?? gt("Compaction is not available right now"),
+          });
+          return;
+        }
+        props.onCompactContext();
         return;
       }
       if (item.command === "side" || item.command === "btw") {

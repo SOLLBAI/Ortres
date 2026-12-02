@@ -2,7 +2,10 @@ import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3
 import { describe, expect, it } from "vite-plus/test";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { hasDismissedResumeCompaction } from "@t3tools/client-runtime/state/context-window";
-import { hasAvailableCompactionProvider } from "./compaction.logic";
+import {
+  hasAvailableCompactionProvider,
+  manualCompactionUnavailableReason,
+} from "./compaction.logic";
 
 function claudeProvider(input: {
   instanceId: string;
@@ -105,5 +108,66 @@ describe("hasDismissedResumeCompaction", () => {
         },
       ]),
     ).toBe(false);
+  });
+});
+
+describe("manualCompactionUnavailableReason", () => {
+  const available = {
+    canOperateThread: true,
+    hasThread: true,
+    hasCompactableConversation: true,
+    hasProject: true,
+    isServerThread: true,
+    providerAvailable: true,
+    isWorking: false,
+    isRevertingCheckpoint: false,
+    threadDetailLoading: false,
+    isPreparingWorktree: false,
+    environmentUnavailable: false,
+    pendingApprovals: 0,
+    pendingUserInputs: 0,
+  } as const;
+
+  it("returns null when compaction can run now", () => {
+    expect(manualCompactionUnavailableReason(available)).toBeNull();
+  });
+
+  it("explains an unsupported provider instead of doing nothing", () => {
+    expect(
+      manualCompactionUnavailableReason({
+        ...available,
+        providerAvailable: false,
+      }),
+    ).toBe("This provider does not support compaction.");
+  });
+
+  it("asks the reader to wait while the turn or a request is active", () => {
+    expect(manualCompactionUnavailableReason({ ...available, isWorking: true })).toBe(
+      "Wait for the current turn to finish before compacting.",
+    );
+    expect(manualCompactionUnavailableReason({ ...available, pendingApprovals: 1 })).toBe(
+      "Answer the pending request before compacting.",
+    );
+    expect(manualCompactionUnavailableReason({ ...available, pendingUserInputs: 1 })).toBe(
+      "Answer the pending request before compacting.",
+    );
+  });
+
+  it("explains when there is nothing to compact yet", () => {
+    expect(
+      manualCompactionUnavailableReason({
+        ...available,
+        hasCompactableConversation: false,
+      }),
+    ).toBe("This thread has no earlier conversation to compact yet.");
+  });
+
+  it("keeps drafts and threads without a project out of the command", () => {
+    expect(manualCompactionUnavailableReason({ ...available, hasThread: false })).toBe(
+      "Start a conversation before compacting.",
+    );
+    expect(manualCompactionUnavailableReason({ ...available, hasProject: false })).toBe(
+      "Start a conversation before compacting.",
+    );
   });
 });

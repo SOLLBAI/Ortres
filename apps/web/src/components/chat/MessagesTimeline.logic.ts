@@ -527,6 +527,12 @@ export type TimelineLatestRun = Pick<
 
 const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
+/**
+ * How many of the running turn's activity steps stay as their own rows. Older steps
+ * collapse into one disclosure, so a long run no longer streams its whole history in.
+ */
+const LIVE_ACTIVITY_HISTORY_LIMIT = 5;
+
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;
 };
@@ -1778,6 +1784,16 @@ export function deriveMessagesTimelineRows(
   const visibleActiveToolEntries = activeToolEntries.filter((entry) =>
     workEntryIsVisibleInGroup(entry.entry, true),
   );
+  // A running turn streams its whole history in, so past the limit the older steps
+  // collapse behind one disclosure and only the latest ones stay as their own rows.
+  const liveRecentEntries =
+    visibleActiveToolEntries.length > LIVE_ACTIVITY_HISTORY_LIMIT
+      ? visibleActiveToolEntries.slice(-LIVE_ACTIVITY_HISTORY_LIMIT)
+      : visibleActiveToolEntries;
+  const liveEarlierEntries =
+    liveRecentEntries === visibleActiveToolEntries
+      ? []
+      : visibleActiveToolEntries.slice(0, -LIVE_ACTIVITY_HISTORY_LIMIT);
   const activeWorkAnchor = activeToolEntries[0];
   const latestVisibleToolEntry = visibleActiveToolEntries.at(-1);
   const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
@@ -1809,7 +1825,7 @@ export function deriveMessagesTimelineRows(
               : `work-live:${activeWorkAnchor.id}`,
             createdAt: activeWorkAnchor.createdAt,
             entry: (latestRunningToolEntry ?? latestVisibleToolEntry).entry,
-            groupedEntries: visibleActiveToolEntries.map((entry) => entry.entry),
+            groupedEntries: liveRecentEntries.map((entry) => entry.entry),
             groupId,
             expanded: input.expandedWorkGroupIds?.has(groupId) ?? false,
             active: latestToolKeepsActivityLive,
@@ -1820,6 +1836,34 @@ export function deriveMessagesTimelineRows(
   const activeWorkEntryIds = new Set(
     activeWorkRow !== null || latestToolFailed ? activeToolEntries.map((entry) => entry.id) : [],
   );
+  // Steps past the live limit collapse behind one disclosure; expanding it lists them in
+  // the same virtualized section every other group uses, so nothing is ever dropped.
+  const liveEarlierWorkEntries = liveEarlierEntries.map((entry) => entry.entry);
+  const liveEarlierGroupId =
+    liveEarlierWorkEntries.length > 0 && activeWorkAnchor
+      ? workGroupId(`${activeWorkAnchor.id}:earlier`)
+      : null;
+  const liveEarlierRow =
+    liveEarlierGroupId && liveEarlierEntries[0]
+      ? {
+          kind: "work-toggle" as const,
+          id: `work-toggle:${liveEarlierGroupId}`,
+          createdAt: liveEarlierEntries[0].createdAt,
+          runId: liveEarlierEntries[0].entry.runId ?? null,
+          groupId: liveEarlierGroupId,
+          hiddenCount: liveEarlierWorkEntries.length,
+          expanded: input.expandedWorkGroupIds?.has(liveEarlierGroupId) ?? false,
+          summary: resolve(
+            msg("{count, plural, one {{count} earlier step} other {{count} earlier steps}}", {
+              count: liveEarlierWorkEntries.length,
+            }),
+          ),
+          summaryKind: toolGroupSummaryKind(liveEarlierWorkEntries),
+          hasFailure: liveEarlierWorkEntries.some((entry) =>
+            workEntryDisplayIndicatesToolFailure(entry),
+          ),
+        }
+      : null;
   // A bare `/compact` turn is the compaction itself: one compaction row stands in for its prompt
   // and working indicator, from the moment the turn starts. Likewise an answered "compact before
   // continuing?" question folds into the compaction it asked for.
@@ -1916,6 +1960,18 @@ export function deriveMessagesTimelineRows(
     activeCompactionEntry !== undefined || (activeRunIsCompaction && !compactionRunFinished);
   const appendActiveWorkRows = () => {
     if (activeWorkRow === null) return;
+    if (liveEarlierRow !== null) {
+      nextRows.push(liveEarlierRow);
+      if (liveEarlierRow.expanded) {
+        nextRows.push(
+          expandedWorkGroupRow(
+            liveEarlierRow.groupId,
+            liveEarlierRow.createdAt,
+            liveEarlierWorkEntries,
+          ),
+        );
+      }
+    }
     nextRows.push(activeWorkRow);
     hasActivityRow ||= activeWorkRow.active;
     if (activeWorkRow.expanded) {
@@ -1931,7 +1987,7 @@ export function deriveMessagesTimelineRows(
       ...viewedImagesRows(
         activeWorkRow.groupId,
         activeWorkRow.createdAt,
-        activeWorkRow.groupedEntries,
+        visibleActiveToolEntries.map((entry) => entry.entry),
       ),
     );
   };

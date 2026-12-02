@@ -31,6 +31,10 @@
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
     },
+    "./workspace-status": {
+      "types": "./src/workspaceStatus.ts",
+      "default": "./src/workspaceStatus.ts"
+    },
     "./saved-views": {
       "types": "./src/savedViews.ts",
       "default": "./src/savedViews.ts"
@@ -58,6 +62,10 @@
     "./model-search": {
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
+    },
+    "./model-frequency": {
+      "types": "./src/modelFrequency.ts",
+      "default": "./src/modelFrequency.ts"
     },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",

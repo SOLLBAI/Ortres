@@ -1,4 +1,6 @@
 {
+  "53440d190696b962": "Frequently used",
+  "abaacba7b0f79fe8": "Reset",
   "4bcfa3b976a421cf": "Nebenchat",
   "23be753133ae6950": "Thread",
   "0001ae5846061bb6": "Thread auf {machine}",
@@ -5575,5 +5577,6 @@
   "856812e7e1fc445e": "Tool-Aufrufe im Chat",
   "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "073bf47d0523a456": "Dieser Turn wurde durch einen Provider-Fehler beendet.",
-  "c7682bb1428a887a": "Harness wechseln"
+  "c7682bb1428a887a": "Harness wechseln",
+  "07fe16c76d859f91": "Opens branches and worktrees"
 }

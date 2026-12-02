@@ -41,8 +41,10 @@ describe("long active tool groups", () => {
       expect(live?.entry.id).toBe("work-999");
       expect(live && liveWorkEntryLabel(live.entry, undefined, live.active)).toContain("999");
       expect(live?.thought?.id).toBe("work-998");
+      // Issue #44: only the latest steps stay in the live group; older ones sit behind
+      // a collapsed disclosure, so a long run no longer streams its whole history in.
       expect(live?.groupedEntries.map(({ id }) => id)).toEqual(
-        timelineEntries.map(({ entry }) => entry.id),
+        timelineEntries.slice(-5).map(({ entry }) => entry.id),
       );
       expect(live?.groupId).toBe("work-group:work-entry-0");
       const details = rows.filter((row) => row.kind === "work");
@@ -50,6 +52,9 @@ describe("long active tool groups", () => {
       if (expanded) {
         expect(details[0]?.groupedEntries).toEqual(live?.groupedEntries);
       }
+      const earlier = rows.find((row) => row.kind === "work-toggle");
+      expect(earlier?.hiddenCount).toBe(995);
+      expect(earlier?.expanded).toBe(false);
     },
   );
 });

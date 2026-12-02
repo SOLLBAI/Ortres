@@ -688,6 +688,11 @@ it.effect.each(["branch", "detached", "nested", "aliased-root", "aliased-nested"
         spawnedArgs.length = 0;
         const originalStatus = yield* driver.statusDetailsLocal(creationCwd);
         assert.equal(originalStatus.branch, location === "detached" ? null : initialBranch);
+        if (location === "detached") {
+          assert.equal(originalStatus.headCommit, yield* git(cwd, ["rev-parse", "HEAD"]));
+        } else {
+          assert.isUndefined(originalStatus.headCommit);
+        }
         const originalRefs = yield* driver.listRefs({ cwd: creationCwd });
         assert.equal(originalRefs.isAtRepositoryRoot, !isNested);
         assert.deepStrictEqual(
@@ -7587,6 +7592,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(error._tag, "GitCommandError");
         assert.equal(error.operation, "GitVcsDriver.createWorktree.createBranch");
         assert.equal(error.reason, "ref_name_conflict");
+      }),
+    );
+
+    it.effect("reuses a worktree path whose folder was deleted without Git knowing", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "reused");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/deleted",
+        });
+        // Deleting the folder outside Git leaves a registration that makes `worktree add` fail.
+        yield* fileSystem.remove(worktreePath, { recursive: true });
+
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/recreated",
+        });
+
+        assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "feature/recreated");
+        assert.equal(
+          yield* git(worktreePath, ["rev-parse", "HEAD"]),
+          yield* git(cwd, ["rev-parse", "HEAD"]),
+        );
       }),
     );
 

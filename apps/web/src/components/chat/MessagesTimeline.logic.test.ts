@@ -2650,6 +2650,149 @@ describe("deriveMessagesTimelineRows", () => {
     ]);
   });
 
+  describe("live activity history limit", () => {
+    const secondAt = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+    const streamingWork = (
+      ids: Array<{ id: string; reasoning?: boolean; inProgress?: boolean }>,
+    ): TimelineEntry[] =>
+      ids.map(({ id, reasoning, inProgress }, index) => ({
+        kind: "work" as const,
+        id: `${id}-entry`,
+        createdAt: secondAt(index + 1),
+        entry: {
+          id,
+          createdAt: secondAt(index + 1),
+          runId: "turn-1" as never,
+          label: reasoning ? "Thinking" : `Ran ${id}`,
+          tone: reasoning ? ("thinking" as const) : ("tool" as const),
+          ...(reasoning ? { detail: `thought ${id}`, itemType: "reasoning" as const } : {}),
+          ...(reasoning ? {} : { command: `vp ${id}`, requestKind: "command" as const }),
+          toolLifecycleStatus: inProgress ? ("inProgress" as const) : ("completed" as const),
+        },
+      }));
+    const longStream = streamingWork([
+      { id: "t1", reasoning: true },
+      { id: "c1" },
+      { id: "t2", reasoning: true },
+      { id: "c2" },
+      { id: "t3", reasoning: true },
+      { id: "c3" },
+      { id: "t4", reasoning: true },
+      { id: "c4" },
+      { id: "c5", inProgress: true },
+    ]);
+    const runningTurn = {
+      latestRun: {
+        runId: "turn-1" as never,
+        status: "running" as const,
+        startedAt: secondAt(0),
+        completedAt: null,
+      },
+      isWorking: true,
+      activeTurnStartedAt: secondAt(0),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    };
+    const expandedWorkEntries = (rows: ReadonlyArray<MessagesTimelineRow>) =>
+      rows
+        .filter(
+          (row): row is Extract<MessagesTimelineRow, { kind: "work" }> =>
+            row.kind === "work" && row.isExpandedToolGroup,
+        )
+        .flatMap((row) => row.groupedEntries.map((entry) => entry.id));
+
+    it("keeps only the latest steps as rows and groups the older ones", () => {
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: longStream,
+        ...runningTurn,
+      });
+
+      expect(rows.map((row) => row.kind)).toEqual(["working", "work-toggle", "work-live"]);
+      const live = rows.at(-1);
+      if (live?.kind !== "work-live") throw new Error("expected a live activity row");
+      expect(live.entry.id).toBe("c5");
+      expect(live.groupedEntries.map((entry) => entry.id)).toEqual(["t3", "c3", "t4", "c4", "c5"]);
+
+      const earlier = rows.find((row) => row.kind === "work-toggle");
+      if (earlier?.kind !== "work-toggle") throw new Error("expected an earlier-steps disclosure");
+      expect(earlier.hiddenCount).toBe(4);
+      expect(earlier.summary).toBe("4 earlier steps");
+      expect(earlier.expanded).toBe(false);
+    });
+
+    it("reveals every collapsed step when the earlier-steps disclosure opens", () => {
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: longStream,
+        ...runningTurn,
+        expandedWorkGroupIds: new Set(["work-group:t1-entry:earlier"]),
+      });
+
+      const earlier = rows.find((row) => row.kind === "work-toggle");
+      if (earlier?.kind !== "work-toggle") throw new Error("expected an earlier-steps disclosure");
+      expect(earlier.expanded).toBe(true);
+      expect(expandedWorkEntries(rows)).toEqual(["t1", "c1", "t2", "c2"]);
+    });
+
+    it("leaves a short live run as one live row", () => {
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: streamingWork([
+          { id: "t1", reasoning: true },
+          { id: "c1" },
+          { id: "t2", reasoning: true },
+          { id: "c2" },
+          { id: "c3", inProgress: true },
+        ]),
+        ...runningTurn,
+      });
+
+      expect(rows.map((row) => row.kind)).toEqual(["working", "work-live"]);
+    });
+
+    it("collapses older steps that a mid-turn message separates from the live group", () => {
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries: [
+          ...streamingWork([
+            { id: "t1", reasoning: true },
+            { id: "c1" },
+            { id: "t2", reasoning: true },
+            { id: "c2" },
+          ]),
+          {
+            kind: "message",
+            id: "mid",
+            createdAt: secondAt(10),
+            message: {
+              id: "mid" as never,
+              role: "assistant",
+              text: "Working on it",
+              runId: "turn-1" as never,
+              createdAt: secondAt(10),
+              updatedAt: secondAt(10),
+              streaming: false,
+            },
+          },
+          ...streamingWork([
+            { id: "t3", reasoning: true },
+            { id: "c3" },
+            { id: "c4", inProgress: true },
+          ]),
+        ],
+        ...runningTurn,
+      });
+
+      expect(rows.map((row) => row.kind)).toEqual([
+        "working",
+        "work-toggle",
+        "message",
+        "work-live",
+      ]);
+      const live = rows.at(-1);
+      if (live?.kind !== "work-live") throw new Error("expected a live activity row");
+      expect(live.entry.id).toBe("c4");
+      expect(live.groupedEntries.map((entry) => entry.id)).toEqual(["t3", "c3", "c4"]);
+    });
+  });
+
   it("does not revive stale in-progress tools before a fresh send has a turn id", () => {
     const rows = deriveMessagesTimelineRows({
       timelineEntries: [

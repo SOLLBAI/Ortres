@@ -27,8 +27,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon } from "lucide-react";
+import { rankFrequentlyUsedModels } from "@t3tools/client-runtime/model-frequency";
 import { ModelListRow } from "./ModelListRow";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
@@ -47,7 +49,7 @@ import {
   ComboboxItem,
   ComboboxListVirtualized,
 } from "../ui/combobox";
-import { ModelEsque } from "./providerIconUtils";
+import { ModelEsque, getDisplayModelName } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
 import { primaryServerKeybindingsAtom } from "../../state/server";
@@ -59,6 +61,9 @@ import {
 } from "../../keybindings";
 import {
   useEnvironmentModelPreferences,
+  useEnvironmentModelUsage,
+  useRecordEnvironmentModelUsage,
+  useResetEnvironmentModelUsage,
   useToggleEnvironmentModelFavorite,
 } from "~/hooks/useSettings";
 import { announce } from "~/lib/announce";
@@ -515,6 +520,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const keybindings = providedKeybindings ?? serverKeybindings;
   const [searchHeight, setSearchHeight] = useState(0);
   const toggleFavorite = useToggleEnvironmentModelFavorite(props.environmentId);
+  const modelUsage = useEnvironmentModelUsage(props.environmentId);
+  const recordModelUsage = useRecordEnvironmentModelUsage(props.environmentId);
+  const resetModelUsage = useResetEnvironmentModelUsage(props.environmentId);
 
   const focusSearchInput = () => {
     searchInputRef.current?.focus({ preventScroll: true });
@@ -567,6 +575,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     const resolvedModel = resolveSelectableModel(entry.driverKind, modelSlug, options);
     if (!resolvedModel) return null;
+    void recordModelUsage(instanceId, resolvedModel);
     if (additive && onToggleModel) {
       onToggleModel(instanceId, resolvedModel);
     } else {
@@ -655,6 +664,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     return out;
   })();
+  // The list is virtualized, so its rows cannot size the popup. An in-flow sizer holds the widest
+  // label at zero height and lets the content-sized picker fit long model names without a guess.
+  const widestModelPickerLabel = flatModels.reduce((widest, model) => {
+    const label = `${getDisplayModelName(model)}${model.subProvider ? ` ${model.subProvider}` : ""}`;
+    return label.length > widest.length ? label : widest;
+  }, "");
 
   const subProvidersByInstance = new Map(
     instanceEntries.flatMap((entry) =>
@@ -752,6 +767,33 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       favoriteModelKeys: favoritesSet,
       groupFavorites: selectedInstanceId !== "favorites",
       instanceOrder: selectedInstanceId === "favorites" ? instanceOrder : [],
+    });
+  })();
+
+  // Pinned above the list while a single harness is in view: the models this harness is
+  // picked most often, limited to the ones it still offers, so the full list stays intact.
+  const frequentModels = (() => {
+    if (isSearching || selectedInstanceId === "favorites") {
+      return [];
+    }
+    const availableSlugs = new Set(
+      selectedScopeModels
+        .filter(
+          (model) =>
+            !model.isUnavailable && !getModelDisabledReason?.(model.instanceId, model.slug),
+        )
+        .map((model) => model.slug),
+    );
+    const slugs = rankFrequentlyUsedModels({
+      usage: modelUsage,
+      provider: selectedInstanceId,
+      availableSlugs,
+    });
+    if (slugs.length === 0) return [];
+    const bySlug = new Map(selectedScopeModels.map((model) => [model.slug, model]));
+    return slugs.flatMap((slug) => {
+      const model = bySlug.get(slug);
+      return model ? [model] : [];
     });
   })();
 
@@ -980,8 +1022,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex w-max min-w-90 flex-row overflow-hidden",
+          props.docked
+            ? "max-w-[min(calc(var(--available-width)-12rem),calc(100vw-14rem))] max-sm:h-56 max-sm:w-[calc(100vw-1rem)] max-sm:min-w-0 max-sm:max-w-[calc(100vw-1rem)]"
+            : "max-w-[min(var(--available-width),calc(100vw-2rem))] max-h-86.5 max-sm:w-[calc(100vw-1rem)] max-sm:min-w-0 max-sm:max-w-[calc(100vw-1rem)]",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
@@ -1069,6 +1113,75 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               showSidebar && "border-l border-border/70",
             )}
           >
+            {frequentModels.length > 0 ? (
+              <div
+                data-model-picker-frequent="true"
+                className="shrink-0 border-b border-border/70 px-2 pb-1.5 pt-2"
+              >
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className="text-xs font-medium text-muted-foreground">
+                    <T context="heading above a harness's most used models">Frequently used</T>
+                  </span>
+                  <InlineButton
+                    onClick={() => {
+                      void resetModelUsage();
+                    }}
+                  >
+                    <T context="clears frequently used model history">Reset</T>
+                  </InlineButton>
+                </div>
+                <div className="mt-1 flex flex-col">
+                  {frequentModels.map((model) => {
+                    const modelKey = modelPickerModelKey(model.instanceId, model.slug);
+                    const isSelected =
+                      selectedModelKeys !== undefined
+                        ? selectedModelKeySet.has(modelKey)
+                        : modelKey === activeModelKey;
+                    return (
+                      <button
+                        key={modelKey}
+                        type="button"
+                        onClick={() => {
+                          handleModelSelect(model.slug, model.instanceId);
+                        }}
+                        className="group flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none"
+                      >
+                        <ProviderInstanceIcon
+                          driverKind={model.driverKind}
+                          displayName={model.instanceDisplayName}
+                          accentColor={model.instanceAccentColor}
+                          acpRegistryAgentId={model.acpRegistryAgentId}
+                          acpRegistryIconUrl={model.acpRegistryIconUrl}
+                          showBadge={badgedInstanceIds.has(model.instanceId)}
+                          className="size-4"
+                          iconClassName="size-4"
+                          indicatorBackground="var(--popover)"
+                          badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
+                        />
+                        <span className="min-w-0 flex-1 truncate text-sm leading-snug">
+                          {getDisplayModelName(model)}
+                        </span>
+                        {isSelected ? (
+                          <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            {widestModelPickerLabel ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none flex h-0 items-center overflow-hidden px-2 text-sm font-normal leading-snug"
+              >
+                <span className="size-4 shrink-0" />
+                <span className="whitespace-nowrap">{widestModelPickerLabel}</span>
+                {/* Mirrors the row's selection, favorite and shortcut chrome. */}
+                <span className="w-20 shrink-0" />
+              </div>
+            ) : null}
             <ComboboxSearchInput
               ref={searchInputRef}
               placeholder={gt("Search models...")}

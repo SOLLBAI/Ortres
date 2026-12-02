@@ -75,7 +75,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
-  compactSlashCommandAvailable,
+  compactSlashCommand,
   selectedProvider,
   selectedProviderSkills,
   selectedProviderSlashCommands,
@@ -95,7 +95,10 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
-  readonly compactSlashCommandAvailable: boolean;
+  readonly compactSlashCommand: {
+    readonly enabled: boolean;
+    readonly reason: string | null;
+  } | null;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
@@ -291,6 +294,19 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        ...(compactSlashCommand
+          ? ([
+              {
+                id: "slash:compact",
+                type: "slash-command",
+                command: "compact",
+                label: "/compact",
+                description: compactSlashCommand.enabled
+                  ? gt("Summarize the conversation to reduce context usage")
+                  : (compactSlashCommand.reason ?? gt("Compaction is not available right now")),
+              },
+            ] as const)
+          : []),
       ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
       const slashMenuSkills = getProviderSkillsForSlashMenu(
         selectedProviderSkills,
@@ -320,9 +336,10 @@ export function useComposerMenuItems({
           (skill.scope ? gt("{scope} skill", { scope: skill.scope }) : ""),
       }));
       // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
+      // `/compact` is built in so every provider gets the same command, wherever it can compact.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
-          (item.command.name !== "compact" || compactSlashCommandAvailable) &&
+          item.command.name !== "compact" &&
           (item.command.name !== "clear" || !freshSessionAvailable),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(

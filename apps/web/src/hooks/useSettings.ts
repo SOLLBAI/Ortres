@@ -548,6 +548,25 @@ export function useEnvironmentModelPreferences(environmentId: EnvironmentId | nu
   return resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, legacy);
 }
 
+/** Per-harness model tallies behind the picker's "Frequently used" section. */
+export function useEnvironmentModelUsage(environmentId: EnvironmentId | null) {
+  const settings = useAtomValue(
+    environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
+  );
+  return (settings ?? DEFAULT_SERVER_SETTINGS).modelUsage;
+}
+
+export function useRecordEnvironmentModelUsage(environmentId: EnvironmentId | null) {
+  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  return (provider: ProviderInstanceId, model: string) =>
+    save({ recordModelUsage: { provider, model, lastUsedAt: Date.now() } });
+}
+
+export function useResetEnvironmentModelUsage(environmentId: EnvironmentId | null) {
+  const save = useUpdateEnvironmentModelPreferences(environmentId);
+  return () => save({ resetModelUsage: true });
+}
+
 export function useEnvironmentSettings<T = UnifiedSettings>(
   environmentId: EnvironmentId,
   selector?: (settings: UnifiedSettings) => T,

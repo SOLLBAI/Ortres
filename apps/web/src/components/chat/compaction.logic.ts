@@ -51,3 +51,58 @@ export function formatContextWindowCompactionMessage(
   }
   return resolve(msg("Context compacts automatically when needed."));
 }
+
+/** Why `/compact` cannot run now, or null when it can. */
+export function manualCompactionUnavailableReason(
+  input: {
+    readonly canOperateThread: boolean;
+    readonly hasThread: boolean;
+    readonly hasCompactableConversation: boolean;
+    readonly hasProject: boolean;
+    readonly isServerThread: boolean;
+    readonly providerAvailable: boolean;
+    readonly isWorking: boolean;
+    readonly isRevertingCheckpoint: boolean;
+    readonly threadDetailLoading: boolean;
+    readonly isPreparingWorktree: boolean;
+    readonly environmentUnavailable: boolean;
+    readonly pendingApprovals: number;
+    readonly pendingUserInputs: number;
+  },
+  resolve: MessageResolver = m,
+): string | null {
+  if (!input.canOperateThread) {
+    return resolve(msg("You don't have permission to compact this thread."));
+  }
+  if (!input.hasThread || !input.hasProject) {
+    return resolve(msg("Start a conversation before compacting."));
+  }
+  if (!input.isServerThread) {
+    return resolve(msg("Only threads running on the server can be compacted."));
+  }
+  if (!input.providerAvailable) {
+    return resolve(msg("This provider does not support compaction."));
+  }
+  if (!input.hasCompactableConversation) {
+    return resolve(msg("This thread has no earlier conversation to compact yet."));
+  }
+  if (input.isWorking) {
+    return resolve(msg("Wait for the current turn to finish before compacting."));
+  }
+  if (input.pendingApprovals > 0 || input.pendingUserInputs > 0) {
+    return resolve(msg("Answer the pending request before compacting."));
+  }
+  if (input.isRevertingCheckpoint) {
+    return resolve(msg("Wait for the checkpoint revert to finish."));
+  }
+  if (input.threadDetailLoading) {
+    return resolve(msg("Wait for the thread to finish loading."));
+  }
+  if (input.isPreparingWorktree) {
+    return resolve(msg("Wait for the worktree to finish preparing."));
+  }
+  if (input.environmentUnavailable) {
+    return resolve(msg("Reconnect the environment before compacting."));
+  }
+  return null;
+}
