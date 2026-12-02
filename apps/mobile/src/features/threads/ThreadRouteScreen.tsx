@@ -121,6 +121,7 @@ import {
   threadRouteOpensDraft,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { useAgentProfileLabel } from "./useAgentProfileLabel";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -546,8 +547,13 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const agentProfileLabel = useAgentProfileLabel(
+    selectedThread?.environmentId ?? null,
+    selectedThread?.agentProfileId,
+  );
   const headerSubtitle = [
     selectedThreadProject?.title ?? null,
+    agentProfileLabel,
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
     delegatedFrom !== null
