@@ -18,6 +18,8 @@ export interface WorkspaceAgent {
   readonly specialization: string;
   readonly description?: string;
   readonly favorite?: boolean;
+  /** The agent profile this agent was saved as, so threads can start with it. */
+  readonly profileId?: string;
   readonly instructions: string;
   readonly status: AgentStatus;
   readonly progress: number;
