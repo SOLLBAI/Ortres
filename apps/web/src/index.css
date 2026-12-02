@@ -400,6 +400,36 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Composer glass. Every value falls back so a missing theme variable cannot invalidate the
+   color-mix and paint the composer fully transparent. */
+@utility composer-glass {
+  background-color: color-mix(
+    in srgb,
+    var(--chat-composer-glass-surface, var(--card)) var(--glass-opacity, 80%),
+    transparent
+  );
+  -webkit-backdrop-filter: blur(var(--glass-blur, 12px)) saturate(var(--glass-saturation, 1.14));
+  backdrop-filter: blur(var(--glass-blur, 12px)) saturate(var(--glass-saturation, 1.14));
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    background-color: var(--chat-composer-glass-surface, var(--card));
+  }
+}
+
+@utility composer-attached-glass {
+  background-color: color-mix(
+    in srgb,
+    var(--chat-composer-attached-surface, var(--card)) var(--glass-opacity, 80%),
+    transparent
+  );
+  -webkit-backdrop-filter: blur(var(--glass-blur, 12px)) saturate(var(--glass-saturation, 1.14));
+  backdrop-filter: blur(var(--glass-blur, 12px)) saturate(var(--glass-saturation, 1.14));
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    background-color: var(--chat-composer-attached-surface, var(--card));
+  }
+}
+
 @utility alert-glass {
   --alert-glass-tint: transparent;
   background:

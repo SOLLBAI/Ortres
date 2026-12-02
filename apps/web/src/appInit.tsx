@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
+import { glassOpacityCssValue } from "./glassAppearance";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
@@ -103,13 +104,22 @@ function startClientAppearance(): void {
       applyAppearanceContrast(root, settings.appearanceContrast);
     }
     if (previous?.glassOpacity !== settings.glassOpacity) {
-      root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
-      if (settings.glassOpacity >= 100) {
-        root.dataset.glassOpaque = "true";
-        root.style.setProperty("--glass-blur", "0px");
-      } else {
+      const glassOpacity = glassOpacityCssValue(settings.glassOpacity);
+      if (glassOpacity === null) {
+        // Writing an unusable alpha would invalidate every glass fill, so keep the
+        // stylesheet's default and the solid surface it produces.
+        root.style.removeProperty("--glass-opacity");
         delete root.dataset.glassOpaque;
         root.style.removeProperty("--glass-blur");
+      } else {
+        root.style.setProperty("--glass-opacity", glassOpacity);
+        if (settings.glassOpacity >= 100) {
+          root.dataset.glassOpaque = "true";
+          root.style.setProperty("--glass-blur", "0px");
+        } else {
+          delete root.dataset.glassOpaque;
+          root.style.removeProperty("--glass-blur");
+        }
       }
     }
     if (
