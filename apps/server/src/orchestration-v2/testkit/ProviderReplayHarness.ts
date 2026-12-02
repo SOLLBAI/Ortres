@@ -56,6 +56,7 @@ import * as ProviderSwitchService from "../ProviderSwitchService.ts";
 import * as ProviderTurnControlService from "../ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "../ProviderTurnStartService.ts";
 import * as ProviderTurnStartServiceTestkit from "../ProviderTurnStartService.testkit.ts";
+import * as AgentProfiles from "../../agentProfiles/AgentProfileService.ts";
 import * as McpAppModelContext from "../../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../../preview/PreviewAgentActivity.ts";
 import * as RunExecutionService from "../RunExecutionService.ts";
@@ -100,6 +101,7 @@ export function makeReplayServerConfig(
     const terminalLogsDir = path.join(logsDir, "terminals");
     const attachmentsDir = path.join(stateDir, "attachments");
     const environmentThemesDir = path.join(stateDir, "themes");
+    const agentProfilesDir = path.join(stateDir, "agent-profiles");
     const worktreesDir = path.join(baseDir, "worktrees");
     const providerStatusCacheDir = path.join(baseDir, "caches");
 
@@ -110,6 +112,7 @@ export function makeReplayServerConfig(
       terminalLogsDir,
       attachmentsDir,
       environmentThemesDir,
+      agentProfilesDir,
       worktreesDir,
       providerStatusCacheDir,
     ]) {
@@ -144,6 +147,7 @@ export function makeReplayServerConfig(
       attachmentsDir,
       browserArtifactsDir: path.join(stateDir, "browser-artifacts"),
       environmentThemesDir,
+      agentProfilesDir,
       logsDir,
       serverLogPath: path.join(logsDir, "server.log"),
       providerLogsDir,
@@ -451,6 +455,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       Layer.mergeAll(
         McpAppModelContext.layerEmpty,
+        AgentProfiles.layerEmpty,
         PreviewAgentActivity.layer,
         layerCheckpointServiceProvided,
         layerEventSinkProvided,
@@ -486,6 +491,7 @@ export function layerWithRegistry<Error>(
       Layer.mergeAll(
         layerEventSinkProvided,
         McpAppModelContext.layerEmpty,
+        AgentProfiles.layerEmpty,
         layerStores,
         layerProviderSessionManagerProvided,
       ),

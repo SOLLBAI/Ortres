@@ -127,6 +127,7 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
+import * as AgentProfiles from "./agentProfiles/AgentProfileService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TaskList from "./tasks/TaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -1425,6 +1426,13 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const agentProfiles = yield* AgentProfiles.AgentProfileService;
+      // Instructions can carry private prompts, so only provider managers read them.
+      const agentProfileInstructionsVisible =
+        currentSession.scopes.includes(AuthProvidersManageScope);
+      const toWireAgentProfileResult = (stored: AgentProfiles.StoredAgentProfile) => ({
+        profile: AgentProfiles.toWireAgentProfile(stored, agentProfileInstructionsVisible),
+      });
       const taskList = yield* TaskList.TaskService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -2212,6 +2220,9 @@ export const layerWsRpc = (
                           runtimeMode: input.runtimeMode,
                           interactionMode: input.interactionMode,
                           workspaceStrategy: input.workspaceStrategy,
+                          ...(input.agentProfileId === undefined
+                            ? {}
+                            : { agentProfileId: input.agentProfileId }),
                           ...(input.initialMessage === undefined
                             ? {}
                             : {
@@ -2342,6 +2353,33 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.agentProfilesSubscribe]: (_input) =>
+          agentProfiles.streamChanges.pipe(
+            Stream.map((snapshot) => ({
+              profiles: snapshot.profiles.map((stored) =>
+                AgentProfiles.toWireAgentProfile(stored, agentProfileInstructionsVisible),
+              ),
+              issues: snapshot.issues,
+              directory: snapshot.directory,
+            })),
+          ),
+        [WS_METHODS.agentProfilesCreate]: (input) =>
+          agentProfiles.create(input).pipe(Effect.map(toWireAgentProfileResult)),
+        [WS_METHODS.agentProfilesUpdate]: (input) =>
+          Effect.annotateCurrentSpan({ "agent_profile.id": input.id }).pipe(
+            Effect.andThen(agentProfiles.update(input)),
+            Effect.map(toWireAgentProfileResult),
+          ),
+        [WS_METHODS.agentProfilesSetArchived]: (input) =>
+          Effect.annotateCurrentSpan({ "agent_profile.id": input.id }).pipe(
+            Effect.andThen(agentProfiles.setArchived(input)),
+            Effect.map(toWireAgentProfileResult),
+          ),
+        [WS_METHODS.agentProfilesDelete]: (input) =>
+          Effect.annotateCurrentSpan({ "agent_profile.id": input.id }).pipe(
+            Effect.andThen(agentProfiles.delete(input.id)),
+            Effect.as({ id: input.id }),
+          ),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

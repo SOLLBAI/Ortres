@@ -2,6 +2,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  type AgentProfileId,
   CommandId,
   MessageId,
   EventId,
@@ -1309,6 +1310,48 @@ it.effect("keeps delegated child pull-request links independent of the parent", 
     const parentAfterChildLink = yield* projections.getThreadProjection(parentThreadId);
     assert.deepEqual(parentAfterChildLink.thread.linkedPullRequest, parentPullRequest);
     assert.deepEqual(parentAfterChildLink.thread.pullRequests, parent.thread.pullRequests);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps a thread's agent profile until metadata clears it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:agent-profile");
+    const agentProfileId = "reviewer" as AgentProfileId;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-agent-profile"),
+      threadId,
+      projectId: ProjectId.make("project:agent-profile"),
+      title: "Profiled",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      agentProfileId,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("rename-agent-profile"),
+      threadId,
+      title: "Renamed",
+    });
+    assert.equal(
+      (yield* projections.getThreadProjection(threadId)).thread.agentProfileId,
+      agentProfileId,
+    );
+
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("clear-agent-profile"),
+      threadId,
+      agentProfileId: null,
+    });
+    assert.isUndefined((yield* projections.getThreadProjection(threadId)).thread.agentProfileId);
   }).pipe(Effect.provide(layerTest)),
 );
 
