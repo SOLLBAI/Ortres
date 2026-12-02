@@ -5835,6 +5835,119 @@ describe("orchestration v2 provider switching", () => {
       }),
   );
 
+  it.live.each(["runs", "fails to start"] as const)(
+    "switches harness in the same thread after a usage limit and back when the new one %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace(`usage-limit-switch-${outcome}`);
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const failClaudeStart = yield* Ref.make(outcome === "fails to start");
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CODEX_MODEL_SELECTION.instanceId,
+            driver: CODEX_DRIVER,
+            capabilities: CodexProviderCapabilitiesV2,
+            modelSelection: CODEX_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            failedRunOrdinals: new Set([1]),
+            failure: makeProviderFailure({
+              message: "Usage limit reached",
+              class: "usage_limit",
+              code: "usage_limit",
+            }),
+          }),
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            failStartOnce: failClaudeStart,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const send = (ordinal: number, text: string, modelSelection: ModelSelection) =>
+            orchestrator
+              .dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make(`usage-switch:${ordinal}`),
+                messageId: MessageId.make(`usage-switch:${ordinal}`),
+                threadId,
+                text,
+                modelSelection,
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+                dispatchMode: { type: "start_immediately" },
+              })
+              .pipe(
+                Effect.andThen(
+                  orchestrator.streamStoredEvents.pipe(
+                    Stream.filter(
+                      ({ event }) =>
+                        event.type === "run.updated" &&
+                        event.payload.ordinal === ordinal &&
+                        (event.payload.status === "completed" || event.payload.status === "failed"),
+                    ),
+                    Stream.runHead,
+                  ),
+                ),
+                Effect.andThen(worker.drain()),
+              );
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("usage-switch:create"),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: "Usage limit switch",
+            modelSelection: CODEX_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          yield* send(1, "Remember the code word PELICAN.", CODEX_MODEL_SELECTION);
+          yield* send(2, "What was the code word?", CLAUDE_MODEL_SELECTION);
+          const switched = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(switched.thread.providerInstanceId, CLAUDE_MODEL_SELECTION.instanceId);
+          assert.equal(
+            switched.runs.find((run) => run.ordinal === 2)?.status,
+            outcome === "runs" ? "completed" : "failed",
+          );
+          if (outcome === "runs") {
+            const claudeTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
+            assert.equal(claudeTurn.driver, CLAUDE_DRIVER);
+            assert.include(claudeTurn.text, "PELICAN");
+          }
+
+          yield* send(3, "Back on Codex.", CODEX_MODEL_SELECTION);
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          const codexTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
+          assert.equal(codexTurn.driver, CODEX_DRIVER);
+          assert.include(codexTurn.text, "Back on Codex.");
+          assert.equal(after.runs.find((run) => run.ordinal === 3)?.status, "completed");
+          assert.equal(after.thread.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
+          assert.deepEqual(
+            after.messages.filter((message) => message.role === "user").map((entry) => entry.text),
+            ["Remember the code word PELICAN.", "What was the code word?", "Back on Codex."],
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: `usage-limit-switch-${outcome}`, runtimePolicyOverride: { cwd } },
+              layerRegistry,
+            ),
+          ),
+        );
+      }),
+  );
+
   it.live("fails an unsupported queued handoff and advances to the next queued provider", () =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("queued-handoff-rejection");
