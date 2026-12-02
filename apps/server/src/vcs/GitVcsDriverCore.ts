@@ -3078,6 +3078,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       hasOriginRemote: hasPrimaryRemote,
       isDefaultBranch,
       branch: refName,
+      ...(refName === null && headOid !== null ? { headCommit: headOid } : {}),
       upstreamRef,
       hasWorkingTreeChanges,
       workingTree: {
