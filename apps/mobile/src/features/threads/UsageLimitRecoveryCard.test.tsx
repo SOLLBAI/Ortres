@@ -167,4 +167,31 @@ describe("UsageLimitRecoveryCard", () => {
       "Snooze until reset",
     ]);
   });
+
+  it("offers another harness when a limit has no reset time", () => {
+    const onSwitchHarness = vi.fn();
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    const render = (switchHarness?: () => void) =>
+      act(() =>
+        root.render(
+          <UsageLimitRecoveryCard
+            thread={failedThread(null)}
+            environmentId={"env-1" as EnvironmentId}
+            onSwitchHarness={switchHarness}
+          />,
+        ),
+      );
+    const labels = () =>
+      [...container.querySelectorAll("button")].map((button) => button.textContent);
+
+    render();
+    expect(labels()).toEqual([]);
+
+    render(onSwitchHarness);
+    expect(labels()).toEqual(["Switch harness"]);
+    act(() => container.querySelector("button")?.click());
+    expect(onSwitchHarness).toHaveBeenCalledOnce();
+  });
 });

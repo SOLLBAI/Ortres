@@ -17,8 +17,9 @@ import { inferenceAtoms } from "../../state/server";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
+import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
   effectiveSnoozed,
   threadWokeAt,
@@ -1750,6 +1751,18 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      onSwitchHarness={
+                        props.canOperateThread && props.canSwitchThreadProvider
+                          ? () =>
+                              navigation.dispatch(
+                                StackActions.push("ThreadSettingsSheet", {
+                                  environmentId: props.environmentId,
+                                  threadId: props.selectedThread.id,
+                                  draftKey: props.composerDraftKey ?? selectedThreadKey,
+                                } satisfies ExistingThreadSettingsRouteParams),
+                              )
+                          : undefined
+                      }
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

@@ -2719,6 +2719,9 @@ export default function ChatView(props: ChatViewProps) {
     void handleSwitchCheckoutToThread();
   };
   const handleRestoreThreadBranchStable = useStableCallback(handleRestoreThreadBranch);
+  const openHarnessPickerStable = useStableCallback(() => composerRef.current?.openModelPicker());
+  const harnessSwitchAction =
+    canOperateThread && supportsProviderSwitchingViaHandoff ? openHarnessPickerStable : undefined;
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -2738,6 +2741,8 @@ export default function ChatView(props: ChatViewProps) {
             });
             if (result._tag === "Failure") throw squashAtomCommandFailure(result);
           },
+          // A cross-harness pick waits in the composer and switches with the next send.
+          onSwitchHarness: harnessSwitchAction,
         }
       : null,
     messages,
@@ -3603,6 +3608,7 @@ export default function ChatView(props: ChatViewProps) {
               threadErrorBannerKey={threadErrorBannerKey}
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
+              onSwitchHarness={harnessSwitchAction}
             />
             <div
               {...conversationArea}

@@ -25,9 +25,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  onSwitchHarness,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  /** Continues the thread on another harness instead of waiting for the reset. */
+  onSwitchHarness?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
@@ -185,7 +188,7 @@ export function UsageLimitRecoveryCard({
                     "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
                   )}
         </Text>
-        {chatGptLimit || canSchedule ? (
+        {chatGptLimit || canSchedule || onSwitchHarness ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
             {chatGptLimit ? (
@@ -215,6 +218,13 @@ export function UsageLimitRecoveryCard({
                   onPress={() => void toggle("snooze")}
                 />
               </>
+            ) : null}
+            {onSwitchHarness ? (
+              <RecoveryAction
+                label={gt("Switch harness")}
+                disabled={false}
+                onPress={onSwitchHarness}
+              />
             ) : null}
           </View>
         ) : null}
