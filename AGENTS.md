@@ -73,7 +73,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Process lifecycle:** Start dev servers, Metro, and builds from your own shell so they exit with your session—never detach with `systemd-run`, `nohup`, `setsid`, or `tmux` unless asked. Stop background tasks with your harness's own stop (`vp` does not forward SIGTERM to child Vite/server processes).
 - **Sharing (`vp run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `node apps/server/src/bin.ts pair` if needed.
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
-- **Extra checkouts:** Put `git worktree add` next to this worktree, not in `/tmp`, and remove it when done.
+- **Extra checkouts:** If your cwd is already a linked worktree (`git rev-parse --git-dir` differs from `--git-common-dir`), work there; do not create another. If you truly need one, create it under `~/.t3/worktrees/<repo>/<name>` (the app-managed folder), never in `/tmp` or a sibling folder. Do not remove worktrees yourself—not your cwd, not one you did not create, nothing under `~/.t3/worktrees`; the app cleans them up after merge. Name the worktree path and branch in your final message.
 
 ## Verifying
 
