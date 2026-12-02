@@ -521,6 +521,10 @@ describe("sidebar settled pagination", () => {
     stack.defer(() => style.remove());
     const focusController = createWorkspaceFocusController(document);
     stack.defer(() => focusController.dispose());
+    // The Settled shelf only exists outside project-folder mode.
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
     let loading = false;
     const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
     using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({

@@ -347,6 +347,22 @@ const sidebarProviderEntriesAtom = Atom.make((get) => {
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
+
+function threadActivityMs(thread: EnvironmentThreadShell): number {
+  const timestamp = resolveSettledThreadTimestamp(thread);
+  const parsed = timestamp === null ? 0 : Date.parse(timestamp);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** Newest activity first; ties keep their incoming order. */
+function sortThreadsByRecentActivity(
+  threads: readonly EnvironmentThreadShell[],
+): EnvironmentThreadShell[] {
+  return threads
+    .map((thread, index) => ({ thread, index, ms: threadActivityMs(thread) }))
+    .toSorted((a, b) => b.ms - a.ms || a.index - b.index)
+    .map((entry) => entry.thread);
+}
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const SETTLED_TAIL_INITIAL_COUNT = 5;
@@ -549,10 +565,15 @@ function useSidebarThreads(input: {
   const visibleWorkingThreads = workingShelfExpanded
     ? workingThreads
     : routeThreadOnly(workingThreads, routeRowThreadKey);
+  // Folder mode files every unpinned, unsnoozed thread under its project, newest activity first.
+  const folderThreads =
+    folderGroups === null
+      ? EMPTY_THREADS
+      : sortThreadsByRecentActivity([...activeThreads, ...settledThreads]);
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
+      : groupSidebarThreadsByProject(folderGroups, folderThreads, keepEmpty).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -576,7 +597,8 @@ function useSidebarThreads(input: {
       : projectFolders.flatMap((folder) => folder.threads)),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
-    ...renderedSettledThreads,
+    // Folders already hold the settled threads.
+    ...(projectFolders === null ? renderedSettledThreads : EMPTY_THREADS),
   ];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
@@ -589,9 +611,12 @@ function useSidebarThreads(input: {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
   }
   // The five threads used most recently, whichever section they normally live in.
+  // Folder mode already orders each project by recency, so it has no Recent section.
   const recentThreads: EnvironmentThreadShell[] = [];
   const recentEntries: Array<{ thread: EnvironmentThreadShell; ms: number }> = [];
-  for (const thread of [...activeThreads, ...workingThreads, ...settledThreads]) {
+  for (const thread of folderGroups === null
+    ? [...activeThreads, ...workingThreads, ...settledThreads]
+    : EMPTY_THREADS) {
     const timestamp = resolveSettledThreadTimestamp(thread);
     const parsed = timestamp === null ? 0 : Date.parse(timestamp);
     const ms = Number.isFinite(parsed) ? parsed : 0;
@@ -2086,6 +2111,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       items.push({ kind: "marker", marker: "snoozed-header" });
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
     }
+    // Project folders hold settled threads, so they need no Settled shelf.
+    if (projectFolders !== null) return items;
     items.push({ kind: "marker", marker: "settled-header" });
     const settledRows = rowsOf(renderedSettledThreads, "settled");
     items.push({ kind: "marker", marker: "settled-placeholder" });
@@ -3773,7 +3800,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               items.push(
                                 renderThreadRow(
                                   thread,
-                                  "active",
+                                  sectionByThreadKey.get(threadShellKey(thread)) ?? "active",
                                   sidebarFolderRowId(folder.group.projectKey),
                                 ),
                               );
