@@ -512,7 +512,9 @@ describe("MessagesTimeline messages", () => {
     });
     await screen.rerender(timeline([...earlier, tall]));
     await act(() => {
-      void props.listRef.current!.scrollToIndex({ index: 0, animated: false });
+      const viewport = props.listRef.current!.getScrollableNode()!;
+      viewport.scrollTop = 0;
+      viewport.dispatchEvent(new Event("scroll"));
     });
     await vi.waitFor(async () => {
       await act(() => {
@@ -2545,4 +2547,73 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect
     .element(screen.getByRole("button", { name: "Open the current tab", exact: true }))
     .toBeVisible();
+});
+
+describe("MessagesTimeline lazy transcript", () => {
+  it("mounts only the messages around the viewport", async () => {
+    setup();
+    const props = baseProps();
+    const entries = Array.from({ length: 300 }, (_, index) =>
+      message(`Message ${index}\n\n${"body ".repeat(20)}`, {}, `lazy-${index}`),
+    );
+    await using screen = await renderTimeline(entries, props);
+    await vi.waitFor(() =>
+      expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(true),
+    );
+    const mounted = screen.container.querySelectorAll("[data-timeline-row-id]").length;
+    expect(mounted).toBeGreaterThan(0);
+    expect(mounted).toBeLessThan(60);
+  });
+
+  it("loads earlier turns when the reader reaches the start", async () => {
+    setup();
+    const props = baseProps();
+    const onLoadEarlier = vi.fn();
+    const entries = Array.from({ length: 80 }, (_, index) =>
+      message(`Message ${index}`, {}, `earlier-${index}`),
+    );
+    await using _screen = await renderTimeline(entries, {
+      ...props,
+      liveFollowEnabled: false,
+      historyControls: {
+        hasMoreHistory: true,
+        loading: false,
+        error: null,
+        onLoadEarlier,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(true),
+    );
+    await act(async () => {
+      await props.listRef.current!.scrollToOffset({ offset: 0, animated: false });
+    });
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps earlier turns manual while the reader follows the end", async () => {
+    setup();
+    const props = baseProps();
+    const onLoadEarlier = vi.fn();
+    const entries = Array.from({ length: 80 }, (_, index) =>
+      message(`Message ${index}`, {}, `following-${index}`),
+    );
+    await using _screen = await renderTimeline(entries, {
+      ...props,
+      historyControls: {
+        hasMoreHistory: true,
+        loading: false,
+        error: null,
+        onLoadEarlier,
+      },
+    });
+    await vi.waitFor(() =>
+      expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(true),
+    );
+    await act(async () => {
+      await props.listRef.current!.scrollToOffset({ offset: 0, animated: false });
+    });
+    await vi.waitFor(() => expect(props.listRef.current!.getState().isStartReached).toBe(true));
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+  });
 });
