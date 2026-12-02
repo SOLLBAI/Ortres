@@ -128,9 +128,12 @@ function AgentsWorkspaceLayout() {
     setMiddleTab("chat");
   };
 
+  const [mobilePane, setMobilePane] = useState<MobilePane>("list");
   const openAgentChat = (id: string) => {
     selectConversation({ kind: "agent", id });
     setMiddleTab("chat");
+    // The sessions box lives in the list pane; opening one has to show the chat on phones.
+    setMobilePane("chat");
   };
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const {
@@ -152,7 +155,6 @@ function AgentsWorkspaceLayout() {
       ? null
       : { id: firstHarness.id, label: firstHarness.label, model: firstHarness.models[0] ?? "" };
   const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
-  const [mobilePane, setMobilePane] = useState<MobilePane>("list");
   const [overviewPreference, setOverviewPreference] = useState<boolean | null>(null);
   const overviewOpen = overviewPreference ?? isWide;
 
