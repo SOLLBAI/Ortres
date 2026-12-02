@@ -135,6 +135,7 @@ import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import { AgentProfileChip } from "../chat/AgentProfileChip";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
@@ -1459,6 +1460,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   entry={providerEntry}
                   fallbackName={thread.runtime?.providerName ?? null}
                   className="text-xs"
+                />
+              )}
+              {multiline || !thread.agentProfileId ? null : (
+                <AgentProfileChip
+                  environmentId={thread.environmentId}
+                  profileId={thread.agentProfileId}
+                  className="text-xs"
+                  tooltip={false}
                 />
               )}
               {isRegeneratingTitle ? (

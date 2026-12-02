@@ -4142,6 +4142,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { delegatedFrom: command.delegatedFrom }),
       ...(command.workflowRun === undefined ? {} : { workflowRun: command.workflowRun }),
+      ...(command.agentProfileId === undefined ? {} : { agentProfileId: command.agentProfileId }),
       lineage: {
         parentThreadId: null,
         relationshipToParent: null,
@@ -5214,8 +5215,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
+          const { agentProfileId: currentAgentProfileId, ...threadWithoutProfile } = thread;
+          const agentProfileId =
+            command.agentProfileId === undefined ? currentAgentProfileId : command.agentProfileId;
           return {
-            ...thread,
+            ...threadWithoutProfile,
+            ...(agentProfileId == null ? {} : { agentProfileId }),
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&

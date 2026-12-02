@@ -971,7 +971,10 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     const appContext = Object.fromEntries(
       (input.appContext ?? []).map((entry) => [
         entry.key,
-        { kind: "untrusted" as const, value: entry.text },
+        {
+          kind: entry.trusted === true ? ("application" as const) : ("untrusted" as const),
+          value: entry.text,
+        },
       ]),
     );
     const t3Context =

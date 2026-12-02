@@ -28,6 +28,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/agent-profiles"
   | "/settings/skills"
   | "/settings/inference"
   | "/settings/threads"
@@ -106,6 +107,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/agent-profiles": msg("Agent profiles"),
   "/settings/skills": msg("Skills & MCP"),
   "/settings/inference": msg("Inference"),
   "/settings/threads": msg("Threads"),
@@ -158,6 +160,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/agent-profiles",
       "/settings/skills",
       "/settings/inference",
       "/settings/threads",
@@ -1171,6 +1174,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "agent-profiles",
+    title: msg("Agent profiles"),
+    to: "/settings/agent-profiles",
+    searchTerms: [msg("persona role instructions reviewer template start thread as agent")],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",
@@ -1582,6 +1591,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/agent-profiles": null,
   "/settings/skills": "environment",
   "/settings/inference": null,
   "/settings/threads": null,

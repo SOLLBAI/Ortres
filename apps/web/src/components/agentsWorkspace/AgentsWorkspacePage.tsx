@@ -495,6 +495,7 @@ function AgentsWorkspaceLayout() {
                 events={conversationEvents}
                 messageLog={state.messages}
                 projectTitle={project.title}
+                environmentId={project.environmentId}
                 workspaceRoot={project.workspaceRoot}
                 providerOptions={providerOptions}
                 marketplaceItems={marketplace.items}

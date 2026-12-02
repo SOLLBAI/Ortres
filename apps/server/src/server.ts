@@ -115,6 +115,7 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as AgentProfiles from "./agentProfiles/AgentProfileService.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -861,6 +862,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(HarnessDiscovery.layer),
     Layer.provideMerge(AgentAssetsScanner.layer),
     Layer.provideMerge(MarketplaceManager.layer),
+    // Below the marketplace, which turns installed agent templates into profiles; layers memoize
+    // by reference, so the runtime layer shares it.
+    Layer.provideMerge(AgentProfiles.layer),
     // One gate for the server, below hydration so the Claude adapter sees it: layers memoize by
     // reference, so the runtime layer shares it.
     Layer.provideMerge(ProviderInstallationGate.layer),

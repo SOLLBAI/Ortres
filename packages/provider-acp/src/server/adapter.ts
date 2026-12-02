@@ -175,7 +175,9 @@ type AcpAppContextEntry = NonNullable<
 >[number];
 
 function formatAcpAppContextEntry(entry: AcpAppContextEntry): string {
-  return `<external_${entry.key}>${entry.text}</external_${entry.key}>`;
+  return entry.trusted === true
+    ? `<${entry.key}>${entry.text}</${entry.key}>`
+    : `<external_${entry.key}>${entry.text}</external_${entry.key}>`;
 }
 
 function unsentAcpAppContext(

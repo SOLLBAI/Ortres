@@ -14,6 +14,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import {
+  AGENT_PROFILE_DESCRIPTION_MAX_LENGTH,
+  AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
+  AGENT_PROFILE_NAME_MAX_LENGTH,
   MarketplaceError,
   type MarketplaceInstallInput,
   type MarketplaceInstallation,
@@ -28,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
+import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { findMarketplaceItem, MARKETPLACE_CATALOG } from "./catalog.ts";
@@ -552,6 +556,7 @@ export class MarketplaceManager extends Context.Service<
 const make = (options: ManagerOptions = {}) =>
   Effect.gen(function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const agentProfiles = yield* AgentProfiles.AgentProfileService;
     const writePermit = yield* Semaphore.make(1);
     const library = libraryDirectoryOf(options);
     const skillsDirectory = NodePath.join(library, "skills");
@@ -777,6 +782,31 @@ const make = (options: ManagerOptions = {}) =>
         return makeSnapshot(options, state);
       });
 
+    // Uninstalling keeps the profile, and a later install reuses it, so user edits survive both.
+    const installAgentProfile = (item: MarketplaceItem) =>
+      Effect.gen(function* () {
+        const name = item.name.slice(0, AGENT_PROFILE_NAME_MAX_LENGTH).trim();
+        const { profiles } = yield* agentProfiles.list;
+        if (profiles.some((profile) => profile.file.name === name)) {
+          return "Template installed. Its agent profile is in Settings; assign its recommended capabilities.";
+        }
+        yield* agentProfiles.create({
+          name,
+          description: item.summary.slice(0, AGENT_PROFILE_DESCRIPTION_MAX_LENGTH),
+          instructions: (item.agentTemplate?.instructions ?? "").slice(
+            0,
+            AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
+          ),
+        });
+        return "Template installed as an agent profile. Assign its recommended capabilities before use.";
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.succeed(
+            `Template installed, but its agent profile was not created: ${error.message}`,
+          ),
+        ),
+      );
+
     const install: MarketplaceManager["Service"]["install"] = (input) =>
       Effect.gen(function* () {
         const item = findMarketplaceItem(input.itemId);
@@ -825,7 +855,7 @@ const make = (options: ManagerOptions = {}) =>
 
         if (item.category === "agent-template") {
           yield* fsEffect(() => writeTemplate(item));
-          healthMessage = "Template installed. Assign its recommended capabilities before use.";
+          healthMessage = yield* installAgentProfile(item);
         }
 
         const timestamp = nowIso();

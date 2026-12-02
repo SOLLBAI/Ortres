@@ -1,4 +1,4 @@
-import type { MarketplaceItem } from "@t3tools/contracts";
+import type { EnvironmentId, MarketplaceItem } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -96,6 +96,7 @@ export function TeamOverview({
   events,
   messageLog,
   projectTitle,
+  environmentId,
   workspaceRoot,
   providerOptions,
   marketplaceItems,
@@ -122,6 +123,7 @@ export function TeamOverview({
   events: ReadonlyArray<WorkspaceEvent>;
   messageLog: Readonly<Record<string, ReadonlyArray<WorkspaceMessage>>>;
   projectTitle: string;
+  environmentId?: EnvironmentId | undefined;
   workspaceRoot: string;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
@@ -185,6 +187,7 @@ export function TeamOverview({
             agent={detailAgent}
             tab={inspectorTab}
             projectTitle={projectTitle}
+            environmentId={environmentId}
             workspaceRoot={workspaceRoot}
             providerOptions={providerOptions}
             marketplaceItems={marketplaceItems}
