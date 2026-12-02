@@ -56,6 +56,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveThreadWorkspaceStatus } from "@t3tools/client-runtime/workspace-status";
 import { useThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
@@ -566,6 +567,14 @@ function ThreadRouteContent(
         })
       : null,
   );
+  const workspaceStatus = selectedThread
+    ? resolveThreadWorkspaceStatus({
+        branch: gitStatus.data?.refName ?? selectedThread.branch,
+        headCommit: gitStatus.data?.headCommit,
+        worktreePath: selectedThread.worktreePath,
+        isRepo: gitStatus.data?.isRepo,
+      })
+    : null;
   const { sessions: knownTerminalSessions } = useKnownTerminalSessions({
     environmentId: selectedThread?.environmentId ?? null,
     threadId: selectedThread?.id ?? null,
@@ -1108,6 +1117,7 @@ function ThreadRouteContent(
           environmentId={selectedThread.environmentId}
           projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
           threadCwd={selectedThreadCwd}
+          workspaceStatus={workspaceStatus}
           selectedThreadQueueCount={composer.selectedThreadQueueCount}
           queuedMessages={
             selectedThreadCreation && selectedThreadCreation.outcome?.kind !== "delivered"

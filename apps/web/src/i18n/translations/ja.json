@@ -3700,10 +3700,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "(このページを開いたコンピューター上)"
-      ],
+      "c": [" ", "(このページを開いたコンピューター上)"],
       "i": 2,
       "t": "span"
     }
@@ -3715,10 +3712,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· 実行した人にこのアクセス権が付与されます"
-      ],
+      "c": [" ", "· 実行した人にこのアクセス権が付与されます"],
       "i": 2,
       "t": "span"
     }
@@ -3834,6 +3828,8 @@
   "164d3295a763dbad": "スナップショットは利用できなくなりました。",
   "f77ce9bc81a68882": "スナップショットはまだコピーできる状態ではありません。",
   "68a4461e56df0896": "音声入力を準備しています",
+  "170415e787cf52e7": "Can't compact this thread",
+  "4b48c28551ff5531": "Compaction is not available right now",
   "4bc6e68c58cbb173": "添付したコンテキストをまだこのメッセージに取り込んでいます。",
   "62bf4adef45b9830": "チップが確定したら、もう一度送信してください。",
   "d0e9c30191edf07e": "{titles} に返信中",
@@ -3969,6 +3965,17 @@
   "1f096fe18e675975": "その他の入力欄のコントロール",
   "8520b1297f0efd9b": "約 {tokens} トークンで自動的に圧縮されます。",
   "e4b9b6e99d9b6da1": "コンテキストは必要に応じて自動的に圧縮されます。",
+  "1dc1a16cdb440645": "You don't have permission to compact this thread.",
+  "093151b5b0285c9a": "Start a conversation before compacting.",
+  "d6699fb1bf85a4e6": "Only threads running on the server can be compacted.",
+  "1a2adef208098ff1": "This provider does not support compaction.",
+  "8f1310c0bdf80915": "This thread has no earlier conversation to compact yet.",
+  "8fd1ca7c30d28167": "Wait for the current turn to finish before compacting.",
+  "3c2de430f01b23f5": "Answer the pending request before compacting.",
+  "bb98c5a1a97369a0": "Wait for the checkpoint revert to finish.",
+  "6038cf8ca6df9197": "Wait for the thread to finish loading.",
+  "f0a2951176e8df46": "Wait for the worktree to finish preparing.",
+  "518627ed38c7c4cb": "Reconnect the environment before compacting.",
   "57e30468577bb989": "ファイルの添付を送信できるようになるまでサーバーを待っています",
   "41b61e8d92343d7f": "このサーバーは現在ファイルの添付を受け付けていません。送信するにはファイルを削除してください。",
   "c1faef1435412551": "画像の添付ファイル",
@@ -5184,6 +5191,7 @@
   "929781439a221aae": "新しいサイドチャットで別の質問をする",
   "378c3404c430fc05": "/side と同じ",
   "8ce7ee2a95c49bdb": "新しいセッションを開始します。以前のメッセージは表示されたままです",
+  "68ca9b5965a33efe": "Summarize the conversation to reduce context usage",
   "f78d0be9dbf90eab": "プロバイダーのコマンドを実行",
   "d4a41672458638b7": "{scope} のスキル",
   "ea4a21a729045dd9": "プロバイダーのスキルを実行",

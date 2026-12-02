@@ -206,6 +206,7 @@ import { GuestPendingMessages } from "./chat/GuestShareControls";
 import { useDeviceState } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
+import { ComposerWorkspaceStatus } from "./chat/ComposerWorkspaceStatus";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -355,7 +356,10 @@ import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/Compos
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
-import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
+import {
+  hasAvailableCompactionProvider,
+  manualCompactionUnavailableReason,
+} from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
@@ -2406,6 +2410,16 @@ export default function ChatView(props: ChatViewProps) {
         currentGitBranch: gitStatusQuery.data?.refName ?? null,
       })
     : null;
+  // The status line names the branch; its click opens the existing branch/workspace controls.
+  const openComposerWorkspaceControls = () => {
+    if (branchToolbarRef.current) {
+      branchToolbarRef.current.openBranchPicker();
+      return;
+    }
+    if (activeThreadRef !== null) {
+      useRightPanelStore.getState().setThreadPanelOpen(activeThreadRef, "popover", true);
+    }
+  };
   const publishComposerOverlayHeight = (height: number) => {
     const nextHeight = Math.ceil(height);
     if (nextHeight <= 0) return;
@@ -2638,20 +2652,22 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     providerStatuses,
   );
-  const compactThreadUnavailable =
-    !canOperateThread ||
-    !activeThread ||
-    !activeThreadHasCompactableConversation ||
-    !activeProject ||
-    !isServerThread ||
-    !manualCompactionProviderAvailable ||
-    isWorking ||
-    isRevertingCheckpoint ||
-    threadDetailLoading ||
-    isPreparingWorktree ||
-    activeEnvironmentUnavailable ||
-    pendingApprovals.length > 0 ||
-    pendingUserInputs.length > 0;
+  const compactUnavailableReason = manualCompactionUnavailableReason({
+    canOperateThread,
+    hasThread: activeThread !== null,
+    hasCompactableConversation: activeThreadHasCompactableConversation,
+    hasProject: activeProject !== null,
+    isServerThread,
+    providerAvailable: manualCompactionProviderAvailable,
+    isWorking,
+    isRevertingCheckpoint,
+    threadDetailLoading,
+    isPreparingWorktree,
+    environmentUnavailable: activeEnvironmentUnavailable,
+    pendingApprovals: pendingApprovals.length,
+    pendingUserInputs: pendingUserInputs.length,
+  });
+  const compactThreadUnavailable = compactUnavailableReason !== null;
   const compactDisabled = compactThreadUnavailable;
   const freshSessionAvailable =
     activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
@@ -3905,6 +3921,7 @@ export default function ChatView(props: ChatViewProps) {
                                 projectName={activeProject?.title}
                                 compactThreadUnavailable={compactThreadUnavailable}
                                 compactDisabled={compactDisabled}
+                                compactUnavailableReason={compactUnavailableReason}
                                 resolvedTheme={resolvedTheme}
                                 settings={settings}
                                 keybindings={keybindings}
@@ -3972,6 +3989,20 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </ComposerSurface.Host>
+                        {isServerThread && (!showComposerContextStrip || !isGitRepo) ? (
+                          <ComposerWorkspaceStatus
+                            branch={gitStatusQuery.data?.refName ?? activeThreadBranch}
+                            headCommit={gitStatusQuery.data?.headCommit}
+                            worktreePath={activeThread.worktreePath}
+                            isRepo={
+                              activeProjectIsScratch
+                                ? false
+                                : (liveIsGitRepo ??
+                                  recallCheckoutIsRepo(environmentId, gitStatusCwd))
+                            }
+                            onOpenControls={openComposerWorkspaceControls}
+                          />
+                        ) : null}
                         <div className="min-h-0">
                           <div
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}

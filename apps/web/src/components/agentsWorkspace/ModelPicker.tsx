@@ -77,7 +77,18 @@ export function ModelPicker({
         <ComboboxList>
           {(model: string) => (
             <ComboboxItem key={model} value={model}>
-              <span className="min-w-0 flex-1 truncate">{model}</span>
+              <span
+                className="min-w-0 flex-1 line-clamp-2 wrap-anywhere"
+                onPointerEnter={(event) => {
+                  const label = event.currentTarget;
+                  label.title =
+                    label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight
+                      ? model
+                      : "";
+                }}
+              >
+                {model}
+              </span>
               {model === value ? <CheckIcon className="ml-auto" /> : null}
             </ComboboxItem>
           )}

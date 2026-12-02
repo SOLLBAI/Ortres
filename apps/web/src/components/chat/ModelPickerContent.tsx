@@ -664,6 +664,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     }
     return out;
   })();
+  // The list is virtualized, so its rows cannot size the popup. An in-flow sizer holds the widest
+  // label at zero height and lets the content-sized picker fit long model names without a guess.
+  const widestModelPickerLabel = flatModels.reduce((widest, model) => {
+    const label = `${getDisplayModelName(model)}${model.subProvider ? ` ${model.subProvider}` : ""}`;
+    return label.length > widest.length ? label : widest;
+  }, "");
 
   const subProvidersByInstance = new Map(
     instanceEntries.flatMap((entry) =>
@@ -1016,8 +1022,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
-          props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
+          "relative flex w-max min-w-90 flex-row overflow-hidden",
+          props.docked
+            ? "max-w-[min(calc(var(--available-width)-12rem),calc(100vw-14rem))] max-sm:h-56 max-sm:w-[calc(100vw-1rem)] max-sm:min-w-0 max-sm:max-w-[calc(100vw-1rem)]"
+            : "max-w-[min(var(--available-width),calc(100vw-2rem))] max-h-86.5 max-sm:w-[calc(100vw-1rem)] max-sm:min-w-0 max-sm:max-w-[calc(100vw-1rem)]",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
@@ -1163,6 +1171,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               </div>
             ) : null}
 
+            {widestModelPickerLabel ? (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none flex h-0 items-center overflow-hidden px-2 text-sm font-normal leading-snug"
+              >
+                <span className="size-4 shrink-0" />
+                <span className="whitespace-nowrap">{widestModelPickerLabel}</span>
+                {/* Mirrors the row's selection, favorite and shortcut chrome. */}
+                <span className="w-20 shrink-0" />
+              </div>
+            ) : null}
             <ComboboxSearchInput
               ref={searchInputRef}
               placeholder={gt("Search models...")}
