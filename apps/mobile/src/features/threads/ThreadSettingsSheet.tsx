@@ -73,6 +73,7 @@ import {
   withStoredThreadModelOptions,
 } from "../../lib/modelOptions";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
+import { rankFrequentlyUsedModels } from "@t3tools/client-runtime/model-frequency";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import {
@@ -345,6 +346,14 @@ type ThreadSettingsSessionValue = {
   readonly isApplied: (option: ModelOption) => boolean;
   readonly isDisplayed: (option: ModelOption) => boolean;
   readonly pressModel: (option: ModelOption) => void;
+  /** This environment's per-harness model tallies, behind "Frequently used". */
+  readonly modelUsage: ReadonlyArray<{
+    readonly provider: ProviderInstanceId;
+    readonly model: string;
+    readonly count: number;
+    readonly lastUsedAt: number;
+  }>;
+  readonly resetModelUsage: () => void;
   readonly setFavoritesOnly: (favoritesOnly: boolean) => void;
   readonly setProviderFilter: (providerKey: string | null) => void;
   readonly setSearchQuery: (query: string) => void;
@@ -563,6 +572,20 @@ function ThreadSettingsSessionProvider(
       }
       void Haptics.selectionAsync();
       props.onSelectModel(pendingModel);
+      if (props.environmentId) {
+        void saveSettings({
+          environmentId: props.environmentId,
+          input: {
+            patch: {
+              recordModelUsage: {
+                provider: pendingModel.selection.instanceId,
+                model: pendingModel.selection.model,
+                lastUsedAt: Date.now(),
+              },
+            },
+          },
+        });
+      }
       if (pendingPrompt !== null && pendingPrompt !== props.prompt) {
         props.onPromptChange(pendingPrompt);
       }
@@ -661,6 +684,14 @@ function ThreadSettingsSessionProvider(
     providerExpansionOverrides,
     hasLegacyModels,
     pendingModel,
+    modelUsage: settings?.modelUsage ?? [],
+    resetModelUsage: () => {
+      if (!props.environmentId) return;
+      void saveSettings({
+        environmentId: props.environmentId,
+        input: { patch: { resetModelUsage: true } },
+      });
+    },
     favoritesOnly,
     providerFilter,
     searchQuery,
@@ -1122,6 +1153,52 @@ function ThreadSettingsMainContent(props: {
   const reduceMotionEnabled = useReduceMotionEnabled();
   const animationsReady = listLoaded && !reducedMotion && !reduceMotionEnabled;
   const catalogItems = buildThreadSettingsCatalogItems(session, m, locale);
+  // The pinned "Frequently used" rows for the harness in view: it narrows to one provider
+  // when filtered, else the thread's own harness, and stays out of search and Favorites.
+  const frequentModelOptions = (() => {
+    const provider = session.providerFilter ?? session.providerInstanceId ?? null;
+    if (provider === null || session.favoritesOnly || session.searchQuery.trim().length > 0) {
+      return [];
+    }
+    const group = session.providerGroups.find((entry) => entry.providerKey === provider);
+    if (!group) return [];
+    const availableSlugs = new Set(
+      group.models
+        .filter((option) => !option.isUnavailable)
+        .map((option) => option.selection.model),
+    );
+    return rankFrequentlyUsedModels({
+      usage: session.modelUsage,
+      provider: provider as ProviderInstanceId,
+      availableSlugs,
+    }).flatMap((slug) => {
+      const option = group.models.find((candidate) => candidate.selection.model === slug);
+      return option ? [option] : [];
+    });
+  })();
+  const frequentModelsHeader =
+    frequentModelOptions.length === 0 ? null : (
+      <View className="pb-1">
+        <View className="mx-4 flex-row items-center justify-between pb-1 pt-2">
+          <Text className="text-sm font-t3-medium text-foreground-muted">
+            {gt("Frequently used")}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={session.resetModelUsage} hitSlop={8}>
+            <Text className="text-sm text-foreground-muted">{gt("Reset")}</Text>
+          </Pressable>
+        </View>
+        <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
+          {frequentModelOptions.map((option, index) => (
+            <ThreadSettingsModelListRow
+              key={option.key}
+              option={option}
+              isFirst={index === 0}
+              isLast={index === frequentModelOptions.length - 1}
+            />
+          ))}
+        </View>
+      </View>
+    );
   const hasActiveCatalogFilter =
     session.favoritesOnly ||
     session.providerFilter !== null ||
@@ -1193,6 +1270,7 @@ function ThreadSettingsMainContent(props: {
       contentContainerStyle={{ paddingTop: 4 }}
       contentInsetAdjustmentBehavior="automatic"
       data={listItems}
+      ListHeaderComponent={frequentModelsHeader}
       estimatedItemSize={ROW_MIN_HEIGHT.item}
       extraData={animationsReady}
       getItemType={(item) => item.kind}

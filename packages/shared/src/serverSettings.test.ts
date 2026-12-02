@@ -1206,3 +1206,63 @@ describe("resolveSpeechPostProcessingModelSelection", () => {
     ).toBeNull();
   });
 });
+
+describe("model usage tallies", () => {
+  const codex = ProviderInstanceId.make("codex_work");
+  const claude = ProviderInstanceId.make("claude_work");
+
+  it("counts a harness's selections and stamps the time it was sent", () => {
+    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      recordModelUsage: { provider: codex, model: "gpt-5", lastUsedAt: 100 },
+    });
+    expect(first.modelUsage).toEqual([
+      { provider: codex, model: "gpt-5", count: 1, lastUsedAt: 100 },
+    ]);
+
+    const second = applyServerSettingsPatch(first, {
+      recordModelUsage: { provider: codex, model: "gpt-5", lastUsedAt: 200 },
+    });
+    expect(second.modelUsage).toEqual([
+      { provider: codex, model: "gpt-5", count: 2, lastUsedAt: 200 },
+    ]);
+  });
+
+  it("keeps each harness's tally to itself", () => {
+    const settings = applyServerSettingsPatch(
+      applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+        recordModelUsage: { provider: codex, model: "gpt-5", lastUsedAt: 100 },
+      }),
+      { recordModelUsage: { provider: claude, model: "gpt-5", lastUsedAt: 200 } },
+    );
+    expect(settings.modelUsage).toEqual([
+      { provider: codex, model: "gpt-5", count: 1, lastUsedAt: 100 },
+      { provider: claude, model: "gpt-5", count: 1, lastUsedAt: 200 },
+    ]);
+  });
+
+  it("resets every harness without disturbing other settings", () => {
+    const withUsage = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      recordModelUsage: { provider: codex, model: "gpt-5", lastUsedAt: 100 },
+    });
+    const reset = applyServerSettingsPatch(withUsage, { resetModelUsage: true });
+    expect(reset.modelUsage).toEqual([]);
+    expect(reset.favorites).toEqual(withUsage.favorites);
+  });
+
+  it("bounds each harness's tally to the most used models", () => {
+    let settings = DEFAULT_SERVER_SETTINGS;
+    for (let index = 0; index < 30; index += 1) {
+      settings = applyServerSettingsPatch(settings, {
+        recordModelUsage: { provider: codex, model: `model-${index}`, lastUsedAt: index },
+      });
+    }
+    // Bump one older model so keeping the most-used entries, not just the newest, is covered.
+    settings = applyServerSettingsPatch(settings, {
+      recordModelUsage: { provider: codex, model: "model-0", lastUsedAt: 31 },
+    });
+    const codexUsage = settings.modelUsage.filter((entry) => entry.provider === codex);
+    expect(codexUsage.length).toBeLessThanOrEqual(25);
+    expect(codexUsage.some((entry) => entry.model === "model-0")).toBe(true);
+    expect(codexUsage.some((entry) => entry.model === "model-29")).toBe(true);
+  });
+});

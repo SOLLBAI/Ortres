@@ -59,6 +59,10 @@
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
     },
+    "./model-frequency": {
+      "types": "./src/modelFrequency.ts",
+      "default": "./src/modelFrequency.ts"
+    },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",
       "default": "./src/imageAttachmentSize.ts"
