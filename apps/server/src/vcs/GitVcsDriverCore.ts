@@ -506,6 +506,7 @@ function gitCommandContext(
 // Stderr can echo credentials from argv/URLs; classify fixed patterns without exposing matched text.
 const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFailureReason]> = [
   [/would clobber existing tag/i, "tag_would_be_clobbered"],
+  [/is a missing but already registered worktree/i, "worktree_missing_but_registered"],
   [/is already (?:used by worktree at|checked out at)/i, "branch_checked_out_in_worktree"],
   [/a branch named .+ already exists/i, "branch_already_exists"],
   // A ref cannot nest under an existing ref, nor contain one.
@@ -542,6 +543,8 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
 
 // Reasons the user can act on get a sentence in place of the generic detail.
 const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string>> = {
+  worktree_missing_but_registered:
+    "A previous worktree at this folder was deleted without Git's knowledge. Run 'git worktree prune' in the repository, then try again.",
   push_rejected_by_remote:
     "The remote rejected the push. Push this branch from a terminal to see the server's message.",
   push_rejected_non_fast_forward:
@@ -5997,7 +6000,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const fastCheckout =
       checkoutCache !== undefined && options?.fastCheckout === true && sparsePatterns === null;
     const cacheGeneration = fastCheckout ? yield* checkoutCache.currentGeneration : 0;
-    const stockCheckout = executeGitWithStableDiagnostics(
+    const stockCheckoutOnce = executeGitWithStableDiagnostics(
       "GitVcsDriver.createWorktree",
       input.cwd,
       [
@@ -6021,6 +6024,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         keepLineCallbacksAfterTruncation: true,
         ...(sparsePatterns === null ? checkoutProgressOptions : {}),
       },
+    );
+    // Git refuses a path whose folder was deleted without `git worktree remove`, because
+    // the registration still names it. Prune that stale metadata and retry once: a manual
+    // delete or a failed cleanup must not keep every later session from getting a checkout.
+    const stockCheckout = stockCheckoutOnce.pipe(
+      Effect.catchIf(
+        (error) =>
+          error._tag === "GitCommandError" && error.reason === "worktree_missing_but_registered",
+        (error) =>
+          Effect.gen(function* () {
+            const pathStillMissing = yield* fileSystem.exists(worktreePath).pipe(
+              Effect.map((exists) => !exists),
+              Effect.orElseSucceed(() => false),
+            );
+            if (!pathStillMissing) return yield* error;
+            yield* pruneWorktrees({ cwd: input.cwd }).pipe(Effect.ignore);
+            return yield* stockCheckoutOnce;
+          }),
+      ),
     );
     const sparseCheckout =
       sparsePatterns === null
