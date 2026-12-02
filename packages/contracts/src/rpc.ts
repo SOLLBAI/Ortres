@@ -497,6 +497,17 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  AgentProfileCreateInput,
+  AgentProfileDeleteInput,
+  AgentProfileDeleteResult,
+  AgentProfileError,
+  AgentProfileListInput,
+  AgentProfileListResult,
+  AgentProfileMutationResult,
+  AgentProfileSetArchivedInput,
+  AgentProfileUpdateInput,
+} from "./agentProfile.ts";
+import {
   TaskAssignmentInput,
   TaskCreateInput,
   TaskDeleteInput,
@@ -726,6 +737,12 @@ export const WS_METHODS = {
   workflowsGetDefinition: "workflows.getDefinition",
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
+
+  agentProfilesSubscribe: "agentProfiles.subscribe",
+  agentProfilesCreate: "agentProfiles.create",
+  agentProfilesUpdate: "agentProfiles.update",
+  agentProfilesSetArchived: "agentProfiles.setArchived",
+  agentProfilesDelete: "agentProfiles.delete",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2600,6 +2617,39 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const AgentProfileRpcError = Schema.Union([AgentProfileError, EnvironmentAuthorizationError]);
+
+const WsAgentProfilesSubscribeRpc = Rpc.make(WS_METHODS.agentProfilesSubscribe, {
+  payload: AgentProfileListInput,
+  success: AgentProfileListResult,
+  error: AgentProfileRpcError,
+  stream: true,
+});
+
+const WsAgentProfilesCreateRpc = Rpc.make(WS_METHODS.agentProfilesCreate, {
+  payload: AgentProfileCreateInput,
+  success: AgentProfileMutationResult,
+  error: AgentProfileRpcError,
+});
+
+const WsAgentProfilesUpdateRpc = Rpc.make(WS_METHODS.agentProfilesUpdate, {
+  payload: AgentProfileUpdateInput,
+  success: AgentProfileMutationResult,
+  error: AgentProfileRpcError,
+});
+
+const WsAgentProfilesSetArchivedRpc = Rpc.make(WS_METHODS.agentProfilesSetArchived, {
+  payload: AgentProfileSetArchivedInput,
+  success: AgentProfileMutationResult,
+  error: AgentProfileRpcError,
+});
+
+const WsAgentProfilesDeleteRpc = Rpc.make(WS_METHODS.agentProfilesDelete, {
+  payload: AgentProfileDeleteInput,
+  success: AgentProfileDeleteResult,
+  error: AgentProfileRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2856,6 +2906,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsAgentProfilesSubscribeRpc,
+  WsAgentProfilesCreateRpc,
+  WsAgentProfilesUpdateRpc,
+  WsAgentProfilesSetArchivedRpc,
+  WsAgentProfilesDeleteRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
