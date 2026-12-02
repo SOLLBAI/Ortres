@@ -128,6 +128,10 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
   );
 }
 
+// Registry agents (Kilo, Cline, …) relay their model API's quota error as a plain
+// internal error. An empty balance (402) never resets, so it stays a provider error.
+const QUOTA_ERROR_TEXT = /\b429\b|too many requests|rate[ _-]?limit|usage[ _-]?limit|\bquota\b/i;
+
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   return makeProviderFailure({
     cause,
@@ -136,7 +140,8 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
           message: cause.errorMessage,
           code: String(cause.code),
           class:
-            agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED
+            (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED) ||
+            QUOTA_ERROR_TEXT.test(cause.errorMessage)
               ? ("usage_limit" as const)
               : ("provider_error" as const),
         }

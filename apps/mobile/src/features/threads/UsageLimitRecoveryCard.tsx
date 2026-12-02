@@ -25,9 +25,12 @@ import { useAtomCommand } from "../../state/use-atom-command";
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  onSwitchHarness,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  /** Continues the thread on another harness instead of waiting for the reset. */
+  onSwitchHarness?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
@@ -185,7 +188,7 @@ export function UsageLimitRecoveryCard({
                     "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
                   )}
         </Text>
-        {chatGptLimit || canSchedule ? (
+        {chatGptLimit || canSchedule || onSwitchHarness ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
             {chatGptLimit ? (
@@ -216,6 +219,13 @@ export function UsageLimitRecoveryCard({
                 />
               </>
             ) : null}
+            {onSwitchHarness ? (
+              <RecoveryAction
+                label={gt("Switch harness")}
+                disabled={false}
+                onPress={onSwitchHarness}
+              />
+            ) : null}
           </View>
         ) : null}
         {error ? (
@@ -223,6 +233,37 @@ export function UsageLimitRecoveryCard({
             {error}
           </Text>
         ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** Offers another harness after a provider error, matching the web error banner. */
+export function ProviderErrorSwitchCard({
+  thread,
+  onSwitchHarness,
+}: {
+  thread: EnvironmentThreadShell;
+  onSwitchHarness?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const code = thread.runtime?.lastErrorCode;
+  if (
+    !onSwitchHarness ||
+    thread.runtime?.status !== "failed" ||
+    thread.runtime.lastErrorClass !== "provider_error" ||
+    // The usage-limit card already offers the switch for these.
+    code === CHATGPT_USAGE_LIMIT_CODE ||
+    code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE
+  )
+    return null;
+  return (
+    <View className="mx-3 mb-2 gap-1 rounded-xl border border-danger-foreground/25 bg-screen p-3">
+      <Text className="text-sm text-foreground-muted">
+        {gt("This turn stopped with a provider error.")}
+      </Text>
+      <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
+        <RecoveryAction label={gt("Switch harness")} disabled={false} onPress={onSwitchHarness} />
       </View>
     </View>
   );

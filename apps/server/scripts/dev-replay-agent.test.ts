@@ -89,7 +89,9 @@ describe("dev replay agent", () => {
     expect(new Set(toolCallIds).size).toBe(6);
   });
 
-  it.each(SCENARIOS)("$id plays a turn without session setup frames", ({ file }) => {
+  const RECORDED_SCENARIOS = SCENARIOS.filter((scenario) => "file" in scenario);
+
+  it.each(RECORDED_SCENARIOS)("$id plays a turn without session setup frames", ({ file }) => {
     const turns = parseReplayTurns(NodeFS.readFileSync(new URL(file, import.meta.url), "utf8"));
     expect(turns.length).toBeGreaterThan(0);
     const updates = turns.flatMap((turn) =>
@@ -118,6 +120,21 @@ describe("dev replay agent", () => {
       (sessionId) => ({ method: "session/set_model", params: { sessionId, modelId: "typo" } }),
     ]);
     expect(received.at(-1)?.error?.code).toBe(-32602);
+  });
+
+  it("fails every prompt of the usage-limit scenario with a quota error", async () => {
+    const { received } = await talkToAgent([
+      () => ({ method: "session/new", params: { cwd: "/tmp" } }),
+      (sessionId) => ({
+        method: "session/set_model",
+        params: { sessionId, modelId: "usage-limit" },
+      }),
+      (sessionId) => ({ method: "session/prompt", params: { sessionId } }),
+    ]);
+    const last = received.at(-1) as AgentMessage & { error?: { message?: string } };
+    expect(last.error?.code).toBe(-32603);
+    expect(last.error?.message).toMatch(/usage quota/);
+    expect(received.some((message) => message.method === "session/update")).toBe(false);
   });
 
   it("ends the turn with a failed tool call when the user rejects an approval", async () => {

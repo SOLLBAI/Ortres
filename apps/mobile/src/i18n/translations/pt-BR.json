@@ -5570,5 +5570,7 @@
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Chamadas de ferramentas no chat",
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "073bf47d0523a456": "Este turno parou por um erro do provedor.",
+  "c7682bb1428a887a": "Trocar de harness",
   "07fe16c76d859f91": "Opens branches and worktrees"
 }

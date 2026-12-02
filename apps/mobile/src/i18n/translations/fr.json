@@ -5570,5 +5570,7 @@
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Appels d’outils dans la discussion",
   "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "073bf47d0523a456": "Ce tour s’est arrêté sur une erreur du fournisseur.",
+  "c7682bb1428a887a": "Changer de harness",
   "07fe16c76d859f91": "Opens branches and worktrees"
 }

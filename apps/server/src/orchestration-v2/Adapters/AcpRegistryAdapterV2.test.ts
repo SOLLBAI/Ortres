@@ -653,7 +653,32 @@ describe("AcpRegistryAdapterV2", () => {
       code: "-31001",
       retryable: null,
     });
-    assert.equal(acpRegistryPromptFailure("other-agent", limit).class, "provider_error");
+    assert.equal(
+      acpRegistryPromptFailure(
+        "other-agent",
+        new EffectAcpErrors.AcpRequestError({ code: -31001, errorMessage: "Agent busy." }),
+      ).class,
+      "provider_error",
+    );
+    const internal = (errorMessage: string) =>
+      acpRegistryPromptFailure(
+        "kilo",
+        new EffectAcpErrors.AcpRequestError({ code: -32603, errorMessage }),
+      ).class;
+    for (const quota of [
+      "429 Too Many Requests: you have exceeded your usage quota. Try again later.",
+      "Rate limit reached for requests",
+      "You have reached your usage limit.",
+    ]) {
+      assert.equal(internal(quota), "usage_limit", quota);
+    }
+    for (const other of [
+      "402 Payment Required: insufficient credits",
+      "Internal error",
+      "Request id 14291 failed",
+    ]) {
+      assert.equal(internal(other), "provider_error", other);
+    }
     assert.equal(
       acpRegistryPromptFailure("mistral-vibe", new Error("private defect")).message,
       "Provider turn failed.",
