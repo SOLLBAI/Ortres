@@ -878,6 +878,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCitationListLoad();
     setFindListReady(true);
   };
+  // History pages in as the reader reaches the start, so a long thread opens on
+  // its recent turn without fetching or mounting every earlier message. The
+  // header control remains for threads that fit in the viewport.
+  const loadEarlierOnReachStart = useStableCallback(() => {
+    if (
+      historyControls === undefined ||
+      !historyControls.hasMoreHistory ||
+      historyControls.loading ||
+      historyControls.error !== null ||
+      liveFollowEnabled ||
+      findActive ||
+      restoringThreadPosition ||
+      citationPositioning
+    ) {
+      return;
+    }
+    historyControls.onLoadEarlier();
+  });
   const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
@@ -1524,6 +1542,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   : maintainVisibleContentPosition
               }
               maintainScrollAtEndThreshold={1}
+              onStartReached={historyControls ? loadEarlierOnReachStart : undefined}
+              onStartReachedThreshold={1}
               onScroll={handleScroll}
               onItemSizeChanged={scheduleMinimapRefresh}
               onMetricsChange={scheduleMinimapRefresh}
