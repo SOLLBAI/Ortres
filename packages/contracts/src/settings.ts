@@ -385,6 +385,20 @@ export const ProviderModelPreferences = Schema.Record(
     modelOrder: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   }),
 );
+
+/**
+ * One harness's usage tally for a model. Kept per provider instance so the picker's
+ * "Frequently used" list never mixes models reached for in another harness.
+ */
+export const ModelUsageEntry = Schema.Struct({
+  provider: ProviderInstanceId,
+  model: TrimmedNonEmptyString,
+  count: Schema.Int.check(Schema.isGreaterThan(0)),
+  /** Epoch milliseconds of the last selection; breaks count ties. */
+  lastUsedAt: Schema.Number,
+});
+export const ModelUsage = Schema.Array(ModelUsageEntry);
+export type ModelUsageEntry = typeof ModelUsageEntry.Type;
 export type ModelPreferences = {
   readonly favorites: typeof ModelFavorites.Type;
   readonly providerModelPreferences: typeof ProviderModelPreferences.Type;
@@ -1445,6 +1459,8 @@ export const ServerSettings = Schema.Struct({
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Per-harness model selection tallies behind each picker's "Frequently used" list. */
+  modelUsage: ModelUsage.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   worktreeCleanup: WorktreeCleanup.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   storageCleanup: StorageCleanupSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(StorageCleanupSettings)({}))),
@@ -1929,6 +1945,16 @@ export const ServerSettingsPatch = Schema.Struct({
       providerModelPreferences: Schema.optionalKey(ProviderModelPreferences),
     }),
   ),
+  /** Bumps one model's tally for its harness; the client stamps `lastUsedAt`. */
+  recordModelUsage: Schema.optionalKey(
+    Schema.Struct({
+      provider: ProviderInstanceId,
+      model: TrimmedNonEmptyString,
+      lastUsedAt: Schema.Number,
+    }),
+  ),
+  /** Clears every harness's tally, hiding the "Frequently used" sections. */
+  resetModelUsage: Schema.optionalKey(Schema.Boolean),
   worktreeCleanup: Schema.optionalKey(
     Schema.NullOr(
       Schema.Union([
