@@ -3700,10 +3700,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ],
+      "c": [" ", "en el ordenador que abrió esta página"],
       "i": 2,
       "t": "span"
     }
@@ -3715,10 +3712,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ],
+      "c": [" ", "· quien lo ejecute obtiene este acceso"],
       "i": 2,
       "t": "span"
     }
@@ -3834,6 +3828,8 @@
   "164d3295a763dbad": "La instantánea ya no está disponible.",
   "f77ce9bc81a68882": "La instantánea no está lista para copiarla.",
   "68a4461e56df0896": "Preparando la entrada de voz",
+  "170415e787cf52e7": "Can't compact this thread",
+  "4b48c28551ff5531": "Compaction is not available right now",
   "4bc6e68c58cbb173": "Aún se está incorporando el contexto adjunto a este mensaje.",
   "62bf4adef45b9830": "Vuelve a enviar cuando se resuelva su chip.",
   "d0e9c30191edf07e": "Respondiendo a {titles}",
@@ -3971,6 +3967,17 @@
   "1f096fe18e675975": "Más controles del cuadro de mensaje",
   "8520b1297f0efd9b": "Se compacta automáticamente hacia los {tokens} tokens.",
   "e4b9b6e99d9b6da1": "El contexto se compacta automáticamente cuando hace falta.",
+  "1dc1a16cdb440645": "You don't have permission to compact this thread.",
+  "093151b5b0285c9a": "Start a conversation before compacting.",
+  "d6699fb1bf85a4e6": "Only threads running on the server can be compacted.",
+  "1a2adef208098ff1": "This provider does not support compaction.",
+  "8f1310c0bdf80915": "This thread has no earlier conversation to compact yet.",
+  "8fd1ca7c30d28167": "Wait for the current turn to finish before compacting.",
+  "3c2de430f01b23f5": "Answer the pending request before compacting.",
+  "bb98c5a1a97369a0": "Wait for the checkpoint revert to finish.",
+  "6038cf8ca6df9197": "Wait for the thread to finish loading.",
+  "f0a2951176e8df46": "Wait for the worktree to finish preparing.",
+  "518627ed38c7c4cb": "Reconnect the environment before compacting.",
   "57e30468577bb989": "Esperando al servidor para poder enviar los archivos adjuntos",
   "41b61e8d92343d7f": "Este servidor no acepta archivos adjuntos ahora mismo. Quita los archivos para enviar.",
   "c1faef1435412551": "Imagen adjunta",
@@ -5191,6 +5198,7 @@
   "929781439a221aae": "Hacer una pregunta aparte en un chat lateral nuevo",
   "378c3404c430fc05": "Igual que /side",
   "8ce7ee2a95c49bdb": "Iniciar una sesión nueva; los mensajes anteriores siguen visibles",
+  "68ca9b5965a33efe": "Summarize the conversation to reduce context usage",
   "f78d0be9dbf90eab": "Ejecutar comando del proveedor",
   "d4a41672458638b7": "Skill de {scope}",
   "ea4a21a729045dd9": "Ejecutar skill del proveedor",

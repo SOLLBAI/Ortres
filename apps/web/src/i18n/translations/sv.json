@@ -3700,10 +3700,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "på datorn som öppnade den här sidan"
-      ],
+      "c": [" ", "på datorn som öppnade den här sidan"],
       "i": 2,
       "t": "span"
     }
@@ -3715,10 +3712,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· den som kör den får den här åtkomsten"
-      ],
+      "c": [" ", "· den som kör den får den här åtkomsten"],
       "i": 2,
       "t": "span"
     }
@@ -3834,6 +3828,8 @@
   "164d3295a763dbad": "Ögonblicksbilden är inte längre tillgänglig.",
   "f77ce9bc81a68882": "Ögonblicksbilden är inte redo att kopieras.",
   "68a4461e56df0896": "Förbereder röstinmatning",
+  "170415e787cf52e7": "Can't compact this thread",
+  "4b48c28551ff5531": "Compaction is not available right now",
   "4bc6e68c58cbb173": "Hämtar fortfarande bifogad kontext till det här meddelandet.",
   "62bf4adef45b9830": "Skicka igen när dess etikett har lästs in.",
   "d0e9c30191edf07e": "Svarar på {titles}",
@@ -3971,6 +3967,17 @@
   "1f096fe18e675975": "Fler kontroller för inmatningsfältet",
   "8520b1297f0efd9b": "Komprimeras automatiskt vid cirka {tokens} token.",
   "e4b9b6e99d9b6da1": "Kontexten komprimeras automatiskt vid behov.",
+  "1dc1a16cdb440645": "You don't have permission to compact this thread.",
+  "093151b5b0285c9a": "Start a conversation before compacting.",
+  "d6699fb1bf85a4e6": "Only threads running on the server can be compacted.",
+  "1a2adef208098ff1": "This provider does not support compaction.",
+  "8f1310c0bdf80915": "This thread has no earlier conversation to compact yet.",
+  "8fd1ca7c30d28167": "Wait for the current turn to finish before compacting.",
+  "3c2de430f01b23f5": "Answer the pending request before compacting.",
+  "bb98c5a1a97369a0": "Wait for the checkpoint revert to finish.",
+  "6038cf8ca6df9197": "Wait for the thread to finish loading.",
+  "f0a2951176e8df46": "Wait for the worktree to finish preparing.",
+  "518627ed38c7c4cb": "Reconnect the environment before compacting.",
   "57e30468577bb989": "Väntar på servern innan filbilagor kan skickas",
   "41b61e8d92343d7f": "Den här servern tar inte emot filbilagor just nu. Ta bort filerna för att skicka.",
   "c1faef1435412551": "Bildbilaga",
@@ -5192,6 +5199,7 @@
   "929781439a221aae": "Ställ en sidofråga i en ny sidochatt",
   "378c3404c430fc05": "Samma som /side",
   "8ce7ee2a95c49bdb": "Starta en ny session; tidigare meddelanden förblir synliga",
+  "68ca9b5965a33efe": "Summarize the conversation to reduce context usage",
   "f78d0be9dbf90eab": "Kör leverantörskommando",
   "d4a41672458638b7": "{scope}-färdighet",
   "ea4a21a729045dd9": "Kör leverantörsfärdighet",
