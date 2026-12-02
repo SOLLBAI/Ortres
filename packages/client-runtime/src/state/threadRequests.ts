@@ -245,7 +245,10 @@ export function makeThreadRequestsResolvedAnnouncer(
 }
 
 export function derivePendingThreadRequests(
-  projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
+  projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems"> & {
+    /** Present on real projections; rows can outlive their place in the structure window. */
+    readonly visibleTurnItems?: ThreadStructure["visibleTurnItems"];
+  },
 ): PendingThreadRequests {
   const approvals: ThreadPendingApproval[] = [];
   const userInputs: ThreadPendingUserInput[] = [];
@@ -254,10 +257,17 @@ export function derivePendingThreadRequests(
     if (request.status !== "pending") continue;
     const responseCapability = request.responseCapability.type;
     if (request.kind === "user_input") {
-      const item = projection.turnItems.findLast(
-        (candidate) =>
-          candidate.type === "user_input_request" && candidate.requestId === request.id,
-      );
+      // A pending question is dropped only when no row carries it. The structure window can
+      // omit a row that the timeline still shows (paged or inherited), so fall back to those.
+      const item =
+        projection.turnItems.findLast(
+          (candidate) =>
+            candidate.type === "user_input_request" && candidate.requestId === request.id,
+        ) ??
+        projection.visibleTurnItems?.findLast(
+          (candidate) =>
+            candidate.item.type === "user_input_request" && candidate.item.requestId === request.id,
+        )?.item;
       if (item === undefined || item.type !== "user_input_request") continue;
       userInputs.push({
         requestId: request.id,
