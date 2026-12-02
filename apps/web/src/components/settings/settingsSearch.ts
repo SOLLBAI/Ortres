@@ -1591,7 +1591,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
-  "/settings/agent-profiles": "environment",
+  "/settings/agent-profiles": null,
   "/settings/skills": "environment",
   "/settings/inference": null,
   "/settings/threads": null,
