@@ -1692,7 +1692,6 @@
   "77494a56d6315a2e": "Clonar por",
   "1c7a3992dd8e38af": "Copiar archivos ignorados",
   "7d4bb884e519b298": "Los archivos se copian cuando termina la clonación. Las carpetas que git ignora por completo, como node_modules, se omiten.",
-  "f447adc1027b280e": "M3 Code",
   "6b4f5e376d5f3031": "Main menu",
   "e96b2911a5d12031": "File",
   "000147cdcf4e9479": "New Thread",
@@ -3701,7 +3700,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "en el ordenador que abrió esta página"],
+      "c": [
+        " ",
+        "en el ordenador que abrió esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -3713,7 +3715,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quien lo ejecute obtiene este acceso"],
+      "c": [
+        " ",
+        "· quien lo ejecute obtiene este acceso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4135,8 +4140,6 @@
     " para empezar"
   ],
   "99c183d2407cd36d": "Añade un proyecto para empezar",
-  "06b6bb85f2e34802": "¿Qué construimos en {project}?",
-  "5a405f15d9985bd6": "¿Qué construimos?",
   "613f8257a433cec4": "Multimedia",
   "e3baa1d5c822a835": "Mostrar captura de pantalla",
   "267cc83b60e5e771": "Mostrar JSON de accesibilidad",
@@ -4356,6 +4359,7 @@
   "ea45064fb0582c38": "Trabajó",
   "cbf71f6bf85f65e4": "Continuó durante {duration}",
   "8571e67ea1596019": "Continuó",
+  "e2e3ea07158e4430": "{count, plural, one {{count} earlier step} other {{count} earlier steps}}",
   "d956ea9d4e3f0ade": "Contexto compactado tras {age} de inactividad",
   "9996f59c86ed715e": "Intento reemplazado",
   "c88ed561ea1c8880": "Compactación del contexto",
@@ -12743,7 +12747,7 @@
   "10e3b1efa85ed4b3": "Ramas",
   "300a948f90c4d75c": "Atrás",
   "2a50e229df85d553": "Adelante",
-  "87a13e1792b463d7": "M3 Code home",
+  "ae82c69888741405": "Ortres home",
   "8e9626aa27cb188a": "Issues",
   "aed763efb0a6d555": "New thread",
   "ce9a4284583ec40b": "New project",
