@@ -238,6 +238,37 @@ export function UsageLimitRecoveryCard({
   );
 }
 
+/** Offers another harness after a provider error, matching the web error banner. */
+export function ProviderErrorSwitchCard({
+  thread,
+  onSwitchHarness,
+}: {
+  thread: EnvironmentThreadShell;
+  onSwitchHarness?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const code = thread.runtime?.lastErrorCode;
+  if (
+    !onSwitchHarness ||
+    thread.runtime?.status !== "failed" ||
+    thread.runtime.lastErrorClass !== "provider_error" ||
+    // The usage-limit card already offers the switch for these.
+    code === CHATGPT_USAGE_LIMIT_CODE ||
+    code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE
+  )
+    return null;
+  return (
+    <View className="mx-3 mb-2 gap-1 rounded-xl border border-danger-foreground/25 bg-screen p-3">
+      <Text className="text-sm text-foreground-muted">
+        {gt("This turn stopped with a provider error.")}
+      </Text>
+      <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
+        <RecoveryAction label={gt("Switch harness")} disabled={false} onPress={onSwitchHarness} />
+      </View>
+    </View>
+  );
+}
+
 function RecoveryAction(props: {
   readonly label: string;
   readonly role?: "button" | "link";

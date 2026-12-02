@@ -18,7 +18,7 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
-import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
+import { ProviderErrorSwitchCard, UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
   effectiveSnoozed,
@@ -504,6 +504,17 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const openHarnessSwitch =
+    props.canOperateThread && props.canSwitchThreadProvider
+      ? () =>
+          navigation.dispatch(
+            StackActions.push("ThreadSettingsSheet", {
+              environmentId: props.environmentId,
+              threadId: props.selectedThread.id,
+              draftKey: props.composerDraftKey ?? selectedThreadKey,
+            } satisfies ExistingThreadSettingsRouteParams),
+          )
+      : undefined;
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -1751,18 +1762,11 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
-                      onSwitchHarness={
-                        props.canOperateThread && props.canSwitchThreadProvider
-                          ? () =>
-                              navigation.dispatch(
-                                StackActions.push("ThreadSettingsSheet", {
-                                  environmentId: props.environmentId,
-                                  threadId: props.selectedThread.id,
-                                  draftKey: props.composerDraftKey ?? selectedThreadKey,
-                                } satisfies ExistingThreadSettingsRouteParams),
-                              )
-                          : undefined
-                      }
+                      onSwitchHarness={openHarnessSwitch}
+                    />
+                    <ProviderErrorSwitchCard
+                      thread={props.selectedThread}
+                      onSwitchHarness={openHarnessSwitch}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

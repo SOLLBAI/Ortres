@@ -36,7 +36,7 @@ vi.mock("../../components/ui/Button", () => ({
 vi.mock("../../state/threads", () => ({ threadEnvironment: { updateMetadata: {} } }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 
-import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
+import { ProviderErrorSwitchCard, UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -193,5 +193,30 @@ describe("UsageLimitRecoveryCard", () => {
     expect(labels()).toEqual(["Switch harness"]);
     act(() => container.querySelector("button")?.click());
     expect(onSwitchHarness).toHaveBeenCalledOnce();
+  });
+});
+
+describe("ProviderErrorSwitchCard", () => {
+  it.each([
+    ["provider_error", undefined, ["Switch harness"]],
+    ["usage_limit", undefined, []],
+    ["provider_error", CHATGPT_USAGE_LIMIT_CODE, []],
+  ])("offers a switch for %s (code %s)", (errorClass, code, actions) => {
+    const onSwitchHarness = vi.fn();
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    act(() =>
+      root.render(
+        <ProviderErrorSwitchCard
+          thread={failedThread(null, code, errorClass)}
+          onSwitchHarness={onSwitchHarness}
+        />,
+      ),
+    );
+    const buttons = [...container.querySelectorAll("button")];
+    expect(buttons.map((button) => button.textContent)).toEqual(actions);
+    act(() => buttons[0]?.click());
+    expect(onSwitchHarness).toHaveBeenCalledTimes(actions.length);
   });
 });

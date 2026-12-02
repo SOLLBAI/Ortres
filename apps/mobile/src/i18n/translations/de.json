@@ -5574,5 +5574,6 @@
   "3328503592789bed": "Zen",
   "856812e7e1fc445e": "Tool-Aufrufe im Chat",
   "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "073bf47d0523a456": "Dieser Turn wurde durch einen Provider-Fehler beendet.",
   "c7682bb1428a887a": "Harness wechseln"
 }
