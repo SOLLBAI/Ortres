@@ -509,6 +509,8 @@ import {
 } from "./agentProfile.ts";
 import {
   TaskAssignmentInput,
+  TaskClaimInput,
+  TaskConfirmInput,
   TaskCreateInput,
   TaskDeleteInput,
   TaskDeleteResult,
@@ -758,6 +760,8 @@ export const WS_METHODS = {
   tasksCreate: "tasks.create",
   tasksUpdate: "tasks.update",
   tasksSetStatus: "tasks.setStatus",
+  tasksClaim: "tasks.claim",
+  tasksConfirm: "tasks.confirm",
   tasksAssign: "tasks.assign",
   tasksAddUpdate: "tasks.addUpdate",
   tasksDelete: "tasks.delete",
@@ -2747,6 +2751,18 @@ const WsTasksSetStatusRpc = Rpc.make(WS_METHODS.tasksSetStatus, {
   error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
 });
 
+const WsTasksClaimRpc = Rpc.make(WS_METHODS.tasksClaim, {
+  payload: TaskClaimInput,
+  success: TaskMutationResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
+const WsTasksConfirmRpc = Rpc.make(WS_METHODS.tasksConfirm, {
+  payload: TaskConfirmInput,
+  success: TaskMutationResult,
+  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
+});
+
 const WsTasksAssignRpc = Rpc.make(WS_METHODS.tasksAssign, {
   payload: TaskAssignmentInput,
   success: TaskMutationResult,
@@ -2916,6 +2932,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsTasksCreateRpc,
   WsTasksUpdateRpc,
   WsTasksSetStatusRpc,
+  WsTasksClaimRpc,
+  WsTasksConfirmRpc,
   WsTasksAssignRpc,
   WsTasksAddUpdateRpc,
   WsTasksDeleteRpc,

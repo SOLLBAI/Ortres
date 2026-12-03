@@ -3710,10 +3710,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "(이 페이지를 연 컴퓨터)"
-      ],
+      "c": [" ", "(이 페이지를 연 컴퓨터)"],
       "i": 2,
       "t": "span"
     }
@@ -3725,10 +3722,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· 실행하는 사람이 이 액세스 권한을 얻습니다"
-      ],
+      "c": [" ", "· 실행하는 사람이 이 액세스 권한을 얻습니다"],
       "i": 2,
       "t": "span"
     }
@@ -13606,5 +13600,8 @@
   "2a7bb7131ecd8146": "The deputy asks you before answering questions that change the plan.",
   "0d6af9ebdac7fa8f": "Deputy questions",
   "13fd769aae3dedca": "How much the deputy decides before asking you",
-  "f15ca1e0edf624e9": "Needs your decision"
+  "f15ca1e0edf624e9": "Needs your decision",
+  "30698f9565c2e6b1": "Confirm and finish",
+  "3d622e3456f15c5e": "parts",
+  "100652b3131b224d": "Waiting for confirmation"
 }
