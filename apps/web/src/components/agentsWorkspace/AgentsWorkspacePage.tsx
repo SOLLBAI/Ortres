@@ -608,7 +608,7 @@ function AgentsWorkspaceLayout() {
             onAdd={(entries) => {
               const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
               for (const member of buildMembersForTeam(entries, state.agents, parent)) {
-                workspace.addAgent({ ...member, groupId: activeGroup.id });
+                void workspace.addAgent({ ...member, groupId: activeGroup.id });
               }
             }}
           />

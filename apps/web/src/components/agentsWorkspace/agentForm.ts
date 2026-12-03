@@ -40,6 +40,39 @@ function splitList(value: string): ReadonlyArray<string> {
     .filter(Boolean);
 }
 
+export type AgentDraftIssue = "name" | "provider" | "model";
+
+/** The form can only create an agent the runtime can start: a name, provider, and model. */
+export function agentDraftIssues(
+  draft: AgentDraft,
+  providerOptions: ReadonlyArray<ProviderOption>,
+): ReadonlyArray<AgentDraftIssue> {
+  const issues: AgentDraftIssue[] = [];
+  if (draft.name.trim().length === 0) issues.push("name");
+  const provider = providerOptions.find((option) => option.id === draft.providerInstanceId);
+  if (provider === undefined) {
+    issues.push("provider", "model");
+  } else if (!provider.models.includes(draft.model)) {
+    issues.push("model");
+  }
+  return issues;
+}
+
+/** Providers can arrive after the form mounts; the first one becomes the draft's default. */
+export function adoptDefaultProvider(
+  draft: AgentDraft,
+  providerOptions: ReadonlyArray<ProviderOption>,
+): AgentDraft {
+  if (providerOptions.length === 0 || draft.providerInstanceId !== "") return draft;
+  const first = providerOptions[0]!;
+  return {
+    ...draft,
+    providerInstanceId: first.id,
+    providerLabel: first.label,
+    model: draft.model || first.models[0] || "",
+  };
+}
+
 export function initialAgentDraft(
   defaultProvider: ProviderOption | undefined,
   overrides: Partial<AgentDraft> = {},
