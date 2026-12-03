@@ -26,7 +26,11 @@ vi.mock("~/localApi", () => ({
   readLocalApi: () => readLocalApiMock(),
 }));
 
-import { confirmTerminalClose, isTerminalCloseConfirmPending } from "./terminalCloseConfirm";
+import {
+  closeTerminalsAfterConfirm,
+  confirmTerminalClose,
+  isTerminalCloseConfirmPending,
+} from "./terminalCloseConfirm";
 
 describe("terminal close confirmation", () => {
   beforeEach(() => {
@@ -82,6 +86,49 @@ describe("terminal close confirmation", () => {
     await expect(confirmTerminalClose(["Terminal 1"])).resolves.toBe(false);
     expect(confirmMock).toHaveBeenCalledOnce();
     expect(isTerminalCloseConfirmPending()).toBe(false);
+  });
+
+  describe("closeTerminalsAfterConfirm", () => {
+    it("asks once with every label and closes when confirmed", async () => {
+      confirmMock.mockResolvedValue(true);
+      const close = vi.fn();
+
+      await expect(closeTerminalsAfterConfirm(["Terminal 1", "Terminal 2"], close)).resolves.toBe(
+        true,
+      );
+      expect(confirmMock).toHaveBeenCalledOnce();
+      expect(confirmMock.mock.calls[0]![0]).toContain('"Terminal 1", "Terminal 2"');
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    it("keeps everything open when the user cancels", async () => {
+      confirmMock.mockResolvedValue(false);
+      const close = vi.fn();
+
+      await expect(closeTerminalsAfterConfirm(["Terminal 1", "Terminal 2"], close)).resolves.toBe(
+        false,
+      );
+      expect(close).not.toHaveBeenCalled();
+    });
+
+    it("closes without asking when the setting is off", async () => {
+      settingsMock.confirmTerminalClose = false;
+      const close = vi.fn();
+
+      await expect(closeTerminalsAfterConfirm(["Terminal 1", "Terminal 2"], close)).resolves.toBe(
+        true,
+      );
+      expect(confirmMock).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledOnce();
+    });
+
+    it("closes without asking when there is no terminal", async () => {
+      const close = vi.fn();
+
+      await expect(closeTerminalsAfterConfirm([], close)).resolves.toBe(true);
+      expect(confirmMock).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledOnce();
+    });
   });
 
   it("clears pending state and resolves false when the dialog rejects", async () => {
