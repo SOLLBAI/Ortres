@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -14,7 +14,7 @@ function session(
 ): TeamSession {
   return {
     color: "#5b8cff",
-    runtime: "Codex · gpt-5",
+    runtime: "Codex Â· gpt-5",
     status: "running",
     taskTitle: "API login",
     progress: 60,
@@ -28,7 +28,7 @@ function groupRow(
 ): ConversationRow {
   return {
     kind: "group",
-    subtitle: "2 members • 1 tasks",
+    subtitle: "2 members â€¢ 1 tasks",
     color: "#5b8cff",
     status: "running",
     favorite: false,
@@ -36,7 +36,19 @@ function groupRow(
   };
 }
 
-function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn()) {
+function agentRow(
+  overrides: Partial<ConversationRow> & Pick<ConversationRow, "key" | "id" | "name">,
+): ConversationRow {
+  return {
+    kind: "agent",
+    subtitle: "Designer",
+    color: "#5b8cff",
+    status: "idle",
+    favorite: false,
+    ...overrides,
+  };
+}
+function list(rows: ReadOnlyArray<ConversationRow>, onOpenSession = vi.fn()) {
   return (
     <AgentsConversationList
       rows={rows}
@@ -129,4 +141,64 @@ it("hides the nested list when no agent is working", async () => {
   expect(screen.container.textContent).toContain("Development Team");
   expect(screen.container.textContent).not.toContain("API login");
   expect(screen.container.querySelector("button[aria-expanded]")).toBeNull();
+});
+
+it("shows a tooltip that matches each add button's label without blocking the click", async () => {
+  const onNewAgent = vi.fn();
+  const onNewTeam = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={onNewAgent}
+      onNewTeam={onNewTeam}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+    />,
+  );
+
+  const addAgent = screen.getByRole("button", { name: "New agent" });
+  await userEvent.hover(addAgent);
+  await expect.element(page.getByText("New agent", { exact: true })).toBeVisible();
+  await userEvent.click(addAgent);
+  expect(onNewAgent).toHaveBeenCalledOnce();
+
+  const addTeam = screen.getByRole("button", { name: "New agent team" });
+  await userEvent.hover(addTeam);
+  await expect.element(page.getByText("New agent team", { exact: true })).toBeVisible();
+  await userEvent.click(addTeam);
+  expect(onNewTeam).toHaveBeenCalledOnce();
+});
+
+it("shows the same tooltip on keyboard focus", async () => {
+  await using screen = await render(list([]));
+
+  screen.getByRole("textbox").element().focus();
+  await userEvent.keyboard("{Tab}");
+
+  await expect.element(screen.getByRole("button", { name: "New agent" })).toHaveFocus();
+  await expect.element(page.getByText("New agent", { exact: true })).toBeVisible();
+});
+
+it("renders a custom emoji avatar in place of the initials", async () => {
+  await using screen = await render(
+    list([agentRow({ key: "agent:fox", id: "fox", name: "Fox Agent", avatar: "🦊" })]),
+  );
+
+  await expect.element(screen.getByText("🦊")).toBeVisible();
+});
+
+it("renders an uploaded image avatar in a circle", async () => {
+  const image =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  await using screen = await render(
+    list([agentRow({ key: "agent:image", id: "image", name: "Image Agent", avatar: image })]),
+  );
+
+  const avatar = screen.container.querySelector('img[alt=""]');
+  expect(avatar).not.toBeNull();
+  expect(avatar!.getAttribute("src")).toBe(image);
+  expect(avatar!.parentElement?.className).toContain("rounded-full");
 });

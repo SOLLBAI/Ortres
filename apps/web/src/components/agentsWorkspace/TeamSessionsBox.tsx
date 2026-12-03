@@ -81,7 +81,12 @@ export function TeamSessionsBox({
                   onClick={() => onOpen(session.agentId)}
                 >
                   <span className="relative">
-                    <AgentAvatar name={session.name} color={session.color} size="sm" />
+                    <AgentAvatar
+                      name={session.name}
+                      color={session.color}
+                      avatar={session.avatar}
+                      size="sm"
+                    />
                     <span className="absolute -end-0.5 -bottom-0.5 rounded-full bg-background p-px">
                       <StatusDot status={session.status} />
                     </span>

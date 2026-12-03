@@ -17,7 +17,12 @@ import {
   teamDraftProblems,
   type TeamMemberEntry,
 } from "./teamDraft";
-import { ROLE_COLORS, type WorkspaceAgent, type WorkspaceGroup } from "./types";
+import {
+  ROLE_COLORS,
+  type DeputyDecisionPolicy,
+  type WorkspaceAgent,
+  type WorkspaceGroup,
+} from "./types";
 
 const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
 
@@ -65,9 +70,17 @@ export function CreateTeamForm({
     ),
   );
   const [deputyKey, setDeputyKey] = useState<string | null>(() => members[0]?.key ?? null);
+  const [decidePolicy, setDecidePolicy] = useState<DeputyDecisionPolicy>("balanced");
 
   const effectiveDeputy = normalizeDeputy(members, deputyKey);
-  const draft = { name, description, color, members, deputyKey: effectiveDeputy };
+  const draft = {
+    name,
+    description,
+    color,
+    members,
+    deputyKey: effectiveDeputy,
+    decidePolicy,
+  };
   const problems = teamDraftProblems(draft);
 
   const setMemberList = (next: ReadonlyArray<TeamMemberEntry>) => {
@@ -231,6 +244,62 @@ export function CreateTeamForm({
                 members for you.
               </T>
             </p>
+          </section>
+
+          <section className="grid gap-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className={LABEL_CLASS}>
+                <T>Deputy questions</T>
+              </span>
+              <span className="text-3xs text-muted-foreground">
+                <T>How much the deputy decides before asking you</T>
+              </span>
+            </div>
+            <div className="grid gap-1.5 sm:grid-cols-3">
+              {(
+                [
+                  {
+                    value: "decide",
+                    label: gt("Decide and report"),
+                    hint: gt("The deputy answers work questions and tells you what it chose."),
+                  },
+                  {
+                    value: "balanced",
+                    label: gt("Ask when unsure"),
+                    hint: gt("The deputy decides when it can and asks you otherwise."),
+                  },
+                  {
+                    value: "ask",
+                    label: gt("Ask me first"),
+                    hint: gt(
+                      "The deputy asks you before answering questions that change the plan.",
+                    ),
+                  },
+                ] as const satisfies ReadonlyArray<{
+                  value: DeputyDecisionPolicy;
+                  label: string;
+                  hint: string;
+                }>
+              ).map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={decidePolicy === option.value}
+                  className={cn(
+                    "rounded-md border border-border px-2.5 py-2 text-left transition-colors",
+                    decidePolicy === option.value
+                      ? "border-primary/60 bg-primary/5"
+                      : "hover:bg-muted/50",
+                  )}
+                  onClick={() => setDecidePolicy(option.value)}
+                >
+                  <span className="block text-2xs font-medium">{option.label}</span>
+                  <span className="mt-0.5 block text-3xs leading-relaxed text-muted-foreground">
+                    {option.hint}
+                  </span>
+                </button>
+              ))}
+            </div>
           </section>
 
           <TeamMemberPicker

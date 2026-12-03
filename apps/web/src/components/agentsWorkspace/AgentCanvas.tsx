@@ -35,6 +35,7 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { cn } from "~/lib/utils";
+import { isImageAvatar } from "./avatar";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
@@ -163,16 +164,23 @@ function AgentCard({
       />
       <div className="flex min-w-0 items-start gap-2 px-3 pt-2">
         <span
-          className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg text-3xs font-semibold text-foreground"
+          className={cn(
+            "mt-0.5 grid size-7 shrink-0 place-items-center overflow-hidden text-3xs font-semibold text-foreground",
+            agent.avatar === undefined ? "rounded-lg" : "rounded-full",
+          )}
           style={{ backgroundColor: `color-mix(in srgb, ${agent.color} 28%, var(--card))` }}
         >
-          {agent.name.slice(0, 2).toUpperCase()}
+          {agent.avatar === undefined ? (
+            agent.name.slice(0, 2).toUpperCase()
+          ) : isImageAvatar(agent.avatar) ? (
+            <img src={agent.avatar} alt="" className="size-full object-cover" />
+          ) : (
+            <span className="text-base">{agent.avatar}</span>
+          )}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
-            <h3 className="min-w-0 truncate text-[13px] font-semibold text-foreground">
-              {agent.name}
-            </h3>
+            <h3 className="min-w-0 truncate text-sm font-semibold text-foreground">{agent.name}</h3>
             {connectSource ? (
               <span className="rounded bg-muted px-1 text-4xs uppercase tracking-wider text-muted-foreground">
                 <T>source</T>
@@ -646,18 +654,46 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
               if (!source || !target) return null;
               const dimmed =
                 props.dependenciesOnly && edge.kind !== "dependency" && edge.kind !== "result";
-              const isResult = edge.kind === "result";
+              const path = edgePath(source, target);
               return (
-                <g key={edge.id} className="pointer-events-auto" opacity={dimmed ? 0.18 : 0.95}>
+                <g
+                  key={edge.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={gt("Remove link from {source} to {target}", {
+                    source: source.name,
+                    target: target.name,
+                  })}
+                  className="pointer-events-auto cursor-pointer outline-none"
+                  opacity={dimmed ? 0.18 : 0.95}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onDeleteEdge(edge.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    props.onDeleteEdge(edge.id);
+                  }}
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
+                  {/* A wide transparent stroke makes a thin link easy to hit; the visible path does not catch pointers. */}
                   <path
-                    d={edgePath(source, target)}
+                    d={path}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={18}
+                    pointerEvents="stroke"
+                  />
+                  <path
+                    d={path}
                     fill="none"
                     stroke={EDGE_COLORS[edge.kind]}
-                    strokeWidth={edge.kind === "dependency" ? 2 : 1.6}
+                    strokeWidth={edge.kind === "dependency" ? 2.4 : 2}
                     strokeDasharray={edge.kind === "communication" ? "5 6" : undefined}
                     markerEnd={`url(#arrow-${edge.kind})`}
+                    pointerEvents="none"
                   />
-                  {isResult ? null : null}
                 </g>
               );
             })}
@@ -669,8 +705,8 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                   viewBox="0 0 10 10"
                   refX="8"
                   refY="5"
-                  markerWidth="7"
-                  markerHeight="7"
+                  markerWidth="8"
+                  markerHeight="8"
                   orient="auto-start-reverse"
                 >
                   <path d="M 0 0 L 10 5 L 0 10 z" fill={EDGE_COLORS[kind]} />

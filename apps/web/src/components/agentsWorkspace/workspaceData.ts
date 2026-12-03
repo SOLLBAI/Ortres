@@ -111,6 +111,7 @@ export function createAgent(input: {
   specialization?: string;
   description?: string;
   favorite?: boolean;
+  avatar?: string;
   instructions?: string;
   status?: AgentStatus;
   providerInstanceId?: string;
@@ -142,6 +143,7 @@ export function createAgent(input: {
     specialization: input.specialization ?? "",
     description: input.description ?? input.specialization ?? "",
     favorite: input.favorite ?? false,
+    avatar: input.avatar,
     instructions: input.instructions ?? "",
     status: input.status ?? "idle",
     progress: input.progress ?? 0,

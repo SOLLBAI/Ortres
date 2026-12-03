@@ -19,6 +19,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { AGENT_STATUS_LABELS, AGENT_STATUS_TONES, type WorkspaceAgent } from "./types";
+import { AvatarPicker } from "./AvatarPicker";
 import { executionModeOptions, memoryOptions } from "./workspaceData";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
@@ -467,6 +468,17 @@ export function AgentInspector(props: AgentInspectorProps) {
                   onValueChange={(value) => props.onUpdate({ name: value })}
                 />
               </Field>
+              <div className="grid gap-1">
+                <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                  {gt("Avatar")}
+                </span>
+                <AvatarPicker
+                  name={agent.name}
+                  color={agent.color}
+                  value={agent.avatar}
+                  onChange={(avatar) => props.onUpdate({ avatar })}
+                />
+              </div>
               <Field label={gt("Role")}>
                 <Input
                   size="sm"

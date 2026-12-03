@@ -106,6 +106,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.tasksCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.tasksUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.tasksSetStatus]: AuthOrchestrationOperateScope,
+  [WS_METHODS.tasksClaim]: AuthOrchestrationOperateScope,
+  [WS_METHODS.tasksConfirm]: AuthOrchestrationOperateScope,
   [WS_METHODS.tasksAssign]: AuthOrchestrationOperateScope,
   [WS_METHODS.tasksAddUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.tasksDelete]: AuthOrchestrationOperateScope,
