@@ -21,6 +21,7 @@ import {
   type WorkspaceMessage,
   type WorkspaceViewport,
 } from "./types";
+import { enforceTeamManagers } from "./teamManager";
 import { loadWorkspace, newId, nowIso, saveWorkspace } from "./workspaceData";
 
 export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
@@ -61,54 +62,62 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
   const stats = useMemo(() => workspaceStats(state), [state]);
 
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
-    setState((current) => ({
-      ...current,
-      agents: current.agents.map((agent) =>
-        agent.id === id ? { ...agent, ...patch, updatedAt: nowIso() } : agent,
-      ),
-      updatedAt: nowIso(),
-    }));
+    setState((current) =>
+      enforceTeamManagers({
+        ...current,
+        agents: current.agents.map((agent) =>
+          agent.id === id ? { ...agent, ...patch, updatedAt: nowIso() } : agent,
+        ),
+        updatedAt: nowIso(),
+      }),
+    );
   }, []);
 
   const addAgent = useCallback((agent: WorkspaceAgent) => {
-    setState((current) => ({
-      ...current,
-      agents: [...current.agents, agent],
-      ...(agent.parentId === null
-        ? {}
-        : {
-            edges: [
-              ...current.edges,
-              {
-                id: newId(),
-                source: agent.parentId,
-                target: agent.id,
-                kind: "delegation" as const,
-                condition: "always" as const,
-              },
-            ],
-          }),
-      updatedAt: nowIso(),
-    }));
+    setState((current) =>
+      enforceTeamManagers({
+        ...current,
+        agents: [...current.agents, agent],
+        ...(agent.parentId === null
+          ? {}
+          : {
+              edges: [
+                ...current.edges,
+                {
+                  id: newId(),
+                  source: agent.parentId,
+                  target: agent.id,
+                  kind: "delegation" as const,
+                  condition: "always" as const,
+                },
+              ],
+            }),
+        updatedAt: nowIso(),
+      }),
+    );
     setSelectedIds(new Set([agent.id]));
     setActiveAgentId(agent.id);
   }, []);
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
     const removed = new Set(ids);
-    setState((current) => ({
-      ...current,
-      agents: current.agents
-        .filter((agent) => !removed.has(agent.id))
-        .map((agent) =>
-          agent.parentId !== null && removed.has(agent.parentId)
-            ? { ...agent, parentId: null }
-            : agent,
+    setState((current) =>
+      enforceTeamManagers({
+        ...current,
+        agents: current.agents
+          .filter((agent) => !removed.has(agent.id))
+          .map((agent) =>
+            agent.parentId !== null && removed.has(agent.parentId)
+              ? { ...agent, parentId: null }
+              : agent,
+          ),
+        edges: current.edges.filter(
+          (edge) => !removed.has(edge.source) && !removed.has(edge.target),
         ),
-      edges: current.edges.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target)),
-      tasks: current.tasks.filter((task) => !removed.has(task.agentId)),
-      updatedAt: nowIso(),
-    }));
+        tasks: current.tasks.filter((task) => !removed.has(task.agentId)),
+        updatedAt: nowIso(),
+      }),
+    );
     setSelectedIds(new Set());
     setActiveAgentId((current) => (current !== null && removed.has(current) ? null : current));
   }, []);
@@ -175,22 +184,26 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
 
   const groupAgents = useCallback((ids: ReadonlyArray<string>, name: string, color: string) => {
     const group: WorkspaceGroup = { id: newId(), name, color, collapsed: false };
-    setState((current) => ({
-      ...current,
-      groups: [...current.groups, group],
-      agents: current.agents.map((agent) =>
-        ids.includes(agent.id) ? { ...agent, groupId: group.id } : agent,
-      ),
-      updatedAt: nowIso(),
-    }));
+    setState((current) =>
+      enforceTeamManagers({
+        ...current,
+        groups: [...current.groups, group],
+        agents: current.agents.map((agent) =>
+          ids.includes(agent.id) ? { ...agent, groupId: group.id } : agent,
+        ),
+        updatedAt: nowIso(),
+      }),
+    );
   }, []);
 
   const updateGroup = useCallback((id: string, patch: Partial<WorkspaceGroup>) => {
-    setState((current) => ({
-      ...current,
-      groups: current.groups.map((group) => (group.id === id ? { ...group, ...patch } : group)),
-      updatedAt: nowIso(),
-    }));
+    setState((current) =>
+      enforceTeamManagers({
+        ...current,
+        groups: current.groups.map((group) => (group.id === id ? { ...group, ...patch } : group)),
+        updatedAt: nowIso(),
+      }),
+    );
   }, []);
 
   const removeGroup = useCallback((id: string) => {
@@ -283,27 +296,29 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
     (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
       const group = input.group;
       const memberIds = new Set(input.agents.map((agent) => agent.id));
-      setState((current) => ({
-        ...current,
-        groups: [...current.groups, group],
-        agents: [
-          ...current.agents,
-          ...input.agents.map((agent) => ({ ...agent, groupId: group.id })),
-        ],
-        edges: [
-          ...current.edges,
-          ...input.agents
-            .filter((agent) => agent.id !== input.leaderId)
-            .map((agent) => ({
-              id: newId(),
-              source: input.leaderId,
-              target: agent.id,
-              kind: "delegation" as const,
-              condition: "always" as const,
-            })),
-        ],
-        updatedAt: nowIso(),
-      }));
+      setState((current) =>
+        enforceTeamManagers({
+          ...current,
+          groups: [...current.groups, group],
+          agents: [
+            ...current.agents,
+            ...input.agents.map((agent) => ({ ...agent, groupId: group.id })),
+          ],
+          edges: [
+            ...current.edges,
+            ...input.agents
+              .filter((agent) => agent.id !== input.leaderId)
+              .map((agent) => ({
+                id: newId(),
+                source: input.leaderId,
+                target: agent.id,
+                kind: "delegation" as const,
+                condition: "always" as const,
+              })),
+          ],
+          updatedAt: nowIso(),
+        }),
+      );
       setSelectedIds(new Set(memberIds));
       setActiveAgentId(input.leaderId);
     },
