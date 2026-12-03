@@ -2417,7 +2417,6 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.tasksSubscribe]: (_input) => taskList.subscribeList(_input),
         [WS_METHODS.tasksGetDetail]: (input) => taskList.detail(input),
-        [WS_METHODS.tasksCalendar]: (input) => taskList.calendar(input),
         [WS_METHODS.tasksCreate]: (input) =>
           Effect.annotateCurrentSpan({ "task.id": input.id ?? "new" }).pipe(
             Effect.andThen(taskList.create(input)),
