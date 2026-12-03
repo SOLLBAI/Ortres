@@ -139,6 +139,7 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as AgentProfiles from "./agentProfiles/AgentProfileService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TaskList from "./tasks/TaskService.ts";
+import * as TeamWorkspaces from "./team/TeamWorkspaceService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -950,6 +951,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   AgentProfiles.layerEmpty,
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Layer.mock(TaskList.TaskService)({}),
+  Layer.mock(TeamWorkspaces.TeamWorkspaceService)({}),
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),

@@ -111,6 +111,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.tasksAssign]: AuthOrchestrationOperateScope,
   [WS_METHODS.tasksAddUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.tasksDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.teamWorkspaceGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.teamWorkspaceSave]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

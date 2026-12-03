@@ -524,6 +524,12 @@ import {
   TaskUpdateActionInput,
   TaskUpdateInput,
 } from "./tasks.ts";
+import {
+  TeamWorkspaceError,
+  TeamWorkspaceGetInput,
+  TeamWorkspaceResult,
+  TeamWorkspaceSaveInput,
+} from "./teamWorkspace.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   ProjectCloneActionInput,
@@ -765,6 +771,9 @@ export const WS_METHODS = {
   tasksAssign: "tasks.assign",
   tasksAddUpdate: "tasks.addUpdate",
   tasksDelete: "tasks.delete",
+
+  teamWorkspaceGet: "teamWorkspace.get",
+  teamWorkspaceSave: "teamWorkspace.save",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2781,6 +2790,18 @@ const WsTasksDeleteRpc = Rpc.make(WS_METHODS.tasksDelete, {
   error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
 });
 
+const WsTeamWorkspaceGetRpc = Rpc.make(WS_METHODS.teamWorkspaceGet, {
+  payload: TeamWorkspaceGetInput,
+  success: TeamWorkspaceResult,
+  error: Schema.Union([TeamWorkspaceError, EnvironmentAuthorizationError]),
+});
+
+const WsTeamWorkspaceSaveRpc = Rpc.make(WS_METHODS.teamWorkspaceSave, {
+  payload: TeamWorkspaceSaveInput,
+  success: TeamWorkspaceResult,
+  error: Schema.Union([TeamWorkspaceError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2937,6 +2958,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsTasksAssignRpc,
   WsTasksAddUpdateRpc,
   WsTasksDeleteRpc,
+  WsTeamWorkspaceGetRpc,
+  WsTeamWorkspaceSaveRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

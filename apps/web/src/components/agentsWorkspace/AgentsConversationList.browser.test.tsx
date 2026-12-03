@@ -48,7 +48,7 @@ function agentRow(
     ...overrides,
   };
 }
-function list(rows: ReadOnlyArray<ConversationRow>, onOpenSession = vi.fn()) {
+function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn()) {
   return (
     <AgentsConversationList
       rows={rows}

@@ -19,7 +19,7 @@ export interface ConversationRow {
   readonly subtitle: string;
   readonly color: string;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
-  readonly avatar?: string;
+  readonly avatar?: string | undefined;
   readonly status: AgentStatus;
   readonly favorite: boolean;
   readonly lastMessageAt?: string;

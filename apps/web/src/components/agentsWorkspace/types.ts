@@ -22,7 +22,7 @@ export interface WorkspaceAgent {
   readonly description?: string;
   readonly favorite?: boolean;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
-  readonly avatar?: string;
+  readonly avatar?: string | undefined;
   /** The agent profile this agent was saved as, so threads can start with it. */
   readonly profileId?: string;
   readonly instructions: string;
@@ -77,7 +77,7 @@ export interface WorkspaceGroup {
   readonly decidePolicy?: DeputyDecisionPolicy;
   readonly favorite?: boolean;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
-  readonly avatar?: string;
+  readonly avatar?: string | undefined;
   readonly collapsed: boolean;
 }
 

@@ -55,6 +55,7 @@ export function AgentsWorkspaceProvider({
   children: ReactNode;
 }) {
   const workspace = useAgentsWorkspace({
+    environmentId: project.environmentId,
     projectId: project.id,
     workspaceRoot: project.workspaceRoot,
   });

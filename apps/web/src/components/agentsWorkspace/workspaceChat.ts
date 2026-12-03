@@ -269,7 +269,7 @@ export interface TeamSession {
   readonly name: string;
   readonly color: string;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
-  readonly avatar?: string;
+  readonly avatar?: string | undefined;
   /** Harness (or provider) and model, e.g. "Codex · gpt-5". */
   readonly runtime: string;
   readonly status: AgentStatus;

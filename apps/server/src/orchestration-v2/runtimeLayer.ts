@@ -66,6 +66,7 @@ import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TaskList from "../tasks/TaskService.ts";
+import * as TeamWorkspaces from "../team/TeamWorkspaceService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -348,6 +349,9 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
 // The task list reads and writes only SQLite and the random id source, so it needs no
 // orchestration dependency of its own; the migration runs with the shared database.
 const layerTaskListProvided = TaskList.layer.pipe(Layer.provide(layerEventInfrastructure));
+const layerTeamWorkspacesProvided = TeamWorkspaces.layer.pipe(
+  Layer.provide(layerEventInfrastructure),
+);
 const layerScratchThreadPromotionProvided = ScratchThreadPromotion.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -443,6 +447,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerScheduledTaskProvided,
   layerTaskListProvided,
+  layerTeamWorkspacesProvided,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,

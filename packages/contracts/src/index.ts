@@ -75,6 +75,7 @@ export * from "./usage.ts";
 export * from "./scheduledTask.ts";
 export * from "./agentProfile.ts";
 export * from "./tasks.ts";
+export * from "./teamWorkspace.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";
