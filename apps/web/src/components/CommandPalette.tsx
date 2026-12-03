@@ -61,6 +61,7 @@ import {
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -74,6 +75,7 @@ import {
   FolderPlusIcon,
   MessageSquareDashedIcon,
   LinkIcon,
+  ListTodoIcon,
   MessageSquareIcon,
   LayersIcon,
   PaletteIcon,
@@ -86,6 +88,7 @@ import {
   PlugIcon,
   RotateCwIcon,
   SquarePenIcon,
+  StoreIcon,
   TextSearchIcon,
   UserPlusIcon,
   WorkflowIcon,
@@ -1872,6 +1875,39 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "usage.open",
     run: async () => {
       await navigate({ to: "/usage" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:agents",
+    searchTerms: ["agents", "agent workspace", "team", "ai team"],
+    title: gt("Open agents"),
+    icon: <BotIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/agents" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:marketplace",
+    searchTerms: ["marketplace", "store", "install", "tools", "skills", "mcp", "resources"],
+    title: gt("Open marketplace"),
+    icon: <StoreIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/marketplace" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:tasks",
+    searchTerms: ["tasks", "task", "to-do list", "todo", "to do", "checklist"],
+    title: gt("Open tasks"),
+    icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/tasks" });
     },
   });
 

@@ -1936,6 +1936,9 @@
   "98241dab6d29b17e": "Use M3 Code in another app (MCP)",
   "6050f22f63e2bcb5": "Abrir flujos de trabajo",
   "a0cc19e60dd99851": "Abrir uso",
+  "e5fbed9da4213214": "Abrir agentes",
+  "7e61224b7407ef07": "Abrir Marketplace",
+  "d3391f7c2058691c": "Abrir tareas",
   "46694969044eee98": "Enfocar la siguiente área de trabajo",
   "0a1011328ba42eef": "Enfocar el área de trabajo anterior",
   "d02a0d93bc3f4630": "Use a local model",
@@ -3711,10 +3714,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ],
+      "c": [" ", "en el ordenador que abrió esta página"],
       "i": 2,
       "t": "span"
     }
@@ -3726,10 +3726,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ],
+      "c": [" ", "· quien lo ejecute obtiene este acceso"],
       "i": 2,
       "t": "span"
     }

@@ -1936,6 +1936,9 @@
   "98241dab6d29b17e": "Use M3 Code in another app (MCP)",
   "6050f22f63e2bcb5": "Open workflows",
   "a0cc19e60dd99851": "Open usage",
+  "e5fbed9da4213214": "Open agents",
+  "7e61224b7407ef07": "Open marketplace",
+  "d3391f7c2058691c": "Open tasks",
   "46694969044eee98": "Focus Next Workspace Area",
   "0a1011328ba42eef": "Focus Previous Workspace Area",
   "d02a0d93bc3f4630": "Use a local model",
@@ -3713,10 +3716,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "on the computer that opened this page"
-      ]
+      "c": [" ", "on the computer that opened this page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3728,10 +3728,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· whoever runs it gets this access"
-      ]
+      "c": [" ", "· whoever runs it gets this access"]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",

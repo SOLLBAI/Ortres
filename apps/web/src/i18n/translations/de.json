@@ -1935,6 +1935,9 @@
   "98241dab6d29b17e": "Use M3 Code in another app (MCP)",
   "6050f22f63e2bcb5": "Workflows öffnen",
   "a0cc19e60dd99851": "Nutzung öffnen",
+  "e5fbed9da4213214": "Agenten öffnen",
+  "7e61224b7407ef07": "Marketplace öffnen",
+  "d3391f7c2058691c": "Aufgaben öffnen",
   "46694969044eee98": "Nächsten Arbeitsbereich fokussieren",
   "0a1011328ba42eef": "Vorherigen Arbeitsbereich fokussieren",
   "d02a0d93bc3f4630": "Use a local model",
@@ -3712,10 +3715,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "auf dem Computer, der diese Seite geöffnet hat"
-      ],
+      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
       "i": 2,
       "t": "span"
     }
@@ -3727,10 +3727,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· wer es ausführt, erhält diesen Zugriff"
-      ],
+      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
       "i": 2,
       "t": "span"
     }

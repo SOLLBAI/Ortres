@@ -309,6 +309,22 @@ describe("CommandPalette open intents", () => {
     );
   });
 
+  it("opens the Agents, Marketplace and Tasks pages", async () => {
+    for (const [title, pathname] of [
+      ["Open agents", "/agents"],
+      ["Open marketplace", "/marketplace"],
+      ["Open tasks", "/tasks"],
+    ] as const) {
+      setup();
+      await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+      openCommandPalette({ query: title });
+      await page.getByRole("option", { name: new RegExp(`^${title}`) }).click();
+
+      await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(pathname));
+    }
+  });
+
   it("leaves a submenu only on a fresh, unmodified Backspace", async () => {
     setup({ projects: [makeProject("Acme"), makeProject("Beta")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
