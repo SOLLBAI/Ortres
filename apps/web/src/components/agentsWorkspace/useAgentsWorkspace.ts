@@ -25,6 +25,12 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
+import {
+  DELETED_TEAM_TTL_MS,
+  purgeDeletedGroups,
+  restoreGroup,
+  softDeleteGroup,
+} from "./teamDeletion";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
@@ -85,7 +91,8 @@ export function useAgentsWorkspace(input: {
         const parsed = parseWorkspaceState(result.value.state, input.projectId);
         // A team created before the first load finished is newer than the server copy.
         if (parsed !== null) {
-          setState((current) => (current === initialState.current ? parsed : current));
+          const ready = purgeDeletedGroups(parsed, Date.now());
+          setState((current) => (current === initialState.current ? ready : current));
         }
       } else if (result._tag === "Success") {
         void saveTeamWorkspaceRef.current({
@@ -144,9 +151,18 @@ export function useAgentsWorkspace(input: {
     return () => clearInterval(interval);
   }, [active]);
 
+  // A purge removes agents, so selection is projected onto the agents that still exist.
+  const selectedAgentIds = useMemo(() => {
+    const ids = new Set(state.agents.map((agent) => agent.id));
+    return new Set([...selectedIds].filter((id) => ids.has(id)));
+  }, [selectedIds, state.agents]);
+  const resolvedActiveAgentId =
+    activeAgentId !== null && state.agents.some((agent) => agent.id === activeAgentId)
+      ? activeAgentId
+      : null;
   const activeAgent = useMemo(
-    () => state.agents.find((agent) => agent.id === activeAgentId) ?? null,
-    [activeAgentId, state.agents],
+    () => state.agents.find((agent) => agent.id === resolvedActiveAgentId) ?? null,
+    [resolvedActiveAgentId, state.agents],
   );
   const stats = useMemo(() => workspaceStats(state), [state]);
 
@@ -304,16 +320,29 @@ export function useAgentsWorkspace(input: {
     );
   }, []);
 
+  /** Soft-deletes the team; its members stay attached until the undo window ends. */
   const removeGroup = useCallback((id: string) => {
-    setState((current) => ({
-      ...current,
-      groups: current.groups.filter((group) => group.id !== id),
-      agents: current.agents.map((agent) =>
-        agent.groupId === id ? { ...agent, groupId: null } : agent,
-      ),
-      updatedAt: nowIso(),
-    }));
+    setState((current) => softDeleteGroup(current, id));
   }, []);
+
+  const undoRemoveGroup = useCallback((id: string) => {
+    setState((current) => restoreGroup(current, id));
+  }, []);
+
+  // Purge expired teams the moment the countdown ends while the workspace is open.
+  useEffect(() => {
+    const deadlines = state.groups
+      .filter((group) => group.deletedAt !== undefined)
+      .map((group) => Date.parse(group.deletedAt!))
+      .filter((value) => Number.isFinite(value))
+      .map((value) => value + DELETED_TEAM_TTL_MS);
+    if (deadlines.length === 0) return;
+    const timer = setTimeout(
+      () => setState((current) => purgeDeletedGroups(current, Date.now())),
+      Math.max(0, Math.min(...deadlines) - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [state.groups]);
 
   const setViewport = useCallback((viewport: WorkspaceViewport) => {
     setState((current) => ({ ...current, viewport }));
@@ -404,9 +433,9 @@ export function useAgentsWorkspace(input: {
   return {
     state,
     stats,
-    selectedIds,
+    selectedIds: selectedAgentIds,
     activeAgent,
-    activeAgentId,
+    activeAgentId: resolvedActiveAgentId,
     inspectorTab,
     connectMode,
     showDependenciesOnly,
@@ -426,6 +455,7 @@ export function useAgentsWorkspace(input: {
     groupAgents,
     updateGroup,
     removeGroup,
+    undoRemoveGroup,
     setViewport,
     runSelected,
     toggleSelected,

@@ -93,7 +93,9 @@ export function AgentsWorkspaceProvider({
   const activeGroup = useMemo(
     () =>
       resolvedConversation?.kind === "group"
-        ? (workspace.state.groups.find((group) => group.id === resolvedConversation.id) ?? null)
+        ? (workspace.state.groups.find(
+            (group) => group.id === resolvedConversation.id && group.deletedAt === undefined,
+          ) ?? null)
         : null,
     [resolvedConversation, workspace.state.groups],
   );
@@ -125,7 +127,9 @@ export function AgentsWorkspaceProvider({
         selectOnly(next.id);
         return;
       }
-      const group = workspace.state.groups.find((candidate) => candidate.id === next.id);
+      const group = workspace.state.groups.find(
+        (candidate) => candidate.id === next.id && candidate.deletedAt === undefined,
+      );
       if (group === undefined) return;
       const groupMembers = teamMembers(group.id, workspace.state.agents);
       selectOnly(teamLeader(group, groupMembers)?.id ?? null);

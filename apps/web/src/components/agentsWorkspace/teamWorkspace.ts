@@ -4,7 +4,7 @@ import { teamTaskCount } from "./workspaceChat";
 import { newId } from "./workspaceData";
 
 /** Statuses that mean a member is still working, so the team cannot change shape. */
-export const TEAM_WORKING_STATUSES: ReadonlyArray<WorkspaceAgent["status"]> = [
+const TEAM_WORKING_STATUSES: ReadonlyArray<WorkspaceAgent["status"]> = [
   "running",
   "planning",
   "waiting",
