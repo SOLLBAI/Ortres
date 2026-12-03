@@ -1,10 +1,15 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Tests the scanner's read-only disk walk.
+import { ProjectId, type AgentAssetsProjectRoot } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { scanAgentAssets } from "./AgentAssetsScanner.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as AgentAssetsScanner from "./AgentAssetsScanner.ts";
 
 const createdRoots: string[] = [];
 
@@ -50,7 +55,7 @@ describe("scanAgentAssets", () => {
     // Skills installed in another harness must not leak into the app list.
     await writeSkill(NodePath.join(home, ".claude"), "other", "Other");
 
-    const result = await scanAgentAssets({
+    const result = await AgentAssetsScanner.scanAgentAssets({
       homeDirectory: home,
       dataDirectory,
       now: "2026-01-01T00:00:00.000Z",
@@ -86,7 +91,7 @@ describe("scanAgentAssets", () => {
       JSON.stringify({ mcpServers: { outside: { command: "npx outside" } } }),
     );
 
-    const result = await scanAgentAssets({
+    const result = await AgentAssetsScanner.scanAgentAssets({
       homeDirectory: home,
       dataDirectory,
       now: "2026-01-01T00:00:00.000Z",
@@ -104,7 +109,7 @@ describe("scanAgentAssets", () => {
     const home = await makeRoot();
     const dataDirectory = NodePath.join(home, ".t3");
 
-    const result = await scanAgentAssets({
+    const result = await AgentAssetsScanner.scanAgentAssets({
       homeDirectory: home,
       dataDirectory,
       now: "2026-01-01T00:00:00.000Z",
@@ -114,4 +119,81 @@ describe("scanAgentAssets", () => {
     expect(result.mcpServers).toEqual([]);
     expect(result.scannedPaths).toEqual([]);
   });
+});
+
+describe("AgentAssetsScanner.scan", () => {
+  async function makeProject(serverName: string): Promise<string> {
+    const root = await makeRoot();
+    await writeFile(
+      NodePath.join(root, ".mcp.json"),
+      JSON.stringify({ mcpServers: { [serverName]: { command: "node" } } }),
+    );
+    return root;
+  }
+
+  // A local folder spelled as a network path, so the test never contacts a host.
+  const networkSpelling = (root: string) =>
+    Effect.map(HostProcess.isWindows, (isWindows) => (isWindows ? `\\\\?\\${root}` : `//${root}`));
+
+  const scanProjects = (
+    knownWorkspaceRoots: ReadonlyArray<string>,
+    projectRoots: ReadonlyArray<AgentAssetsProjectRoot>,
+  ) =>
+    Effect.flatMap(AgentAssetsScanner.AgentAssetsScanner, (scanner) =>
+      scanner.scan({ projectRoots }),
+    ).pipe(
+      Effect.map((result) =>
+        result.mcpServers
+          .filter((server) => server.origin === "project")
+          .map((server) => server.name),
+      ),
+      Effect.provide(
+        AgentAssetsScanner.layer.pipe(
+          Layer.provide(
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              listShells: () =>
+                Effect.succeed(
+                  knownWorkspaceRoots.map((workspaceRoot, index) => ({
+                    id: ProjectId.make(`project-${index + 1}`),
+                    title: `Project ${index + 1}`,
+                    workspaceRoot,
+                    defaultModelSelection: null,
+                    scripts: [],
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  })),
+                ),
+            }),
+          ),
+        ),
+      ),
+    );
+
+  it.effect("scans a known project root and drops a path the environment does not know", () =>
+    Effect.gen(function* () {
+      const known = yield* Effect.promise(() => makeProject("known"));
+      const unknown = yield* Effect.promise(() => makeProject("unknown"));
+
+      const names = yield* scanProjects(
+        [known],
+        [
+          { path: `${known}${NodePath.sep}`, title: "Known" },
+          { path: unknown, title: "Unknown" },
+        ],
+      );
+
+      expect(names).toEqual(["known"]);
+    }),
+  );
+
+  it.effect("refuses a network path, even one registered as a project", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.promise(() => makeProject("network"));
+      const networkRoot = yield* networkSpelling(root);
+
+      const names = yield* scanProjects([networkRoot], [{ path: networkRoot, title: "Share" }]);
+
+      expect(names).toEqual([]);
+    }),
+  );
 });

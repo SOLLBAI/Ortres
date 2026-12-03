@@ -9,11 +9,13 @@ import {
   type AgentAssetsProjectRoot,
   type AgentAssetsResult,
 } from "@t3tools/contracts";
+import { isNetworkPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { importLibrarySkill, librarySkillsDirectory } from "./SkillLibrary.ts";
 
 const SKILL_FILE_NAME = "SKILL.md";
@@ -242,19 +244,37 @@ export class AgentAssetsScanner extends Context.Service<
 
 export const layer = Layer.effect(
   AgentAssetsScanner,
-  Effect.sync(() => {
+  Effect.gen(function* () {
     const homeDirectory = NodeOS.homedir();
+    const projectStore = yield* ProjectStore.ProjectStoreV2;
     const scan = Effect.fn("AgentAssetsScanner.scan")(function* (input?: {
       readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
     }) {
       const now = DateTime.formatIso(yield* DateTime.now);
-      return yield* Effect.promise(() =>
-        scanAgentAssets({
-          homeDirectory,
-          now,
-          ...(input?.projectRoots === undefined ? {} : { projectRoots: input.projectRoots }),
-        }),
+      const requested = input?.projectRoots ?? [];
+      // A client names projects; only the environment's own roots are read, never the path as sent.
+      // A stale or unknown root is dropped, and a root on a network share is never read, because
+      // Windows signs in to its host with the user's NTLM credentials.
+      const projects =
+        requested.length === 0
+          ? []
+          : yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
+      const known = new Map(
+        projects
+          .filter((project) => !isNetworkPath(project.workspaceRoot))
+          .map(
+            (project) =>
+              [
+                normalizeProjectPathForComparison(project.workspaceRoot),
+                { path: project.workspaceRoot, title: project.title },
+              ] as const,
+          ),
       );
+      const projectRoots = requested.flatMap((root) => {
+        const project = known.get(normalizeProjectPathForComparison(root.path));
+        return project === undefined ? [] : [project];
+      });
+      return yield* Effect.promise(() => scanAgentAssets({ homeDirectory, now, projectRoots }));
     });
     const installSkill = Effect.fn("AgentAssetsScanner.installSkill")(function* (
       directory: string,
