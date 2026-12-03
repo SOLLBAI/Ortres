@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { enforceTeamManagers } from "./teamManager";
+import { isGroupDeleted, isGroupDeletionExpired } from "./teamDeletion";
 import type { AgentsWorkspaceState, WorkspaceAgent } from "./types";
 import { newId, nowIso } from "./workspaceData";
 
@@ -48,5 +49,46 @@ export function workspaceSaveResult<A, E>(result: AtomCommandResult<A, E>): Work
   return {
     ok: false,
     message: error instanceof Error && error.message.trim().length > 0 ? error.message : null,
+  };
+}
+
+/**
+ * Soft-deletes a team without touching its agents, edges, tasks, messages or events. Repeating
+ * the delete is a no-op so a double confirmation cannot restart the undo window.
+ */
+export function deleteGroupFromWorkspace(
+  state: AgentsWorkspaceState,
+  id: string,
+  deletedAt: string = nowIso(),
+): AgentsWorkspaceState {
+  const group = state.groups.find((candidate) => candidate.id === id);
+  if (group === undefined || isGroupDeleted(group)) return state;
+  return {
+    ...state,
+    groups: state.groups.map((candidate) =>
+      candidate.id === id ? { ...candidate, deletedAt } : candidate,
+    ),
+    updatedAt: nowIso(),
+  };
+}
+
+/** Restores a team inside its one-hour window; an expired or repeated undo is a no-op. */
+export function undoDeleteGroupInWorkspace(
+  state: AgentsWorkspaceState,
+  id: string,
+  now: number = Date.now(),
+): AgentsWorkspaceState {
+  const group = state.groups.find((candidate) => candidate.id === id);
+  if (group === undefined || !isGroupDeleted(group) || isGroupDeletionExpired(group, now)) {
+    return state;
+  }
+  return {
+    ...state,
+    groups: state.groups.map((candidate) => {
+      if (candidate.id !== id) return candidate;
+      const { deletedAt: _deletedAt, ...rest } = candidate;
+      return rest;
+    }),
+    updatedAt: nowIso(),
   };
 }

@@ -34,9 +34,10 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
-import { startAgents } from "./orchestration";
+import { startAgents, workspaceStats } from "./orchestration";
 import { AGENT_STATUS_TONES, ROLE_COLORS } from "./types";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
+import { visibleWorkspaceState } from "./teamDeletion";
 import type { InspectorTab } from "./useAgentsWorkspace";
 import { createAgent } from "./workspaceData";
 
@@ -89,7 +90,13 @@ function ToolButton({
  * The original agent workspace designer (agent list, canvas toolbar, sessions bar, inspector),
  * shown inside the Design workflow mini window.
  */
-export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
+export function LegacyWorkflowDesigner({
+  onClose,
+  onDeleteGroup,
+}: {
+  onClose: () => void;
+  onDeleteGroup: (id: string, name: string) => void;
+}) {
   const gt = useGT();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
   const [query, setQuery] = useState("");
@@ -97,8 +104,11 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const navigate = useNavigate();
   const { project, workspace, providerOptions } = useAgentsWorkspaceContext();
+  const rawState = workspace.state;
+  const visibleState = visibleWorkspaceState(rawState);
+  const stats = workspaceStats(visibleState);
 
-  const filteredAgents = workspace.state.agents.filter((agent) => {
+  const filteredAgents = visibleState.agents.filter((agent) => {
     const needle = query.trim().toLowerCase();
     if (needle.length === 0) return true;
     return (
@@ -108,9 +118,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
     );
   });
 
-  const selectedAgents = workspace.state.agents.filter((agent) =>
-    workspace.selectedIds.has(agent.id),
-  );
+  const selectedAgents = visibleState.agents.filter((agent) => workspace.selectedIds.has(agent.id));
 
   // The designer edits the workflow, not the team: removing an agent here only drops its links.
   // Deleting a member stays an explicit action in its inspector or in Team Overview.
@@ -169,7 +177,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
 
   const createTeam = () => {
     const parentId = workspace.activeAgentId;
-    const base = workspace.state.agents.length;
+    const base = visibleState.agents.length;
     const roles = [
       ["Team Lead", "Coordinates the team and reports results."],
       ["Builder", "Implements the assigned slice."],
@@ -194,7 +202,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
       ids.push(agent.id);
       void workspace.addAgent(agent);
     });
-    workspace.groupAgents(ids, `${gt("Team")} ${workspace.state.groups.length + 1}`, "#5b8cff");
+    workspace.groupAgents(ids, `${gt("Team")} ${visibleState.groups.length + 1}`, "#5b8cff");
   };
 
   const createWorkflow = () => {
@@ -208,8 +216,8 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
     if (selectedAgents.length === 0) return;
     workspace.groupAgents(
       selectedAgents.map((agent) => agent.id),
-      `${gt("Team")} ${workspace.state.groups.length + 1}`,
-      ROLE_COLORS[workspace.state.groups.length % ROLE_COLORS.length]!,
+      `${gt("Team")} ${visibleState.groups.length + 1}`,
+      ROLE_COLORS[visibleState.groups.length % ROLE_COLORS.length]!,
     );
   };
 
@@ -218,7 +226,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
   };
 
   const toggleAllGroups = (collapsed: boolean) => {
-    workspace.state.groups.forEach((group) => workspace.updateGroup(group.id, { collapsed }));
+    visibleState.groups.forEach((group) => workspace.updateGroup(group.id, { collapsed }));
   };
 
   const runAgent = (id: string) => {
@@ -249,26 +257,26 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
                     <T>Agent Workspace</T>
                   </h1>
                   <p className="truncate text-3xs text-muted-foreground">
-                    {project.title} - {workspace.stats.total} {gt("agents")} -{" "}
-                    {workspace.stats.progress}% {gt("complete")}
+                    {project.title} - {stats.total} {gt("agents")} - {stats.progress}%{" "}
+                    {gt("complete")}
                   </p>
                 </div>
               </div>
               <div className="grid grid-cols-4 gap-1.5">
-                <Stat label={gt("Total")} value={workspace.stats.total} />
+                <Stat label={gt("Total")} value={stats.total} />
                 <Stat
                   label={gt("Running")}
-                  value={workspace.stats.running}
+                  value={stats.running}
                   tone={AGENT_STATUS_TONES.running}
                 />
                 <Stat
                   label={gt("Blocked")}
-                  value={workspace.stats.blocked}
+                  value={stats.blocked}
                   tone={AGENT_STATUS_TONES.blocked}
                 />
                 <Stat
                   label={gt("Done")}
-                  value={workspace.stats.completed}
+                  value={stats.completed}
                   tone={AGENT_STATUS_TONES.completed}
                 />
               </div>
@@ -284,7 +292,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
               <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
                 <div
                   className="h-full rounded-full bg-primary transition-[width] duration-500"
-                  style={{ width: `${workspace.stats.progress}%` }}
+                  style={{ width: `${stats.progress}%` }}
                 />
               </div>
             </div>
@@ -346,12 +354,12 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
                 <T>Teams</T>
               </p>
               <div className="grid gap-0.5">
-                {workspace.state.groups.length === 0 ? (
+                {visibleState.groups.length === 0 ? (
                   <p className="px-1 py-1 text-3xs text-muted-foreground">
                     <T>No teams yet. Select agents and create a team.</T>
                   </p>
                 ) : (
-                  workspace.state.groups.map((group) => (
+                  visibleState.groups.map((group) => (
                     <div
                       key={group.id}
                       className="flex items-center gap-1 rounded px-1 py-0.5 text-3xs hover:bg-muted/60"
@@ -369,17 +377,14 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
                         />
                         <span className="truncate text-muted-foreground">{group.name}</span>
                         <span className="text-muted-foreground">
-                          {
-                            workspace.state.agents.filter((agent) => agent.groupId === group.id)
-                              .length
-                          }
+                          {visibleState.agents.filter((agent) => agent.groupId === group.id).length}
                         </span>
                       </button>
                       <button
                         type="button"
                         aria-label={gt("Delete team {name}", { name: group.name })}
                         className="text-muted-foreground hover:text-destructive"
-                        onClick={() => workspace.removeGroup(group.id)}
+                        onClick={() => onDeleteGroup(group.id, group.name)}
                       >
                         <Trash2Icon className="size-3" />
                       </button>
@@ -393,7 +398,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
               <p className="px-1 pb-1 text-4xs uppercase tracking-widest text-muted-foreground">
                 <T>Activity</T>
               </p>
-              {workspace.state.events
+              {visibleState.events
                 .slice(-6)
                 .reverse()
                 .map((event) => (
@@ -467,7 +472,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
               <ToolButton
                 label={gt("Run")}
                 onClick={() => workspace.runSelected()}
-                disabled={workspace.state.agents.length === 0}
+                disabled={visibleState.agents.length === 0}
               >
                 <CirclePlayIcon className="size-3.5" />
               </ToolButton>
@@ -524,7 +529,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
                   <ZoomOutIcon className="size-3.5" />
                 </ToolButton>
                 <span className="w-9 text-center text-3xs text-muted-foreground">
-                  {Math.round(workspace.state.viewport.zoom * 100)}%
+                  {Math.round(visibleState.viewport.zoom * 100)}%
                 </span>
                 <ToolButton label={gt("Zoom in")} onClick={() => canvasRef.current?.zoomIn()}>
                   <ZoomInIcon className="size-3.5" />
@@ -534,7 +539,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
 
             <AgentCanvas
               ref={canvasRef}
-              state={workspace.state}
+              state={visibleState}
               selectedIds={workspace.selectedIds}
               activeAgentId={workspace.activeAgentId}
               connectMode={workspace.connectMode}
@@ -556,7 +561,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
               onSelect={workspace.toggleSelected}
               onSetViewport={workspace.setViewport}
               onToggleGroup={(id) => {
-                const group = workspace.state.groups.find((candidate) => candidate.id === id);
+                const group = visibleState.groups.find((candidate) => candidate.id === id);
                 if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
               }}
             />
@@ -565,7 +570,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
               <span className="shrink-0 text-4xs uppercase tracking-widest text-muted-foreground">
                 <T>Sessions</T>
               </span>
-              {workspace.state.agents.slice(0, 12).map((agent) => (
+              {visibleState.agents.slice(0, 12).map((agent) => (
                 <button
                   key={agent.id}
                   type="button"
@@ -587,7 +592,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
                 </button>
               ))}
               <span className="ml-auto shrink-0 text-4xs text-muted-foreground">
-                {workspace.stats.activeTasks} {gt("active tasks")}
+                {stats.activeTasks} {gt("active tasks")}
               </span>
             </div>
           </main>

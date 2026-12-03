@@ -30,6 +30,7 @@ export function TeamChat({
   onOpenTasks,
   onOpenAgent,
   onApplyMermaid,
+  readOnly = false,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -39,6 +40,7 @@ export function TeamChat({
   onOpenAgent: (agentId: string) => void;
   /** A team member replied with a ```mermaid workflow; apply it to the team's canvas. */
   onApplyMermaid?: ((code: string) => void) | undefined;
+  readOnly?: boolean;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState("");
@@ -52,6 +54,7 @@ export function TeamChat({
   const byId = new Map(members.map((member) => [member.id, member]));
 
   const send = () => {
+    if (readOnly) return;
     const text = draft.trim();
     if (text.length === 0) return;
     onSendMessage(text);
@@ -253,9 +256,15 @@ export function TeamChat({
           </div>
         ) : null}
 
+        {readOnly ? (
+          <p className="mb-1 rounded-md border border-border bg-muted/40 px-2 py-1 text-3xs text-muted-foreground">
+            <T>This team was deleted. Undo to restore it before sending messages.</T>
+          </p>
+        ) : null}
         <div className="flex items-end gap-1 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
           <Button
             aria-label={gt("Attach a file")}
+            disabled={readOnly}
             size="icon-sm"
             variant="ghost"
             onClick={() => fileRef.current?.click()}
@@ -276,7 +285,8 @@ export function TeamChat({
             ref={inputRef}
             rows={1}
             value={draft}
-            placeholder={gt("Message the team…")}
+            disabled={readOnly}
+            placeholder={readOnly ? gt("Read-only") : gt("Message the team…")}
             className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
             onChange={(event) => {
               setDraft(event.target.value);
@@ -314,6 +324,7 @@ export function TeamChat({
           />
           <Button
             aria-label={gt("Insert emoji")}
+            disabled={readOnly}
             size="icon-sm"
             variant="ghost"
             onClick={() => setDraft((current) => `${current}🙂`)}
@@ -324,7 +335,7 @@ export function TeamChat({
             aria-label={gt("Send message")}
             size="icon-sm"
             variant="default"
-            disabled={draft.trim().length === 0}
+            disabled={readOnly || draft.trim().length === 0}
             onClick={send}
           >
             <SendIcon className="size-4" />

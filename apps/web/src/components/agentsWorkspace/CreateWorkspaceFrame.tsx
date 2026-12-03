@@ -31,6 +31,7 @@ import {
   type AgentDraft,
 } from "./agentForm";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
+import { visibleWorkspaceState } from "./teamDeletion";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { CreateTeamForm } from "./CreateTeamForm";
@@ -80,6 +81,7 @@ export function CreateWorkspaceFrame({
   const navigate = useNavigate();
   const { workspace, providerOptions, marketplace, selectConversation } =
     useAgentsWorkspaceContext();
+  const visibleState = visibleWorkspaceState(workspace.state);
   const template = findWorkspaceTemplate(templateId);
   const initialKind: CreateKind = initialType ?? template?.kind ?? "agent";
   const firstRole = template?.roles[0] ?? "Project Manager";
@@ -327,7 +329,7 @@ export function CreateWorkspaceFrame({
 
         {kind === "team" ? (
           <CreateTeamForm
-            agents={workspace.state.agents}
+            agents={visibleState.agents}
             providerOptions={providerOptions}
             parentId={parentId ?? null}
             initialName={template?.kind === "team" ? messages(template.name) : ""}
@@ -728,14 +730,14 @@ export function CreateWorkspaceFrame({
                         <SelectTrigger size="sm">
                           <SelectValue>
                             {draft.parentId
-                              ? (workspace.state.agents.find((agent) => agent.id === draft.parentId)
+                              ? (visibleState.agents.find((agent) => agent.id === draft.parentId)
                                   ?.name ?? gt("Parent agent"))
                               : gt("Root agent")}
                           </SelectValue>
                         </SelectTrigger>
                         <SelectPopup>
                           <SelectItem value="root">{gt("Root agent")}</SelectItem>
-                          {workspace.state.agents.map((agent) => (
+                          {visibleState.agents.map((agent) => (
                             <SelectItem key={agent.id} value={agent.id}>
                               {agent.name}
                             </SelectItem>

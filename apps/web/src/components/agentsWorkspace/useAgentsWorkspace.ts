@@ -26,9 +26,12 @@ import {
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
 import { addTeamToState } from "./teamWorkspace";
+import { isAgentInDeletedGroup } from "./teamDeletion";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
   addAgentToWorkspace,
+  deleteGroupFromWorkspace,
+  undoDeleteGroupInWorkspace,
   workspaceSaveResult,
   type WorkspaceSaveResult,
 } from "./workspaceState";
@@ -289,16 +292,16 @@ export function useAgentsWorkspace(input: {
     );
   }, []);
 
-  const removeGroup = useCallback((id: string) => {
-    setState((current) => ({
-      ...current,
-      groups: current.groups.filter((group) => group.id !== id),
-      agents: current.agents.map((agent) =>
-        agent.groupId === id ? { ...agent, groupId: null } : agent,
-      ),
-      updatedAt: nowIso(),
-    }));
+  const deleteGroup = useCallback((id: string) => {
+    setState((current) => deleteGroupFromWorkspace(current, id));
   }, []);
+
+  const undoDeleteGroup = useCallback((id: string) => {
+    setState((current) => undoDeleteGroupInWorkspace(current, id));
+  }, []);
+
+  // Kept for older callers: deleting a team is now always the reversible soft delete.
+  const removeGroup = deleteGroup;
 
   const setViewport = useCallback((viewport: WorkspaceViewport) => {
     setState((current) => ({ ...current, viewport }));
@@ -326,8 +329,14 @@ export function useAgentsWorkspace(input: {
   }, []);
 
   const selectAll = useCallback(() => {
-    setSelectedIds(new Set(state.agents.map((agent) => agent.id)));
-  }, [state.agents]);
+    setSelectedIds(
+      new Set(
+        state.agents
+          .filter((agent) => !isAgentInDeletedGroup(state, agent))
+          .map((agent) => agent.id),
+      ),
+    );
+  }, [state]);
 
   const addMessage = useCallback(
     (agentId: string, text: string, role: "user" | "agent" | "system") => {
@@ -410,6 +419,8 @@ export function useAgentsWorkspace(input: {
     groupAgents,
     updateGroup,
     removeGroup,
+    deleteGroup,
+    undoDeleteGroup,
     setViewport,
     runSelected,
     toggleSelected,

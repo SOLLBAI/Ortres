@@ -13,6 +13,7 @@ import {
   MoreHorizontalIcon,
   StarIcon,
   Trash2Icon,
+  Undo2Icon,
   UsersIcon,
   ZoomInIcon,
   ZoomOutIcon,
@@ -27,7 +28,12 @@ import { useEnvironmentProviders } from "~/state/environments";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
-import { AgentsConversationList, type ConversationRow } from "./AgentsConversationList";
+import {
+  AgentsConversationList,
+  type ConversationRow,
+  type DeletedConversationRow,
+} from "./AgentsConversationList";
+import { DeleteTeamDialog } from "./DeleteTeamDialog";
 import {
   AgentsWorkspaceProvider,
   useAgentsWorkspaceContext,
@@ -43,6 +49,7 @@ import { MermaidWorkflowPanel } from "./MermaidWorkflowPanel";
 import { TeamWorkflowChecks } from "./WorkflowIssues";
 import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
 import { scopeWorkflowToConversation } from "./workflowScope";
+import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import { AGENT_STATUS_TONES, type AgentStatus, type AgentsWorkspaceState } from "./types";
@@ -104,9 +111,10 @@ function AgentsWorkspaceLayout() {
   const navigate = useNavigate();
   const isWide = useMediaQuery("xl");
   const [designerOpen, setDesignerOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
   const applyTeamMermaid = (code: string) => {
-    if (activeGroup === null) return;
+    if (activeGroup === null || isGroupDeleted(activeGroup)) return;
     const harness = providerOptions[0];
     workspace.setState((current) =>
       applyMermaidWorkflow(current, {
@@ -123,7 +131,7 @@ function AgentsWorkspaceLayout() {
 
   /** Asks the deputy to design the workflow; its ```mermaid reply can be applied from the chat. */
   const askDeputyToDesign = () => {
-    if (activeGroup === null) return;
+    if (activeGroup === null || isGroupDeleted(activeGroup)) return;
     const deputyId = activeGroup.deputyId ?? leader?.id ?? null;
     const deputy = members.find((member) => member.id === deputyId);
     workspace.addConversationMessage(activeGroup.id, {
@@ -161,6 +169,9 @@ function AgentsWorkspaceLayout() {
     selectConversation,
   } = useAgentsWorkspaceContext();
   const state = workspace.state;
+  const isDeleted = activeGroup !== null && isGroupDeleted(activeGroup);
+  const deletedExpired = isDeleted && activeGroup !== null && isGroupDeletionExpired(activeGroup);
+  const visibleState = visibleWorkspaceState(state);
   // New members created from Mermaid code use the first available harness.
   const firstHarness = providerOptions[0];
   const mermaidHarness =
@@ -185,10 +196,12 @@ function AgentsWorkspaceLayout() {
         ? {}
         : { lastMessageAt: message.at, lastMessageRole: message.role };
     };
-    const groupRows = state.groups.map((group) => {
-      const groupMembers = state.agents.filter((candidate) => candidate.groupId === group.id);
-      const taskCount = teamTaskCount(groupMembers, state.tasks);
-      const sessions = teamSessions(groupMembers, state.tasks);
+    const groupRows = visibleState.groups.map((group) => {
+      const groupMembers = visibleState.agents.filter(
+        (candidate) => candidate.groupId === group.id,
+      );
+      const taskCount = teamTaskCount(groupMembers, visibleState.tasks);
+      const sessions = teamSessions(groupMembers, visibleState.tasks);
       return {
         ...lastMessage(group.id),
         key: `group:${group.id}`,
@@ -204,7 +217,7 @@ function AgentsWorkspaceLayout() {
         restingCount: sessions.resting,
       };
     });
-    const agentRows = state.agents
+    const agentRows = visibleState.agents
       .filter((candidate) => candidate.groupId === null)
       .map((candidate) => ({
         ...lastMessage(candidate.id),
@@ -219,6 +232,32 @@ function AgentsWorkspaceLayout() {
         favorite: candidate.favorite ?? false,
       }));
     return [...groupRows, ...agentRows];
+  }, [gt, state.messages, visibleState.agents, visibleState.groups, visibleState.tasks]);
+
+  const deletedRows = useMemo<ReadonlyArray<DeletedConversationRow>>(() => {
+    return state.groups
+      .filter((group) => isGroupDeleted(group))
+      .toSorted((left, right) => Date.parse(right.deletedAt!) - Date.parse(left.deletedAt!))
+      .map((group) => {
+        const groupMembers = state.agents.filter((candidate) => candidate.groupId === group.id);
+        const taskCount = teamTaskCount(groupMembers, state.tasks);
+        const message = (state.messages[group.id] ?? []).at(-1);
+        return {
+          key: `group:${group.id}`,
+          kind: "group" as const,
+          id: group.id,
+          name: group.name,
+          avatar: group.avatar,
+          subtitle: `${groupMembers.length} ${gt("members")} • ${taskCount} ${gt("tasks")}`,
+          color: group.color,
+          status: teamStatus(groupMembers),
+          favorite: group.favorite ?? false,
+          deletedAt: group.deletedAt!,
+          ...(message === undefined
+            ? {}
+            : { lastMessageAt: message.at, lastMessageRole: message.role }),
+        };
+      });
   }, [gt, state.agents, state.groups, state.messages, state.tasks]);
 
   const selectedKey = conversation === null ? null : `${conversation.kind}:${conversation.id}`;
@@ -226,8 +265,13 @@ function AgentsWorkspaceLayout() {
   const chatMembers = isGroup ? members : agent === null ? [] : [agent];
   const chatLeader = isGroup ? leader : agent;
   const workflowScope = useMemo(
-    () => scopeWorkflowToConversation(state, { group: activeGroup, agent, members }),
-    [activeGroup, agent, members, state],
+    () =>
+      scopeWorkflowToConversation(isDeleted ? state : visibleState, {
+        group: activeGroup,
+        agent,
+        members,
+      }),
+    [activeGroup, agent, isDeleted, members, state, visibleState],
   );
   const conversationMessages = conversation === null ? [] : (state.messages[conversation.id] ?? []);
   const conversationTasks = useMemo<ReadonlyArray<WorkspaceTask>>(() => {
@@ -260,6 +304,7 @@ function AgentsWorkspaceLayout() {
   };
 
   const sendMessage = (text: string) => {
+    if (isDeleted) return;
     if (conversation === null) return;
     if (isGroup && activeGroup !== null) {
       const route = routeMention(text, members, leader?.id ?? null);
@@ -284,6 +329,7 @@ function AgentsWorkspaceLayout() {
   };
 
   const toggleFavorite = () => {
+    if (isDeleted) return;
     if (activeGroup !== null) {
       workspace.updateGroup(activeGroup.id, { favorite: !favorite });
     } else if (agent !== null) {
@@ -292,8 +338,16 @@ function AgentsWorkspaceLayout() {
   };
 
   const runConversation = () => {
+    if (isDeleted) return;
     const ids = isGroup ? members.map((member) => member.id) : agent === null ? [] : [agent.id];
     if (ids.length > 0) workspace.setState((current) => startAgents(current, ids));
+  };
+
+  const confirmDeleteTeam = () => {
+    if (deleteTarget === null) return;
+    workspace.deleteGroup(deleteTarget.id);
+    if (deleteTarget.id === activeGroup?.id) setDesignerOpen(false);
+    setDeleteTarget(null);
   };
 
   useEffect(() => {
@@ -322,6 +376,8 @@ function AgentsWorkspaceLayout() {
             onOpenSession={openAgentChat}
             onPauseSession={(id) => workspace.updateAgent(id, { status: "paused" })}
             onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
+            deletedRows={deletedRows}
+            onUndoDelete={(id) => workspace.undoDeleteGroup(id)}
           />
         </div>
 
@@ -363,8 +419,9 @@ function AgentsWorkspaceLayout() {
                       type="button"
                       aria-label={favorite ? gt("Remove from favourites") : gt("Add to favourites")}
                       aria-pressed={favorite}
+                      disabled={isDeleted}
                       className={cn(
-                        "rounded p-0.5 transition-colors hover:bg-accent",
+                        "rounded p-0.5 transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50",
                         favorite ? "text-primary" : "text-muted-foreground",
                       )}
                       onClick={toggleFavorite}
@@ -375,7 +432,7 @@ function AgentsWorkspaceLayout() {
                   <p className="truncate text-3xs text-muted-foreground">
                     {isGroup
                       ? `${members.length} ${gt("members")} • ${
-                          state.edges.length > 0 ? gt("Structured Team") : gt("Team")
+                          workflowScope.edges.length > 0 ? gt("Structured Team") : gt("Team")
                         }`
                       : `${agent?.role ?? ""} • ${agent?.providerLabel ?? ""}`}
                   </p>
@@ -407,40 +464,59 @@ function AgentsWorkspaceLayout() {
                     <MoreHorizontalIcon className="size-4" />
                   </MenuTrigger>
                   <MenuPopup align="end">
-                    <MenuItem
-                      onClick={() => {
-                        if (agent !== null) openCreate(`parent=${agent.id}`);
-                        else openCreate("type=agent");
-                      }}
-                    >
-                      <BotIcon className="size-3.5" />
-                      <MenuItemLabel>{gt("New agent")}</MenuItemLabel>
-                    </MenuItem>
-                    {agent !== null ? (
-                      <MenuItem
-                        onClick={() => {
-                          workspace.duplicateAgents([agent.id]);
-                        }}
-                      >
-                        <CopyIcon className="size-3.5" />
-                        <MenuItemLabel>{gt("Duplicate")}</MenuItemLabel>
-                      </MenuItem>
-                    ) : null}
-                    <MenuSeparator />
-                    <MenuItem
-                      onClick={() => {
-                        if (activeGroup !== null) {
-                          workspace.removeGroup(activeGroup.id);
-                          selectConversation(null);
-                        } else if (agent !== null) {
-                          workspace.removeAgents([agent.id]);
-                          selectConversation(null);
-                        }
-                      }}
-                    >
-                      <Trash2Icon className="size-3.5" />
-                      <MenuItemLabel>{gt("Delete")}</MenuItemLabel>
-                    </MenuItem>
+                    {isDeleted && activeGroup !== null ? (
+                      deletedExpired ? (
+                        <MenuItem disabled>
+                          <Undo2Icon className="size-3.5" />
+                          <MenuItemLabel>{gt("Deletion window expired")}</MenuItemLabel>
+                        </MenuItem>
+                      ) : (
+                        <MenuItem
+                          onClick={() => {
+                            workspace.undoDeleteGroup(activeGroup.id);
+                          }}
+                        >
+                          <Undo2Icon className="size-3.5" />
+                          <MenuItemLabel>{gt("Undo deletion")}</MenuItemLabel>
+                        </MenuItem>
+                      )
+                    ) : (
+                      <>
+                        <MenuItem
+                          onClick={() => {
+                            if (agent !== null) openCreate(`parent=${agent.id}`);
+                            else openCreate("type=agent");
+                          }}
+                        >
+                          <BotIcon className="size-3.5" />
+                          <MenuItemLabel>{gt("New agent")}</MenuItemLabel>
+                        </MenuItem>
+                        {agent !== null ? (
+                          <MenuItem
+                            onClick={() => {
+                              workspace.duplicateAgents([agent.id]);
+                            }}
+                          >
+                            <CopyIcon className="size-3.5" />
+                            <MenuItemLabel>{gt("Duplicate")}</MenuItemLabel>
+                          </MenuItem>
+                        ) : null}
+                        <MenuSeparator />
+                        <MenuItem
+                          onClick={() => {
+                            if (activeGroup !== null) {
+                              setDeleteTarget({ id: activeGroup.id, name: activeGroup.name });
+                            } else if (agent !== null) {
+                              workspace.removeAgents([agent.id]);
+                              selectConversation(null);
+                            }
+                          }}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                          <MenuItemLabel>{gt("Delete")}</MenuItemLabel>
+                        </MenuItem>
+                      </>
+                    )}
                   </MenuPopup>
                 </Menu>
               </header>
@@ -467,11 +543,16 @@ function AgentsWorkspaceLayout() {
                     messages={conversationMessages}
                     onSendMessage={sendMessage}
                     onOpenTasks={() => setMiddleTab("tasks")}
-                    onOpenAgent={(id) => {
-                      selectConversation({ kind: "agent", id });
-                      setMiddleTab("chat");
-                    }}
-                    onApplyMermaid={isGroup ? applyTeamMermaid : undefined}
+                    onOpenAgent={
+                      isDeleted
+                        ? () => {}
+                        : (id) => {
+                            selectConversation({ kind: "agent", id });
+                            setMiddleTab("chat");
+                          }
+                    }
+                    onApplyMermaid={isGroup && !isDeleted ? applyTeamMermaid : undefined}
+                    readOnly={isDeleted}
                   />
                 </>
               ) : null}
@@ -480,8 +561,9 @@ function AgentsWorkspaceLayout() {
                 <WorkflowCanvasPanel
                   key={selectedKey ?? "workflow"}
                   scope={workflowScope}
-                  onOpenAgent={openAgentChat}
-                  onDesignWorkflow={isGroup ? () => setDesignerOpen(true) : undefined}
+                  onOpenAgent={isDeleted ? () => {} : openAgentChat}
+                  onDesignWorkflow={isGroup && !isDeleted ? () => setDesignerOpen(true) : undefined}
+                  readOnly={isDeleted}
                 />
               ) : null}
 
@@ -490,6 +572,7 @@ function AgentsWorkspaceLayout() {
                   tasks={conversationTasks}
                   members={chatMembers}
                   onRun={runConversation}
+                  readOnly={isDeleted}
                 />
               ) : null}
 
@@ -515,7 +598,7 @@ function AgentsWorkspaceLayout() {
                 agent={isGroup ? null : agent}
                 members={members}
                 leader={leader}
-                edges={state.edges}
+                edges={isDeleted ? state.edges : visibleState.edges}
                 tasks={conversationTasks}
                 events={conversationEvents}
                 messageLog={state.messages}
@@ -526,10 +609,20 @@ function AgentsWorkspaceLayout() {
                 marketplaceItems={marketplace.items}
                 inspectorTab={workspace.inspectorTab}
                 inspectorAgent={isGroup ? leader : agent}
+                readOnly={isDeleted}
+                onUndoDelete={
+                  isDeleted && activeGroup !== null && !deletedExpired
+                    ? () => workspace.undoDeleteGroup(activeGroup.id)
+                    : undefined
+                }
                 onClose={() => setOverviewPreference(false)}
                 onSetInspectorTab={workspace.setInspectorTab}
-                onUpdateAgent={(id, patch) => workspace.updateAgent(id, patch)}
-                onUpdateGroup={(id, patch) => workspace.updateGroup(id, patch)}
+                onUpdateAgent={
+                  isDeleted ? () => {} : (id, patch) => workspace.updateAgent(id, patch)
+                }
+                onUpdateGroup={
+                  isDeleted ? undefined : (id, patch) => workspace.updateGroup(id, patch)
+                }
                 onAddMessage={(id, text) => {
                   workspace.addMessage(id, text, "user");
                   workspace.addMessage(
@@ -539,22 +632,24 @@ function AgentsWorkspaceLayout() {
                   );
                 }}
                 onAddChild={(id) => openCreate(`parent=${id}`)}
-                onAddMembers={isGroup ? () => setAddMembersOpen(true) : undefined}
-                onDesignWorkflow={isGroup ? () => setDesignerOpen(true) : undefined}
+                onAddMembers={isGroup && !isDeleted ? () => setAddMembersOpen(true) : undefined}
+                onDesignWorkflow={isGroup && !isDeleted ? () => setDesignerOpen(true) : undefined}
                 onDissolveTeam={
-                  isGroup && activeGroup !== null
-                    ? () => {
-                        workspace.removeGroup(activeGroup.id);
-                        selectConversation(null);
-                      }
+                  isGroup && activeGroup !== null && !isDeleted
+                    ? () => setDeleteTarget({ id: activeGroup.id, name: activeGroup.name })
                     : undefined
                 }
                 onDelete={(id) => {
+                  if (isDeleted) return;
                   workspace.removeAgents([id]);
                   selectConversation(null);
                 }}
-                onPause={(id) => workspace.updateAgent(id, { status: "paused" })}
+                onPause={(id) => {
+                  if (isDeleted) return;
+                  workspace.updateAgent(id, { status: "paused" });
+                }}
                 onRun={(id) => {
+                  if (isDeleted) return;
                   workspace.setState((current) => startAgents(current, [id]));
                 }}
               />
@@ -562,7 +657,7 @@ function AgentsWorkspaceLayout() {
           </>
         ) : null}
       </div>
-      {activeGroup !== null ? (
+      {activeGroup !== null && !isDeleted ? (
         <>
           <WorkflowDesignerDialog
             open={designerOpen}
@@ -597,23 +692,34 @@ function AgentsWorkspaceLayout() {
               />
             }
           >
-            <LegacyWorkflowDesigner onClose={() => setDesignerOpen(false)} />
+            <LegacyWorkflowDesigner
+              onClose={() => setDesignerOpen(false)}
+              onDeleteGroup={(id, name) => setDeleteTarget({ id, name })}
+            />
           </WorkflowDesignerDialog>
           <AddTeamMembersDialog
             open={addMembersOpen}
             onOpenChange={setAddMembersOpen}
             teamName={activeGroup.name}
-            agents={state.agents.filter((candidate) => candidate.groupId !== activeGroup.id)}
+            agents={visibleState.agents.filter((candidate) => candidate.groupId !== activeGroup.id)}
             providerOptions={providerOptions}
             onAdd={(entries) => {
               const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
-              for (const member of buildMembersForTeam(entries, state.agents, parent)) {
+              for (const member of buildMembersForTeam(entries, visibleState.agents, parent)) {
                 void workspace.addAgent({ ...member, groupId: activeGroup.id });
               }
             }}
           />
         </>
       ) : null}
+      <DeleteTeamDialog
+        open={deleteTarget !== null}
+        teamName={deleteTarget?.name ?? ""}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        onConfirm={confirmDeleteTeam}
+      />
     </SidebarInset>
   );
 }
@@ -648,10 +754,12 @@ function TasksPanel({
   tasks,
   members,
   onRun,
+  readOnly = false,
 }: {
   tasks: ReadonlyArray<WorkspaceTask>;
   members: ReadonlyArray<{ id: string; name: string }>;
   onRun: () => void;
+  readOnly?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -666,16 +774,27 @@ function TasksPanel({
           <p className="mt-1 text-3xs text-muted-foreground">
             <T>Start the conversation to create work for its agents.</T>
           </p>
-          <Button className="mt-3" size="sm" onClick={onRun}>
-            <CirclePlayIcon className="size-3.5" />
-            {gt("Start")}
-          </Button>
+          {readOnly ? (
+            <p className="mt-2 text-3xs text-muted-foreground">
+              <T>This team was deleted. Undo to restore its tasks.</T>
+            </p>
+          ) : (
+            <Button className="mt-3" size="sm" onClick={onRun}>
+              <CirclePlayIcon className="size-3.5" />
+              {gt("Start")}
+            </Button>
+          )}
         </div>
       </div>
     );
   }
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-3">
+    <div
+      className={cn(
+        "min-h-0 flex-1 overflow-y-auto p-3",
+        readOnly && "pointer-events-none opacity-60",
+      )}
+    >
       <div className="grid gap-3 md:grid-cols-2">
         {TASK_COLUMNS.map(([status, label]) => {
           const columnTasks = tasks.filter((task) => task.status === status);
@@ -779,10 +898,12 @@ export function WorkflowCanvasPanel({
   scope,
   onOpenAgent,
   onDesignWorkflow,
+  readOnly = false,
 }: {
   scope: AgentsWorkspaceState;
   onOpenAgent: (id: string) => void;
   onDesignWorkflow?: (() => void) | undefined;
+  readOnly?: boolean;
 }) {
   const gt = useGT();
   const { workspace } = useAgentsWorkspaceContext();
@@ -826,9 +947,13 @@ export function WorkflowCanvasPanel({
               <T>No workflow yet</T>
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              <T>Design a workflow to connect this team&apos;s agents.</T>
+              {readOnly ? (
+                <T>This team was deleted. Undo to restore its workflow.</T>
+              ) : (
+                <T>Design a workflow to connect this team&apos;s agents.</T>
+              )}
             </p>
-            {onDesignWorkflow === undefined ? null : (
+            {readOnly || onDesignWorkflow === undefined ? null : (
               <Button className="mt-4" size="sm" onClick={onDesignWorkflow}>
                 <WorkflowIcon className="size-3.5" />
                 <T>Design workflow</T>
@@ -838,44 +963,56 @@ export function WorkflowCanvasPanel({
         </div>
       ) : (
         <>
-          {canvas}
-          <div className="absolute end-2 top-2 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-0.5 backdrop-blur">
-            <Button
-              aria-label={gt("Connect agents")}
-              size="icon-sm"
-              variant={workspace.connectMode ? "secondary" : "ghost"}
-              onClick={() => workspace.setConnectMode(!workspace.connectMode)}
-            >
-              <WorkflowIcon className="size-3.5" />
-            </Button>
-            <Button
-              aria-label={gt("Fit workflow")}
-              size="icon-sm"
-              variant="ghost"
-              onClick={() => canvasRef.current?.fit()}
-            >
-              <MaximizeIcon className="size-3.5" />
-            </Button>
-            <Button
-              aria-label={gt("Zoom out")}
-              size="icon-sm"
-              variant="ghost"
-              onClick={() => canvasRef.current?.zoomOut()}
-            >
-              <ZoomOutIcon className="size-3.5" />
-            </Button>
-            <span className="w-8 text-center text-4xs text-muted-foreground">
-              {Math.round(scope.viewport.zoom * 100)}%
-            </span>
-            <Button
-              aria-label={gt("Zoom in")}
-              size="icon-sm"
-              variant="ghost"
-              onClick={() => canvasRef.current?.zoomIn()}
-            >
-              <ZoomInIcon className="size-3.5" />
-            </Button>
-          </div>
+          {readOnly ? (
+            <div className="pointer-events-none flex min-h-0 flex-1 flex-col opacity-60">
+              {canvas}
+            </div>
+          ) : (
+            canvas
+          )}
+          {readOnly ? (
+            <div className="pointer-events-none absolute start-2 top-2 rounded-md border border-border bg-background/90 px-2 py-0.5 text-3xs text-muted-foreground backdrop-blur">
+              <T>Read-only</T>
+            </div>
+          ) : (
+            <div className="absolute end-2 top-2 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-0.5 backdrop-blur">
+              <Button
+                aria-label={gt("Connect agents")}
+                size="icon-sm"
+                variant={workspace.connectMode ? "secondary" : "ghost"}
+                onClick={() => workspace.setConnectMode(!workspace.connectMode)}
+              >
+                <WorkflowIcon className="size-3.5" />
+              </Button>
+              <Button
+                aria-label={gt("Fit workflow")}
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => canvasRef.current?.fit()}
+              >
+                <MaximizeIcon className="size-3.5" />
+              </Button>
+              <Button
+                aria-label={gt("Zoom out")}
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => canvasRef.current?.zoomOut()}
+              >
+                <ZoomOutIcon className="size-3.5" />
+              </Button>
+              <span className="w-8 text-center text-4xs text-muted-foreground">
+                {Math.round(scope.viewport.zoom * 100)}%
+              </span>
+              <Button
+                aria-label={gt("Zoom in")}
+                size="icon-sm"
+                variant="ghost"
+                onClick={() => canvasRef.current?.zoomIn()}
+              >
+                <ZoomInIcon className="size-3.5" />
+              </Button>
+            </div>
+          )}
         </>
       )}
     </div>

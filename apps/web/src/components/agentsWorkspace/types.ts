@@ -78,6 +78,8 @@ export interface WorkspaceGroup {
   readonly favorite?: boolean;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
   readonly avatar?: string | undefined;
+  /** Set while the team is in its one-hour undo window; the team is hidden but not removed. */
+  readonly deletedAt?: string;
   readonly collapsed: boolean;
 }
 

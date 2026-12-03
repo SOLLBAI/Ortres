@@ -6,6 +6,7 @@ import {
   CircleHelpIcon,
   CrownIcon,
   ShieldIcon,
+  Undo2Icon,
   UngroupIcon,
   UserPlusIcon,
   WorkflowIcon,
@@ -61,16 +62,19 @@ function MemberRow({
   isLeader,
   isDeputy = false,
   onOpen,
+  disabled = false,
 }: {
   member: WorkspaceAgent;
   isLeader: boolean;
   isDeputy?: boolean;
   onOpen: () => void;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
-      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent/60"
+      disabled={disabled}
+      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent/60 disabled:pointer-events-none disabled:opacity-60"
       onClick={onOpen}
     >
       <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="sm" />
@@ -126,6 +130,8 @@ export function TeamOverview({
   onDelete,
   onPause,
   onRun,
+  readOnly = false,
+  onUndoDelete,
 }: {
   group: WorkspaceGroup | null;
   agent: WorkspaceAgent | null;
@@ -153,11 +159,14 @@ export function TeamOverview({
   onAddMembers?: (() => void) | undefined;
   /** Opens the drag-and-drop workflow designer for this team. */
   onDesignWorkflow?: (() => void) | undefined;
-  /** Disbands this team; its agents stay in the workspace as specialists. */
+  /** Soft-deletes this team after confirmation; Undo restores it and its agents. */
   onDissolveTeam?: (() => void) | undefined;
   onDelete: (id: string) => void;
   onPause: (id: string) => void;
   onRun: (id: string) => void;
+  /** A soft-deleted team's snapshot is strictly read-only until it is restored. */
+  readOnly?: boolean;
+  onUndoDelete?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -174,7 +183,7 @@ export function TeamOverview({
       ? inspectorAgent
       : (members.find((member) => member.id === detailAgentId) ?? inspectorAgent);
 
-  if (detailsOpen && detailAgent !== null) {
+  if (detailsOpen && detailAgent !== null && !readOnly) {
     return (
       <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-2">
@@ -237,10 +246,26 @@ export function TeamOverview({
         </Button>
       </div>
 
+      {readOnly ? (
+        <div className="shrink-0 border-b border-border bg-muted/40 px-3 py-2">
+          <div className="flex items-center gap-2 text-3xs text-muted-foreground">
+            <Undo2Icon className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1">
+              <T>This team was deleted. Undo to restore it.</T>
+            </span>
+            {onUndoDelete === undefined ? null : (
+              <Button size="sm" variant="outline" onClick={onUndoDelete}>
+                <T>Undo</T>
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : null}
+
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="border-b border-border p-3">
           <div className="flex items-start gap-2.5">
-            {isTeam && group !== null && onUpdateGroup !== undefined ? (
+            {isTeam && group !== null && onUpdateGroup !== undefined && !readOnly ? (
               <button
                 type="button"
                 aria-label={gt("Change team avatar")}
@@ -303,6 +328,7 @@ export function TeamOverview({
           </div>
           <Button
             className="mt-3 w-full"
+            disabled={readOnly}
             size="sm"
             variant="outline"
             onClick={() => {
@@ -330,8 +356,8 @@ export function TeamOverview({
             </div>
 
             {tab === "members" ? (
-              <div className="px-2 pb-3">
-                {onAddMembers === undefined ? null : (
+              <div className={cn("px-2 pb-3", readOnly && "pointer-events-none opacity-60")}>
+                {readOnly || onAddMembers === undefined ? null : (
                   <Button
                     size="sm"
                     variant="outline"
@@ -365,6 +391,7 @@ export function TeamOverview({
                   <MemberRow
                     key={member.id}
                     member={member}
+                    disabled={readOnly}
                     isLeader={group?.ownerIsUser !== true && member.id === leader?.id}
                     isDeputy={group?.ownerIsUser === true && member.id === group.deputyId}
                     onOpen={() => {
@@ -375,8 +402,10 @@ export function TeamOverview({
                 ))}
               </div>
             ) : tab === "workflow" ? (
-              <div className="space-y-3 px-2 pb-3">
-                {onDesignWorkflow === undefined ? null : (
+              <div
+                className={cn("space-y-3 px-2 pb-3", readOnly && "pointer-events-none opacity-60")}
+              >
+                {readOnly || onDesignWorkflow === undefined ? null : (
                   <Button size="sm" variant="outline" className="w-full" onClick={onDesignWorkflow}>
                     <WorkflowIcon className="size-3.5" />
                     <T>Design workflow</T>
@@ -404,7 +433,7 @@ export function TeamOverview({
                 </div>
               </div>
             ) : (
-              <div className="px-2 pb-3">
+              <div className={cn("px-2 pb-3", readOnly && "pointer-events-none opacity-60")}>
                 {teamTasks.length === 0 ? (
                   <p className="px-2 py-6 text-center text-3xs text-muted-foreground">
                     <T>No tasks yet. Start the team to create work.</T>
@@ -478,7 +507,7 @@ export function TeamOverview({
         ) : null}
       </div>
 
-      {isTeam && onDissolveTeam !== undefined ? (
+      {isTeam && !readOnly && onDissolveTeam !== undefined ? (
         <div className="shrink-0 border-t border-border p-2.5">
           <Button
             className="w-full"
@@ -492,7 +521,7 @@ export function TeamOverview({
         </div>
       ) : null}
 
-      {isTeam && group !== null && onUpdateGroup !== undefined ? (
+      {isTeam && group !== null && onUpdateGroup !== undefined && !readOnly ? (
         <Dialog open={avatarOpen} onOpenChange={setAvatarOpen}>
           <DialogPopup className="max-w-md">
             <DialogHeader>

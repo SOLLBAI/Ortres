@@ -7,6 +7,7 @@ import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
 import type { ProviderOption } from "./agentForm";
 import type { WorkspaceAgent, WorkspaceGroup } from "./types";
 import { useAgentsWorkspace } from "./useAgentsWorkspace";
+import { isAgentInDeletedGroup, isGroupDeleted } from "./teamDeletion";
 import { teamLeader, teamMembers } from "./workspaceChat";
 
 type WorkspaceProject = ReturnType<typeof useProjects>[number];
@@ -80,15 +81,21 @@ export function AgentsWorkspaceProvider({
       if (requestedKind === "group") {
         if (workspace.state.groups.some((group) => group.id === requestedId))
           return { kind: "group", id: requestedId };
-      } else if (workspace.state.agents.some((agent) => agent.id === requestedId)) {
+      } else if (
+        workspace.state.agents.some(
+          (agent) => agent.id === requestedId && !isAgentInDeletedGroup(workspace.state, agent),
+        )
+      ) {
         return { kind: "agent", id: requestedId };
       }
     }
-    const firstGroup = workspace.state.groups[0];
+    const firstGroup = workspace.state.groups.find((group) => !isGroupDeleted(group));
     if (firstGroup !== undefined) return { kind: "group", id: firstGroup.id };
-    const firstAgent = workspace.state.agents[0];
+    const firstAgent = workspace.state.agents.find(
+      (candidate) => !isAgentInDeletedGroup(workspace.state, candidate),
+    );
     return firstAgent === undefined ? null : { kind: "agent", id: firstAgent.id };
-  }, [requestedId, requestedKind, workspace.state.agents, workspace.state.groups]);
+  }, [requestedId, requestedKind, workspace.state]);
 
   const activeGroup = useMemo(
     () =>

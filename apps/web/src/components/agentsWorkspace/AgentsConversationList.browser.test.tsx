@@ -63,6 +63,35 @@ function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn()) {
   );
 }
 
+it("shows a recently deleted team with a countdown and undo", async () => {
+  const onUndoDelete = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      deletedRows={[
+        {
+          ...groupRow({ key: "group:dev", id: "dev", name: "Development Team" }),
+          deletedAt: "2999-01-01T00:00:00.000Z",
+        },
+      ]}
+      onUndoDelete={onUndoDelete}
+    />,
+  );
+
+  expect(screen.getByText("Recently deleted")).not.toBeNull();
+  expect(screen.getByText("Development Team")).not.toBeNull();
+  expect(screen.getByText(/Deletes in /)).not.toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(onUndoDelete).toHaveBeenCalledWith("dev");
+});
+
 it("lists each group's running sessions underneath it and opens one on click", async () => {
   const onOpenSession = vi.fn();
   await using screen = await render(

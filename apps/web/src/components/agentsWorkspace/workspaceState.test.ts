@@ -3,7 +3,12 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createAgent, parseWorkspaceState, seedWorkspace } from "./workspaceData";
-import { addAgentToWorkspace, workspaceSaveResult } from "./workspaceState";
+import {
+  addAgentToWorkspace,
+  deleteGroupFromWorkspace,
+  undoDeleteGroupInWorkspace,
+  workspaceSaveResult,
+} from "./workspaceState";
 
 describe("addAgentToWorkspace", () => {
   it("adds exactly one agent and ignores a repeated save", () => {
@@ -53,6 +58,50 @@ describe("addAgentToWorkspace", () => {
     expect(
       reloaded!.edges.some((edge) => edge.source === parent.id && edge.target === child.id),
     ).toBe(true);
+  });
+});
+
+describe("deleteGroupFromWorkspace", () => {
+  const deletedAt = "2026-01-01T00:00:00.000Z";
+
+  it("marks the team without removing its agents, edges, tasks or messages", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const group = state.groups[0]!;
+    const next = deleteGroupFromWorkspace(state, group.id, deletedAt);
+    expect(next.groups.find((candidate) => candidate.id === group.id)?.deletedAt).toBe(deletedAt);
+    expect(next.agents).toHaveLength(state.agents.length);
+    expect(
+      next.agents.filter((agent) => agent.groupId === group.id).map((agent) => agent.id),
+    ).toEqual(state.agents.filter((agent) => agent.groupId === group.id).map((agent) => agent.id));
+    expect(next.edges).toBe(state.edges);
+    expect(next.tasks).toBe(state.tasks);
+    expect(next.messages).toBe(state.messages);
+    expect(next.events).toBe(state.events);
+    expect(deleteGroupFromWorkspace(next, group.id, "2026-01-02T00:00:00.000Z")).toBe(next);
+  });
+
+  it("restores inside the window and keeps the deletion after it expires", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const group = state.groups[0]!;
+    const deleted = deleteGroupFromWorkspace(state, group.id, deletedAt);
+    const restored = undoDeleteGroupInWorkspace(deleted, group.id, Date.parse(deletedAt) + 1_000);
+    expect(
+      restored.groups.find((candidate) => candidate.id === group.id)?.deletedAt,
+    ).toBeUndefined();
+    expect(undoDeleteGroupInWorkspace(restored, group.id)).toBe(restored);
+    expect(
+      undoDeleteGroupInWorkspace(deleted, group.id, Date.parse(deletedAt) + 60 * 60 * 1000),
+    ).toBe(deleted);
+  });
+
+  it("round-trips deletedAt through the saved document", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const group = state.groups[0]!;
+    const next = deleteGroupFromWorkspace(state, group.id, deletedAt);
+    const reloaded = parseWorkspaceState(JSON.stringify(next), "project");
+    expect(reloaded?.groups.find((candidate) => candidate.id === group.id)?.deletedAt).toBe(
+      deletedAt,
+    );
   });
 });
 
