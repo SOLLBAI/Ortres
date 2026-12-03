@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orchestration events and role templates are user data, not static UI chrome. */
+import { purgeDeletedGroups } from "./teamDeletion";
 import {
   ROLE_COLORS,
   type AgentStatus,
@@ -361,7 +362,11 @@ export function loadWorkspace(projectId: string, workspaceRoot: string): AgentsW
   try {
     const raw = window.localStorage.getItem(storageKey(projectId));
     if (raw === null) return seedWorkspace(projectId, workspaceRoot);
-    return parseWorkspaceState(raw, projectId) ?? seedWorkspace(projectId, workspaceRoot);
+    // Closing the app past a deleted team's undo window must not resurrect it on next open.
+    return purgeDeletedGroups(
+      parseWorkspaceState(raw, projectId) ?? seedWorkspace(projectId, workspaceRoot),
+      Date.now(),
+    );
   } catch {
     return seedWorkspace(projectId, workspaceRoot);
   }

@@ -5,7 +5,7 @@ import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./typ
  *
  * Removing the manager, adding a member, or editing the ids can never leave two managers or
  * none: a surviving manager keeps the role, then the old leader, then the first member. A team
- * with no members left is dropped rather than left without a manager.
+ * with no members left stays as an empty team (its add-member flow still opens), with no ids.
  */
 export function normalizeTeamManagers(
   groups: ReadonlyArray<WorkspaceGroup>,
@@ -16,7 +16,12 @@ export function normalizeTeamManagers(
   for (const group of groups) {
     const members = agents.filter((agent) => agent.groupId === group.id);
     if (members.length === 0) {
+      if (group.leaderId === null && group.deputyId === null) {
+        next.push(group);
+        continue;
+      }
       changed = true;
+      next.push({ ...group, leaderId: null, deputyId: null });
       continue;
     }
     const managerId =

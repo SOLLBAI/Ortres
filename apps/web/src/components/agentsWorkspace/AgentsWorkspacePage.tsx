@@ -54,6 +54,7 @@ import {
   type WorkspaceAgent,
 } from "./types";
 import type { WorkspaceTask } from "./types";
+import { activeGroups } from "./teamDeletion";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
 type MiddleTab = "chat" | "workflow" | "tasks" | "activity";
@@ -184,6 +185,13 @@ function AgentsWorkspaceLayout() {
       : null;
   const isGroup = activeGroup !== null;
 
+  // A soft-deleted or purged team cannot stay selected: fall back to the empty workspace.
+  useEffect(() => {
+    if (conversation?.kind !== "group") return;
+    const group = state.groups.find((candidate) => candidate.id === conversation.id);
+    if (group === undefined || group.deletedAt !== undefined) selectConversation(null);
+  }, [conversation, state.groups, selectConversation]);
+
   const rows = useMemo<ReadonlyArray<ConversationRow>>(() => {
     const lastMessage = (id: string) => {
       const log = state.messages[id] ?? [];
@@ -192,7 +200,7 @@ function AgentsWorkspaceLayout() {
         ? {}
         : { lastMessageAt: message.at, lastMessageRole: message.role };
     };
-    const groupRows = state.groups.map((group) => {
+    const groupRows = activeGroups(state.groups).map((group) => {
       const groupMembers = state.agents.filter((candidate) => candidate.groupId === group.id);
       const taskCount = teamTaskCount(groupMembers, state.tasks);
       const sessions = teamSessions(groupMembers, state.tasks);
@@ -610,6 +618,7 @@ function AgentsWorkspaceLayout() {
                       }
                     : undefined
                 }
+                onRemoveFromTeam={isGroup ? (id) => workspace.removeAgentFromTeam(id) : undefined}
                 onDelete={(id) => {
                   const candidate = state.agents.find((agent) => agent.id === id);
                   if (candidate !== undefined) void deleteAgent(candidate);
