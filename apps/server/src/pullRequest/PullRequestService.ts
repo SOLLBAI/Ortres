@@ -835,6 +835,9 @@ export const make = Effect.gen(function* () {
       repository: entry.repository,
       number: entry.number,
     }),
+    undefined,
+    undefined,
+    yield* Clock.currentTimeMillis,
   );
 
   /**
