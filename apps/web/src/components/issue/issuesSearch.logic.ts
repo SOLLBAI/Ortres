@@ -41,6 +41,10 @@ export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch 
   who:
     raw.who === "assigned" || raw.who === "authored" || raw.who === "mentioned" ? raw.who : "all",
   status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",
+  ...(bounded(raw.environmentId)
+    ? { environmentId: bounded(raw.environmentId) as EnvironmentId }
+    : {}),
+  ...(bounded(raw.projectId) ? { projectId: bounded(raw.projectId) as ProjectId } : {}),
   hideProjects: projectPairs(raw.hideProjects),
   host: bounded(raw.host),
   q: bounded(raw.q),

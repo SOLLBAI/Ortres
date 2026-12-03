@@ -34,7 +34,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { Fragment, useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
@@ -56,6 +56,13 @@ import {
 } from "~/components/pullRequest/PullRequestListFilters";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
+import { ProjectScopeSelect } from "~/components/pullRequest/ProjectScopeSelect";
+import {
+  rememberedProjectScope,
+  rememberProjectScope,
+  type ProjectScopeOption,
+  type ProjectScopeSelection,
+} from "~/components/pullRequest/projectScope";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
@@ -102,6 +109,9 @@ import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 export interface IssuesSearch extends IssueListPreferences {
+  /** The single project the list is scoped to, chosen from the top-bar selector. */
+  readonly environmentId?: EnvironmentId;
+  readonly projectId?: ProjectId;
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
   readonly selectedProjectId?: ProjectId | undefined;
   /** Part of the panel tab's identity, so a link reopens the tab a row press opened. */
@@ -203,12 +213,23 @@ export function IssuesPage() {
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
-  const filterProjects = issueFilterProjects(
+  const allFilterProjects = issueFilterProjects(
     projects.filter((project) =>
       capableEnvironments.some((e) => e.environmentId === project.environmentId),
     ),
     environmentLabels,
   );
+  // Choosing a project narrows the existing targets; the lists themselves load as before.
+  const scopedFilterProjects =
+    search.projectId === undefined
+      ? allFilterProjects
+      : allFilterProjects.filter(
+          (project) =>
+            project.id === search.projectId &&
+            (search.environmentId === undefined || project.environmentId === search.environmentId),
+        );
+  // A URL naming a project that is gone falls back to every project instead of an empty page.
+  const filterProjects = scopedFilterProjects.length > 0 ? scopedFilterProjects : allFilterProjects;
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
@@ -335,6 +356,8 @@ export function IssuesPage() {
     const next: IssuesSearch = {
       who: merged.who ?? search.who,
       status: merged.status ?? search.status,
+      ...(merged.environmentId ? { environmentId: merged.environmentId } : {}),
+      ...(merged.projectId ? { projectId: merged.projectId } : {}),
       ...(merged.hideProjects?.length ? { hideProjects: merged.hideProjects } : {}),
       ...(merged.host ? { host: merged.host } : {}),
       q: merged.q || undefined,
@@ -352,6 +375,40 @@ export function IssuesPage() {
     };
     writeIssueListPreferences(issueListPreferences(next));
     void navigate({ search: next });
+  };
+
+  const projectScopeOptions: ReadonlyArray<ProjectScopeOption> = allFilterProjects.map(
+    (project) => ({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      title: project.title,
+      environmentLabel: environmentLabels.get(project.environmentId) ?? project.environmentId,
+    }),
+  );
+  const currentProjectScope =
+    search.projectId === undefined
+      ? null
+      : (projectScopeOptions.find(
+          (option) =>
+            option.projectId === search.projectId &&
+            (search.environmentId === undefined || option.environmentId === search.environmentId),
+        ) ?? null);
+  const rememberedProjectApplied = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the router URL in step with the remembered project on entry
+  useEffect(() => {
+    if (rememberedProjectApplied.current) return;
+    // Wait for the project list so a remembered project is restored, not skipped.
+    if (projectScopeOptions.length === 0) return;
+    rememberedProjectApplied.current = true;
+    if (search.projectId !== undefined) return;
+    const remembered = rememberedProjectScope(projectScopeOptions);
+    if (remembered !== null) {
+      updateSearch({ environmentId: remembered.environmentId, projectId: remembered.projectId });
+    }
+  }, [projectScopeOptions, search.projectId, updateSearch]);
+  const selectProjectScope = (selection: ProjectScopeSelection) => {
+    rememberProjectScope(selection);
+    updateSearch({ environmentId: selection.environmentId, projectId: selection.projectId });
   };
   const clearedSelection = {
     selectedEnvironmentId: undefined,
@@ -718,6 +775,11 @@ export function IssuesPage() {
                     onSubmit={(q) => updateSearch({ q: q || undefined })}
                   />
                 </div>
+                <ProjectScopeSelect
+                  options={projectScopeOptions}
+                  current={currentProjectScope}
+                  onSelect={selectProjectScope}
+                />
                 <PullRequestCompactFilterMenu
                   label={gt("Sort issues")}
                   triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
