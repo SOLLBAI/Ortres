@@ -59,6 +59,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { ProjectScopeSelect } from "~/components/pullRequest/ProjectScopeSelect";
 import {
+  forgetProjectScope,
   rememberedProjectScope,
   rememberProjectScope,
   type ProjectScopeOption,
@@ -437,7 +438,12 @@ export function IssuesPage() {
       updateSearch({ environmentId: remembered.environmentId, projectId: remembered.projectId });
     }
   }, [projectScopeOptions, search.projectId, updateSearch]);
-  const selectProjectScope = (selection: ProjectScopeSelection) => {
+  const selectProjectScope = (selection: ProjectScopeSelection | null) => {
+    if (selection === null) {
+      forgetProjectScope();
+      updateSearch({ environmentId: undefined, projectId: undefined });
+      return;
+    }
     rememberProjectScope(selection);
     updateSearch({ environmentId: selection.environmentId, projectId: selection.projectId });
   };

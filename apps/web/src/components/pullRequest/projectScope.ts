@@ -56,6 +56,16 @@ export function rememberProjectScope(
   );
 }
 
+/** Drops the remembered project so the next visit starts on all projects. */
+export function forgetProjectScope(storage?: PreferenceStorage): void {
+  const {
+    environmentId: _environmentId,
+    projectId: _projectId,
+    ...rest
+  } = readPullRequestListPreferences(storage);
+  writePullRequestListPreferences(rest, storage);
+}
+
 /**
  * The URL wins when it names a project that still exists; otherwise the remembered one takes over.
  * Returning null leaves the page on all projects.
