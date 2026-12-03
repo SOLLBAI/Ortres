@@ -1,9 +1,11 @@
 import type {
+  EnvironmentId,
   MarketplaceCategory,
   MarketplaceInstallation,
   MarketplaceItem,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
+import { m, type MessageResolver } from "../../i18n/messages";
 
 export type MarketplaceSection = "discover" | MarketplaceCategory | "installed" | "updates";
 export type MarketplaceSort = "recommended" | "recent" | "name" | "publisher";
@@ -186,6 +188,62 @@ export function agentTemplateDependencies(
       installed: byId.get(id)?.installation != null,
     })),
   ];
+}
+
+export interface MarketplaceDependencyInstall {
+  readonly label: string;
+  readonly error: string | null;
+}
+
+export function dependencyInstallToast(
+  results: ReadonlyArray<MarketplaceDependencyInstall>,
+  resolve: MessageResolver = m,
+) {
+  const failed = results.filter((result) => result.error !== null);
+  if (failed.length === 0) {
+    return {
+      type: "success" as const,
+      title: resolve(msg("Dependencies installed")),
+      description: resolve(msg("Missing recommended resources were installed.")),
+    };
+  }
+  return {
+    type: "error" as const,
+    title: resolve(
+      msg(
+        "{count, plural, one {{count} dependency was not installed} other {{count} dependencies were not installed}}",
+        { count: failed.length },
+      ),
+    ),
+    description: failed.map((result) => `${result.label}: ${result.error}`).join("; "),
+  };
+}
+
+export function marketplaceProjectOptions(
+  projects: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly environmentId: EnvironmentId;
+  }>,
+  environmentId: EnvironmentId | null,
+) {
+  return projects
+    .filter((project) => project.environmentId === environmentId)
+    .map((project) => ({ id: project.id, label: project.title }));
+}
+
+export function marketplaceAgentOptions(
+  providersByEnvironment: ReadonlyMap<
+    EnvironmentId,
+    ReadonlyArray<{ readonly instanceId: string; readonly displayName?: string | undefined }>
+  >,
+  environmentId: EnvironmentId | null,
+) {
+  if (environmentId === null) return [];
+  return (providersByEnvironment.get(environmentId) ?? []).map((provider) => ({
+    id: provider.instanceId,
+    label: provider.displayName?.trim() || provider.instanceId,
+  }));
 }
 
 export function statusLabel(installation: MarketplaceInstallation): string {

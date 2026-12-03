@@ -5,7 +5,7 @@ import {
   type MarketplaceItem,
   type MarketplaceSnapshot,
 } from "@t3tools/contracts";
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react";
 import { msg } from "gt-react";
 import {
@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 /* oxlint-disable react/exhaustive-effect-dependencies, react/set-state-in-effect, t3code/no-unreasoned-state-sync -- loads marketplace data on environment change */
 import { useContext, useEffect, useState } from "react";
+import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "~/components/ui/toast";
 import { Button } from "~/components/ui/button";
 import { Badge } from "~/components/ui/badge";
@@ -66,9 +67,12 @@ import {
   agentTemplateDependencies,
   allTags,
   categoryOf,
+  dependencyInstallToast,
   filterMarketplaceItems,
   installedItems,
   installedScopeLabel,
+  marketplaceAgentOptions,
+  marketplaceProjectOptions,
   notifyMarketplaceUpdated,
   searchSuggestions,
   statusLabel,
@@ -89,17 +93,6 @@ const SECTIONS: MarketplaceSection[] = [
   "updates",
 ];
 
-function projectLabel(project: { readonly id: string; readonly title: string }): string {
-  return project.title;
-}
-
-function agentLabel(provider: {
-  readonly instanceId: string;
-  readonly displayName?: string | undefined;
-}): string {
-  return provider.displayName?.trim() || provider.instanceId;
-}
-
 export function MarketplacePage() {
   const gt = useGT();
   const m = useMessages();
@@ -109,6 +102,9 @@ export function MarketplacePage() {
   const providersByEnvironment = useEnvironmentProviders();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const environmentId = primaryEnvironmentId ?? environments[0]?.environmentId ?? null;
+  const canOperate = useAtomValue(
+    serverEnvironment.installMarketplaceItem.permissionAtom(environmentId),
+  );
 
   const installCommand = useAtomCommand(serverEnvironment.installMarketplaceItem, {
     reportFailure: false,
@@ -199,13 +195,8 @@ export function MarketplacePage() {
     selectedId === null ? null : (items.find((item) => item.id === selectedId) ?? null);
   const suggestions = searchSuggestions(items, query);
   const tags = allTags(items);
-  const agentOptions = [...providersByEnvironment.entries()].flatMap(([env, providers]) =>
-    providers.map((provider) => ({
-      id: provider.instanceId,
-      label: agentLabel(provider),
-      environment: env,
-    })),
-  );
+  const projectOptions = marketplaceProjectOptions(projects, environmentId);
+  const agentOptions = marketplaceAgentOptions(providersByEnvironment, environmentId);
 
   const credentialFields: ReadonlyArray<MarketplaceCredentialField> =
     installTarget === null
@@ -225,8 +216,16 @@ export function MarketplacePage() {
     setInstallOpen(true);
   };
 
+  const reportActionFailure = (cause: unknown) => {
+    toastManager.add({
+      type: "error",
+      title: gt("Marketplace action failed"),
+      description: cause instanceof Error ? cause.message : gt("The operation did not complete."),
+    });
+  };
+
   const submitInstall = async () => {
-    if (environmentId === null || installTarget === null) return;
+    if (environmentId === null || installTarget === null || !canOperate) return;
     setInstalling(true);
     const credentialEntries = Object.entries(credentials)
       .filter(([, value]) => value.trim() !== "")
@@ -241,74 +240,66 @@ export function MarketplacePage() {
       credentials: credentialEntries,
     };
 
-    try {
-      if (installed) {
-        if (credentialEntries.length > 0) {
-          const result = await configureCommand({
-            environmentId,
-            input: {
-              itemId: installTarget.id,
-              configuration: [],
-              credentials: credentialEntries,
-            },
-          });
-          if (result._tag === "Success") {
-            setSnapshot(result.value as MarketplaceSnapshot);
-            notifyMarketplaceUpdated();
-          } else throw squashAtomCommandFailure(result);
-        }
-        const result = await assignCommand({
+    if (installed) {
+      if (credentialEntries.length > 0) {
+        const configured = await configureCommand({
           environmentId,
           input: {
             itemId: installTarget.id,
-            scope,
-            projectIds: scope === "project" ? selectedProjects : [],
-            agentIds: scope === "agent" ? selectedAgents : [],
+            configuration: [],
+            credentials: credentialEntries,
           },
         });
-        if (result._tag === "Success") {
-          setSnapshot(result.value as MarketplaceSnapshot);
-          toastManager.add({
-            type: "success",
-            title: gt("Resource updated"),
-            description: gt("Assignment and configuration were saved."),
-          });
-        } else {
-          throw squashAtomCommandFailure(result);
+        if (configured._tag !== "Success") {
+          setInstalling(false);
+          reportActionFailure(squashAtomCommandFailure(configured));
+          return;
         }
-      } else {
-        const result = await installCommand({ environmentId, input });
-        if (result._tag === "Success") {
-          setSnapshot(result.value as MarketplaceSnapshot);
-          notifyMarketplaceUpdated();
-          toastManager.add({
-            type: "success",
-            title: gt("Installed"),
-            description: gt("{name} is now available.", { name: installTarget.name }),
-          });
-        } else {
-          throw squashAtomCommandFailure(result);
-        }
+        setSnapshot(configured.value as MarketplaceSnapshot);
+        notifyMarketplaceUpdated();
       }
-      setInstallOpen(false);
-    } catch (cause) {
-      toastManager.add({
-        type: "error",
-        title: gt("Marketplace action failed"),
-        description: cause instanceof Error ? cause.message : gt("The operation did not complete."),
+      const result = await assignCommand({
+        environmentId,
+        input: {
+          itemId: installTarget.id,
+          scope,
+          projectIds: scope === "project" ? selectedProjects : [],
+          agentIds: scope === "agent" ? selectedAgents : [],
+        },
       });
-    } finally {
       setInstalling(false);
+      if (result._tag !== "Success") {
+        reportActionFailure(squashAtomCommandFailure(result));
+        return;
+      }
+      setSnapshot(result.value as MarketplaceSnapshot);
+      toastManager.add({
+        type: "success",
+        title: gt("Resource updated"),
+        description: gt("Assignment and configuration were saved."),
+      });
+    } else {
+      const result = await installCommand({ environmentId, input });
+      setInstalling(false);
+      if (result._tag !== "Success") {
+        reportActionFailure(squashAtomCommandFailure(result));
+        return;
+      }
+      setSnapshot(result.value as MarketplaceSnapshot);
+      notifyMarketplaceUpdated();
+      toastManager.add({
+        type: "success",
+        title: gt("Installed"),
+        description: gt("{name} is now available.", { name: installTarget.name }),
+      });
     }
+    setInstallOpen(false);
   };
 
   const runItemAction = async (itemId: string, action: () => Promise<unknown>) => {
     setBusyItemId(itemId);
-    try {
-      await action();
-    } finally {
-      setBusyItemId(null);
-    }
+    await action();
+    setBusyItemId(null);
   };
 
   const toggleEnabled = async (item: MarketplaceItem, enabled: boolean) => {
@@ -396,7 +387,11 @@ export function MarketplacePage() {
   };
 
   const uninstallItem = async (item: MarketplaceItem) => {
-    if (environmentId === null) return;
+    if (environmentId === null || !canOperate) return;
+    const message = gt('Uninstall "{name}"?', { name: item.name });
+    const confirmed =
+      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
+    if (!confirmed) return;
     await runItemAction(item.id, async () => {
       const result = await uninstallCommand({ environmentId, input: { itemId: item.id } });
       if (result._tag === "Success") {
@@ -432,12 +427,15 @@ export function MarketplacePage() {
   };
 
   const installMissingDependencies = async (item: MarketplaceItem) => {
-    if (environmentId === null) return;
-    const deps = agentTemplateDependencies(item, items);
-    const missing = deps.filter((dep) => !dep.installed);
+    if (environmentId === null || !canOperate) return;
+    const missing = agentTemplateDependencies(item, items).filter((dep) => !dep.installed);
+    const results = [];
+    setBusyItemId(item.id);
     for (const dep of missing) {
-      const depItem = items.find((entry) => entry.id === dep.id);
-      if (depItem === undefined) continue;
+      if (!items.some((entry) => entry.id === dep.id)) {
+        results.push({ label: dep.label, error: gt("Not in the catalog") });
+        continue;
+      }
       const result = await installCommand({
         environmentId,
         input: {
@@ -449,13 +447,20 @@ export function MarketplacePage() {
           credentials: [],
         },
       });
-      if (result._tag === "Success") setSnapshot(result.value as MarketplaceSnapshot);
+      if (result._tag === "Success") {
+        setSnapshot(result.value as MarketplaceSnapshot);
+        results.push({ label: dep.label, error: null });
+      } else {
+        const cause = squashAtomCommandFailure(result);
+        results.push({
+          label: dep.label,
+          error: cause instanceof Error ? cause.message : gt("The operation did not complete."),
+        });
+      }
     }
-    toastManager.add({
-      type: "success",
-      title: gt("Dependencies installed"),
-      description: gt("Missing recommended resources were installed."),
-    });
+    setBusyItemId(null);
+    if (results.some((result) => result.error === null)) notifyMarketplaceUpdated();
+    toastManager.add(dependencyInstallToast(results, m));
   };
 
   return (
@@ -634,6 +639,7 @@ export function MarketplacePage() {
                         key={item.id}
                         item={item}
                         busy={busyItemId === item.id}
+                        canInstall={canOperate}
                         onOpen={() => setSelectedId(item.id)}
                         onInstall={() => openInstall(item)}
                       />
@@ -903,6 +909,7 @@ export function MarketplacePage() {
                               size="sm"
                               variant="outline"
                               onClick={() => void installMissingDependencies(selectedItem)}
+                              disabled={!canOperate || busyItemId === selectedItem.id}
                             >
                               {gt("Install missing dependencies")}
                             </Button>
@@ -989,6 +996,7 @@ export function MarketplacePage() {
                                 </span>
                                 <Switch
                                   checked={tool.enabled}
+                                  disabled={!canOperate}
                                   onCheckedChange={(checked) =>
                                     void toggleTool(selectedItem, tool.name, checked)
                                   }
@@ -1003,7 +1011,7 @@ export function MarketplacePage() {
                           size="sm"
                           variant="outline"
                           onClick={() => void testItem(selectedItem)}
-                          disabled={busyItemId === selectedItem.id}
+                          disabled={!canOperate || busyItemId === selectedItem.id}
                         >
                           {busyItemId === selectedItem.id ? (
                             <RefreshCcwIcon className="size-3.5 animate-spin" />
@@ -1014,6 +1022,7 @@ export function MarketplacePage() {
                           size="sm"
                           variant="outline"
                           onClick={() => openInstall(selectedItem)}
+                          disabled={!canOperate}
                         >
                           <Settings2Icon className="size-3.5" />
                           {gt("Configure")}
@@ -1024,7 +1033,7 @@ export function MarketplacePage() {
                           onClick={() =>
                             void toggleEnabled(selectedItem, !selectedItem.installation?.enabled)
                           }
-                          disabled={busyItemId === selectedItem.id}
+                          disabled={!canOperate || busyItemId === selectedItem.id}
                         >
                           {selectedItem.installation?.enabled ? gt("Disable") : gt("Enable")}
                         </Button>
@@ -1032,7 +1041,7 @@ export function MarketplacePage() {
                           <Button
                             size="sm"
                             onClick={() => void updateItem(selectedItem)}
-                            disabled={busyItemId === selectedItem.id}
+                            disabled={!canOperate || busyItemId === selectedItem.id}
                           >
                             {gt("Update")}
                           </Button>
@@ -1041,7 +1050,7 @@ export function MarketplacePage() {
                           size="sm"
                           variant="destructive"
                           onClick={() => void uninstallItem(selectedItem)}
-                          disabled={busyItemId === selectedItem.id}
+                          disabled={!canOperate || busyItemId === selectedItem.id}
                         >
                           {gt("Uninstall")}
                         </Button>
@@ -1049,7 +1058,7 @@ export function MarketplacePage() {
                     </section>
                   ) : (
                     <div className="flex flex-wrap gap-2">
-                      <Button onClick={() => openInstall(selectedItem)}>
+                      <Button onClick={() => openInstall(selectedItem)} disabled={!canOperate}>
                         {m(installLabel(selectedItem))}
                       </Button>
                     </div>
@@ -1152,11 +1161,11 @@ export function MarketplacePage() {
               {scope === "project" ? (
                 <div className="space-y-2">
                   <p className="text-sm font-medium">{gt("Projects")}</p>
-                  {projects.length === 0 ? (
+                  {projectOptions.length === 0 ? (
                     <p className="text-xs text-muted-foreground">{gt("No projects available.")}</p>
                   ) : (
                     <div className="max-h-48 space-y-2 overflow-auto rounded-lg border border-border/70 p-3">
-                      {projects.map((project) => (
+                      {projectOptions.map((project) => (
                         <label key={project.id} className="flex items-center gap-2 text-sm">
                           <input
                             checked={selectedProjects.includes(project.id)}
@@ -1169,7 +1178,7 @@ export function MarketplacePage() {
                             }}
                             type="checkbox"
                           />
-                          {projectLabel(project)}
+                          {project.label}
                         </label>
                       ))}
                     </div>
@@ -1213,7 +1222,7 @@ export function MarketplacePage() {
               {gt("Cancel")}
             </Button>
             <Button
-              disabled={installing || installTarget === null}
+              disabled={installing || installTarget === null || !canOperate}
               onClick={() => void submitInstall()}
             >
               {installing ? (
