@@ -85,4 +85,35 @@ describe("buildTeamFromDraft", () => {
   it("refuses to build a team without a deputy", () => {
     expect(buildTeamFromDraft(draft(), [])).toBeNull();
   });
+
+  it("defaults the deputy to asking when unsure and records the policy", () => {
+    const deputy = harness("Coordinator", 0);
+    const team = buildTeamFromDraft(draft({ members: [deputy], deputyKey: deputy.key }), []);
+    expect(team!.group.decidePolicy).toBe("balanced");
+    const coordinator = team!.agents.find((agent) => agent.id === team!.deputyId)!;
+    expect(coordinator.instructions).toContain("Ask the user only when the decision is theirs");
+    expect(coordinator.instructions).toContain("Batch every pending question");
+  });
+
+  it("honours a decide or ask policy and keeps an existing agent's instructions", () => {
+    const existing = createAgent({
+      name: "Coordinator",
+      role: "Project Manager",
+      instructions: "Own the plan.",
+    });
+    const team = buildTeamFromDraft(
+      draft({
+        members: [{ key: "picked", kind: "existing", agentId: existing.id }],
+        deputyKey: "picked",
+        decidePolicy: "ask",
+      }),
+      [existing],
+    );
+    expect(team!.group.decidePolicy).toBe("ask");
+    const coordinator = team!.agents.find((agent) => agent.id === team!.deputyId)!;
+    expect(coordinator.instructions).toContain("Own the plan.");
+    expect(coordinator.instructions).toContain(
+      "Ask the user before answering any question that changes the plan or the result.",
+    );
+  });
 });
