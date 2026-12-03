@@ -2,7 +2,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { Task, TaskPhase, TaskPriority, TaskStatus } from "@t3tools/contracts";
 import {
-  CircleCheckIcon,
   CircleDashedIcon,
   CircleDotIcon,
   CirclePauseIcon,
@@ -33,7 +32,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { TaskViewTabs } from "./TaskViewTabs";
 
 const COLUMNS: ReadonlyArray<{
   status: TaskStatus;
@@ -41,12 +39,10 @@ const COLUMNS: ReadonlyArray<{
   tone: string;
   icon: typeof CircleDotIcon;
 }> = [
-  { status: "backlog", label: msg("Backlog"), tone: "#8b98b8", icon: CircleDashedIcon },
   { status: "todo", label: msg("To do"), tone: "#7c9cff", icon: CircleDotIcon },
   { status: "in_progress", label: msg("In progress"), tone: "#40c4ff", icon: CircleDotIcon },
   { status: "in_review", label: msg("In review"), tone: "#b085ff", icon: CircleDotIcon },
   { status: "blocked", label: msg("Blocked"), tone: "#ff6b7a", icon: CirclePauseIcon },
-  { status: "completed", label: msg("Completed"), tone: "#53d69a", icon: CircleCheckIcon },
 ];
 
 const ALL_STATUSES: ReadonlyArray<{
@@ -55,12 +51,10 @@ const ALL_STATUSES: ReadonlyArray<{
   tone: string;
   icon: typeof CircleDotIcon;
 }> = [
-  { status: "backlog", label: msg("Backlog"), tone: "#8b98b8", icon: CircleDashedIcon },
   { status: "todo", label: msg("To do"), tone: "#7c9cff", icon: CircleDotIcon },
   { status: "in_progress", label: msg("In progress"), tone: "#40c4ff", icon: CircleDotIcon },
   { status: "in_review", label: msg("In review"), tone: "#b085ff", icon: CircleDotIcon },
   { status: "blocked", label: msg("Blocked"), tone: "#ff6b7a", icon: CirclePauseIcon },
-  { status: "completed", label: msg("Completed"), tone: "#53d69a", icon: CircleCheckIcon },
   { status: "cancelled", label: msg("Cancelled"), tone: "#6b7590", icon: CircleDashedIcon },
   { status: "failed", label: msg("Failed"), tone: "#ff5c5c", icon: CircleXIcon },
 ];
@@ -599,7 +593,6 @@ function ProjectTasksContent({
               <h1 className="text-sm font-semibold">
                 <T>Tasks</T>
               </h1>
-              <TaskViewTabs />
               <span className="text-xs text-muted-foreground">
                 {tasks.length} {gt("tasks")}
               </span>

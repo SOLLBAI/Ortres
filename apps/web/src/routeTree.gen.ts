@@ -26,7 +26,6 @@ import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-reques
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatMarketplaceRouteImport } from './routes/_chat.marketplace'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
-import { Route as ChatCalendarRouteImport } from './routes/_chat.calendar'
 import { Route as ChatAgentsRouteImport } from './routes/_chat.agents'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
@@ -56,6 +55,7 @@ import { Route as ChatSettingsBrowserRouteImport } from './routes/_chat.settings
 import { Route as ChatSettingsBetaRouteImport } from './routes/_chat.settings.beta'
 import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.settings.archived'
 import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.settings.appearance'
+import { Route as ChatSettingsAgentProfilesRouteImport } from './routes/_chat.settings.agent-profiles'
 import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.access'
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
@@ -145,11 +145,6 @@ const ChatMarketplaceRoute = ChatMarketplaceRouteImport.update({
 const ChatIssuesRoute = ChatIssuesRouteImport.update({
   id: '/issues',
   path: '/issues',
-  getParentRoute: () => ChatRoute,
-} as any)
-const ChatCalendarRoute = ChatCalendarRouteImport.update({
-  id: '/calendar',
-  path: '/calendar',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatAgentsRoute = ChatAgentsRouteImport.update({
@@ -302,6 +297,12 @@ const ChatSettingsAppearanceRoute = ChatSettingsAppearanceRouteImport.update({
   path: '/appearance',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatSettingsAgentProfilesRoute =
+  ChatSettingsAgentProfilesRouteImport.update({
+    id: '/agent-profiles',
+    path: '/agent-profiles',
+    getParentRoute: () => ChatSettingsRoute,
+  } as any)
 const ChatSettingsAccessRoute = ChatSettingsAccessRouteImport.update({
   id: '/access',
   path: '/access',
@@ -346,7 +347,6 @@ export interface FileRoutesByFullPath {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/agents': typeof ChatAgentsRouteWithChildren
-  '/calendar': typeof ChatCalendarRoute
   '/issues': typeof ChatIssuesRoute
   '/marketplace': typeof ChatMarketplaceRoute
   '/new': typeof ChatNewRoute
@@ -361,6 +361,7 @@ export interface FileRoutesByFullPath {
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
+  '/settings/agent-profiles': typeof ChatSettingsAgentProfilesRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
   '/settings/beta': typeof ChatSettingsBetaRoute
@@ -399,7 +400,6 @@ export interface FileRoutesByTo {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/agents': typeof ChatAgentsRouteWithChildren
-  '/calendar': typeof ChatCalendarRoute
   '/issues': typeof ChatIssuesRoute
   '/marketplace': typeof ChatMarketplaceRoute
   '/new': typeof ChatNewRoute
@@ -415,6 +415,7 @@ export interface FileRoutesByTo {
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
+  '/settings/agent-profiles': typeof ChatSettingsAgentProfilesRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/settings/archived': typeof ChatSettingsArchivedRoute
   '/settings/beta': typeof ChatSettingsBetaRoute
@@ -455,7 +456,6 @@ export interface FileRoutesById {
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
   '/_chat/agents': typeof ChatAgentsRouteWithChildren
-  '/_chat/calendar': typeof ChatCalendarRoute
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/marketplace': typeof ChatMarketplaceRoute
   '/_chat/new': typeof ChatNewRoute
@@ -471,6 +471,7 @@ export interface FileRoutesById {
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
   '/_chat/settings/access': typeof ChatSettingsAccessRoute
+  '/_chat/settings/agent-profiles': typeof ChatSettingsAgentProfilesRoute
   '/_chat/settings/appearance': typeof ChatSettingsAppearanceRoute
   '/_chat/settings/archived': typeof ChatSettingsArchivedRoute
   '/_chat/settings/beta': typeof ChatSettingsBetaRoute
@@ -512,7 +513,6 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/agents'
-    | '/calendar'
     | '/issues'
     | '/marketplace'
     | '/new'
@@ -527,6 +527,7 @@ export interface FileRouteTypes {
     | '/draft/$draftId'
     | '/settings/about'
     | '/settings/access'
+    | '/settings/agent-profiles'
     | '/settings/appearance'
     | '/settings/archived'
     | '/settings/beta'
@@ -565,7 +566,6 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/agents'
-    | '/calendar'
     | '/issues'
     | '/marketplace'
     | '/new'
@@ -581,6 +581,7 @@ export interface FileRouteTypes {
     | '/draft/$draftId'
     | '/settings/about'
     | '/settings/access'
+    | '/settings/agent-profiles'
     | '/settings/appearance'
     | '/settings/archived'
     | '/settings/beta'
@@ -620,7 +621,6 @@ export interface FileRouteTypes {
     | '/pair'
     | '/welcome'
     | '/_chat/agents'
-    | '/_chat/calendar'
     | '/_chat/issues'
     | '/_chat/marketplace'
     | '/_chat/new'
@@ -636,6 +636,7 @@ export interface FileRouteTypes {
     | '/_chat/draft/$draftId'
     | '/_chat/settings/about'
     | '/_chat/settings/access'
+    | '/_chat/settings/agent-profiles'
     | '/_chat/settings/appearance'
     | '/_chat/settings/archived'
     | '/_chat/settings/beta'
@@ -798,13 +799,6 @@ declare module '@tanstack/react-router' {
       path: '/issues'
       fullPath: '/issues'
       preLoaderRoute: typeof ChatIssuesRouteImport
-      parentRoute: typeof ChatRoute
-    }
-    '/_chat/calendar': {
-      id: '/_chat/calendar'
-      path: '/calendar'
-      fullPath: '/calendar'
-      preLoaderRoute: typeof ChatCalendarRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/agents': {
@@ -1010,6 +1004,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsAppearanceRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/agent-profiles': {
+      id: '/_chat/settings/agent-profiles'
+      path: '/agent-profiles'
+      fullPath: '/settings/agent-profiles'
+      preLoaderRoute: typeof ChatSettingsAgentProfilesRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/settings/access': {
       id: '/_chat/settings/access'
       path: '/access'
@@ -1070,6 +1071,7 @@ const ChatAgentsRouteWithChildren = ChatAgentsRoute._addFileChildren(
 interface ChatSettingsRouteChildren {
   ChatSettingsAboutRoute: typeof ChatSettingsAboutRoute
   ChatSettingsAccessRoute: typeof ChatSettingsAccessRoute
+  ChatSettingsAgentProfilesRoute: typeof ChatSettingsAgentProfilesRoute
   ChatSettingsAppearanceRoute: typeof ChatSettingsAppearanceRoute
   ChatSettingsArchivedRoute: typeof ChatSettingsArchivedRoute
   ChatSettingsBetaRoute: typeof ChatSettingsBetaRoute
@@ -1102,6 +1104,7 @@ interface ChatSettingsRouteChildren {
 const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsAboutRoute: ChatSettingsAboutRoute,
   ChatSettingsAccessRoute: ChatSettingsAccessRoute,
+  ChatSettingsAgentProfilesRoute: ChatSettingsAgentProfilesRoute,
   ChatSettingsAppearanceRoute: ChatSettingsAppearanceRoute,
   ChatSettingsArchivedRoute: ChatSettingsArchivedRoute,
   ChatSettingsBetaRoute: ChatSettingsBetaRoute,
@@ -1137,7 +1140,6 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 
 interface ChatRouteChildren {
   ChatAgentsRoute: typeof ChatAgentsRouteWithChildren
-  ChatCalendarRoute: typeof ChatCalendarRoute
   ChatIssuesRoute: typeof ChatIssuesRoute
   ChatMarketplaceRoute: typeof ChatMarketplaceRoute
   ChatNewRoute: typeof ChatNewRoute
@@ -1154,7 +1156,6 @@ interface ChatRouteChildren {
 
 const ChatRouteChildren: ChatRouteChildren = {
   ChatAgentsRoute: ChatAgentsRouteWithChildren,
-  ChatCalendarRoute: ChatCalendarRoute,
   ChatIssuesRoute: ChatIssuesRoute,
   ChatMarketplaceRoute: ChatMarketplaceRoute,
   ChatNewRoute: ChatNewRoute,

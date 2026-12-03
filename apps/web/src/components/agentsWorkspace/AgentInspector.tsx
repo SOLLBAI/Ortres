@@ -1,4 +1,4 @@
-import type { MarketplaceItem } from "@t3tools/contracts";
+import type { EnvironmentId, MarketplaceItem } from "@t3tools/contracts";
 import {
   BotIcon,
   CirclePauseIcon,
@@ -20,6 +20,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Textarea } from "../ui/textarea";
 import { AGENT_STATUS_LABELS, AGENT_STATUS_TONES, type WorkspaceAgent } from "./types";
 import { executionModeOptions, memoryOptions } from "./workspaceData";
+import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import type { InspectorTab } from "./useAgentsWorkspace";
 
@@ -31,6 +32,8 @@ interface ProviderOption {
 
 interface AgentInspectorProps {
   agent: WorkspaceAgent | null;
+  /** Shows the save-as-agent-profile action when the agent belongs to a server environment. */
+  environmentId?: EnvironmentId | undefined;
   tab: InspectorTab;
   projectTitle: string;
   workspaceRoot: string;
@@ -216,6 +219,13 @@ export function AgentInspector(props: AgentInspectorProps) {
             <BotIcon className="size-3.5" />
             {gt("Child")}
           </Button>
+          {props.environmentId ? (
+            <WorkspaceAgentProfileButton
+              agent={agent}
+              environmentId={props.environmentId}
+              onLinked={(profileId) => props.onUpdate({ profileId })}
+            />
+          ) : null}
           <Button
             size="icon"
             variant="ghost-muted"

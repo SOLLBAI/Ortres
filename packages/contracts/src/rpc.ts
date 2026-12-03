@@ -497,14 +497,23 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import {
+  AgentProfileCreateInput,
+  AgentProfileDeleteInput,
+  AgentProfileDeleteResult,
+  AgentProfileError,
+  AgentProfileListInput,
+  AgentProfileListResult,
+  AgentProfileMutationResult,
+  AgentProfileSetArchivedInput,
+  AgentProfileUpdateInput,
+} from "./agentProfile.ts";
+import {
   TaskAssignmentInput,
   TaskCreateInput,
   TaskDeleteInput,
   TaskDeleteResult,
   TaskDetailInput,
   TaskDetailResult,
-  TaskCalendarInput,
-  TaskCalendarResult,
   TaskError,
   TaskListInput,
   TaskListResult,
@@ -727,6 +736,12 @@ export const WS_METHODS = {
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
+  agentProfilesSubscribe: "agentProfiles.subscribe",
+  agentProfilesCreate: "agentProfiles.create",
+  agentProfilesUpdate: "agentProfiles.update",
+  agentProfilesSetArchived: "agentProfiles.setArchived",
+  agentProfilesDelete: "agentProfiles.delete",
+
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -740,7 +755,6 @@ export const WS_METHODS = {
 
   tasksSubscribe: "tasks.subscribe",
   tasksGetDetail: "tasks.getDetail",
-  tasksCalendar: "tasks.calendar",
   tasksCreate: "tasks.create",
   tasksUpdate: "tasks.update",
   tasksSetStatus: "tasks.setStatus",
@@ -2600,6 +2614,39 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const AgentProfileRpcError = Schema.Union([AgentProfileError, EnvironmentAuthorizationError]);
+
+const WsAgentProfilesSubscribeRpc = Rpc.make(WS_METHODS.agentProfilesSubscribe, {
+  payload: AgentProfileListInput,
+  success: AgentProfileListResult,
+  error: AgentProfileRpcError,
+  stream: true,
+});
+
+const WsAgentProfilesCreateRpc = Rpc.make(WS_METHODS.agentProfilesCreate, {
+  payload: AgentProfileCreateInput,
+  success: AgentProfileMutationResult,
+  error: AgentProfileRpcError,
+});
+
+const WsAgentProfilesUpdateRpc = Rpc.make(WS_METHODS.agentProfilesUpdate, {
+  payload: AgentProfileUpdateInput,
+  success: AgentProfileMutationResult,
+  error: AgentProfileRpcError,
+});
+
+const WsAgentProfilesSetArchivedRpc = Rpc.make(WS_METHODS.agentProfilesSetArchived, {
+  payload: AgentProfileSetArchivedInput,
+  success: AgentProfileMutationResult,
+  error: AgentProfileRpcError,
+});
+
+const WsAgentProfilesDeleteRpc = Rpc.make(WS_METHODS.agentProfilesDelete, {
+  payload: AgentProfileDeleteInput,
+  success: AgentProfileDeleteResult,
+  error: AgentProfileRpcError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2679,12 +2726,6 @@ const WsTasksSubscribeRpc = Rpc.make(WS_METHODS.tasksSubscribe, {
 const WsTasksGetDetailRpc = Rpc.make(WS_METHODS.tasksGetDetail, {
   payload: TaskDetailInput,
   success: TaskDetailResult,
-  error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
-});
-
-const WsTasksCalendarRpc = Rpc.make(WS_METHODS.tasksCalendar, {
-  payload: TaskCalendarInput,
-  success: TaskCalendarResult,
   error: Schema.Union([TaskError, EnvironmentAuthorizationError]),
 });
 
@@ -2856,6 +2897,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsAgentProfilesSubscribeRpc,
+  WsAgentProfilesCreateRpc,
+  WsAgentProfilesUpdateRpc,
+  WsAgentProfilesSetArchivedRpc,
+  WsAgentProfilesDeleteRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
@@ -2867,7 +2913,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsTasksSubscribeRpc,
   WsTasksGetDetailRpc,
-  WsTasksCalendarRpc,
   WsTasksCreateRpc,
   WsTasksUpdateRpc,
   WsTasksSetStatusRpc,

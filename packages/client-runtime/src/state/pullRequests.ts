@@ -23,6 +23,8 @@ import {
   type PullRequestDetail,
   type PullRequestDiffInput,
   type PullRequestListEntry,
+  type PullRequestListEntryIdentity,
+  type PullRequestListDelta,
   type PullRequestRef,
   type PullRequestMergeMethod,
   type PullRequestLabel,
@@ -56,6 +58,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { parsePullRequestQuery } from "../pullRequestQuery.ts";
+import { request } from "../rpc/client.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
 
@@ -72,6 +75,29 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 ) {}
 
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
+
+function pullRequestListIdentityKey(entry: PullRequestListEntryIdentity): string {
+  return `${entry.projectId}\u0000${entry.host.toLowerCase()}\u0000${entry.repository.toLowerCase()}\u0000${entry.number}`;
+}
+
+/**
+ * Applies a server delta to the rows a client already holds. Unchanged rows keep their object
+ * identity so memoized rows do not re-render; the merged list is newest-updated first.
+ */
+export function mergePullRequestListDelta(
+  held: ReadonlyArray<PullRequestListEntry>,
+  delta: PullRequestListDelta,
+): ReadonlyArray<PullRequestListEntry> {
+  if (delta.reset) return [...delta.added];
+  const byIdentity = new Map(held.map((entry) => [pullRequestListIdentityKey(entry), entry]));
+  for (const identity of delta.removed) byIdentity.delete(pullRequestListIdentityKey(identity));
+  for (const entry of [...delta.added, ...delta.updated]) {
+    byIdentity.set(pullRequestListIdentityKey(entry), entry);
+  }
+  return [...byIdentity.values()].sort(
+    (left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
+  );
+}
 
 function normalizePullRequestQuery<A>(
   query: (target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef }) => A,
@@ -1241,6 +1267,24 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         persistence: listPersistence,
         tag: WS_METHODS.pullRequestsList,
         staleTimeMs: 30_000,
+        execute: (input, _emit, previous) => {
+          const held = Option.getOrNull(previous);
+          const since = input.cursors === undefined ? held?.delta?.version : undefined;
+          return request(
+            WS_METHODS.pullRequestsList,
+            since === undefined ? input : { ...input, since },
+          ).pipe(
+            Effect.map((result) => {
+              const delta = result.delta;
+              if (input.cursors !== undefined || held === null || delta === undefined)
+                return result;
+              return {
+                ...result,
+                entries: mergePullRequestListDelta(held.entries, delta),
+              };
+            }),
+          );
+        },
         refreshTrigger: ({ environmentId, input }) =>
           input.cursors === undefined ? refreshes({ environmentId, input: {} }) : undefined,
         ...(onAnswer.list === undefined ? {} : { onAnswer: onAnswer.list }),

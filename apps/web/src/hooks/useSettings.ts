@@ -134,6 +134,18 @@ export function subscribeClientSettingsHydration(listener: () => void): () => vo
   };
 }
 
+// One-time upgrade: settings saved before project folders became the default turn them on.
+const PROJECT_FOLDERS_DEFAULT_PATCH = {
+  boringSidebarEnabled: true,
+  projectFoldersDefaultApplied: true,
+} as const satisfies ClientSettingsPatch;
+
+function applyProjectFoldersDefault(settings: ClientSettings): ClientSettings {
+  return settings.projectFoldersDefaultApplied
+    ? settings
+    : { ...settings, ...PROJECT_FOLDERS_DEFAULT_PATCH };
+}
+
 async function hydrateClientSettings(): Promise<void> {
   if (clientSettingsHydrationStatus === "ready") {
     return;
@@ -154,13 +166,21 @@ async function hydrateClientSettings(): Promise<void> {
       if (hydrationGeneration !== clientSettingsHydrationGeneration) {
         return;
       }
+      let needsProjectFoldersDefault = false;
       if (persistedSettings) {
-        replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+        const merged = { ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings };
+        needsProjectFoldersDefault = !merged.projectFoldersDefaultApplied;
+        replaceClientSettingsSnapshot(
+          needsProjectFoldersDefault ? applyProjectFoldersDefault(merged) : merged,
+        );
       }
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,
       );
       setClientSettingsHydrationStatus("ready");
+      if (needsProjectFoldersDefault) {
+        void persistClientSettingsPatch(PROJECT_FOLDERS_DEFAULT_PATCH);
+      }
     } catch (error) {
       if (hydrationGeneration === clientSettingsHydrationGeneration) {
         setClientSettingsHydrationStatus("failed");

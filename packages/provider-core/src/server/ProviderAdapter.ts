@@ -602,7 +602,12 @@ export interface ProviderAdapterV2TurnInput {
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
-  readonly appContext?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
+  /** `trusted` entries are the user's own instructions (agent profiles); the rest is quoted input. */
+  readonly appContext?: ReadonlyArray<{
+    readonly key: string;
+    readonly text: string;
+    readonly trusted?: boolean;
+  }>;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<

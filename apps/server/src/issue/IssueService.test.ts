@@ -795,7 +795,7 @@ describe("IssueService with a standalone tracker", () => {
 
       const listed = yield* service.list({ state: "open" });
       expect(
-        listed.scopes.map((scope) => `${scope.projectId}:${scope.host}:${scope.scope}`),
+        listed.scopes?.map((scope) => `${scope.projectId}:${scope.host}:${scope.scope}`) ?? [],
       ).toEqual(["work:work.vikunja.example:7", "home:home.vikunja.example:8443:12"]);
 
       expect(

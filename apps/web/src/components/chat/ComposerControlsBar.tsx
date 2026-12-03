@@ -1,4 +1,5 @@
 import type { ChatComposerProps } from "./ChatComposer";
+import { AgentProfilePicker } from "./AgentProfilePicker";
 import { ThinkingEffortPicker, type PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
@@ -236,7 +237,7 @@ export function ComposerControlsBar(props: {
       open={modelPickerOpen}
       instanceIndicatorBackground={
         composerControlsCollapsed
-          ? "color-mix(in srgb, var(--chat-composer-glass-surface) var(--glass-opacity), transparent)"
+          ? "color-mix(in srgb, var(--chat-composer-glass-surface, var(--card)) var(--glass-opacity, 80%), transparent)"
           : "var(--contrast-input)"
       }
       {...(modelPickerIconClassName
@@ -271,6 +272,17 @@ export function ComposerControlsBar(props: {
           size={controlSize}
           hidden={composerControlsHidden}
           disabled={providerCatalogPending || isSendBusy}
+        />
+      ) : null}
+      {routeKind === "draft" && draftId ? (
+        <AgentProfilePicker
+          environmentId={environmentId}
+          draftId={draftId}
+          selectedProvider={selectedProvider}
+          instanceEntries={providerInstanceEntries}
+          size={controlSize}
+          hidden={composerControlsHidden}
+          onRuntimeModeChange={handleRuntimeModeChange}
         />
       ) : null}
 

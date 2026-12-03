@@ -69,7 +69,21 @@ export const SCENARIOS = [
     name: "Command output",
     file: "./dev-replay/command_output_transcript.ndjson",
   },
-] as const;
+  // Every prompt fails the way a harness out of quota answers, for checking recovery and switching.
+  {
+    id: "usage-limit",
+    name: "Usage limit",
+    promptError: {
+      code: -32603,
+      message: "429 Too Many Requests: you have exceeded your usage quota. Try again later.",
+    },
+  },
+] as const satisfies ReadonlyArray<
+  { readonly id: string; readonly name: string } & (
+    | { readonly file: string }
+    | { readonly promptError: { readonly code: number; readonly message: string } }
+  )
+>;
 
 // Session setup and vendor state stay out: they would replace the replay agent's own models.
 const REPLAYED_UPDATES = new Set([
@@ -182,9 +196,10 @@ function runAgent(): void {
     const cached = turnsByScenario.get(scenarioId);
     if (cached !== undefined) return cached;
     const scenario = SCENARIOS.find((candidate) => candidate.id === scenarioId) ?? SCENARIOS[0];
-    const turns = parseReplayTurns(
-      NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"),
-    );
+    const turns =
+      "file" in scenario
+        ? parseReplayTurns(NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"))
+        : [];
     turnsByScenario.set(scenarioId, turns);
     return turns;
   };
@@ -325,6 +340,12 @@ function runAgent(): void {
         const sessionId = String(params.sessionId);
         const session = sessions.get(sessionId);
         if (session === undefined) throw new Error(`Unknown session ${sessionId}`);
+        const scenario = SCENARIOS.find((candidate) => candidate.id === session.model);
+        if (scenario !== undefined && "promptError" in scenario) {
+          throw Object.assign(new Error(scenario.promptError.message), {
+            code: scenario.promptError.code,
+          });
+        }
         const turns = loadTurns(session.model);
         const turn = turns[session.promptCount % Math.max(turns.length, 1)];
         session.promptCount += 1;

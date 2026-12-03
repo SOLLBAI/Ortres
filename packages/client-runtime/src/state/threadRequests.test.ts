@@ -329,6 +329,26 @@ describe("pending v2 questions", () => {
     ]);
   });
 
+  it("surfaces a pending question whose row is only in the visible timeline", () => {
+    const questionItem = projection.turnItems[0]!;
+    const visibleOnly: OrchestrationV2ThreadProjection = {
+      ...projection,
+      turnItems: [],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: projection.thread.id,
+          sourceItemId: questionItem.id,
+          item: questionItem,
+        },
+      ],
+    };
+    expect(
+      derivePendingThreadRequests(visibleOnly).userInputs.map((input) => input.requestId),
+    ).toEqual([requestId]);
+  });
+
   it("only marks asynchronous questions as dismissible", () => {
     const live = {
       ...projection,

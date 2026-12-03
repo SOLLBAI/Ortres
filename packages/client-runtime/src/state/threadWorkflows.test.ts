@@ -117,6 +117,41 @@ describe("thread workflows", () => {
     expect(threadSupportsProviderHandoff({ ...projection, providerThreads: [] })).toBe(false);
   });
 
+  it.each([
+    ["no session for the new provider", []],
+    [
+      "the new provider's session in error",
+      [{ id: "opencode-session", providerInstanceId: "opencode", status: "error" }],
+    ],
+  ] as const)(
+    "keeps switching open after a switch whose first turn failed before its provider thread (%s)",
+    (_, providerSessions) => {
+      // The switch to OpenCode detached Kilo's session; OpenCode failed before it made a thread.
+      const projection = {
+        thread: {
+          id: "thread",
+          activeProviderThreadId: "kilo-thread",
+          modelSelection: { instanceId: "opencode", model: "default" },
+        },
+        runs: [
+          { id: "kilo-run", status: "failed", providerThreadId: "kilo-thread" },
+          { id: "opencode-run", status: "failed", providerThreadId: null },
+        ],
+        providerSessions,
+        providerThreads: [
+          {
+            id: "kilo-thread",
+            appThreadId: "thread",
+            providerInstanceId: "kilo",
+            providerSessionId: "kilo-session",
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+
+      expect(threadSupportsProviderHandoff(projection)).toBe(true);
+    },
+  );
+
   it("sorts queued messages and gates promotion from capabilities", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },

@@ -17,8 +17,9 @@ import { inferenceAtoms } from "../../state/server";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import { useChildThreadInputs, useThreadReportedModelSelection } from "../../state/entities";
-import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
-import { useFocusEffect, useNavigation } from "@react-navigation/native";
+import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
+import { ProviderErrorSwitchCard, UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
+import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
 import {
   effectiveSnoozed,
   threadWokeAt,
@@ -505,6 +506,17 @@ function ThreadDetailBody(
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
+  const openHarnessSwitch =
+    props.canOperateThread && props.canSwitchThreadProvider
+      ? () =>
+          navigation.dispatch(
+            StackActions.push("ThreadSettingsSheet", {
+              environmentId: props.environmentId,
+              threadId: props.selectedThread.id,
+              draftKey: props.composerDraftKey ?? selectedThreadKey,
+            } satisfies ExistingThreadSettingsRouteParams),
+          )
+      : undefined;
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
@@ -1752,6 +1764,11 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      onSwitchHarness={openHarnessSwitch}
+                    />
+                    <ProviderErrorSwitchCard
+                      thread={props.selectedThread}
+                      onSwitchHarness={openHarnessSwitch}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

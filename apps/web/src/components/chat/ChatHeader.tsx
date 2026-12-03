@@ -45,6 +45,8 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { AgentProfileChip } from "./AgentProfileChip";
+import { useQuietThreadShell } from "../../state/entities";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -69,6 +71,17 @@ function resolveRenameCommit(input: {
   if (trimmed.length === 0) return { action: "reject-empty" };
   if (trimmed === input.originalTitle) return { action: "noop" };
   return { action: "commit", title: trimmed };
+}
+
+function AgentProfileHeaderChip(props: { threadRef: ScopedThreadRef }) {
+  const agentProfileId = useQuietThreadShell(props.threadRef)?.agentProfileId ?? null;
+  return agentProfileId ? (
+    <AgentProfileChip
+      environmentId={props.threadRef.environmentId}
+      profileId={agentProfileId}
+      className="text-sm"
+    />
+  ) : null;
 }
 
 export const ChatHeader = memo(function ChatHeader({
@@ -413,6 +426,7 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread ? <AgentProfileHeaderChip threadRef={activeThreadRef} /> : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

@@ -17,6 +17,16 @@ to retrieve saved messages and activity, including the remainder of a long item.
 constraint, you can still repeat it in your next message. A handoff is a budgeted selection, not an
 agent-written summary.
 
+## Switching harness in a thread
+
+Pick another harness or model from the composer and send your next message. The switch happens with
+that send, in the same thread, and the timeline marks it with a context handoff row. You can switch
+at any time, including back to the previous harness.
+
+When a turn stops on a usage limit or a provider error, the banner offers **Switch harness**. A limit
+that reports no reset time never resumes on its own, so switching or retrying later are the ways
+forward. If the new harness fails, your messages stay in the thread and you can switch again.
+
 ## Context limits
 
 A handoff must leave room for existing provider context, your request and attachments, instructions,

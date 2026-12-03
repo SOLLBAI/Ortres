@@ -53,6 +53,7 @@ import {
   settlePullRequestOverrides,
   comparePullRequestsByRecency,
   largestPullRequestReadCount,
+  sameMergedPullRequestList,
 } from "./pullRequestList.logic";
 import {
   pullRequestListPreferences,
@@ -70,7 +71,9 @@ import {
   pullRequestProjectKey,
   type PullRequestFilterOption,
 } from "./PullRequestListFilters";
+import { ProjectScopeSelect } from "./ProjectScopeSelect";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
+import { rememberedProjectScope, type ProjectScopeOption } from "./projectScope";
 import {
   INVOLVEMENT_TABS,
   resolveFilterOptions,
@@ -104,6 +107,9 @@ import { Button } from "../ui/button";
 import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useCoalescedValue } from "~/hooks/useCoalescedValue";
+import { useStableListUpdates } from "~/hooks/useStableListUpdates";
+import { useAcceptNextPage } from "~/hooks/useAcceptNextPage";
 import { useOpenPanelPullRequestUrl } from "~/hooks/useOpenPanelPullRequestUrl";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { toastManager } from "../ui/toast";
@@ -151,11 +157,9 @@ function getShortcutContext() {
 }
 
 /**
- * One whole page from the host and no more: every provider asks for one row beyond the page as
- * its "is there more" probe, and GitHub serves a hundred per request — so asking for ninety-nine
- * costs one round trip where a hundred costs two.
+ * One page of rows per host. The first page is deliberately small; "Load more" grows it.
  */
-const PAGE_SIZE = 99;
+const PAGE_SIZE = 10;
 const MAX_PAGE_SIZE = 500;
 const EMPTY_VIEWERS: PullRequestListResult["viewers"] = {};
 const EMPTY_PARTITIONS: PullRequestPartitionsSnapshot = { authored: [], reviewing: [] };
@@ -318,6 +322,33 @@ export function PullRequestsPage() {
     writePullRequestListPreferences(currentPreferences);
     updateSearch(patch);
   };
+
+  const projectScopeOptions: ReadonlyArray<ProjectScopeOption> = projects.map((project) => ({
+    environmentId: project.environmentId,
+    projectId: project.id,
+    title: project.title,
+    environmentLabel: environmentLabels.get(project.environmentId) ?? project.environmentId,
+  }));
+  const currentProjectScope =
+    scopedProject === undefined
+      ? null
+      : { environmentId: scopedProject.environmentId, projectId: scopedProject.id };
+  // Entering from the rail starts with no project in the URL; put the remembered one back.
+  const rememberedProjectApplied = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the router URL in step with the remembered project on entry
+  useEffect(() => {
+    if (rememberedProjectApplied.current) return;
+    if (!projectsKnown) return;
+    rememberedProjectApplied.current = true;
+    if (search.projectId !== undefined) return;
+    const remembered = rememberedProjectScope(projectScopeOptions);
+    if (remembered !== null) {
+      updateListScope({
+        environmentId: remembered.environmentId,
+        projectId: remembered.projectId,
+      });
+    }
+  }, [projectsKnown, search.projectId, projectScopeOptions, updateListScope]);
 
   const typedQuery = (search.q ?? "").trim();
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -491,6 +522,7 @@ export function PullRequestsPage() {
   const [ordered, setOrdered] = useState<{
     key: string;
     source: MergedPullRequestList;
+    revision: number;
     entries: ReadonlyArray<EnvironmentPullRequestEntry>;
   } | null>(null);
   const [overrides, setOverrides] = useState<ReadonlyMap<string, PullRequestListOverride>>(
@@ -624,38 +656,66 @@ export function PullRequestsPage() {
   const loadingMore = listQuery.isPending && listData !== null;
   const firstLoad = listQuery.isPending && listData === null;
 
+  const pageAcceptance = useAcceptNextPage(
+    answered,
+    listQuery.isPending,
+    sameMergedPullRequestList,
+  );
+  const listResetKey = `${filterKey}:${pageSize}:${JSON.stringify(sentCursors)}`;
+  const coalescedAnswered = useCoalescedValue(answered, {
+    delayMs: 400,
+    resetKey: listResetKey,
+    isEqual: sameMergedPullRequestList,
+    ready: answered !== null,
+    bypass: pageAcceptance.acceptNew,
+  });
+  const stableList = useStableListUpdates(coalescedAnswered?.entries ?? [], pullRequestEntryKey, {
+    resetKey: listResetKey,
+    ready: answered !== null,
+    acceptNew: pageAcceptance.acceptNew,
+  });
   if (
-    answered !== null &&
+    coalescedAnswered !== null &&
     !listQuery.isPending &&
     !(listQuery.error && listQuery.data === null) &&
-    (ordered === null || ordered.key !== filterKey || ordered.source !== answered)
+    (ordered === null ||
+      ordered.key !== filterKey ||
+      ordered.source !== coalescedAnswered ||
+      ordered.revision !== stableList.revision)
   ) {
     if (ordered === null || ordered.key !== filterKey) {
       setOrdered({
         key: filterKey,
-        source: answered,
-        entries: rankPullRequestMatches(answered.entries, sentParsed.text),
+        source: coalescedAnswered,
+        revision: stableList.revision,
+        entries: rankPullRequestMatches(stableList.visible, sentParsed.text),
       });
     } else if (sentCursors !== null) {
       const held = new Set(ordered.entries.map(pullRequestEntryKey));
-      const arrived = answered.entries.filter((entry) => !held.has(pullRequestEntryKey(entry)));
+      const arrived = stableList.visible.filter((entry) => !held.has(pullRequestEntryKey(entry)));
       const appended = rankPullRequestMatches(
         arrived.toSorted(comparePullRequestsByRecency),
         sentParsed.text,
       );
-      setOrdered({ key: filterKey, source: answered, entries: [...ordered.entries, ...appended] });
+      setOrdered({
+        key: filterKey,
+        source: coalescedAnswered,
+        revision: stableList.revision,
+        entries: [...ordered.entries, ...appended],
+      });
     } else {
       setOrdered({
         key: filterKey,
-        source: answered,
+        source: coalescedAnswered,
+        revision: stableList.revision,
         entries: reusePullRequestEntries(
           ordered.entries,
-          rankPullRequestMatches(answered.entries, sentParsed.text),
+          rankPullRequestMatches(stableList.visible, sentParsed.text),
           pullRequestEntryKey,
         ),
       });
     }
-    const answeredEntries = answered.entries;
+    const answeredEntries = stableList.visible;
     setOverrides((current) =>
       settlePullRequestOverrides(current, answeredEntries, pullRequestEntryKey, Date.now()),
     );
@@ -670,6 +730,7 @@ export function PullRequestsPage() {
   );
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
+    pageAcceptance.requestNext();
     if (canContinue) {
       setPage({
         key: filterKey,
@@ -739,7 +800,10 @@ export function PullRequestsPage() {
     () => {
       refreshList(true);
     },
-    { enabled: pullRequestsSupported },
+    {
+      enabled: pullRequestsSupported,
+      intervalMs: listData?.poll?.intervalMs ?? 45_000,
+    },
   );
 
   const viewers = baselineQuery.data?.viewers ?? listData?.viewers ?? EMPTY_VIEWERS;
@@ -1192,7 +1256,7 @@ export function PullRequestsPage() {
   const prefetchEntry = usePullRequestIntentPrefetch((entry) =>
     listedPullRequestsBySurface.has(pullRequestListEntryId(entry)),
   );
-  const selectEntry = (entry: PullRequestRowTarget) => {
+  const selectEntry = useStableCallback((entry: PullRequestRowTarget) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().openPullRequest(rightPanelRef, entry);
     updateSearch({
@@ -1202,7 +1266,7 @@ export function PullRequestsPage() {
       selectedEnvironmentId: entry.environmentId,
       selectedHost: entry.host,
     });
-  };
+  });
 
   const searchInput = (
     <PullRequestSearchInput
@@ -1266,6 +1330,15 @@ export function PullRequestsPage() {
     );
   const listBody = (
     <>
+      {stableList.pendingCount > 0 ? (
+        <div className="flex justify-center py-2">
+          <Button size="sm" variant="outline" onClick={stableList.apply}>
+            {gt("{count, plural, one {# new update} other {# new updates}}", {
+              count: stableList.pendingCount,
+            })}
+          </Button>
+        </div>
+      ) : null}
       {!capabilityKnown ? (
         <PullRequestListGhost rows={7} caption={gt("Loading pull requests…")} />
       ) : !pullRequestsSupported ? (
@@ -1447,6 +1520,13 @@ export function PullRequestsPage() {
     onState: (state: PullRequestListState) => updateListScope({ state }),
     onHost: (host: string | undefined) => updateListScope({ host }),
     searchInput,
+    projectScopeSelect: (
+      <ProjectScopeSelect
+        options={projectScopeOptions}
+        current={currentProjectScope}
+        onSelect={(selection) => updateListScope(selection)}
+      />
+    ),
     sortMenu,
     filtersMenu,
     savedViewsMenu: (

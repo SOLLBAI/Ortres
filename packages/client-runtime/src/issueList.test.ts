@@ -14,6 +14,9 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  mergeIssueListDelta,
+  reuseIssueGroups,
+  sameIssueListAnswers,
 } from "./issueList.ts";
 
 const environmentId = "env-1" as EnvironmentId;
@@ -249,5 +252,98 @@ describe("groupIssues", () => {
       "https://linear.app/acme/issue/ENG-1",
       "https://linear.app/globex/issue/ENG-1",
     ]);
+  });
+});
+
+describe("mergeIssueListDelta", () => {
+  const first = entry({ key: "1" });
+  const second = entry({ key: "2" });
+
+  it("keeps unchanged rows by identity and applies added, updated and removed rows", () => {
+    const updated = { ...second, title: "Updated", updatedAt: "2026-10-03T00:00:00.000Z" };
+    const third = entry({ key: "3" });
+    const merged = mergeIssueListDelta(
+      [first, second],
+      {
+        version: 2,
+        reset: false,
+        added: [third],
+        updated: [updated],
+        removed: [
+          {
+            projectId: first.projectId,
+            tracker: first.tracker,
+            host: first.host,
+            scope: first.scope,
+            key: first.key,
+          },
+        ],
+      },
+      "updated",
+    );
+    expect(merged).toContain(updated);
+    expect(merged).toContain(third);
+    expect(merged).not.toContain(first);
+
+    const unchanged = mergeIssueListDelta(
+      [first, second],
+      { version: 3, reset: false, added: [], updated: [], removed: [] },
+      "updated",
+    );
+    expect(unchanged.find((row) => row.key === "1")).toBe(first);
+    expect(unchanged.find((row) => row.key === "2")).toBe(second);
+  });
+});
+
+describe("reuseIssueGroups", () => {
+  it("keeps row identity when only a sibling row changed", () => {
+    const first = entry({ key: "1" });
+    const second = entry({ key: "2" });
+    const tracker = {
+      tracker: "github" as IssueTrackerKind,
+      host: "github.com",
+      projectCount: 1,
+      capabilities: null,
+      configured: true,
+      detail: null,
+    };
+    const previous = [
+      {
+        tracker,
+        rows: [
+          { ...first, environmentId },
+          { ...second, environmentId },
+        ],
+        errors: [],
+        more: [],
+      },
+    ];
+    const next = [
+      {
+        tracker,
+        rows: [
+          { ...first, environmentId },
+          { ...second, environmentId, title: "Changed" },
+        ],
+        errors: [],
+        more: [],
+      },
+    ];
+    const reused = reuseIssueGroups(previous, next);
+    expect(reused[0]!.rows[0]).toBe(previous[0]!.rows[0]);
+    expect(reused[0]!.rows[1]).not.toBe(previous[0]!.rows[1]);
+  });
+});
+
+describe("sameIssueListAnswers", () => {
+  it("treats an unchanged answer as equal", () => {
+    const listed = answer({ entries: [entry({ key: "1" })] });
+    const left = [[environmentId, listed]] as const;
+    expect(sameIssueListAnswers(left, [[environmentId, listed]])).toBe(true);
+    expect(
+      sameIssueListAnswers(left, [
+        [environmentId, answer({ entries: [entry({ key: "1", title: "Changed" })] })],
+      ]),
+    ).toBe(false);
   });
 });

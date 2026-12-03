@@ -2388,6 +2388,75 @@ describe("orphan worktree reports", () => {
       ),
   );
 
+  it.live.each(["merged", "dirty", "unmerged"] as const)(
+    "removes an agent-created orphan worktree only after its pull request merged (%s)",
+    (state) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fixture = yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            worktreeOnMerge: true,
+          });
+          const { repo, command, fs } = fixture;
+          fixture.setThreads([]);
+          const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+          yield* command(remote, ["init", "--bare", "-b", "main"]);
+          yield* command(repo, ["remote", "add", "origin", remote]);
+          yield* command(repo, ["push", "origin", "main"]);
+          yield* command(repo, ["fetch", "origin"]);
+          yield* command(repo, ["remote", "set-head", "origin", "main"]);
+          const orphan = `${fixture.config.worktreesDir}/agent-made`;
+          yield* command(repo, ["worktree", "add", "-b", "agent-branch", orphan]);
+          yield* fs.writeFileString(`${orphan}/tracked.txt`, "agent work\n");
+          yield* command(orphan, ["commit", "-am", "agent work"]);
+          const headSha = (yield* command(orphan, ["rev-parse", "HEAD"])).stdout.trim();
+          if (state !== "unmerged")
+            fixture.setBranchPullRequests({
+              "agent-branch": {
+                number: 9,
+                title: "Agent work",
+                url: "https://github.com/example/repo/pull/9",
+                baseRef: "main",
+                headRef: "agent-branch",
+                headSha,
+                state: "merged",
+                repositoryKey: null,
+                updatedAt: "2026-06-08T12:00:00.000Z",
+              } as GitManager.GitBranchPullRequest,
+            });
+          if (state === "dirty") yield* fs.writeFileString(`${orphan}/tracked.txt`, "unsaved\n");
+          yield* fs.utimes(orphan, 1, 1);
+
+          const entries = (yield* fixture.service.runNow).entries.filter(
+            (entry) =>
+              entry.path?.replaceAll("\\", "/").toLowerCase() ===
+              orphan.replaceAll("\\", "/").toLowerCase(),
+          );
+          expect(entries).toEqual([
+            expect.objectContaining(
+              state === "merged"
+                ? {
+                    outcome: "removed",
+                    reason: "Pull request was merged; no thread used this worktree",
+                  }
+                : {
+                    outcome: "kept",
+                    reason:
+                      state === "dirty"
+                        ? "No thread uses this worktree; has uncommitted changes (1 file)"
+                        : "No thread uses this worktree",
+                  },
+            ),
+          ]);
+          expect(yield* fs.exists(orphan)).toBe(state !== "merged");
+          // The branch stays; only the checkout goes.
+          expect(
+            (yield* command(repo, ["branch", "--list", "agent-branch"])).stdout.trim(),
+          ).not.toBe("");
+        }),
+      ),
+  );
+
   it.live.each(["active", "outside-active-snapshot"] as const)(
     "does not report a folder referenced by a thread (%s)",
     (location) =>

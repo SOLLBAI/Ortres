@@ -556,12 +556,92 @@ const make = Effect.gen(function* () {
     return false;
   });
 
+  // null: not eligible, report it as an orphan as before.
+  const removeMergedOrphan = Effect.fn("StorageCleanup.removeMergedOrphan")(function* (
+    worktreePath: string,
+    rules: WorktreeCleanupRules,
+    entry: StorageCleanupReportEntry,
+  ) {
+    const symbolic = yield* git.execute({
+      operation: "StorageCleanup.orphanBranch",
+      cwd: worktreePath,
+      args: ["symbolic-ref", "--quiet", "--short", "HEAD"],
+      allowNonZeroExit: true,
+    });
+    if (symbolic.exitCode !== 0) return null;
+    const branch = symbolic.stdout.trim();
+    const repository = yield* worktreeRepository(worktreePath);
+    const remotes = yield* git.execute({
+      operation: "StorageCleanup.listRemotes",
+      cwd: repository,
+      args: ["remote"],
+    });
+    if (remotes.stdout.trim() === "") return null;
+    const remote = yield* git.resolvePrimaryRemoteName(repository);
+    const defaultBranch = yield* git.resolveDefaultBranchName(repository, remote);
+    if (defaultBranch === null || defaultBranch === branch) return null;
+    const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+    const ancestor = yield* git.execute({
+      operation: "StorageCleanup.integratedBranch",
+      cwd: worktreePath,
+      args: [
+        "merge-base",
+        "--is-ancestor",
+        head.commitSha,
+        `refs/remotes/${remote}/${defaultBranch}`,
+      ],
+      allowNonZeroExit: true,
+    });
+    const pullRequest = yield* gitManager.branchPullRequest(
+      { cwd: worktreePath, branch },
+      { refresh: true, includeHeadRepository: true },
+    );
+    if (
+      !storageCleanupPullRequestMerged(pullRequest, {
+        branch,
+        defaultBranch,
+        headSha: head.commitSha,
+        integrated: ancestor.exitCode === 0,
+      })
+    )
+      return null;
+    const changes = yield* localChangesReason(worktreePath, rules);
+    if (changes !== null) return { keep: changes };
+    const inspection = yield* measureWorktree(worktreePath, true);
+    if (inspection.reason !== null) return { keep: inspection.reason };
+    return yield* withWorkspaceLease(
+      worktreePath,
+      Effect.gen(function* () {
+        if (!(yield* isLinkedWorktree(worktreePath))) return { keep: "not a linked worktree" };
+        if (
+          (yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" })).commitSha !==
+          head.commitSha
+        )
+          return { keep: "commit changed since check" };
+        const finalChanges = yield* localChangesReason(worktreePath, rules);
+        if (finalChanges !== null) return { keep: finalChanges };
+        const adminDir = yield* worktreeAdminDir(worktreePath);
+        yield* removeLinkedWorktree({
+          operation: "StorageCleanup.cleanupGit",
+          cwd: repository,
+          worktreePath,
+          force: false,
+          execute: git.execute,
+          run: (args) => cleanupGit(repository, [...args], "git worktree remove"),
+        }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
+        yield* gitManager.invalidateStatus(repository);
+        return { removed: inspection.bytes };
+      }),
+    );
+  });
+
   const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
     roots: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
     entries: StorageCleanupReportEntry[],
     scratchRoot: string | null,
     trigger: StorageCleanupReport["trigger"],
+    rules: WorktreeCleanupRules,
   ) {
     const rows = yield* sql<{ worktreePath: string }>`
       SELECT DISTINCT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
@@ -682,6 +762,54 @@ const make = Effect.gen(function* () {
     }
     if (scratchRoot !== null)
       for (const folder of yield* directories(scratchRoot, null)) yield* report(folder, true);
+
+    // Agents sometimes run `git worktree add` themselves, so no thread owns the checkout.
+    // With merged-worktree cleanup on, remove one only when its branch's pull request merged
+    // this exact head and it holds nothing the keep rule protects.
+    if (rules.worktreeOnMerge)
+      for (const [key, orphan] of reported) {
+        if (orphan.reason !== "No thread uses this worktree") continue;
+        const entry: StorageCleanupReportEntry = {
+          kind: "worktree",
+          outcome: "kept",
+          reason: orphan.reason,
+          path: orphan.path,
+          projectPath: null,
+          threadId: null,
+          threadTitle: null,
+          bytes: null,
+          files: null,
+        };
+        const result = yield* removeMergedOrphan(orphan.path, rules, entry).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("storage cleanup failed for orphan worktree", {
+              path: orphan.path,
+              error,
+            }).pipe(Effect.as({ failed: cleanupFailureReason(error) })),
+          ),
+        );
+        if (result === null) continue;
+        const size = orphanSizes.get(key) ?? null;
+        reported.delete(key);
+        orphanSizes.delete(key);
+        if ("removed" in result) {
+          entries.push({
+            ...entry,
+            outcome: "removed",
+            reason: "Pull request was merged; no thread used this worktree",
+            bytes: result.removed,
+          });
+          yield* Effect.logInfo("storage cleanup removed orphan worktree", { path: orphan.path });
+        } else if ("failed" in result) {
+          entries.push({ ...entry, outcome: "failed", reason: result.failed });
+        } else {
+          entries.push({
+            ...entry,
+            reason: `${orphan.reason}; ${result.keep}`,
+            bytes: size,
+          });
+        }
+      }
 
     // Discovery runs git probes, so the measurement budget starts after it.
     const measurementDeadline = (yield* Clock.currentTimeMillis) + 30_000;
@@ -1957,6 +2085,7 @@ const make = Effect.gen(function* () {
       entries,
       scratchRoot,
       trigger,
+      resolveWorktreeCleanup(serverSettings, null),
     );
     return { waiting, kept };
   });

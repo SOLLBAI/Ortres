@@ -83,4 +83,23 @@ describe("usageLimitRecoveryBannerItem", () => {
       expect(makeScheduled().description).toBe("Reset 15:00");
     }
   });
+
+  it("offers another harness even when the limit has no reset time", () => {
+    const item = (onSwitchHarness?: () => void) =>
+      usageLimitRecoveryBannerItem({
+        runId: RunId.make("run-1"),
+        errorCode: null,
+        resetAt: null,
+        stoppedAt: stoppedAt.toISOString(),
+        settled: false,
+        requestPending: false,
+        snoozedUntil: null,
+        recovery: null,
+        timestampFormat: "24-hour",
+        onChange: async () => {},
+        onSwitchHarness,
+      });
+    expect(item().actions).toBeNull();
+    expect(item(() => {}).actions).not.toBeNull();
+  });
 });

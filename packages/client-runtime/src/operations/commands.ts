@@ -9,6 +9,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
   WS_METHODS,
+  type AgentProfileId,
   type ChatAttachment,
   MessageId,
   type ModelSelection,
@@ -99,6 +100,7 @@ export interface CreateThreadInput extends CommandMetadata {
   readonly interactionMode: ProviderInteractionMode;
   readonly branch: string | null;
   readonly worktreePath: string | null;
+  readonly agentProfileId?: AgentProfileId;
 }
 
 export interface ThreadCommandInput extends CommandMetadata {
@@ -177,6 +179,7 @@ interface StartThreadBootstrap {
     readonly branch: string | null;
     readonly worktreePath: string | null;
     readonly createdAt: string;
+    readonly agentProfileId?: AgentProfileId;
   };
   readonly prepareWorktree?: {
     readonly requireWorktree?: boolean;
@@ -514,6 +517,7 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     interactionMode: input.interactionMode,
     branch: input.branch,
     worktreePath: input.worktreePath,
+    ...(input.agentProfileId === undefined ? {} : { agentProfileId: input.agentProfileId }),
   });
 });
 
@@ -837,6 +841,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,
+      ...(bootstrap?.agentProfileId === undefined
+        ? {}
+        : { agentProfileId: bootstrap.agentProfileId }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

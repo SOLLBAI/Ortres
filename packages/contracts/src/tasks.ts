@@ -13,12 +13,10 @@ export const TaskPriority = Schema.Literals(["critical", "high", "medium", "low"
 export type TaskPriority = typeof TaskPriority.Type;
 
 export const TaskStatus = Schema.Literals([
-  "backlog",
   "todo",
   "in_progress",
   "in_review",
   "blocked",
-  "completed",
   "cancelled",
   "failed",
 ]);
@@ -170,28 +168,6 @@ export const TaskDetailResult = Schema.Struct({
   dependencies: ForwardCompatibleArray(Task),
 });
 export type TaskDetailResult = typeof TaskDetailResult.Type;
-
-/**
- * A calendar reads one window at a time, so the query is an overlap test rather
- * than a full project read. A task with no window is never in the grid; it is
- * returned separately for the unscheduled panel.
- */
-export const TaskCalendarInput = Schema.Struct({
-  projectId: ProjectId,
-  windowStart: IsoDateTime,
-  windowEnd: IsoDateTime,
-  /** Also return tasks that have no scheduling window. */
-  includeUnscheduled: Schema.optional(Schema.Boolean),
-});
-export type TaskCalendarInput = typeof TaskCalendarInput.Type;
-
-export const TaskCalendarResult = Schema.Struct({
-  /** Tasks whose scheduling window overlaps the requested range. */
-  scheduled: ForwardCompatibleArray(Task),
-  /** Tasks with no scheduling window, when asked for. */
-  unscheduled: ForwardCompatibleArray(Task),
-});
-export type TaskCalendarResult = typeof TaskCalendarResult.Type;
 
 /** A shared write shape. Omitted fields keep their stored value. */
 export const TaskWriteInput = Schema.Struct({

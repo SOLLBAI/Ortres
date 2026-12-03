@@ -136,6 +136,7 @@ import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as ResourceMonitor from "./resourceMonitor/ResourceMonitor.ts";
 import * as ReviewService from "./review/ReviewService.ts";
+import * as AgentProfiles from "./agentProfiles/AgentProfileService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TaskList from "./tasks/TaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -946,6 +947,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
   Layer.mock(ResourceMonitor.ResourceMonitor)({}),
   Layer.mock(ReviewService.ReviewService)({}),
+  AgentProfiles.layerEmpty,
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Layer.mock(TaskList.TaskService)({}),
   Workflows.layerDisabled,

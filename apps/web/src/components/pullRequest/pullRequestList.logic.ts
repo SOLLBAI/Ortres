@@ -19,11 +19,14 @@ import type {
   PullRequestListState,
   PullRequestState,
   PullRequestSummary,
+  ListPollMetadata,
 } from "@t3tools/contracts";
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
+
+export { mergePullRequestListDelta } from "@t3tools/client-runtime/state/pull-requests";
 
 export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
   readonly environmentId: EnvironmentId;
@@ -530,6 +533,7 @@ export interface MergedPullRequestList {
   readonly truncated: boolean;
   readonly nextCursors: Readonly<Record<string, PullRequestListCursors>>;
   readonly truncatedEnvironments: ReadonlyArray<string>;
+  readonly poll?: ListPollMetadata;
 }
 
 export function mergePullRequestLists(
@@ -543,9 +547,20 @@ export function mergePullRequestLists(
   const errors: EnvironmentPullRequestError[] = [];
   const nextCursors: Record<string, PullRequestListCursors> = {};
   let truncated = false;
+  let poll: ListPollMetadata | undefined;
   for (const [environmentId, answer] of answers) {
     for (const [host, login] of Object.entries(answer.viewers)) {
       viewers[`${environmentId} ${host}`] = login;
+    }
+    if (answer.poll !== undefined) {
+      poll =
+        poll === undefined
+          ? answer.poll
+          : {
+              ...answer.poll,
+              intervalMs: Math.max(poll.intervalMs, answer.poll.intervalMs),
+              notModified: poll.notModified && answer.poll.notModified,
+            };
     }
     for (const provider of answer.providers) {
       const held = providers.get(provider.host);
@@ -586,7 +601,34 @@ export function mergePullRequestLists(
     truncated,
     nextCursors,
     truncatedEnvironments: [...truncatedEnvironments],
+    ...(poll === undefined ? {} : { poll }),
   };
+}
+
+/** Content equality for coalescing: unchanged rows keep their references, so this stays cheap. */
+export function sameMergedPullRequestList(
+  left: MergedPullRequestList | null,
+  right: MergedPullRequestList | null,
+): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  if (
+    left.truncated !== right.truncated ||
+    left.entries.length !== right.entries.length ||
+    JSON.stringify(left.nextCursors) !== JSON.stringify(right.nextCursors) ||
+    JSON.stringify(left.truncatedEnvironments) !== JSON.stringify(right.truncatedEnvironments) ||
+    JSON.stringify(left.providers) !== JSON.stringify(right.providers) ||
+    JSON.stringify(left.viewers) !== JSON.stringify(right.viewers) ||
+    JSON.stringify(left.errors) !== JSON.stringify(right.errors) ||
+    JSON.stringify(left.poll) !== JSON.stringify(right.poll)
+  ) {
+    return false;
+  }
+  return left.entries.every(
+    (entry, index) =>
+      entry === right.entries[index] ||
+      JSON.stringify(entry) === JSON.stringify(right.entries[index]),
+  );
 }
 
 /** Project errors do not count: the priority reads cover the same projects and are skipped here. */
@@ -806,6 +848,15 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
   );
 }
 
+const diffStatEntries = new WeakMap<
+  object,
+  {
+    readonly additions: number;
+    readonly deletions: number;
+    readonly entry: PullRequestListEntry & { readonly environmentId: string };
+  }
+>();
+
 export function withDiffStat<
   Entry extends PullRequestListEntry & { readonly environmentId: string },
 >(
@@ -814,7 +865,22 @@ export function withDiffStat<
 ): Entry {
   if (entry.additions !== 0 || entry.deletions !== 0) return entry;
   const stat = statsByRow.get(pullRequestDiffStatKey(entry));
-  return stat === undefined ? entry : { ...entry, ...stat };
+  if (stat === undefined) return entry;
+  const cached = diffStatEntries.get(entry);
+  if (
+    cached !== undefined &&
+    cached.additions === stat.additions &&
+    cached.deletions === stat.deletions
+  ) {
+    return cached.entry as Entry;
+  }
+  const enriched = { ...entry, ...stat };
+  diffStatEntries.set(entry, {
+    additions: stat.additions,
+    deletions: stat.deletions,
+    entry: enriched,
+  });
+  return enriched;
 }
 
 export interface PullRequestListOverride {
@@ -934,6 +1000,21 @@ export function settlePullRequestOverrides<Entry extends PullRequestListEntry>(
 
 export type PullRequestQuickAction = "close" | "merge" | "ready" | "reopen";
 
+const pullRequestActionSets = new Map<string, ReadonlySet<PullRequestAction>>();
+const pullRequestFallbackActionSets = new Map<string, ReadonlySet<PullRequestAction>>();
+
+function cachedActionSet(
+  cache: Map<string, ReadonlySet<PullRequestAction>>,
+  key: string,
+  actions: Iterable<PullRequestAction>,
+): ReadonlySet<PullRequestAction> {
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached;
+  const set = new Set(actions);
+  cache.set(key, set);
+  return set;
+}
+
 export function pullRequestHostActions(
   providers: ReadonlyArray<PullRequestListResult["providers"][number]>,
 ): (
@@ -943,14 +1024,30 @@ export function pullRequestHostActions(
     providers.flatMap((provider) =>
       provider.actions === undefined
         ? []
-        : [[provider.host.toLowerCase(), new Set(provider.actions)] as const],
+        : [
+            [
+              provider.host.toLowerCase(),
+              cachedActionSet(
+                pullRequestActionSets,
+                JSON.stringify(provider.actions),
+                provider.actions,
+              ),
+            ] as const,
+          ],
     ),
   );
   const none = new Set<PullRequestAction>();
-  return (entry) =>
-    byHost.get(entry.host.toLowerCase()) ??
-    sourceControlClients.find(entry.provider)?.changeRequestActionsWhenUnreported ??
-    none;
+  return (entry) => {
+    const reported = byHost.get(entry.host.toLowerCase());
+    if (reported !== undefined) return reported;
+    const client = sourceControlClients.find(entry.provider);
+    if (client?.changeRequestActionsWhenUnreported === undefined) return none;
+    return cachedActionSet(
+      pullRequestFallbackActionSets,
+      `${client.kind}:${JSON.stringify([...client.changeRequestActionsWhenUnreported])}`,
+      client.changeRequestActionsWhenUnreported,
+    );
+  };
 }
 
 export function pullRequestQuickActions(

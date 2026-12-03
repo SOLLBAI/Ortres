@@ -8,8 +8,11 @@ import {
   type IssueDetail,
   type IssueLabelCandidate,
   type IssueListEntry,
+  type IssueListEntryIdentity,
+  type IssueListDelta,
   type IssueListInput,
   type IssueListResult,
+  type IssueListSort,
   type IssueRef,
   type IssueScopeRef,
 } from "@t3tools/contracts";
@@ -54,6 +57,30 @@ export function mergeIssueListPage(
   for (const entry of held) byKey.set(issueEntryKey(entry), entry);
   for (const entry of page) byKey.set(issueEntryKey(entry), entry);
   return [...byKey.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+}
+
+export function issueListIdentityKey(entry: IssueListEntryIdentity): string {
+  return `${entry.projectId}\u0000${entry.tracker}\u0000${entry.host.toLowerCase()}\u0000${entry.scope.toLowerCase()}\u0000${entry.key}`;
+}
+
+/**
+ * Applies a server delta to the rows a client already holds. Unchanged rows keep their object
+ * identity so memoized rows do not re-render; the merged list keeps the requested order.
+ */
+export function mergeIssueListDelta(
+  held: ReadonlyArray<IssueListEntry>,
+  delta: IssueListDelta,
+  sort: IssueListSort,
+): ReadonlyArray<IssueListEntry> {
+  if (delta.reset) return [...delta.added];
+  const byIdentity = new Map(held.map((entry) => [issueListIdentityKey(entry), entry]));
+  for (const identity of delta.removed) byIdentity.delete(issueListIdentityKey(identity));
+  for (const entry of [...delta.added, ...delta.updated]) {
+    byIdentity.set(issueListIdentityKey(entry), entry);
+  }
+  const date = (issue: IssueListEntry) =>
+    Date.parse(sort === "created" ? issue.createdAt : issue.updatedAt);
+  return [...byIdentity.values()].sort((left, right) => date(right) - date(left));
 }
 
 /** Older comments go in front: the detail carries the newest page and pages walk backwards. */
@@ -200,6 +227,8 @@ export function createIssueEnvironmentAtoms<R, E>(
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
       input: IssueListInput,
+      _emit: (value: IssueListResult) => Effect.Effect<void>,
+      previous: Option.Option<IssueListResult>,
     ): Effect.fn.Return<
       IssueListResult,
       Effect.Error<ListRequest>,
@@ -209,12 +238,28 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+      const held = Option.getOrNull(previous);
+      const since = input.cursors === undefined ? held?.delta?.version : undefined;
+      const requestInput = since === undefined ? input : { ...input, since };
+      const merge = (result: IssueListResult): IssueListResult => {
+        const delta = result.delta;
+        if (input.cursors !== undefined || held === null || delta === undefined) return result;
+        return {
+          ...result,
+          entries: mergeIssueListDelta(held.entries, delta, input.sort ?? "updated"),
+        };
+      };
       const pending = pendingListRefreshes.get(registry);
-      if (pending === undefined) return yield* request(WS_METHODS.issuesList, input);
+      if (pending === undefined) {
+        return yield* request(WS_METHODS.issuesList, requestInput).pipe(Effect.map(merge));
+      }
       const atom = list({ environmentId, input });
       const intent = pending.get(atom);
-      if (intent === undefined) return yield* request(WS_METHODS.issuesList, input);
-      return yield* request(WS_METHODS.issuesList, { ...input, refresh: true }).pipe(
+      if (intent === undefined) {
+        return yield* request(WS_METHODS.issuesList, requestInput).pipe(Effect.map(merge));
+      }
+      return yield* request(WS_METHODS.issuesList, { ...requestInput, refresh: true }).pipe(
+        Effect.map(merge),
         // Invalidation interrupts the read; its replacement still owes the explicit refresh.
         Effect.onExit((exit) =>
           Effect.sync(() => {

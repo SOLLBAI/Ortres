@@ -3430,7 +3430,10 @@ const withClaudeAppContext = (
   }
   const contextBlocks = appContext.map((entry) => ({
     type: "text" as const,
-    text: `<external_${entry.key}>${entry.text}</external_${entry.key}>`,
+    text:
+      entry.trusted === true
+        ? `<${entry.key}>${entry.text}</${entry.key}>`
+        : `<external_${entry.key}>${entry.text}</external_${entry.key}>`,
   }));
   const bytes = Buffer.byteLength(encodeClaudeJson(contextBlocks));
   reservation.budget.pending.bytes += bytes;

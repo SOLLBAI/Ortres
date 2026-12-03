@@ -6,6 +6,7 @@ import {
   issueCursorsForHost,
   issueFilterScopes,
   issueTrackerKey,
+  sameIssueListAnswers,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -34,7 +35,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { Fragment, useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
@@ -56,6 +57,13 @@ import {
 } from "~/components/pullRequest/PullRequestListFilters";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
+import { ProjectScopeSelect } from "~/components/pullRequest/ProjectScopeSelect";
+import {
+  rememberedProjectScope,
+  rememberProjectScope,
+  type ProjectScopeOption,
+  type ProjectScopeSelection,
+} from "~/components/pullRequest/projectScope";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
 import { ISSUE_SAVED_VIEWS } from "./issueSavedViews";
@@ -81,6 +89,10 @@ import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useCoalescedValue } from "~/hooks/useCoalescedValue";
+import { useStableListUpdates } from "~/hooks/useStableListUpdates";
+import { useAcceptNextPage } from "~/hooks/useAcceptNextPage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
@@ -102,6 +114,9 @@ import { useDebouncedValue } from "~/state/queries";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 export interface IssuesSearch extends IssueListPreferences {
+  /** The single project the list is scoped to, chosen from the top-bar selector. */
+  readonly environmentId?: EnvironmentId;
+  readonly projectId?: ProjectId;
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
   readonly selectedProjectId?: ProjectId | undefined;
   /** Part of the panel tab's identity, so a link reopens the tab a row press opened. */
@@ -133,7 +148,7 @@ const SORT_OPTIONS = [
   },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListSort>>;
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 10;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
@@ -203,12 +218,23 @@ export function IssuesPage() {
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
   );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
-  const filterProjects = issueFilterProjects(
+  const allFilterProjects = issueFilterProjects(
     projects.filter((project) =>
       capableEnvironments.some((e) => e.environmentId === project.environmentId),
     ),
     environmentLabels,
   );
+  // Choosing a project narrows the existing targets; the lists themselves load as before.
+  const scopedFilterProjects =
+    search.projectId === undefined
+      ? allFilterProjects
+      : allFilterProjects.filter(
+          (project) =>
+            project.id === search.projectId &&
+            (search.environmentId === undefined || project.environmentId === search.environmentId),
+        );
+  // A URL naming a project that is gone falls back to every project instead of an empty page.
+  const filterProjects = scopedFilterProjects.length > 0 ? scopedFilterProjects : allFilterProjects;
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
@@ -234,16 +260,26 @@ export function IssuesPage() {
         listInput,
       );
   const list = useIssueList(targets);
+  const pollIntervalMs =
+    Math.max(0, ...list.answers.map(([, answer]) => answer.poll?.intervalMs ?? 0)) || 45_000;
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
     () => {
       if (!list.isPending) list.reload();
     },
-    { key: JSON.stringify(targets) },
+    { key: JSON.stringify(targets), intervalMs: pollIntervalMs },
   );
 
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(list.answers, pages);
+  const pageAcceptance = useAcceptNextPage(pages, list.isPending);
+  const listResetKey = `${JSON.stringify(targets)}:${[...pages.keys()].join("|")}`;
+  const coalescedAnswers = useCoalescedValue(list.answers, {
+    delayMs: 400,
+    resetKey: listResetKey,
+    isEqual: sameIssueListAnswers,
+    ready: !list.isPending,
+  });
+  const held = holdIssuePages(coalescedAnswers, pages);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
@@ -251,6 +287,7 @@ export function IssuesPage() {
     const page = held.get(environmentId);
     const cursors = page ? issueCursorsForHost(page.nextCursors, host) : {};
     if (!page || Object.keys(cursors).length === 0 || loadingMore !== null) return;
+    pageAcceptance.requestNext();
     setLoadingMore(`${environmentId} ${host}`);
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
     if (!input) return;
@@ -318,7 +355,22 @@ export function IssuesPage() {
           ]),
         )
       : held;
-  const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+  const grouped = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+  const stableRows = useStableListUpdates(
+    grouped.flatMap((group) => group.rows),
+    (row) => `${row.environmentId}:${issueEntryKey(row)}`,
+    {
+      resetKey: listResetKey,
+      ready: !list.isPending,
+      acceptNew: pageAcceptance.acceptNew,
+    },
+  );
+  const groups = grouped.map((group) => ({
+    ...group,
+    rows: stableRows.visible.filter(
+      (row) => issueTrackerKey(row) === issueTrackerKey(group.tracker),
+    ),
+  }));
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
@@ -335,6 +387,8 @@ export function IssuesPage() {
     const next: IssuesSearch = {
       who: merged.who ?? search.who,
       status: merged.status ?? search.status,
+      ...(merged.environmentId ? { environmentId: merged.environmentId } : {}),
+      ...(merged.projectId ? { projectId: merged.projectId } : {}),
       ...(merged.hideProjects?.length ? { hideProjects: merged.hideProjects } : {}),
       ...(merged.host ? { host: merged.host } : {}),
       q: merged.q || undefined,
@@ -352,6 +406,40 @@ export function IssuesPage() {
     };
     writeIssueListPreferences(issueListPreferences(next));
     void navigate({ search: next });
+  };
+
+  const projectScopeOptions: ReadonlyArray<ProjectScopeOption> = allFilterProjects.map(
+    (project) => ({
+      environmentId: project.environmentId,
+      projectId: project.id,
+      title: project.title,
+      environmentLabel: environmentLabels.get(project.environmentId) ?? project.environmentId,
+    }),
+  );
+  const currentProjectScope =
+    search.projectId === undefined
+      ? null
+      : (projectScopeOptions.find(
+          (option) =>
+            option.projectId === search.projectId &&
+            (search.environmentId === undefined || option.environmentId === search.environmentId),
+        ) ?? null);
+  const rememberedProjectApplied = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the router URL in step with the remembered project on entry
+  useEffect(() => {
+    if (rememberedProjectApplied.current) return;
+    // Wait for the project list so a remembered project is restored, not skipped.
+    if (projectScopeOptions.length === 0) return;
+    rememberedProjectApplied.current = true;
+    if (search.projectId !== undefined) return;
+    const remembered = rememberedProjectScope(projectScopeOptions);
+    if (remembered !== null) {
+      updateSearch({ environmentId: remembered.environmentId, projectId: remembered.projectId });
+    }
+  }, [projectScopeOptions, search.projectId, updateSearch]);
+  const selectProjectScope = (selection: ProjectScopeSelection) => {
+    rememberProjectScope(selection);
+    updateSearch({ environmentId: selection.environmentId, projectId: selection.projectId });
   };
   const clearedSelection = {
     selectedEnvironmentId: undefined,
@@ -419,18 +507,20 @@ export function IssuesPage() {
         : clearedSelection,
     );
 
-  const selectEntry = (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
-    if (rightPanelRef === null) return;
-    useRightPanelStore.getState().openIssue(rightPanelRef, entry);
-    updateSearch({
-      selectedEnvironmentId: entry.environmentId,
-      selectedProjectId: entry.projectId,
-      selectedHost: entry.host,
-      tracker: entry.tracker,
-      scope: entry.scope,
-      key: entry.key,
-    });
-  };
+  const selectEntry = useStableCallback(
+    (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
+      if (rightPanelRef === null) return;
+      useRightPanelStore.getState().openIssue(rightPanelRef, entry);
+      updateSearch({
+        selectedEnvironmentId: entry.environmentId,
+        selectedProjectId: entry.projectId,
+        selectedHost: entry.host,
+        tracker: entry.tracker,
+        scope: entry.scope,
+        key: entry.key,
+      });
+    },
+  );
 
   // A link into the page names an issue before any row was pressed.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked issue in the right panel store
@@ -552,6 +642,15 @@ export function IssuesPage() {
     </Empty>
   ) : (
     <div className="flex flex-col gap-6">
+      {stableRows.pendingCount > 0 ? (
+        <div className="flex justify-center">
+          <Button size="sm" variant="outline" onClick={stableRows.apply}>
+            {gt("{count, plural, one {# new update} other {# new updates}}", {
+              count: stableRows.pendingCount,
+            })}
+          </Button>
+        </div>
+      ) : null}
       {list.error ? (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
           <span>
@@ -718,6 +817,11 @@ export function IssuesPage() {
                     onSubmit={(q) => updateSearch({ q: q || undefined })}
                   />
                 </div>
+                <ProjectScopeSelect
+                  options={projectScopeOptions}
+                  current={currentProjectScope}
+                  onSelect={selectProjectScope}
+                />
                 <PullRequestCompactFilterMenu
                   label={gt("Sort issues")}
                   triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
