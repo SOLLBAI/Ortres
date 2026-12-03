@@ -28,12 +28,13 @@ function groupRow(
 ): ConversationRow {
   return {
     kind: "group",
-    subtitle: "2 members â€¢ 1 tasks",
+    subtitle: "2 members Ã¢â‚¬Â¢ 1 tasks",
     color: "#5b8cff",
     status: "running",
     favorite: false,
+    groupId: null,
     ...overrides,
-  };
+  } as ConversationRow;
 }
 
 function agentRow(
@@ -45,8 +46,9 @@ function agentRow(
     color: "#5b8cff",
     status: "idle",
     favorite: false,
+    groupId: null,
     ...overrides,
-  };
+  } as ConversationRow;
 }
 function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn()) {
   return (

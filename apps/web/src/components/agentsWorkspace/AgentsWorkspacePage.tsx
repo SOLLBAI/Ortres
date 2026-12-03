@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { requestConfirmDialog } from "~/confirmDialog";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
@@ -52,7 +53,12 @@ import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
-import { AGENT_STATUS_TONES, type AgentStatus, type AgentsWorkspaceState } from "./types";
+import {
+  AGENT_STATUS_TONES,
+  type AgentStatus,
+  type AgentsWorkspaceState,
+  type WorkspaceAgent,
+} from "./types";
 import type { WorkspaceTask } from "./types";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
@@ -188,6 +194,13 @@ function AgentsWorkspaceLayout() {
       : null;
   const isGroup = activeGroup !== null;
 
+  // A soft-deleted or purged team cannot stay selected: fall back to the empty workspace.
+  useEffect(() => {
+    if (conversation?.kind !== "group") return;
+    const group = state.groups.find((candidate) => candidate.id === conversation.id);
+    if (group === undefined || group.deletedAt !== undefined) selectConversation(null);
+  }, [conversation, state.groups, selectConversation]);
+
   const rows = useMemo<ReadonlyArray<ConversationRow>>(() => {
     const lastMessage = (id: string) => {
       const log = state.messages[id] ?? [];
@@ -213,6 +226,7 @@ function AgentsWorkspaceLayout() {
         color: group.color,
         status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
+        groupId: null,
         sessions: sessions.live,
         restingCount: sessions.resting,
       };
@@ -230,6 +244,7 @@ function AgentsWorkspaceLayout() {
         color: candidate.color,
         status: candidate.status,
         favorite: candidate.favorite ?? false,
+        groupId: candidate.groupId,
       }));
     return [...groupRows, ...agentRows];
   }, [gt, state.messages, visibleState.agents, visibleState.groups, visibleState.tasks]);
@@ -252,6 +267,7 @@ function AgentsWorkspaceLayout() {
           color: group.color,
           status: teamStatus(groupMembers),
           favorite: group.favorite ?? false,
+          groupId: null,
           deletedAt: group.deletedAt!,
           ...(message === undefined
             ? {}
@@ -301,6 +317,26 @@ function AgentsWorkspaceLayout() {
     selectConversation({ kind: row.kind, id: row.id });
     setMiddleTab("chat");
     setMobilePane("chat");
+  };
+
+  const openEditAgent = (agentId: string) => {
+    void navigate({ href: `/agents/${agentId}/edit` });
+  };
+
+  const deleteAgent = async (candidate: WorkspaceAgent) => {
+    if (candidate.groupId !== null) return;
+    const confirmed = await (requestConfirmDialog(
+      gt("Delete {name} and its tasks?", { name: candidate.name }),
+      {
+        variant: "destructive",
+        initialFocus: "cancel",
+      },
+    ) ?? false);
+    if (!confirmed) return;
+    workspace.removeAgents([candidate.id]);
+    if (conversation?.kind === "agent" && conversation.id === candidate.id) {
+      selectConversation(null);
+    }
   };
 
   const sendMessage = (text: string) => {
@@ -378,6 +414,11 @@ function AgentsWorkspaceLayout() {
             onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
             deletedRows={deletedRows}
             onUndoDelete={(id) => workspace.undoDeleteGroup(id)}
+            onEditAgent={openEditAgent}
+            onDeleteAgent={(row) => {
+              const candidate = state.agents.find((agent) => agent.id === row.id);
+              if (candidate !== undefined) void deleteAgent(candidate);
+            }}
           />
         </div>
 
@@ -639,6 +680,7 @@ function AgentsWorkspaceLayout() {
                     ? () => setDeleteTarget({ id: activeGroup.id, name: activeGroup.name })
                     : undefined
                 }
+                onRemoveFromTeam={isGroup ? (id) => workspace.removeAgentFromTeam(id) : undefined}
                 onDelete={(id) => {
                   if (isDeleted) return;
                   workspace.removeAgents([id]);

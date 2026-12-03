@@ -1,10 +1,19 @@
 import { T, useGT } from "gt-react";
-import { PlusIcon, SearchIcon, StarIcon, UsersIcon } from "lucide-react";
+import {
+  MoreHorizontalIcon,
+  PencilIcon,
+  PlusIcon,
+  SearchIcon,
+  StarIcon,
+  Trash2Icon,
+  UsersIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentAvatar, StatusDot, StatusPill } from "./WorkspaceChrome";
 import { TeamSessionsBox } from "./TeamSessionsBox";
@@ -27,6 +36,8 @@ export interface ConversationRow {
   readonly avatar?: string | undefined;
   readonly status: AgentStatus;
   readonly favorite: boolean;
+  /** Agents only: the team they belong to, or null when standalone. */
+  readonly groupId: string | null;
   readonly lastMessageAt?: string;
   readonly lastMessageRole?: "user" | "agent" | "system";
   /** Teams only: their agents' live sessions, shown in a box under the row. */
@@ -51,6 +62,8 @@ export function AgentsConversationList({
   onResumeSession,
   deletedRows = [],
   onUndoDelete,
+  onEditAgent,
+  onDeleteAgent,
 }: {
   rows: ReadonlyArray<ConversationRow>;
   selectedKey: string | null;
@@ -62,6 +75,8 @@ export function AgentsConversationList({
   onResumeSession: (agentId: string) => void;
   deletedRows?: ReadonlyArray<DeletedConversationRow>;
   onUndoDelete?: ((id: string) => void) | undefined;
+  onEditAgent?: ((agentId: string) => void) | undefined;
+  onDeleteAgent?: ((row: ConversationRow) => void) | undefined;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
@@ -214,7 +229,7 @@ export function AgentsConversationList({
           visible.map((row, index) => {
             const selected = selectedKey === row.key;
             return (
-              <div key={row.key}>
+              <div key={row.key} className="group/row relative">
                 <button
                   ref={(node) => {
                     rowRefs.current[index] = node;
@@ -222,7 +237,7 @@ export function AgentsConversationList({
                   type="button"
                   aria-current={selected ? "true" : undefined}
                   className={cn(
-                    "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors",
+                    "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 pe-9 text-left transition-colors",
                     selected ? "bg-accent" : "hover:bg-accent/60",
                   )}
                   onClick={() => {
@@ -255,6 +270,51 @@ export function AgentsConversationList({
                     <StatusDot status={row.status} />
                   )}
                 </button>
+                {row.kind === "agent" &&
+                onEditAgent !== undefined &&
+                onDeleteAgent !== undefined ? (
+                  <div className="absolute end-1.5 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <Button
+                            aria-label={gt("Actions for {name}", { name: row.name })}
+                            size="icon-sm"
+                            variant="ghost"
+                          />
+                        }
+                      >
+                        <MoreHorizontalIcon className="size-4" />
+                      </MenuTrigger>
+                      <MenuPopup align="end" side="bottom">
+                        <MenuItem onClick={() => onEditAgent(row.id)}>
+                          <PencilIcon className="size-3.5" />
+                          <MenuItemLabel>{gt("Edit agent")}</MenuItemLabel>
+                        </MenuItem>
+                        <MenuItem
+                          disabled={row.groupId !== null}
+                          title={
+                            row.groupId !== null
+                              ? gt("Remove this agent from its team first")
+                              : undefined
+                          }
+                          variant="destructive"
+                          onClick={() => onDeleteAgent(row)}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                          <span className="grid min-w-0 text-left">
+                            <MenuItemLabel>{gt("Delete agent")}</MenuItemLabel>
+                            {row.groupId !== null ? (
+                              <span className="text-3xs text-muted-foreground">
+                                {gt("Remove this agent from its team first")}
+                              </span>
+                            ) : null}
+                          </span>
+                        </MenuItem>
+                      </MenuPopup>
+                    </Menu>
+                  </div>
+                ) : null}
                 {row.sessions === undefined ? null : (
                   <TeamSessionsBox
                     sessions={row.sessions}

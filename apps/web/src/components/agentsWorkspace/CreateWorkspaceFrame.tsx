@@ -25,7 +25,9 @@ import { Textarea } from "../ui/textarea";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import {
   adoptDefaultProvider,
+  agentDraftFromAgent,
   agentDraftIssues,
+  agentPatchFromDraft,
   buildAgentFromDraft,
   initialAgentDraft,
   type AgentDraft,
@@ -71,10 +73,12 @@ export function CreateWorkspaceFrame({
   initialType,
   templateId,
   parentId,
+  agentId,
 }: {
   initialType: CreateKind | undefined;
   templateId: string | undefined;
   parentId: string | undefined;
+  agentId?: string | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -82,26 +86,35 @@ export function CreateWorkspaceFrame({
   const { workspace, providerOptions, marketplace, selectConversation } =
     useAgentsWorkspaceContext();
   const visibleState = visibleWorkspaceState(workspace.state);
+  const editingAgent =
+    agentId === undefined
+      ? null
+      : (workspace.state.agents.find((agent) => agent.id === agentId) ?? null);
   const template = findWorkspaceTemplate(templateId);
-  const initialKind: CreateKind = initialType ?? template?.kind ?? "agent";
+  const initialKind: CreateKind =
+    agentId !== undefined ? "agent" : (initialType ?? template?.kind ?? "agent");
   const firstRole = template?.roles[0] ?? "Project Manager";
   const firstTemplate = templateRole(firstRole);
   // The entry point decides the kind: "New agent" opens only the agent form, "New team" only the team form.
   const kind = initialKind;
   const [step, setStep] = useState<StepId>("basics");
   const [draft, setDraft] = useState<AgentDraft>(() =>
-    initialAgentDraft(providerOptions[0], {
-      name: template?.kind === "agent" ? messages(template.name) : "",
-      role: firstRole,
-      specialization: firstTemplate.specialization,
-      instructions: firstTemplate.instructions,
-      tools: firstTemplate.tools.join(", "),
-      color: template?.color ?? ROLE_COLORS[0]!,
-      parentId: parentId ?? "",
-    }),
+    editingAgent !== null
+      ? agentDraftFromAgent(editingAgent)
+      : initialAgentDraft(providerOptions[0], {
+          name: template?.kind === "agent" ? messages(template.name) : "",
+          role: firstRole,
+          specialization: firstTemplate.specialization,
+          instructions: firstTemplate.instructions,
+          tools: firstTemplate.tools.join(", "),
+          color: template?.color ?? ROLE_COLORS[0]!,
+          parentId: parentId ?? "",
+        }),
   );
   const [description, setDescription] = useState("");
-  const [templateApplied, setTemplateApplied] = useState(template !== null);
+  const [templateApplied, setTemplateApplied] = useState(
+    template !== null || editingAgent !== null,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const leaving = useRef(false);
@@ -120,11 +133,14 @@ export function CreateWorkspaceFrame({
   const stepIndex = STEPS.findIndex((entry) => entry.id === step);
 
   const update = (patch: Partial<AgentDraft>) => setDraft((current) => ({ ...current, ...patch }));
-  const issues = agentDraftIssues(draft, providerOptions);
+  const validationIssues = agentDraftIssues(draft, providerOptions);
+  // An existing agent may use a provider that is no longer connected; editing only needs a name.
+  const issues =
+    editingAgent === null ? validationIssues : validationIssues.filter((issue) => issue === "name");
   const selectedProvider = providerOptions.find((option) => option.id === draft.providerInstanceId);
   const providerHasNoModels =
     selectedProvider !== undefined && selectedProvider.models.length === 0;
-  const canCreate = issues.length === 0 && !submitting;
+  const canSave = issues.length === 0 && !submitting;
 
   const applyAgentTemplate = (id: string) => {
     const next = findWorkspaceTemplate(id);
@@ -204,12 +220,27 @@ export function CreateWorkspaceFrame({
   };
 
   const save = async () => {
-    if (saving.current || !canCreate) return;
+    if (saving.current || !canSave) return;
     saving.current = true;
     setSubmitting(true);
     setSaveError(null);
     let agent: WorkspaceAgent | null = null;
     try {
+      if (editingAgent !== null) {
+        workspace.updateAgent(editingAgent.id, agentPatchFromDraft(draft));
+        const result = await workspace.saveNow();
+        if (leaving.current) return;
+        if (!result.ok) {
+          saving.current = false;
+          setSubmitting(false);
+          setSaveError(result.message ?? gt("The agent could not be saved. Try again."));
+          return;
+        }
+        saving.current = false;
+        setSubmitting(false);
+        selectConversation({ kind: "agent", id: editingAgent.id });
+        return;
+      }
       agent = buildAgentFromDraft(draft);
       const result = await workspace.addAgent(agent);
       if (leaving.current) return;
@@ -247,7 +278,13 @@ export function CreateWorkspaceFrame({
 
   return (
     <AppRouteModal
-      label={kind === "team" ? gt("New team") : gt("New agent")}
+      label={
+        editingAgent !== null
+          ? gt("Edit agent")
+          : kind === "team"
+            ? gt("New team")
+            : gt("New agent")
+      }
       onClose={close}
       // A clearer frame so the window stands out from the dark app behind it.
       className="sm:border-foreground/25 sm:ring-1 sm:ring-foreground/10"
@@ -264,10 +301,18 @@ export function CreateWorkspaceFrame({
             </span>
             <div className="min-w-0">
               <p className="text-sm font-semibold">
-                {kind === "team" ? <T>New team</T> : <T>New agent</T>}
+                {editingAgent !== null ? (
+                  <T>Edit agent</T>
+                ) : kind === "team" ? (
+                  <T>New team</T>
+                ) : (
+                  <T>New agent</T>
+                )}
               </p>
               <p className="mt-0.5 text-3xs leading-relaxed text-muted-foreground">
-                {kind === "team" ? (
+                {editingAgent !== null ? (
+                  <T>Update this specialist's settings.</T>
+                ) : kind === "team" ? (
                   <T>You lead the team; one AI deputy coordinates the members.</T>
                 ) : (
                   <T>One specialist, set up step by step.</T>
@@ -347,7 +392,9 @@ export function CreateWorkspaceFrame({
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-4">
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-semibold">{gt("Create an agent")}</p>
+                <p className="truncate text-sm font-semibold">
+                  {editingAgent !== null ? gt("Edit agent") : gt("Create an agent")}
+                </p>
                 <p className="truncate text-3xs text-muted-foreground">
                   {step === "basics"
                     ? gt("Name the workspace and describe its job.")
@@ -709,13 +756,24 @@ export function CreateWorkspaceFrame({
                 <div className="mx-auto grid max-w-2xl gap-3">
                   <div className="rounded-xl border border-border bg-muted/20 p-3">
                     <p className="text-xs font-semibold">
-                      <T>Standalone agent</T>
+                      {editingAgent !== null && editingAgent.groupId !== null ? (
+                        <T>Team member</T>
+                      ) : (
+                        <T>Standalone agent</T>
+                      )}
                     </p>
                     <p className="mt-1 text-2xs text-muted-foreground">
-                      <T>
-                        This agent is not part of a team. Set a parent to nest it under another
-                        agent, or leave it at the root.
-                      </T>
+                      {editingAgent !== null && editingAgent.groupId !== null ? (
+                        <T>
+                          This agent belongs to a team. Changing its parent does not remove it from
+                          the team.
+                        </T>
+                      ) : (
+                        <T>
+                          This agent is not part of a team. Set a parent to nest it under another
+                          agent, or leave it at the root.
+                        </T>
+                      )}
                     </p>
                     <label className="mt-3 grid gap-1">
                       <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
@@ -737,11 +795,13 @@ export function CreateWorkspaceFrame({
                         </SelectTrigger>
                         <SelectPopup>
                           <SelectItem value="root">{gt("Root agent")}</SelectItem>
-                          {visibleState.agents.map((agent) => (
-                            <SelectItem key={agent.id} value={agent.id}>
-                              {agent.name}
-                            </SelectItem>
-                          ))}
+                          {visibleState.agents
+                            .filter((agent) => agent.id !== editingAgent?.id)
+                            .map((agent) => (
+                              <SelectItem key={agent.id} value={agent.id}>
+                                {agent.name}
+                              </SelectItem>
+                            ))}
                         </SelectPopup>
                       </Select>
                     </label>
@@ -751,9 +811,13 @@ export function CreateWorkspaceFrame({
                       <T>Summary</T>
                     </p>
                     <p className="mt-1 text-2xs text-muted-foreground">
-                      {gt("{name} will be created as a standalone agent.", {
-                        name: draft.name || gt("New Agent"),
-                      })}
+                      {editingAgent !== null
+                        ? gt("{name} will be updated.", {
+                            name: draft.name || gt("New Agent"),
+                          })
+                        : gt("{name} will be created as a standalone agent.", {
+                            name: draft.name || gt("New Agent"),
+                          })}
                     </p>
                   </div>
                 </div>
@@ -795,9 +859,15 @@ export function CreateWorkspaceFrame({
                   <ArrowRightIcon className="size-3.5" />
                 </Button>
               ) : null}
-              <Button size="sm" disabled={!canCreate} onClick={() => void save()}>
+              <Button size="sm" disabled={!canSave} onClick={() => void save()}>
                 <CheckIcon className="size-3.5" />
-                {submitting ? gt("Creating…") : gt("Create agent")}
+                {editingAgent !== null
+                  ? submitting
+                    ? gt("Saving…")
+                    : gt("Save changes")
+                  : submitting
+                    ? gt("Creating…")
+                    : gt("Create agent")}
               </Button>
             </footer>
           </div>
