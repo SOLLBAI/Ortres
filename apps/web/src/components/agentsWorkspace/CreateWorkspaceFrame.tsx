@@ -12,7 +12,7 @@ import {
   Wand2Icon,
   WorkflowIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 
 import { cn } from "~/lib/utils";
@@ -23,7 +23,13 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
-import { buildAgentFromDraft, initialAgentDraft, type AgentDraft } from "./agentForm";
+import {
+  adoptDefaultProvider,
+  agentDraftIssues,
+  buildAgentFromDraft,
+  initialAgentDraft,
+  type AgentDraft,
+} from "./agentForm";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
@@ -94,6 +100,16 @@ export function CreateWorkspaceFrame({
   );
   const [description, setDescription] = useState("");
   const [templateApplied, setTemplateApplied] = useState(template !== null);
+  const [submitting, setSubmitting] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const leaving = useRef(false);
+  const saving = useRef(false);
+
+  /* oxlint-disable t3code/no-unreasoned-state-sync, react/set-state-in-effect -- Providers finish loading after the form mounts; adopt the first one when the draft has none. */
+  useEffect(() => {
+    setDraft((current) => adoptDefaultProvider(current, providerOptions));
+  }, [providerOptions]);
+  /* oxlint-enable t3code/no-unreasoned-state-sync, react/set-state-in-effect */
 
   const installedSkills = installedMarketplaceItems(marketplace.items, "skill");
   const installedMcpServers = installedMarketplaceItems(marketplace.items, "mcp");
@@ -102,6 +118,11 @@ export function CreateWorkspaceFrame({
   const stepIndex = STEPS.findIndex((entry) => entry.id === step);
 
   const update = (patch: Partial<AgentDraft>) => setDraft((current) => ({ ...current, ...patch }));
+  const issues = agentDraftIssues(draft, providerOptions);
+  const selectedProvider = providerOptions.find((option) => option.id === draft.providerInstanceId);
+  const providerHasNoModels =
+    selectedProvider !== undefined && selectedProvider.models.length === 0;
+  const canCreate = issues.length === 0 && !submitting;
 
   const applyAgentTemplate = (id: string) => {
     const next = findWorkspaceTemplate(id);
@@ -175,14 +196,39 @@ export function CreateWorkspaceFrame({
     });
   };
 
-  const close = () => navigate({ href: "/agents" });
+  const close = () => {
+    leaving.current = true;
+    void navigate({ href: "/agents" });
+  };
 
-  const save = () => {
-    const agent = buildAgentFromDraft(draft);
-    workspace.addAgent(agent);
-    // Selecting the new agent already navigates away from this modal; a second `close()`
-    // would clear the selection it just set.
-    selectConversation({ kind: "agent", id: agent.id });
+  const save = async () => {
+    if (saving.current || !canCreate) return;
+    saving.current = true;
+    setSubmitting(true);
+    setSaveError(null);
+    let agent: WorkspaceAgent | null = null;
+    try {
+      agent = buildAgentFromDraft(draft);
+      const result = await workspace.addAgent(agent);
+      if (leaving.current) return;
+      if (!result.ok) {
+        workspace.removeAgents([agent.id]);
+        saving.current = false;
+        setSubmitting(false);
+        setSaveError(result.message ?? gt("The agent could not be saved. Try again."));
+        return;
+      }
+      saving.current = false;
+      setSubmitting(false);
+      // Selecting the chat leaves /agents/new and closes the modal.
+      selectConversation({ kind: "agent", id: agent.id });
+    } catch {
+      if (leaving.current) return;
+      if (agent !== null) workspace.removeAgents([agent.id]);
+      saving.current = false;
+      setSubmitting(false);
+      setSaveError(gt("The agent could not be saved. Try again."));
+    }
   };
 
   const next = () => {
@@ -382,9 +428,15 @@ export function CreateWorkspaceFrame({
                           size="sm"
                           value={draft.name}
                           placeholder={gt("Backend Platform Agent")}
+                          aria-invalid={issues.includes("name") || undefined}
                           onValueChange={(value) => update({ name: value })}
                         />
                       </div>
+                      {issues.includes("name") ? (
+                        <span className="text-2xs text-destructive">
+                          {gt("Give the agent a name.")}
+                        </span>
+                      ) : null}
                     </label>
                     <label className="grid gap-1">
                       <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
@@ -445,6 +497,13 @@ export function CreateWorkspaceFrame({
                         ))}
                       </SelectPopup>
                     </Select>
+                    {issues.includes("provider") ? (
+                      <span className="text-2xs text-destructive">
+                        {providerOptions.length === 0
+                          ? gt("No provider is connected.")
+                          : gt("Choose a provider.")}
+                      </span>
+                    ) : null}
                   </label>
                   <label className="grid gap-1">
                     <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
@@ -459,6 +518,13 @@ export function CreateWorkspaceFrame({
                       placeholder={gt("Model ID")}
                       onChange={(model) => update({ model })}
                     />
+                    {issues.includes("model") ? (
+                      <span className="text-2xs text-destructive">
+                        {providerHasNoModels
+                          ? gt("This provider has no models. Connect it in Settings.")
+                          : gt("Choose a model.")}
+                      </span>
+                    ) : null}
                   </label>
                   <label className="grid gap-1">
                     <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
@@ -692,16 +758,34 @@ export function CreateWorkspaceFrame({
               ) : null}
             </div>
 
+            {saveError !== null ? (
+              <div
+                role="alert"
+                className="shrink-0 border-t border-destructive/40 bg-destructive/10 px-4 py-2 text-2xs text-destructive"
+              >
+                {saveError}
+              </div>
+            ) : null}
+
             <footer className="flex h-14 shrink-0 items-center gap-2 border-t border-border px-4">
               <Button size="sm" variant="ghost-muted" disabled={stepIndex === 0} onClick={previous}>
                 <ArrowLeftIcon className="size-3.5" />
                 {gt("Back")}
               </Button>
-              <span className="ms-auto text-3xs text-muted-foreground">
-                {gt("Step {current} of {total}", {
-                  current: stepIndex + 1,
-                  total: STEPS.length,
-                })}
+              <span
+                className={cn(
+                  "ms-auto text-3xs",
+                  issues.length > 0 ? "text-destructive" : "text-muted-foreground",
+                )}
+              >
+                {issues.length > 0
+                  ? providerHasNoModels
+                    ? gt("This provider has no models. Connect it in Settings.")
+                    : gt("A name, provider, and model are required.")
+                  : gt("Step {current} of {total}", {
+                      current: stepIndex + 1,
+                      total: STEPS.length,
+                    })}
               </span>
               {stepIndex < STEPS.length - 1 ? (
                 <Button size="sm" variant="outline" onClick={next}>
@@ -709,9 +793,9 @@ export function CreateWorkspaceFrame({
                   <ArrowRightIcon className="size-3.5" />
                 </Button>
               ) : null}
-              <Button size="sm" onClick={save}>
+              <Button size="sm" disabled={!canCreate} onClick={() => void save()}>
                 <CheckIcon className="size-3.5" />
-                {gt("Create agent")}
+                {submitting ? gt("Creating…") : gt("Create agent")}
               </Button>
             </footer>
           </div>

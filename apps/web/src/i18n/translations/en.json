@@ -13683,5 +13683,12 @@
   "6aafffba97cc1eaf": "Agent completed",
   "ff7dcaa6e90fd24f": "Team completed",
   "a060ad9a773413de": "Open agent",
-  "f57148eb8d40d4f7": "Open team"
+  "f57148eb8d40d4f7": "Open team",
+  "862bc42017b0f1d5": "The agent could not be saved. Try again.",
+  "c2bd75eddbd30f38": "Give the agent a name.",
+  "d00c048bdbc7b5f4": "No provider is connected.",
+  "b963424125073ea9": "Choose a provider.",
+  "fce69b5d9e76b7c2": "This provider has no models. Connect it in Settings.",
+  "e936107515d713cd": "Choose a model.",
+  "1741234254a56144": "A name, provider, and model are required."
 }

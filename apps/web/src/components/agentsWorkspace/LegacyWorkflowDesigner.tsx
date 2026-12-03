@@ -192,7 +192,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
         color: ROLE_COLORS[(base + index) % ROLE_COLORS.length] ?? "#5b8cff",
       });
       ids.push(agent.id);
-      workspace.addAgent(agent);
+      void workspace.addAgent(agent);
     });
     workspace.groupAgents(ids, `${gt("Team")} ${workspace.state.groups.length + 1}`, "#5b8cff");
   };

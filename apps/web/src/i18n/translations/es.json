@@ -13670,5 +13670,12 @@
   "6aafffba97cc1eaf": "Agente completado",
   "ff7dcaa6e90fd24f": "Equipo completado",
   "a060ad9a773413de": "Abrir agente",
-  "f57148eb8d40d4f7": "Abrir equipo"
+  "f57148eb8d40d4f7": "Abrir equipo",
+  "862bc42017b0f1d5": "No se pudo guardar el agente. Inténtalo de nuevo.",
+  "c2bd75eddbd30f38": "Ponle un nombre al agente.",
+  "d00c048bdbc7b5f4": "No hay ningún proveedor conectado.",
+  "b963424125073ea9": "Elige un proveedor.",
+  "fce69b5d9e76b7c2": "Este proveedor no tiene modelos. Conéctalo en Ajustes.",
+  "e936107515d713cd": "Elige un modelo.",
+  "1741234254a56144": "Se requieren un nombre, un proveedor y un modelo."
 }

@@ -27,6 +27,11 @@ import {
 import { enforceTeamManagers } from "./teamManager";
 import { addTeamToState } from "./teamWorkspace";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
+import {
+  addAgentToWorkspace,
+  workspaceSaveResult,
+  type WorkspaceSaveResult,
+} from "./workspaceState";
 
 export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
 
@@ -40,6 +45,10 @@ export function useAgentsWorkspace(input: {
   );
   const [serverReady, setServerReady] = useState(false);
   const initialState = useRef(state);
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const getTeamWorkspace = useAtomCommand(serverEnvironment.getTeamWorkspace, {
     reportFailure: false,
   });
@@ -83,7 +92,7 @@ export function useAgentsWorkspace(input: {
           environmentId: input.environmentId as never,
           input: {
             projectId: input.projectId as never,
-            state: JSON.stringify(initialState.current),
+            state: JSON.stringify(stateRef.current),
           },
         });
       }
@@ -153,31 +162,25 @@ export function useAgentsWorkspace(input: {
     );
   }, []);
 
-  const addAgent = useCallback((agent: WorkspaceAgent) => {
-    setState((current) =>
-      enforceTeamManagers({
-        ...current,
-        agents: [...current.agents, agent],
-        ...(agent.parentId === null
-          ? {}
-          : {
-              edges: [
-                ...current.edges,
-                {
-                  id: newId(),
-                  source: agent.parentId,
-                  target: agent.id,
-                  kind: "delegation" as const,
-                  condition: "always" as const,
-                },
-              ],
-            }),
-        updatedAt: nowIso(),
-      }),
-    );
-    setSelectedIds(new Set([agent.id]));
-    setActiveAgentId(agent.id);
-  }, []);
+  const addAgent = useCallback(
+    async (agent: WorkspaceAgent): Promise<WorkspaceSaveResult> => {
+      const current = stateRef.current;
+      const next = addAgentToWorkspace(current, agent);
+      if (next !== current) {
+        stateRef.current = next;
+        setState(next);
+        setSelectedIds(new Set([agent.id]));
+        setActiveAgentId(agent.id);
+        saveWorkspace(next);
+      }
+      const result = await saveTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never, state: JSON.stringify(next) },
+      });
+      return workspaceSaveResult(result);
+    },
+    [input.environmentId, input.projectId],
+  );
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
     const removed = new Set(ids);
