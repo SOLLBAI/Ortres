@@ -46,6 +46,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@t3tools/provider-core/server/attachmentPrompt";
+import { trustedAppContextInstructions } from "@t3tools/provider-core/server/appContext";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { makePiGatewaySource, type PiGatewaySource, unmanagedPiGatewaySource } from "./gateway.ts";
@@ -81,7 +82,11 @@ import {
   resolvePiLaunchArgs,
   resolvePiToolProfile,
 } from "./mcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  piAgentInstructionsCommand,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 import { PI_FLAVOR, type PiFlavor } from "./flavor.ts";
 
@@ -319,13 +324,6 @@ function piToolOutput(result: unknown, toolName: string): unknown {
     content,
     ...(structured === undefined ? {} : { structuredContent: structured }),
   };
-}
-
-function providerRef(
-  nativeId: string,
-  strength: "strong" | "weak" = "strong",
-): OrchestrationV2ProviderRef {
-  return { driver: PI_PROVIDER, nativeId, strength };
 }
 
 const PI_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -606,7 +604,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               Effect.forkIn(connectionScope),
             );
           }
-          return { connection, scope: connectionScope };
+          return { connection, scope: connectionScope, t3Extension: launch.t3Extension };
         }).pipe(
           Effect.provideService(Scope.Scope, connectionScope),
           Effect.onExit((exit) =>
@@ -715,6 +713,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi reloads extensions (resetting the tier) on paths the adapter cannot see, so a chosen tier
       // is resent every turn; Standard sends a clear only when an earlier tier may still be set.
       let serviceTierMayBeSet = false;
+      // The T3 extension forgets the profile with each session, so a set profile is resent every turn.
+      let agentInstructionsMayBeSet = false;
       let appliedSessionName: string | null = null;
       const outOfTurnExtensionErrors: Array<PiRpcRecord> = [];
       let lastKnownLeaf: string | null = null;
@@ -3375,6 +3375,30 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
+      // Only T3's extension handles the command; without it Pi would send the text as a prompt.
+      const applyAgentInstructions = Effect.fnUntraced(function* (instructions: string) {
+        if (instructions === "" && !agentInstructionsMayBeSet) return;
+        if (!started.t3Extension) {
+          if (instructions !== "")
+            yield* Effect.logWarning(
+              "Pi runs without M3 Code's extension, so the thread's agent profile is not applied.",
+            );
+          return;
+        }
+        const result = yield* request({
+          type: "prompt",
+          message: piAgentInstructionsCommand(instructions),
+        });
+        const disposition = recordString(result, "disposition");
+        if (disposition !== undefined && disposition !== "handled") {
+          return yield* Effect.logWarning(
+            "M3 Code's Pi extension did not apply the thread's agent profile.",
+            { disposition },
+          );
+        }
+        agentInstructionsMayBeSet = instructions !== "";
+      });
+
       const resolvePromptPayload = Effect.fnUntraced(function* (
         text: string,
         attachments: ReadonlyArray<ChatAttachment>,
@@ -3495,7 +3519,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const continuation =
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
-            if (!continuation) yield* applySelection(turnInput.modelSelection);
+            if (!continuation) {
+              yield* applySelection(turnInput.modelSelection);
+              yield* applyAgentInstructions(trustedAppContextInstructions(turnInput.appContext));
+            }
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
                 type: "set_session_name",

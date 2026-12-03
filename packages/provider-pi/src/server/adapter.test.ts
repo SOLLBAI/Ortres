@@ -57,7 +57,10 @@ import {
 } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_AGENT_INSTRUCTIONS_COMMAND,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -642,6 +645,7 @@ const startTurn = Effect.fnUntraced(function* (
   runOrdinal = 1,
   threadId = THREAD_ID,
   continuation = false,
+  appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
 ) {
   const appThread = yield* makeAppThread(model, threadId);
   const runId = RunId.make(`run:${threadId}:${runOrdinal}`);
@@ -663,6 +667,7 @@ const startTurn = Effect.fnUntraced(function* (
     },
     modelSelection: selection ?? modelSelection(model),
     runtimePolicy,
+    ...(appContext === undefined ? {} : { appContext }),
   });
 });
 
@@ -2894,6 +2899,67 @@ describe("PiAdapterV2", () => {
           `/${PI_T3_SERVICE_TIER_COMMAND}`,
         ],
       );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("applies the agent profile through T3's extension before each turn's prompt", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const profile = [
+        { key: "agent_profile", text: "Only flag real bugs.\nNo nits.", trusted: true },
+        { key: "mcp_app_item-1", text: "Pressed: blue" },
+      ];
+      const turn = (ordinal: number, appContext?: typeof profile) =>
+        Effect.gen(function* () {
+          yield* startTurn(
+            runtime,
+            providerThread,
+            "default",
+            [],
+            `Turn ${ordinal}`,
+            undefined,
+            ordinal,
+            THREAD_ID,
+            false,
+            appContext,
+          );
+          while (String((yield* fake.takeRequest("prompt"))["message"]).startsWith("/")) {}
+          yield* fake.emit({ type: "agent_start" });
+          yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+          yield* fake.emit({ type: "agent_settled" });
+          yield* takeEvent((event) => event.type === "turn.terminal");
+        });
+
+      yield* turn(1, profile);
+      yield* turn(2, profile);
+      yield* turn(3);
+      yield* turn(4);
+
+      const command = `/${PI_T3_AGENT_INSTRUCTIONS_COMMAND}`;
+      const set = `${command} ${JSON.stringify("<agent_profile>Only flag real bugs.\nNo nits.</agent_profile>")}`;
+      assert.deepEqual(
+        fake
+          .allRequests()
+          .flatMap((request) =>
+            String(request["message"]).startsWith(command) ? [request["message"]] : [],
+          ),
+        [set, set, command],
+      );
+      assert.deepEqual(
+        fake
+          .allRequests()
+          .filter((request) => request["type"] === "prompt")
+          .map((request) => String(request["message"]))
+          .filter((message) => !message.startsWith("/")),
+        ["Turn 1", "Turn 2", "Turn 3", "Turn 4"],
+      );
+      assert.notInclude(JSON.stringify(fake.allRequests()), "Pressed: blue");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
