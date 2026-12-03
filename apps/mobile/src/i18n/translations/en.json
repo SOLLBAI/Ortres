@@ -5580,5 +5580,11 @@
   "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "073bf47d0523a456": "This turn stopped with a provider error.",
   "c7682bb1428a887a": "Switch harness",
-  "07fe16c76d859f91": "Opens branches and worktrees"
+  "07fe16c76d859f91": "Opens branches and worktrees",
+  "1583b92f50f7eb15": "Agent profile",
+  "0160b2f089479b69": "No profile",
+  "6fe23190138f608a": "Loading agent profiles…",
+  "c450e4f0fd3f394e": "Agent profiles could not be loaded.",
+  "5aa60541898753b1": "Opens the agent profile picker",
+  "3fa1f1d06931fc53": "Agent profile: {name}"
 }

@@ -5578,5 +5578,11 @@
   "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "073bf47d0523a456": "Dieser Turn wurde durch einen Provider-Fehler beendet.",
   "c7682bb1428a887a": "Harness wechseln",
-  "07fe16c76d859f91": "Opens branches and worktrees"
+  "07fe16c76d859f91": "Opens branches and worktrees",
+  "1583b92f50f7eb15": "Agentenprofil",
+  "0160b2f089479b69": "Kein Profil",
+  "6fe23190138f608a": "Agentenprofile werden geladen…",
+  "c450e4f0fd3f394e": "Agentenprofile konnten nicht geladen werden.",
+  "5aa60541898753b1": "Öffnet die Agentenprofil-Auswahl",
+  "3fa1f1d06931fc53": "Agentenprofil: {name}"
 }

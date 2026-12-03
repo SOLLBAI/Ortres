@@ -5,6 +5,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import {
+  AgentProfileId,
   CommandId,
   ComposerContextId,
   EnvironmentId,
@@ -911,6 +912,7 @@ describe("thread outbox recovery rollback", () => {
           workspaceMode: "local",
           branch: null,
           worktreePath: null,
+          agentProfileId: AgentProfileId.make("reviewer"),
         },
       };
       yield* Effect.promise(() => harness.manager.enqueue(message));
@@ -923,6 +925,7 @@ describe("thread outbox recovery rollback", () => {
         text: message.text,
         attachments: message.attachments,
         modelSelection: message.modelSelection,
+        agentProfileId: message.creation!.agentProfileId,
         project: {
           environmentId: message.environmentId,
           projectId: message.creation!.projectId,

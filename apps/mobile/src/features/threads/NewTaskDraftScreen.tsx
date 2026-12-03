@@ -9,6 +9,7 @@ import { submittedThreadParams } from "./thread-route-state";
 import { ThreadScreenBinding, ThreadScreenFallback } from "./ThreadScreenHost";
 import { draftThreadShell } from "./draft-thread-shell";
 import { useRememberThreadProject } from "./useRememberThreadProject";
+import { useNewTaskAgentProfilePicker } from "./useAgentProfileLabel";
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -195,6 +196,10 @@ export function NewTaskDraftScreen(props: {
   })();
   const { onReconnectEnvironment } = useRemoteConnections();
   const environmentRuntime = useRemoteEnvironmentRuntime(selectedProject?.environmentId ?? null);
+  const agentProfilePicker = useNewTaskAgentProfilePicker(
+    selectedProject?.environmentId ?? null,
+    flow.agentProfileId,
+  );
   const connectionState = environmentRuntime?.connectionState ?? "offline";
   const selectedEnvironmentServerConfig = useEnvironmentServerConfig(
     selectedProject?.environmentId ?? null,
@@ -742,7 +747,11 @@ export function NewTaskDraftScreen(props: {
     navigation.navigate("NewTaskProject", { incomingShareId: props.incomingShareId });
   };
   const openContextPicker = (
-    routeName: "NewTaskBranch" | "NewTaskEnvironment" | "NewTaskRepositories",
+    routeName:
+      | "NewTaskBranch"
+      | "NewTaskEnvironment"
+      | "NewTaskRepositories"
+      | "NewTaskAgentProfile",
   ) => {
     if (isComposerInteractionLocked) {
       return;
@@ -911,6 +920,22 @@ export function NewTaskDraftScreen(props: {
     </View>
   );
 
+  const agentProfileLabel = agentProfilePicker.selectedLabel ?? gt("No profile");
+  const agentProfileControl = agentProfilePicker.visible ? (
+    <View className="min-w-0 shrink">
+      <ComposerInlineControl
+        accessibilityHint={gt("Opens the agent profile picker")}
+        accessibilityLabel={gt("Agent profile: {name}", { name: agentProfileLabel })}
+        chevronDirection="right"
+        disabled={isComposerInteractionLocked}
+        icon="person.crop.circle"
+        label={agentProfileLabel}
+        maxWidth="100%"
+        onPress={() => openContextPicker("NewTaskAgentProfile")}
+      />
+    </View>
+  ) : null;
+
   const startsNewWorktree = flow.workspaceMode === "worktree";
   const offersRepositoryChoice =
     startsNewWorktree && (flow.worktreeRepositoryChoices?.length ?? 0) > 0;
@@ -977,6 +1002,7 @@ export function NewTaskDraftScreen(props: {
           />
         </View>
       )}
+      {agentProfileControl}
     </View>
   );
 
@@ -1007,7 +1033,11 @@ export function NewTaskDraftScreen(props: {
         </View>
       ) : null}
       {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-      {flow.canChooseWorkspace ? workspaceControls : null}
+      {flow.canChooseWorkspace ? (
+        workspaceControls
+      ) : agentProfileControl ? (
+        <View className="flex-row flex-wrap items-center gap-x-1 px-2">{agentProfileControl}</View>
+      ) : null}
     </View>
   );
 

@@ -86,6 +86,7 @@ import { AddProjectNewRoute } from "./features/projects/AddProjectNewRoute";
 import { AddProjectRepositoryRoute } from "./features/projects/AddProjectRepositoryRoute";
 import { AddProjectSourceRoute } from "./features/projects/AddProjectSourceRoute";
 import {
+  NewTaskAgentProfilePickerRouteScreen,
   NewTaskBranchPickerRouteScreen,
   NewTaskEnvironmentPickerRouteScreen,
   NewTaskRepositoriesPickerRouteScreen,
@@ -211,6 +212,7 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   NewTaskEnvironment: msg("Environment"),
   NewTaskBranch: msg("Branch"),
   NewTaskRepositories: msg("Repositories"),
+  NewTaskAgentProfile: msg("Agent profile"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg("Run", { $context: "noun, page title for one workflow run" }),
@@ -683,6 +685,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     NewTaskRepositories: createNativeStackScreen({
       linking: "new/draft/repositories",
       screen: NewTaskRepositoriesPickerRouteScreen,
+      options: pageRoute(),
+    }),
+    NewTaskAgentProfile: createNativeStackScreen({
+      linking: "new/draft/agent-profile",
+      screen: NewTaskAgentProfilePickerRouteScreen,
       options: pageRoute(),
     }),
     AddProject: createNativeStackScreen({

@@ -1,4 +1,5 @@
 import {
+  AgentProfileId,
   AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
@@ -305,6 +306,7 @@ describe("queued PR checkout", () => {
       branch: "pr-123",
       worktreePath: preparedCheckout.worktreePath,
     });
+    expect(bootstrap.createThread).not.toHaveProperty("agentProfileId");
     expect(bootstrap.prepareWorktree).toBeUndefined();
     expect(remaining()).toEqual([]);
   });
@@ -572,7 +574,8 @@ describe("queued task whose launch reply is lost", () => {
   }
 
   it("resends an unedited launch instead of handing its text back", async () => {
-    await loseLaunchReply(queuedTask());
+    const reviewer = AgentProfileId.make("reviewer");
+    await loseLaunchReply(queuedTask({ agentProfileId: reviewer }));
     await fireRetry();
 
     expect(state.draftText).toBe("Keep this draft separate");
@@ -581,6 +584,8 @@ describe("queued task whose launch reply is lost", () => {
     expect(state.start).toHaveBeenCalledTimes(2);
     expect(resent.commandId).toBe(first.commandId);
     expect(resent.message.messageId).toBe(first.message.messageId);
+    expect(first.bootstrap.createThread.agentProfileId).toBe(reviewer);
+    expect(resent.bootstrap).toEqual(first.bootstrap);
     expect(remaining()).toEqual([]);
   });
 

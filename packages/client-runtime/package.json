@@ -67,6 +67,10 @@
       "types": "./src/modelFrequency.ts",
       "default": "./src/modelFrequency.ts"
     },
+    "./agent-profiles": {
+      "types": "./src/agentProfiles.ts",
+      "default": "./src/agentProfiles.ts"
+    },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",
       "default": "./src/imageAttachmentSize.ts"
