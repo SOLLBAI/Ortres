@@ -6,19 +6,6 @@ import type {
   RuntimeMode,
 } from "@t3tools/contracts";
 
-// Only the Codex, Claude and ACP adapters deliver app context; these drivers drop it.
-const DRIVERS_IGNORING_PROFILE_INSTRUCTIONS: ReadonlySet<string> = new Set([
-  "cursor",
-  "muse",
-  "omp",
-  "opencode",
-  "pi",
-]);
-
-export function providerIgnoresAgentProfileInstructions(driver: string): boolean {
-  return DRIVERS_IGNORING_PROFILE_INSTRUCTIONS.has(driver);
-}
-
 export function selectableAgentProfiles(
   profiles: ReadonlyArray<AgentProfile> | null,
 ): ReadonlyArray<AgentProfile> {
