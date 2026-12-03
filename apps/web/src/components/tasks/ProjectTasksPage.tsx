@@ -126,6 +126,23 @@ function TaskCard({
           style={{ width: `${task.progress ?? 0}%` }}
         />
       </div>
+      {task.rollup ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-3xs">
+          <span className="rounded-full bg-muted px-1.5 py-0.5 text-muted-foreground">
+            {task.rollup.partsDone}/{task.rollup.partsTotal} <T>parts</T>
+          </span>
+          {task.rollup.needsDecision ? (
+            <span className="rounded-full bg-[#ff8a65]/15 px-1.5 py-0.5 text-[#ff8a65]">
+              <T>Needs your decision</T>
+            </span>
+          ) : null}
+          {task.rollup.awaitingConfirmation ? (
+            <span className="rounded-full bg-[#5b8cff]/15 px-1.5 py-0.5 text-[#7c9cff]">
+              <T>Waiting for confirmation</T>
+            </span>
+          ) : null}
+        </div>
+      ) : null}
     </button>
   );
 }
@@ -258,6 +275,7 @@ function EditTaskDialog({
   onClose,
   onSave,
   onStatus,
+  onConfirm,
   onDelete,
 }: {
   task: Task;
@@ -270,6 +288,7 @@ function EditTaskDialog({
     assignedAgent: string | null;
   }) => void;
   onStatus: (status: TaskStatus, blockedReason?: string) => void;
+  onConfirm: () => void;
   onDelete: () => void;
 }) {
   const gt = useGT();
@@ -421,6 +440,11 @@ function EditTaskDialog({
             {gt("Delete task")}
           </Button>
           <div className="flex gap-2">
+            {task.rollup?.awaitingConfirmation ? (
+              <Button size="sm" onClick={onConfirm}>
+                {gt("Confirm and finish")}
+              </Button>
+            ) : null}
             <Button size="sm" variant="ghost-muted" onClick={onClose}>
               {gt("Cancel")}
             </Button>
@@ -511,6 +535,7 @@ function ProjectTasksContent({
   const setTaskStatus = useAtomCommand(serverEnvironment.setTaskStatus, {
     reportFailure: false,
   });
+  const confirmTask = useAtomCommand(serverEnvironment.confirmTask, { reportFailure: false });
   const updateTask = useAtomCommand(serverEnvironment.updateTask, { reportFailure: false });
   const deleteTask = useAtomCommand(serverEnvironment.deleteTask, { reportFailure: false });
 
@@ -581,6 +606,15 @@ function ProjectTasksContent({
       input: { id: editing.id },
     });
     onSelect(null);
+    onEditingChange(null);
+  };
+
+  const confirmEditing = async () => {
+    if (editing === null) return;
+    await confirmTask({
+      environmentId: project.environmentId as never,
+      input: { id: editing.id },
+    });
     onEditingChange(null);
   };
 
@@ -664,6 +698,7 @@ function ProjectTasksContent({
           onClose={() => onEditingChange(null)}
           onSave={(input) => void saveEdit(input)}
           onStatus={(status, blockedReason) => void changeStatus(status, blockedReason)}
+          onConfirm={() => void confirmEditing()}
           onDelete={() => void removeTask()}
         />
       )}
