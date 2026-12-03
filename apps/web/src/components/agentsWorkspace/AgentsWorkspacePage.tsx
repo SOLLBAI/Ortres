@@ -28,7 +28,11 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { AgentsConversationList, type ConversationRow } from "./AgentsConversationList";
-import { AgentsWorkspaceProvider, useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
+import {
+  AgentsWorkspaceProvider,
+  useAgentsWorkspaceContext,
+  type WorkspaceConversation,
+} from "./AgentsWorkspaceContext";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { startAgents } from "./orchestration";
 import { TeamChat } from "./TeamChat";
@@ -55,7 +59,11 @@ const TASK_COLUMNS = [
   ["failed", msg("Failed")],
 ] as const;
 
-export function AgentsWorkspacePage() {
+export function AgentsWorkspacePage({
+  requestedConversation = null,
+}: {
+  readonly requestedConversation?: WorkspaceConversation | null;
+}) {
   const projects = useProjects();
   const providersByEnvironment = useEnvironmentProviders();
   const project = projects[0] ?? null;
@@ -80,7 +88,11 @@ export function AgentsWorkspacePage() {
 
   const providers = providersByEnvironment.get(project.environmentId) ?? [];
   return (
-    <AgentsWorkspaceProvider project={project} providers={providers}>
+    <AgentsWorkspaceProvider
+      project={project}
+      providers={providers}
+      requestedConversation={requestedConversation}
+    >
       <AgentsWorkspaceLayout />
       <Outlet />
     </AgentsWorkspaceProvider>

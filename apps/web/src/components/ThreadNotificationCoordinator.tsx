@@ -13,6 +13,7 @@ import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2Pendi
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import type { AtomRegistry } from "effect/reactivity";
+import type { ReactNode } from "react";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -28,11 +29,17 @@ import { environmentThreadShells } from "../state/threads";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
+  notificationTag,
   playNotificationSound,
   setNotificationBadge,
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
+import {
+  createWorkspaceCompletionGate,
+  subscribeWorkspaceCompletions,
+  type WorkspaceCompletionEvent,
+} from "./agentsWorkspace/workspaceCompletionNotifications";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import { resolveSidebarThreadStatus, type SidebarThreadStatus } from "./Sidebar.logic";
 import {
@@ -52,11 +59,45 @@ interface NotificationState extends ThreadNotificationObservation {
 
 type ToastId = ReturnType<typeof toastManager.add>;
 
+const WORKSPACE_TOAST_PREFIX = "workspace:";
+
 interface WatchedEnvironment {
   unsubscribe: () => void;
   previous: Map<ThreadId, NotificationState>;
   reconnecting: boolean;
   readonly gate: ReturnType<typeof createThreadNotificationGate<ThreadId>>;
+}
+
+interface AlertPresentation {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId | null;
+  readonly title: string;
+  readonly body: string;
+  readonly tag: string;
+  readonly toastKey: string;
+  readonly active: boolean;
+  readonly sound: ThreadNotificationKind;
+  readonly toastType: "success" | "warning" | "error";
+  readonly icon: ReactNode;
+  readonly actionLabel: string;
+  readonly onOpen: () => void;
+  readonly requireInteraction: boolean;
+}
+
+type WorkspaceChatTarget =
+  | { readonly kind: "thread"; readonly environmentId: EnvironmentId; readonly threadId: ThreadId }
+  | { readonly kind: "agent"; readonly agentId: string }
+  | { readonly kind: "team"; readonly teamId: string };
+
+function workspaceChatTarget(event: WorkspaceCompletionEvent): WorkspaceChatTarget | null {
+  if (event.threadId !== null) {
+    return { kind: "thread", environmentId: event.environmentId, threadId: event.threadId };
+  }
+  if (event.kind === "team") {
+    return event.teamId === null ? null : { kind: "team", teamId: event.teamId };
+  }
+  if (event.teamId !== null) return { kind: "team", teamId: event.teamId };
+  return event.agentId === null ? null : { kind: "agent", agentId: event.agentId };
 }
 
 /**
@@ -69,20 +110,20 @@ export function startThreadNotifications(
 ): () => void {
   const pending = new Map<
     string,
-    { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
+    { environmentId: EnvironmentId; threadId: ThreadId | null; notification: Notification }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
 
-  const trackNotification = (
-    environmentId: EnvironmentId,
-    threadId: ThreadId,
-    notification: Notification,
-  ) => {
-    pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, { environmentId, threadId, notification });
+  const trackNotification = (entry: {
+    environmentId: EnvironmentId;
+    threadId: ThreadId | null;
+    notification: Notification;
+  }) => {
+    pending.get(entry.notification.tag)?.notification.close();
+    pending.set(entry.notification.tag, entry);
     setNotificationBadge(pending.size);
   };
-  // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
+  // Toast ids by surface key, so hiding or opening a surface, or removing its environment, closes them.
   const openToasts = new Map<string, Array<ToastId>>();
   const forgetToast = (key: string, toastId: ToastId) => {
     const remaining = (openToasts.get(key) ?? []).filter((id) => id !== toastId);
@@ -101,6 +142,10 @@ export function startThreadNotifications(
       environmentId?: EnvironmentId;
       threadId?: ThreadId;
     };
+  const environmentOfToastKey = (key: string): EnvironmentId =>
+    (key.startsWith(WORKSPACE_TOAST_PREFIX)
+      ? key.slice(WORKSPACE_TOAST_PREFIX.length).split(":")[0]
+      : parseThreadKey(key).environmentId) as EnvironmentId;
   const closeOpenedThreadToasts = () => {
     const { environmentId, threadId } = activeThread();
     if (environmentId === undefined || threadId === undefined) return;
@@ -114,11 +159,15 @@ export function startThreadNotifications(
     const live = registry.get(environmentThreadShells.anyEnvironmentHidingAtom)
       ? new Set(registry.get(environmentThreadShells.threadRefsAtom).map(threadKey))
       : null;
-    const shouldClose = (key: string) => hidden.has(key) || (live !== null && !live.has(key));
+    const shouldClose = (key: string) =>
+      !key.startsWith(WORKSPACE_TOAST_PREFIX) &&
+      (hidden.has(key) || (live !== null && !live.has(key)));
     closeToasts(shouldClose);
     const count = pending.size;
     for (const [tag, entry] of pending) {
-      if (!shouldClose(threadKey(entry))) continue;
+      const threadId = entry.threadId;
+      if (threadId === null) continue;
+      if (!shouldClose(threadKey({ environmentId: entry.environmentId, threadId }))) continue;
       entry.notification.close();
       pending.delete(tag);
     }
@@ -128,6 +177,66 @@ export function startThreadNotifications(
     for (const { notification } of pending.values()) notification.close();
     pending.clear();
     setNotificationBadge(0);
+  };
+
+  const presentAlert = (alert: AlertPresentation) => {
+    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    if (hasNotificationSound(mode)) {
+      void playNotificationSound(alert.sound, () =>
+        hasNotificationSound(getClientSettings().notificationMode),
+      );
+    }
+    if (
+      inAppNotificationsEnabled &&
+      document.visibilityState === "visible" &&
+      document.hasFocus() &&
+      !alert.active
+    ) {
+      const toastId: ToastId = toastManager.add({
+        onRemove: (): void => forgetToast(alert.toastKey, toastId),
+        type: alert.toastType,
+        title: alert.title,
+        description: alert.body,
+        data: { hideCopyButton: true, leadingIcon: alert.icon },
+        actionProps: {
+          children: alert.actionLabel,
+          onClick: () => {
+            toastManager.close(toastId);
+            alert.onOpen();
+          },
+        },
+      });
+      openToasts.set(alert.toastKey, [...(openToasts.get(alert.toastKey) ?? []), toastId]);
+      return;
+    }
+    if (
+      !hasDesktopNotifications(mode) ||
+      (document.visibilityState === "visible" && document.hasFocus()) ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    )
+      return;
+    try {
+      const notification = new Notification(alert.title, {
+        body: alert.body,
+        tag: alert.tag,
+        silent: true,
+        requireInteraction: alert.requireInteraction,
+      });
+      trackNotification({
+        environmentId: alert.environmentId,
+        threadId: alert.threadId,
+        notification,
+      });
+      notification.addEventListener("click", () => {
+        notification.close();
+        window.focus();
+        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        alert.onOpen();
+      });
+    } catch {
+      // Some browsers expose Notification but reject desktop presentation.
+    }
   };
 
   const present = (
@@ -142,94 +251,105 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
-    const title =
-      kind === "completion"
-        ? m(msg("Thread completed"))
-        : status === "approval"
-          ? m(msg("Approval needed"))
-          : status === "limited"
-            ? m(msg("Usage limit reached"))
-            : status === "failed"
-              ? m(msg("Thread failed"))
-              : status === "request"
-                ? m(msg("Guest request"))
-                : m(msg("Input needed"));
-    if (hasNotificationSound(mode)) {
-      void playNotificationSound(kind, () =>
-        hasNotificationSound(getClientSettings().notificationMode),
-      );
-    }
-    if (
-      inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
-      (active.environmentId !== environmentId || active.threadId !== thread.id)
-    ) {
-      const toastKey = threadKey({ environmentId, threadId: thread.id });
-      const toastId: ToastId = toastManager.add({
-        onRemove: (): void => forgetToast(toastKey, toastId),
-        type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
-        title,
-        description: thread.title,
-        data: {
-          hideCopyButton: true,
-          leadingIcon:
-            kind === "completion" ? (
-              <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
-            ) : status === "approval" ? (
-              <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
-            ) : status === "limited" ? (
-              <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
-            ) : status === "failed" ? (
-              <CircleAlertIcon aria-hidden className="size-4 text-destructive-foreground" />
-            ) : (
-              <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
-            ),
-        },
-        actionProps: {
-          children: m(msg("Open thread")),
-          onClick: () => {
-            toastManager.close(toastId);
-            void router.navigate({
-              to: "/$environmentId/$threadId",
-              params: { environmentId, threadId: thread.id },
-            });
-          },
-        },
-      });
-      openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
-      return;
-    }
-    if (
-      !hasDesktopNotifications(mode) ||
-      (document.visibilityState === "visible" && document.hasFocus()) ||
-      typeof Notification === "undefined" ||
-      Notification.permission !== "granted"
-    )
-      return;
-    try {
-      const notification = new Notification(title, {
-        body: thread.title,
-        tag: threadNotificationTag(environmentId, thread.id),
-        silent: true,
-        // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
-      });
-      trackNotification(environmentId, thread.id, notification);
-      notification.addEventListener("click", () => {
-        notification.close();
-        window.focus();
-        void window.desktopBridge?.revealWindow().catch(() => undefined);
+    presentAlert({
+      environmentId,
+      threadId: thread.id,
+      title:
+        kind === "completion"
+          ? m(msg("Thread completed"))
+          : status === "approval"
+            ? m(msg("Approval needed"))
+            : status === "limited"
+              ? m(msg("Usage limit reached"))
+              : status === "failed"
+                ? m(msg("Thread failed"))
+                : status === "request"
+                  ? m(msg("Guest request"))
+                  : m(msg("Input needed")),
+      body: thread.title,
+      tag: threadNotificationTag(environmentId, thread.id),
+      toastKey: threadKey({ environmentId, threadId: thread.id }),
+      active: active.environmentId === environmentId && active.threadId === thread.id,
+      sound: kind,
+      toastType: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
+      icon:
+        kind === "completion" ? (
+          <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />
+        ) : status === "approval" ? (
+          <ShieldQuestionIcon aria-hidden className="size-4 text-warning-foreground" />
+        ) : status === "limited" ? (
+          <CircleAlertIcon aria-hidden className="size-4 text-warning-foreground" />
+        ) : status === "failed" ? (
+          <CircleAlertIcon aria-hidden className="size-4 text-destructive-foreground" />
+        ) : (
+          <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
+        ),
+      actionLabel: m(msg("Open thread")),
+      onOpen: () => {
         void router.navigate({
           to: "/$environmentId/$threadId",
           params: { environmentId, threadId: thread.id },
         });
-      });
-    } catch {
-      // Some browsers expose Notification but reject desktop presentation.
+      },
+      requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
+    });
+  };
+
+  const activeWorkspaceChat = (target: WorkspaceChatTarget): boolean => {
+    if (target.kind === "thread") {
+      const active = activeThread();
+      return active.environmentId === target.environmentId && active.threadId === target.threadId;
     }
+    const location = router.state.location;
+    if (location.pathname !== "/agents") return false;
+    const search = (location.search ?? {}) as {
+      readonly agent?: unknown;
+      readonly team?: unknown;
+    };
+    return target.kind === "agent"
+      ? search.agent === target.agentId
+      : search.team === target.teamId;
+  };
+
+  const openWorkspaceChat = (target: WorkspaceChatTarget) => {
+    if (target.kind === "thread") {
+      void router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: target.environmentId, threadId: target.threadId },
+      });
+      return;
+    }
+    void router.navigate({
+      to: "/agents",
+      search: target.kind === "agent" ? { agent: target.agentId } : { team: target.teamId },
+    });
+  };
+
+  const presentWorkspaceCompletion = (event: WorkspaceCompletionEvent) => {
+    const target = workspaceChatTarget(event);
+    presentAlert({
+      environmentId: event.environmentId,
+      threadId: null,
+      title: event.kind === "agent" ? m(msg("Agent completed")) : m(msg("Team completed")),
+      body: event.name,
+      tag: notificationTag(event.environmentId, `${event.kind}:${event.id}`),
+      toastKey: `${WORKSPACE_TOAST_PREFIX}${event.environmentId}:${event.kind}:${event.id}`,
+      active: target !== null && activeWorkspaceChat(target),
+      sound: "completion",
+      toastType: "success",
+      icon: <CircleCheckIcon aria-hidden className="size-4 text-success-foreground" />,
+      actionLabel:
+        target?.kind === "thread"
+          ? m(msg("Open thread"))
+          : target?.kind === "team"
+            ? m(msg("Open team"))
+            : m(msg("Open agent")),
+      onOpen: () => {
+        if (target !== null) openWorkspaceChat(target);
+      },
+      requireInteraction: isWindowsPlatform(navigator.platform),
+    });
   };
 
   const observeThreads = (
@@ -378,7 +498,7 @@ export function startThreadNotifications(
 
   const pruneRemovedEnvironments = () => {
     const activeIds = new Set(registry.get(environmentSummaries.environmentIdsAtom));
-    closeToasts((key) => !activeIds.has(parseThreadKey(key).environmentId));
+    closeToasts((key) => !activeIds.has(environmentOfToastKey(key)));
     const count = pending.size;
     for (const [tag, entry] of pending) {
       if (activeIds.has(entry.environmentId)) continue;
@@ -427,6 +547,11 @@ export function startThreadNotifications(
     syncEnvironments();
   };
   const unsubscribeSettings = subscribeClientSettings(onSettings);
+  const workspaceCompletionGate = createWorkspaceCompletionGate();
+  const unsubscribeWorkspaceCompletions = subscribeWorkspaceCompletions((event) => {
+    if (!workspaceCompletionGate.accept(event, Date.now())) return;
+    presentWorkspaceCompletion(event);
+  });
   const unsubscribeEnvironmentIds = registry.subscribe(
     environmentSummaries.environmentIdsAtom,
     () => {
@@ -444,6 +569,7 @@ export function startThreadNotifications(
 
   return () => {
     unsubscribeSettings();
+    unsubscribeWorkspaceCompletions();
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
     unsubscribeRoute();
