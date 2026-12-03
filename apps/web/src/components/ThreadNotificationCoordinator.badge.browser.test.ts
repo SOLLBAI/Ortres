@@ -1,11 +1,16 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
+import {
+  publishWorkspaceCompletion,
+  WORKSPACE_COMPLETION_COALESCE_MS,
+  type WorkspaceCompletionEvent,
+} from "./agentsWorkspace/workspaceCompletionNotifications";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
 const state = vi.hoisted(() => ({
@@ -217,8 +222,12 @@ function setup() {
   );
   const routeListeners = new Set<() => void>();
   const route = { params: {} as Record<string, string> };
+  const location = {
+    pathname: "/",
+    search: {} as Record<string, unknown>,
+  };
   const router = {
-    state: { matches: [route] },
+    state: { matches: [route], location },
     navigate: state.navigate,
     subscribe: (_event: string, listener: () => void) => {
       routeListeners.add(listener);
@@ -233,6 +242,10 @@ function setup() {
     openThread: (environmentId: string, threadId: string) => {
       route.params = { environmentId, threadId };
       for (const listener of routeListeners) listener();
+    },
+    openWorkspace: (search: { readonly agent?: string; readonly team?: string }) => {
+      location.pathname = "/agents";
+      location.search = search;
     },
     changeSettings: () => {
       for (const listener of state.settingsListeners) listener();
@@ -466,4 +479,122 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+const workspaceAgent = (
+  overrides: Partial<WorkspaceCompletionEvent> = {},
+): WorkspaceCompletionEvent => ({
+  id: "agent-task",
+  kind: "agent",
+  environmentId: EnvironmentId.make("one"),
+  agentId: "agent-1",
+  teamId: "team-1",
+  name: "Backend",
+  threadId: null,
+  ...overrides,
+});
+
+it("presents agent and team completions with only their names and opens the right chat", async () => {
+  await using app = setup();
+  app.start();
+
+  publishWorkspaceCompletion(workspaceAgent());
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(TestNotification.sent[0]!.title).toBe("Agent completed");
+  expect(TestNotification.sent[0]!.options.body).toBe("Backend");
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenLastCalledWith({
+    to: "/agents",
+    search: { team: "team-1" },
+  });
+
+  publishWorkspaceCompletion(
+    workspaceAgent({ id: "standalone-task", agentId: "agent-3", teamId: null, name: "Solo" }),
+  );
+  TestNotification.sent[1]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenLastCalledWith({
+    to: "/agents",
+    search: { agent: "agent-3" },
+  });
+
+  publishWorkspaceCompletion(
+    workspaceAgent({
+      id: "session-task",
+      agentId: "agent-2",
+      teamId: null,
+      name: "Reviewer",
+      threadId: ThreadId.make("thread-2"),
+    }),
+  );
+  expect(TestNotification.sent[2]!.title).toBe("Agent completed");
+  expect(TestNotification.sent[2]!.options.body).toBe("Reviewer");
+  TestNotification.sent[2]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenLastCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-2") },
+  });
+
+  publishWorkspaceCompletion({
+    id: "team-task",
+    kind: "team",
+    environmentId: EnvironmentId.make("one"),
+    agentId: null,
+    teamId: "team-2",
+    name: "Platform team",
+    threadId: null,
+  });
+  expect(TestNotification.sent[3]!.title).toBe("Team completed");
+  expect(TestNotification.sent[3]!.options.body).toBe("Platform team");
+  TestNotification.sent[3]!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenLastCalledWith({
+    to: "/agents",
+    search: { team: "team-2" },
+  });
+});
+
+it("uses the chat settings and stays quiet on the open workspace chat", async () => {
+  await using app = setup();
+  state.inApp = true;
+  focused = true;
+  state.mode = "notifications-and-sound";
+  app.start();
+
+  publishWorkspaceCompletion(workspaceAgent({ id: "task-1" }));
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
+  expect(TestNotification.sent).toHaveLength(0);
+
+  app.openWorkspace({ team: "team-1" });
+  publishWorkspaceCompletion(workspaceAgent({ id: "task-2" }));
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(TestNotification.sent).toHaveLength(0);
+
+  state.mode = "off";
+  state.inApp = false;
+  app.changeSettings();
+  publishWorkspaceCompletion(workspaceAgent({ id: "task-3" }));
+  expect(state.toast).toHaveBeenCalledTimes(1);
+  expect(state.sound).toHaveBeenCalledTimes(1);
+  expect(TestNotification.sent).toHaveLength(0);
+});
+
+it("dedupes repeated completions and coalesces a team's burst", async () => {
+  await using app = setup();
+  using _timers = fakeTimers();
+  app.start();
+  const titles = () => TestNotification.sent.map(({ title }) => title);
+
+  publishWorkspaceCompletion(workspaceAgent({ id: "task-1", teamId: "team-1", name: "Backend" }));
+  publishWorkspaceCompletion(workspaceAgent({ id: "task-1", teamId: "team-1", name: "Backend" }));
+  expect(titles()).toEqual(["Agent completed"]);
+
+  publishWorkspaceCompletion(workspaceAgent({ id: "task-2", teamId: "team-1", name: "Tester" }));
+  expect(titles()).toEqual(["Agent completed"]);
+
+  publishWorkspaceCompletion(workspaceAgent({ id: "task-3", teamId: "team-2", name: "Designer" }));
+  expect(titles()).toEqual(["Agent completed", "Agent completed"]);
+
+  vi.advanceTimersByTime(WORKSPACE_COMPLETION_COALESCE_MS);
+  publishWorkspaceCompletion(workspaceAgent({ id: "task-4", teamId: "team-1", name: "Tester" }));
+  expect(titles()).toEqual(["Agent completed", "Agent completed", "Agent completed"]);
 });
