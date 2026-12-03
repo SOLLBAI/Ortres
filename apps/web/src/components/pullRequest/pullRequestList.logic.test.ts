@@ -38,6 +38,8 @@ import {
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
   settlePullRequestOverrides,
+  mergePullRequestListDelta,
+  sameMergedPullRequestList,
 } from "./pullRequestList.logic";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
 import {
@@ -416,7 +418,10 @@ describe("remembered pull request list controls", () => {
   it("falls back to the default controls when storage is corrupt", () => {
     const storage = makeStorage();
     storage.setItem("t3.pullRequests.preferences", "{not json");
-    expect(readPullRequestListPreferences(storage)).toEqual({ involvement: "all", state: "open" });
+    expect(readPullRequestListPreferences(storage)).toEqual({
+      involvement: "reviewing",
+      state: "open",
+    });
   });
 
   it("falls back when browser policy denies storage", () => {
@@ -428,7 +433,10 @@ describe("remembered pull request list controls", () => {
         throw new Error("storage denied");
       },
     };
-    expect(readPullRequestListPreferences(denied)).toEqual({ involvement: "all", state: "open" });
+    expect(readPullRequestListPreferences(denied)).toEqual({
+      involvement: "reviewing",
+      state: "open",
+    });
     expect(() =>
       writePullRequestListPreferences({ involvement: "all", state: "open" }, denied),
     ).not.toThrow();
@@ -985,5 +993,78 @@ describe("filter picker choices", () => {
       { name: "size:XL", color: "d93f0b", count: 7 },
       { name: "bug", color: null, count: 0 },
     ]);
+  });
+});
+
+describe("mergePullRequestListDelta", () => {
+  const first = entry({ number: 1, title: "First" });
+  const second = entry({ number: 2, title: "Second" });
+
+  it("keeps unchanged rows by identity and applies added, updated and removed rows", () => {
+    const updated = { ...second, title: "Second, updated", updatedAt: "2026-07-03T00:00:00Z" };
+    const third = entry({ number: 3, title: "Third" });
+    const merged = mergePullRequestListDelta([first, second], {
+      version: 2,
+      reset: false,
+      added: [third],
+      updated: [updated],
+      removed: [
+        {
+          projectId: first.projectId,
+          host: first.host,
+          repository: first.repository,
+          number: first.number,
+        },
+      ],
+    });
+    expect(merged).toContain(updated);
+    expect(merged).toContain(third);
+    expect(merged).not.toContain(first);
+
+    const unchanged = mergePullRequestListDelta([first, second], {
+      version: 3,
+      reset: false,
+      added: [],
+      updated: [],
+      removed: [],
+    });
+    expect(unchanged.find((row) => row.number === 1)).toBe(first);
+    expect(unchanged.find((row) => row.number === 2)).toBe(second);
+  });
+
+  it("replaces the held rows when the server resets", () => {
+    const replacement = entry({ number: 9, title: "Replacement" });
+    expect(
+      mergePullRequestListDelta([first], {
+        version: 4,
+        reset: true,
+        added: [replacement],
+        updated: [],
+        removed: [],
+      }),
+    ).toEqual([replacement]);
+  });
+});
+
+describe("sameMergedPullRequestList", () => {
+  const listed = entry({ number: 1 });
+  const base = {
+    viewers: {},
+    providers: [],
+    entries: [listed],
+    errors: [],
+    truncated: false,
+    nextCursors: {},
+    truncatedEnvironments: [],
+  };
+
+  it("treats an unchanged poll as equal and a changed row as new", () => {
+    expect(sameMergedPullRequestList(base, { ...base, entries: [listed] })).toBe(true);
+    expect(
+      sameMergedPullRequestList(base, {
+        ...base,
+        entries: [{ ...listed, title: "A different title" }],
+      }),
+    ).toBe(false);
   });
 });

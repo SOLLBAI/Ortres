@@ -6,6 +6,7 @@ import {
   issueCursorsForHost,
   issueFilterScopes,
   issueTrackerKey,
+  sameIssueListAnswers,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -81,6 +82,10 @@ import { SidebarInset } from "~/components/ui/sidebar";
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useCoalescedValue } from "~/hooks/useCoalescedValue";
+import { useStableListUpdates } from "~/hooks/useStableListUpdates";
+import { useAcceptNextPage } from "~/hooks/useAcceptNextPage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
@@ -133,7 +138,7 @@ const SORT_OPTIONS = [
   },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListSort>>;
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 10;
 const EMPTY_SET: ReadonlySet<string> = new Set();
 const EMPTY_RECORD = {} as const;
 const EMPTY_MAP = new Map<string, string>();
@@ -234,16 +239,26 @@ export function IssuesPage() {
         listInput,
       );
   const list = useIssueList(targets);
+  const pollIntervalMs =
+    Math.max(0, ...list.answers.map(([, answer]) => answer.poll?.intervalMs ?? 0)) || 45_000;
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
     () => {
       if (!list.isPending) list.reload();
     },
-    { key: JSON.stringify(targets) },
+    { key: JSON.stringify(targets), intervalMs: pollIntervalMs },
   );
 
   const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(list.answers, pages);
+  const pageAcceptance = useAcceptNextPage(pages, list.isPending);
+  const listResetKey = `${JSON.stringify(targets)}:${[...pages.keys()].join("|")}`;
+  const coalescedAnswers = useCoalescedValue(list.answers, {
+    delayMs: 400,
+    resetKey: listResetKey,
+    isEqual: sameIssueListAnswers,
+    ready: !list.isPending,
+  });
+  const held = holdIssuePages(coalescedAnswers, pages);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
@@ -251,6 +266,7 @@ export function IssuesPage() {
     const page = held.get(environmentId);
     const cursors = page ? issueCursorsForHost(page.nextCursors, host) : {};
     if (!page || Object.keys(cursors).length === 0 || loadingMore !== null) return;
+    pageAcceptance.requestNext();
     setLoadingMore(`${environmentId} ${host}`);
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
     if (!input) return;
@@ -318,7 +334,22 @@ export function IssuesPage() {
           ]),
         )
       : held;
-  const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+  const grouped = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
+  const stableRows = useStableListUpdates(
+    grouped.flatMap((group) => group.rows),
+    (row) => `${row.environmentId}:${issueEntryKey(row)}`,
+    {
+      resetKey: listResetKey,
+      ready: !list.isPending,
+      acceptNew: pageAcceptance.acceptNew,
+    },
+  );
+  const groups = grouped.map((group) => ({
+    ...group,
+    rows: stableRows.visible.filter(
+      (row) => issueTrackerKey(row) === issueTrackerKey(group.tracker),
+    ),
+  }));
   const filterScopes = issueFilterScopes(
     shown,
     projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
@@ -419,18 +450,20 @@ export function IssuesPage() {
         : clearedSelection,
     );
 
-  const selectEntry = (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
-    if (rightPanelRef === null) return;
-    useRightPanelStore.getState().openIssue(rightPanelRef, entry);
-    updateSearch({
-      selectedEnvironmentId: entry.environmentId,
-      selectedProjectId: entry.projectId,
-      selectedHost: entry.host,
-      tracker: entry.tracker,
-      scope: entry.scope,
-      key: entry.key,
-    });
-  };
+  const selectEntry = useStableCallback(
+    (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
+      if (rightPanelRef === null) return;
+      useRightPanelStore.getState().openIssue(rightPanelRef, entry);
+      updateSearch({
+        selectedEnvironmentId: entry.environmentId,
+        selectedProjectId: entry.projectId,
+        selectedHost: entry.host,
+        tracker: entry.tracker,
+        scope: entry.scope,
+        key: entry.key,
+      });
+    },
+  );
 
   // A link into the page names an issue before any row was pressed.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked issue in the right panel store
@@ -552,6 +585,15 @@ export function IssuesPage() {
     </Empty>
   ) : (
     <div className="flex flex-col gap-6">
+      {stableRows.pendingCount > 0 ? (
+        <div className="flex justify-center">
+          <Button size="sm" variant="outline" onClick={stableRows.apply}>
+            {gt("{count, plural, one {# new update} other {# new updates}}", {
+              count: stableRows.pendingCount,
+            })}
+          </Button>
+        </div>
+      ) : null}
       {list.error ? (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
           <span>

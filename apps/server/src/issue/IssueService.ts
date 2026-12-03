@@ -9,6 +9,7 @@ import {
   IssueOperationError,
   IssueTrackerKind,
   IssueUnavailableError,
+  LIST_POLL_INTERVAL_MS,
   type IssueTrackerAccountId,
   SourceControlProviderKind,
   type IssueCandidates,
@@ -23,6 +24,7 @@ import {
   type IssueListInput,
   type IssueListProjectError,
   type IssueListResult,
+  type IssueListEntryIdentity,
   type IssueReactionInput,
   type IssueRef,
   type IssueScopeRef,
@@ -55,8 +57,28 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
+import { ListDeltaTracker } from "../listDelta.ts";
 
-const DEFAULT_LIST_LIMIT = 50;
+const DEFAULT_LIST_LIMIT = 10;
+
+const issueListDeltaKey = (
+  input: IssueListInput,
+  involvement: string,
+  limit: number,
+  sort: string,
+): string =>
+  JSON.stringify([
+    input.state,
+    involvement,
+    input.projectId ?? null,
+    input.excludeProjectIds ?? null,
+    input.host ?? null,
+    limit,
+    input.query ?? null,
+    input.labels ?? null,
+    input.assignee ?? null,
+    sort,
+  ]);
 const SCOPE_CONCURRENCY = 4;
 
 const interactive =
@@ -200,6 +222,18 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
+
+  const listDeltas = new ListDeltaTracker<IssueListEntry, IssueListEntryIdentity>(
+    (entry) =>
+      `${entry.projectId}\u0000${entry.tracker}\u0000${entry.host.toLowerCase()}\u0000${entry.scope.toLowerCase()}\u0000${entry.key}`,
+    (entry) => ({
+      projectId: entry.projectId,
+      tracker: entry.tracker,
+      host: entry.host,
+      scope: entry.scope,
+      key: entry.key,
+    }),
+  );
 
   const resolveStandaloneBindings = (
     binding: IssueTrackerProjectBinding | undefined,
@@ -526,7 +560,7 @@ const make = Effect.gen(function* () {
       if (aTime !== bTime) return bTime > aTime ? 1 : -1;
       return b[sortField].localeCompare(a[sortField]);
     });
-    return {
+    const result = {
       viewers: Object.fromEntries(viewers),
       trackers: [...trackers.values()],
       entries,
@@ -538,6 +572,26 @@ const make = Effect.gen(function* () {
         host: project.host,
         scope: project.scope,
       })),
+    };
+    if (input.cursors !== undefined) return result;
+    const key = issueListDeltaKey(input, involvement, limit, sort);
+    const tracked = listDeltas.observe(key, result.entries, input.since);
+    return {
+      ...result,
+      entries: tracked.entries,
+      delta: {
+        version: tracked.version,
+        reset: tracked.delta.reset,
+        added: tracked.delta.added,
+        updated: tracked.delta.updated,
+        removed: tracked.delta.removed,
+      },
+      poll: {
+        version: tracked.version,
+        notModified: tracked.notModified,
+        intervalMs: LIST_POLL_INTERVAL_MS,
+        etag: `W/"${tracked.version}"`,
+      },
     };
   });
 

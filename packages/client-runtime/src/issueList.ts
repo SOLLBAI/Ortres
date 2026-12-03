@@ -10,7 +10,8 @@ import type {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 
-import { mergeIssueListPage } from "./state/issues.ts";
+import { issueListIdentityKey, mergeIssueListPage } from "./state/issues.ts";
+export { mergeIssueListDelta } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
 
@@ -42,24 +43,46 @@ export function holdIssuePages(
   answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
   pages: ReadonlyMap<EnvironmentId, HeldIssuePage>,
 ): ReadonlyMap<EnvironmentId, HeldIssuePage> {
-  const next = new Map<EnvironmentId, HeldIssuePage>();
+  let changed = false;
+  const next = new Map(pages);
+  const seen = new Set<EnvironmentId>();
   for (const [environmentId, answer] of answers) {
+    seen.add(environmentId);
     const previous = pages.get(environmentId);
-    next.set(
-      environmentId,
-      previous?.answer === answer
-        ? previous
-        : {
-            answer,
-            entries: answer.entries,
-            errors: answer.errors,
-            moreErrors: [],
-            nextCursors: answer.nextCursors,
-            moreFailure: null,
-          },
-    );
+    if (previous?.answer === answer) continue;
+    changed = true;
+    next.set(environmentId, {
+      answer,
+      entries: answer.entries,
+      errors: answer.errors,
+      moreErrors: [],
+      nextCursors: answer.nextCursors,
+      moreFailure: null,
+    });
   }
-  return next;
+  for (const environmentId of pages.keys()) {
+    if (seen.has(environmentId)) continue;
+    changed = true;
+    next.delete(environmentId);
+  }
+  return changed ? next : pages;
+}
+
+/** Content equality for coalescing: an unchanged answer keeps its reference. */
+export function sameIssueListAnswers(
+  left: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+  right: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  return left.every(([environmentId, answer], index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      environmentId === other[0] &&
+      (answer === other[1] || JSON.stringify(answer) === JSON.stringify(other[1]))
+    );
+  });
 }
 
 /** The cursors of one tracker host, so its "Load more" leaves the other trackers where they are. */
@@ -100,21 +123,37 @@ export function issueOrder(sort: IssueListSort) {
   return (left: IssueListEntry, right: IssueListEntry) => date(right) - date(left);
 }
 
+export interface IssueGroup {
+  tracker: IssueTrackerSummary;
+  rows: EnvironmentIssueEntry[];
+  errors: Array<{
+    projectTitle: string;
+    message: string;
+    environmentId: EnvironmentId;
+  }>;
+  more: EnvironmentId[];
+}
+
+const issueRowCache = new Map<string, { fingerprint: string; row: EnvironmentIssueEntry }>();
+
+function reuseIssueRow(entry: IssueListEntry, environmentId: EnvironmentId): EnvironmentIssueEntry {
+  const row = { ...entry, environmentId };
+  const key = `${environmentId}\u0000${issueListIdentityKey(entry)}`;
+  const fingerprint = JSON.stringify(row);
+  const cached = issueRowCache.get(key);
+  if (cached?.fingerprint === fingerprint) return cached.row;
+  if (issueRowCache.size > 5_000) issueRowCache.clear();
+  issueRowCache.set(key, { fingerprint, row });
+  return row;
+}
+
 export function groupIssues(
   held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
   query: string,
   projects: ReadonlyArray<EnvironmentProject>,
   sort: IssueListSort = "updated",
-) {
-  const byTracker = new Map<
-    string,
-    {
-      tracker: IssueTrackerSummary;
-      rows: EnvironmentIssueEntry[];
-      errors: Array<{ projectTitle: string; message: string; environmentId: EnvironmentId }>;
-      more: EnvironmentId[];
-    }
-  >();
+): IssueGroup[] {
+  const byTracker = new Map<string, IssueGroup>();
   const listed = new Set<string>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
@@ -141,7 +180,7 @@ export function groupIssues(
       // Environments holding the same repository answer the same issue; the first one keeps it.
       if (listed.has(entry.url)) continue;
       listed.add(entry.url);
-      group.rows.push({ ...entry, environmentId });
+      group.rows.push(reuseIssueRow(entry, environmentId));
     }
     for (const error of page.errors) {
       const project = projects.find(
@@ -161,6 +200,29 @@ export function groupIssues(
   return [...byTracker.values()].sort((a, b) =>
     issueTrackerKey(a.tracker).localeCompare(issueTrackerKey(b.tracker)),
   );
+}
+
+/**
+ * Keeps row object identity across a regroup so a memoized row only re-renders when its own
+ * content changed. Group metadata is cheap to rebuild; rows are what the list paints.
+ */
+export function reuseIssueGroups(
+  previous: ReadonlyArray<IssueGroup>,
+  next: ReadonlyArray<IssueGroup>,
+): IssueGroup[] {
+  const held = new Map<string, EnvironmentIssueEntry>();
+  for (const group of previous) {
+    for (const row of group.rows) {
+      held.set(`${row.environmentId}\u0000${issueListIdentityKey(row)}`, row);
+    }
+  }
+  return next.map((group) => ({
+    ...group,
+    rows: group.rows.map((row) => {
+      const before = held.get(`${row.environmentId}\u0000${issueListIdentityKey(row)}`);
+      return before !== undefined && JSON.stringify(before) === JSON.stringify(row) ? before : row;
+    }),
+  }));
 }
 
 /** The scopes whose labels and people a list filter offers, each reached through one project. */
