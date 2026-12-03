@@ -12853,6 +12853,7 @@
   "18fc8976ddb6783d": ", failed",
   "10ae251c9435642b": ", done",
   "ef436cc0f1cee213": ", working",
+  "da10d53036ca86cc": "{count, plural, one {{count} older thread} other {{count} older threads}}",
   "2c3bb8ccf6c38078": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "0f90824868d6c3af": "New thread ({shortcut})",

@@ -12839,6 +12839,7 @@
   "18fc8976ddb6783d": ", con errores",
   "10ae251c9435642b": ", terminado",
   "ef436cc0f1cee213": ", en curso",
+  "da10d53036ca86cc": "{count, plural, one {{count} hilo anterior} other {{count} hilos anteriores}}",
   "2c3bb8ccf6c38078": "Descartar aviso de actualización del proveedor",
   "3cef7762c22f5fb1": "Descartar hasta que cambie el estado del proveedor",
   "0f90824868d6c3af": "Nuevo hilo ({shortcut})",

@@ -25,6 +25,7 @@ import {
   type ModelSelection,
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
+  type OrchestrationV2GetOlderSettledThreadsInput,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
@@ -124,6 +125,13 @@ const makeServerConfig = (
     issues: [],
     providers,
     availableEditors: [],
+    observability: {
+      logsDirectoryPath: "/workspace/.t3/logs",
+      localTracingEnabled: false,
+      otlpTracesEnabled: false,
+      otlpMetricsEnabled: false,
+      otlpLogsEnabled: false,
+    },
     settings: {},
     threadSnapshotPagination: true,
     threadResumeCompletionMarker: true,
@@ -432,6 +440,20 @@ let pendingDispatches: Array<{
 let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
+let countOlderSettled = false;
+// After AT, so every `olderSettled` fixture is older than the shell's cut.
+const OLDER_SETTLED_BEFORE = "2026-03-18T00:00:00.000Z";
+
+// The rows the shell leaves out and counts: older settled threads that are not side chats or
+// subagents, in the server's order (settle time desc, then id asc; all settle at AT).
+const olderSettledRows = () =>
+  threads
+    .filter((thread) => thread.olderSettled && parentOf(thread) === undefined)
+    .map(shellOf)
+    .toSorted((left, right) => (left.id < right.id ? -1 : 1));
+
+const olderSettledCounts = (rows: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+  rows.length === 0 ? [] : [{ projectId: PROJECT_ID, count: rows.length }];
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
   Stream.unwrap(
@@ -500,6 +522,15 @@ const handlers: Record<string, (input: never) => unknown> = {
             projects,
             threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
             archivedThreads: [],
+            ...(countOlderSettled
+              ? {
+                  olderSettled: {
+                    before: OLDER_SETTLED_BEFORE,
+                    asOfSequence: sequence,
+                    counts: olderSettledCounts(olderSettledRows()),
+                  },
+                }
+              : {}),
           },
         },
         { kind: "synchronized" },
@@ -537,6 +568,29 @@ const handlers: Record<string, (input: never) => unknown> = {
       threads: requested
         ? threads.filter((thread) => rootOf(thread) === rootOf(requested)).map(shellOf)
         : [],
+    });
+  },
+  [ORCHESTRATION_V2_WS_METHODS.getOlderSettledThreads]: (
+    input: OrchestrationV2GetOlderSettledThreadsInput,
+  ) => {
+    const { before } = input;
+    const rows = olderSettledRows().filter((row) => {
+      if (row.settledAt === null) return false;
+      if (input.projectIds !== undefined && !input.projectIds.includes(row.projectId)) {
+        return false;
+      }
+      const settledAt = DateTime.formatIso(row.settledAt);
+      return (
+        settledAt < before.settledAt ||
+        (settledAt === before.settledAt &&
+          before.threadId !== undefined &&
+          row.id > before.threadId)
+      );
+    });
+    return Effect.succeed({
+      snapshotSequence: sequence,
+      threads: rows.slice(0, input.limit),
+      counts: input.limit === 0 ? olderSettledCounts(rows) : [],
     });
   },
   [WS_METHODS.subscribeVcsStatus]: () =>
@@ -608,9 +662,12 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    /** The shell names its cut and counts the `olderSettled` threads, so shelves page them in. */
+    readonly countOlderSettled?: boolean;
   },
 ): Disposable {
   threads = fixtures;
+  countOlderSettled = options?.countOlderSettled === true;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
@@ -650,6 +707,7 @@ export function installFakeEnvironment(
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
+      countOlderSettled = false;
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
       dispatched = [];
       acceptCommands = false;

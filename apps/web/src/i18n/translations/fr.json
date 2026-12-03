@@ -12843,6 +12843,7 @@
   "18fc8976ddb6783d": ", en échec",
   "10ae251c9435642b": ", terminé",
   "ef436cc0f1cee213": ", en cours",
+  "da10d53036ca86cc": "{count, plural, one {{count} fil plus ancien} other {{count} fils plus anciens}}",
   "2c3bb8ccf6c38078": "Ignorer l’avis de mise à jour du fournisseur",
   "3cef7762c22f5fb1": "Ignorer jusqu’au prochain changement de statut du fournisseur",
   "0f90824868d6c3af": "Nouveau fil ({shortcut})",

@@ -12852,6 +12852,7 @@
   "18fc8976ddb6783d": ", misslyckades",
   "10ae251c9435642b": ", klar",
   "ef436cc0f1cee213": ", arbetar",
+  "da10d53036ca86cc": "{count, plural, one {{count} äldre tråd} other {{count} äldre trådar}}",
   "2c3bb8ccf6c38078": "Stäng meddelandet om leverantörsuppdatering",
   "3cef7762c22f5fb1": "Stäng tills leverantörsstatusen ändras",
   "0f90824868d6c3af": "Ny tråd ({shortcut})",

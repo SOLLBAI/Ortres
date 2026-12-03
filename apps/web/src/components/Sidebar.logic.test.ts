@@ -36,6 +36,7 @@ import {
   type SidebarListMarker,
   type SidebarSection,
   resolveSidebarDropVerb,
+  countFolderOlderSettledThreads,
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
@@ -49,6 +50,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { resolveProjectExpanded } from "../uiStateStore";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import type { OlderSettled } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 
 import {
@@ -1725,6 +1727,62 @@ describe("groupSidebarThreadsByProject", () => {
       { projectKey: "t3code", threads: ["a", "b"] },
       { projectKey: "fleet", threads: [] },
     ]);
+  });
+});
+
+describe("countFolderOlderSettledThreads", () => {
+  it("counts each folder's older settled threads this client does not hold, in all its environments", () => {
+    const remoteEnvironmentId = EnvironmentId.make("environment-remote");
+    const t3code = ProjectId.make("t3code");
+    const t3codeRemote = ProjectId.make("t3code-remote");
+    const fleet = ProjectId.make("fleet");
+    const groups = [
+      {
+        projectKey: "t3code",
+        memberProjectRefs: [
+          { environmentId: localEnvironmentId, projectId: t3code },
+          { environmentId: remoteEnvironmentId, projectId: t3codeRemote },
+        ],
+      },
+      {
+        projectKey: "fleet",
+        memberProjectRefs: [{ environmentId: localEnvironmentId, projectId: fleet }],
+      },
+    ];
+    const before = "2026-02-01T00:00:00.000Z";
+    const olderSettled = (environmentId: EnvironmentId): OlderSettled => ({
+      before,
+      beforeMs: Date.parse(before),
+      counts: new Map(
+        environmentId === localEnvironmentId
+          ? [
+              [t3code, 3],
+              [fleet, 1],
+            ]
+          : [[t3codeRemote, 2]],
+      ),
+    });
+    const settled = (id: string, projectId: ProjectId, settledAt: string) =>
+      makeThreadFixture({
+        environmentId: localEnvironmentId,
+        id: ThreadId.make(id),
+        projectId,
+        settledOverride: "settled",
+        settledAt,
+      });
+
+    expect(
+      countFolderOlderSettledThreads(
+        groups,
+        [
+          // Held older rows, from a loaded page or kept by the snapshot, are not counted again.
+          settled("paged", t3code, "2026-01-01T00:00:00.000Z"),
+          settled("kept", fleet, "2026-01-01T00:00:00.000Z"),
+          settled("recent", t3code, "2026-03-01T00:00:00.000Z"),
+        ],
+        olderSettled,
+      ),
+    ).toEqual(new Map([["t3code", 4]]));
   });
 });
 

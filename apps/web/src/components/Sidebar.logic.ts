@@ -1,7 +1,12 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
-import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import {
+  isShownUnderParent,
+  olderSettledScopesOf,
+  unloadedOlderSettledCount,
+  type OlderSettled,
+} from "@t3tools/client-runtime/state/threads";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
@@ -21,6 +26,8 @@ import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/sh
 import {
   type ContextMenuItem,
   type EnvironmentId,
+  type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
   type ThreadId,
@@ -1099,6 +1106,39 @@ export function groupSidebarThreadsByProject<
     folderByProject.get(`${thread.environmentId}:${thread.projectId}`)?.threads.push(thread);
   }
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
+}
+
+/**
+ * Per folder, by `projectKey`, the older settled threads of its projects that this client does
+ * not hold; folders with none are left out. `threads` are the rows held, in any section.
+ */
+export function countFolderOlderSettledThreads<
+  TGroup extends {
+    readonly projectKey: string;
+    readonly memberProjectRefs: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+    }>;
+  },
+>(
+  groups: readonly TGroup[],
+  threads: ReadonlyArray<
+    Pick<SidebarThreadSummary, "environmentId" | "projectId"> & {
+      readonly source: OrchestrationV2ThreadShell;
+    }
+  >,
+  olderSettled: (environmentId: EnvironmentId) => OlderSettled | null,
+): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const folder of groupSidebarThreadsByProject(groups, threads, () => true)) {
+    const count = unloadedOlderSettledCount({
+      olderSettled,
+      scopes: olderSettledScopesOf(folder.group.memberProjectRefs),
+      threads: folder.threads,
+    });
+    if (count > 0) counts.set(folder.group.projectKey, count);
+  }
+  return counts;
 }
 
 export type SidebarV2TopStatusKind =
