@@ -627,6 +627,7 @@ describe("OrchestratorMcpService", () => {
       let finished = false;
       let firstRun = false;
       let pendingRequest: "live" | "message" | null = null;
+      let waitNeedsInput = false;
       const parentProjection = () =>
         ({
           thread: { id: parentThreadId },
@@ -692,6 +693,9 @@ describe("OrchestratorMcpService", () => {
               threadId: childThreadId,
               run: childRun() as unknown as OrchestrationV2ThreadProjection["runs"][number],
               timedOut: !finished || firstRun,
+              ...(waitNeedsInput
+                ? { needsInput: true, pendingRequestIds: ["runtime-request:mcp-next"] }
+                : {}),
             }),
           dispatch: () => Effect.succeed({} as never),
         }),
@@ -732,6 +736,15 @@ describe("OrchestratorMcpService", () => {
         const asking = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.isTrue(asking.timedOut);
         assert.notProperty(asking, "next");
+
+        // The wait ends early with the child's question rather than outlasting it.
+        waitNeedsInput = true;
+        const question = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.isTrue(question.timedOut);
+        assert.isTrue(question.needsInput);
+        assert.deepStrictEqual(question.pendingRequestIds, ["runtime-request:mcp-next"]);
+        assert.notProperty(question, "next");
+        waitNeedsInput = false;
 
         // A question answered by message does not stop the child.
         pendingRequest = "message";

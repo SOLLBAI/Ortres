@@ -12,10 +12,14 @@ const group: WorkspaceGroup = {
   collapsed: false,
 };
 
-function overview(onDissolveTeam: () => void) {
+function overview(
+  onDissolveTeam: () => void,
+  onUpdateGroup?: (id: string, patch: Partial<WorkspaceGroup>) => void,
+  groupOverride?: WorkspaceGroup,
+) {
   return (
     <TeamOverview
-      group={group}
+      group={groupOverride ?? group}
       agent={null}
       members={[]}
       leader={null}
@@ -32,6 +36,7 @@ function overview(onDissolveTeam: () => void) {
       onClose={() => {}}
       onSetInspectorTab={() => {}}
       onUpdateAgent={() => {}}
+      onUpdateGroup={onUpdateGroup}
       onAddMessage={() => {}}
       onAddChild={() => {}}
       onDissolveTeam={onDissolveTeam}
@@ -57,5 +62,23 @@ describe("team overview", () => {
 
     await userEvent.click(button);
     expect(onDissolveTeam).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("team avatar", () => {
+  it("shows a custom team avatar", async () => {
+    await using screen = await render(overview(() => {}, vi.fn(), { ...group, avatar: "🎨" }));
+
+    await expect.element(screen.getByText("🎨")).toBeVisible();
+  });
+
+  it("changes the team avatar from the overview", async () => {
+    const onUpdateGroup = vi.fn();
+    await using screen = await render(overview(() => {}, onUpdateGroup));
+
+    await userEvent.click(screen.getByRole("button", { name: "Change team avatar" }));
+    await userEvent.click(screen.getByRole("button", { name: "Use 🦊 as the avatar" }));
+
+    expect(onUpdateGroup).toHaveBeenCalledWith("team-1", { avatar: "🦊" });
   });
 });

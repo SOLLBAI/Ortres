@@ -178,6 +178,7 @@ export function TeamChat({
                   <AgentAvatar
                     name={sender?.name ?? "Agent"}
                     color={sender?.color ?? "var(--primary)"}
+                    avatar={sender?.avatar}
                     size="sm"
                   />
                 </button>
@@ -233,7 +234,12 @@ export function TeamChat({
                 onMouseEnter={() => setHighlight(index)}
                 onClick={() => insertMention(member)}
               >
-                <AgentAvatar name={member.name} color={member.color} size="sm" />
+                <AgentAvatar
+                  name={member.name}
+                  color={member.color}
+                  avatar={member.avatar}
+                  size="sm"
+                />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{member.name}</span>
                   <span className="block truncate text-4xs text-muted-foreground">

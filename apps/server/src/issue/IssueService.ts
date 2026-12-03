@@ -1,6 +1,7 @@
 // A project bound to a standalone tracker (Linear) in settings lists it beside its git host's.
 // References outside the project's own repositories (upstream and fork) may be read on the host,
 // but every write must pass through requireWritable.
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -233,6 +234,7 @@ const make = Effect.gen(function* () {
       scope: entry.scope,
       key: entry.key,
     }),
+    yield* Clock.currentTimeMillis,
   );
 
   const resolveStandaloneBindings = (

@@ -608,6 +608,10 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   status: OrchestratorMcpThreadStatus,
   timedOut: Schema.Boolean,
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
+  /** Set when the wait ended early because the thread has a pending question for its parent. */
+  needsInput: Schema.optional(Schema.Boolean),
+  /** The pending questions, to read and answer with `t3_pending_request`. */
+  pendingRequestIds: Schema.optional(Schema.Array(Schema.String)),
   /** With untilDelegatedWorkSettled, once settled: the run whose reply is the thread's result. */
   resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
   /** What the run returned against the `outputSchema` it was sent with. Absent until submitted. */

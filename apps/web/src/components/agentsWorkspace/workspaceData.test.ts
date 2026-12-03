@@ -23,4 +23,10 @@ describe("agent workspace data", () => {
     expect(agent.parentId).toBeNull();
     expect(agent.maxDelegationDepth).toBe(2);
   });
+
+  it("keeps a chosen avatar on the agent so it persists with the workspace", () => {
+    const agent = createAgent({ name: "Reviewer", avatar: "🦊" });
+    expect(agent.avatar).toBe("🦊");
+    expect(createAgent({ name: "Reviewer" }).avatar).toBeUndefined();
+  });
 });

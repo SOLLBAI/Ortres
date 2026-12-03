@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentAvatar, StatusDot, StatusPill } from "./WorkspaceChrome";
 import { TeamSessionsBox } from "./TeamSessionsBox";
 import type { AgentStatus } from "./types";
@@ -17,6 +18,8 @@ export interface ConversationRow {
   readonly name: string;
   readonly subtitle: string;
   readonly color: string;
+  /** A custom avatar: an emoji, text, or image source shown in a circle. */
+  readonly avatar?: string | undefined;
   readonly status: AgentStatus;
   readonly favorite: boolean;
   readonly lastMessageAt?: string;
@@ -102,17 +105,40 @@ export function AgentsConversationList({
               onValueChange={setQuery}
             />
           </InputGroup>
-          <Button
-            aria-label={gt("New agent")}
-            size="icon-sm"
-            variant="default"
-            onClick={onNewAgent}
-          >
-            <PlusIcon className="size-4" />
-          </Button>
-          <Button aria-label={gt("New team")} size="icon-sm" variant="outline" onClick={onNewTeam}>
-            <UsersIcon className="size-4" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label={gt("New agent")}
+                  size="icon-sm"
+                  variant="default"
+                  onClick={onNewAgent}
+                />
+              }
+            >
+              <PlusIcon className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              <T>New agent</T>
+            </TooltipPopup>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label={gt("New agent team")}
+                  size="icon-sm"
+                  variant="outline"
+                  onClick={onNewTeam}
+                />
+              }
+            >
+              <UsersIcon className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              <T>New agent team</T>
+            </TooltipPopup>
+          </Tooltip>
         </div>
         <div className="flex items-center gap-0.5 rounded-lg bg-muted/60 p-0.5">
           {(
@@ -181,7 +207,12 @@ export function AgentsConversationList({
                     onSelect(row);
                   }}
                 >
-                  <AgentAvatar name={row.name} color={row.color} square={row.kind === "group"} />
+                  <AgentAvatar
+                    name={row.name}
+                    color={row.color}
+                    avatar={row.avatar}
+                    square={row.kind === "group"}
+                  />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1">
                       <span className="truncate text-xs font-medium text-foreground">

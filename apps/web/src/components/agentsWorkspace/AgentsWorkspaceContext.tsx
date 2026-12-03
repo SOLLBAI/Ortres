@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-manual-memo -- Conversation selection derives from live workspace state. */
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 
 import { useProjects } from "~/state/entities";
 import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
@@ -40,6 +41,7 @@ export function useAgentsWorkspaceContext(): AgentsWorkspaceContextValue {
 export function AgentsWorkspaceProvider({
   project,
   providers,
+  requestedConversation = null,
   children,
 }: {
   project: WorkspaceProject;
@@ -49,6 +51,7 @@ export function AgentsWorkspaceProvider({
     enabled: boolean;
     models: ReadonlyArray<{ slug: string }>;
   }>;
+  requestedConversation?: WorkspaceConversation | null;
   children: ReactNode;
 }) {
   const workspace = useAgentsWorkspace({
@@ -57,7 +60,6 @@ export function AgentsWorkspaceProvider({
     workspaceRoot: project.workspaceRoot,
   });
   const marketplace = useMarketplaceCatalog(project.environmentId);
-  const [conversation, setConversation] = useState<WorkspaceConversation | null>(null);
 
   const providerOptions = useMemo(
     () =>
@@ -71,20 +73,22 @@ export function AgentsWorkspaceProvider({
     [providers],
   );
 
+  const requestedKind = requestedConversation?.kind ?? null;
+  const requestedId = requestedConversation?.id ?? null;
   const resolvedConversation = useMemo<WorkspaceConversation | null>(() => {
-    if (conversation !== null) {
-      if (conversation.kind === "group") {
-        if (workspace.state.groups.some((group) => group.id === conversation.id))
-          return conversation;
-      } else if (workspace.state.agents.some((agent) => agent.id === conversation.id)) {
-        return conversation;
+    if (requestedKind !== null && requestedId !== null) {
+      if (requestedKind === "group") {
+        if (workspace.state.groups.some((group) => group.id === requestedId))
+          return { kind: "group", id: requestedId };
+      } else if (workspace.state.agents.some((agent) => agent.id === requestedId)) {
+        return { kind: "agent", id: requestedId };
       }
     }
     const firstGroup = workspace.state.groups[0];
     if (firstGroup !== undefined) return { kind: "group", id: firstGroup.id };
     const firstAgent = workspace.state.agents[0];
     return firstAgent === undefined ? null : { kind: "agent", id: firstAgent.id };
-  }, [conversation, workspace.state.agents, workspace.state.groups]);
+  }, [requestedId, requestedKind, workspace.state.agents, workspace.state.groups]);
 
   const activeGroup = useMemo(
     () =>
@@ -104,10 +108,15 @@ export function AgentsWorkspaceProvider({
     [activeGroup, members, workspace.activeAgent],
   );
 
+  const navigate = useNavigate();
   const selectOnly = workspace.selectOnly;
   const selectConversation = useCallback(
     (next: WorkspaceConversation | null) => {
-      setConversation(next);
+      void navigate({
+        to: "/agents",
+        search: next === null ? {} : next.kind === "agent" ? { agent: next.id } : { team: next.id },
+        replace: true,
+      });
       if (next === null) {
         selectOnly(null);
         return;
@@ -121,7 +130,7 @@ export function AgentsWorkspaceProvider({
       const groupMembers = teamMembers(group.id, workspace.state.agents);
       selectOnly(teamLeader(group, groupMembers)?.id ?? null);
     },
-    [selectOnly, workspace.state.agents, workspace.state.groups],
+    [navigate, selectOnly, workspace.state.agents, workspace.state.groups],
   );
 
   const value = useMemo<AgentsWorkspaceContextValue>(
