@@ -1,11 +1,19 @@
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  type AgentProfile,
+  type AgentProfileId,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
@@ -17,7 +25,13 @@ const entities = vi.hoisted(() => ({
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
   delegatedUnderParent: new Set<string>() as ReadonlySet<string>,
-  handleNewThread: vi.fn(async () => undefined),
+  agentProfiles: null as ReadonlyArray<AgentProfile> | null,
+  handleNewThread: vi.fn(
+    async (_projectRef: unknown): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => null,
+  ),
+}));
+vi.mock("./chat/useAgentProfiles", () => ({
+  useAgentProfiles: () => entities.agentProfiles,
 }));
 vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
@@ -60,6 +74,7 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
   entities.delegatedUnderParent = state.delegatedUnderParent ?? new Set();
+  entities.agentProfiles = state.agentProfiles ?? null;
   entities.handleNewThread.mockClear();
 }
 
@@ -323,6 +338,54 @@ describe("CommandPalette open intents", () => {
 
       await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe(pathname));
     }
+  });
+
+  it("starts a new thread as an agent profile, offered only when there are profiles", async () => {
+    const project = makeProject("acme");
+    const projectRef = scopeProjectRef(project.environmentId, project.id);
+    const profile = (id: string, archivedAt: string | null) =>
+      ({
+        id: id as AgentProfileId,
+        name: id,
+        instructions: "",
+        archivedAt,
+        revision: "1",
+        instructionsVisible: true,
+        instructionsLength: 0,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }) as AgentProfile;
+    setup({ projects: [project], agentProfiles: [] });
+    const draftId = DraftId.make("profile-draft");
+    const threadId = ThreadId.make("profile-thread");
+    useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId(scopedProjectKey(projectRef), projectRef, draftId, {
+        threadId,
+      });
+    entities.handleNewThread.mockResolvedValueOnce({ draftId, threadId });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "New thread" });
+    await expect.element(page.getByRole("option", { name: /^New thread in\.\.\./ })).toBeVisible();
+    await expect
+      .element(page.getByRole("option", { name: /^New thread as agent profile/ }))
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    entities.agentProfiles = [profile("Reviewer", null), profile("Retired", "2026-02-01")];
+    openCommandPalette({ query: "New thread as agent profile" });
+    await page.getByRole("option", { name: /^New thread as agent profile/ }).click();
+    await expect.element(page.getByRole("option", { name: /Retired/ })).not.toBeInTheDocument();
+    await page.getByRole("option", { name: /Reviewer/ }).click();
+
+    await vi.waitFor(() => expect(entities.handleNewThread).toHaveBeenCalledWith(projectRef));
+    await vi.waitFor(() =>
+      expect(useComposerDraftStore.getState().getDraftSession(draftId)?.agentProfileId).toBe(
+        "Reviewer",
+      ),
+    );
   });
 
   it("leaves a submenu only on a fresh, unmodified Backspace", async () => {

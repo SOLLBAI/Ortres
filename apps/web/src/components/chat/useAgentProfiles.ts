@@ -10,10 +10,14 @@ function selectProfiles(
   return result._tag === "Success" ? result.value.profiles : null;
 }
 
-/** The environment's agent profiles, or null until its list has arrived. */
-export function useAgentProfiles(environmentId: EnvironmentId): ReadonlyArray<AgentProfile> | null {
+/** The environment's agent profiles, or null until its list has arrived or without an environment. */
+export function useAgentProfiles(
+  environmentId: EnvironmentId | null,
+): ReadonlyArray<AgentProfile> | null {
   return useEnvironmentQuerySelector(
-    serverEnvironment.agentProfilesLive({ environmentId, input: {} }),
+    environmentId === null
+      ? null
+      : serverEnvironment.agentProfilesLive({ environmentId, input: {} }),
     selectProfiles,
   );
 }
