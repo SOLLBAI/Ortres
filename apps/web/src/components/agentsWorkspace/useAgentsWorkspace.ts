@@ -1,6 +1,9 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync -- Workspace state persists to localStorage and ticks on a timer outside React. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
+
 import {
   hasActiveAgents,
   orchestrationTick,
@@ -21,14 +24,34 @@ import {
   type WorkspaceMessage,
   type WorkspaceViewport,
 } from "./types";
-import { loadWorkspace, newId, nowIso, saveWorkspace } from "./workspaceData";
+import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 
 export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
 
-export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: string }) {
+export function useAgentsWorkspace(input: {
+  environmentId: string;
+  projectId: string;
+  workspaceRoot: string;
+}) {
   const [state, setState] = useState<AgentsWorkspaceState>(() =>
     loadWorkspace(input.projectId, input.workspaceRoot),
   );
+  const [serverReady, setServerReady] = useState(false);
+  const initialState = useRef(state);
+  const getTeamWorkspace = useAtomCommand(serverEnvironment.getTeamWorkspace, {
+    reportFailure: false,
+  });
+  const saveTeamWorkspace = useAtomCommand(serverEnvironment.saveTeamWorkspace, {
+    reportFailure: false,
+  });
+  // `useAtomCommand` returns a fresh function per render; keep the commands out
+  // of effect dependencies so a render cannot restart a load or a save timer.
+  const getTeamWorkspaceRef = useRef(getTeamWorkspace);
+  const saveTeamWorkspaceRef = useRef(saveTeamWorkspace);
+  useEffect(() => {
+    getTeamWorkspaceRef.current = getTeamWorkspace;
+    saveTeamWorkspaceRef.current = saveTeamWorkspace;
+  });
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [activeAgentId, setActiveAgentId] = useState<string | null>(
     () => state.agents[0]?.id ?? null,
@@ -38,14 +61,49 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // The server is the source of truth; this browser seeds it once when empty.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const result = await getTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never },
+      });
+      if (cancelled) return;
+      if (result._tag === "Success" && result.value.state !== null) {
+        const parsed = parseWorkspaceState(result.value.state, input.projectId);
+        if (parsed !== null) setState(parsed);
+      } else if (result._tag === "Success") {
+        void saveTeamWorkspaceRef.current({
+          environmentId: input.environmentId as never,
+          input: {
+            projectId: input.projectId as never,
+            state: JSON.stringify(initialState.current),
+          },
+        });
+      }
+      setServerReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [input.environmentId, input.projectId]);
+
   // Persist after edits settle so progress ticks do not write on every frame.
   useEffect(() => {
+    if (!serverReady) return;
     if (saveTimer.current !== null) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => saveWorkspace(state), 400);
+    saveTimer.current = setTimeout(() => {
+      saveWorkspace(state);
+      void saveTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never, state: JSON.stringify(state) },
+      });
+    }, 1_500);
     return () => {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     };
-  }, [state]);
+  }, [input.environmentId, input.projectId, serverReady, state]);
 
   const active = hasActiveAgents(state);
   useEffect(() => {

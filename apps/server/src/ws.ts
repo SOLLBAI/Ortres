@@ -130,6 +130,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as AgentProfiles from "./agentProfiles/AgentProfileService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TaskList from "./tasks/TaskService.ts";
+import * as TeamWorkspaces from "./team/TeamWorkspaceService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1434,6 +1435,7 @@ export const layerWsRpc = (
         profile: AgentProfiles.toWireAgentProfile(stored, agentProfileInstructionsVisible),
       });
       const taskList = yield* TaskList.TaskService;
+      const teamWorkspaces = yield* TeamWorkspaces.TeamWorkspaceService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2440,6 +2442,14 @@ export const layerWsRpc = (
         [WS_METHODS.tasksDelete]: (input) =>
           Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
             Effect.andThen(taskList.delete(input)),
+          ),
+        [WS_METHODS.teamWorkspaceGet]: (input) =>
+          Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
+            Effect.andThen(teamWorkspaces.get(input)),
+          ),
+        [WS_METHODS.teamWorkspaceSave]: (input) =>
+          Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
+            Effect.andThen(teamWorkspaces.save(input)),
           ),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),

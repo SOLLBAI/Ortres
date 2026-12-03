@@ -346,12 +346,20 @@ function normalizeState(value: unknown, projectId: string): AgentsWorkspaceState
   };
 }
 
+export function parseWorkspaceState(raw: string, projectId: string): AgentsWorkspaceState | null {
+  try {
+    return normalizeState(JSON.parse(raw), projectId);
+  } catch {
+    return null;
+  }
+}
+
 export function loadWorkspace(projectId: string, workspaceRoot: string): AgentsWorkspaceState {
   if (typeof window === "undefined") return seedWorkspace(projectId, workspaceRoot);
   try {
     const raw = window.localStorage.getItem(storageKey(projectId));
     if (raw === null) return seedWorkspace(projectId, workspaceRoot);
-    return normalizeState(JSON.parse(raw), projectId) ?? seedWorkspace(projectId, workspaceRoot);
+    return parseWorkspaceState(raw, projectId) ?? seedWorkspace(projectId, workspaceRoot);
   } catch {
     return seedWorkspace(projectId, workspaceRoot);
   }
