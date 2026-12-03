@@ -3385,16 +3385,15 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             );
           return;
         }
+        agentInstructionsMayBeSet = true;
         const result = yield* request({
           type: "prompt",
           message: piAgentInstructionsCommand(instructions),
         });
+        // Any other disposition means Pi took the command, profile included, as a prompt.
         const disposition = recordString(result, "disposition");
         if (disposition !== undefined && disposition !== "handled") {
-          return yield* Effect.logWarning(
-            "M3 Code's Pi extension did not apply the thread's agent profile.",
-            { disposition },
-          );
+          return yield* protocolError("M3 Code's Pi extension did not apply the agent profile");
         }
         agentInstructionsMayBeSet = instructions !== "";
       });

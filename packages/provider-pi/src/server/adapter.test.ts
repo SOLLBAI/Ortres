@@ -196,6 +196,8 @@ interface FakePi {
   readonly reloadExtensions: (newSessionFile?: string) => void;
   /** Pi before 0.99 acknowledges prompts without a disposition. */
   readonly omitPromptDisposition: () => void;
+  /** Pi without T3's extension starts the agent profile command as an ordinary prompt. */
+  readonly dropAgentInstructionsCommand: () => void;
   readonly queueStats: (data: unknown) => void;
   /** Pi before 0.84.4 answers clear_queue as an unknown command. */
   readonly setClearQueue: (
@@ -258,8 +260,10 @@ const makeFakePi: Effect.Effect<FakePi> = Effect.gen(function* () {
   const promptServiceTiers: Array<string | null> = [];
   let serviceTier: string | null = null;
   let promptDisposition = true;
+  let agentInstructionsCommandHandled = true;
   let currentModel = "default";
   const serviceTierCommand = `/${PI_T3_SERVICE_TIER_COMMAND}`;
+  const agentInstructionsCommand = `/${PI_T3_AGENT_INSTRUCTIONS_COMMAND}`;
 
   const emit = (record: PiRpcRecord, chunkBytes?: number) =>
     Effect.gen(function* () {
@@ -321,6 +325,10 @@ const makeFakePi: Effect.Effect<FakePi> = Effect.gen(function* () {
         if (String(record["message"]).startsWith(serviceTierCommand)) {
           serviceTier = String(record["message"]).slice(serviceTierCommand.length).trim() || null;
           return promptDisposition ? { ...base, data: { disposition: "handled" } } : base;
+        }
+        if (String(record["message"]).startsWith(agentInstructionsCommand)) {
+          const disposition = agentInstructionsCommandHandled ? "handled" : "started";
+          return promptDisposition ? { ...base, data: { disposition } } : base;
         }
         if (isCompacting) {
           return { ...base, success: false, error: PI_COMPACTING_PROMPT_ERROR };
@@ -467,6 +475,9 @@ const makeFakePi: Effect.Effect<FakePi> = Effect.gen(function* () {
     },
     omitPromptDisposition: () => {
       promptDisposition = false;
+    },
+    dropAgentInstructionsCommand: () => {
+      agentInstructionsCommandHandled = false;
     },
     emit,
     takeRequest,
@@ -2960,6 +2971,38 @@ describe("PiAdapterV2", () => {
         ["Turn 1", "Turn 2", "Turn 3", "Turn 4"],
       );
       assert.notInclude(JSON.stringify(fake.allRequests()), "Pressed: blue");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("fails the turn when Pi takes the agent profile command as a prompt", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      fake.dropAgentInstructionsCommand();
+
+      const error = yield* startTurn(
+        runtime,
+        providerThread,
+        "default",
+        [],
+        "Turn 1",
+        undefined,
+        1,
+        THREAD_ID,
+        false,
+        [{ key: "agent_profile", text: "Only flag real bugs.", trusted: true }],
+      ).pipe(Effect.flip);
+
+      assert.include(JSON.stringify(error), "did not apply the agent profile");
+      assert.isFalse(
+        fake.allRequests().some((request) => request["message"] === "Turn 1"),
+        "the user's prompt is not stacked on the stray one",
+      );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

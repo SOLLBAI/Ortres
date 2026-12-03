@@ -875,16 +875,17 @@ describe("Pi agent profile", () => {
         getCommands: () => [],
       },
     });
-    const systemPrompt = async () =>
-      (
-        (await handlers.get("before_agent_start")!(
-          { systemPrompt: "base" },
-          { isProjectTrusted: () => true, ui: { notify: assert.fail } },
-        )) as { systemPrompt: string } | undefined
-      )?.systemPrompt;
+    const start = (systemPromptOptions?: { sections: Record<string, string> }) =>
+      handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions },
+        { isProjectTrusted: () => true, ui: { notify: assert.fail } },
+      );
 
-    assert.isUndefined(await systemPrompt());
+    assert.isUndefined(await start());
     await commands.get(PI_T3_AGENT_INSTRUCTIONS_COMMAND)!(JSON.stringify(profile));
-    assert.equal(await systemPrompt(), `base\n\n${profile}`);
+    assert.deepEqual(await start(), { systemPrompt: `base\n\n${profile}` });
+    const sections: Record<string, string> = {};
+    assert.isUndefined(await start({ sections }), "a section leaves the rest of Pi's prompt alone");
+    assert.deepEqual(sections, { t3_code_agent_profile: profile });
   });
 });

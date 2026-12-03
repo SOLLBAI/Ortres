@@ -293,8 +293,14 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         );
     }
     // Without T3's MCP server the orchestration guidance below is never registered.
-    if (agentInstructions && !orchestrationCarriesAgentInstructions)
-      return { systemPrompt: event.systemPrompt + "\\n\\n" + agentInstructions };
+    if (!agentInstructions || orchestrationCarriesAgentInstructions) return;
+    const sections = event.systemPromptOptions?.sections;
+    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
+      // A full prompt override bypasses Pi's later section rendering.
+      sections.t3_code_agent_profile = agentInstructions;
+      return;
+    }
+    return { systemPrompt: event.systemPrompt + "\\n\\n" + agentInstructions };
   });
 
   // Keep skill chips in the request. Pi expands only one leading /skill:

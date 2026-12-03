@@ -1000,9 +1000,9 @@ describe("CursorAdapterV2", () => {
                   : Effect.sync(() => void rewoundAfter.push(runId)),
               send: (input) =>
                 Effect.sync(() => {
-                  sentMessages.push(
-                    typeof input.message === "string" ? input.message : input.message.text,
-                  );
+                  const text =
+                    typeof input.message === "string" ? input.message : input.message.text;
+                  sentMessages.push(text);
                   const runId = `native-cursor-run-${sentMessages.length}`;
                   const status = nextRunStatus;
                   const summaryCompleted = nextSummaryCompleted;
@@ -1012,11 +1012,16 @@ describe("CursorAdapterV2", () => {
                     agentId,
                     runId,
                     wait: Effect.gen(function* () {
+                      // The SDK echoes the text it was sent, instructions included.
+                      yield* input.onDelta!({
+                        type: "user-message-appended",
+                        userMessage: { type: "user_message", session_id: agentId, text },
+                      });
                       if (summaryCompleted !== undefined) {
                         yield* input.onDelta!({
                           type: "summary-completed",
                           ...summaryCompleted,
-                        }).pipe(Effect.orDie);
+                        });
                       }
                       return {
                         id: runId,
@@ -1026,7 +1031,7 @@ describe("CursorAdapterV2", () => {
                         model: { id: input.options?.model?.id ?? "composer-2.5" },
                         durationMs: 1,
                       };
-                    }),
+                    }).pipe(Effect.orDie),
                     cancel: Effect.void,
                   };
                 }),
