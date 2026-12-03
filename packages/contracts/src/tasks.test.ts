@@ -13,6 +13,7 @@ describe("TaskStatus", () => {
       "in_progress",
       "in_review",
       "blocked",
+      "done",
       "cancelled",
       "failed",
     ] as const) {

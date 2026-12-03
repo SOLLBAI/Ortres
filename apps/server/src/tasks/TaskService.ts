@@ -7,6 +7,8 @@ import {
   type TaskActor,
   type TaskArtifact,
   type TaskAssignmentInput,
+  type TaskClaimInput,
+  type TaskConfirmInput,
   type TaskCriterion,
   type TaskCreateInput,
   type TaskDetailInput,
@@ -38,6 +40,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { withTaskRollups } from "./taskRollup.ts";
+
 type TaskRow = {
   task_id: string;
   project_id: string;
@@ -48,6 +52,10 @@ type TaskRow = {
   phase: string;
   sort_index: number;
   parent_task_id: string | null;
+  team_id: string | null;
+  requires_confirmation: number;
+  confirmed_at: string | null;
+  needs_user: number;
   assigned_agent: string | null;
   thread_id: string | null;
   dependencies_json: string;
@@ -160,6 +168,10 @@ const decodeRow = (
     phase: row.phase as TaskPhase,
     sortIndex: row.sort_index,
     ...(row.parent_task_id === null ? {} : { parentTaskId: TaskId.make(row.parent_task_id) }),
+    ...(row.team_id === null ? {} : { teamId: row.team_id }),
+    ...(row.requires_confirmation === 0 ? {} : { requiresConfirmation: true }),
+    ...(row.confirmed_at === null ? {} : { confirmedAt: row.confirmed_at }),
+    ...(row.needs_user === 0 ? {} : { needsUser: true }),
     ...(row.assigned_agent === null ? {} : { assignedAgent: row.assigned_agent }),
     ...(row.thread_id === null ? {} : { threadId: row.thread_id }),
     dependencies,
@@ -212,6 +224,8 @@ export class TaskService extends Context.Service<
     readonly create: (input: TaskCreateInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly update: (input: TaskUpdateInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly setStatus: (input: TaskStatusInput) => Effect.Effect<TaskMutationResult, TaskError>;
+    readonly claim: (input: TaskClaimInput) => Effect.Effect<TaskMutationResult, TaskError>;
+    readonly confirm: (input: TaskConfirmInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly assign: (input: TaskAssignmentInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly addUpdate: (
       input: TaskUpdateActionInput,
@@ -279,11 +293,13 @@ export const layer = Layer.effect(
         updates.set(row.task_id, [...(updates.get(row.task_id) ?? []), decodeUpdateRow(row)]);
       }
 
-      return rows.map((row) =>
-        decodeRow(
-          row,
-          dependencies.get(row.task_id) ?? [],
-          (updates.get(row.task_id) ?? []).slice(-TASK_LIST_UPDATE_LIMIT),
+      return withTaskRollups(
+        rows.map((row) =>
+          decodeRow(
+            row,
+            dependencies.get(row.task_id) ?? [],
+            (updates.get(row.task_id) ?? []).slice(-TASK_LIST_UPDATE_LIMIT),
+          ),
         ),
       );
     }, Effect.orDie);
@@ -316,6 +332,35 @@ export const layer = Layer.effect(
       return rows.map((row) => TaskId.make(row.depends_on_task_id));
     }, Effect.orDie);
 
+    /** Children's progress, for a write that returns one task rather than a project. */
+    const readRollupOf = Effect.fn("TaskService.readRollupOf")(function* (row: TaskRow) {
+      const rows = yield* sql<{
+        total: number;
+        done: number;
+        needs: number;
+      }>`
+          SELECT
+            COUNT(*) AS total,
+            COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done,
+            COALESCE(SUM(CASE WHEN needs_user = 1 AND status NOT IN ('done', 'cancelled', 'failed')
+              THEN 1 ELSE 0 END), 0) AS needs
+          FROM agent_tasks WHERE parent_task_id = ${row.task_id}
+        `;
+      const counts = rows[0];
+      if (counts === undefined || counts.total === 0) return undefined;
+      return {
+        partsTotal: counts.total,
+        partsDone: counts.done,
+        needsDecision: counts.needs > 0,
+        awaitingConfirmation:
+          row.requires_confirmation === 1 &&
+          row.confirmed_at === null &&
+          row.status !== "done" &&
+          row.status !== "cancelled" &&
+          counts.done === counts.total,
+      };
+    }, Effect.orDie);
+
     /** Re-reads the task so a write returns exactly what a subscriber then sees. */
     const requireTask = Effect.fn("TaskService.requireTask")(function* (id: TaskId) {
       const row = yield* findRow(id);
@@ -325,7 +370,9 @@ export const layer = Layer.effect(
           SELECT * FROM agent_task_updates WHERE task_id = ${id} ORDER BY at ASC
         `;
       const updates = updateRows.map(decodeUpdateRow) as ReadonlyArray<TaskUpdate>;
-      return decodeRow(row, dependencies, updates.slice(-TASK_LIST_UPDATE_LIMIT));
+      const task = decodeRow(row, dependencies, updates.slice(-TASK_LIST_UPDATE_LIMIT));
+      const rollup = yield* readRollupOf(row);
+      return rollup === undefined ? task : { ...task, rollup };
     }, Effect.orDie);
 
     const recordUpdate = Effect.fn("TaskService.recordUpdate")(function* (
@@ -375,16 +422,34 @@ export const layer = Layer.effect(
         }
       }
 
+      if (status === "done") {
+        // Finishing a part is the agent's call; closing a backlog item is the
+        // user's confirmation, or a coordinator's call when none is required.
+        if (actor.type === "user") {
+          return yield* taskError(
+            "Confirm the backlog item instead of marking it done by hand.",
+            id,
+          );
+        }
+        const rollup = yield* readRollupOf(row);
+        if (rollup !== undefined && rollup.partsDone < rollup.partsTotal) {
+          return yield* taskError("Every part has to be done first.", id);
+        }
+        if (row.requires_confirmation === 1 && row.confirmed_at === null) {
+          return yield* taskError("This task is waiting for the user to confirm it.", id);
+        }
+      }
+
       const timestamp = yield* nowIso;
       const startedAt =
         status === "in_progress" && row.started_at === null ? timestamp : row.started_at;
       // Only a transition into a terminal state dates it; moving back clears it.
-      const completedAt = status === "cancelled" ? timestamp : null;
+      const completedAt = status === "done" || status === "cancelled" ? timestamp : null;
 
       yield* sql`UPDATE agent_tasks SET
           status = ${status},
           blocked_reason = ${status === "blocked" ? (options.blockedReason ?? row.blocked_reason) : null},
-          progress = ${options.progress ?? row.progress},
+          progress = ${status === "done" ? 100 : (options.progress ?? row.progress)},
           started_at = ${startedAt},
           completed_at = ${completedAt},
           updated_at = ${timestamp},
@@ -420,10 +485,86 @@ export const layer = Layer.effect(
       );
     }, Effect.orDie);
 
+    /** One team takes a backlog item; a second team cannot start on the same work. */
+    const claim = Effect.fn("TaskService.claim")(function* (input: TaskClaimInput) {
+      const row = yield* findRow(input.id);
+      if (row === null) return yield* taskError("That task no longer exists.", input.id);
+      if (row.parent_task_id !== null) {
+        return yield* taskError("Only a backlog item can be claimed by a team.", input.id);
+      }
+      if (row.team_id !== null) {
+        if (row.team_id === input.teamId) {
+          return { task: yield* requireTask(input.id) };
+        }
+        return yield* taskError("That backlog item already belongs to another team.", input.id);
+      }
+
+      const actor = input.actor ?? UserActor;
+      const timestamp = yield* nowIso;
+      yield* sql`UPDATE agent_tasks SET
+          team_id = ${input.teamId},
+          updated_at = ${timestamp},
+          updated_by_json = ${encodeJson(actor)}
+        WHERE task_id = ${input.id}`;
+      yield* recordUpdate(input.id, {
+        kind: "assignment",
+        message: `Claimed by team ${input.teamId}.`,
+        actor,
+      });
+      const task = yield* requireTask(input.id);
+      yield* notifyChanged;
+      return { task };
+    }, Effect.orDie);
+
+    /** The user closes a backlog item whose parts are all done. */
+    const confirm = Effect.fn("TaskService.confirm")(function* (input: TaskConfirmInput) {
+      const row = yield* findRow(input.id);
+      if (row === null) return yield* taskError("That task no longer exists.", input.id);
+      const actor = input.actor ?? UserActor;
+      if (actor.type === "agent") {
+        return yield* taskError("Only the user can confirm a backlog item.", input.id);
+      }
+      if (row.requires_confirmation !== 1) {
+        return yield* taskError("This task does not wait for confirmation.", input.id);
+      }
+      const rollup = yield* readRollupOf(row);
+      if (rollup === undefined || rollup.partsDone !== rollup.partsTotal) {
+        return yield* taskError("Every part has to be done first.", input.id);
+      }
+      if (row.status === "done" && row.confirmed_at !== null) {
+        return { task: yield* requireTask(input.id) };
+      }
+
+      const timestamp = yield* nowIso;
+      yield* sql`UPDATE agent_tasks SET
+          status = 'done',
+          confirmed_at = ${timestamp},
+          completed_at = ${timestamp},
+          progress = 100,
+          updated_at = ${timestamp},
+          updated_by_json = ${encodeJson(actor)}
+        WHERE task_id = ${input.id}`;
+      yield* recordUpdate(input.id, {
+        kind: "status",
+        message: "Confirmed and marked done.",
+        actor,
+        status: "done",
+      });
+      const task = yield* requireTask(input.id);
+      yield* notifyChanged;
+      return { task };
+    }, Effect.orDie);
+
     const list = Effect.fn("TaskService.list")(function* (input: TaskListInput) {
       let tasks = yield* readProject(input.projectId);
       if (input.assignedAgent !== undefined) {
         tasks = tasks.filter((task) => task.assignedAgent === input.assignedAgent);
+      }
+      if (input.parentTaskId !== undefined) {
+        tasks = tasks.filter((task) => task.parentTaskId === input.parentTaskId);
+      }
+      if (input.teamId !== undefined) {
+        tasks = tasks.filter((task) => task.teamId === input.teamId);
       }
       if (input.statuses !== undefined && input.statuses.length > 0) {
         const wanted = new Set(input.statuses);
@@ -486,14 +627,18 @@ export const layer = Layer.effect(
 
       yield* sql`INSERT INTO agent_tasks (
         task_id, project_id, title, description, status, priority, phase, sort_index,
-        parent_task_id, assigned_agent, thread_id, dependencies_json, artifacts_json, criteria_json,
+        parent_task_id, team_id, requires_confirmation, confirmed_at, needs_user,
+        assigned_agent, thread_id, dependencies_json, artifacts_json, criteria_json,
         expected_output, blocked_reason, progress, due_at, scheduled_start, scheduled_end, timezone,
         scheduling_type, created_at, started_at, completed_at,
         updated_at, created_by_json, updated_by_json
       ) VALUES (
         ${id}, ${input.projectId}, ${input.title}, ${input.description ?? ""}, ${status},
         ${input.priority ?? "medium"}, ${input.phase ?? "unscheduled"}, ${input.sortIndex ?? 0},
-        ${parentTaskId ?? null}, ${input.assignedAgent ?? null}, ${input.threadId ?? null},
+        ${parentTaskId ?? null}, ${input.teamId ?? null},
+        ${input.requiresConfirmation === true ? 1 : 0}, ${null},
+        ${input.needsUser === true ? 1 : 0},
+        ${input.assignedAgent ?? null}, ${input.threadId ?? null},
         '[]', '[]', ${encodeJson(input.criteria ?? [])}, ${input.expectedOutput ?? null},
         '', ${null}, ${input.dueAt ?? null},
         ${input.scheduledStart ?? null}, ${input.scheduledEnd ?? null},
@@ -521,6 +666,17 @@ export const layer = Layer.effect(
       if (row === null) return yield* taskError("That task no longer exists.", input.id);
       const actor = input.actor ?? UserActor;
 
+      // Ownership only moves through claim, so an edit cannot quietly take
+      // work another team already started.
+      if (
+        input.teamId !== undefined &&
+        input.teamId !== null &&
+        row.team_id !== null &&
+        input.teamId !== row.team_id
+      ) {
+        return yield* taskError("That backlog item already belongs to another team.", input.id);
+      }
+
       // A guarded lifecycle: an unblocked or reparented task is checked here.
       const parentTaskId = input.parentTaskId ?? row.parent_task_id;
       if (parentTaskId !== null) {
@@ -544,6 +700,15 @@ export const layer = Layer.effect(
         phase = ${input.phase ?? (row.phase as TaskPhase)},
         sort_index = ${input.sortIndex ?? row.sort_index},
         parent_task_id = ${parentTaskId},
+        team_id = ${input.teamId === undefined ? row.team_id : input.teamId},
+        requires_confirmation = ${
+          input.requiresConfirmation === undefined
+            ? row.requires_confirmation
+            : input.requiresConfirmation
+              ? 1
+              : 0
+        },
+        needs_user = ${input.needsUser === undefined ? row.needs_user : input.needsUser ? 1 : 0},
         assigned_agent = ${input.assignedAgent === undefined ? row.assigned_agent : input.assignedAgent},
         thread_id = ${input.threadId ?? row.thread_id},
         expected_output = ${input.expectedOutput === undefined ? row.expected_output : input.expectedOutput},
@@ -608,6 +773,14 @@ export const layer = Layer.effect(
       const row = yield* findRow(input.id);
       if (row === null) return yield* taskError("That task no longer exists.", input.id);
       const actor: TaskActor = input.actor ?? { type: "agent" };
+
+      if (input.needsUser !== undefined) {
+        yield* sql`UPDATE agent_tasks SET
+          needs_user = ${input.needsUser ? 1 : 0},
+          updated_at = ${yield* nowIso},
+          updated_by_json = ${encodeJson(actor)}
+        WHERE task_id = ${input.id}`;
+      }
 
       if (input.artifact !== undefined) {
         const artifacts = fromJson(
@@ -692,6 +865,8 @@ export const layer = Layer.effect(
       create,
       update,
       setStatus: setStatus,
+      claim,
+      confirm,
       assign,
       addUpdate,
       delete: remove,

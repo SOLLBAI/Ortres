@@ -7,10 +7,11 @@ interface Row {
   readonly value: string;
 }
 
-const tracker = () =>
+const tracker = (versionBase = 0) =>
   new ListDeltaTracker<Row, string>(
     (row) => row.id,
     (row) => row.id,
+    versionBase,
     (row) => row.value,
   );
 
@@ -63,6 +64,7 @@ describe("ListDeltaTracker", () => {
     const deltas = new ListDeltaTracker<Row, string>(
       (row) => row.id,
       (row) => row.id,
+      0,
       (row) => row.value,
       1,
     );
@@ -73,5 +75,36 @@ describe("ListDeltaTracker", () => {
     expect(stale.entries).toEqual([{ id: "b", value: "two" }]);
     const current = deltas.observe("list", [{ id: "b", value: "two" }], 2);
     expect(current.notModified).toBe(true);
+  });
+
+  it("resets a caller holding a version from before a restart", () => {
+    const held = tracker().observe("list", [{ id: "a", value: "one" }], undefined).version;
+    const rows = [{ id: "b", value: "two" }];
+
+    const restarted = tracker(1_000);
+    const firstRead = restarted.observe("list", rows, held);
+    expect(firstRead.delta.reset).toBe(true);
+    expect(firstRead.entries).toEqual(rows);
+
+    const afterOtherReader = tracker(1_000);
+    afterOtherReader.observe("list", rows, undefined);
+    const laterRead = afterOtherReader.observe("list", rows, held);
+    expect(laterRead.notModified).toBe(false);
+    expect(laterRead.delta.reset).toBe(true);
+    expect(laterRead.entries).toEqual(rows);
+  });
+
+  it("forgets the least recently read lists and resets their callers", () => {
+    const deltas = tracker();
+    const rows = [{ id: "a", value: "one" }];
+    const evicted = deltas.observe("evicted", rows, undefined).version;
+    const polled = deltas.observe("polled", rows, undefined).version;
+    for (let search = 0; search < 100; search++) {
+      deltas.observe(`search ${search}`, rows, undefined);
+      expect(deltas.observe("polled", rows, polled).notModified).toBe(true);
+    }
+    const stale = deltas.observe("evicted", rows, evicted);
+    expect(stale.delta.reset).toBe(true);
+    expect(stale.entries).toEqual(rows);
   });
 });

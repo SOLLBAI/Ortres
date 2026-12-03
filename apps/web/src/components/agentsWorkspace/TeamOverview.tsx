@@ -3,6 +3,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   ChevronRightIcon,
+  CircleHelpIcon,
   CrownIcon,
   ShieldIcon,
   UngroupIcon,
@@ -27,6 +28,7 @@ import { AgentInspector } from "./AgentInspector";
 import { AvatarPicker } from "./AvatarPicker";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
+import { AGENT_STATUS_TONES } from "./types";
 import type {
   WorkspaceAgent,
   WorkspaceEdge,
@@ -271,6 +273,18 @@ export function TeamOverview({
               </p>
             </div>
             <StatusPill status={status} />
+            {isTeam && members.some((member) => member.status === "waiting") ? (
+              <span
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-3xs font-medium"
+                style={{
+                  color: AGENT_STATUS_TONES.waiting,
+                  backgroundColor: `color-mix(in srgb, ${AGENT_STATUS_TONES.waiting} 14%, transparent)`,
+                }}
+              >
+                <CircleHelpIcon className="size-3" />
+                <T>Needs your decision</T>
+              </span>
+            ) : null}
           </div>
           <div className="mt-3 flex items-center gap-2 text-3xs text-muted-foreground">
             {isTeam ? (

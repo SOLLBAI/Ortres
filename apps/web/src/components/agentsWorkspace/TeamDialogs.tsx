@@ -152,7 +152,7 @@ export function WorkflowDesignerDialog({
   const [view, setView] = useState<"designer" | "mermaid">("designer");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup variant="framed" className="flex h-[min(52rem,85vh)] w-full max-w-6xl flex-col">
+      <DialogPopup variant="work-window" bottomStickOnMobile={false} className="flex flex-col">
         <DialogHeader>
           <DialogTitle>{gt("Design workflow · {team}", { team: teamName })}</DialogTitle>
           <DialogDescription>
