@@ -180,8 +180,9 @@ export function CreateWorkspaceFrame({
   const save = () => {
     const agent = buildAgentFromDraft(draft);
     workspace.addAgent(agent);
+    // Selecting the new agent already navigates away from this modal; a second `close()`
+    // would clear the selection it just set.
     selectConversation({ kind: "agent", id: agent.id });
-    close();
   };
 
   const next = () => {
@@ -290,8 +291,8 @@ export function CreateWorkspaceFrame({
             onCancel={close}
             onCreate={({ group, agents }) => {
               workspace.addTeam({ group, agents, leaderId: group.leaderId ?? agents[0]!.id });
+              // The group selection opens the team; closing afterwards would drop it.
               selectConversation({ kind: "group", id: group.id });
-              close();
             }}
           />
         ) : (
