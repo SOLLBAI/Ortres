@@ -14,7 +14,8 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { agentProfilePrefill, selectableAgentProfiles } from "./agentProfiles.logic";
+import { applyAgentProfileToDraft } from "./agentProfileDraft";
+import { selectableAgentProfiles } from "./agentProfiles.logic";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { useComposerMenuProps } from "./composerEventScope";
 import { useAgentProfiles } from "./useAgentProfiles";
@@ -64,24 +65,12 @@ export function AgentProfilePicker(props: {
   const label = selected?.name ?? selectedId ?? gt("No profile");
 
   const choose = (value: string) => {
-    const profile = selectable.find((candidate) => candidate.id === value);
-    const store = useComposerDraftStore.getState();
-    const prefill = profile ? agentProfilePrefill(profile) : {};
-    store.setDraftThreadContext(props.draftId, {
-      agentProfileId: profile ? profile.id : null,
-      ...(prefill.interactionMode ? { interactionMode: prefill.interactionMode } : {}),
+    applyAgentProfileToDraft({
+      draftId: props.draftId,
+      profile: selectable.find((candidate) => candidate.id === value),
+      instances: props.instanceEntries,
+      onRuntimeModeChange: props.onRuntimeModeChange,
     });
-    if (prefill.interactionMode) store.setInteractionMode(props.draftId, prefill.interactionMode);
-    if (
-      prefill.modelSelection &&
-      props.instanceEntries.some((entry) => entry.instanceId === prefill.modelSelection?.instanceId)
-    ) {
-      store.setModelSelection(props.draftId, prefill.modelSelection, {
-        explicit: true,
-        replaceOptions: true,
-      });
-    }
-    if (prefill.runtimeMode) props.onRuntimeModeChange(prefill.runtimeMode);
   };
 
   return (

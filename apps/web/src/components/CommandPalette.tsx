@@ -61,6 +61,7 @@ import {
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -74,6 +75,7 @@ import {
   FolderPlusIcon,
   MessageSquareDashedIcon,
   LinkIcon,
+  ListTodoIcon,
   MessageSquareIcon,
   LayersIcon,
   PaletteIcon,
@@ -86,11 +88,16 @@ import {
   PlugIcon,
   RotateCwIcon,
   SquarePenIcon,
+  StoreIcon,
   TextSearchIcon,
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { applyAgentProfileToDraft } from "./chat/agentProfileDraft";
+import { selectableAgentProfiles } from "./chat/agentProfiles.logic";
+import { useAgentProfiles } from "./chat/useAgentProfiles";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { openParallelWorktreesDialog } from "../parallelWorktreesStore";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
@@ -628,6 +635,9 @@ function OpenCommandPaletteDialog(props: {
     defaultProjectRef,
     handleNewThread,
   });
+  const agentProfiles = selectableAgentProfiles(
+    useAgentProfiles(contextualProjectRef?.environmentId ?? null),
+  );
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
     preferredProjectRef: contextualProjectRef,
@@ -1427,6 +1437,54 @@ function OpenCommandPaletteDialog(props: {
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: NEW_THREAD_IN_GROUP, label: gt("Projects"), items: projectThreadItems }],
     });
+
+    if (activeProjectTitle && contextualProjectRef !== null && agentProfiles.length > 0) {
+      const projectRef = contextualProjectRef;
+      const startAsProfile = async (profile: (typeof agentProfiles)[number]) => {
+        const opened = await handleNewThread(projectRef);
+        if (!opened) return;
+        applyAgentProfileToDraft({
+          draftId: opened.draftId,
+          profile,
+          instances: providersByEnvironment.get(projectRef.environmentId) ?? [],
+          onRuntimeModeChange: (mode) => {
+            const store = useComposerDraftStore.getState();
+            store.setRuntimeMode(opened.draftId, mode);
+            store.setDraftThreadContext(opened.draftId, { runtimeMode: mode });
+          },
+        });
+      };
+      actionItems.push({
+        kind: "submenu",
+        value: "action:new-thread-as-profile",
+        searchTerms: ["new thread", "agent profile", "profile", "persona", "agent"],
+        title: gt("New thread as agent profile..."),
+        description: activeProjectTitle,
+        icon: <BotIcon className={ITEM_ICON_CLASS} />,
+        addonIcon: <BotIcon className={ADDON_ICON_CLASS} />,
+        groups: [
+          {
+            value: "agent-profiles",
+            label: gt("Agent profiles"),
+            items: agentProfiles.map((profile) => ({
+              kind: "action",
+              value: `new-thread-as-profile:${profile.id}`,
+              searchTerms: [profile.name, ...(profile.description ? [profile.description] : [])],
+              title: profile.name,
+              ...(profile.description ? { description: profile.description } : {}),
+              icon: profile.icon ? (
+                <span aria-hidden className="w-4 shrink-0 text-center leading-none">
+                  {profile.icon}
+                </span>
+              ) : (
+                <BotIcon className={ITEM_ICON_CLASS} />
+              ),
+              run: () => startAsProfile(profile),
+            })),
+          },
+        ],
+      });
+    }
   }
 
   const parallelBaseBranch = activeThread?.branch ?? null;
@@ -1872,6 +1930,39 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "usage.open",
     run: async () => {
       await navigate({ to: "/usage" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:agents",
+    searchTerms: ["agents", "agent workspace", "team", "ai team"],
+    title: gt("Open agents"),
+    icon: <BotIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/agents" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:marketplace",
+    searchTerms: ["marketplace", "store", "install", "tools", "skills", "mcp", "resources"],
+    title: gt("Open marketplace"),
+    icon: <StoreIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/marketplace" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:tasks",
+    searchTerms: ["tasks", "task", "to-do list", "todo", "to do", "checklist"],
+    title: gt("Open tasks"),
+    icon: <ListTodoIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/tasks" });
     },
   });
 
