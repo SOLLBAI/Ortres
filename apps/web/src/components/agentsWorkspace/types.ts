@@ -18,6 +18,8 @@ export interface WorkspaceAgent {
   readonly specialization: string;
   readonly description?: string;
   readonly favorite?: boolean;
+  /** A custom avatar: an emoji, text, or image source shown in a circle. */
+  readonly avatar?: string;
   /** The agent profile this agent was saved as, so threads can start with it. */
   readonly profileId?: string;
   readonly instructions: string;
@@ -69,6 +71,8 @@ export interface WorkspaceGroup {
   /** The user is the team leader; the deputy coordinates the agents on their behalf. */
   readonly ownerIsUser?: boolean;
   readonly favorite?: boolean;
+  /** A custom avatar: an emoji, text, or image source shown in a circle. */
+  readonly avatar?: string;
   readonly collapsed: boolean;
 }
 

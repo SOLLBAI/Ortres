@@ -14,7 +14,17 @@ import { useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
 import { AgentInspector } from "./AgentInspector";
+import { AvatarPicker } from "./AvatarPicker";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
 import type {
@@ -61,7 +71,7 @@ function MemberRow({
       className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent/60"
       onClick={onOpen}
     >
-      <AgentAvatar name={member.name} color={member.color} size="sm" />
+      <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="sm" />
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1">
           <span className="truncate text-xs font-medium">{member.name}</span>
@@ -105,6 +115,7 @@ export function TeamOverview({
   onClose,
   onSetInspectorTab,
   onUpdateAgent,
+  onUpdateGroup,
   onAddMessage,
   onAddChild,
   onAddMembers,
@@ -132,6 +143,8 @@ export function TeamOverview({
   onClose: () => void;
   onSetInspectorTab: (tab: InspectorTab) => void;
   onUpdateAgent: (id: string, patch: Partial<WorkspaceAgent>) => void;
+  /** Updates the team itself, such as its avatar. */
+  onUpdateGroup?: ((id: string, patch: Partial<WorkspaceGroup>) => void) | undefined;
   onAddMessage: (id: string, text: string) => void;
   onAddChild: (id: string) => void;
   /** Opens the add-agents dialog for this team. */
@@ -147,6 +160,7 @@ export function TeamOverview({
   const gt = useGT();
   const messages = useMessages();
   const [tab, setTab] = useState<OverviewTab>("members");
+  const [avatarOpen, setAvatarOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailAgentId, setDetailAgentId] = useState<string | null>(null);
 
@@ -224,7 +238,30 @@ export function TeamOverview({
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="border-b border-border p-3">
           <div className="flex items-start gap-2.5">
-            <AgentAvatar name={subject.name} color={subject.color} size="lg" square={isTeam} />
+            {isTeam && group !== null && onUpdateGroup !== undefined ? (
+              <button
+                type="button"
+                aria-label={gt("Change team avatar")}
+                className="cursor-pointer rounded-full focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
+                onClick={() => setAvatarOpen(true)}
+              >
+                <AgentAvatar
+                  name={subject.name}
+                  color={subject.color}
+                  avatar={subject.avatar}
+                  size="lg"
+                  square={isTeam}
+                />
+              </button>
+            ) : (
+              <AgentAvatar
+                name={subject.name}
+                color={subject.color}
+                avatar={subject.avatar}
+                size="lg"
+                square={isTeam}
+              />
+            )}
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold">{subject.name}</p>
               <p className="mt-0.5 line-clamp-2 text-3xs leading-relaxed text-muted-foreground">
@@ -439,6 +476,32 @@ export function TeamOverview({
             <T>Dissolve team</T>
           </Button>
         </div>
+      ) : null}
+
+      {isTeam && group !== null && onUpdateGroup !== undefined ? (
+        <Dialog open={avatarOpen} onOpenChange={setAvatarOpen}>
+          <DialogPopup className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>{gt("Team avatar")}</DialogTitle>
+              <DialogDescription>
+                <T>Pick an emoji or upload an image for this team.</T>
+              </DialogDescription>
+            </DialogHeader>
+            <DialogPanel>
+              <AvatarPicker
+                name={group.name}
+                color={group.color}
+                value={group.avatar}
+                onChange={(avatar) => onUpdateGroup(group.id, { avatar })}
+              />
+            </DialogPanel>
+            <DialogFooter>
+              <Button size="sm" onClick={() => setAvatarOpen(false)}>
+                <T>Done</T>
+              </Button>
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
       ) : null}
     </aside>
   );
