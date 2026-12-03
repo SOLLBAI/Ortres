@@ -79,6 +79,8 @@ export interface WorkspaceGroup {
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
   readonly avatar?: string | undefined;
   readonly collapsed: boolean;
+  /** Set when the team is soft-deleted; it is purged with its agents an hour later. */
+  readonly deletedAt?: string | undefined;
 }
 
 export interface WorkspaceTask {
