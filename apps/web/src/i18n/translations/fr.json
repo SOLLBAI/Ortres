@@ -13686,5 +13686,13 @@
   "b963424125073ea9": "Choisissez un fournisseur.",
   "fce69b5d9e76b7c2": "Ce fournisseur n’a aucun modèle. Connectez-le dans les paramètres.",
   "e936107515d713cd": "Choisissez un modèle.",
-  "1741234254a56144": "Un nom, un fournisseur et un modèle sont requis."
+  "1741234254a56144": "Un nom, un fournisseur et un modèle sont requis.",
+  "9b9b9a0f55e0d84b": "Modifier l’agent",
+  "f408cbfd558ad52b": "Retirez d’abord cet agent de son équipe.",
+  "5837e869117154a8": "Supprimer {name} et ses tâches ?",
+  "1a7317d6038b738b": "{name} sera mis à jour.",
+  "17299d903a3a92a6": "Modifier l’agent",
+  "eaa606216d4361fb": "Mettez à jour les paramètres de ce spécialiste.",
+  "a02322cebe97e4f9": "Membre de l’équipe",
+  "f2a6037b01469890": "Cet agent fait partie d’une équipe. Changer son parent ne le retire pas de l’équipe."
 }

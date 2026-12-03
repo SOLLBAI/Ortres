@@ -32,6 +32,7 @@ function groupRow(
     color: "#5b8cff",
     status: "running",
     favorite: false,
+    groupId: null,
     ...overrides,
   };
 }
@@ -45,6 +46,7 @@ function agentRow(
     color: "#5b8cff",
     status: "idle",
     favorite: false,
+    groupId: null,
     ...overrides,
   };
 }
@@ -59,6 +61,8 @@ function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn()) {
       onOpenSession={onOpenSession}
       onPauseSession={() => {}}
       onResumeSession={() => {}}
+      onEditAgent={() => {}}
+      onDeleteAgent={() => {}}
     />
   );
 }
@@ -156,6 +160,8 @@ it("shows a tooltip that matches each add button's label without blocking the cl
       onOpenSession={() => {}}
       onPauseSession={() => {}}
       onResumeSession={() => {}}
+      onEditAgent={() => {}}
+      onDeleteAgent={() => {}}
     />,
   );
 
@@ -201,4 +207,80 @@ it("renders an uploaded image avatar in a circle", async () => {
   expect(avatar).not.toBeNull();
   expect(avatar!.getAttribute("src")).toBe(image);
   expect(avatar!.parentElement?.className).toContain("rounded-full");
+});
+
+it("keeps the row actions beside the row button and opens Edit from its menu", async () => {
+  const onSelect = vi.fn();
+  const onEditAgent = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[
+        agentRow({
+          key: "agent:backend",
+          id: "backend",
+          name: "Backend",
+          subtitle: "Engineer",
+        }),
+      ]}
+      selectedKey="agent:backend"
+      onSelect={onSelect}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      onEditAgent={onEditAgent}
+      onDeleteAgent={() => {}}
+    />,
+  );
+
+  const row = screen.container.querySelector<HTMLButtonElement>('button[aria-current="true"]');
+  const trigger = document.querySelector('button[aria-label="Actions for Backend"]');
+  expect(row).not.toBeNull();
+  expect(trigger).not.toBeNull();
+  expect(row!.contains(trigger)).toBe(false);
+
+  await userEvent.click(row!);
+  expect(onSelect).toHaveBeenCalledWith(
+    expect.objectContaining({ key: "agent:backend", id: "backend" }),
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Backend" }));
+  await expect.element(page.getByRole("menuitem", { name: "Edit agent" })).toBeVisible();
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
+  expect(onEditAgent).toHaveBeenCalledWith("backend");
+});
+
+it("disables deleting a team member and shows the reason in the row menu", async () => {
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[
+        agentRow({
+          key: "agent:reviewer",
+          id: "reviewer",
+          name: "Reviewer",
+          subtitle: "QA",
+          groupId: "team-1",
+        }),
+      ]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      onEditAgent={() => {}}
+      onDeleteAgent={() => {}}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Reviewer" }));
+  await expect.element(page.getByRole("menuitem", { name: /Delete agent/ })).toBeVisible();
+  const deleteItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (element) => element.textContent?.includes("Delete agent"),
+  );
+  expect(deleteItem).toBeDefined();
+  expect(deleteItem!.getAttribute("data-disabled")).not.toBeNull();
+  await expect.element(page.getByText("Remove this agent from its team first")).toBeVisible();
 });

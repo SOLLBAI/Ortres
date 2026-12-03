@@ -13686,5 +13686,13 @@
   "b963424125073ea9": "Wähle einen Anbieter.",
   "fce69b5d9e76b7c2": "Dieser Anbieter hat keine Modelle. Verbinde ihn in den Einstellungen.",
   "e936107515d713cd": "Wähle ein Modell.",
-  "1741234254a56144": "Name, Anbieter und Modell sind erforderlich."
+  "1741234254a56144": "Name, Anbieter und Modell sind erforderlich.",
+  "9b9b9a0f55e0d84b": "Agent bearbeiten",
+  "f408cbfd558ad52b": "Entferne diesen Agenten zuerst aus seinem Team.",
+  "5837e869117154a8": "{name} und die zugehörigen Aufgaben löschen?",
+  "1a7317d6038b738b": "{name} wird aktualisiert.",
+  "17299d903a3a92a6": "Agent bearbeiten",
+  "eaa606216d4361fb": "Aktualisiere die Einstellungen dieses Spezialisten.",
+  "a02322cebe97e4f9": "Teammitglied",
+  "f2a6037b01469890": "Dieser Agent gehört zu einem Team. Das Ändern seines übergeordneten Agenten entfernt ihn nicht aus dem Team."
 }

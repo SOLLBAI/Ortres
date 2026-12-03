@@ -13694,5 +13694,13 @@
   "b963424125073ea9": "Välj en leverantör.",
   "fce69b5d9e76b7c2": "Den här leverantören har inga modeller. Anslut den i inställningarna.",
   "e936107515d713cd": "Välj en modell.",
-  "1741234254a56144": "Namn, leverantör och modell krävs."
+  "1741234254a56144": "Namn, leverantör och modell krävs.",
+  "9b9b9a0f55e0d84b": "Redigera agenten",
+  "f408cbfd558ad52b": "Ta först bort agenten från teamet.",
+  "5837e869117154a8": "Ta bort {name} och dess uppgifter?",
+  "1a7317d6038b738b": "{name} uppdateras.",
+  "17299d903a3a92a6": "Redigera agenten",
+  "eaa606216d4361fb": "Uppdatera specialistens inställningar.",
+  "a02322cebe97e4f9": "Teammedlem",
+  "f2a6037b01469890": "Agenten tillhör ett team. Att byta förälder tar inte bort den från teamet."
 }

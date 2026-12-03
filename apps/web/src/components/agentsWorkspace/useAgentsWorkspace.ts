@@ -35,6 +35,8 @@ import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
   addAgentToWorkspace,
+  removeAgentsFromWorkspace,
+  updateAgentInWorkspace,
   workspaceSaveResult,
   type WorkspaceSaveResult,
 } from "./workspaceState";
@@ -166,16 +168,22 @@ export function useAgentsWorkspace(input: {
   );
   const stats = useMemo(() => workspaceStats(state), [state]);
 
+  const saveNow = useCallback(async (): Promise<WorkspaceSaveResult> => {
+    const current = stateRef.current;
+    saveWorkspace(current);
+    const result = await saveTeamWorkspaceRef.current({
+      environmentId: input.environmentId as never,
+      input: { projectId: input.projectId as never, state: JSON.stringify(current) },
+    });
+    return workspaceSaveResult(result);
+  }, [input.environmentId, input.projectId]);
+
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
-    setState((current) =>
-      enforceTeamManagers({
-        ...current,
-        agents: current.agents.map((agent) =>
-          agent.id === id ? { ...agent, ...patch, updatedAt: nowIso() } : agent,
-        ),
-        updatedAt: nowIso(),
-      }),
-    );
+    const next = updateAgentInWorkspace(stateRef.current, id, patch);
+    if (next === stateRef.current) return next;
+    stateRef.current = next;
+    setState(next);
+    return next;
   }, []);
 
   const addAgent = useCallback(
@@ -199,24 +207,14 @@ export function useAgentsWorkspace(input: {
   );
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
-    const removed = new Set(ids);
-    setState((current) =>
-      enforceTeamManagers({
-        ...current,
-        agents: current.agents
-          .filter((agent) => !removed.has(agent.id))
-          .map((agent) =>
-            agent.parentId !== null && removed.has(agent.parentId)
-              ? { ...agent, parentId: null }
-              : agent,
-          ),
-        edges: current.edges.filter(
-          (edge) => !removed.has(edge.source) && !removed.has(edge.target),
-        ),
-        tasks: current.tasks.filter((task) => !removed.has(task.agentId)),
-        updatedAt: nowIso(),
-      }),
+    const removable = ids.filter((id) =>
+      stateRef.current.agents.some((agent) => agent.id === id && agent.groupId === null),
     );
+    if (removable.length === 0) return;
+    const removed = new Set(removable);
+    const next = removeAgentsFromWorkspace(stateRef.current, removable);
+    stateRef.current = next;
+    setState(next);
     setSelectedIds(new Set());
     setActiveAgentId((current) => (current !== null && removed.has(current) ? null : current));
   }, []);
@@ -445,6 +443,7 @@ export function useAgentsWorkspace(input: {
     setShowDependenciesOnly,
     setState,
     updateAgent,
+    saveNow,
     addAgent,
     removeAgents,
     removeAgentFromTeam,

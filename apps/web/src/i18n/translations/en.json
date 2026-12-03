@@ -13695,5 +13695,13 @@
   "b963424125073ea9": "Choose a provider.",
   "fce69b5d9e76b7c2": "This provider has no models. Connect it in Settings.",
   "e936107515d713cd": "Choose a model.",
-  "1741234254a56144": "A name, provider, and model are required."
+  "1741234254a56144": "A name, provider, and model are required.",
+  "9b9b9a0f55e0d84b": "Edit agent",
+  "f408cbfd558ad52b": "Remove this agent from its team first",
+  "5837e869117154a8": "Delete {name} and its tasks?",
+  "1a7317d6038b738b": "{name} will be updated.",
+  "17299d903a3a92a6": "Edit agent",
+  "eaa606216d4361fb": "Update this specialist's settings.",
+  "a02322cebe97e4f9": "Team member",
+  "f2a6037b01469890": "This agent belongs to a team. Changing its parent does not remove it from the team."
 }

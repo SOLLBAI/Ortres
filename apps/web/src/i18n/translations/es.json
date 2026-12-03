@@ -13682,5 +13682,13 @@
   "b963424125073ea9": "Elige un proveedor.",
   "fce69b5d9e76b7c2": "Este proveedor no tiene modelos. Conéctalo en Ajustes.",
   "e936107515d713cd": "Elige un modelo.",
-  "1741234254a56144": "Se requieren un nombre, un proveedor y un modelo."
+  "1741234254a56144": "Se requieren un nombre, un proveedor y un modelo.",
+  "9b9b9a0f55e0d84b": "Editar agente",
+  "f408cbfd558ad52b": "Primero quita este agente de su equipo.",
+  "5837e869117154a8": "¿Eliminar {name} y sus tareas?",
+  "1a7317d6038b738b": "{name} se actualizará.",
+  "17299d903a3a92a6": "Editar agente",
+  "eaa606216d4361fb": "Actualiza la configuración de este especialista.",
+  "a02322cebe97e4f9": "Miembro del equipo",
+  "f2a6037b01469890": "Este agente pertenece a un equipo. Cambiar su padre no lo quita del equipo."
 }

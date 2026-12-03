@@ -13686,5 +13686,13 @@
   "b963424125073ea9": "Escolha um provedor.",
   "fce69b5d9e76b7c2": "Este provedor não tem modelos. Conecte-o nas configurações.",
   "e936107515d713cd": "Escolha um modelo.",
-  "1741234254a56144": "Nome, provedor e modelo são obrigatórios."
+  "1741234254a56144": "Nome, provedor e modelo são obrigatórios.",
+  "9b9b9a0f55e0d84b": "Editar agente",
+  "f408cbfd558ad52b": "Remova este agente da equipe primeiro.",
+  "5837e869117154a8": "Excluir {name} e suas tarefas?",
+  "1a7317d6038b738b": "{name} será atualizado.",
+  "17299d903a3a92a6": "Editar agente",
+  "eaa606216d4361fb": "Atualize as configurações deste especialista.",
+  "a02322cebe97e4f9": "Membro da equipe",
+  "f2a6037b01469890": "Este agente pertence a uma equipe. Alterar seu pai não o remove da equipe."
 }

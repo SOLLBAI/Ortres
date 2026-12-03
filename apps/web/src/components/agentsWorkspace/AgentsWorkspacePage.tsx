@@ -11,6 +11,7 @@ import {
   ListChecksIcon,
   MaximizeIcon,
   MoreHorizontalIcon,
+  PencilIcon,
   StarIcon,
   Trash2Icon,
   UsersIcon,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { requestConfirmDialog } from "~/confirmDialog";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
@@ -45,7 +47,12 @@ import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
 import { scopeWorkflowToConversation } from "./workflowScope";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
-import { AGENT_STATUS_TONES, type AgentStatus, type AgentsWorkspaceState } from "./types";
+import {
+  AGENT_STATUS_TONES,
+  type AgentStatus,
+  type AgentsWorkspaceState,
+  type WorkspaceAgent,
+} from "./types";
 import type { WorkspaceTask } from "./types";
 import { activeGroups } from "./teamDeletion";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
@@ -208,6 +215,7 @@ function AgentsWorkspaceLayout() {
         color: group.color,
         status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
+        groupId: null,
         sessions: sessions.live,
         restingCount: sessions.resting,
       };
@@ -225,6 +233,7 @@ function AgentsWorkspaceLayout() {
         color: candidate.color,
         status: candidate.status,
         favorite: candidate.favorite ?? false,
+        groupId: candidate.groupId,
       }));
     return [...groupRows, ...agentRows];
   }, [gt, state.agents, state.groups, state.messages, state.tasks]);
@@ -265,6 +274,26 @@ function AgentsWorkspaceLayout() {
     selectConversation({ kind: row.kind, id: row.id });
     setMiddleTab("chat");
     setMobilePane("chat");
+  };
+
+  const openEditAgent = (agentId: string) => {
+    void navigate({ href: `/agents/${agentId}/edit` });
+  };
+
+  const deleteAgent = async (candidate: WorkspaceAgent) => {
+    if (candidate.groupId !== null) return;
+    const confirmed = await (requestConfirmDialog(
+      gt("Delete {name} and its tasks?", { name: candidate.name }),
+      {
+        variant: "destructive",
+        initialFocus: "cancel",
+      },
+    ) ?? false);
+    if (!confirmed) return;
+    workspace.removeAgents([candidate.id]);
+    if (conversation?.kind === "agent" && conversation.id === candidate.id) {
+      selectConversation(null);
+    }
   };
 
   const sendMessage = (text: string) => {
@@ -330,6 +359,11 @@ function AgentsWorkspaceLayout() {
             onOpenSession={openAgentChat}
             onPauseSession={(id) => workspace.updateAgent(id, { status: "paused" })}
             onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
+            onEditAgent={openEditAgent}
+            onDeleteAgent={(row) => {
+              const candidate = state.agents.find((agent) => agent.id === row.id);
+              if (candidate !== undefined) void deleteAgent(candidate);
+            }}
           />
         </div>
 
@@ -425,30 +459,57 @@ function AgentsWorkspaceLayout() {
                       <MenuItemLabel>{gt("New agent")}</MenuItemLabel>
                     </MenuItem>
                     {agent !== null ? (
-                      <MenuItem
-                        onClick={() => {
-                          workspace.duplicateAgents([agent.id]);
-                        }}
-                      >
-                        <CopyIcon className="size-3.5" />
-                        <MenuItemLabel>{gt("Duplicate")}</MenuItemLabel>
-                      </MenuItem>
+                      <>
+                        <MenuItem onClick={() => openEditAgent(agent.id)}>
+                          <PencilIcon className="size-3.5" />
+                          <MenuItemLabel>{gt("Edit agent")}</MenuItemLabel>
+                        </MenuItem>
+                        <MenuItem
+                          onClick={() => {
+                            workspace.duplicateAgents([agent.id]);
+                          }}
+                        >
+                          <CopyIcon className="size-3.5" />
+                          <MenuItemLabel>{gt("Duplicate")}</MenuItemLabel>
+                        </MenuItem>
+                      </>
                     ) : null}
                     <MenuSeparator />
-                    <MenuItem
-                      onClick={() => {
-                        if (activeGroup !== null) {
-                          workspace.removeGroup(activeGroup.id);
-                          selectConversation(null);
-                        } else if (agent !== null) {
-                          workspace.removeAgents([agent.id]);
-                          selectConversation(null);
+                    {agent !== null ? (
+                      <MenuItem
+                        disabled={agent.groupId !== null}
+                        title={
+                          agent.groupId !== null
+                            ? gt("Remove this agent from its team first")
+                            : undefined
                         }
-                      }}
-                    >
-                      <Trash2Icon className="size-3.5" />
-                      <MenuItemLabel>{gt("Delete")}</MenuItemLabel>
-                    </MenuItem>
+                        variant="destructive"
+                        onClick={() => void deleteAgent(agent)}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                        <span className="grid min-w-0 text-left">
+                          <MenuItemLabel>{gt("Delete agent")}</MenuItemLabel>
+                          {agent.groupId !== null ? (
+                            <span className="text-3xs text-muted-foreground">
+                              {gt("Remove this agent from its team first")}
+                            </span>
+                          ) : null}
+                        </span>
+                      </MenuItem>
+                    ) : (
+                      <MenuItem
+                        variant="destructive"
+                        onClick={() => {
+                          if (activeGroup !== null) {
+                            workspace.removeGroup(activeGroup.id);
+                            selectConversation(null);
+                          }
+                        }}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                        <MenuItemLabel>{gt("Delete")}</MenuItemLabel>
+                      </MenuItem>
+                    )}
                   </MenuPopup>
                 </Menu>
               </header>
@@ -559,8 +620,8 @@ function AgentsWorkspaceLayout() {
                 }
                 onRemoveFromTeam={isGroup ? (id) => workspace.removeAgentFromTeam(id) : undefined}
                 onDelete={(id) => {
-                  workspace.removeAgents([id]);
-                  selectConversation(null);
+                  const candidate = state.agents.find((agent) => agent.id === id);
+                  if (candidate !== undefined) void deleteAgent(candidate);
                 }}
                 onPause={(id) => workspace.updateAgent(id, { status: "paused" })}
                 onRun={(id) => {

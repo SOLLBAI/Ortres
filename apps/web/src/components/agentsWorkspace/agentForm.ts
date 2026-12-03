@@ -103,11 +103,9 @@ export function initialAgentDraft(
   };
 }
 
-export function buildAgentFromDraft(
-  draft: AgentDraft,
-  fallbackParentId: string | null = null,
-): WorkspaceAgent {
-  return createAgent({
+/** The agent fields the form owns; ids, status, placement on the canvas, and team state stay put. */
+export function agentPatchFromDraft(draft: AgentDraft): Partial<WorkspaceAgent> {
+  return {
     name: draft.name.trim() || "New Agent",
     role: draft.role.trim() || "Specialist",
     specialization: draft.specialization.trim(),
@@ -126,8 +124,46 @@ export function buildAgentFromDraft(
     memory: draft.memory,
     executionMode: draft.executionMode,
     maxDelegationDepth: Math.max(0, Math.min(8, draft.maxDelegationDepth)),
-    parentId: draft.parentId || fallbackParentId,
+    parentId: draft.parentId.trim() || null,
     worktree: draft.worktree.trim(),
     color: draft.color,
+  };
+}
+
+export function agentDraftFromAgent(agent: WorkspaceAgent): AgentDraft {
+  return {
+    name: agent.name,
+    role: agent.role,
+    description: agent.description ?? "",
+    specialization: agent.specialization,
+    instructions: agent.instructions,
+    favorite: agent.favorite ?? false,
+    color: agent.color,
+    providerInstanceId: agent.providerInstanceId,
+    providerLabel: agent.providerLabel,
+    model: agent.model,
+    harness: agent.harness,
+    tools: agent.tools.join(", "),
+    skills: agent.skills.join(", "),
+    mcpServers: agent.mcpServers ?? [],
+    mcpTools: agent.mcpTools ?? [],
+    integrations: agent.integrations ?? [],
+    memory: agent.memory,
+    executionMode: agent.executionMode,
+    maxDelegationDepth: agent.maxDelegationDepth,
+    parentId: agent.parentId ?? "",
+    worktree: agent.worktree,
+  };
+}
+
+export function buildAgentFromDraft(
+  draft: AgentDraft,
+  fallbackParentId: string | null = null,
+): WorkspaceAgent {
+  const patch = agentPatchFromDraft(draft);
+  return createAgent({
+    ...patch,
+    name: patch.name!,
+    parentId: patch.parentId ?? fallbackParentId,
   });
 }
