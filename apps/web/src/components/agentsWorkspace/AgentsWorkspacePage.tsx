@@ -38,6 +38,7 @@ import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
 import { MermaidWorkflowPanel } from "./MermaidWorkflowPanel";
 import { TeamWorkflowChecks } from "./WorkflowIssues";
 import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
+import { scopeWorkflowToConversation } from "./workflowScope";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import { AGENT_STATUS_TONES, type AgentStatus, type AgentsWorkspaceState } from "./types";
@@ -210,6 +211,10 @@ function AgentsWorkspaceLayout() {
 
   const chatMembers = isGroup ? members : agent === null ? [] : [agent];
   const chatLeader = isGroup ? leader : agent;
+  const workflowScope = useMemo(
+    () => scopeWorkflowToConversation(state, { group: activeGroup, agent, members }),
+    [activeGroup, agent, members, state],
+  );
   const conversationMessages = conversation === null ? [] : (state.messages[conversation.id] ?? []);
   const conversationTasks = useMemo<ReadonlyArray<WorkspaceTask>>(() => {
     if (isGroup) {
@@ -457,7 +462,12 @@ function AgentsWorkspaceLayout() {
               ) : null}
 
               {middleTab === "workflow" ? (
-                <WorkflowCanvasPanel scope={state} onOpenAgent={openAgentChat} />
+                <WorkflowCanvasPanel
+                  key={selectedKey ?? "workflow"}
+                  scope={workflowScope}
+                  onOpenAgent={openAgentChat}
+                  onDesignWorkflow={isGroup ? () => setDesignerOpen(true) : undefined}
+                />
               ) : null}
 
               {middleTab === "tasks" ? (
@@ -748,13 +758,15 @@ function ActivityPanel({
   );
 }
 
-/** The drag-and-drop workflow canvas, for the whole workspace or one team's members. */
-function WorkflowCanvasPanel({
+/** The drag-and-drop workflow canvas for the selected team or agent. */
+export function WorkflowCanvasPanel({
   scope,
   onOpenAgent,
+  onDesignWorkflow,
 }: {
   scope: AgentsWorkspaceState;
   onOpenAgent: (id: string) => void;
+  onDesignWorkflow?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const { workspace } = useAgentsWorkspaceContext();
@@ -789,45 +801,67 @@ function WorkflowCanvasPanel({
     />
   );
   return (
-    <div className="relative min-h-0 flex-1">
-      {canvas}
-      <div className="absolute end-2 top-2 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-0.5 backdrop-blur">
-        <Button
-          aria-label={gt("Connect agents")}
-          size="icon-sm"
-          variant={workspace.connectMode ? "secondary" : "ghost"}
-          onClick={() => workspace.setConnectMode(!workspace.connectMode)}
-        >
-          <WorkflowIcon className="size-3.5" />
-        </Button>
-        <Button
-          aria-label={gt("Fit workflow")}
-          size="icon-sm"
-          variant="ghost"
-          onClick={() => canvasRef.current?.fit()}
-        >
-          <MaximizeIcon className="size-3.5" />
-        </Button>
-        <Button
-          aria-label={gt("Zoom out")}
-          size="icon-sm"
-          variant="ghost"
-          onClick={() => canvasRef.current?.zoomOut()}
-        >
-          <ZoomOutIcon className="size-3.5" />
-        </Button>
-        <span className="w-8 text-center text-4xs text-muted-foreground">
-          {Math.round(scope.viewport.zoom * 100)}%
-        </span>
-        <Button
-          aria-label={gt("Zoom in")}
-          size="icon-sm"
-          variant="ghost"
-          onClick={() => canvasRef.current?.zoomIn()}
-        >
-          <ZoomInIcon className="size-3.5" />
-        </Button>
-      </div>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      {scope.agents.length === 0 ? (
+        <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
+          <div className="max-w-sm">
+            <WorkflowIcon className="mx-auto size-8 text-muted-foreground" />
+            <h3 className="mt-3 text-sm font-semibold text-foreground">
+              <T>No workflow yet</T>
+            </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              <T>Design a workflow to connect this team&apos;s agents.</T>
+            </p>
+            {onDesignWorkflow === undefined ? null : (
+              <Button className="mt-4" size="sm" onClick={onDesignWorkflow}>
+                <WorkflowIcon className="size-3.5" />
+                <T>Design workflow</T>
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          {canvas}
+          <div className="absolute end-2 top-2 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-0.5 backdrop-blur">
+            <Button
+              aria-label={gt("Connect agents")}
+              size="icon-sm"
+              variant={workspace.connectMode ? "secondary" : "ghost"}
+              onClick={() => workspace.setConnectMode(!workspace.connectMode)}
+            >
+              <WorkflowIcon className="size-3.5" />
+            </Button>
+            <Button
+              aria-label={gt("Fit workflow")}
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => canvasRef.current?.fit()}
+            >
+              <MaximizeIcon className="size-3.5" />
+            </Button>
+            <Button
+              aria-label={gt("Zoom out")}
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => canvasRef.current?.zoomOut()}
+            >
+              <ZoomOutIcon className="size-3.5" />
+            </Button>
+            <span className="w-8 text-center text-4xs text-muted-foreground">
+              {Math.round(scope.viewport.zoom * 100)}%
+            </span>
+            <Button
+              aria-label={gt("Zoom in")}
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => canvasRef.current?.zoomIn()}
+            >
+              <ZoomInIcon className="size-3.5" />
+            </Button>
+          </div>
+        </>
+      )}
     </div>
   );
 }
