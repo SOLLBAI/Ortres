@@ -200,12 +200,18 @@ export interface ThreadManagementWaitInput {
    * its agent waits to be woken, and submit it from a later turn.
    */
   readonly untilOutput?: boolean;
+  /** End the wait as soon as the thread has a pending question a live answer must unblock. */
+  readonly untilInput?: boolean;
 }
 
 export interface ThreadManagementWaitResult {
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
+  /** Set with `untilInput`: the wait ended on a pending live question. */
+  readonly needsInput?: boolean;
+  /** The questions that ended the wait, to answer before waiting again. */
+  readonly pendingRequestIds?: ReadonlyArray<string>;
   /** With `untilDelegatedWorkSettled`, once settled: the run with the thread's final answer. */
   readonly resultRun?: OrchestrationV2Run;
 }
@@ -1152,6 +1158,28 @@ const make = Effect.gen(function* () {
       return { run, pending, settled: isTerminalRunStatus(run.status) && !pending && !owesOutput };
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
+    const untilInput = input.untilInput === true;
+    const pendingInputIds = Effect.gen(function* () {
+      const { runtimeRequests } = yield* getProjectThreadRecords(input, ["runtimeRequests"]);
+      return runtimeRequests
+        .filter(
+          (request) =>
+            request.kind === "user_input" &&
+            request.status === "pending" &&
+            request.responseCapability.type === "live",
+        )
+        .map((request) => request.id);
+    });
+    const inputResult = (
+      run: OrchestrationV2Run,
+      pendingRequestIds: ReadonlyArray<string>,
+    ): ThreadManagementWaitResult => ({
+      threadId: input.threadId,
+      run,
+      timedOut: true,
+      needsInput: true,
+      pendingRequestIds,
+    });
     const delegatedWorkResult = Effect.gen(function* () {
       const records = yield* getProjectThreadRecords(
         input,
@@ -1190,6 +1218,10 @@ const make = Effect.gen(function* () {
     });
     const initial = yield* evaluate(target.runs);
     if (initial.settled) return settledResult(initial);
+    if (untilInput) {
+      const pendingRequestIds = yield* pendingInputIds;
+      if (pendingRequestIds.length > 0) return inputResult(initial.run, pendingRequestIds);
+    }
 
     // A declined continuation records no event, so its effect settling wakes
     // the wait too.
@@ -1205,6 +1237,7 @@ const make = Effect.gen(function* () {
             ...(untilDelegatedWorkSettled
               ? (["subagent.updated", "provider-thread.updated"] as const)
               : []),
+            ...(untilInput ? (["runtime-request.updated"] as const) : []),
           ] as const
         ).map((eventType) =>
           orchestrator.streamStoredEventsFrom({
@@ -1229,20 +1262,36 @@ const make = Effect.gen(function* () {
         : Stream.empty,
     ).pipe(
       Stream.mapEffect(() =>
-        getProjectThreadRecords(input, ["runs"]).pipe(
-          Effect.flatMap((current) => evaluate(current.runs)),
-        ),
+        Effect.gen(function* () {
+          const current = yield* getProjectThreadRecords(input, ["runs"]);
+          const evaluated = yield* evaluate(current.runs);
+          if (evaluated.settled) return { type: "settled" as const, current: evaluated };
+          if (!untilInput) return undefined;
+          const pendingRequestIds = yield* pendingInputIds;
+          return pendingRequestIds.length === 0
+            ? undefined
+            : { type: "input" as const, run: evaluated.run, pendingRequestIds };
+        }),
       ),
-      Stream.filter((current) => current.settled),
+      Stream.filter((value): value is NonNullable<typeof value> => value !== undefined),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
     );
     const waited = Option.flatten(yield* wait);
-    if (Option.isSome(waited)) return settledResult(waited.value);
+    if (Option.isSome(waited)) {
+      return waited.value.type === "input"
+        ? inputResult(waited.value.run, waited.value.pendingRequestIds)
+        : settledResult(waited.value.current);
+    }
     // The run may have reached a terminal status while the timeout was
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
-    return settledResult(yield* evaluate((yield* getProjectThreadRecords(input, ["runs"])).runs));
+    const finalEvaluated = yield* evaluate((yield* getProjectThreadRecords(input, ["runs"])).runs);
+    if (!finalEvaluated.settled && untilInput) {
+      const pendingRequestIds = yield* pendingInputIds;
+      if (pendingRequestIds.length > 0) return inputResult(finalEvaluated.run, pendingRequestIds);
+    }
+    return settledResult(finalEvaluated);
   });
 
   const settleAfterRun: ThreadManagementServiceShape["settleAfterRun"] = Effect.fn(

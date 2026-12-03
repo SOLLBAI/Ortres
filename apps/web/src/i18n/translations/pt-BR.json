@@ -3711,7 +3711,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "no computador que abriu esta página"],
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -3723,7 +3726,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quem executar recebe este acesso"],
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -13644,5 +13650,14 @@
   "0c53fef866977e24": "Board",
   "d349c4697952a35e": "Custom background unavailable",
   "893ab618ea7c4a47": "The saved background could not be loaded. Showing the default background.",
-  "7222c5e5c22f59b5": "The background could not be displayed. Showing the default background."
+  "7222c5e5c22f59b5": "The background could not be displayed. Showing the default background.",
+  "bcee9150afef6ab2": "Decide and report",
+  "5cbe35ab61c5336b": "The deputy answers work questions and tells you what it chose.",
+  "9d818a1f60aa4912": "Ask when unsure",
+  "f7057979f9869d88": "The deputy decides when it can and asks you otherwise.",
+  "79620de0ffc31764": "Ask me first",
+  "2a7bb7131ecd8146": "The deputy asks you before answering questions that change the plan.",
+  "0d6af9ebdac7fa8f": "Deputy questions",
+  "13fd769aae3dedca": "How much the deputy decides before asking you",
+  "f15ca1e0edf624e9": "Needs your decision"
 }
