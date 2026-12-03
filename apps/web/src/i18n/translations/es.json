@@ -3711,10 +3711,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ],
+      "c": [" ", "en el ordenador que abrió esta página"],
       "i": 2,
       "t": "span"
     }
@@ -3726,10 +3723,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ],
+      "c": [" ", "· quien lo ejecute obtiene este acceso"],
       "i": 2,
       "t": "span"
     }
@@ -6434,6 +6428,9 @@
   "2ce5d61b1eb85296": "Could not update tool",
   "23616273366aa9a1": "Dependencies installed",
   "4eb60beaa53e341e": "Missing recommended resources were installed.",
+  "82a15d0ed34d404d": "{count, plural, one {{count} dependencia no se instaló} other {{count} dependencias no se instalaron}}",
+  "9546f8cf0994bcf1": "¿Desinstalar \"{name}\"?",
+  "60c17c09bc0f8585": "No está en el catálogo",
   "ea484d07e86812e8": "Discover and manage capabilities for your agents",
   "b6d18242ebeaa5e7": "Tag: {tag}",
   "32a63582056b76e6": "Clear tag",

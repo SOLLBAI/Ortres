@@ -3709,10 +3709,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "(このページを開いたコンピューター上)"
-      ],
+      "c": [" ", "(このページを開いたコンピューター上)"],
       "i": 2,
       "t": "span"
     }
@@ -3724,10 +3721,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· 実行した人にこのアクセス権が付与されます"
-      ],
+      "c": [" ", "· 実行した人にこのアクセス権が付与されます"],
       "i": 2,
       "t": "span"
     }
@@ -6421,6 +6415,9 @@
   "2ce5d61b1eb85296": "Could not update tool",
   "23616273366aa9a1": "Dependencies installed",
   "4eb60beaa53e341e": "Missing recommended resources were installed.",
+  "82a15d0ed34d404d": "{count, plural, other {{count} 件の依存関係をインストールできませんでした}}",
+  "9546f8cf0994bcf1": "「{name}」をアンインストールしますか？",
+  "60c17c09bc0f8585": "カタログにありません",
   "ea484d07e86812e8": "Discover and manage capabilities for your agents",
   "b6d18242ebeaa5e7": "Tag: {tag}",
   "32a63582056b76e6": "Clear tag",

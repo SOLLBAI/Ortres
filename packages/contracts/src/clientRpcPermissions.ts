@@ -101,6 +101,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  [WS_METHODS.marketplaceInstall]: AuthOrchestrationOperateScope,
+  [WS_METHODS.marketplaceConfigure]: AuthOrchestrationOperateScope,
+  [WS_METHODS.marketplaceAssign]: AuthOrchestrationOperateScope,
+  [WS_METHODS.marketplaceSetEnabled]: AuthOrchestrationOperateScope,
+  [WS_METHODS.marketplaceSetTool]: AuthOrchestrationOperateScope,
+  [WS_METHODS.marketplaceTest]: AuthOrchestrationOperateScope,
+  [WS_METHODS.marketplaceUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.marketplaceUninstall]: AuthOrchestrationOperateScope,
 
   // A task plan is what an agent will do on this environment, as a schedule is.
   [WS_METHODS.tasksCreate]: AuthOrchestrationOperateScope,
