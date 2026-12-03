@@ -26,8 +26,6 @@ import {
   type TaskUpdateInput,
   type TaskUpdateKind,
   type TaskSchedulingType,
-  type TaskCalendarInput,
-  type TaskCalendarResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -86,15 +84,10 @@ const UserActor: TaskActor = { type: "user" };
 
 /**
  * A person can move a task by hand without pretending the work happened.
- * `in_progress`, `in_review`, `completed` and `failed` belong to execution, so
- * only an agent's own status change may enter them.
+ * `in_progress`, `in_review` and `failed` belong to execution, so only an
+ * agent's own status change may enter them.
  */
-const MANUAL_STATUSES: ReadonlySet<TaskStatus> = new Set([
-  "backlog",
-  "todo",
-  "blocked",
-  "cancelled",
-]);
+const MANUAL_STATUSES: ReadonlySet<TaskStatus> = new Set(["todo", "blocked", "cancelled"]);
 
 const TaskActorSchema = Schema.Struct({
   type: Schema.Literals(["user", "agent", "system"]),
@@ -216,7 +209,6 @@ export class TaskService extends Context.Service<
     readonly list: (input: TaskListInput) => Effect.Effect<TaskListResult, TaskError>;
     readonly subscribeList: (input: TaskListInput) => Stream.Stream<TaskListResult, TaskError>;
     readonly detail: (input: TaskDetailInput) => Effect.Effect<TaskDetailResult, TaskError>;
-    readonly calendar: (input: TaskCalendarInput) => Effect.Effect<TaskCalendarResult, TaskError>;
     readonly create: (input: TaskCreateInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly update: (input: TaskUpdateInput) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly setStatus: (input: TaskStatusInput) => Effect.Effect<TaskMutationResult, TaskError>;
@@ -383,27 +375,11 @@ export const layer = Layer.effect(
         }
       }
 
-      // Completion is the one state that asserts the work is finished, so a
-      // task with unmet acceptance criteria cannot be completed.
-      if (status === "completed") {
-        const criteria = fromJson(
-          decodeCriteriaJson,
-          row.criteria_json,
-          [] as ReadonlyArray<TaskCriterion>,
-        );
-        if (criteria.some((criterion) => !criterion.satisfied)) {
-          return yield* taskError(
-            "Every acceptance criterion has to be satisfied before the task completes.",
-            id,
-          );
-        }
-      }
-
       const timestamp = yield* nowIso;
       const startedAt =
         status === "in_progress" && row.started_at === null ? timestamp : row.started_at;
       // Only a transition into a terminal state dates it; moving back clears it.
-      const completedAt = status === "completed" || status === "cancelled" ? timestamp : null;
+      const completedAt = status === "cancelled" ? timestamp : null;
 
       yield* sql`UPDATE agent_tasks SET
           status = ${status},
@@ -455,115 +431,6 @@ export const layer = Layer.effect(
       }
       return { tasks };
     });
-
-    /**
-     * Reads only the visible window: the overlap test uses migration 140's
-     * index, and dependencies and updates are joined once per set.
-     */
-    const calendar = Effect.fn("TaskService.calendar")(function* (input: TaskCalendarInput) {
-      const scheduledRows = yield* sql<TaskRow>`
-        SELECT * FROM agent_tasks
-        WHERE project_id = ${input.projectId}
-          AND scheduled_start IS NOT NULL
-          AND scheduled_start < ${input.windowEnd}
-          AND (scheduled_end IS NULL OR scheduled_end > ${input.windowStart})
-        ORDER BY scheduled_start ASC, sort_index ASC
-      `;
-
-      const unscheduledRows = yield* sql<TaskRow>`
-        SELECT * FROM agent_tasks
-        WHERE project_id = ${input.projectId}
-          AND (scheduling_type = 'unscheduled' OR scheduled_start IS NULL)
-        ORDER BY sort_index ASC, created_at ASC
-      `;
-
-      // Both joins are scoped to the same window, so neither scans the project.
-      const scheduledDependencyRows = yield* sql<{ task_id: string; depends_on_task_id: string }>`
-        SELECT d.task_id AS task_id, d.depends_on_task_id AS depends_on_task_id
-        FROM agent_task_dependencies d
-        JOIN agent_tasks t ON t.task_id = d.task_id
-        WHERE t.project_id = ${input.projectId}
-          AND t.scheduled_start IS NOT NULL
-          AND t.scheduled_start < ${input.windowEnd}
-          AND (t.scheduled_end IS NULL OR t.scheduled_end > ${input.windowStart})
-      `;
-
-      const scheduledUpdateRows = yield* sql<TaskUpdateRow>`
-        SELECT u.* FROM agent_task_updates u
-        JOIN agent_tasks t ON t.task_id = u.task_id
-        WHERE t.project_id = ${input.projectId}
-          AND t.scheduled_start IS NOT NULL
-          AND t.scheduled_start < ${input.windowEnd}
-          AND (t.scheduled_end IS NULL OR t.scheduled_end > ${input.windowStart})
-        ORDER BY u.at ASC
-      `;
-
-      const unscheduledDependencyRows = yield* sql<{ task_id: string; depends_on_task_id: string }>`
-        SELECT d.task_id AS task_id, d.depends_on_task_id AS depends_on_task_id
-        FROM agent_task_dependencies d
-        JOIN agent_tasks t ON t.task_id = d.task_id
-        WHERE t.project_id = ${input.projectId}
-          AND (t.scheduling_type = 'unscheduled' OR t.scheduled_start IS NULL)
-      `;
-
-      const unscheduledUpdateRows = yield* sql<TaskUpdateRow>`
-        SELECT u.* FROM agent_task_updates u
-        JOIN agent_tasks t ON t.task_id = u.task_id
-        WHERE t.project_id = ${input.projectId}
-          AND (t.scheduling_type = 'unscheduled' OR t.scheduled_start IS NULL)
-        ORDER BY u.at ASC
-      `;
-
-      const groupDependencies = (
-        rows: ReadonlyArray<{ task_id: string; depends_on_task_id: string }>,
-      ) => {
-        const grouped = new Map<string, ReadonlyArray<TaskId>>();
-        for (const row of rows) {
-          grouped.set(row.task_id, [
-            ...(grouped.get(row.task_id) ?? []),
-            TaskId.make(row.depends_on_task_id),
-          ]);
-        }
-        return grouped;
-      };
-
-      const groupUpdates = (rows: ReadonlyArray<TaskUpdateRow>) => {
-        const grouped = new Map<string, ReadonlyArray<TaskUpdate>>();
-        for (const row of rows) {
-          grouped.set(row.task_id, [...(grouped.get(row.task_id) ?? []), decodeUpdateRow(row)]);
-        }
-        return grouped;
-      };
-
-      const hydrate = (
-        rows: ReadonlyArray<TaskRow>,
-        dependencies: ReadonlyMap<string, ReadonlyArray<TaskId>>,
-        updates: ReadonlyMap<string, ReadonlyArray<TaskUpdate>>,
-      ): ReadonlyArray<Task> =>
-        rows.map((row) =>
-          decodeRow(
-            row,
-            dependencies.get(row.task_id) ?? [],
-            (updates.get(row.task_id) ?? []).slice(-TASK_LIST_UPDATE_LIMIT),
-          ),
-        );
-
-      return {
-        scheduled: hydrate(
-          scheduledRows,
-          groupDependencies(scheduledDependencyRows),
-          groupUpdates(scheduledUpdateRows),
-        ),
-        unscheduled:
-          input.includeUnscheduled === true
-            ? hydrate(
-                unscheduledRows,
-                groupDependencies(unscheduledDependencyRows),
-                groupUpdates(unscheduledUpdateRows),
-              )
-            : [],
-      };
-    }, Effect.orDie);
 
     const subscribeList = (input: TaskListInput): Stream.Stream<TaskListResult, TaskError> =>
       Stream.unwrap(
@@ -822,7 +689,6 @@ export const layer = Layer.effect(
       list,
       subscribeList,
       detail,
-      calendar,
       create,
       update,
       setStatus: setStatus,

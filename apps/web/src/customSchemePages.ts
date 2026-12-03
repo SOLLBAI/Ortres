@@ -36,7 +36,6 @@ export const CUSTOM_SCHEME_PAGES: ReadonlyArray<CustomSchemePage> = [
 const NON_CHAT_SEGMENTS: ReadonlySet<string> = new Set([
   ...CUSTOM_SCHEME_PAGES.map((page) => page.scope.slice(1)).filter((segment) => segment !== ""),
   "approve-agent",
-  "calendar",
   "connect",
   "connect-agent",
   "guest",
