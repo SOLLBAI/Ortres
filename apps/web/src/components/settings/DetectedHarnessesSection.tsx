@@ -27,6 +27,7 @@ import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { enabledHarnessInstance } from "./DetectedHarnessesSection.logic";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsSection } from "./settingsLayout";
 
@@ -212,11 +213,11 @@ export function DetectedHarnessesSection({
     const result = await persistProviderInstance({
       operation: "upsert",
       instanceId,
-      instance: {
+      instance: enabledHarnessInstance({
         driver,
-        enabled: true,
-        ...(executable === undefined ? {} : { config: { binaryPath: executable.path } }),
-      },
+        existing: settings.providerInstances?.[instanceId],
+        binaryPath: executable?.path,
+      }),
     });
     setEnabling((previous) => {
       const next = new Set(previous);
