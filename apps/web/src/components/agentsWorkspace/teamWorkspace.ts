@@ -1,6 +1,83 @@
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 import { enforceTeamManagers } from "./teamManager";
+import { teamTaskCount } from "./workspaceChat";
 import { newId } from "./workspaceData";
+
+/** Statuses that mean a member is still working, so the team cannot change shape. */
+export const TEAM_WORKING_STATUSES: ReadonlyArray<WorkspaceAgent["status"]> = [
+  "running",
+  "planning",
+  "waiting",
+  "blocked",
+];
+
+export type RemoveAgentFromTeamBlock =
+  | "missing-agent"
+  | "not-in-team"
+  | "is-manager"
+  | "team-has-tasks"
+  | "team-active";
+
+/**
+ * Why an agent cannot leave its team right now, or null when it can. Mirrors the mutation below:
+ * a team with any task or a working member is busy, and its leader/deputy holds a reference that
+ * has to move to another member first.
+ */
+export function agentRemovalBlock(input: {
+  readonly group: Pick<WorkspaceGroup, "id" | "leaderId" | "deputyId">;
+  readonly members: ReadonlyArray<Pick<WorkspaceAgent, "id" | "status">>;
+  readonly tasks: ReadonlyArray<{ readonly agentId: string }>;
+  readonly agentId: string;
+}): RemoveAgentFromTeamBlock | null {
+  if (!input.members.some((member) => member.id === input.agentId)) return "not-in-team";
+  if (input.group.leaderId === input.agentId || input.group.deputyId === input.agentId) {
+    return "is-manager";
+  }
+  if (teamTaskCount(input.members, input.tasks) > 0) return "team-has-tasks";
+  if (input.members.some((member) => TEAM_WORKING_STATUSES.includes(member.status))) {
+    return "team-active";
+  }
+  return null;
+}
+
+export interface RemoveAgentFromTeamResult {
+  readonly state: AgentsWorkspaceState;
+  readonly blocked: RemoveAgentFromTeamBlock | null;
+}
+
+/**
+ * Kicks one agent out of its team. The agent itself is kept as a standalone agent; its links are
+ * removed (downstream members may be orphaned), and tasks and messages are left untouched because
+ * the team must be idle to get here.
+ */
+export function removeAgentFromTeamInState(
+  state: AgentsWorkspaceState,
+  agentId: string,
+): RemoveAgentFromTeamResult {
+  const agent = state.agents.find((candidate) => candidate.id === agentId);
+  if (agent === undefined) return { state, blocked: "missing-agent" };
+  const group = state.groups.find((candidate) => candidate.id === agent.groupId);
+  if (agent.groupId === null || group === undefined) {
+    return { state, blocked: "not-in-team" };
+  }
+  const members = state.agents.filter((candidate) => candidate.groupId === group.id);
+  const blocked = agentRemovalBlock({ group, members, tasks: state.tasks, agentId });
+  if (blocked !== null) return { state, blocked };
+  const updatedAt = new Date().toISOString();
+  return {
+    state: enforceTeamManagers({
+      ...state,
+      agents: state.agents.map((candidate) =>
+        candidate.id === agentId
+          ? { ...candidate, groupId: null, parentId: null, updatedAt }
+          : candidate,
+      ),
+      edges: state.edges.filter((edge) => edge.source !== agentId && edge.target !== agentId),
+      updatedAt,
+    }),
+    blocked: null,
+  };
+}
 
 export function addTeamToState(
   current: AgentsWorkspaceState,

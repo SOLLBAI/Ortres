@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { addTeamToState } from "./teamWorkspace";
+import { addTeamToState, agentRemovalBlock, removeAgentFromTeamInState } from "./teamWorkspace";
 import { buildTeamFromDraft, newHarnessMember, type TeamDraft } from "./teamDraft";
 import type { AgentsWorkspaceState, WorkspaceAgent } from "./types";
 import { parseWorkspaceState } from "./workspaceData";
@@ -74,5 +74,105 @@ describe("addTeamToState", () => {
     expect(reloaded.groups[0]?.deputyId).toBe(team.deputyId);
     expect(reloaded.groups[0]?.leaderId).toBe(team.deputyId);
     expect(reloaded.agents.filter((agent) => agent.groupId === team.group.id)).toHaveLength(2);
+  });
+});
+
+function teamWithTwoMembers() {
+  const team = buildTeamFromDraft(draft(), [])!;
+  const state = addTeamToState(emptyState(), team.group, team.agents, team.deputyId);
+  const member = state.agents.find((agent) => agent.id !== team.deputyId)!;
+  return { team, state, memberId: member.id, deputyId: team.deputyId };
+}
+
+function withAgent(
+  state: AgentsWorkspaceState,
+  agentId: string,
+  patch: Partial<WorkspaceAgent>,
+): AgentsWorkspaceState {
+  return {
+    ...state,
+    agents: state.agents.map((agent) => (agent.id === agentId ? { ...agent, ...patch } : agent)),
+  };
+}
+
+describe("removeAgentFromTeamInState", () => {
+  it("kicks an idle member out of the team without deleting it", () => {
+    const { state, memberId, team } = teamWithTwoMembers();
+    const result = removeAgentFromTeamInState(state, memberId);
+
+    expect(result.blocked).toBeNull();
+    const kicked = result.state.agents.find((agent) => agent.id === memberId)!;
+    expect(kicked.groupId).toBeNull();
+    expect(kicked.parentId).toBeNull();
+    // The agent itself is kept, and the team (with its deputy) stays.
+    expect(result.state.agents).toHaveLength(2);
+    expect(result.state.groups).toHaveLength(1);
+    expect(result.state.groups[0]?.deputyId).toBe(team.deputyId);
+    // Every link touching it is gone; the team's other data is untouched.
+    expect(result.state.edges).toHaveLength(0);
+    expect(result.state.messages).toEqual(state.messages);
+  });
+
+  it("blocks a team that has any task attached to a member", () => {
+    const { state, memberId } = teamWithTwoMembers();
+    const withTask: AgentsWorkspaceState = {
+      ...state,
+      tasks: [
+        {
+          id: "task-1",
+          agentId: memberId,
+          title: "Ship it",
+          status: "completed",
+          progress: 100,
+          startedAt: "2026-01-01T00:00:00.000Z",
+        } as AgentsWorkspaceState["tasks"][number],
+      ],
+    };
+    expect(removeAgentFromTeamInState(withTask, memberId)).toEqual({
+      state: withTask,
+      blocked: "team-has-tasks",
+    });
+  });
+
+  it("blocks a team with a working member", () => {
+    const { state, memberId } = teamWithTwoMembers();
+    for (const status of ["running", "planning", "waiting", "blocked"] as const) {
+      // The status can be on any member, not only the one being removed.
+      const busy = withAgent(state, memberId, { status });
+      expect(removeAgentFromTeamInState(busy, memberId).blocked).toBe("team-active");
+    }
+  });
+
+  it("protects the leader and the deputy", () => {
+    const { state, deputyId } = teamWithTwoMembers();
+    expect(removeAgentFromTeamInState(state, deputyId).blocked).toBe("is-manager");
+    expect(
+      agentRemovalBlock({
+        group: state.groups[0]!,
+        members: state.agents,
+        tasks: [],
+        agentId: deputyId,
+      }),
+    ).toBe("is-manager");
+  });
+
+  it("refuses an agent that is not a team member", () => {
+    const { state } = teamWithTwoMembers();
+    const standalone: AgentsWorkspaceState = {
+      ...state,
+      agents: [...state.agents, { ...state.agents[0]!, id: "solo", groupId: null }],
+    };
+    expect(removeAgentFromTeamInState(standalone, "solo").blocked).toBe("not-in-team");
+    expect(removeAgentFromTeamInState(standalone, "missing").blocked).toBe("missing-agent");
+  });
+
+  it("survives a reload with the agent standalone and no links", () => {
+    const { state, memberId } = teamWithTwoMembers();
+    const saved = JSON.stringify(removeAgentFromTeamInState(state, memberId).state);
+    const reloaded = parseWorkspaceState(saved, "project")!;
+    const kicked = reloaded.agents.find((agent) => agent.id === memberId)!;
+    expect(kicked.groupId).toBeNull();
+    expect(reloaded.edges).toHaveLength(0);
+    expect(reloaded.groups).toHaveLength(1);
   });
 });

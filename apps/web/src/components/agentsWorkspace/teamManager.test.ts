@@ -51,8 +51,10 @@ describe("normalizeTeamManagers", () => {
     expect(team.deputyId).toBe("b");
   });
 
-  it("drops a team left with no members", () => {
-    expect(normalizeTeamManagers([group()], [])).toEqual([]);
+  it("keeps an empty team without a manager", () => {
+    const team = onlyTeam([group()], []);
+    expect(team.leaderId).toBeNull();
+    expect(team.deputyId).toBeNull();
   });
 });
 

@@ -25,7 +25,7 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
-import { addTeamToState } from "./teamWorkspace";
+import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
   addAgentToWorkspace,
@@ -203,6 +203,21 @@ export function useAgentsWorkspace(input: {
     );
     setSelectedIds(new Set());
     setActiveAgentId((current) => (current !== null && removed.has(current) ? null : current));
+  }, []);
+
+  /**
+   * Kicks one member out of its team. The agent survives as a standalone agent; the shared
+   * mutation refuses a busy team or a leader/deputy, so the menu is not the only guard.
+   */
+  const removeAgentFromTeam = useCallback((agentId: string) => {
+    setState((current) => removeAgentFromTeamInState(current, agentId).state);
+    setSelectedIds((current) => {
+      if (!current.has(agentId)) return current;
+      const next = new Set(current);
+      next.delete(agentId);
+      return next;
+    });
+    setActiveAgentId((current) => (current === agentId ? null : current));
   }, []);
 
   const duplicateAgents = useCallback((ids: ReadonlyArray<string>) => {
@@ -403,6 +418,7 @@ export function useAgentsWorkspace(input: {
     updateAgent,
     addAgent,
     removeAgents,
+    removeAgentFromTeam,
     duplicateAgents,
     addEdge,
     updateEdge,
