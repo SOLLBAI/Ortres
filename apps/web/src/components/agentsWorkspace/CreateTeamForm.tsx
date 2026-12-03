@@ -71,6 +71,8 @@ export function CreateTeamForm({
   );
   const [deputyKey, setDeputyKey] = useState<string | null>(() => members[0]?.key ?? null);
   const [decidePolicy, setDecidePolicy] = useState<DeputyDecisionPolicy>("balanced");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const effectiveDeputy = normalizeDeputy(members, deputyKey);
   const draft = {
@@ -105,8 +107,20 @@ export function CreateTeamForm({
   };
 
   const create = () => {
+    if (submitting) return;
     const team = buildTeamFromDraft(draft, agents, parentId);
-    if (team !== null) onCreate(team);
+    if (team === null) {
+      setError(gt("A member you picked is no longer available. Remove it and try again."));
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      onCreate(team);
+    } catch {
+      setSubmitting(false);
+      setError(gt("The team could not be created. Try again."));
+    }
   };
 
   return (
@@ -316,18 +330,22 @@ export function CreateTeamForm({
           <T>Cancel</T>
         </Button>
         <span className="ms-auto truncate text-3xs text-muted-foreground">
-          {problems.includes("missing-name")
-            ? gt("Name the team to continue.")
-            : problems.includes("missing-deputy")
-              ? gt("Add an AI member to be your deputy.")
-              : gt("{count} AI members · you lead, {deputy} is deputy.", {
-                  count: members.length,
-                  deputy: members.find((member) => member.key === effectiveDeputy)
-                    ? describe(members.find((member) => member.key === effectiveDeputy)!).name
-                    : "",
-                })}
+          {error !== null ? (
+            <span className="text-destructive">{error}</span>
+          ) : problems.includes("missing-name") ? (
+            gt("Name the team to continue.")
+          ) : problems.includes("missing-deputy") ? (
+            gt("Add an AI member to be your deputy.")
+          ) : (
+            gt("{count} AI members · you lead, {deputy} is deputy.", {
+              count: members.length,
+              deputy: members.find((member) => member.key === effectiveDeputy)
+                ? describe(members.find((member) => member.key === effectiveDeputy)!).name
+                : "",
+            })
+          )}
         </span>
-        <Button size="sm" disabled={problems.length > 0} onClick={create}>
+        <Button size="sm" disabled={problems.length > 0 || submitting} onClick={create}>
           <CheckIcon className="size-3.5" />
           <T>Create team</T>
         </Button>

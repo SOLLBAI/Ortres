@@ -337,6 +337,7 @@ export function CreateWorkspaceFrame({
             onCancel={close}
             onCreate={({ group, agents }) => {
               workspace.addTeam({ group, agents, leaderId: group.leaderId ?? agents[0]!.id });
+              // The group selection opens the team; closing afterwards would drop it.
               selectConversation({ kind: "group", id: group.id });
             }}
           />

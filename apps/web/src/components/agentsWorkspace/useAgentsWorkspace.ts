@@ -25,6 +25,7 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
+import { addTeamToState } from "./teamWorkspace";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
   addAgentToWorkspace,
@@ -82,8 +83,10 @@ export function useAgentsWorkspace(input: {
       if (cancelled) return;
       if (result._tag === "Success" && result.value.state !== null) {
         const parsed = parseWorkspaceState(result.value.state, input.projectId);
-        // Edits made while the server was loading win; the save effect persists them.
-        if (parsed !== null && stateRef.current === initialState.current) setState(parsed);
+        // A team created before the first load finished is newer than the server copy.
+        if (parsed !== null) {
+          setState((current) => (current === initialState.current ? parsed : current));
+        }
       } else if (result._tag === "Success") {
         void saveTeamWorkspaceRef.current({
           environmentId: input.environmentId as never,
@@ -115,6 +118,24 @@ export function useAgentsWorkspace(input: {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     };
   }, [input.environmentId, input.projectId, serverReady, state]);
+
+  // A pending save must not be lost when the page unmounts before the debounce fires.
+  const latestState = useRef(state);
+  useEffect(() => {
+    latestState.current = state;
+  });
+  useEffect(() => {
+    return () => {
+      if (saveTimer.current === null) return;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      saveWorkspace(latestState.current);
+      void saveTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never, state: JSON.stringify(latestState.current) },
+      });
+    };
+  }, [input.environmentId, input.projectId]);
 
   const active = hasActiveAgents(state);
   useEffect(() => {
@@ -358,29 +379,7 @@ export function useAgentsWorkspace(input: {
     (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
       const group = input.group;
       const memberIds = new Set(input.agents.map((agent) => agent.id));
-      setState((current) =>
-        enforceTeamManagers({
-          ...current,
-          groups: [...current.groups, group],
-          agents: [
-            ...current.agents,
-            ...input.agents.map((agent) => ({ ...agent, groupId: group.id })),
-          ],
-          edges: [
-            ...current.edges,
-            ...input.agents
-              .filter((agent) => agent.id !== input.leaderId)
-              .map((agent) => ({
-                id: newId(),
-                source: input.leaderId,
-                target: agent.id,
-                kind: "delegation" as const,
-                condition: "always" as const,
-              })),
-          ],
-          updatedAt: nowIso(),
-        }),
-      );
+      setState((current) => addTeamToState(current, group, input.agents, input.leaderId));
       setSelectedIds(new Set(memberIds));
       setActiveAgentId(input.leaderId);
     },
