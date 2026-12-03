@@ -19,7 +19,6 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { M3Wordmark } from "../M3Wordmark";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -174,8 +173,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-2">
-      <M3Wordmark aria-hidden className="size-7 shrink-0 rounded-md" />
+    <span className="inline-flex min-w-0 items-center">
       <span
         className={cn(
           "truncate text-base font-semibold tracking-tight",
