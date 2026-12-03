@@ -186,14 +186,21 @@ describe("AgentAssetsScanner.scan", () => {
     }),
   );
 
-  it.effect("refuses a network path, even one registered as a project", () =>
+  it.effect("drops a network path the environment does not know, and scans a project on one", () =>
     Effect.gen(function* () {
-      const root = yield* Effect.promise(() => makeProject("network"));
-      const networkRoot = yield* networkSpelling(root);
+      const local = yield* Effect.promise(() => makeProject("local"));
+      const made = yield* networkSpelling(yield* Effect.promise(() => makeProject("made-up")));
+      const share = yield* networkSpelling(yield* Effect.promise(() => makeProject("share")));
 
-      const names = yield* scanProjects([networkRoot], [{ path: networkRoot, title: "Share" }]);
+      const names = yield* scanProjects(
+        [local, share],
+        [
+          { path: made, title: "Made up" },
+          { path: share, title: "Share" },
+        ],
+      );
 
-      expect(names).toEqual([]);
+      expect(names).toEqual(["share"]);
     }),
   );
 });

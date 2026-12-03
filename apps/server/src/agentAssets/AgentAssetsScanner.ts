@@ -9,7 +9,7 @@ import {
   type AgentAssetsProjectRoot,
   type AgentAssetsResult,
 } from "@t3tools/contracts";
-import { isNetworkPath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -252,23 +252,20 @@ export const layer = Layer.effect(
     }) {
       const now = DateTime.formatIso(yield* DateTime.now);
       const requested = input?.projectRoots ?? [];
-      // A client names projects; only the environment's own roots are read, never the path as sent.
-      // A stale or unknown root is dropped, and a root on a network share is never read, because
-      // Windows signs in to its host with the user's NTLM credentials.
+      // A client names projects; only the environment's own roots are read, never the path as sent,
+      // so a stale root or a path (or network host) the client made up is dropped.
       const projects =
         requested.length === 0
           ? []
           : yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
       const known = new Map(
-        projects
-          .filter((project) => !isNetworkPath(project.workspaceRoot))
-          .map(
-            (project) =>
-              [
-                normalizeProjectPathForComparison(project.workspaceRoot),
-                { path: project.workspaceRoot, title: project.title },
-              ] as const,
-          ),
+        projects.map(
+          (project) =>
+            [
+              normalizeProjectPathForComparison(project.workspaceRoot),
+              { path: project.workspaceRoot, title: project.title },
+            ] as const,
+        ),
       );
       const projectRoots = requested.flatMap((root) => {
         const project = known.get(normalizeProjectPathForComparison(root.path));
