@@ -166,7 +166,7 @@ export function routeMention(
 }
 
 export function teamTaskCount(
-  members: ReadonlyArray<WorkspaceAgent>,
+  members: ReadonlyArray<{ readonly id: string }>,
   tasks: ReadonlyArray<{ readonly agentId: string }>,
 ): number {
   const ids = new Set(members.map((agent) => agent.id));

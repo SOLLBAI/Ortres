@@ -5,6 +5,7 @@ import {
   ChevronRightIcon,
   CircleHelpIcon,
   CrownIcon,
+  MoreHorizontalIcon,
   ShieldIcon,
   UngroupIcon,
   UserPlusIcon,
@@ -13,8 +14,10 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   Dialog,
   DialogDescription,
@@ -38,6 +41,7 @@ import type {
   WorkspaceTask,
 } from "./types";
 import type { InspectorTab } from "./useAgentsWorkspace";
+import { agentRemovalBlock, type RemoveAgentFromTeamBlock } from "./teamWorkspace";
 import { teamStatus } from "./workspaceChat";
 
 type OverviewTab = "members" | "workflow" | "tasks";
@@ -56,45 +60,84 @@ const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
   result: msg("Result"),
 };
 
+function removalBlockMessage(block: RemoveAgentFromTeamBlock, gt: (text: string) => string) {
+  if (block === "is-manager") {
+    return gt("Assign the team leader or deputy role to another member first.");
+  }
+  if (block === "team-has-tasks" || block === "team-active") {
+    return gt("The team is working. Stop it before removing members.");
+  }
+  return gt("This agent is not in the team.");
+}
+
 function MemberRow({
   member,
   isLeader,
   isDeputy = false,
   onOpen,
+  onRemove,
+  removalBlock,
 }: {
   member: WorkspaceAgent;
   isLeader: boolean;
   isDeputy?: boolean;
   onOpen: () => void;
+  /** Opens the kick confirmation; omitted outside a team. */
+  onRemove?: (() => void) | undefined;
+  removalBlock: RemoveAgentFromTeamBlock | null;
 }) {
+  const gt = useGT();
   return (
-    <button
-      type="button"
-      className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent/60"
-      onClick={onOpen}
-    >
-      <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="sm" />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1">
-          <span className="truncate text-xs font-medium">{member.name}</span>
-          {isLeader ? (
-            <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
-              <CrownIcon className="size-2.5" />
-              <T>Team Leader</T>
-            </span>
-          ) : isDeputy ? (
-            <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
-              <ShieldIcon className="size-2.5" />
-              <T>Deputy</T>
-            </span>
-          ) : null}
+    <div className="flex items-center gap-1 rounded-lg pe-1 transition-colors hover:bg-accent/60">
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left"
+        onClick={onOpen}
+      >
+        <AgentAvatar name={member.name} color={member.color} avatar={member.avatar} size="sm" />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1">
+            <span className="truncate text-xs font-medium">{member.name}</span>
+            {isLeader ? (
+              <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
+                <CrownIcon className="size-2.5" />
+                <T>Team Leader</T>
+              </span>
+            ) : isDeputy ? (
+              <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
+                <ShieldIcon className="size-2.5" />
+                <T>Deputy</T>
+              </span>
+            ) : null}
+          </span>
+          <span className="block truncate text-3xs text-muted-foreground">
+            {member.role} ({member.harness || member.providerLabel})
+          </span>
         </span>
-        <span className="block truncate text-3xs text-muted-foreground">
-          {member.role} ({member.harness || member.providerLabel})
-        </span>
-      </span>
-      <StatusPill status={member.status} />
-    </button>
+        <StatusPill status={member.status} />
+      </button>
+      {onRemove === undefined ? null : (
+        <Menu>
+          <MenuTrigger
+            aria-label={gt("Actions for {name}", { name: member.name })}
+            render={<Button size="icon-sm" variant="ghost" />}
+          >
+            <MoreHorizontalIcon className="size-3.5" />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem disabled={removalBlock !== null} variant="destructive" onClick={onRemove}>
+              <UngroupIcon className="size-3.5" />
+              <T>Remove from team</T>
+            </MenuItem>
+            {removalBlock === null ? null : (
+              <p className="px-2 pb-1 text-3xs text-muted-foreground">
+                {removalBlockMessage(removalBlock, gt)}
+              </p>
+            )}
+          </MenuPopup>
+        </Menu>
+      )}
+    </div>
   );
 }
 
@@ -123,6 +166,7 @@ export function TeamOverview({
   onAddMembers,
   onDesignWorkflow,
   onDissolveTeam,
+  onRemoveFromTeam,
   onDelete,
   onPause,
   onRun,
@@ -155,12 +199,27 @@ export function TeamOverview({
   onDesignWorkflow?: (() => void) | undefined;
   /** Disbands this team; its agents stay in the workspace as specialists. */
   onDissolveTeam?: (() => void) | undefined;
+  /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
+  onRemoveFromTeam?: ((id: string) => void) | undefined;
   onDelete: (id: string) => void;
   onPause: (id: string) => void;
   onRun: (id: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const confirmRemoveFromTeam = (member: WorkspaceAgent) => {
+    const confirmation = requestConfirmDialog(
+      gt(
+        "Remove {name} from the team?\n{name} leaves this team but is not deleted; it becomes a standalone agent.\nIts workflow links (incoming and outgoing) are removed, and every branch after it in the workflow is removed too.\nAgents downstream may be left without a path back into the team workflow (orphaned).",
+        { name: member.name },
+      ),
+      { variant: "destructive", initialFocus: "cancel" },
+    );
+    if (confirmation === undefined) return;
+    void confirmation.then((confirmed) => {
+      if (confirmed) onRemoveFromTeam?.(member.id);
+    });
+  };
   const [tab, setTab] = useState<OverviewTab>("members");
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -361,18 +420,35 @@ export function TeamOverview({
                     </span>
                   </div>
                 ) : null}
-                {members.map((member) => (
-                  <MemberRow
-                    key={member.id}
-                    member={member}
-                    isLeader={group?.ownerIsUser !== true && member.id === leader?.id}
-                    isDeputy={group?.ownerIsUser === true && member.id === group.deputyId}
-                    onOpen={() => {
-                      setDetailAgentId(member.id);
-                      setDetailsOpen(true);
-                    }}
-                  />
-                ))}
+                {members.map((member) => {
+                  const removalBlock =
+                    group === null
+                      ? null
+                      : agentRemovalBlock({
+                          group,
+                          members,
+                          tasks,
+                          agentId: member.id,
+                        });
+                  return (
+                    <MemberRow
+                      key={member.id}
+                      member={member}
+                      isLeader={group?.ownerIsUser !== true && member.id === leader?.id}
+                      isDeputy={group?.ownerIsUser === true && member.id === group.deputyId}
+                      onOpen={() => {
+                        setDetailAgentId(member.id);
+                        setDetailsOpen(true);
+                      }}
+                      onRemove={
+                        onRemoveFromTeam === undefined || group === null
+                          ? undefined
+                          : () => confirmRemoveFromTeam(member)
+                      }
+                      removalBlock={removalBlock}
+                    />
+                  );
+                })}
               </div>
             ) : tab === "workflow" ? (
               <div className="space-y-3 px-2 pb-3">
