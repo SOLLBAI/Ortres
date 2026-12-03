@@ -506,8 +506,12 @@ function OpenCommandPaletteDialog(props: {
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const addProjectAtPath = useAddProjectAtPath();
   const openProjectFolder = useOpenProjectFolder();
+  // A mount effect opens the picker once; StrictMode's remount must not open a second one.
+  const addProjectIntentOpenedRef = useRef(false);
   const attemptAddProjectIntent = useEffectEvent(async () => {
     if (props.openIntent?.kind !== "add-project") return;
+    if (addProjectIntentOpenedRef.current) return;
+    addProjectIntentOpenedRef.current = true;
     const result = await openProjectFolder();
     if (result !== "fallback") props.setOpen(false);
   });

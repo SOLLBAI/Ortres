@@ -105,6 +105,31 @@ export class ElectronDialog extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronDialog") {}
 
+/**
+ * One native dialog at a time. A second open while one is in flight would stack a second
+ * native window (the New Project double-dialog bug), so it reads as a cancellation instead and
+ * the in-flight dialog keeps serving whoever opened it.
+ */
+const folderDialogInFlight = { open: false };
+
+async function showFolderDialog(
+  input: ElectronDialogPickFolderInput,
+  openDialogOptions: Electron.OpenDialogOptions,
+): Promise<Electron.OpenDialogReturnValue> {
+  if (folderDialogInFlight.open) {
+    return { canceled: true, filePaths: [] };
+  }
+  folderDialogInFlight.open = true;
+  try {
+    return await Option.match(input.owner, {
+      onNone: () => Electron.dialog.showOpenDialog(openDialogOptions),
+      onSome: (owner) => Electron.dialog.showOpenDialog(owner, openDialogOptions),
+    });
+  } finally {
+    folderDialogInFlight.open = false;
+  }
+}
+
 /** @public */
 export const make = ElectronDialog.of({
   pickFolder: Effect.fn("desktop.electron.dialog.pickFolder")(function* (input) {
@@ -125,11 +150,7 @@ export const make = ElectronDialog.of({
       }),
     });
     const result = yield* Effect.tryPromise({
-      try: () =>
-        Option.match(input.owner, {
-          onNone: () => Electron.dialog.showOpenDialog(openDialogOptions),
-          onSome: (owner) => Electron.dialog.showOpenDialog(owner, openDialogOptions),
-        }),
+      try: () => showFolderDialog(input, openDialogOptions),
       catch: (cause) =>
         new ElectronDialogPickFolderError({
           ownerWindowId,
