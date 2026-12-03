@@ -20,17 +20,17 @@ import type { PullRequestListSort } from "./pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequestIcons";
 
 export const INVOLVEMENT_TABS = [
-  { value: "all", label: msg("All", { $context: "pull request filter" }), Icon: LayersIcon },
   {
     value: "reviewing",
-    label: msg("Reviewing", { $context: "pull request filter" }),
+    label: msg("Review requested", { $context: "pull request filter" }),
     Icon: EyeIcon,
   },
   {
     value: "authored",
-    label: msg("Authored", { $context: "pull request filter" }),
+    label: msg("Mine", { $context: "pull request filter" }),
     Icon: PenLineIcon,
   },
+  { value: "all", label: msg("All", { $context: "pull request filter" }), Icon: LayersIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<PullRequestInvolvement>>;
 
 export const STATE_TABS = [

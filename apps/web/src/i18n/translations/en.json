@@ -3711,7 +3711,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3723,7 +3726,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -13632,5 +13638,21 @@
   "b7df38b7d8792d78": "Open guide",
   "9e91e9a77b664e4e": "Could not start a review guide",
   "c1692931bd34d5bb": "Switch harness",
-  "c7682bb1428a887a": "Switch harness"
+  "c7682bb1428a887a": "Switch harness",
+  "c88d830d287812b6": "{count, plural, one {# new update} other {# new updates}}",
+  "749b73d6f54898ff": "Review requested",
+  "ea61d89f95d627c6": "Mine",
+  "9a88f2c650ccc700": "Backlog",
+  "45c3f12fa555f379": "Search tasks",
+  "f226bc26f41d3c25": "Task calendar",
+  "1e38c2cbccf1b0aa": "Month",
+  "f3355cbf7c7fd067": "Agenda",
+  "3b5c47a544990370": "All statuses",
+  "3a47c1420ef44a91": "All agents",
+  "9f67886c07095cbe": "No scheduled tasks in this project yet.",
+  "16e84c4a245c1d46": "Unscheduled",
+  "16e91a8bd50dfbfb": "Every task has a place on the calendar.",
+  "92f73967f88149f0": "Execution history",
+  "70a4feb915c75d36": "No updates yet.",
+  "0c53fef866977e24": "Board"
 }

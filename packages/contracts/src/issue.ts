@@ -17,6 +17,7 @@ import {
   PullRequestReactionContent,
   PullRequestState,
 } from "./pullRequest.ts";
+import { ListPollMetadata } from "./listDelta.ts";
 
 /**
  * Which tracker an issue lives in. Git hosts reuse their `SourceControlProviderKind` spelling
@@ -130,6 +131,29 @@ export const IssueListEntry = Schema.Struct({
   projectTitle: TrimmedNonEmptyString,
 });
 export type IssueListEntry = typeof IssueListEntry.Type;
+
+/** Stable identity of one row, for delta removals and client-side merging. */
+export const IssueListEntryIdentity = Schema.Struct({
+  projectId: ProjectId,
+  tracker: IssueTrackerKind,
+  host: TrimmedNonEmptyString,
+  scope: TrimmedNonEmptyString,
+  key: TrimmedNonEmptyString,
+});
+export type IssueListEntryIdentity = typeof IssueListEntryIdentity.Type;
+
+/**
+ * What changed between two snapshots of one list. `reset` means the caller's `since` was too old
+ * (or absent), so `added` is the whole list and the client must replace what it held.
+ */
+export const IssueListDelta = Schema.Struct({
+  version: NonNegativeInt,
+  reset: Schema.Boolean,
+  added: Schema.Array(IssueListEntry),
+  updated: Schema.Array(IssueListEntry),
+  removed: Schema.Array(IssueListEntryIdentity),
+});
+export type IssueListDelta = typeof IssueListDelta.Type;
 
 export const IssueComment = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -306,6 +330,8 @@ export const IssueListInput = Schema.Struct({
   assignee: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
   /** Absent means `updated`. */
   sort: Schema.optional(IssueListSort),
+  /** The snapshot the caller already holds; an unchanged list answers with no rows. */
+  since: Schema.optional(NonNegativeInt),
 });
 export type IssueListInput = typeof IssueListInput.Type;
 
@@ -342,6 +368,9 @@ export const IssueListResult = Schema.Struct({
    * bound in settings is named nowhere else. Absent from servers that predate it.
    */
   scopes: Schema.optional(Schema.Array(IssueScopeRef)),
+  /** Present on first-page reads; absent on continuation pages. */
+  delta: Schema.optional(IssueListDelta),
+  poll: Schema.optional(ListPollMetadata),
 });
 export type IssueListResult = typeof IssueListResult.Type;
 

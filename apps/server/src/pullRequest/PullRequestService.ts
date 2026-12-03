@@ -19,6 +19,7 @@ import {
   PullRequestOperationError,
   PullRequestUnavailableError,
   resolvePullRequestAuthorFilter,
+  LIST_POLL_INTERVAL_MS,
   type OrchestrationProjectShell,
   type ProjectId,
   type PullRequestAction,
@@ -39,6 +40,7 @@ import {
   type PullRequestInvalidateInput,
   type PullRequestReportStateInput,
   type PullRequestListEntry,
+  type PullRequestListEntryIdentity,
   type PullRequestListFilters,
   type PullRequestListInput,
   type PullRequestListProjectError,
@@ -75,6 +77,7 @@ import {
   type SourceControlProviderInfo,
   SourceControlProviderKind,
   type ThreadPullRequestKey,
+  type PullRequestListDelta,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
@@ -103,6 +106,7 @@ import * as PullRequestReadCache from "./PullRequestReadCache.ts";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
 import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
+import { ListDeltaTracker } from "../listDelta.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
@@ -120,8 +124,8 @@ function supersedesReading(current: PullRequestReading | undefined, next: PullRe
   return (next.observedAt ?? -Infinity) >= (current.observedAt ?? -Infinity);
 }
 
-// Providers request one extra row; 99 stays within GitHub/GitLab's 100-row API limit.
-const DEFAULT_REPOSITORY_LIST_LIMIT = 99;
+// Providers request one extra row; 10 keeps the first page small and the probe within API limits.
+const DEFAULT_REPOSITORY_LIST_LIMIT = 10;
 const REPOSITORY_CONCURRENCY = 12;
 const REPOSITORY_SEARCH_CHUNK = 100;
 const FILTERED_LIST_READS = 5;
@@ -822,6 +826,16 @@ export const make = Effect.gen(function* () {
   const filesViewedStore = yield* PullRequestFilesViewed.PullRequestFilesViewedRepository;
   const readCache = yield* PullRequestReadCache.PullRequestReadCache;
   const clock = yield* Clock.Clock;
+  const listDeltas = new ListDeltaTracker<PullRequestListEntry, PullRequestListEntryIdentity>(
+    (entry) =>
+      `${entry.projectId}\u0000${entry.host.toLowerCase()}\u0000${entry.repository.toLowerCase()}\u0000${entry.number}`,
+    (entry) => ({
+      projectId: entry.projectId,
+      host: entry.host,
+      repository: entry.repository,
+      number: entry.number,
+    }),
+  );
 
   /**
    * Where each project's remote is served from, by the remote's recognised base URL: a remote no
@@ -3381,9 +3395,10 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
     },
   );
-  const list: PullRequestService["Service"]["list"] = (input) => {
-    const key = JSON.stringify([
-      listingsEpoch,
+  const list: PullRequestService["Service"]["list"] = Effect.fn("PullRequestService.list")((
+    input,
+  ) => {
+    const keyParts = [
       input.state,
       input.involvement ?? null,
       input.filters === undefined
@@ -3404,15 +3419,41 @@ export const make = Effect.gen(function* () {
       input.cursors === undefined
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
-    ]);
+    ];
+    const key = JSON.stringify([listingsEpoch, ...keyParts]);
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
+    const read = Cache.get(listCache, key).pipe(
       Effect.catchCauseIf(
         (cause) => Cause.hasInterruptsOnly(cause),
         (_cause) => Cache.get(listCache, key),
       ),
     );
-  };
+    if (input.cursors !== undefined) return read;
+    const deltaKey = JSON.stringify(keyParts);
+    return read.pipe(
+      Effect.map((result): PullRequestListResult => {
+        const tracked = listDeltas.observe(deltaKey, result.entries, input.since);
+        const delta: PullRequestListDelta = {
+          version: tracked.version,
+          reset: tracked.delta.reset,
+          added: [...tracked.delta.added],
+          updated: [...tracked.delta.updated],
+          removed: [...tracked.delta.removed],
+        };
+        return {
+          ...result,
+          entries: tracked.entries,
+          delta,
+          poll: {
+            version: tracked.version,
+            notModified: tracked.notModified,
+            intervalMs: LIST_POLL_INTERVAL_MS,
+            etag: `W/"${tracked.version}"`,
+          },
+        };
+      }),
+    );
+  });
 
   const checksCache = yield* Cache.makeWith(
     (key: string) => {

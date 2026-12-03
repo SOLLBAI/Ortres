@@ -14,6 +14,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { SourceControlProviderKind } from "./sourceControl.ts";
+import { ListPollMetadata } from "./listDelta.ts";
 
 export const PullRequestInvolvement = Schema.Literals(["all", "reviewing", "authored"]);
 export type PullRequestInvolvement = typeof PullRequestInvolvement.Type;
@@ -395,6 +396,28 @@ export const PullRequestListEntry = Schema.Struct({
 });
 export type PullRequestListEntry = typeof PullRequestListEntry.Type;
 
+/** Stable identity of one row, for delta removals and client-side merging. */
+export const PullRequestListEntryIdentity = Schema.Struct({
+  projectId: ProjectId,
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+  number: PositiveInt,
+});
+export type PullRequestListEntryIdentity = typeof PullRequestListEntryIdentity.Type;
+
+/**
+ * What changed between two snapshots of one list. `reset` means the caller's `since` was too old
+ * (or absent), so `added` is the whole list and the client must replace what it held.
+ */
+export const PullRequestListDelta = Schema.Struct({
+  version: NonNegativeInt,
+  reset: Schema.Boolean,
+  added: Schema.Array(PullRequestListEntry),
+  updated: Schema.Array(PullRequestListEntry),
+  removed: Schema.Array(PullRequestListEntryIdentity),
+});
+export type PullRequestListDelta = typeof PullRequestListDelta.Type;
+
 export const PullRequestListCursors = Schema.Record(
   TrimmedNonEmptyString,
   TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
@@ -415,6 +438,8 @@ export const PullRequestListInput = Schema.Struct({
   limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
   cursors: Schema.optional(PullRequestListCursors),
   query: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /** The snapshot the caller already holds; an unchanged list answers with no rows. */
+  since: Schema.optional(NonNegativeInt),
 });
 export type PullRequestListInput = typeof PullRequestListInput.Type;
 
@@ -447,6 +472,9 @@ export const PullRequestListResult = Schema.Struct({
   errors: Schema.Array(PullRequestListProjectError),
   truncated: Schema.Boolean,
   nextCursors: PullRequestListCursors,
+  /** Present on first-page reads; absent on continuation pages. */
+  delta: Schema.optional(PullRequestListDelta),
+  poll: Schema.optional(ListPollMetadata),
 });
 export type PullRequestListResult = typeof PullRequestListResult.Type;
 

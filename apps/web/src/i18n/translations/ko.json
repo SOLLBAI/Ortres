@@ -3708,7 +3708,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "(이 페이지를 연 컴퓨터)"],
+      "c": [
+        " ",
+        "(이 페이지를 연 컴퓨터)"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -3720,7 +3723,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· 실행하는 사람이 이 액세스 권한을 얻습니다"],
+      "c": [
+        " ",
+        "· 실행하는 사람이 이 액세스 권한을 얻습니다"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -13570,5 +13576,21 @@
   "b7df38b7d8792d78": "가이드 열기",
   "9e91e9a77b664e4e": "검토 가이드를 시작할 수 없습니다",
   "c1692931bd34d5bb": "하네스 전환",
-  "c7682bb1428a887a": "하네스 전환"
+  "c7682bb1428a887a": "하네스 전환",
+  "c88d830d287812b6": "{count, plural, one {# new update} other {# new updates}}",
+  "749b73d6f54898ff": "Review requested",
+  "ea61d89f95d627c6": "Mine",
+  "9a88f2c650ccc700": "Backlog",
+  "45c3f12fa555f379": "Search tasks",
+  "f226bc26f41d3c25": "Task calendar",
+  "1e38c2cbccf1b0aa": "Month",
+  "f3355cbf7c7fd067": "Agenda",
+  "3b5c47a544990370": "All statuses",
+  "3a47c1420ef44a91": "All agents",
+  "9f67886c07095cbe": "No scheduled tasks in this project yet.",
+  "16e84c4a245c1d46": "Unscheduled",
+  "16e91a8bd50dfbfb": "Every task has a place on the calendar.",
+  "92f73967f88149f0": "Execution history",
+  "70a4feb915c75d36": "No updates yet.",
+  "0c53fef866977e24": "Board"
 }
