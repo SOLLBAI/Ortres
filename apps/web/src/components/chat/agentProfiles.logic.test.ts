@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   agentProfilePrefill,
-  providerIgnoresAgentProfileInstructions,
   resolveAgentProfileHint,
   selectableAgentProfiles,
 } from "./agentProfiles.logic";
@@ -24,15 +23,6 @@ function profile(id: string, overrides: Partial<AgentProfile> = {}): AgentProfil
 }
 
 describe("agent profile helpers", () => {
-  it("flags only the drivers that drop app context", () => {
-    for (const driver of ["cursor", "muse", "omp", "opencode", "pi"]) {
-      expect(providerIgnoresAgentProfileInstructions(driver)).toBe(true);
-    }
-    for (const driver of ["codex", "claudeAgent", "acp", "grok"]) {
-      expect(providerIgnoresAgentProfileInstructions(driver)).toBe(false);
-    }
-  });
-
   it("lists only unarchived profiles", () => {
     const active = profile("reviewer");
     const archived = profile("old", { archivedAt: "2026-02-01T00:00:00.000Z" } as never);

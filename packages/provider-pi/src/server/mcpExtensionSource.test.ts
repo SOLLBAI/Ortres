@@ -8,7 +8,11 @@ import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import { PI_T3_GATEWAY_EXTENSION_SOURCE } from "./gatewayExtensionSource.ts";
-import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_AGENT_INSTRUCTIONS_COMMAND,
+  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
@@ -827,5 +831,61 @@ describe("Pi T3 gateway provider registration", () => {
     ]);
     const { T3_GATEWAY_TOKEN: _token, ...withoutToken } = env;
     assert.deepEqual(await registrations(source, withoutToken), []);
+  });
+});
+
+describe("Pi agent profile", () => {
+  const profile = "<agent_profile>Only flag real bugs.\nNo nits.</agent_profile>";
+
+  it("adds the instructions T3 sets to the orchestration guidance until T3 clears them", async () => {
+    const bridge = await loadMcpBridge();
+    const setInstructions = bridge.commands.get(PI_T3_AGENT_INSTRUCTIONS_COMMAND)!;
+    const systemPrompt = async () =>
+      (
+        await bridge.handlers.get("before_agent_start")!(
+          { systemPrompt: "base" },
+          { ui: { notify: assert.fail } },
+        )
+      )?.systemPrompt ?? "";
+
+    assert.notInclude(await systemPrompt(), "agent_profile");
+    await setInstructions(JSON.stringify(profile));
+    assert.include(await systemPrompt(), "orchestrator_capabilities");
+    assert.include(await systemPrompt(), profile);
+    await setInstructions("");
+    assert.notInclude(await systemPrompt(), "agent_profile");
+  });
+
+  it("still adds them when T3's MCP server is unavailable", async () => {
+    const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+    const commands = new Map<string, CommandHandler>();
+    const source = NodeModule.stripTypeScriptTypes(
+      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+        "export default async function",
+        "async function",
+      ),
+    );
+    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+      process: { env: {}, argv: [] },
+      pi: {
+        on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) =>
+          handlers.set(name, handler),
+        registerCommand: (name: string, options: { handler: CommandHandler }) =>
+          commands.set(name, options.handler),
+        getCommands: () => [],
+      },
+    });
+    const start = (systemPromptOptions?: { sections: Record<string, string> }) =>
+      handlers.get("before_agent_start")!(
+        { systemPrompt: "base", systemPromptOptions },
+        { isProjectTrusted: () => true, ui: { notify: assert.fail } },
+      );
+
+    assert.isUndefined(await start());
+    await commands.get(PI_T3_AGENT_INSTRUCTIONS_COMMAND)!(JSON.stringify(profile));
+    assert.deepEqual(await start(), { systemPrompt: `base\n\n${profile}` });
+    const sections: Record<string, string> = {};
+    assert.isUndefined(await start({ sections }), "a section leaves the rest of Pi's prompt alone");
+    assert.deepEqual(sections, { t3_code_agent_profile: profile });
   });
 });

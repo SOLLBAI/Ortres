@@ -278,7 +278,6 @@ export function ComposerControlsBar(props: {
         <AgentProfilePicker
           environmentId={environmentId}
           draftId={draftId}
-          selectedProvider={selectedProvider}
           instanceEntries={providerInstanceEntries}
           size={controlSize}
           hidden={composerControlsHidden}

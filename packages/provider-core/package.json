@@ -19,6 +19,10 @@
       "types": "./src/server/inferenceGateway.ts",
       "import": "./src/server/inferenceGateway.ts"
     },
+    "./server/appContext": {
+      "types": "./src/server/appContext.ts",
+      "import": "./src/server/appContext.ts"
+    },
     "./server/attachmentPrompt": {
       "types": "./src/server/attachmentPrompt.ts",
       "import": "./src/server/attachmentPrompt.ts"

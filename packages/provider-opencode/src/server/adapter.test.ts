@@ -197,6 +197,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     readonly options?: ReadonlyArray<ProviderOptionSelection>;
     readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
     readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+    readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
   } = {},
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -293,6 +294,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
       },
       modelSelection: { ...modelSelection, model: continuation?.model ?? modelSelection.model },
       runtimePolicy: turnPolicy,
+      ...(turnSettings.appContext === undefined ? {} : { appContext: turnSettings.appContext }),
     });
   return {
     ...trackProviderTurns(runtime),
@@ -3738,7 +3740,14 @@ describe("OpenCodeAdapterV2", () => {
           },
         },
         {},
-        { options: [{ id: "variant", value: "high" }], interactionMode: "plan" },
+        {
+          options: [{ id: "variant", value: "high" }],
+          interactionMode: "plan",
+          appContext: [
+            { key: "agent_profile", text: "Only flag real bugs.", trusted: true },
+            { key: "mcp_app_item-1", text: "Pressed: blue" },
+          ],
+        },
       );
       yield* harness.startTurn();
       const turn = yield* harness.awaitLatestTurn();
@@ -3760,6 +3769,8 @@ describe("OpenCodeAdapterV2", () => {
       assert.equal(start?.agent, "plan");
       assert.equal(start?.variant, "high");
       assert.include(start?.system ?? "", "OpenCode");
+      assert.include(start?.system ?? "", "<agent_profile>Only flag real bugs.</agent_profile>");
+      assert.notInclude(start?.system ?? "", "Pressed: blue");
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },

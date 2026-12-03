@@ -1000,9 +1000,9 @@ describe("CursorAdapterV2", () => {
                   : Effect.sync(() => void rewoundAfter.push(runId)),
               send: (input) =>
                 Effect.sync(() => {
-                  sentMessages.push(
-                    typeof input.message === "string" ? input.message : input.message.text,
-                  );
+                  const text =
+                    typeof input.message === "string" ? input.message : input.message.text;
+                  sentMessages.push(text);
                   const runId = `native-cursor-run-${sentMessages.length}`;
                   const status = nextRunStatus;
                   const summaryCompleted = nextSummaryCompleted;
@@ -1012,11 +1012,16 @@ describe("CursorAdapterV2", () => {
                     agentId,
                     runId,
                     wait: Effect.gen(function* () {
+                      // The SDK echoes the text it was sent, instructions included.
+                      yield* input.onDelta!({
+                        type: "user-message-appended",
+                        userMessage: { type: "user_message", session_id: agentId, text },
+                      });
                       if (summaryCompleted !== undefined) {
                         yield* input.onDelta!({
                           type: "summary-completed",
                           ...summaryCompleted,
-                        }).pipe(Effect.orDie);
+                        });
                       }
                       return {
                         id: runId,
@@ -1026,7 +1031,7 @@ describe("CursorAdapterV2", () => {
                         model: { id: input.options?.model?.id ?? "composer-2.5" },
                         durationMs: 1,
                       };
-                    }),
+                    }).pipe(Effect.orDie),
                     cancel: Effect.void,
                   };
                 }),
@@ -1073,6 +1078,7 @@ describe("CursorAdapterV2", () => {
       // Starts at run 5: a conversation from before device instructions existed, now resumed.
       let runOrdinal = 4;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
+      let lastEvents: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> = [];
       const send = Effect.fnUntraced(function* (
         compact = false,
         nativeThreadHasTurns?: boolean,
@@ -1080,6 +1086,7 @@ describe("CursorAdapterV2", () => {
           readonly model?: string;
           readonly status?: "finished" | "error";
           readonly summaryCompleted?: { readonly failed?: boolean };
+          readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
         },
       ) {
         runOrdinal += 1;
@@ -1106,12 +1113,14 @@ describe("CursorAdapterV2", () => {
             text: "Open the app.",
             attachments: [],
           },
+          ...(options?.appContext === undefined ? {} : { appContext: options.appContext }),
         };
         yield* compact ? runtime.compactThread!(turnInput) : runtime.startTurn(turnInput);
         const events = yield* runtime.events.pipe(
           Stream.takeUntil((event) => event.type === "turn.terminal"),
           Stream.runCollect,
         );
+        lastEvents = events;
         const providerTurn = events.findLast((event) => event.type === "provider_turn.updated");
         if (providerTurn?.type === "provider_turn.updated")
           lastProviderTurn = providerTurn.providerTurn;
@@ -1252,6 +1261,42 @@ describe("CursorAdapterV2", () => {
         yield* send(false, false, { model: "gemini-4-neon" }),
         told(true, true, true),
         "the fresh agent after a rollback has been told nothing",
+      );
+
+      const note = { key: "mcp_app_item-1", text: "Pressed: blue" };
+      const withProfile = (instructions: string) => ({
+        model: "gemini-4-neon",
+        appContext: [{ key: "agent_profile", text: instructions, trusted: true }, note],
+      });
+      yield* send(false, undefined, withProfile("Only flag real bugs."));
+      assert.include(sentMessages.at(-1)!, "<agent_profile>Only flag real bugs.</agent_profile>");
+      assert.notInclude(sentMessages.at(-1)!, "Pressed: blue");
+      assert.notInclude(
+        JSON.stringify(lastEvents),
+        "Only flag real bugs.",
+        "the profile never reaches what the app shows",
+      );
+      yield* send(false, undefined, withProfile("Only flag real bugs."));
+      assert.notInclude(
+        sentMessages.at(-1)!,
+        "<agent_profile>",
+        "a delivered profile is not resent",
+      );
+      yield* send(false, undefined, withProfile("Only flag security bugs."));
+      assert.include(
+        sentMessages.at(-1)!,
+        "<agent_profile>Only flag security bugs.</agent_profile>",
+        "an edited profile is sent again",
+      );
+      yield* send(false, undefined, {
+        ...withProfile("Only flag security bugs."),
+        summaryCompleted: {},
+      });
+      yield* send(false, undefined, withProfile("Only flag security bugs."));
+      assert.include(
+        sentMessages.at(-1)!,
+        "<agent_profile>Only flag security bugs.</agent_profile>",
+        "compaction drops the delivered profile",
       );
     }).pipe(
       Effect.scoped,
