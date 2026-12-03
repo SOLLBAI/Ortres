@@ -11,6 +11,17 @@ export function isTerminalCloseConfirmPending(): boolean {
   return pendingConfirmations > 0;
 }
 
+/** Runs `close` once the user agrees to close every terminal in `labels`; no terminals needs no consent. */
+export async function closeTerminalsAfterConfirm(
+  labels: readonly string[],
+  close: () => void,
+): Promise<boolean> {
+  const [first, ...rest] = labels;
+  if (first !== undefined && !(await confirmTerminalClose([first, ...rest]))) return false;
+  close();
+  return true;
+}
+
 export async function confirmTerminalClose(
   labels: readonly [string, ...string[]],
 ): Promise<boolean> {

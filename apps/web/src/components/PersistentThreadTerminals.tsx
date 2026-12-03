@@ -7,11 +7,12 @@ import {
 } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
-import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { getTerminalLabel, resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
 import { memo, useEffect } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { closeTerminalsAfterConfirm } from "../lib/terminalCloseConfirm";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 import { focusActiveDrawerTerminal, focusTerminal } from "../lib/terminalFocus";
 import { cn } from "~/lib/utils";
@@ -229,11 +230,20 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
           onNewTerminal={createNewTerminal}
           onRequestCloseAll={() => {
             if (!canOperateTerminal) return;
-            for (const terminalId of terminalUiState.terminalIds) {
-              terminalActions.closeTerminalSession(terminalId, threadRef);
-            }
-            setTerminalOpen(threadRef, false);
-            focusActiveDrawerTerminal(threadRef);
+            const terminalIds = terminalUiState.terminalIds;
+            void closeTerminalsAfterConfirm(
+              terminalIds.map(
+                (terminalId) =>
+                  terminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, messages),
+              ),
+              () => {
+                for (const terminalId of terminalIds) {
+                  terminalActions.closeTerminalSession(terminalId, threadRef);
+                }
+                setTerminalOpen(threadRef, false);
+                focusActiveDrawerTerminal(threadRef);
+              },
+            );
           }}
           splitShortcutLabel={visible ? splitShortcutLabel : undefined}
           splitVerticalShortcutLabel={visible ? splitVerticalShortcutLabel : undefined}
