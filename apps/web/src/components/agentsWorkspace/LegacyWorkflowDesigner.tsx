@@ -11,6 +11,8 @@ import {
   ListTodoIcon,
   MaximizeIcon,
   MinimizeIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
   PlusIcon,
   RotateCcwIcon,
   SearchIcon,
@@ -27,6 +29,7 @@ import { msg, T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useNavigate } from "@tanstack/react-router";
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -90,6 +93,8 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
   const gt = useGT();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
   const [query, setQuery] = useState("");
+  const [railOpen, setRailOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const navigate = useNavigate();
   const { project, workspace, providerOptions } = useAgentsWorkspaceContext();
 
@@ -118,6 +123,12 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
       updatedAt: new Date().toISOString(),
     }));
   };
+
+  // The saved viewport can leave most of a large team off screen; fit it on open instead.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => canvasRef.current?.fit());
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -225,7 +236,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
       <div className="flex h-full min-h-0 flex-col">
         <div className="flex min-h-0 flex-1">
           <aside
-            className="flex w-64 shrink-0 flex-col bg-background"
+            className={cn("flex w-64 shrink-0 flex-col bg-background", !railOpen && "hidden")}
             style={{ borderRight: PANEL_BORDER }}
           >
             <div className="border-b border-border p-2.5">
@@ -409,6 +420,22 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
 
           <main className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="flex flex-wrap items-center gap-1 border-b border-border bg-background px-2 py-1.5">
+              <ToolButton
+                active={railOpen}
+                label={gt("Agents")}
+                onClick={() => setRailOpen(!railOpen)}
+              >
+                <PanelLeftIcon className="size-3.5" />
+              </ToolButton>
+              <ToolButton
+                active={inspectorOpen}
+                disabled={!workspace.activeAgent}
+                label={gt("Inspector")}
+                onClick={() => setInspectorOpen(!inspectorOpen)}
+              >
+                <PanelRightIcon className="size-3.5" />
+              </ToolButton>
+              <span className="mx-1 h-4 w-px bg-muted" />
               <ToolButton disabled={!workspace.activeAgent} label={gt("Child")} onClick={addChild}>
                 <BotIcon className="size-3.5" />
               </ToolButton>
@@ -564,7 +591,7 @@ export function LegacyWorkflowDesigner({ onClose }: { onClose: () => void }) {
               </span>
             </div>
           </main>
-          {workspace.activeAgent === null ? null : (
+          {workspace.activeAgent === null || !inspectorOpen ? null : (
             <AgentPromptPanel
               key={workspace.activeAgent.id}
               name={workspace.activeAgent.name}
