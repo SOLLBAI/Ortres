@@ -13606,5 +13606,15 @@
   "3d622e3456f15c5e": "parts",
   "100652b3131b224d": "Waiting for confirmation",
   "508e5018f370ee43": "No workflow yet",
-  "0d2e96aa6b71d0ed": "Design a workflow to connect this team's agents."
+  "0d2e96aa6b71d0ed": "Design a workflow to connect this team's agents.",
+  "fc2536bd6051c997": "Avatar",
+  "c86d263d2fb5f854": "New agent team",
+  "bbea31ed403820c9": "New agent team",
+  "e47ac31fb8a680a0": "Use {emoji} as the avatar",
+  "c61dc350b8516869": "Upload an avatar image",
+  "3b94d2f786e8ad58": "Upload image",
+  "e3a0d3816605fbe0": "That image could not be read.",
+  "4dcf4f5e9c3eaa8f": "Change team avatar",
+  "19407540f2ae6a08": "Team avatar",
+  "eccd4c6ff864466c": "Pick an emoji or upload an image for this team."
 }

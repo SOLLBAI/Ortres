@@ -35,6 +35,7 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { cn } from "~/lib/utils";
+import { isImageAvatar } from "./avatar";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
@@ -163,10 +164,19 @@ function AgentCard({
       />
       <div className="flex min-w-0 items-start gap-2 px-3 pt-2">
         <span
-          className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg text-3xs font-semibold text-foreground"
+          className={cn(
+            "mt-0.5 grid size-7 shrink-0 place-items-center overflow-hidden text-3xs font-semibold text-foreground",
+            agent.avatar === undefined ? "rounded-lg" : "rounded-full",
+          )}
           style={{ backgroundColor: `color-mix(in srgb, ${agent.color} 28%, var(--card))` }}
         >
-          {agent.name.slice(0, 2).toUpperCase()}
+          {agent.avatar === undefined ? (
+            agent.name.slice(0, 2).toUpperCase()
+          ) : isImageAvatar(agent.avatar) ? (
+            <img src={agent.avatar} alt="" className="size-full object-cover" />
+          ) : (
+            <span className="text-base">{agent.avatar}</span>
+          )}
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">

@@ -183,6 +183,7 @@ function AgentsWorkspaceLayout() {
         kind: "group" as const,
         id: group.id,
         name: group.name,
+        avatar: group.avatar,
         subtitle: `${groupMembers.length} ${gt("members")} • ${taskCount} ${gt("tasks")}`,
         color: group.color,
         status: teamStatus(groupMembers),
@@ -199,6 +200,7 @@ function AgentsWorkspaceLayout() {
         kind: "agent" as const,
         id: candidate.id,
         name: candidate.name,
+        avatar: candidate.avatar,
         subtitle: `${candidate.role} • ${candidate.providerLabel}`,
         color: candidate.color,
         status: candidate.status,
@@ -337,6 +339,7 @@ function AgentsWorkspaceLayout() {
                 <AgentAvatar
                   name={isGroup ? (activeGroup?.name ?? "") : (agent?.name ?? "")}
                   color={activeGroup?.color ?? agent?.color ?? "var(--primary)"}
+                  avatar={isGroup ? activeGroup?.avatar : agent?.avatar}
                   square={isGroup}
                 />
                 <div className="min-w-0 flex-1">
@@ -514,6 +517,7 @@ function AgentsWorkspaceLayout() {
                 onClose={() => setOverviewPreference(false)}
                 onSetInspectorTab={workspace.setInspectorTab}
                 onUpdateAgent={(id, patch) => workspace.updateAgent(id, patch)}
+                onUpdateGroup={(id, patch) => workspace.updateGroup(id, patch)}
                 onAddMessage={(id, text) => {
                   workspace.addMessage(id, text, "user");
                   workspace.addMessage(
