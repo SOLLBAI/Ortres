@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isListedSettledThread,
+  nextOlderSettledPages,
+  olderSettledScopesOf,
   settledShelfFrontier,
   sortOlderSettledScopes,
   unloadedOlderSettledCount,
@@ -99,6 +101,32 @@ export function useOlderSettledShelfGrowth(
 }
 
 /**
+ * A project folder's older settled threads. Each `loadMore` mounts the next page of every
+ * environment; a closed folder mounts none, so a reconnect reads none.
+ */
+export function useFolderOlderSettledPages(input: {
+  readonly projects: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  }>;
+  readonly expanded: boolean;
+}) {
+  const shelf = useOlderSettledShelf({
+    scopes: olderSettledScopesOf(input.projects),
+    expanded: input.expanded,
+    visibleCount: 0,
+  });
+  return {
+    loading: shelf.loading,
+    failed: shelf.failed,
+    loadMore: () => {
+      shelf.retry();
+      shelf.grow(nextOlderSettledPages(shelf.pages, shelf.environments));
+    },
+  };
+}
+
+/**
  * Threads of these projects that this client does not hold (older settled threads), for counts
  * shown outside the shelf, such as a removal confirm.
  */
@@ -109,12 +137,9 @@ export function readUnloadedThreadCount(
   return unloadedOlderSettledCount({
     olderSettled: (environmentId) =>
       appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId)),
-    scopes: [...new Set(members.map((member) => member.environmentId))].map((environmentId) => ({
-      environmentId,
-      projectIds: members.flatMap((member) =>
-        member.environmentId === environmentId ? [member.id] : [],
-      ),
-    })),
+    scopes: olderSettledScopesOf(
+      members.map((member) => ({ environmentId: member.environmentId, projectId: member.id })),
+    ),
     threads: threads.filter((thread) =>
       members.some(
         (member) => member.environmentId === thread.environmentId && member.id === thread.projectId,

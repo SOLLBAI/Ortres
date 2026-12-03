@@ -219,6 +219,36 @@ export function wantedOlderSettledPages(input: {
 }
 
 /**
+ * The pages a project folder reads on one press: one more for every environment that can still
+ * load, so a folder spanning environments never spends a press on one with nothing older.
+ */
+export function nextOlderSettledPages(
+  requested: ReadonlyMap<EnvironmentId, number>,
+  environments: ReadonlyMap<EnvironmentId, OlderSettledShelfEnvironment>,
+): ReadonlyMap<EnvironmentId, number> {
+  let next: Map<EnvironmentId, number> | null = null;
+  for (const [environmentId, { older, pages }] of environments) {
+    if (older === null || pages.status !== "ready" || pages.frontier === null) continue;
+    next ??= new Map(requested);
+    next.set(environmentId, (requested.get(environmentId) ?? 0) + 1);
+  }
+  return next ?? requested;
+}
+
+/** One scope per environment for these projects. */
+export function olderSettledScopesOf(
+  projects: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly projectId: ProjectId }>,
+): ReadonlyArray<OlderSettledScope> {
+  const byEnvironment = new Map<EnvironmentId, ProjectId[]>();
+  for (const { environmentId, projectId } of projects) {
+    const projectIds = byEnvironment.get(environmentId);
+    if (projectIds === undefined) byEnvironment.set(environmentId, [projectId]);
+    else projectIds.push(projectId);
+  }
+  return [...byEnvironment].map(([environmentId, projectIds]) => ({ environmentId, projectIds }));
+}
+
+/**
  * Shells that omit older settled threads (`omitOlderSettled`) name the cut and count what they left
  * out. These atoms keep those counts current and read older threads in pages for the Settled shelf.
  */

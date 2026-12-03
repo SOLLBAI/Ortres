@@ -16,6 +16,13 @@ export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const T3_PI_TOOL_PROFILE_ENV = "T3_PI_TOOL_PROFILE";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_AGENT_INSTRUCTIONS_COMMAND = "t3-agent-instructions";
+
+/** JSON keeps the instructions' newlines in a one-line slash command; empty clears them. */
+export function piAgentInstructionsCommand(instructions: string): string {
+  const command = `/${PI_T3_AGENT_INSTRUCTIONS_COMMAND}`;
+  return instructions === "" ? command : `${command} ${JSON.stringify(instructions)}`;
+}
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -37,6 +44,7 @@ const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRU
 const LEAN_ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_LEAN_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const AGENT_INSTRUCTIONS_COMMAND = ${JSON.stringify(PI_T3_AGENT_INSTRUCTIONS_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -275,14 +283,24 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // replacement reruns this factory without project_trust, and T3 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
   let projectTrustChecked = false;
-  pi.on("before_agent_start", (_event, ctx) => {
-    if (projectTrustChecked) return;
-    projectTrustChecked = true;
-    if (ctx.isProjectTrusted() || process.argv.some((arg) => arg === "--no-approve" || arg === "-na")) return;
-    ctx.ui.notify(
-      \`Pi did not load project settings, extensions, skills, prompts, MCP servers or system prompt files for \${ctx.cwd} because the folder is not trusted. To load them, run the configured Pi binary there with the same PI_CODING_AGENT_DIR (if set), trust the folder or its parent with /trust, then start a new thread in that same worktree. To trust every project, add --approve to Pi's launch arguments in M3 Code settings; to keep them off without this notice, add --no-approve.\`,
-      "warning",
-    );
+  pi.on("before_agent_start", (event, ctx) => {
+    if (!projectTrustChecked) {
+      projectTrustChecked = true;
+      if (!ctx.isProjectTrusted() && !process.argv.some((arg) => arg === "--no-approve" || arg === "-na"))
+        ctx.ui.notify(
+          \`Pi did not load project settings, extensions, skills, prompts, MCP servers or system prompt files for \${ctx.cwd} because the folder is not trusted. To load them, run the configured Pi binary there with the same PI_CODING_AGENT_DIR (if set), trust the folder or its parent with /trust, then start a new thread in that same worktree. To trust every project, add --approve to Pi's launch arguments in M3 Code settings; to keep them off without this notice, add --no-approve.\`,
+          "warning",
+        );
+    }
+    // Without T3's MCP server the orchestration guidance below is never registered.
+    if (!agentInstructions || orchestrationCarriesAgentInstructions) return;
+    const sections = event.systemPromptOptions?.sections;
+    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
+      // A full prompt override bypasses Pi's later section rendering.
+      sections.t3_code_agent_profile = agentInstructions;
+      return;
+    }
+    return { systemPrompt: event.systemPrompt + "\\n\\n" + agentInstructions };
   });
 
   // Keep skill chips in the request. Pi expands only one leading /skill:
@@ -324,6 +342,17 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     description: "Set the service tier M3 Code sends with provider requests",
     handler: async (args) => {
       serviceTier = args.trim() || undefined;
+    },
+  });
+
+  // The thread's agent profile, which T3 sets before each turn as JSON so newlines survive.
+  let agentInstructions = "";
+  let orchestrationCarriesAgentInstructions = false;
+  pi.registerCommand(AGENT_INSTRUCTIONS_COMMAND, {
+    description: "Set the agent profile instructions M3 Code adds to the system prompt",
+    handler: async (args) => {
+      const encoded = args.trim();
+      agentInstructions = encoded ? String(JSON.parse(encoded)) : "";
     },
   });
 
@@ -570,11 +599,16 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Keep guidance in the system prompt so leading slash commands still expand.
+  orchestrationCarriesAgentInstructions = true;
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
     const baseInstructions =
       env(TOOL_PROFILE_ENV) === "lean" ? LEAN_ORCHESTRATION_INSTRUCTIONS : ORCHESTRATION_INSTRUCTIONS;
-    const instructions = baseInstructions + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS;
+    const instructions =
+      baseInstructions +
+      "\\n\\n" +
+      PULL_REQUEST_LINKING_INSTRUCTIONS +
+      (agentInstructions ? "\\n\\n" + agentInstructions : "");
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.

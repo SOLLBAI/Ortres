@@ -1,0 +1,117 @@
+import { assert, it } from "@effect/vitest";
+import { ProjectId, TaskError, TaskId } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as TaskService from "./TaskService.ts";
+
+const layer = TaskService.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" }), NodeCrypto.layer),
+  ),
+);
+
+const projectId = ProjectId.make("project-1");
+
+it.layer(layer)("TaskService parent links", (it) => {
+  it.effect("rolls parts up, enforces one team, and confirms a backlog item", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const parent = yield* tasks.create({
+        id: TaskId.make("backlog"),
+        projectId,
+        title: "Ship the backlog",
+        requiresConfirmation: true,
+      });
+      assert.strictEqual(parent.task.status, "todo");
+
+      const claimed = yield* tasks.claim({
+        id: parent.task.id,
+        teamId: "team-a",
+        actor: { type: "agent" },
+      });
+      assert.strictEqual(claimed.task.teamId, "team-a");
+
+      const rival = yield* Effect.exit(
+        tasks.claim({ id: parent.task.id, teamId: "team-b", actor: { type: "agent" } }),
+      );
+      assert.isTrue(Exit.isFailure(rival));
+      if (Exit.isFailure(rival)) {
+        const error = Cause.squash(rival.cause);
+        assert.instanceOf(error, TaskError);
+        assert.match(error.message, /another team/);
+      }
+
+      yield* tasks.create({
+        id: TaskId.make("part-1"),
+        projectId,
+        title: "Part one",
+        parentTaskId: parent.task.id,
+      });
+
+      const early = yield* Effect.exit(tasks.confirm({ id: parent.task.id }));
+      assert.isTrue(Exit.isFailure(early));
+      if (Exit.isFailure(early)) {
+        const error = Cause.squash(early.cause);
+        assert.instanceOf(error, TaskError);
+        assert.match(error.message, /Every part/);
+      }
+
+      yield* tasks.setStatus({
+        id: TaskId.make("part-1"),
+        status: "done",
+        actor: { type: "agent" },
+      });
+
+      const waiting = yield* tasks.detail({ id: parent.task.id });
+      assert.deepStrictEqual(waiting.task.rollup, {
+        partsTotal: 1,
+        partsDone: 1,
+        needsDecision: false,
+        awaitingConfirmation: true,
+      });
+
+      const confirmed = yield* tasks.confirm({ id: parent.task.id });
+      assert.strictEqual(confirmed.task.status, "done");
+      assert.isDefined(confirmed.task.confirmedAt);
+    }),
+  );
+
+  it.effect("a part with a user decision flags its parent until it finishes", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const parent = yield* tasks.create({
+        id: TaskId.make("backlog-2"),
+        projectId,
+        title: "Second backlog",
+      });
+      yield* tasks.create({
+        id: TaskId.make("part-2"),
+        projectId,
+        title: "Needs a choice",
+        parentTaskId: parent.task.id,
+        needsUser: true,
+      });
+
+      const flagged = yield* tasks.detail({ id: parent.task.id });
+      assert.strictEqual(flagged.task.rollup?.needsDecision, true);
+
+      yield* tasks.setStatus({
+        id: TaskId.make("part-2"),
+        status: "done",
+        actor: { type: "agent" },
+      });
+      const cleared = yield* tasks.detail({ id: parent.task.id });
+      assert.strictEqual(cleared.task.rollup?.needsDecision, false);
+    }),
+  );
+});

@@ -1,13 +1,8 @@
-import type {
-  AgentProfile,
-  EnvironmentId,
-  ProviderDriverKind,
-  RuntimeMode,
-} from "@t3tools/contracts";
+import type { AgentProfile, EnvironmentId, RuntimeMode } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
-import { BotIcon, ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon } from "lucide-react";
 
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import {
@@ -20,10 +15,7 @@ import {
 } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { applyAgentProfileToDraft } from "./agentProfileDraft";
-import {
-  providerIgnoresAgentProfileInstructions,
-  selectableAgentProfiles,
-} from "./agentProfiles.logic";
+import { selectableAgentProfiles } from "./agentProfiles.logic";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { useComposerMenuProps } from "./composerEventScope";
 import { useAgentProfiles } from "./useAgentProfiles";
@@ -53,7 +45,6 @@ function ProfileLabel(props: { profile: AgentProfile }) {
 export function AgentProfilePicker(props: {
   environmentId: EnvironmentId;
   draftId: DraftId;
-  selectedProvider: ProviderDriverKind;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   size: "sm" | "xs";
   hidden: boolean;
@@ -71,9 +62,6 @@ export function AgentProfilePicker(props: {
 
   const selected =
     selectedId === undefined ? undefined : profiles?.find((p) => p.id === selectedId);
-  const ignored =
-    selected !== undefined && providerIgnoresAgentProfileInstructions(props.selectedProvider);
-  const ignoredNote = gt("This provider ignores agent profile instructions.");
   const label = selected?.name ?? selectedId ?? gt("No profile");
 
   const choose = (value: string) => {
@@ -109,14 +97,13 @@ export function AgentProfilePicker(props: {
             <ComposerControlIcon icon={BotIcon} size={props.size} />
           )}
           {selectedId === undefined ? null : <span className="min-w-0 truncate">{label}</span>}
-          {ignored ? <TriangleAlertIcon aria-hidden className="size-3.5 text-warning" /> : null}
           <ChevronDownIcon
             aria-hidden
             data-composer-control-chevron
             className="size-3 opacity-60"
           />
         </TooltipTrigger>
-        <TooltipPopup side="top">{ignored ? ignoredNote : gt("Agent profile")}</TooltipPopup>
+        <TooltipPopup side="top">{gt("Agent profile")}</TooltipPopup>
       </Tooltip>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         <MenuRadioGroup
@@ -141,9 +128,6 @@ export function AgentProfilePicker(props: {
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
-        {ignored ? (
-          <p className="px-2 py-1.5 text-muted-foreground text-xs">{ignoredNote}</p>
-        ) : null}
       </MenuPopup>
     </Menu>
   );

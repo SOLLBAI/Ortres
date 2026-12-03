@@ -1,11 +1,13 @@
 /* oxlint-disable t3code/no-manual-memo -- Conversation selection derives from live workspace state. */
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { useNavigate } from "@tanstack/react-router";
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 
 import { useProjects } from "~/state/entities";
 import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
 import type { ProviderOption } from "./agentForm";
 import type { WorkspaceAgent, WorkspaceGroup } from "./types";
 import { useAgentsWorkspace } from "./useAgentsWorkspace";
+import { isAgentInDeletedGroup, isGroupDeleted } from "./teamDeletion";
 import { teamLeader, teamMembers } from "./workspaceChat";
 
 type WorkspaceProject = ReturnType<typeof useProjects>[number];
@@ -40,6 +42,7 @@ export function useAgentsWorkspaceContext(): AgentsWorkspaceContextValue {
 export function AgentsWorkspaceProvider({
   project,
   providers,
+  requestedConversation = null,
   children,
 }: {
   project: WorkspaceProject;
@@ -49,14 +52,15 @@ export function AgentsWorkspaceProvider({
     enabled: boolean;
     models: ReadonlyArray<{ slug: string }>;
   }>;
+  requestedConversation?: WorkspaceConversation | null;
   children: ReactNode;
 }) {
   const workspace = useAgentsWorkspace({
+    environmentId: project.environmentId,
     projectId: project.id,
     workspaceRoot: project.workspaceRoot,
   });
   const marketplace = useMarketplaceCatalog(project.environmentId);
-  const [conversation, setConversation] = useState<WorkspaceConversation | null>(null);
 
   const providerOptions = useMemo(
     () =>
@@ -70,25 +74,35 @@ export function AgentsWorkspaceProvider({
     [providers],
   );
 
+  const requestedKind = requestedConversation?.kind ?? null;
+  const requestedId = requestedConversation?.id ?? null;
   const resolvedConversation = useMemo<WorkspaceConversation | null>(() => {
-    if (conversation !== null) {
-      if (conversation.kind === "group") {
-        if (workspace.state.groups.some((group) => group.id === conversation.id))
-          return conversation;
-      } else if (workspace.state.agents.some((agent) => agent.id === conversation.id)) {
-        return conversation;
+    if (requestedKind !== null && requestedId !== null) {
+      if (requestedKind === "group") {
+        if (workspace.state.groups.some((group) => group.id === requestedId))
+          return { kind: "group", id: requestedId };
+      } else if (
+        workspace.state.agents.some(
+          (agent) => agent.id === requestedId && !isAgentInDeletedGroup(workspace.state, agent),
+        )
+      ) {
+        return { kind: "agent", id: requestedId };
       }
     }
-    const firstGroup = workspace.state.groups[0];
+    const firstGroup = workspace.state.groups.find((group) => !isGroupDeleted(group));
     if (firstGroup !== undefined) return { kind: "group", id: firstGroup.id };
-    const firstAgent = workspace.state.agents[0];
+    const firstAgent = workspace.state.agents.find(
+      (candidate) => !isAgentInDeletedGroup(workspace.state, candidate),
+    );
     return firstAgent === undefined ? null : { kind: "agent", id: firstAgent.id };
-  }, [conversation, workspace.state.agents, workspace.state.groups]);
+  }, [requestedId, requestedKind, workspace.state]);
 
   const activeGroup = useMemo(
     () =>
       resolvedConversation?.kind === "group"
-        ? (workspace.state.groups.find((group) => group.id === resolvedConversation.id) ?? null)
+        ? (workspace.state.groups.find(
+            (group) => group.id === resolvedConversation.id && group.deletedAt === undefined,
+          ) ?? null)
         : null,
     [resolvedConversation, workspace.state.groups],
   );
@@ -103,10 +117,15 @@ export function AgentsWorkspaceProvider({
     [activeGroup, members, workspace.activeAgent],
   );
 
+  const navigate = useNavigate();
   const selectOnly = workspace.selectOnly;
   const selectConversation = useCallback(
     (next: WorkspaceConversation | null) => {
-      setConversation(next);
+      void navigate({
+        to: "/agents",
+        search: next === null ? {} : next.kind === "agent" ? { agent: next.id } : { team: next.id },
+        replace: true,
+      });
       if (next === null) {
         selectOnly(null);
         return;
@@ -115,12 +134,14 @@ export function AgentsWorkspaceProvider({
         selectOnly(next.id);
         return;
       }
-      const group = workspace.state.groups.find((candidate) => candidate.id === next.id);
+      const group = workspace.state.groups.find(
+        (candidate) => candidate.id === next.id && candidate.deletedAt === undefined,
+      );
       if (group === undefined) return;
       const groupMembers = teamMembers(group.id, workspace.state.agents);
       selectOnly(teamLeader(group, groupMembers)?.id ?? null);
     },
-    [selectOnly, workspace.state.agents, workspace.state.groups],
+    [navigate, selectOnly, workspace.state.agents, workspace.state.groups],
   );
 
   const value = useMemo<AgentsWorkspaceContextValue>(

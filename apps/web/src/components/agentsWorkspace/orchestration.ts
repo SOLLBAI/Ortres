@@ -1,5 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orchestration events and role templates are user data, not static UI chrome. */
 import { type AgentsWorkspaceState, type WorkspaceAgent, type WorkspaceTask } from "./types";
+import { isAgentInDeletedGroup } from "./teamDeletion";
 import { newId, nowIso } from "./workspaceData";
 
 export interface WorkspaceStats {
@@ -14,7 +15,8 @@ export interface WorkspaceStats {
 }
 
 export function workspaceStats(state: AgentsWorkspaceState): WorkspaceStats {
-  const agents = state.agents;
+  const agents = state.agents.filter((agent) => !isAgentInDeletedGroup(state, agent));
+  const agentIds = new Set(agents.map((agent) => agent.id));
   const progress =
     agents.length === 0
       ? 0
@@ -27,8 +29,10 @@ export function workspaceStats(state: AgentsWorkspaceState): WorkspaceStats {
     blocked: agents.filter((agent) => agent.status === "blocked").length,
     completed: agents.filter((agent) => agent.status === "completed").length,
     failed: agents.filter((agent) => agent.status === "failed").length,
-    activeTasks: state.tasks.filter((task) => task.status === "queued" || task.status === "running")
-      .length,
+    activeTasks: state.tasks.filter(
+      (task) =>
+        agentIds.has(task.agentId) && (task.status === "queued" || task.status === "running"),
+    ).length,
     progress,
   };
 }
@@ -37,7 +41,9 @@ function dependenciesOf(state: AgentsWorkspaceState, agentId: string): Workspace
   const sourceIds = state.edges
     .filter((edge) => edge.target === agentId && edge.kind === "dependency")
     .map((edge) => edge.source);
-  return state.agents.filter((agent) => sourceIds.includes(agent.id));
+  return state.agents.filter(
+    (agent) => sourceIds.includes(agent.id) && !isAgentInDeletedGroup(state, agent),
+  );
 }
 
 export function startAgents(
@@ -48,7 +54,7 @@ export function startAgents(
   const events = [...state.events];
   const tasks = [...state.tasks];
   const agents = state.agents.map((agent) => {
-    if (!targets.has(agent.id)) return agent;
+    if (!targets.has(agent.id) || isAgentInDeletedGroup(state, agent)) return agent;
     const deps = dependenciesOf(state, agent.id);
     const failedDep = deps.find((dep) => dep.status === "failed");
     const incomplete = deps.find((dep) => dep.status !== "completed" && dep.status !== "failed");
@@ -135,6 +141,7 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
   const completedAgents: string[] = [];
   const startedAgents: string[] = [];
   const agents = state.agents.map((agent) => {
+    if (isAgentInDeletedGroup(state, agent)) return agent;
     const result = tickAgent(agent, dependenciesOf(state, agent.id));
     if (result.completed) completedAgents.push(agent.id);
     if (result.started) startedAgents.push(agent.id);
@@ -142,7 +149,11 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
   });
   const tasks = state.tasks.map((task) => {
     const agent = agents.find((candidate) => candidate.id === task.agentId);
-    if (agent === undefined || (task.status !== "running" && task.status !== "queued")) {
+    if (
+      agent === undefined ||
+      isAgentInDeletedGroup(state, agent) ||
+      (task.status !== "running" && task.status !== "queued")
+    ) {
       return task;
     }
     const nextStatus: WorkspaceTask["status"] =
@@ -189,16 +200,20 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
       });
     }
   }
-  const hasActivity = agents.some((agent) =>
-    ["running", "planning", "waiting", "blocked"].includes(agent.status),
+  const hasActivity = agents.some(
+    (agent) =>
+      !isAgentInDeletedGroup(state, agent) &&
+      ["running", "planning", "waiting", "blocked"].includes(agent.status),
   );
   if (!hasActivity && events === state.events) return state;
   return { ...state, agents, tasks, events: events.slice(-200), updatedAt: nowIso() };
 }
 
 export function hasActiveAgents(state: AgentsWorkspaceState): boolean {
-  return state.agents.some((agent) =>
-    ["running", "planning", "waiting", "blocked"].includes(agent.status),
+  return state.agents.some(
+    (agent) =>
+      !isAgentInDeletedGroup(state, agent) &&
+      ["running", "planning", "waiting", "blocked"].includes(agent.status),
   );
 }
 
@@ -206,7 +221,8 @@ export function pauseAgents(state: AgentsWorkspaceState): AgentsWorkspaceState {
   return {
     ...state,
     agents: state.agents.map((agent) =>
-      agent.status === "running" || agent.status === "planning" || agent.status === "waiting"
+      !isAgentInDeletedGroup(state, agent) &&
+      (agent.status === "running" || agent.status === "planning" || agent.status === "waiting")
         ? { ...agent, status: "paused" }
         : agent,
     ),
@@ -218,24 +234,33 @@ export function resumeAgents(state: AgentsWorkspaceState): AgentsWorkspaceState 
   return {
     ...state,
     agents: state.agents.map((agent) =>
-      agent.status === "paused" ? { ...agent, status: "running" } : agent,
+      !isAgentInDeletedGroup(state, agent) && agent.status === "paused"
+        ? { ...agent, status: "running" }
+        : agent,
     ),
     updatedAt: nowIso(),
   };
 }
 
 export function resetAgents(state: AgentsWorkspaceState): AgentsWorkspaceState {
+  const activeIds = new Set(
+    state.agents.filter((agent) => !isAgentInDeletedGroup(state, agent)).map((agent) => agent.id),
+  );
   return {
     ...state,
-    agents: state.agents.map((agent) => ({
-      ...agent,
-      status: "idle",
-      progress: 0,
-      currentTask:
-        agent.currentTask === "No active task" ? "Awaiting assignment" : agent.currentTask,
-      artifacts: [],
-    })),
-    tasks: [],
+    agents: state.agents.map((agent) =>
+      activeIds.has(agent.id)
+        ? {
+            ...agent,
+            status: "idle",
+            progress: 0,
+            currentTask:
+              agent.currentTask === "No active task" ? "Awaiting assignment" : agent.currentTask,
+            artifacts: [],
+          }
+        : agent,
+    ),
+    tasks: state.tasks.filter((task) => !activeIds.has(task.agentId)),
     updatedAt: nowIso(),
   };
 }

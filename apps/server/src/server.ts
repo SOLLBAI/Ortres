@@ -860,7 +860,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     ),
     Layer.provideMerge(InferenceDiscovery.layer),
     Layer.provideMerge(HarnessDiscovery.layer),
-    Layer.provideMerge(AgentAssetsScanner.layer),
+    Layer.provideMerge(AgentAssetsScanner.layer.pipe(Layer.provide(ProjectStore.layer))),
     Layer.provideMerge(MarketplaceManager.layer),
     // Below the marketplace, which turns installed agent templates into profiles; layers memoize
     // by reference, so the runtime layer shares it.

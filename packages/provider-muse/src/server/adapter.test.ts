@@ -424,6 +424,41 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("sends the agent profile to Muse without showing it as the user's message", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const profile = "<agent_profile>Only flag real bugs.</agent_profile>";
+      yield* harness.runtime.startTurn({
+        ...(yield* turnInput(harness.providerThread, 1, harness.policy)),
+        appContext: [
+          { key: "agent_profile", text: "Only flag real bugs.", trusted: true },
+          { key: "mcp_app_item-1", text: "Pressed: blue" },
+        ],
+      });
+      const call = yield* fake.takeCall("turn/start");
+      const input = JSON.stringify(call.params.input);
+      assert.include(input, profile);
+      assert.notInclude(input, "Pressed: blue");
+      assert.strictEqual(call.params.displayText, "Hello Muse");
+      const nativeId = call.commandId!;
+      yield* fake.emit("item/started", {
+        turnId: nativeId,
+        item: {
+          itemId: "user-echo",
+          turnId: nativeId,
+          kind: "userMessage",
+          status: "completed",
+          revision: 1,
+          text: `${profile}\n\nHello Muse`,
+        },
+      });
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+      assert.strictEqual((yield* harness.takeEvent("turn.terminal")).status, "completed");
+      assert.notInclude(JSON.stringify(harness.allEvents), "Only flag real bugs.");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("selects the runtime mode's permission profile on native start and resume", () =>
     Effect.gen(function* () {
       for (const [runtimeMode, profile, approvalMode] of [

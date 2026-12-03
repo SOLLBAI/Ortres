@@ -10,6 +10,7 @@ import type { VcsRef } from "@t3tools/client-runtime/state/vcs";
 import {
   AuthSourceControlWriteScope,
   resolveEnvironmentMachineKind,
+  type AgentProfileId,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { LegendList } from "@legendapp/list/react-native";
@@ -37,6 +38,7 @@ import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { vcsEnvironment } from "../../state/vcs";
 import { useRefreshBranchesOnFocus } from "./use-refresh-branches-on-focus";
+import { useNewTaskAgentProfilePicker } from "./useAgentProfileLabel";
 import { useSearchToolbarInset } from "../../components/ui/useBarInset";
 import type { AppBarSearch } from "../../components/ui/AppBar";
 import { branchBadgeLabel, useNewTaskFlow } from "./new-task-flow-provider";
@@ -438,6 +440,72 @@ export function NewTaskRepositoriesPickerRouteScreen() {
             showsVerticalScrollIndicator={false}
           />
         )}
+      </ScreenContent>
+    </View>
+  );
+}
+
+export function NewTaskAgentProfilePickerRouteScreen() {
+  const gt = useGT();
+  const flow = useNewTaskFlow();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const picker = useNewTaskAgentProfilePicker(
+    flow.selectedProject?.environmentId ?? null,
+    flow.agentProfileId,
+  );
+  const profiles = picker.rows.kind === "ready" ? picker.rows.profiles : [];
+  const choose = (value: AgentProfileId | null) => {
+    void Haptics.selectionAsync();
+    flow.setAgentProfileId(value);
+    navigation.goBack();
+  };
+  return (
+    <View className="flex-1 bg-sheet" collapsable={false}>
+      <AppBar title={gt("Agent profile")} hideBottomBorder onBack={() => navigation.goBack()} />
+      <ScreenContent>
+        <ScrollView
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={{
+            paddingBottom: Math.max(insets.bottom, 16) + 16,
+            paddingHorizontal: 16,
+            paddingTop: 16,
+          }}
+          showsVerticalScrollIndicator={false}
+        >
+          <PickerSurface>
+            <SelectionRow
+              isFirst
+              isLast={profiles.length === 0}
+              onPress={() => choose(null)}
+              selected={flow.agentProfileId === undefined}
+              title={gt("No profile")}
+            />
+            {profiles.map((profile, index) => (
+              <SelectionRow
+                key={profile.id}
+                {...(profile.icon
+                  ? { leading: <Text className="text-xl">{profile.icon}</Text> }
+                  : { icon: "person.crop.circle" as const })}
+                isLast={index === profiles.length - 1}
+                onPress={() => choose(profile.id)}
+                selected={flow.agentProfileId === profile.id}
+                subtitle={profile.description || undefined}
+                title={profile.name}
+              />
+            ))}
+          </PickerSurface>
+          {picker.rows.kind === "ready" ? null : (
+            <View className="items-center gap-3 px-4 pt-6">
+              {picker.rows.kind === "loading" ? <AppActivityIndicator /> : null}
+              <Text className="text-center text-sm text-foreground-muted">
+                {picker.rows.kind === "loading"
+                  ? gt("Loading agent profiles…")
+                  : gt("Agent profiles could not be loaded.")}
+              </Text>
+            </View>
+          )}
+        </ScrollView>
       </ScreenContent>
     </View>
   );

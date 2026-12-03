@@ -3,6 +3,7 @@ import { BotIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { isImageAvatar } from "./avatar";
 import { AGENT_STATUS_TONES, type AgentStatus } from "./types";
 
 const STATUS_MESSAGES: Record<AgentStatus, string> = {
@@ -19,11 +20,14 @@ const STATUS_MESSAGES: Record<AgentStatus, string> = {
 export function AgentAvatar({
   name,
   color,
+  avatar,
   size = "md",
   square = false,
 }: {
   name: string;
   color: string;
+  /** A custom avatar: an emoji, text, or image source shown in a circle. */
+  avatar?: string | undefined;
   size?: "sm" | "md" | "lg";
   square?: boolean;
 }) {
@@ -33,12 +37,13 @@ export function AgentAvatar({
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? "")
     .join("");
+  const custom = avatar !== undefined && avatar.trim() !== "";
   return (
     <span
       aria-hidden
       className={cn(
-        "grid shrink-0 place-items-center font-semibold text-foreground",
-        square ? "rounded-lg" : "rounded-full",
+        "grid shrink-0 place-items-center overflow-hidden font-semibold text-foreground",
+        square && !custom ? "rounded-lg" : "rounded-full",
         size === "sm" && "size-7 text-3xs",
         size === "md" && "size-9 text-2xs",
         size === "lg" && "size-11 text-xs",
@@ -48,7 +53,23 @@ export function AgentAvatar({
         boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 40%, transparent)`,
       }}
     >
-      {initials || <BotIcon className="size-4" />}
+      {custom ? (
+        isImageAvatar(avatar) ? (
+          <img src={avatar} alt="" className="size-full object-cover" />
+        ) : (
+          <span
+            className={cn(
+              size === "sm" && "text-sm",
+              size === "md" && "text-base",
+              size === "lg" && "text-xl",
+            )}
+          >
+            {avatar}
+          </span>
+        )
+      ) : (
+        initials || <BotIcon className="size-4" />
+      )}
     </span>
   );
 }

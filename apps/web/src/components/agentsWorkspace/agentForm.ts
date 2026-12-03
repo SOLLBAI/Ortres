@@ -40,6 +40,39 @@ function splitList(value: string): ReadonlyArray<string> {
     .filter(Boolean);
 }
 
+export type AgentDraftIssue = "name" | "provider" | "model";
+
+/** The form can only create an agent the runtime can start: a name, provider, and model. */
+export function agentDraftIssues(
+  draft: AgentDraft,
+  providerOptions: ReadonlyArray<ProviderOption>,
+): ReadonlyArray<AgentDraftIssue> {
+  const issues: AgentDraftIssue[] = [];
+  if (draft.name.trim().length === 0) issues.push("name");
+  const provider = providerOptions.find((option) => option.id === draft.providerInstanceId);
+  if (provider === undefined) {
+    issues.push("provider", "model");
+  } else if (!provider.models.includes(draft.model)) {
+    issues.push("model");
+  }
+  return issues;
+}
+
+/** Providers can arrive after the form mounts; the first one becomes the draft's default. */
+export function adoptDefaultProvider(
+  draft: AgentDraft,
+  providerOptions: ReadonlyArray<ProviderOption>,
+): AgentDraft {
+  if (providerOptions.length === 0 || draft.providerInstanceId !== "") return draft;
+  const first = providerOptions[0]!;
+  return {
+    ...draft,
+    providerInstanceId: first.id,
+    providerLabel: first.label,
+    model: draft.model || first.models[0] || "",
+  };
+}
+
 export function initialAgentDraft(
   defaultProvider: ProviderOption | undefined,
   overrides: Partial<AgentDraft> = {},
@@ -70,11 +103,9 @@ export function initialAgentDraft(
   };
 }
 
-export function buildAgentFromDraft(
-  draft: AgentDraft,
-  fallbackParentId: string | null = null,
-): WorkspaceAgent {
-  return createAgent({
+/** The agent fields the form owns; ids, status, placement on the canvas, and team state stay put. */
+export function agentPatchFromDraft(draft: AgentDraft): Partial<WorkspaceAgent> {
+  return {
     name: draft.name.trim() || "New Agent",
     role: draft.role.trim() || "Specialist",
     specialization: draft.specialization.trim(),
@@ -93,8 +124,46 @@ export function buildAgentFromDraft(
     memory: draft.memory,
     executionMode: draft.executionMode,
     maxDelegationDepth: Math.max(0, Math.min(8, draft.maxDelegationDepth)),
-    parentId: draft.parentId || fallbackParentId,
+    parentId: draft.parentId.trim() || null,
     worktree: draft.worktree.trim(),
     color: draft.color,
+  };
+}
+
+export function agentDraftFromAgent(agent: WorkspaceAgent): AgentDraft {
+  return {
+    name: agent.name,
+    role: agent.role,
+    description: agent.description ?? "",
+    specialization: agent.specialization,
+    instructions: agent.instructions,
+    favorite: agent.favorite ?? false,
+    color: agent.color,
+    providerInstanceId: agent.providerInstanceId,
+    providerLabel: agent.providerLabel,
+    model: agent.model,
+    harness: agent.harness,
+    tools: agent.tools.join(", "),
+    skills: agent.skills.join(", "),
+    mcpServers: agent.mcpServers ?? [],
+    mcpTools: agent.mcpTools ?? [],
+    integrations: agent.integrations ?? [],
+    memory: agent.memory,
+    executionMode: agent.executionMode,
+    maxDelegationDepth: agent.maxDelegationDepth,
+    parentId: agent.parentId ?? "",
+    worktree: agent.worktree,
+  };
+}
+
+export function buildAgentFromDraft(
+  draft: AgentDraft,
+  fallbackParentId: string | null = null,
+): WorkspaceAgent {
+  const patch = agentPatchFromDraft(draft);
+  return createAgent({
+    ...patch,
+    name: patch.name!,
+    parentId: patch.parentId ?? fallbackParentId,
   });
 }

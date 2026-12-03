@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orchestration events and role templates are user data, not static UI chrome. */
+import { purgeDeletedGroups } from "./teamDeletion";
 import {
   ROLE_COLORS,
   type AgentStatus,
@@ -111,6 +112,7 @@ export function createAgent(input: {
   specialization?: string;
   description?: string;
   favorite?: boolean;
+  avatar?: string | undefined;
   instructions?: string;
   status?: AgentStatus;
   providerInstanceId?: string;
@@ -142,6 +144,7 @@ export function createAgent(input: {
     specialization: input.specialization ?? "",
     description: input.description ?? input.specialization ?? "",
     favorite: input.favorite ?? false,
+    avatar: input.avatar,
     instructions: input.instructions ?? "",
     status: input.status ?? "idle",
     progress: input.progress ?? 0,
@@ -346,12 +349,24 @@ function normalizeState(value: unknown, projectId: string): AgentsWorkspaceState
   };
 }
 
+export function parseWorkspaceState(raw: string, projectId: string): AgentsWorkspaceState | null {
+  try {
+    return normalizeState(JSON.parse(raw), projectId);
+  } catch {
+    return null;
+  }
+}
+
 export function loadWorkspace(projectId: string, workspaceRoot: string): AgentsWorkspaceState {
   if (typeof window === "undefined") return seedWorkspace(projectId, workspaceRoot);
   try {
     const raw = window.localStorage.getItem(storageKey(projectId));
     if (raw === null) return seedWorkspace(projectId, workspaceRoot);
-    return normalizeState(JSON.parse(raw), projectId) ?? seedWorkspace(projectId, workspaceRoot);
+    // Closing the app past a deleted team's undo window must not resurrect it on next open.
+    return purgeDeletedGroups(
+      parseWorkspaceState(raw, projectId) ?? seedWorkspace(projectId, workspaceRoot),
+      Date.now(),
+    );
   } catch {
     return seedWorkspace(projectId, workspaceRoot);
   }

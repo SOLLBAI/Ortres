@@ -5913,6 +5913,47 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("puts the agent profile in the session instructions and takes it out again", () =>
+    Effect.gen(function* () {
+      const runtimeInstructions = buildRuntimeInstructions({
+        harness: "OpenCode",
+        model: bigPickle.model,
+      });
+      const turn = [
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ];
+      const put = (value: string) => [
+        out("session.instructions.entry.put", { sessionID: SESSION, key: "t3-code", value }),
+        reply("session.instructions.entry.put", null),
+      ];
+      const { runtime, thread } = yield* resumed([
+        ...turn,
+        ...put(`${runtimeInstructions}\n\n<agent_profile>Only flag real bugs.</agent_profile>`),
+        ...turn,
+        ...put(runtimeInstructions),
+        ...turn,
+      ]);
+      const appContexts = [
+        undefined,
+        [
+          { key: "agent_profile", text: "Only flag real bugs.", trusted: true },
+          { key: "mcp_app_item-1", text: "Pressed: blue" },
+        ],
+        undefined,
+      ];
+      for (const appContext of appContexts) {
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn({
+          ...turnInput(thread),
+          ...(appContext === undefined ? {} : { appContext }),
+        });
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }
+    }),
+  );
+
   it.effect("registers a long thread id's MCP server under a name OpenCode accepts", () =>
     Effect.gen(function* () {
       const child = ThreadId.make(

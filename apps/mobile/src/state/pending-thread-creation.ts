@@ -185,6 +185,7 @@ export function pendingThreadCreationShell(
     branchPullRequest: null,
     lineage: { rootThreadId: message.threadId, parentThreadId: null, relationshipToParent: null },
     forkedFrom: null,
+    ...(creation.agentProfileId === undefined ? {} : { agentProfileId: creation.agentProfileId }),
     createdBy: "user",
     creationSource: "mobile",
     activeProviderThreadId: null,

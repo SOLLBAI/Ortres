@@ -45,10 +45,14 @@ export function AddTeamMembersDialog({
 
   const describe = (member: TeamMemberEntry) => {
     if (member.kind === "harness") {
-      return { name: member.name, color: member.color };
+      return { name: member.name, color: member.color, avatar: undefined };
     }
     const agent = agents.find((candidate) => candidate.id === member.agentId);
-    return { name: agent?.name ?? gt("Missing agent"), color: agent?.color ?? ROLE_COLORS[0]! };
+    return {
+      name: agent?.name ?? gt("Missing agent"),
+      color: agent?.color ?? ROLE_COLORS[0]!,
+      avatar: agent?.avatar,
+    };
   };
 
   return (
@@ -70,7 +74,12 @@ export function AddTeamMembersDialog({
                     key={member.key}
                     className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card/60 py-0.5 ps-0.5 pe-1 text-2xs"
                   >
-                    <AgentAvatar name={info.name} color={info.color} size="sm" />
+                    <AgentAvatar
+                      name={info.name}
+                      color={info.color}
+                      avatar={info.avatar}
+                      size="sm"
+                    />
                     <span className="max-w-32 truncate">{info.name}</span>
                     <button
                       type="button"

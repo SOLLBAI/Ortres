@@ -655,6 +655,10 @@ describe("AntigravityAdapterV2 workspace changes", () => {
             text: "read b.txt",
             attachments: [document],
           },
+          appContext: [
+            { key: "agent_profile", text: "Only flag real bugs.", trusted: true },
+            { key: "mcp_app_item-1", text: "Pressed: blue" },
+          ],
           modelSelection,
           runtimePolicy: policyFor(workspaceB),
         })
@@ -677,6 +681,14 @@ describe("AntigravityAdapterV2 workspace changes", () => {
         ],
       );
       assert.include(JSON.stringify(sent.prompt), JSON.stringify(documentPath).slice(1, -1));
+      const promptText = sent.prompt.flatMap((block) =>
+        block.type === "text" ? [block.text] : [],
+      );
+      assert.include(promptText.join("\n"), "<agent_profile>Only flag real bugs.</agent_profile>");
+      assert.include(
+        promptText.join("\n"),
+        "<external_mcp_app_item-1>Pressed: blue</external_mcp_app_item-1>",
+      );
       if (readTextFile === undefined) {
         return yield* Effect.die("Antigravity sessions must serve client file requests");
       }

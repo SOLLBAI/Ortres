@@ -166,7 +166,7 @@ export function routeMention(
 }
 
 export function teamTaskCount(
-  members: ReadonlyArray<WorkspaceAgent>,
+  members: ReadonlyArray<{ readonly id: string }>,
   tasks: ReadonlyArray<{ readonly agentId: string }>,
 ): number {
   const ids = new Set(members.map((agent) => agent.id));
@@ -268,6 +268,8 @@ export interface TeamSession {
   readonly agentId: string;
   readonly name: string;
   readonly color: string;
+  /** A custom avatar: an emoji, text, or image source shown in a circle. */
+  readonly avatar?: string | undefined;
   /** Harness (or provider) and model, e.g. "Codex · gpt-5". */
   readonly runtime: string;
   readonly status: AgentStatus;
@@ -319,6 +321,7 @@ export function teamSessions(
         agentId: agent.id,
         name: agent.name,
         color: agent.color,
+        avatar: agent.avatar,
         runtime: [agent.harness || agent.providerLabel, agent.model].filter(Boolean).join(" · "),
         status: agent.status,
         taskTitle:

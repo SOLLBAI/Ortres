@@ -76,6 +76,7 @@ describe("draft deep links", () => {
     ["environment", "NewTaskEnvironment"],
     ["branch", "NewTaskBranch"],
     ["repositories", "NewTaskRepositories"],
+    ["agent-profile", "NewTaskAgentProfile"],
     ["files", "NewTaskFiles"],
     ["files/src/index.ts", "NewTaskFile"],
     ["attachments/attachment-1", "NewTaskAttachment"],

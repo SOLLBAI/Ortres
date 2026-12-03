@@ -1,12 +1,27 @@
 import { T, useGT } from "gt-react";
-import { PlusIcon, SearchIcon, StarIcon, UsersIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import {
+  MoreHorizontalIcon,
+  PencilIcon,
+  PlusIcon,
+  SearchIcon,
+  StarIcon,
+  Trash2Icon,
+  UsersIcon,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentAvatar, StatusDot, StatusPill } from "./WorkspaceChrome";
 import { TeamSessionsBox } from "./TeamSessionsBox";
+import {
+  deletionRemainingMs,
+  formatDeletionCountdown,
+  isGroupDeletionExpired,
+} from "./teamDeletion";
 import type { AgentStatus } from "./types";
 import type { TeamSession } from "./workspaceChat";
 
@@ -17,13 +32,21 @@ export interface ConversationRow {
   readonly name: string;
   readonly subtitle: string;
   readonly color: string;
+  /** A custom avatar: an emoji, text, or image source shown in a circle. */
+  readonly avatar?: string | undefined;
   readonly status: AgentStatus;
   readonly favorite: boolean;
+  /** Agents only: the team they belong to, or null when standalone. */
+  readonly groupId: string | null;
   readonly lastMessageAt?: string;
   readonly lastMessageRole?: "user" | "agent" | "system";
   /** Teams only: their agents' live sessions, shown in a box under the row. */
   readonly sessions?: ReadonlyArray<TeamSession>;
   readonly restingCount?: number;
+}
+
+export interface DeletedConversationRow extends ConversationRow {
+  readonly deletedAt: string;
 }
 
 type ConversationFilter = "all" | "unread";
@@ -37,6 +60,10 @@ export function AgentsConversationList({
   onOpenSession,
   onPauseSession,
   onResumeSession,
+  deletedRows = [],
+  onUndoDelete,
+  onEditAgent,
+  onDeleteAgent,
 }: {
   rows: ReadonlyArray<ConversationRow>;
   selectedKey: string | null;
@@ -46,6 +73,10 @@ export function AgentsConversationList({
   onOpenSession: (agentId: string) => void;
   onPauseSession: (agentId: string) => void;
   onResumeSession: (agentId: string) => void;
+  deletedRows?: ReadonlyArray<DeletedConversationRow>;
+  onUndoDelete?: ((id: string) => void) | undefined;
+  onEditAgent?: ((agentId: string) => void) | undefined;
+  onDeleteAgent?: ((row: ConversationRow) => void) | undefined;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
@@ -54,6 +85,16 @@ export function AgentsConversationList({
     selectedKey === null ? {} : { [selectedKey]: new Date().toISOString() },
   );
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [now, setNow] = useState(() => Date.now());
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- countdown follows the stored deletion timestamp, not a timer held in memory
+  useEffect(() => {
+    if (deletedRows.length === 0) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- reset the clock when a deleted team first appears
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [deletedRows.length]);
 
   const isUnread = (row: ConversationRow) => {
     const seenAt = readAt[row.key];
@@ -102,17 +143,40 @@ export function AgentsConversationList({
               onValueChange={setQuery}
             />
           </InputGroup>
-          <Button
-            aria-label={gt("New agent")}
-            size="icon-sm"
-            variant="default"
-            onClick={onNewAgent}
-          >
-            <PlusIcon className="size-4" />
-          </Button>
-          <Button aria-label={gt("New team")} size="icon-sm" variant="outline" onClick={onNewTeam}>
-            <UsersIcon className="size-4" />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label={gt("New agent")}
+                  size="icon-sm"
+                  variant="default"
+                  onClick={onNewAgent}
+                />
+              }
+            >
+              <PlusIcon className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              <T>New agent</T>
+            </TooltipPopup>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label={gt("New agent team")}
+                  size="icon-sm"
+                  variant="outline"
+                  onClick={onNewTeam}
+                />
+              }
+            >
+              <UsersIcon className="size-4" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom">
+              <T>New agent team</T>
+            </TooltipPopup>
+          </Tooltip>
         </div>
         <div className="flex items-center gap-0.5 rounded-lg bg-muted/60 p-0.5">
           {(
@@ -151,7 +215,7 @@ export function AgentsConversationList({
           }
         }}
       >
-        {visible.length === 0 ? (
+        {visible.length === 0 && deletedRows.length === 0 ? (
           <div className="px-2 py-8 text-center">
             <UsersIcon className="mx-auto size-6 text-muted-foreground" />
             <p className="mt-2 text-xs font-medium">
@@ -165,7 +229,7 @@ export function AgentsConversationList({
           visible.map((row, index) => {
             const selected = selectedKey === row.key;
             return (
-              <div key={row.key}>
+              <div key={row.key} className="group/row relative">
                 <button
                   ref={(node) => {
                     rowRefs.current[index] = node;
@@ -173,7 +237,7 @@ export function AgentsConversationList({
                   type="button"
                   aria-current={selected ? "true" : undefined}
                   className={cn(
-                    "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors",
+                    "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 pe-9 text-left transition-colors",
                     selected ? "bg-accent" : "hover:bg-accent/60",
                   )}
                   onClick={() => {
@@ -181,7 +245,12 @@ export function AgentsConversationList({
                     onSelect(row);
                   }}
                 >
-                  <AgentAvatar name={row.name} color={row.color} square={row.kind === "group"} />
+                  <AgentAvatar
+                    name={row.name}
+                    color={row.color}
+                    avatar={row.avatar}
+                    square={row.kind === "group"}
+                  />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1">
                       <span className="truncate text-xs font-medium text-foreground">
@@ -201,6 +270,51 @@ export function AgentsConversationList({
                     <StatusDot status={row.status} />
                   )}
                 </button>
+                {row.kind === "agent" &&
+                onEditAgent !== undefined &&
+                onDeleteAgent !== undefined ? (
+                  <div className="absolute end-1.5 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <Button
+                            aria-label={gt("Actions for {name}", { name: row.name })}
+                            size="icon-sm"
+                            variant="ghost"
+                          />
+                        }
+                      >
+                        <MoreHorizontalIcon className="size-4" />
+                      </MenuTrigger>
+                      <MenuPopup align="end" side="bottom">
+                        <MenuItem onClick={() => onEditAgent(row.id)}>
+                          <PencilIcon className="size-3.5" />
+                          <MenuItemLabel>{gt("Edit agent")}</MenuItemLabel>
+                        </MenuItem>
+                        <MenuItem
+                          disabled={row.groupId !== null}
+                          title={
+                            row.groupId !== null
+                              ? gt("Remove this agent from its team first")
+                              : undefined
+                          }
+                          variant="destructive"
+                          onClick={() => onDeleteAgent(row)}
+                        >
+                          <Trash2Icon className="size-3.5" />
+                          <span className="grid min-w-0 text-left">
+                            <MenuItemLabel>{gt("Delete agent")}</MenuItemLabel>
+                            {row.groupId !== null ? (
+                              <span className="text-3xs text-muted-foreground">
+                                {gt("Remove this agent from its team first")}
+                              </span>
+                            ) : null}
+                          </span>
+                        </MenuItem>
+                      </MenuPopup>
+                    </Menu>
+                  </div>
+                ) : null}
                 {row.sessions === undefined ? null : (
                   <TeamSessionsBox
                     sessions={row.sessions}
@@ -213,6 +327,59 @@ export function AgentsConversationList({
               </div>
             );
           })
+        )}
+        {deletedRows.length === 0 ? null : (
+          <div className="mt-2 border-t border-border pt-2">
+            <p className="px-2 pb-1 text-4xs uppercase tracking-widest text-muted-foreground">
+              <T>Recently deleted</T>
+            </p>
+            {deletedRows.map((row) => {
+              const remaining = deletionRemainingMs(row, now);
+              const expired = isGroupDeletionExpired(row, now);
+              return (
+                <div
+                  key={row.key}
+                  className="mb-0.5 flex items-center gap-2 rounded-lg px-2 py-2 opacity-60"
+                >
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    onClick={() => onSelect(row)}
+                  >
+                    <AgentAvatar
+                      name={row.name}
+                      color={row.color}
+                      avatar={row.avatar}
+                      square={row.kind === "group"}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-medium text-foreground">
+                        {row.name}
+                      </span>
+                      <span className="block truncate text-3xs text-muted-foreground">
+                        {expired ? (
+                          <T>Awaiting permanent deletion</T>
+                        ) : (
+                          gt("Deletes in {time}", { time: formatDeletionCountdown(remaining) })
+                        )}
+                      </span>
+                    </span>
+                  </button>
+                  {expired || onUndoDelete === undefined ? null : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        onUndoDelete(row.id);
+                      }}
+                    >
+                      <T>Undo</T>
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </aside>

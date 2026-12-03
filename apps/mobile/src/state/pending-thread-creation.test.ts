@@ -1,4 +1,5 @@
 import {
+  AgentProfileId,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -215,5 +216,15 @@ describe("withLaunchingThreads", () => {
       },
     };
     expect(launch([started])[0]).toBe(started);
+  });
+
+  it("shows the agent profile a launch starts as before the server's shell arrives", () => {
+    const reviewer = AgentProfileId.make("reviewer");
+    const asProfile = {
+      ...creation,
+      creation: { ...creation.creation!, agentProfileId: reviewer },
+    };
+    expect(pendingThreadCreationShell(asProfile)?.agentProfileId).toBe(reviewer);
+    expect(pendingThreadCreationShell(creation)?.agentProfileId).toBeNull();
   });
 });

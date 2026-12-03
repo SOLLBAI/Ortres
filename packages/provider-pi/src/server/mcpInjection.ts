@@ -351,6 +351,7 @@ export function buildPiRpcLaunch(input: {
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
+  readonly t3Extension: boolean;
 } {
   const hasT3Extension = input.disableExtensions !== true && input.extensionPath !== undefined;
   const hasT3Mcp = hasT3Extension && input.mcpSession !== undefined;
@@ -406,6 +407,7 @@ export function buildPiRpcLaunch(input: {
 
   return {
     args,
+    t3Extension: hasT3Extension,
     env: {
       ...environment,
       ...(hasT3Extension && input.extensionPath !== undefined

@@ -87,11 +87,13 @@ export function MarketplaceItemIcon({
 export function MarketplaceItemCard({
   item,
   busy,
+  canInstall,
   onOpen,
   onInstall,
 }: {
   item: MarketplaceItem;
   busy: boolean;
+  canInstall: boolean;
   onOpen: () => void;
   onInstall: () => void;
 }) {
@@ -160,7 +162,7 @@ export function MarketplaceItemCard({
             : ` · ${item.compatibility.harnesses[0]}`}
         </span>
         <Button
-          disabled={busy}
+          disabled={busy || (!isInstalled && !canInstall)}
           onClick={(event) => {
             event.stopPropagation();
             if (isInstalled) onOpen();

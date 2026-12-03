@@ -19,6 +19,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { AGENT_STATUS_LABELS, AGENT_STATUS_TONES, type WorkspaceAgent } from "./types";
+import { AvatarPicker } from "./AvatarPicker";
 import { executionModeOptions, memoryOptions } from "./workspaceData";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
@@ -54,6 +55,8 @@ interface AgentInspectorProps {
   }>;
   onAddMessage: (text: string) => void;
   onAddChild: () => void;
+  /** Set when the agent cannot be deleted, such as a team member. */
+  deleteDisabledReason?: string | undefined;
   onDelete: () => void;
   onPause: () => void;
   onRun: () => void;
@@ -230,11 +233,16 @@ export function AgentInspector(props: AgentInspectorProps) {
             size="icon"
             variant="ghost-muted"
             aria-label={gt("Delete agent")}
+            disabled={props.deleteDisabledReason !== undefined}
+            title={props.deleteDisabledReason}
             onClick={props.onDelete}
           >
             <Trash2Icon className="size-3.5" />
           </Button>
         </div>
+        {props.deleteDisabledReason !== undefined ? (
+          <p className="mt-2 text-3xs text-muted-foreground">{props.deleteDisabledReason}</p>
+        ) : null}
         <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted">
           <div
             className="h-full rounded-full transition-[width] duration-500"
@@ -467,6 +475,17 @@ export function AgentInspector(props: AgentInspectorProps) {
                   onValueChange={(value) => props.onUpdate({ name: value })}
                 />
               </Field>
+              <div className="grid gap-1">
+                <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                  {gt("Avatar")}
+                </span>
+                <AvatarPicker
+                  name={agent.name}
+                  color={agent.color}
+                  value={agent.avatar}
+                  onChange={(avatar) => props.onUpdate({ avatar })}
+                />
+              </div>
               <Field label={gt("Role")}>
                 <Input
                   size="sm"

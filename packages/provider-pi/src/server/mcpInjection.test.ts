@@ -73,6 +73,7 @@ describe("pi T3 gateway provider", () => {
       gateway,
     });
     assert.notInclude(launch.args.join(" "), "gateway-secret");
+    assert.isTrue(launch.t3Extension);
     assert.equal(launch.env[T3_GATEWAY_URL_ENV], "http://127.0.0.1:43123/inference/rtx/v1");
     assert.equal(launch.env[T3_GATEWAY_TOKEN_ENV], "gateway-secret");
     assert.equal(launch.env[T3_GATEWAY_PROVIDER_ENV], "t3-rtx");
@@ -139,6 +140,7 @@ describe("pi T3 gateway provider", () => {
       "/tmp/cache/pi-t3-gateway-extension.ts",
     ]);
     assert.equal(launch.env[T3_GATEWAY_TOKEN_ENV], "gateway-secret");
+    assert.isFalse(launch.t3Extension);
 
     const unmanaged = buildPiRpcLaunch({
       launchArgs: [],

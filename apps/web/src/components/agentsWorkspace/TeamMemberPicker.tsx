@@ -139,7 +139,12 @@ export function TeamMemberPicker({
                       checked={checked}
                       onCheckedChange={(value) => toggleExisting(agent, value === true)}
                     />
-                    <AgentAvatar name={agent.name} color={agent.color} size="sm" />
+                    <AgentAvatar
+                      name={agent.name}
+                      color={agent.color}
+                      avatar={agent.avatar}
+                      size="sm"
+                    />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs font-medium">{agent.name}</span>
                       <span className="block truncate text-3xs text-muted-foreground">

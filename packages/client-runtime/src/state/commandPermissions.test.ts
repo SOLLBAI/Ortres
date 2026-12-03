@@ -238,6 +238,14 @@ describe("command permissions", () => {
     WS_METHODS.workflowsAnswer,
     WS_METHODS.workflowsResume,
     WS_METHODS.workflowsCancel,
+    WS_METHODS.marketplaceInstall,
+    WS_METHODS.marketplaceConfigure,
+    WS_METHODS.marketplaceAssign,
+    WS_METHODS.marketplaceSetEnabled,
+    WS_METHODS.marketplaceSetTool,
+    WS_METHODS.marketplaceTest,
+    WS_METHODS.marketplaceUpdate,
+    WS_METHODS.marketplaceUninstall,
   ])("uses the target grant for both availability and execution of %s", (method) =>
     Effect.gen(function* () {
       const registry = yield* setup;

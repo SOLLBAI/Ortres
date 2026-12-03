@@ -1,6 +1,9 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync -- Workspace state persists to localStorage and ticks on a timer outside React. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
+
 import {
   hasActiveAgents,
   orchestrationTick,
@@ -22,14 +25,52 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
-import { loadWorkspace, newId, nowIso, saveWorkspace } from "./workspaceData";
-
+import {
+  DELETED_TEAM_TTL_MS,
+  isAgentInDeletedGroup,
+  purgeDeletedGroups,
+  restoreGroup,
+  softDeleteGroup,
+} from "./teamDeletion";
+import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
+import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
+import {
+  addAgentToWorkspace,
+  removeAgentsFromWorkspace,
+  updateAgentInWorkspace,
+  workspaceSaveResult,
+  type WorkspaceSaveResult,
+} from "./workspaceState";
 export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
 
-export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: string }) {
+export function useAgentsWorkspace(input: {
+  environmentId: string;
+  projectId: string;
+  workspaceRoot: string;
+}) {
   const [state, setState] = useState<AgentsWorkspaceState>(() =>
     loadWorkspace(input.projectId, input.workspaceRoot),
   );
+  const [serverReady, setServerReady] = useState(false);
+  const initialState = useRef(state);
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  const getTeamWorkspace = useAtomCommand(serverEnvironment.getTeamWorkspace, {
+    reportFailure: false,
+  });
+  const saveTeamWorkspace = useAtomCommand(serverEnvironment.saveTeamWorkspace, {
+    reportFailure: false,
+  });
+  // `useAtomCommand` returns a fresh function per render; keep the commands out
+  // of effect dependencies so a render cannot restart a load or a save timer.
+  const getTeamWorkspaceRef = useRef(getTeamWorkspace);
+  const saveTeamWorkspaceRef = useRef(saveTeamWorkspace);
+  useEffect(() => {
+    getTeamWorkspaceRef.current = getTeamWorkspace;
+    saveTeamWorkspaceRef.current = saveTeamWorkspace;
+  });
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [activeAgentId, setActiveAgentId] = useState<string | null>(
     () => state.agents[0]?.id ?? null,
@@ -39,14 +80,71 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // The server is the source of truth; this browser seeds it once when empty.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const result = await getTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never },
+      });
+      if (cancelled) return;
+      if (result._tag === "Success" && result.value.state !== null) {
+        const parsed = parseWorkspaceState(result.value.state, input.projectId);
+        // A team created before the first load finished is newer than the server copy.
+        if (parsed !== null) {
+          const ready = purgeDeletedGroups(parsed, Date.now());
+          setState((current) => (current === initialState.current ? ready : current));
+        }
+      } else if (result._tag === "Success") {
+        void saveTeamWorkspaceRef.current({
+          environmentId: input.environmentId as never,
+          input: {
+            projectId: input.projectId as never,
+            state: JSON.stringify(stateRef.current),
+          },
+        });
+      }
+      setServerReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [input.environmentId, input.projectId]);
+
   // Persist after edits settle so progress ticks do not write on every frame.
   useEffect(() => {
+    if (!serverReady) return;
     if (saveTimer.current !== null) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => saveWorkspace(state), 400);
+    saveTimer.current = setTimeout(() => {
+      saveWorkspace(state);
+      void saveTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never, state: JSON.stringify(state) },
+      });
+    }, 1_500);
     return () => {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     };
-  }, [state]);
+  }, [input.environmentId, input.projectId, serverReady, state]);
+
+  // A pending save must not be lost when the page unmounts before the debounce fires.
+  const latestState = useRef(state);
+  useEffect(() => {
+    latestState.current = state;
+  });
+  useEffect(() => {
+    return () => {
+      if (saveTimer.current === null) return;
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      saveWorkspace(latestState.current);
+      void saveTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never, state: JSON.stringify(latestState.current) },
+      });
+    };
+  }, [input.environmentId, input.projectId]);
 
   const active = hasActiveAgents(state);
   useEffect(() => {
@@ -55,71 +153,85 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
     return () => clearInterval(interval);
   }, [active]);
 
+  // A purge removes agents, so selection is projected onto the agents that still exist.
+  const selectedAgentIds = useMemo(() => {
+    const ids = new Set(state.agents.map((agent) => agent.id));
+    return new Set([...selectedIds].filter((id) => ids.has(id)));
+  }, [selectedIds, state.agents]);
+  const resolvedActiveAgentId =
+    activeAgentId !== null && state.agents.some((agent) => agent.id === activeAgentId)
+      ? activeAgentId
+      : null;
   const activeAgent = useMemo(
-    () => state.agents.find((agent) => agent.id === activeAgentId) ?? null,
-    [activeAgentId, state.agents],
+    () => state.agents.find((agent) => agent.id === resolvedActiveAgentId) ?? null,
+    [resolvedActiveAgentId, state.agents],
   );
   const stats = useMemo(() => workspaceStats(state), [state]);
 
+  const saveNow = useCallback(async (): Promise<WorkspaceSaveResult> => {
+    const current = stateRef.current;
+    saveWorkspace(current);
+    const result = await saveTeamWorkspaceRef.current({
+      environmentId: input.environmentId as never,
+      input: { projectId: input.projectId as never, state: JSON.stringify(current) },
+    });
+    return workspaceSaveResult(result);
+  }, [input.environmentId, input.projectId]);
+
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
-    setState((current) =>
-      enforceTeamManagers({
-        ...current,
-        agents: current.agents.map((agent) =>
-          agent.id === id ? { ...agent, ...patch, updatedAt: nowIso() } : agent,
-        ),
-        updatedAt: nowIso(),
-      }),
-    );
+    const next = updateAgentInWorkspace(stateRef.current, id, patch);
+    if (next === stateRef.current) return next;
+    stateRef.current = next;
+    setState(next);
+    return next;
   }, []);
 
-  const addAgent = useCallback((agent: WorkspaceAgent) => {
-    setState((current) =>
-      enforceTeamManagers({
-        ...current,
-        agents: [...current.agents, agent],
-        ...(agent.parentId === null
-          ? {}
-          : {
-              edges: [
-                ...current.edges,
-                {
-                  id: newId(),
-                  source: agent.parentId,
-                  target: agent.id,
-                  kind: "delegation" as const,
-                  condition: "always" as const,
-                },
-              ],
-            }),
-        updatedAt: nowIso(),
-      }),
-    );
-    setSelectedIds(new Set([agent.id]));
-    setActiveAgentId(agent.id);
-  }, []);
+  const addAgent = useCallback(
+    async (agent: WorkspaceAgent): Promise<WorkspaceSaveResult> => {
+      const current = stateRef.current;
+      const next = addAgentToWorkspace(current, agent);
+      if (next !== current) {
+        stateRef.current = next;
+        setState(next);
+        setSelectedIds(new Set([agent.id]));
+        setActiveAgentId(agent.id);
+        saveWorkspace(next);
+      }
+      const result = await saveTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never, state: JSON.stringify(next) },
+      });
+      return workspaceSaveResult(result);
+    },
+    [input.environmentId, input.projectId],
+  );
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
-    const removed = new Set(ids);
-    setState((current) =>
-      enforceTeamManagers({
-        ...current,
-        agents: current.agents
-          .filter((agent) => !removed.has(agent.id))
-          .map((agent) =>
-            agent.parentId !== null && removed.has(agent.parentId)
-              ? { ...agent, parentId: null }
-              : agent,
-          ),
-        edges: current.edges.filter(
-          (edge) => !removed.has(edge.source) && !removed.has(edge.target),
-        ),
-        tasks: current.tasks.filter((task) => !removed.has(task.agentId)),
-        updatedAt: nowIso(),
-      }),
+    const removable = ids.filter((id) =>
+      stateRef.current.agents.some((agent) => agent.id === id && agent.groupId === null),
     );
+    if (removable.length === 0) return;
+    const removed = new Set(removable);
+    const next = removeAgentsFromWorkspace(stateRef.current, removable);
+    stateRef.current = next;
+    setState(next);
     setSelectedIds(new Set());
     setActiveAgentId((current) => (current !== null && removed.has(current) ? null : current));
+  }, []);
+
+  /**
+   * Kicks one member out of its team. The agent survives as a standalone agent; the shared
+   * mutation refuses a busy team or a leader/deputy, so the menu is not the only guard.
+   */
+  const removeAgentFromTeam = useCallback((agentId: string) => {
+    setState((current) => removeAgentFromTeamInState(current, agentId).state);
+    setSelectedIds((current) => {
+      if (!current.has(agentId)) return current;
+      const next = new Set(current);
+      next.delete(agentId);
+      return next;
+    });
+    setActiveAgentId((current) => (current === agentId ? null : current));
   }, []);
 
   const duplicateAgents = useCallback((ids: ReadonlyArray<string>) => {
@@ -206,16 +318,33 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
     );
   }, []);
 
+  /** Soft-deletes the team; its members stay attached until the undo window ends. */
   const removeGroup = useCallback((id: string) => {
-    setState((current) => ({
-      ...current,
-      groups: current.groups.filter((group) => group.id !== id),
-      agents: current.agents.map((agent) =>
-        agent.groupId === id ? { ...agent, groupId: null } : agent,
-      ),
-      updatedAt: nowIso(),
-    }));
+    setState((current) => softDeleteGroup(current, id));
   }, []);
+
+  const undoRemoveGroup = useCallback((id: string) => {
+    setState((current) => restoreGroup(current, id));
+  }, []);
+
+  // The soft-delete view expects the reversible names.
+  const deleteGroup = removeGroup;
+  const undoDeleteGroup = undoRemoveGroup;
+
+  // Purge expired teams the moment the countdown ends while the workspace is open.
+  useEffect(() => {
+    const deadlines = state.groups
+      .filter((group) => group.deletedAt !== undefined)
+      .map((group) => Date.parse(group.deletedAt!))
+      .filter((value) => Number.isFinite(value))
+      .map((value) => value + DELETED_TEAM_TTL_MS);
+    if (deadlines.length === 0) return;
+    const timer = setTimeout(
+      () => setState((current) => purgeDeletedGroups(current, Date.now())),
+      Math.max(0, Math.min(...deadlines) - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [state.groups]);
 
   const setViewport = useCallback((viewport: WorkspaceViewport) => {
     setState((current) => ({ ...current, viewport }));
@@ -243,8 +372,14 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
   }, []);
 
   const selectAll = useCallback(() => {
-    setSelectedIds(new Set(state.agents.map((agent) => agent.id)));
-  }, [state.agents]);
+    setSelectedIds(
+      new Set(
+        state.agents
+          .filter((agent) => !isAgentInDeletedGroup(state, agent))
+          .map((agent) => agent.id),
+      ),
+    );
+  }, [state]);
 
   const addMessage = useCallback(
     (agentId: string, text: string, role: "user" | "agent" | "system") => {
@@ -296,29 +431,7 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
     (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
       const group = input.group;
       const memberIds = new Set(input.agents.map((agent) => agent.id));
-      setState((current) =>
-        enforceTeamManagers({
-          ...current,
-          groups: [...current.groups, group],
-          agents: [
-            ...current.agents,
-            ...input.agents.map((agent) => ({ ...agent, groupId: group.id })),
-          ],
-          edges: [
-            ...current.edges,
-            ...input.agents
-              .filter((agent) => agent.id !== input.leaderId)
-              .map((agent) => ({
-                id: newId(),
-                source: input.leaderId,
-                target: agent.id,
-                kind: "delegation" as const,
-                condition: "always" as const,
-              })),
-          ],
-          updatedAt: nowIso(),
-        }),
-      );
+      setState((current) => addTeamToState(current, group, input.agents, input.leaderId));
       setSelectedIds(new Set(memberIds));
       setActiveAgentId(input.leaderId);
     },
@@ -328,9 +441,9 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
   return {
     state,
     stats,
-    selectedIds,
+    selectedIds: selectedAgentIds,
     activeAgent,
-    activeAgentId,
+    activeAgentId: resolvedActiveAgentId,
     inspectorTab,
     connectMode,
     showDependenciesOnly,
@@ -340,8 +453,10 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
     setShowDependenciesOnly,
     setState,
     updateAgent,
+    saveNow,
     addAgent,
     removeAgents,
+    removeAgentFromTeam,
     duplicateAgents,
     addEdge,
     updateEdge,
@@ -349,6 +464,9 @@ export function useAgentsWorkspace(input: { projectId: string; workspaceRoot: st
     groupAgents,
     updateGroup,
     removeGroup,
+    deleteGroup,
+    undoDeleteGroup,
+    undoRemoveGroup,
     setViewport,
     runSelected,
     toggleSelected,
