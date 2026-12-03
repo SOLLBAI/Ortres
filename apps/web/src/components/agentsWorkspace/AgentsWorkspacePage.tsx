@@ -557,6 +557,7 @@ function AgentsWorkspaceLayout() {
                       }
                     : undefined
                 }
+                onRemoveFromTeam={isGroup ? (id) => workspace.removeAgentFromTeam(id) : undefined}
                 onDelete={(id) => {
                   workspace.removeAgents([id]);
                   selectConversation(null);

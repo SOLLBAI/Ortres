@@ -1,4 +1,9 @@
 {
+  "1bfecc083644f1a7": "Assign the team leader or deputy role to another member first.",
+  "8e82e48058134707": "The team is working. Stop it before removing members.",
+  "2009297b4b03de6f": "This agent is not in the team.",
+  "27c6c33d6d1cc249": "Remove {name} from the team?\n{name} leaves this team but is not deleted; it becomes a standalone agent.\nIts workflow links (incoming and outgoing) are removed, and every branch after it in the workflow is removed too.\nAgents downstream may be left without a path back into the team workflow (orphaned).",
+  "f99d91940c73793e": "Remove from team",
   "ed06bebfb0794397": "A member you picked is no longer available. Remove it and try again.",
   "69ec33e5e640ebcc": "The team could not be created. Try again.",
   "acab3165a9c16708": "Remove link from {source} to {target}",
