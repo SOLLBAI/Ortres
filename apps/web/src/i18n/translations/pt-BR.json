@@ -3709,10 +3709,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ],
+      "c": [" ", "no computador que abriu esta página"],
       "i": 2,
       "t": "span"
     }
@@ -3724,10 +3721,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ],
+      "c": [" ", "· quem executar recebe este acesso"],
       "i": 2,
       "t": "span"
     }
@@ -13645,5 +13639,8 @@
   "16e91a8bd50dfbfb": "Every task has a place on the calendar.",
   "92f73967f88149f0": "Execution history",
   "70a4feb915c75d36": "No updates yet.",
-  "0c53fef866977e24": "Board"
+  "0c53fef866977e24": "Board",
+  "d349c4697952a35e": "Custom background unavailable",
+  "893ab618ea7c4a47": "The saved background could not be loaded. Showing the default background.",
+  "7222c5e5c22f59b5": "The background could not be displayed. Showing the default background."
 }
