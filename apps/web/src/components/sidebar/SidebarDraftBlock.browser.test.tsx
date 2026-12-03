@@ -8,20 +8,13 @@ import { formatAssistantCitationForComposer } from "../../composer-logic";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { SidebarDraftBlock, useSidebarDrafts } from "./SidebarDraftBlock";
 
-const NO_TERMINAL_LABELS: ReadonlyMap<string, string> = new Map();
-
-function DraftBlock(props: {
-  routeDraftId?: string | null;
-  terminalLabels?: ReadonlyMap<string, string>;
-}) {
+function DraftBlock(props: { routeDraftId?: string | null }) {
   const routeDraftId = props.routeDraftId ?? null;
-  const terminalLabels = props.terminalLabels ?? NO_TERMINAL_LABELS;
-  const { draftIds, routeDraftComposer } = useSidebarDrafts(null, routeDraftId, terminalLabels);
+  const { draftIds, routeDraftComposer } = useSidebarDrafts(null, routeDraftId);
   return (
     <SidebarDraftBlock
       draftIds={draftIds}
       routeDraftComposer={routeDraftComposer}
-      terminalLabels={terminalLabels}
       jumpLabelByDraftId={null}
       projectByKey={new Map()}
       projectDisplayNameByKey={new Map()}
@@ -100,7 +93,7 @@ it("keeps draft previews current through edits, promotion and removal", async ()
   await expect.element(row).not.toBeInTheDocument();
 });
 
-it("lists empty drafts by terminal label while their terminal exists, active or not", async () => {
+it("never lists a draft only because it has a terminal", async () => {
   const initial = useComposerDraftStore.getState();
   using _store = {
     [Symbol.dispose]: () => useComposerDraftStore.setState(initial, true),
@@ -123,18 +116,15 @@ it("lists empty drafts by terminal label while their terminal exists, active or 
     { threadId: ThreadId.make("idle-thread") },
   );
 
-  const terminalLabels = new Map([[`${environmentId}:terminal-thread`, "dev"]]);
   const block = (routeDraftId: string | null) => (
     <ul>
-      <DraftBlock routeDraftId={routeDraftId} terminalLabels={terminalLabels} />
+      <DraftBlock routeDraftId={routeDraftId} />
     </ul>
   );
   await using screen = await render(block(terminalDraftId));
   const rows = screen.getByTestId("sidebar-draft-row");
-  await expect.element(rows).toHaveAccessibleName("dev, Unsent draft");
-  expect(rows.elements()).toHaveLength(1);
+  await expect.element(rows).not.toBeInTheDocument();
 
   await screen.rerender(block(null));
-  await expect.element(rows).toHaveAccessibleName("dev, Unsent draft");
-  expect(rows.elements()).toHaveLength(1);
+  await expect.element(rows).not.toBeInTheDocument();
 });

@@ -71,7 +71,9 @@ import {
   pullRequestProjectKey,
   type PullRequestFilterOption,
 } from "./PullRequestListFilters";
+import { ProjectScopeSelect } from "./ProjectScopeSelect";
 import { PullRequestCompactFilterMenu } from "./PullRequestCompactFilterMenu";
+import { rememberedProjectScope, type ProjectScopeOption } from "./projectScope";
 import {
   INVOLVEMENT_TABS,
   resolveFilterOptions,
@@ -320,6 +322,33 @@ export function PullRequestsPage() {
     writePullRequestListPreferences(currentPreferences);
     updateSearch(patch);
   };
+
+  const projectScopeOptions: ReadonlyArray<ProjectScopeOption> = projects.map((project) => ({
+    environmentId: project.environmentId,
+    projectId: project.id,
+    title: project.title,
+    environmentLabel: environmentLabels.get(project.environmentId) ?? project.environmentId,
+  }));
+  const currentProjectScope =
+    scopedProject === undefined
+      ? null
+      : { environmentId: scopedProject.environmentId, projectId: scopedProject.id };
+  // Entering from the rail starts with no project in the URL; put the remembered one back.
+  const rememberedProjectApplied = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the router URL in step with the remembered project on entry
+  useEffect(() => {
+    if (rememberedProjectApplied.current) return;
+    if (!projectsKnown) return;
+    rememberedProjectApplied.current = true;
+    if (search.projectId !== undefined) return;
+    const remembered = rememberedProjectScope(projectScopeOptions);
+    if (remembered !== null) {
+      updateListScope({
+        environmentId: remembered.environmentId,
+        projectId: remembered.projectId,
+      });
+    }
+  }, [projectsKnown, search.projectId, projectScopeOptions, updateListScope]);
 
   const typedQuery = (search.q ?? "").trim();
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -1491,6 +1520,13 @@ export function PullRequestsPage() {
     onState: (state: PullRequestListState) => updateListScope({ state }),
     onHost: (host: string | undefined) => updateListScope({ host }),
     searchInput,
+    projectScopeSelect: (
+      <ProjectScopeSelect
+        options={projectScopeOptions}
+        current={currentProjectScope}
+        onSelect={(selection) => updateListScope(selection)}
+      />
+    ),
     sortMenu,
     filtersMenu,
     savedViewsMenu: (
