@@ -45,9 +45,9 @@ export class ListDeltaTracker<Entry, Removed> {
   constructor(
     keyOf: (entry: Entry) => string,
     removedOf: (entry: Entry) => Removed,
+    versionBase: number,
     fingerprintOf: (entry: Entry) => string = JSON.stringify,
     historySize = 8,
-    versionBase = 0,
   ) {
     this.keyOf = keyOf;
     this.removedOf = removedOf;

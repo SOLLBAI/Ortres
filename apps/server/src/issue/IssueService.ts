@@ -234,8 +234,6 @@ const make = Effect.gen(function* () {
       scope: entry.scope,
       key: entry.key,
     }),
-    undefined,
-    undefined,
     yield* Clock.currentTimeMillis,
   );
 

@@ -7,13 +7,12 @@ interface Row {
   readonly value: string;
 }
 
-const tracker = (versionBase?: number) =>
+const tracker = (versionBase = 0) =>
   new ListDeltaTracker<Row, string>(
     (row) => row.id,
     (row) => row.id,
-    (row) => row.value,
-    undefined,
     versionBase,
+    (row) => row.value,
   );
 
 describe("ListDeltaTracker", () => {
@@ -65,6 +64,7 @@ describe("ListDeltaTracker", () => {
     const deltas = new ListDeltaTracker<Row, string>(
       (row) => row.id,
       (row) => row.id,
+      0,
       (row) => row.value,
       1,
     );
