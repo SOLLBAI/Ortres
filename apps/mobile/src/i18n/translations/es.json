@@ -5572,5 +5572,11 @@
   "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
   "073bf47d0523a456": "Este turno se detuvo por un error del proveedor.",
   "c7682bb1428a887a": "Cambiar de harness",
-  "07fe16c76d859f91": "Opens branches and worktrees"
+  "07fe16c76d859f91": "Opens branches and worktrees",
+  "1583b92f50f7eb15": "Perfil de agente",
+  "0160b2f089479b69": "Sin perfil",
+  "6fe23190138f608a": "Cargando perfiles de agente…",
+  "c450e4f0fd3f394e": "No se pudieron cargar los perfiles de agente.",
+  "5aa60541898753b1": "Abre el selector de perfiles de agente",
+  "3fa1f1d06931fc53": "Perfil de agente: {name}"
 }

@@ -3,6 +3,7 @@ import { EnvironmentNotRegisteredError } from "@t3tools/client-runtime/connectio
 import { isTransportConnectionErrorMessage } from "@t3tools/client-runtime/errors";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import {
+  AgentProfileId,
   CommandId,
   ComposerContextId,
   EnvironmentAuthorizationError,
@@ -1311,6 +1312,13 @@ describe("thread outbox", () => {
       plainFolderCreation,
     );
     expect(isQueuedThreadCreationSendable(plainFolderCreation)).toBe(true);
+    const profileCreation = {
+      ...creationMessage,
+      creation: { ...creationMessage.creation, agentProfileId: AgentProfileId.make("reviewer") },
+    } satisfies QueuedThreadMessage;
+    expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(profileCreation))).toEqual(
+      profileCreation,
+    );
     expect(isQueuedThreadCreationSendable({ ...creationMessage, modelSelection: undefined })).toBe(
       false,
     );

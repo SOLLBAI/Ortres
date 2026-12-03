@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import {
+  AgentProfileId,
   CommandId,
   ComposerContextId,
   EnvironmentId,
@@ -2148,6 +2149,33 @@ describe("mobile composer drafts", () => {
     expect(getComposerDraftSnapshot(key).workspaceSelection).toBeUndefined();
   });
 
+  it("keeps a new task's agent profile through persistence and project moves on its machine", () => {
+    const reviewer = AgentProfileId.make("reviewer");
+    const key = createNewTaskDraft({
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-1"),
+    });
+    setComposerDraftText(key, "Review the diff");
+    updateComposerDraftSettings(key, { agentProfileId: reviewer });
+    const decoded = decodePersistedComposerState(
+      JSON.parse(
+        JSON.stringify({ schemaVersion: 1, drafts: { [key]: getComposerDraftSnapshot(key) } }),
+      ),
+    ).drafts[key];
+    expect(decoded?.agentProfileId).toBe(reviewer);
+
+    retargetNewTaskDraft(key, {
+      environmentId: EnvironmentId.make("environment-1"),
+      projectId: ProjectId.make("project-2"),
+    });
+    expect(getComposerDraftSnapshot(key).agentProfileId).toBe(reviewer);
+    retargetNewTaskDraft(key, {
+      environmentId: EnvironmentId.make("environment-2"),
+      projectId: ProjectId.make("project-2"),
+    });
+    expect(getComposerDraftSnapshot(key).agentProfileId).toBeUndefined();
+  });
+
   it("retargets a saved new-task draft only after drafts load", async () => {
     const from = {
       environmentId: EnvironmentId.make("environment-1"),
@@ -2328,7 +2356,7 @@ describe("mobile composer drafts", () => {
     });
   });
 
-  it("clears sent content without clearing the selected model or workspace", () => {
+  it("clears sent content and its agent profile without clearing the selected model or workspace", () => {
     const draftKey = "environment-1:thread-1";
     const draft: ComposerDraft = {
       text: "send this",
@@ -2344,6 +2372,7 @@ describe("mobile composer drafts", () => {
         branch: "main",
         worktreePath: null,
       },
+      agentProfileId: AgentProfileId.make("reviewer"),
     };
 
     expect(clearComposerDraftContentState({ [draftKey]: draft }, draftKey)).toEqual({

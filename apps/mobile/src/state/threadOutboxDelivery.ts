@@ -554,6 +554,9 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
                   ? { repositories: queuedMessage.creation.repositories }
                   : {}),
               },
+              ...(queuedMessage.creation.agentProfileId !== undefined
+                ? { agentProfileId: queuedMessage.creation.agentProfileId }
+                : {}),
             }
           : {}),
       });
@@ -1211,6 +1214,9 @@ export function createThreadOutboxDelivery(): {
           ? {}
           : { worktreeRepositories: workspace.repositories }),
         worktreeBranchName: buildTemporaryWorktreeBranchName(randomHex),
+        ...(creation.agentProfileId === undefined
+          ? {}
+          : { agentProfileId: creation.agentProfileId }),
       }),
     });
     if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;

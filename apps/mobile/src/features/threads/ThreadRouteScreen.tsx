@@ -954,6 +954,7 @@ function ThreadRouteContent(
         worktreePath: null,
         startFromOrigin: false,
         worktreeBranchName: "",
+        ...(selectedThread.agentProfileId ? { agentProfileId: selectedThread.agentProfileId } : {}),
       }),
     });
     localResendBusy.current = false;
