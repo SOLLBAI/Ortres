@@ -582,8 +582,10 @@ function useSidebarThreads(input: {
       : groupSidebarThreadsByProject(
           folderGroups,
           folderThreads,
-          // A project whose every thread is older still gets a folder to load them from.
-          (group) => keepEmpty(group) || folderOlderSettledCounts.has(group.projectKey),
+          // A project whose every thread is older still gets a folder to load them from, unless
+          // archived: those keep a folder only for active threads.
+          (group) =>
+            keepEmpty(group) || (!group.archived && folderOlderSettledCounts.has(group.projectKey)),
         ).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
