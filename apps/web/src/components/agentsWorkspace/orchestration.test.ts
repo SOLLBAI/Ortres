@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  hasActiveAgents,
   orchestrationTick,
   pauseAgents,
   resumeAgents,
@@ -8,6 +9,7 @@ import {
   workspaceStats,
 } from "./orchestration";
 import { seedWorkspace } from "./workspaceData";
+import { deleteGroupFromWorkspace } from "./workspaceState";
 
 describe("agent orchestration", () => {
   it("waits for dependency edges before running the target", () => {
@@ -40,5 +42,24 @@ describe("agent orchestration", () => {
     expect(paused.agents[0]!.status).toBe("paused");
     const resumed = resumeAgents(paused);
     expect(resumed.agents[0]!.status).toBe("running");
+  });
+
+  it("does not start, tick or count agents in a deleted team", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const group = state.groups[0]!;
+    const member = state.agents.find((agent) => agent.groupId === group.id)!;
+    const deleted = deleteGroupFromWorkspace(state, group.id, "2026-01-01T00:00:00.000Z");
+    const started = startAgents(deleted, [member.id]);
+    expect(started.agents.find((agent) => agent.id === member.id)?.status).toBe(member.status);
+    expect(started.tasks.some((task) => task.agentId === member.id)).toBe(false);
+    expect(hasActiveAgents(started)).toBe(false);
+    expect(workspaceStats(deleted).total).toBeLessThan(workspaceStats(state).total);
+
+    const running = startAgents(state, [member.id]);
+    const deletedRunning = deleteGroupFromWorkspace(running, group.id, "2026-01-01T00:00:00.000Z");
+    const ticked = orchestrationTick(deletedRunning);
+    const after = ticked.agents.find((agent) => agent.id === member.id)!;
+    expect(after.progress).toBe(running.agents.find((agent) => agent.id === member.id)!.progress);
+    expect(after.status).toBe("running");
   });
 });

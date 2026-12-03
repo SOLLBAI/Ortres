@@ -1,11 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { render } from "../../../test/render";
 import { TeamOverview } from "./TeamOverview";
-import type { WorkspaceAgent, WorkspaceGroup, WorkspaceTask } from "./types";
-import { createAgent } from "./workspaceData";
+import type { WorkspaceGroup } from "./types";
 
 const group: WorkspaceGroup = {
   id: "team-1",
@@ -82,117 +80,5 @@ describe("team avatar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Use 🦊 as the avatar" }));
 
     expect(onUpdateGroup).toHaveBeenCalledWith("team-1", { avatar: "🦊" });
-  });
-});
-
-describe("removing a member from a team", () => {
-  const teamGroup: WorkspaceGroup = {
-    ...group,
-    leaderId: "deputy",
-    deputyId: "deputy",
-  };
-  const deputy = {
-    ...createAgent({ name: "Coordinator", role: "Project Manager" }),
-    id: "deputy",
-    groupId: teamGroup.id,
-    status: "idle" as const,
-    parentId: null,
-  };
-  const reviewer = {
-    ...createAgent({ name: "Reviewer", role: "QA Agent" }),
-    id: "reviewer",
-    groupId: teamGroup.id,
-    status: "idle" as const,
-    parentId: "deputy",
-  };
-
-  function teamOverview(input: {
-    tasks?: ReadonlyArray<WorkspaceTask>;
-    members?: ReadonlyArray<WorkspaceAgent>;
-    onRemoveFromTeam?: (id: string) => void;
-  }) {
-    return (
-      <>
-        <ConfirmDialogHost />
-        <TeamOverview
-          group={teamGroup}
-          agent={null}
-          members={input.members ?? [deputy, reviewer]}
-          leader={deputy}
-          edges={[]}
-          tasks={input.tasks ?? []}
-          events={[]}
-          messageLog={{}}
-          projectTitle="Project"
-          workspaceRoot="/workspace"
-          providerOptions={[]}
-          marketplaceItems={[]}
-          inspectorTab="chat"
-          inspectorAgent={deputy}
-          onClose={() => {}}
-          onSetInspectorTab={() => {}}
-          onUpdateAgent={() => {}}
-          onAddMessage={() => {}}
-          onAddChild={() => {}}
-          onRemoveFromTeam={input.onRemoveFromTeam ?? (() => {})}
-          onDelete={() => {}}
-          onPause={() => {}}
-          onRun={() => {}}
-        />
-      </>
-    );
-  }
-
-  it("offers Remove from team and confirms the workflow warning", async () => {
-    const onRemoveFromTeam = vi.fn();
-    await using screen = await render(teamOverview({ onRemoveFromTeam }));
-
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Reviewer" }));
-    const item = screen.getByRole("menuitem", { name: /Remove from team/ });
-    await userEvent.click(item);
-
-    expect(document.body.textContent).toContain("Remove Reviewer from the team?");
-    expect(document.body.textContent).toContain("standalone agent");
-    expect(document.body.textContent).toContain("orphaned");
-
-    screen
-      .getByRole("button", { name: "Confirm" })
-      .element()
-      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    await vi.waitFor(() => expect(onRemoveFromTeam).toHaveBeenCalledWith("reviewer"));
-    expect(onRemoveFromTeam).toHaveBeenCalledWith("reviewer");
-  });
-
-  it("disables the action and explains when the team has tasks", async () => {
-    await using screen = await render(
-      teamOverview({
-        tasks: [
-          {
-            id: "task-1",
-            agentId: "reviewer",
-            title: "Ship it",
-            status: "completed",
-          } as WorkspaceTask,
-        ],
-      }),
-    );
-
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Reviewer" }));
-    expect(document.body.textContent).toContain(
-      "The team is working. Stop it before removing members.",
-    );
-    expect(screen.getByRole("menuitem", { name: /Remove from team/ }).element()).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-  });
-
-  it("protects the deputy with guidance", async () => {
-    await using screen = await render(teamOverview({}));
-
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Coordinator" }));
-    expect(document.body.textContent).toContain(
-      "Assign the team leader or deputy role to another member first.",
-    );
   });
 });

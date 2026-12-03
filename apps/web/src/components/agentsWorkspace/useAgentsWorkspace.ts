@@ -27,6 +27,7 @@ import {
 import { enforceTeamManagers } from "./teamManager";
 import {
   DELETED_TEAM_TTL_MS,
+  isAgentInDeletedGroup,
   purgeDeletedGroups,
   restoreGroup,
   softDeleteGroup,
@@ -40,7 +41,6 @@ import {
   workspaceSaveResult,
   type WorkspaceSaveResult,
 } from "./workspaceState";
-
 export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
 
 export function useAgentsWorkspace(input: {
@@ -327,6 +327,10 @@ export function useAgentsWorkspace(input: {
     setState((current) => restoreGroup(current, id));
   }, []);
 
+  // The soft-delete view expects the reversible names.
+  const deleteGroup = removeGroup;
+  const undoDeleteGroup = undoRemoveGroup;
+
   // Purge expired teams the moment the countdown ends while the workspace is open.
   useEffect(() => {
     const deadlines = state.groups
@@ -368,8 +372,14 @@ export function useAgentsWorkspace(input: {
   }, []);
 
   const selectAll = useCallback(() => {
-    setSelectedIds(new Set(state.agents.map((agent) => agent.id)));
-  }, [state.agents]);
+    setSelectedIds(
+      new Set(
+        state.agents
+          .filter((agent) => !isAgentInDeletedGroup(state, agent))
+          .map((agent) => agent.id),
+      ),
+    );
+  }, [state]);
 
   const addMessage = useCallback(
     (agentId: string, text: string, role: "user" | "agent" | "system") => {
@@ -454,6 +464,8 @@ export function useAgentsWorkspace(input: {
     groupAgents,
     updateGroup,
     removeGroup,
+    deleteGroup,
+    undoDeleteGroup,
     undoRemoveGroup,
     setViewport,
     runSelected,
