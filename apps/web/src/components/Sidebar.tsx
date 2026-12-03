@@ -189,6 +189,7 @@ import {
 } from "./threadActionMenu.logic";
 import {
   applySidebarThreadDrop,
+  countFolderOlderSettledThreads,
   filterSidebarV2VisibleThreads,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
@@ -285,6 +286,7 @@ import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
+import { SidebarProjectFolderOlderThreads } from "./sidebar/SidebarProjectFolderOlderThreads";
 import {
   SidebarDragBoundary,
   SidebarSectionHeader,
@@ -529,9 +531,10 @@ function useSidebarThreads(input: {
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
     partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
+  // Folders page their own projects instead.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
-    expanded: settledShelfExpanded,
+    expanded: settledShelfExpanded && folderGroups === null,
     visibleCount: settledVisibleCount,
   });
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
@@ -565,10 +568,23 @@ function useSidebarThreads(input: {
     folderGroups === null
       ? EMPTY_THREADS
       : sortThreadsByRecentActivity([...activeThreads, ...settledThreads]);
-  const projectFolders =
+  const folderOlderSettledCounts =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, folderThreads, keepEmpty).map((folder) => {
+      : countFolderOlderSettledThreads(
+          folderGroups,
+          partition.visibleThreads,
+          (environmentId) => olderSettledShelf.environments.get(environmentId)?.older ?? null,
+        );
+  const projectFolders =
+    folderGroups === null || folderOlderSettledCounts === null
+      ? null
+      : groupSidebarThreadsByProject(
+          folderGroups,
+          folderThreads,
+          // A project whose every thread is older still gets a folder to load them from.
+          (group) => keepEmpty(group) || folderOlderSettledCounts.has(group.projectKey),
+        ).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -576,6 +592,7 @@ function useSidebarThreads(input: {
           return {
             group: folder.group,
             collapsed,
+            olderSettledCount: folderOlderSettledCounts.get(folder.group.projectKey) ?? 0,
             // A closed folder still shows the open thread, and hints at the rest.
             threads: collapsed
               ? routeThreadOnly(folder.threads, routeRowThreadKey)
@@ -3791,6 +3808,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ),
                               );
                             }
+                            items.push(
+                              <SidebarProjectFolderOlderThreads
+                                key={`project-folder-older:${folder.group.projectKey}`}
+                                group={folder.group}
+                                collapsed={folder.collapsed}
+                                count={folder.olderSettledCount}
+                              />,
+                            );
                           }
                           continue;
                         }
@@ -3911,7 +3936,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       }
                       return items;
                     })()}
-                    {settledShelfExpanded && hiddenSettledCount > 0 ? (
+                    {projectFolders === null && settledShelfExpanded && hiddenSettledCount > 0 ? (
                       <li className="list-none">
                         <button
                           type="button"

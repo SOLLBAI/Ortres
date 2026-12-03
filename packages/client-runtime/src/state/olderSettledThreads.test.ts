@@ -36,6 +36,7 @@ import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import {
   createOlderSettledThreadAtoms,
   isListedSettledThread,
+  nextOlderSettledPages,
   olderSettledCountKey,
   settledShelfFrontier,
   unloadedOlderSettledCount,
@@ -263,6 +264,44 @@ describe("wantedOlderSettledPages", () => {
       requested,
     );
   });
+});
+
+it("a project folder reads the next page of every environment with older threads left", () => {
+  const remote = EnvironmentId.make("env-b");
+  const offline = EnvironmentId.make("env-c");
+  const ready = (frontier: OlderSettledPages["frontier"]): OlderSettledPages => ({
+    reads: [],
+    frontier,
+    status: "ready",
+  });
+  // Unlike the Settled shelf, a folder does not wait on the newest frontier: one press loads
+  // from every environment, so it never reads only an environment with nothing older.
+  expect(
+    nextOlderSettledPages(
+      new Map([[environmentId, 1]]),
+      new Map([
+        [environmentId, { older, pages: ready({ settledAt: "2026-01-10T00:00:00.000Z" }) }],
+        [remote, { older, pages: ready({ settledAt: before }) }],
+      ]),
+    ),
+  ).toEqual(
+    new Map([
+      [environmentId, 2],
+      [remote, 1],
+    ]),
+  );
+  // Everything loaded, a page still loading or failed, or a shell that keeps every thread.
+  const requested = new Map([[environmentId, 2]]);
+  expect(
+    nextOlderSettledPages(
+      requested,
+      new Map([
+        [environmentId, { older, pages: ready(null) }],
+        [remote, { older, pages: { ...ready({ settledAt: before }), status: "pending" } }],
+        [offline, { older: null, pages: ready(null) }],
+      ]),
+    ),
+  ).toBe(requested);
 });
 
 const TARGET = new PrimaryConnectionTarget({
