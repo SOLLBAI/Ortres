@@ -20,21 +20,32 @@ interface Snapshot<Entry, Removed> {
   readonly order: ReadonlyArray<string>;
 }
 
+/** Enough for the lists a few clients keep open; one-off searches are the first to go. */
+const MAX_TRACKED_LISTS = 32;
+
 /**
  * Compares successive reads of one list and answers with only what changed. Snapshots are kept per
  * list key for a few versions so a poll that missed a tick still gets a delta rather than a reset.
  */
 export class ListDeltaTracker<Entry, Removed> {
+  /** Least recently read first, so the oldest key is the one evicted. */
   private readonly current = new Map<string, Snapshot<Entry, Removed>>();
   private readonly history = new Map<string, Map<number, Snapshot<Entry, Removed>>>();
   private readonly keyOf: (entry: Entry) => string;
   private readonly removedOf: (entry: Entry) => Removed;
   private readonly fingerprintOf: (entry: Entry) => string;
   private readonly historySize: number;
+  private lastVersion: number;
 
+  /**
+   * Versions never repeat within a tracker. Callers persist them across server restarts, so a
+   * process passes a `versionBase` past anything an earlier process issued (its start time) and a
+   * `since` from before the restart misses and resets.
+   */
   constructor(
     keyOf: (entry: Entry) => string,
     removedOf: (entry: Entry) => Removed,
+    versionBase: number,
     fingerprintOf: (entry: Entry) => string = JSON.stringify,
     historySize = 8,
   ) {
@@ -42,6 +53,7 @@ export class ListDeltaTracker<Entry, Removed> {
     this.removedOf = removedOf;
     this.fingerprintOf = fingerprintOf;
     this.historySize = historySize;
+    this.lastVersion = versionBase;
   }
 
   private snapshot(version: number, entries: ReadonlyArray<Entry>) {
@@ -92,7 +104,9 @@ export class ListDeltaTracker<Entry, Removed> {
     since: number | undefined,
   ): TrackedListSnapshot<Entry, Removed> {
     const previous = this.current.get(key);
-    const next = this.snapshot(previous === undefined ? 1 : previous.version + 1, entries);
+    this.current.delete(key);
+    if (previous !== undefined) this.current.set(key, previous);
+    const next = this.snapshot(this.lastVersion + 1, entries);
     const changes = this.deltaBetween(next.version, previous, next);
     const changed =
       previous === undefined ||
@@ -136,9 +150,12 @@ export class ListDeltaTracker<Entry, Removed> {
       };
     }
 
-    const version = previous === undefined ? 1 : previous.version + 1;
-    next.version = version;
+    const version = ++this.lastVersion;
     this.current.set(key, next);
+    for (const evicted of [...this.current.keys()].slice(0, -MAX_TRACKED_LISTS)) {
+      this.current.delete(evicted);
+      this.history.delete(evicted);
+    }
     const versions = this.history.get(key) ?? new Map<number, Snapshot<Entry, Removed>>();
     versions.set(version, next);
     for (const old of [...versions.keys()].toSorted((a, b) => a - b).slice(0, -this.historySize)) {
