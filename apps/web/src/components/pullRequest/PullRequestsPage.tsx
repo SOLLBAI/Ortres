@@ -1524,7 +1524,9 @@ export function PullRequestsPage() {
       <ProjectScopeSelect
         options={projectScopeOptions}
         current={currentProjectScope}
-        onSelect={(selection) => updateListScope(selection)}
+        onSelect={(selection) =>
+          updateListScope(selection ?? { environmentId: undefined, projectId: undefined })
+        }
       />
     ),
     sortMenu,

@@ -6,6 +6,7 @@ import {
   writePullRequestListPreferences,
 } from "./pullRequestListPreferences";
 import {
+  forgetProjectScope,
   rememberedProjectScope,
   rememberProjectScope,
   resolveProjectScopeSelection,
@@ -64,6 +65,23 @@ describe("remembered project", () => {
       environmentId,
       projectId: "project-1",
     });
+  });
+
+  it("forgets the project so it is not restored on the next visit", () => {
+    const storage = memoryStorage();
+    writePullRequestListPreferences(
+      { involvement: "authored", state: "merged", q: "login" },
+      storage,
+    );
+    rememberProjectScope({ environmentId, projectId: projectId("project-1") }, storage);
+
+    forgetProjectScope(storage);
+
+    expect(rememberedProjectScope([option("project-1")], storage)).toBeNull();
+    const preferences = readPullRequestListPreferences(storage);
+    expect(preferences).toMatchObject({ involvement: "authored", state: "merged", q: "login" });
+    expect(preferences).not.toHaveProperty("projectId");
+    expect(preferences).not.toHaveProperty("environmentId");
   });
 
   it("keeps the URL's project ahead of the remembered one", () => {
