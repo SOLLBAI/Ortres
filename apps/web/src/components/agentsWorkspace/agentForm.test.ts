@@ -2,7 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   adoptDefaultProvider,
+  agentDraftFromAgent,
   agentDraftIssues,
+  agentPatchFromDraft,
   buildAgentFromDraft,
   initialAgentDraft,
   type ProviderOption,
@@ -83,5 +85,33 @@ describe("building an agent from the draft", () => {
     expect(agent.providerLabel).toBe("Codex");
     expect(agent.model).toBe("gpt-5");
     expect(agent.parentId).toBe("parent-1");
+  });
+
+  it("round-trips an existing agent through the edit draft and patch", () => {
+    const agent = buildAgentFromDraft(
+      initialAgentDraft(provider, {
+        name: "Reviewer",
+        role: "QA",
+        instructions: "Review every change.",
+        parentId: "parent-1",
+      }),
+    );
+    const draft = agentDraftFromAgent(agent);
+    expect(draft.name).toBe(agent.name);
+    expect(draft.role).toBe(agent.role);
+    expect(draft.instructions).toBe(agent.instructions);
+    expect(draft.providerInstanceId).toBe(agent.providerInstanceId);
+    expect(draft.model).toBe(agent.model);
+    expect(draft.parentId).toBe(agent.parentId);
+
+    const patch = agentPatchFromDraft(draft);
+    expect(patch).toMatchObject({
+      name: agent.name,
+      role: agent.role,
+      instructions: agent.instructions,
+      providerInstanceId: agent.providerInstanceId,
+      model: agent.model,
+      parentId: agent.parentId,
+    });
   });
 });

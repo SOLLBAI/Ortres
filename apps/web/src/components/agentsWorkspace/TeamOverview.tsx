@@ -211,6 +211,9 @@ export function TeamOverview({
             tasks={tasks.filter((task) => task.agentId === detailAgent.id)}
             onAddMessage={(text) => onAddMessage(detailAgent.id, text)}
             onAddChild={() => onAddChild(detailAgent.id)}
+            deleteDisabledReason={
+              detailAgent.groupId !== null ? gt("Remove this agent from its team first") : undefined
+            }
             onDelete={() => onDelete(detailAgent.id)}
             onPause={() => onPause(detailAgent.id)}
             onRun={() => onRun(detailAgent.id)}

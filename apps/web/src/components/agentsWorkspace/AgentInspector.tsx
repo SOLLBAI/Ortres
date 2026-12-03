@@ -55,6 +55,8 @@ interface AgentInspectorProps {
   }>;
   onAddMessage: (text: string) => void;
   onAddChild: () => void;
+  /** Set when the agent cannot be deleted, such as a team member. */
+  deleteDisabledReason?: string | undefined;
   onDelete: () => void;
   onPause: () => void;
   onRun: () => void;
@@ -231,11 +233,16 @@ export function AgentInspector(props: AgentInspectorProps) {
             size="icon"
             variant="ghost-muted"
             aria-label={gt("Delete agent")}
+            disabled={props.deleteDisabledReason !== undefined}
+            title={props.deleteDisabledReason}
             onClick={props.onDelete}
           >
             <Trash2Icon className="size-3.5" />
           </Button>
         </div>
+        {props.deleteDisabledReason !== undefined ? (
+          <p className="mt-2 text-3xs text-muted-foreground">{props.deleteDisabledReason}</p>
+        ) : null}
         <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted">
           <div
             className="h-full rounded-full transition-[width] duration-500"
