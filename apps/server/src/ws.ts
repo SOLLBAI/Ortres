@@ -2429,6 +2429,14 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
             Effect.andThen(taskList.setStatus(input)),
           ),
+        [WS_METHODS.tasksClaim]: (input) =>
+          Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
+            Effect.andThen(taskList.claim(input)),
+          ),
+        [WS_METHODS.tasksConfirm]: (input) =>
+          Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
+            Effect.andThen(taskList.confirm(input)),
+          ),
         [WS_METHODS.tasksAssign]: (input) =>
           Effect.annotateCurrentSpan({ "task.id": input.id }).pipe(
             Effect.andThen(taskList.assign(input)),

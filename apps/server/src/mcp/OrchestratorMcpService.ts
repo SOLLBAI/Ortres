@@ -3793,6 +3793,7 @@ const make = Effect.gen(function* () {
           ),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
+          untilInput: true,
         })
         .pipe(Effect.mapError(threadManagementFailure));
       const status = result.run === null ? "idle" : runOutcome(result.run);
@@ -3801,20 +3802,36 @@ const make = Effect.gen(function* () {
       const taskId =
         result.run?.delegatedTaskId ??
         (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined);
+      const linkedTask =
+        parent !== undefined && taskId !== undefined
+          ? (yield* loadTasks(parent.thread.id, [taskId])).find(
+              (task) =>
+                task.id === taskId &&
+                task.origin === "app_owned" &&
+                task.threadId === parent.thread.id &&
+                task.childThreadId === input.threadId &&
+                task.completionDelivery?.state !== "disposed",
+            )
+          : undefined;
+      // A child blocked on a question needs an answer before it can continue, so
+      // surface it now instead of letting the deputy wait out the child's turn.
+      if (result.needsInput === true && linkedTask !== undefined) {
+        return {
+          threadId: input.threadId,
+          runId: result.run?.id ?? null,
+          status,
+          timedOut: true,
+          needsInput: true,
+          ...(result.pendingRequestIds === undefined
+            ? {}
+            : { pendingRequestIds: result.pendingRequestIds }),
+        } satisfies OrchestratorMcpThreadWaitResult;
+      }
       const ownedTask =
         result.timedOut &&
         status !== "waiting" &&
-        parent !== undefined &&
-        taskId !== undefined &&
-        (yield* loadTasks(parent.thread.id, [taskId])).some(
-          (task) =>
-            task.id === taskId &&
-            task.origin === "app_owned" &&
-            task.threadId === parent.thread.id &&
-            task.childThreadId === input.threadId &&
-            task.completionDelivery?.state !== "disposed" &&
-            (result.run?.delegatedTaskId !== undefined || task.result === null),
-        );
+        linkedTask !== undefined &&
+        (result.run?.delegatedTaskId !== undefined || linkedTask.result === null);
       // A child waiting on a question or approval needs an answer, not a wake.
       const childRequests = ownedTask
         ? (yield* threadManagement

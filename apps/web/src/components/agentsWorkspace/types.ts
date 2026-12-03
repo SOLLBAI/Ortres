@@ -11,6 +11,9 @@ export type AgentStatus =
 export type EdgeKind = "delegation" | "dependency" | "communication" | "result";
 export type EdgeCondition = "always" | "success" | "failure" | "approval";
 
+/** How often the deputy brings a question to the user instead of deciding it. */
+export type DeputyDecisionPolicy = "decide" | "balanced" | "ask";
+
 export interface WorkspaceAgent {
   readonly id: string;
   readonly name: string;
@@ -68,6 +71,8 @@ export interface WorkspaceGroup {
   readonly deputyId?: string | null;
   /** The user is the team leader; the deputy coordinates the agents on their behalf. */
   readonly ownerIsUser?: boolean;
+  /** Decide-vs-ask policy the deputy follows for questions it could answer itself. */
+  readonly decidePolicy?: DeputyDecisionPolicy;
   readonly favorite?: boolean;
   readonly collapsed: boolean;
 }

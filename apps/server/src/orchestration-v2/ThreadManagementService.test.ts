@@ -386,6 +386,83 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
   }),
 );
 
+it.effect("waitForThread wakes on a question the thread asks while it waits", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:wait-input");
+    const threadId = ThreadId.make("thread:thread-management:wait-input");
+    const runId = RunId.make("run:thread-management:wait-input");
+    const requestId = "runtime-request:thread-management:wait-input";
+    const subscribed = yield* Deferred.make<void>();
+    const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+    let requests: ReadonlyArray<{
+      id: string;
+      kind: string;
+      status: string;
+      responseCapability: { type: string };
+    }> = [];
+    const stored = (sequence: number, event: object) =>
+      ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadEventSequence: () => Effect.succeed(0),
+          restartContinuationPending: () => Effect.succeed(false),
+          awaitRestartContinuation: () => Effect.never,
+          streamStoredEventsFrom: (input) =>
+            input?.eventType === "runtime-request.updated"
+              ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.fromQueue(events)),
+                )
+              : Stream.never,
+          getThreadRecords: () =>
+            Effect.sync(
+              () =>
+                ({
+                  thread: { id: threadId, projectId, deletedAt: null },
+                  runs: [{ id: runId, ordinal: 1, status: "running" }],
+                  runtimeRequests: requests,
+                }) as unknown as OrchestrationV2ThreadProjection,
+            ),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const fiber = yield* service
+      .waitForThread({
+        projectId,
+        threadId,
+        runId,
+        timeoutMs: 60 * 60 * 1_000,
+        untilInput: true,
+      })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(subscribed);
+    requests = [
+      {
+        id: requestId,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "live" },
+      },
+    ];
+    yield* Queue.offer(events, stored(1, { type: "runtime-request.updated", payload: {} }));
+    const result = yield* Fiber.join(fiber);
+
+    expect(result).toMatchObject({
+      timedOut: true,
+      needsInput: true,
+      pendingRequestIds: [requestId],
+      run: { id: runId },
+    });
+  }),
+);
+
 it.effect("waitForThread can wait past an ended run for the thread's delegated work", () =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:thread-management:wait-delegated");

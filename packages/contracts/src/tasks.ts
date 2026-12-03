@@ -17,6 +17,7 @@ export const TaskStatus = Schema.Literals([
   "in_progress",
   "in_review",
   "blocked",
+  "done",
   "cancelled",
   "failed",
 ]);
@@ -96,6 +97,20 @@ export type TaskSchedulingType = typeof TaskSchedulingType.Type;
 export const MAX_TASK_DEPTH = 8;
 
 /**
+ * Derived from a task's children on read. A backlog item shows progress over
+ * its parts without listing the agents that own them.
+ */
+export const TaskRollup = Schema.Struct({
+  partsTotal: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  partsDone: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** A part is waiting on a user decision. */
+  needsDecision: Schema.Boolean,
+  /** Every part is done and the backlog item still needs the user's confirmation. */
+  awaitingConfirmation: Schema.Boolean,
+});
+export type TaskRollup = typeof TaskRollup.Type;
+
+/**
  * One unit of an agent's work. Subtasks are tasks whose `parentTaskId` points
  * here, so a plan is a tree of these rather than a nested payload.
  */
@@ -110,6 +125,15 @@ export const Task = Schema.Struct({
   /** Repo-relative-ish ordering within a parent; the server keeps it dense. */
   sortIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   parentTaskId: Schema.optional(TaskId),
+  /** The one team that owns this backlog item; ad-hoc work has no owner. */
+  teamId: Schema.optional(TrimmedNonEmptyString),
+  /** The user must confirm this backlog item before its completed parts count as done. */
+  requiresConfirmation: Schema.optional(Schema.Boolean),
+  confirmedAt: Schema.optional(IsoDateTime),
+  /** This part is waiting on a user decision, which bubbles up to its parent. */
+  needsUser: Schema.optional(Schema.Boolean),
+  /** Present when this task has parts; derived by the server. */
+  rollup: Schema.optional(TaskRollup),
   /** The agent label, not a provider id: the user reads names, not adapter keys. */
   assignedAgent: Schema.optional(TrimmedNonEmptyString),
   /** The thread doing the work, when the task is tied to one. */
@@ -147,6 +171,10 @@ export const TaskListInput = Schema.Struct({
   assignedAgent: Schema.optional(TrimmedNonEmptyString),
   /** Omit for every status; set to narrow the board. */
   statuses: Schema.optional(ForwardCompatibleArray(TaskStatus)),
+  /** Set to read the parts of one backlog item. */
+  parentTaskId: Schema.optional(TaskId),
+  /** Set to read the backlog items one team owns. */
+  teamId: Schema.optional(TrimmedNonEmptyString),
 });
 export type TaskListInput = typeof TaskListInput.Type;
 
@@ -176,6 +204,9 @@ export const TaskWriteInput = Schema.Struct({
   priority: Schema.optional(TaskPriority),
   phase: Schema.optional(TaskPhase),
   parentTaskId: Schema.optional(TaskId),
+  teamId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  requiresConfirmation: Schema.optional(Schema.Boolean),
+  needsUser: Schema.optional(Schema.Boolean),
   assignedAgent: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   threadId: Schema.optional(ThreadId),
   dependencies: Schema.optional(ForwardCompatibleArray(TaskId)),
@@ -201,6 +232,9 @@ export const TaskCreateInput = Schema.Struct({
   priority: Schema.optional(TaskPriority),
   phase: Schema.optional(TaskPhase),
   parentTaskId: Schema.optional(TaskId),
+  teamId: Schema.optional(TrimmedNonEmptyString),
+  requiresConfirmation: Schema.optional(Schema.Boolean),
+  needsUser: Schema.optional(Schema.Boolean),
   assignedAgent: Schema.optional(TrimmedNonEmptyString),
   threadId: Schema.optional(ThreadId),
   dependencies: Schema.optional(ForwardCompatibleArray(TaskId)),
@@ -251,10 +285,25 @@ export const TaskUpdateActionInput = Schema.Struct({
   message: TrimmedNonEmptyString,
   progress: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
   status: Schema.optional(TaskStatus),
+  /** Set a part's waiting-on-the-user flag. */
+  needsUser: Schema.optional(Schema.Boolean),
   artifact: Schema.optional(TaskArtifact),
   actor: Schema.optional(TaskActor),
 });
 export type TaskUpdateActionInput = typeof TaskUpdateActionInput.Type;
+
+export const TaskClaimInput = Schema.Struct({
+  id: TaskId,
+  teamId: TrimmedNonEmptyString,
+  actor: Schema.optional(TaskActor),
+});
+export type TaskClaimInput = typeof TaskClaimInput.Type;
+
+export const TaskConfirmInput = Schema.Struct({
+  id: TaskId,
+  actor: Schema.optional(TaskActor),
+});
+export type TaskConfirmInput = typeof TaskConfirmInput.Type;
 
 export const TaskDeleteInput = Schema.Struct({
   id: TaskId,

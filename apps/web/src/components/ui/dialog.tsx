@@ -119,7 +119,7 @@ function DialogPopup({
   showCloseButton?: boolean;
   bottomStickOnMobile?: boolean;
   /** `framed` is the default dialog with a stronger edge, for large work windows. */
-  variant?: "default" | "framed" | "media";
+  variant?: "default" | "framed" | "media" | "work-window";
   mediaControlsPlacement?: "inside" | "outside";
 }) {
   const gt = useGT();
@@ -133,6 +133,9 @@ function DialogPopup({
           "row-start-2 text-popover-foreground",
           variant === "default" && "max-h-full max-w-lg",
           variant === "framed" && "max-h-full border-foreground/25 ring-1 ring-foreground/10",
+          // A near-full-screen working surface that becomes the whole screen on phones.
+          variant === "work-window" &&
+            "h-[calc(100dvh_-_2rem)] max-h-[1200px] w-[calc(100vw_-_2rem)] max-w-[1600px] border-foreground/25 ring-1 ring-foreground/10 max-sm:fixed max-sm:inset-0 max-sm:h-dvh max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0",
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}

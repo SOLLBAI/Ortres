@@ -1,7 +1,12 @@
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
-import { ROLE_COLORS, type WorkspaceAgent, type WorkspaceGroup } from "./types";
+import {
+  ROLE_COLORS,
+  type DeputyDecisionPolicy,
+  type WorkspaceAgent,
+  type WorkspaceGroup,
+} from "./types";
 import { createAgent, newId } from "./workspaceData";
 
 /** Role label for members that have no role yet. */
@@ -39,9 +44,31 @@ export interface TeamDraft {
   readonly members: ReadonlyArray<TeamMemberEntry>;
   /** The member who acts as the AI deputy. The user is always the team leader. */
   readonly deputyKey: string | null;
+  /** Defaults to `balanced` when the form does not set one. */
+  readonly decidePolicy?: DeputyDecisionPolicy;
 }
 
 export type TeamDraftProblem = "missing-name" | "missing-deputy";
+
+/**
+ * The deputy's decision rules: answer the team's questions and bring the user only
+ * the decisions that are theirs.
+ */
+function deputyInstructions(policy: DeputyDecisionPolicy): string {
+  const ask =
+    policy === "decide"
+      ? "Decide almost everything yourself and say what you chose."
+      : policy === "ask"
+        ? "Ask the user before answering any question that changes the plan or the result."
+        : "Ask the user only when the decision is theirs; decide the rest and say what you chose.";
+  return [
+    "You are the deputy: you answer the team's questions, coordinate the members, and bring one batched decision to the user when it is theirs.",
+    "Decide yourself: naming, implementation detail, file choice, ordering, and who covers which area.",
+    "Ask the user: scope or product changes, hard-to-undo actions (deleting data, migrations, public API), pushes, pull requests, external sends, and permission requests.",
+    ask,
+    "Batch every pending question into one message with the child, the options, and your recommendation; record the answer in the team notes and answer the children with it.",
+  ].join(" ");
+}
 
 /** Why the team cannot be created yet, in the order the form shows them. */
 export function teamDraftProblems(draft: TeamDraft): ReadonlyArray<TeamDraftProblem> {
@@ -146,6 +173,9 @@ export function buildTeamFromDraft(
       deputyEntry.kind === "harness" || deputy.role === MEMBER_ROLE
         ? DEPUTY_ROLE
         : `${DEPUTY_ROLE} · ${deputy.role}`,
+    instructions: [deputy.instructions.trim(), deputyInstructions(draft.decidePolicy ?? "balanced")]
+      .filter((part) => part.length > 0)
+      .join("\n\n"),
   };
   const others = draft.members
     .filter((member) => member.key !== deputyEntry.key)
@@ -162,6 +192,7 @@ export function buildTeamFromDraft(
     leaderId: deputyAgent.id,
     deputyId: deputyAgent.id,
     ownerIsUser: true,
+    decidePolicy: draft.decidePolicy ?? "balanced",
     favorite: false,
     collapsed: false,
   };

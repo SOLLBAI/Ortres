@@ -2191,6 +2191,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:tasks:set-status",
       tag: WS_METHODS.tasksSetStatus,
     }),
+    claimTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:tasks:claim",
+      tag: WS_METHODS.tasksClaim,
+    }),
+    confirmTask: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:tasks:confirm",
+      tag: WS_METHODS.tasksConfirm,
+    }),
     assignTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:tasks:assign",
       tag: WS_METHODS.tasksAssign,
