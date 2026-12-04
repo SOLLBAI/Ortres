@@ -888,6 +888,16 @@ function ownInstructions(agent: WorkspaceAgent): string {
   return text.trim();
 }
 
+/**
+ * What a member does, in one line for its teammates' rosters, so a vague name or role still says
+ * when to ask it. Empty when it only repeats the role.
+ */
+function memberDescription(member: Pick<WorkspaceAgent, "role" | "description">): string {
+  const text = (member.description ?? "").replace(/\s+/g, " ").trim();
+  if (text.toLowerCase() === (member.role ?? "").trim().toLowerCase()) return "";
+  return text.length > 300 ? `${text.slice(0, 299).trimEnd()}…` : text;
+}
+
 /** What a session knows about its team; compared part by part to send only what changed. */
 interface TeamSnapshot {
   readonly roster: string;
@@ -917,10 +927,12 @@ function teamSnapshot(input: {
   const contacts = everyone.filter((member) =>
     mayHandTo(input.group, input.agent.id, member.id, teamEdges),
   );
-  const line = (member: WorkspaceAgent) =>
-    `- @${member.name}${member.role ? ` (${member.role})` : ""}${
+  const line = (member: WorkspaceAgent) => {
+    const about = memberDescription(member);
+    return `- @${member.name}${member.role ? ` (${member.role})` : ""}${
       member.id === manager?.id ? " (team manager)" : ""
-    }${member.id === input.agent.id ? " (you)" : ""}`;
+    }${member.id === input.agent.id ? " (you)" : ""}${about === "" ? "" : `: ${about}`}`;
+  };
   const roster = [
     ...(input.group.ownerIsUser === true
       ? ["- the user (team leader, writes in the team chat)"]

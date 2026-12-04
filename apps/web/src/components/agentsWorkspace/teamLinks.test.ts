@@ -457,6 +457,29 @@ describe("talking along workflow links", () => {
     expect(turn("two")).toContain("No greetings, thanks, acknowledgements or status pings");
   });
 
+  it("tells each member what its contacts do, from their descriptions", () => {
+    const state = running("two");
+    const agents = state.agents.map((agent) =>
+      agent.id === "three"
+        ? { ...agent, role: "Tester", description: "Writes and runs the\n  integration tests." }
+        : agent.id === "lead"
+          ? { ...agent, role: "Lead", description: "lead" }
+          : agent,
+    );
+    const two = agents.find((agent) => agent.id === "two")!;
+    const turn = sessionTurnText({
+      agent: two,
+      group: team,
+      members: agents.filter((agent) => agent.id !== "two"),
+      edges: state.edges,
+      text: "hi",
+      firstTurn: true,
+    }).text;
+    expect(turn).toContain("- @3 (Tester): Writes and runs the integration tests.");
+    // A description that only repeats the role adds nothing.
+    expect(turn).toContain("- @1 (Lead) (team manager)\n");
+  });
+
   it("lets anyone reach the manager, and the manager anyone, without a drawn link", () => {
     const handed = (from: string, text: string) =>
       settleGroupRequest(running(from), {
