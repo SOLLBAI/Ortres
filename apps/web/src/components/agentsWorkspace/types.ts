@@ -27,6 +27,8 @@ export interface WorkspaceAgent {
   readonly profileId?: string;
   /** The real harness session (thread) that runs this agent's team requests. */
   readonly threadId?: string;
+  /** The team roster and workflow its session last received, to resend them when they change. */
+  readonly sessionRosterKey?: string;
   readonly instructions: string;
   readonly status: AgentStatus;
   readonly progress: number;

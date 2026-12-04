@@ -311,35 +311,79 @@ describe("sessionTurnOutcome", () => {
 });
 
 describe("sessionTurnText", () => {
-  const base = {
+  const lead = {
     ...agent(),
-    role: "Engineer",
+    id: "lead",
+    name: "1",
+    role: "Project Manager",
     instructions: "Write tests first.",
   } as WorkspaceAgent;
+  const techLead = { ...lead, id: "tech", name: "2", role: "Tech Lead", instructions: "" };
+  const worker = { ...lead, id: "worker", name: "3", role: "Worker", instructions: "" };
 
-  it("introduces the agent and its team on the first turn", () => {
-    const text = sessionTurnText({
-      agent: base,
+  it("introduces the agent, its whole team, the current workflow and the mermaid format", () => {
+    const turn = sessionTurnText({
+      agent: lead,
       group: group(),
-      members: [{ ...base, id: "qa", name: "QA", role: "Tester" } as WorkspaceAgent],
-      text: "@Backend hello",
+      members: [techLead],
+      edges: [{ id: "e", source: "lead", target: "tech", kind: "delegation", condition: "always" }],
+      text: "@1 hello",
       firstTurn: true,
     });
-    expect(text).toContain('in the team "Team"');
-    expect(text).toContain("@QA (Tester)");
-    expect(text).toContain("Write tests first.");
-    expect(text.endsWith("@Backend hello")).toBe(true);
+    expect(turn.text).toContain('in the team "Team"');
+    expect(turn.text).toContain("@1 (Project Manager) (you)");
+    expect(turn.text).toContain("@2 (Tech Lead)");
+    expect(turn.text).toContain("```mermaid\nflowchart LR");
+    expect(turn.text).toContain("a_1 --> a_2");
+    expect(turn.text).toContain("label is exactly its name");
+    expect(turn.text).toContain("Write tests first.");
+    expect(turn.text.endsWith("@1 hello")).toBe(true);
   });
 
-  it("sends only the message on later turns", () => {
+  it("sends only the message while the team is unchanged", () => {
+    const first = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [techLead],
+      edges: [],
+      text: "@1 hello",
+      firstTurn: true,
+    });
     expect(
       sessionTurnText({
-        agent: base,
+        agent: lead,
         group: group(),
-        members: [],
-        text: "@Backend again",
+        members: [techLead],
+        edges: [],
+        text: "@1 again",
         firstTurn: false,
+        previousRosterKey: first.rosterKey,
       }),
-    ).toBe("@Backend again");
+    ).toEqual({ text: "@1 again", rosterKey: first.rosterKey });
+  });
+
+  it("tells an existing session about a member added after it started", () => {
+    const first = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [techLead],
+      edges: [],
+      text: "@1 hello",
+      firstTurn: true,
+    });
+    const later = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [techLead, worker],
+      edges: [],
+      text: "@1 design the 1->2->3 workflow",
+      firstTurn: false,
+      previousRosterKey: first.rosterKey,
+    });
+    expect(later.rosterKey).not.toBe(first.rosterKey);
+    expect(later.text).toContain("Team update");
+    expect(later.text).toContain("@3 (Worker)");
+    expect(later.text).toContain("```mermaid");
+    expect(later.text.endsWith("@1 design the 1->2->3 workflow")).toBe(true);
   });
 });

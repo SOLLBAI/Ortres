@@ -188,3 +188,27 @@ describe("mermaid prompts", () => {
     expect(exported).toContain("%% prompt Backend: Write integration tests.");
   });
 });
+
+describe("a workflow drawn by an agent from the team chat", () => {
+  it("maps nodes labelled with member names onto the existing members", () => {
+    const one = createAgent({ name: "1" });
+    const two = createAgent({ name: "2" });
+    const three = createAgent({ name: "3" });
+    const plan = planMermaidWorkflow(
+      [
+        "flowchart LR",
+        '  n1["1"] --> n2["2"]',
+        '  n2 --> n3["3"]',
+        "  n3 ==> n2",
+        "  n2 -->|failure| n3",
+        "  n2 ==> n1",
+        "  %% prompt n3: Implement only what the spec says.",
+      ].join("\n"),
+      [one, two, three],
+    );
+    expect(plan.newNodes).toEqual([]);
+    expect(plan.errors).toEqual([]);
+    expect(new Set(plan.matched.values())).toEqual(new Set([one.id, two.id, three.id]));
+    expect(plan.links).toHaveLength(5);
+  });
+});
