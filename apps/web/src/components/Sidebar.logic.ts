@@ -1,4 +1,5 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import { TEAM_SESSION_THREAD_TAG } from "./agentsWorkspace/teamSessionTag";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
@@ -604,6 +605,7 @@ export async function deleteSelectedThreadEntries<
 export function filterSidebarV2VisibleThreads<
   T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
     projectId: string;
+    tags?: ReadonlyArray<string> | undefined;
   },
 >(
   threads: readonly T[],
@@ -613,6 +615,8 @@ export function filterSidebarV2VisibleThreads<
   return threads.filter(
     (thread) =>
       thread.archivedAt === null &&
+      // Team members' sessions are watched from the Agents page, not listed with chats.
+      !(thread.tags?.includes(TEAM_SESSION_THREAD_TAG) ?? false) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,
