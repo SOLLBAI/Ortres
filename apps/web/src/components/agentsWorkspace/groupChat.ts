@@ -191,25 +191,54 @@ export function workspaceMessageText(text: string): string {
 }
 
 /**
- * The tasks a deputy hands out in a ```tasks block: one `@name: what to do` line each (a leading
- * "-" is fine). Lines for someone outside the team, or without a task, are skipped. Each task is
- * then sent to that member's session, so the member really does the work.
+ * The `@name: what to do` lines of the hand-off blocks in a reply: a ```tasks block, or any
+ * fenced block without a language (models often drop the tag). A leading "-" is fine. The name
+ * is read up to the colon, so names with spaces ("Kilo Code 2") work.
+ */
+function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonly title: string }> {
+  const out: Array<{ name: string; title: string }> = [];
+  for (const block of text.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)) {
+    const lang = block[1]!.trim().toLowerCase();
+    if (lang !== "tasks" && lang !== "task" && lang !== "") continue;
+    for (const line of block[2]!.split(/\r?\n/)) {
+      const match = /^\s*(?:[-*]\s*)?@([^:]+?)\s*:\s*(.+?)\s*$/.exec(line);
+      if (match !== null) out.push({ name: match[1]!.trim(), title: match[2]! });
+    }
+  }
+  return out;
+}
+
+/**
+ * The tasks a deputy hands out: one `@name: what to do` line each in a hand-off block (see
+ * taskLines). Lines for someone outside the team are skipped (unknownTaskNames lists them). Each
+ * task is then sent to that member's session, so the member really does the work.
  */
 export function taskAssignments(
   text: string,
   members: ReadonlyArray<Pick<WorkspaceAgent, "id" | "name">>,
 ): ReadonlyArray<{ readonly agentId: string; readonly title: string }> {
-  const block = /```tasks\s*\n([\s\S]*?)```/i.exec(text)?.[1];
-  if (block === undefined) return [];
-  const byName = new Map(members.map((member) => [member.name.toLowerCase(), member.id]));
+  const byName = new Map(members.map((member) => [member.name.trim().toLowerCase(), member.id]));
   const out: Array<{ agentId: string; title: string }> = [];
-  for (const line of block.split(/\r?\n/)) {
-    const match = /^\s*(?:[-*]\s*)?@([^:\s]+)\s*:\s*(.+?)\s*$/.exec(line);
-    if (match === null) continue;
-    const agentId = byName.get(match[1]!.toLowerCase());
-    if (agentId !== undefined) out.push({ agentId, title: match[2]! });
+  for (const line of taskLines(text)) {
+    const agentId = byName.get(line.name.toLowerCase());
+    if (agentId !== undefined) out.push({ agentId, title: line.title });
   }
   return out;
+}
+
+/** The names on hand-off lines that match no team member, so the chat can say nothing was sent. */
+export function unknownTaskNames(
+  text: string,
+  members: ReadonlyArray<Pick<WorkspaceAgent, "name">>,
+): ReadonlyArray<string> {
+  const names = new Set(members.map((member) => member.name.trim().toLowerCase()));
+  return [
+    ...new Set(
+      taskLines(text)
+        .map((line) => line.name)
+        .filter((name) => !names.has(name.toLowerCase())),
+    ),
+  ];
 }
 
 /** What a member's session is told when the deputy hands it a task (the model reads this). */
@@ -304,25 +333,43 @@ export function settleGroupRequest(
     !isGroupDeleted(group) &&
     deputyAppliesWorkflows(request.agentId, group);
   // The deputy hands work out with a ```tasks block; each line becomes that member's task.
-  const assigned =
-    input.succeeded && group !== undefined && group.deputyId === request.agentId
-      ? taskAssignments(
-          input.text,
-          state.agents.filter(
-            (member) => member.groupId === group.id && member.id !== request.agentId,
-          ),
-        ).map((assignment): WorkspaceTask => ({
-          id: input.newId(),
-          agentId: assignment.agentId,
-          title: assignment.title,
-          status: "queued",
-          progress: 0,
-          startedAt: input.at,
-          finishedAt: null,
-          result: "",
-          assignedBy: request.agentId,
-        }))
-      : [];
+  const handsOut = input.succeeded && group !== undefined && group.deputyId === request.agentId;
+  const others =
+    group === undefined
+      ? []
+      : state.agents.filter(
+          (member) => member.groupId === group.id && member.id !== request.agentId,
+        );
+  // A hand-off line naming nobody in the team sends nothing; say so instead of letting the
+  // deputy's "handed out" stand.
+  const unknown = handsOut ? unknownTaskNames(input.text, others) : [];
+  const notSent: ReadonlyArray<WorkspaceMessage> =
+    unknown.length === 0
+      ? []
+      : [
+          {
+            id: input.newId(),
+            role: "system",
+            text: msg("Not handed out: no team member is named {names}.", {
+              names: unknown.map((name) => `@${name}`).join(", "),
+            }),
+            at: input.at,
+            visibility: "group",
+          },
+        ];
+  const assigned = handsOut
+    ? taskAssignments(input.text, others).map((assignment): WorkspaceTask => ({
+        id: input.newId(),
+        agentId: assignment.agentId,
+        title: assignment.title,
+        status: "queued",
+        progress: 0,
+        startedAt: input.at,
+        finishedAt: null,
+        result: "",
+        assignedBy: request.agentId,
+      }))
+    : [];
   const final: WorkspaceMessage = {
     id: input.newId(),
     role: "agent",
@@ -385,7 +432,7 @@ export function settleGroupRequest(
       ),
       ...assigned,
     ],
-    messages: { ...base.messages, [request.groupId]: [...log, final] },
+    messages: { ...base.messages, [request.groupId]: [...log, final, ...notSent] },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
         ? { ...candidate, status: input.succeeded ? ("done" as const) : ("failed" as const) }

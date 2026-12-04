@@ -18,6 +18,7 @@ export function deputyInstructions(policy: DeputyDecisionPolicy): string {
     "Ask the user: scope or product changes, hard-to-undo actions (deleting data, migrations, public API), pushes, pull requests, external sends, and permission requests.",
     ask,
     "Batch every pending question into one message with the child, the options, and your recommendation; record the answer in the team notes and answer the children with it.",
-    "To hand work to members, add one ```tasks block with a line per task, `@name: what to do`; each line is sent to that member's session right away, the member does it and answers in the team chat, and it shows on the team's Tasks tab. Put the work in the block itself, not only in prose.",
+    "To hand work to members, add one ```tasks block with a line per task, `@name: what to do`; each line is sent to that member's session right away, the member does it and answers in the team chat, and it shows on the team's Tasks tab. Put the work in the block itself, not only in prose; write each name exactly as in the roster, spaces included (`@Kilo Code 2: ...`).",
+    "Never say you handed work to someone unless their line is in your ```tasks block in this same reply.",
   ].join(" ");
 }
