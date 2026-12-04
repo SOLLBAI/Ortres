@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, ChevronRightIcon, PauseIcon, PlayIcon } from "lucide-react";
+import { PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useQuietThreadShell } from "~/state/entities";
@@ -175,8 +175,8 @@ function SessionRow({
 }
 
 /**
- * Every member's session under its team, like the chat sidebar nests threads under a project:
- * always listed, running ones in green. Opening one shows its real session view-only.
+ * Every member's session under its team, like the chat sidebar nests threads under a project.
+ * The team row's own arrow shows or hides it; running sessions are green.
  */
 export function TeamSessionsBox({
   sessions,
@@ -191,45 +191,19 @@ export function TeamSessionsBox({
   onPause: (agentId: string) => void;
   onResume: (agentId: string) => void;
 }) {
-  const gt = useGT();
-  const [open, setOpen] = useState(true);
   if (sessions.length === 0) return null;
-  const running = sessions.filter(
-    (session) => session.status === "running" || session.status === "planning",
-  ).length;
-
   return (
-    <div className="mb-1 ms-7">
-      <button
-        type="button"
-        aria-expanded={open}
-        className="flex w-full items-center gap-1 px-2 py-0.5 text-left text-4xs font-medium uppercase tracking-widest text-muted-foreground hover:text-foreground"
-        onClick={() => setOpen((value) => !value)}
-      >
-        {open ? <ChevronDownIcon className="size-3" /> : <ChevronRightIcon className="size-3" />}
-        {gt("Sessions")}
-        <span className="ms-auto normal-case tracking-normal">
-          {running > 0
-            ? gt("{count} running", { count: running })
-            : gt("{count, plural, one {{count} session} other {{count} sessions}}", {
-                count: sessions.length,
-              })}
-        </span>
-      </button>
-      {open ? (
-        <ul className="border-s border-border/60 ps-1">
-          {sessions.map((session) => (
-            <SessionRow
-              key={session.agentId}
-              session={session}
-              environmentId={environmentId}
-              onOpen={onOpen}
-              onPause={onPause}
-              onResume={onResume}
-            />
-          ))}
-        </ul>
-      ) : null}
-    </div>
+    <ul className="mb-1 ms-7 border-s border-border/60 ps-1">
+      {sessions.map((session) => (
+        <SessionRow
+          key={session.agentId}
+          session={session}
+          environmentId={environmentId}
+          onOpen={onOpen}
+          onPause={onPause}
+          onResume={onResume}
+        />
+      ))}
+    </ul>
   );
 }

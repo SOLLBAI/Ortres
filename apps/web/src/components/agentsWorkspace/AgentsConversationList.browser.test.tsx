@@ -154,10 +154,12 @@ it("collapses and reopens the nested session list", async () => {
     ]),
   );
 
+  // No separate "Sessions" header: the team row's own small arrow folds the list.
   expect(screen.container.textContent).toContain("API login");
-  await userEvent.click(screen.getByRole("button", { name: /Sessions/ }));
+  expect(screen.container.textContent).not.toMatch(/sessions?$/im);
+  await userEvent.click(screen.getByRole("button", { name: "Hide Development Team's sessions" }));
   expect(screen.container.textContent).not.toContain("API login");
-  await userEvent.click(screen.getByRole("button", { name: /Sessions/ }));
+  await userEvent.click(screen.getByRole("button", { name: "Show Development Team's sessions" }));
   expect(screen.container.textContent).toContain("API login");
 });
 
@@ -186,7 +188,6 @@ it("keeps idle members listed under the team, and hides the list for a team with
   const text = screen.container.textContent ?? "";
   expect(text).toContain("QA");
   expect(text).toContain("No session yet");
-  expect(text).toContain("1 running");
   const dots = [...screen.container.querySelectorAll("[data-activity]")].map((dot) =>
     dot.getAttribute("data-activity"),
   );
@@ -194,7 +195,7 @@ it("keeps idle members listed under the team, and hides the list for a team with
   expect(screen.container.querySelector('[data-activity="running"]')?.className).toContain(
     "bg-success",
   );
-  // Only the team with members has a sessions list.
+  // Only the team with members gets an arrow.
   expect(screen.container.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
 });
 

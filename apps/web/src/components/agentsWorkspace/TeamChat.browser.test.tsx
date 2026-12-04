@@ -2,6 +2,8 @@ import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+// The scroll test needs real layout (min-h-0, overflow) from the app styles.
+import "~/index.css";
 import { render } from "../../../test/render";
 import { TeamChat } from "./TeamChat";
 import { createAgent } from "./workspaceData";
@@ -132,4 +134,46 @@ it("renders an agent's markdown answer like the chat page", async () => {
   await expect.element(screen.getByText("Project Manager", { exact: true })).toBeVisible();
   expect(screen.container.textContent).not.toContain("|---|");
   expect(screen.container.textContent).not.toContain("**");
+});
+
+it("opens at the latest message and jumps up and down with the arrows", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const messages = Array.from({ length: 30 }, (_, index) => ({
+    id: `m-${index}`,
+    role: index % 2 === 0 ? ("user" as const) : ("agent" as const),
+    senderId: index % 2 === 0 ? null : lead.id,
+    recipientId: index % 2 === 0 ? lead.id : null,
+    at: "2026-01-01T10:00:00.000Z",
+    visibility: "group" as const,
+    text: `Message number ${index}`,
+  }));
+
+  await using screen = await render(
+    <div style={{ height: 320, display: "flex", flexDirection: "column" }}>
+      <TeamChat
+        members={[lead]}
+        leader={lead}
+        messages={messages}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+        environmentId={environmentId}
+        gitCwd="/workspace"
+      />
+    </div>,
+  );
+
+  // Like a messenger: the newest message is in view, so only the "go to first" arrow shows.
+  await expect.element(screen.getByText("Message number 29")).toBeInViewport();
+  await expect
+    .element(screen.getByRole("button", { name: "Scroll to the first message" }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Scroll to the latest message" }))
+    .not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Scroll to the first message" }));
+  await expect.element(screen.getByText("Message number 0", { exact: true })).toBeInViewport();
+  await userEvent.click(screen.getByRole("button", { name: "Scroll to the latest message" }));
+  await expect.element(screen.getByText("Message number 29")).toBeInViewport();
 });

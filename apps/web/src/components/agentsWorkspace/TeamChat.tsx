@@ -9,6 +9,8 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { T, useGT } from "gt-react";
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronRightIcon,
   ListChecksIcon,
   PaperclipIcon,
@@ -34,6 +36,7 @@ import { useComposerMenuItems } from "../chat/useComposerMenuItems";
 import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
 import { extractMermaidBlock } from "./workflowMermaid";
 import { insertTeamCommand } from "./teamCommandInsertion";
+import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import type { WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, workspaceMessageText } from "./groupChat";
@@ -99,6 +102,10 @@ export function TeamChat({
   const byId = new Map(members.map((member) => [member.id, member]));
   // Work stays in the agent session: the group only shows the request and its one final answer.
   const visibleMessages = messages.filter(isGroupVisibleMessage);
+  const { attach: attachChatLog, ...chatScroll } = useChatScroll({
+    count: visibleMessages.length,
+    lastIsOwn: visibleMessages[visibleMessages.length - 1]?.role === "user",
+  });
   const messageById = new Map(messages.map((message) => [message.id, message]));
   const taggedAgent =
     mentionTarget.mention === null || mentionTarget.targetAgentId === null
@@ -275,141 +282,182 @@ export function TeamChat({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="scrollbar-gutter-both min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
-        {messages.length === 0 ? (
-          <div className="grid h-full place-items-center text-center">
-            <div>
-              <ListChecksIcon className="mx-auto size-7 text-muted-foreground" />
-              <p className="mt-2 text-xs font-medium">
-                <T>No messages yet</T>
-              </p>
-              <p className="mt-1 max-w-64 text-3xs leading-relaxed text-muted-foreground">
-                <T>
-                  Message the team to assign work. Mention an agent with @ to route it directly.
-                </T>
-              </p>
-            </div>
-          </div>
-        ) : (
-          visibleMessages.map((message) => {
-            const sender = message.senderId ? (byId.get(message.senderId) ?? null) : null;
-            const recipient = message.recipientId ? (byId.get(message.recipientId) ?? null) : null;
-            const repliedTo =
-              message.replyToId === undefined ? undefined : messageById.get(message.replyToId);
-            if (message.role === "system") {
-              return (
-                <p key={message.id} className="text-center text-4xs text-muted-foreground">
-                  {workspaceMessageText(message.text)}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={attachChatLog}
+          className="scrollbar-gutter-both min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3"
+        >
+          {messages.length === 0 ? (
+            <div className="grid h-full place-items-center text-center">
+              <div>
+                <ListChecksIcon className="mx-auto size-7 text-muted-foreground" />
+                <p className="mt-2 text-xs font-medium">
+                  <T>No messages yet</T>
                 </p>
-              );
-            }
-            if (message.role === "user") {
-              return (
-                <div key={message.id} className="flex justify-end">
-                  <div className="max-w-[78%]">
-                    <div className="rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
-                      {message.kind === "task" ? (
-                        <button
-                          type="button"
-                          className="flex w-full items-start gap-2 text-left"
-                          onClick={onOpenTasks}
-                        >
-                          <ListChecksIcon className="mt-0.5 size-3.5 shrink-0" />
-                          <span className="min-w-0 flex-1">
-                            {workspaceMessageText(message.text)}
-                          </span>
-                          <ChevronRightIcon className="mt-0.5 size-3 shrink-0 opacity-70" />
-                        </button>
-                      ) : (
-                        workspaceMessageText(message.text)
-                      )}
+                <p className="mt-1 max-w-64 text-3xs leading-relaxed text-muted-foreground">
+                  <T>
+                    Message the team to assign work. Mention an agent with @ to route it directly.
+                  </T>
+                </p>
+              </div>
+            </div>
+          ) : (
+            visibleMessages.map((message) => {
+              const sender = message.senderId ? (byId.get(message.senderId) ?? null) : null;
+              const recipient = message.recipientId
+                ? (byId.get(message.recipientId) ?? null)
+                : null;
+              const repliedTo =
+                message.replyToId === undefined ? undefined : messageById.get(message.replyToId);
+              if (message.role === "system") {
+                return (
+                  <p key={message.id} className="text-center text-4xs text-muted-foreground">
+                    {workspaceMessageText(message.text)}
+                  </p>
+                );
+              }
+              if (message.role === "user") {
+                return (
+                  <div key={message.id} className="flex justify-end">
+                    <div className="max-w-[78%]">
+                      <div className="rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
+                        {message.kind === "task" ? (
+                          <button
+                            type="button"
+                            className="flex w-full items-start gap-2 text-left"
+                            onClick={onOpenTasks}
+                          >
+                            <ListChecksIcon className="mt-0.5 size-3.5 shrink-0" />
+                            <span className="min-w-0 flex-1">
+                              {workspaceMessageText(message.text)}
+                            </span>
+                            <ChevronRightIcon className="mt-0.5 size-3 shrink-0 opacity-70" />
+                          </button>
+                        ) : (
+                          workspaceMessageText(message.text)
+                        )}
+                      </div>
+                      {recipient !== null ? (
+                        <p className="mt-0.5 text-end text-4xs text-muted-foreground">
+                          {gt("to @{name}", { name: recipient.name })}
+                        </p>
+                      ) : null}
                     </div>
-                    {recipient !== null ? (
-                      <p className="mt-0.5 text-end text-4xs text-muted-foreground">
-                        {gt("to @{name}", { name: recipient.name })}
-                      </p>
+                  </div>
+                );
+              }
+              if (message.kind === "task") {
+                return (
+                  <button
+                    key={message.id}
+                    type="button"
+                    className="flex w-full max-w-[85%] items-start gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left shadow-xs transition-colors hover:bg-accent/60"
+                    onClick={onOpenTasks}
+                  >
+                    <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                      <ListChecksIcon className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+                        <T>Task assigned</T>
+                      </span>
+                      <span className="mt-0.5 block text-xs">
+                        {workspaceMessageText(message.text)}
+                      </span>
+                    </span>
+                    <ChevronRightIcon className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
+                  </button>
+                );
+              }
+              return (
+                <div key={message.id} className="flex w-full max-w-[92%] items-start gap-2">
+                  <button
+                    type="button"
+                    aria-label={sender ? gt("Open {name}", { name: sender.name }) : undefined}
+                    onClick={() => {
+                      if (sender !== null) onOpenAgent(sender.id);
+                    }}
+                  >
+                    <AgentAvatar
+                      name={sender?.name ?? "Agent"}
+                      color={sender?.color ?? "var(--primary)"}
+                      avatar={sender?.avatar}
+                      size="sm"
+                    />
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="truncate text-3xs font-semibold">
+                        {sender?.name ?? gt("Agent")}
+                      </span>
+                      <span className="text-4xs text-muted-foreground">
+                        {formatTime(message.at)}
+                      </span>
+                    </div>
+                    {repliedTo === undefined ? null : (
+                      <div className="mt-1 line-clamp-2 rounded-lg border-s-2 border-primary/40 bg-background/70 px-2 py-1 text-4xs text-muted-foreground">
+                        {workspaceMessageText(repliedTo.text)}
+                      </div>
+                    )}
+                    <div className="mt-0.5 min-w-0 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
+                      {/* Answers come from real sessions in markdown; render them like the chat page. */}
+                      <ChatMarkdown
+                        text={workspaceMessageText(message.text)}
+                        cwd={gitCwd}
+                        environmentId={environmentId}
+                        isStreaming={false}
+                        headingLevelOffset={2}
+                      />
+                    </div>
+                    {onApplyMermaid !== undefined && extractMermaidBlock(message.text) !== null ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="mt-1"
+                        onClick={() => onApplyMermaid(extractMermaidBlock(message.text)!)}
+                      >
+                        <WorkflowIcon className="size-3.5" />
+                        <T>Apply workflow</T>
+                      </Button>
                     ) : null}
                   </div>
                 </div>
               );
-            }
-            if (message.kind === "task") {
-              return (
-                <button
-                  key={message.id}
-                  type="button"
-                  className="flex w-full max-w-[85%] items-start gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left shadow-xs transition-colors hover:bg-accent/60"
-                  onClick={onOpenTasks}
-                >
-                  <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                    <ListChecksIcon className="size-4" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-4xs font-medium uppercase tracking-widest text-muted-foreground">
-                      <T>Task assigned</T>
-                    </span>
-                    <span className="mt-0.5 block text-xs">
-                      {workspaceMessageText(message.text)}
-                    </span>
-                  </span>
-                  <ChevronRightIcon className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
-                </button>
-              );
-            }
-            return (
-              <div key={message.id} className="flex w-full max-w-[92%] items-start gap-2">
-                <button
-                  type="button"
-                  aria-label={sender ? gt("Open {name}", { name: sender.name }) : undefined}
-                  onClick={() => {
-                    if (sender !== null) onOpenAgent(sender.id);
-                  }}
-                >
-                  <AgentAvatar
-                    name={sender?.name ?? "Agent"}
-                    color={sender?.color ?? "var(--primary)"}
-                    avatar={sender?.avatar}
-                    size="sm"
-                  />
-                </button>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="truncate text-3xs font-semibold">
-                      {sender?.name ?? gt("Agent")}
-                    </span>
-                    <span className="text-4xs text-muted-foreground">{formatTime(message.at)}</span>
-                  </div>
-                  {repliedTo === undefined ? null : (
-                    <div className="mt-1 line-clamp-2 rounded-lg border-s-2 border-primary/40 bg-background/70 px-2 py-1 text-4xs text-muted-foreground">
-                      {workspaceMessageText(repliedTo.text)}
-                    </div>
-                  )}
-                  <div className="mt-0.5 min-w-0 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
-                    {/* Answers come from real sessions in markdown; render them like the chat page. */}
-                    <ChatMarkdown
-                      text={workspaceMessageText(message.text)}
-                      cwd={gitCwd}
-                      environmentId={environmentId}
-                      isStreaming={false}
-                      headingLevelOffset={2}
-                    />
-                  </div>
-                  {onApplyMermaid !== undefined && extractMermaidBlock(message.text) !== null ? (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      className="mt-1"
-                      onClick={() => onApplyMermaid(extractMermaidBlock(message.text)!)}
-                    >
-                      <WorkflowIcon className="size-3.5" />
-                      <T>Apply workflow</T>
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })
-        )}
+            })
+          )}
+        </div>
+        {/* Messenger-style jumps: to the first message, and back to the latest with a count of new ones. */}
+        <div className="pointer-events-none absolute end-4 bottom-3 flex flex-col items-end gap-1.5">
+          {chatScroll.edges.atTop ? null : (
+            <Button
+              size="icon-sm"
+              variant="glass"
+              className="pointer-events-auto"
+              aria-label={gt("Scroll to the first message")}
+              onClick={() => chatScroll.scrollTo("top")}
+            >
+              <ArrowUpIcon className="size-4" />
+            </Button>
+          )}
+          {chatScroll.edges.atBottom ? null : (
+            <Button
+              size={chatScroll.unseen > 0 ? "sm" : "icon-sm"}
+              variant={chatScroll.unseen > 0 ? "default" : "glass"}
+              className="pointer-events-auto"
+              aria-label={
+                chatScroll.unseen > 0
+                  ? gt("{count, plural, one {{count} new message} other {{count} new messages}}", {
+                      count: chatScroll.unseen,
+                    })
+                  : gt("Scroll to the latest message")
+              }
+              onClick={() => chatScroll.scrollTo("bottom")}
+            >
+              <ArrowDownIcon className="size-4" />
+              {chatScroll.unseen > 0 ? <span className="text-xs">{chatScroll.unseen}</span> : null}
+            </Button>
+          )}
+        </div>
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">

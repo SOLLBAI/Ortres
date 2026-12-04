@@ -1,5 +1,7 @@
 import { T, useGT } from "gt-react";
 import {
+  ChevronDownIcon,
+  ChevronRightIcon,
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
@@ -87,6 +89,8 @@ export function AgentsConversationList({
     selectedKey === null ? {} : { [selectedKey]: new Date().toISOString() },
   );
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  // Teams start expanded, like project folders in the chat sidebar; the row arrow folds one.
+  const [collapsedTeams, setCollapsedTeams] = useState<ReadonlySet<string>>(() => new Set());
   const [now, setNow] = useState(() => Date.now());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- countdown follows the stored deletion timestamp, not a timer held in memory
@@ -317,7 +321,35 @@ export function AgentsConversationList({
                     </Menu>
                   </div>
                 ) : null}
-                {row.sessions === undefined ? null : (
+                {row.kind === "group" && row.sessions !== undefined && row.sessions.length > 0 ? (
+                  <div className="absolute end-1.5 top-3.5">
+                    <Button
+                      aria-expanded={!collapsedTeams.has(row.key)}
+                      aria-label={
+                        collapsedTeams.has(row.key)
+                          ? gt("Show {name}'s sessions", { name: row.name })
+                          : gt("Hide {name}'s sessions", { name: row.name })
+                      }
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      onClick={() =>
+                        setCollapsedTeams((current) => {
+                          const next = new Set(current);
+                          if (next.has(row.key)) next.delete(row.key);
+                          else next.add(row.key);
+                          return next;
+                        })
+                      }
+                    >
+                      {collapsedTeams.has(row.key) ? (
+                        <ChevronRightIcon className="size-3.5" />
+                      ) : (
+                        <ChevronDownIcon className="size-3.5" />
+                      )}
+                    </Button>
+                  </div>
+                ) : null}
+                {row.sessions === undefined || collapsedTeams.has(row.key) ? null : (
                   <TeamSessionsBox
                     sessions={row.sessions}
                     environmentId={environmentId}
