@@ -54,6 +54,12 @@ import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { managerSettings } from "./managerPackage";
 import {
+  continueTurnText,
+  recoveryStep,
+  resumeStoppedRequest,
+  type RecoveryStep,
+} from "./stoppedRecovery";
+import {
   batchDeadline,
   pendingBatches,
   queueBatchedMessage,
@@ -508,42 +514,27 @@ export function useAgentsWorkspace(input: {
   );
 
   /**
-   * Sends one group request to one member's harness session (created on its first request);
-   * only the session's final answer returns to the group, via settleGroupSessionRequest.
+   * Starts one turn of a group request in the member's harness session (created on its first
+   * turn). Only the session's final answer returns to the group, via settleGroupSessionRequest.
    */
-  const sendGroupRequest = useCallback(
+  const deliverGroupTurn = useCallback(
     async (input: {
-      groupId: string;
-      agentId: string;
+      requestId: string;
+      agent: WorkspaceAgent;
+      group: WorkspaceGroup;
+      threadId: string;
+      firstTurn: boolean;
+      turnMessageId: string;
+      /** The message itself; the team context is added in front when the session needs it. */
       text: string;
-      handoff?: { readonly fromAgentId: string; readonly taskId: string };
-      /** Hand-offs between the user's message and this request. */
-      depth?: number;
-      /** Keeps the opening message in the session (results routed back to an agent). */
-      hidden?: boolean;
-      /** Waiting messages this request sends together; the last one's id is the request's. */
-      batchedMessageIds?: ReadonlyArray<string>;
-      /** The hand-off a report-back turn answers (see reportBackTurn). */
-      continuesTaskId?: string;
+      heading: string | undefined;
+      at: string;
     }) => {
-      const requestId = input.batchedMessageIds?.at(-1) ?? newId();
-      const at = nowIso();
-      const current = stateRef.current;
-      const agent = current.agents.find((candidate) => candidate.id === input.agentId);
-      const group = current.groups.find((candidate) => candidate.id === input.groupId);
-      if (agent === undefined || group === undefined) return;
-      const firstTurn = agent.threadId === undefined;
-      const threadId = agent.threadId ?? newThreadId();
-      const turnMessageId = newMessageId();
-      const next = startGroupRequest(current, { ...input, requestId, at, threadId, turnMessageId });
-      if (next === current) return;
-      stateRef.current = next;
-      setState(next);
-
+      const { agent, group, threadId, firstTurn, turnMessageId, at } = input;
       const fail = (reason: string) =>
         setState((latest) =>
           settleGroupRequest(latest, {
-            requestId,
+            requestId: input.requestId,
             succeeded: false,
             text: reason,
             at: nowIso(),
@@ -556,28 +547,19 @@ export function useAgentsWorkspace(input: {
         return;
       }
       const modelSelection = { instanceId: agent.providerInstanceId, model } as never;
+      const current = stateRef.current;
       const members = current.agents.filter(
         (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
       );
-      const handedOutBy =
-        input.handoff === undefined
-          ? undefined
-          : current.agents.find((candidate) => candidate.id === input.handoff?.fromAgentId);
       const turn = sessionTurnText({
         agent,
         group,
         members,
         edges: current.edges,
-        text: repliesTurnText(
-          agent.pendingReplies,
-          handedOutBy === undefined
-            ? input.text
-            : handoffTurnText(handedOutBy.name, input.text, handedOutBy.id === group.deputyId),
-        ),
+        text: input.text,
         firstTurn,
         previousRosterKey: agent.sessionRosterKey,
-        // Say who is talking: a member's session must not take a hand-off for the user's words.
-        heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
+        heading: input.heading,
       });
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
@@ -644,6 +626,102 @@ export function useAgentsWorkspace(input: {
       }
     },
     [hookInput.environmentId, hookInput.projectId],
+  );
+
+  /** Sends one group request to one member's harness session (see deliverGroupTurn). */
+  const sendGroupRequest = useCallback(
+    async (input: {
+      groupId: string;
+      agentId: string;
+      text: string;
+      handoff?: { readonly fromAgentId: string; readonly taskId: string };
+      /** Hand-offs between the user's message and this request. */
+      depth?: number;
+      /** Keeps the opening message in the session (results routed back to an agent). */
+      hidden?: boolean;
+      /** Waiting messages this request sends together; the last one's id is the request's. */
+      batchedMessageIds?: ReadonlyArray<string>;
+      /** The hand-off a report-back turn answers (see reportBackTurn). */
+      continuesTaskId?: string;
+    }) => {
+      const requestId = input.batchedMessageIds?.at(-1) ?? newId();
+      const at = nowIso();
+      const current = stateRef.current;
+      const agent = current.agents.find((candidate) => candidate.id === input.agentId);
+      const group = current.groups.find((candidate) => candidate.id === input.groupId);
+      if (agent === undefined || group === undefined) return;
+      const firstTurn = agent.threadId === undefined;
+      const threadId = agent.threadId ?? newThreadId();
+      const turnMessageId = newMessageId();
+      const next = startGroupRequest(current, { ...input, requestId, at, threadId, turnMessageId });
+      if (next === current) return;
+      stateRef.current = next;
+      setState(next);
+
+      const handedOutBy =
+        input.handoff === undefined
+          ? undefined
+          : current.agents.find((candidate) => candidate.id === input.handoff?.fromAgentId);
+      await deliverGroupTurn({
+        requestId,
+        agent,
+        group,
+        threadId,
+        firstTurn,
+        turnMessageId,
+        text: repliesTurnText(
+          agent.pendingReplies,
+          handedOutBy === undefined
+            ? input.text
+            : handoffTurnText(handedOutBy.name, input.text, handedOutBy.id === group.deputyId),
+        ),
+        // Say who is talking: a member's session must not take a hand-off for the user's words.
+        heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
+        at,
+      });
+    },
+    [deliverGroupTurn],
+  );
+
+  /**
+   * Gets a member that stopped mid-run going again instead of failing its request: tells it to
+   * continue in its own session, or moves it to a backup model (a new session when the harness
+   * changes, told what was done so far). The request keeps running under a new turn.
+   */
+  const resumeGroupRequest = useCallback(
+    async (requestId: string, step: RecoveryStep, stopped: { status: string; text: string }) => {
+      const at = nowIso();
+      const current = stateRef.current;
+      const resumed = resumeStoppedRequest(current, {
+        requestId,
+        step,
+        status: stopped.status,
+        at,
+        turnMessageId: newMessageId(),
+        threadId: step.kind === "switch" && step.newSession ? newThreadId() : undefined,
+        newId,
+      });
+      if (resumed === null) return;
+      stateRef.current = resumed.state;
+      setState(resumed.state);
+      await deliverGroupTurn({
+        requestId,
+        agent: resumed.agent,
+        group: resumed.group,
+        threadId: resumed.request.threadId!,
+        firstTurn: resumed.newSession,
+        turnMessageId: resumed.request.turnMessageId!,
+        text: continueTurnText({
+          status: stopped.status,
+          task: resumed.request.text,
+          workSoFar: stopped.text,
+          newSession: resumed.newSession,
+        }),
+        heading: turnHeading({ fromName: undefined, hidden: true }),
+        at,
+      });
+    },
+    [deliverGroupTurn],
   );
 
   /** One timer per team and agent: the wait before that agent's waiting messages go out. */
@@ -736,13 +814,55 @@ export function useAgentsWorkspace(input: {
   const settleGroupSessionRequest = useCallback(
     (
       requestId: string,
-      outcome: { succeeded: boolean; text: string },
+      outcome: {
+        succeeded: boolean;
+        text: string;
+        /** How the session's run ended, when it did not answer. */
+        status?: string;
+        /** The turn this outcome is for; an outcome for an earlier turn is ignored. */
+        turnMessageId?: string;
+      },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
       const current = stateRef.current;
+      const running = (current.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId && candidate.status === "running",
+      );
+      if (
+        running !== undefined &&
+        outcome.turnMessageId !== undefined &&
+        running.turnMessageId !== outcome.turnMessageId
+      ) {
+        return;
+      }
+      // A member that stopped mid-run is first told to continue, or moved to a backup model.
+      const stoppedAgent = current.agents.find((agent) => agent.id === running?.agentId);
+      const stoppedGroup = current.groups.find((group) => group.id === running?.groupId);
+      if (
+        !outcome.succeeded &&
+        outcome.status !== undefined &&
+        running !== undefined &&
+        stoppedAgent !== undefined &&
+        stoppedGroup !== undefined
+      ) {
+        const step = recoveryStep({
+          group: stoppedGroup,
+          agent: stoppedAgent,
+          request: running,
+          status: outcome.status,
+        });
+        if (step !== null) {
+          void resumeGroupRequest(requestId, step, {
+            status: outcome.status,
+            text: outcome.text,
+          });
+          return;
+        }
+      }
       const next = settleGroupRequest(current, {
         requestId,
-        ...outcome,
+        succeeded: outcome.succeeded,
+        text: outcome.text,
         at: nowIso(),
         newId,
         harness: harness ?? null,
@@ -788,7 +908,7 @@ export function useAgentsWorkspace(input: {
         hidden: true,
       });
     },
-    [sendGroupRequest],
+    [resumeGroupRequest, sendGroupRequest],
   );
 
   const addTeam = useCallback(

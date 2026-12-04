@@ -7,7 +7,10 @@ import { useThreadProjection } from "~/state/entities";
 import { sessionTurnOutcome } from "./groupChat";
 import type { WorkspaceGroupRequest } from "./types";
 
-type Settle = (requestId: string, outcome: { succeeded: boolean; text: string }) => void;
+type Settle = (
+  requestId: string,
+  outcome: { succeeded: boolean; text: string; status?: string; turnMessageId?: string },
+) => void;
 
 /**
  * Follows one group request in its harness session and settles it once the session's run for
@@ -36,12 +39,15 @@ function GroupSessionWatcher({
     if (outcome.kind === "answered") {
       onSettle(request.id, {
         succeeded: true,
+        turnMessageId: request.turnMessageId,
         text: outcome.text || gt("{name} finished without a written answer.", { name: agentName }),
       });
       return;
     }
     onSettle(request.id, {
       succeeded: false,
+      status: outcome.status,
+      turnMessageId: request.turnMessageId,
       text:
         outcome.text ||
         gt("{name}'s session ended ({status}) without an answer.", {
@@ -49,7 +55,7 @@ function GroupSessionWatcher({
           status: outcome.status,
         }),
     });
-  }, [agentName, gt, onSettle, outcome, request.id]);
+  }, [agentName, gt, onSettle, outcome, request.id, request.turnMessageId]);
 
   return null;
 }

@@ -1,10 +1,17 @@
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, LockIcon } from "lucide-react";
+import { CheckIcon, LockIcon, XIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { DeputyPolicyPicker } from "./DeputyPolicyPicker";
-import { HANDOFF_LIMIT_CHOICES, MANAGER_BUILT_INS, type ManagerSettings } from "./managerPackage";
+import type { ProviderOption } from "./agentForm";
+import {
+  HANDOFF_LIMIT_CHOICES,
+  MANAGER_BUILT_INS,
+  RETRY_STOPPED_CHOICES,
+  type ManagerSettings,
+} from "./managerPackage";
 import { REPLY_DELAY_CHOICES } from "./replyBatching";
 
 const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
@@ -53,10 +60,13 @@ export function ManagerSettingsPanel({
   value,
   onChange,
   disabled = false,
+  providers = [],
 }: {
   value: ManagerSettings;
   onChange: (patch: Partial<ManagerSettings>) => void;
   disabled?: boolean;
+  /** The harnesses and models a stopped member can be moved to. */
+  providers?: ReadonlyArray<ProviderOption>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -119,6 +129,36 @@ export function ManagerSettingsPanel({
         />
       </section>
 
+      <section className="grid gap-1.5">
+        <span className={LABEL_CLASS}>
+          <T>When a member stops mid-run</T>
+        </span>
+        <span className="text-3xs leading-relaxed text-muted-foreground">
+          <T>
+            First tell it to continue in its own session, then move it to a backup model, in order.
+            Only then does the manager take over.
+          </T>
+        </span>
+        <Choices
+          label={gt("Tell it to continue")}
+          value={value.retryStopped}
+          options={RETRY_STOPPED_CHOICES}
+          onChange={(retryStopped) => onChange({ retryStopped })}
+          format={(count) =>
+            count === 0
+              ? gt("Don't continue")
+              : gt("{count, plural, one {Continue once} other {Continue {count} times}}", {
+                  count,
+                })
+          }
+        />
+        <BackupModels
+          value={value.backupModels}
+          providers={providers}
+          onChange={(backupModels) => onChange({ backupModels })}
+        />
+      </section>
+
       <label className="flex items-start justify-between gap-3">
         <span className="min-w-0">
           <span className="block text-xs font-medium">
@@ -126,8 +166,8 @@ export function ManagerSettingsPanel({
           </span>
           <span className="block text-3xs leading-relaxed text-muted-foreground">
             <T>
-              If a member runs out of quota or is cancelled, the manager gets what it did so far and
-              hands the rest to someone else.
+              If a member still cannot finish, the manager gets what it did so far and hands the
+              rest to someone else.
             </T>
           </span>
         </span>
@@ -136,6 +176,74 @@ export function ManagerSettingsPanel({
           onCheckedChange={(takeOverStopped) => onChange({ takeOverStopped })}
         />
       </label>
+    </div>
+  );
+}
+
+/** The models a stopped member is moved to, in order, and a picker to add one. */
+function BackupModels({
+  value,
+  providers,
+  onChange,
+}: {
+  value: ManagerSettings["backupModels"];
+  providers: ReadonlyArray<ProviderOption>;
+  onChange: (next: ManagerSettings["backupModels"]) => void;
+}) {
+  const gt = useGT();
+  const choices = providers.flatMap((provider) =>
+    provider.models
+      .filter(
+        (model) =>
+          !value.some((backup) => backup.instanceId === provider.id && backup.model === model),
+      )
+      .map((model) => ({ instanceId: provider.id, label: provider.label, model })),
+  );
+  return (
+    <div className="grid gap-1">
+      {value.length === 0 ? null : (
+        <ol className="grid gap-1">
+          {value.map((backup, index) => (
+            <li
+              key={`${backup.instanceId}/${backup.model}`}
+              className="flex items-center gap-2 rounded-md border border-border px-2 py-1 text-3xs"
+            >
+              <span className="tabular-nums text-muted-foreground">{index + 1}.</span>
+              <span className="min-w-0 flex-1 truncate">
+                {backup.label ?? backup.instanceId} · {backup.model}
+              </span>
+              <button
+                type="button"
+                aria-label={gt("Remove {model}", { model: backup.model })}
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => onChange(value.filter((_, at) => at !== index))}
+              >
+                <XIcon className="size-3" />
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      {choices.length === 0 ? null : (
+        <Select
+          value={null}
+          onValueChange={(picked) => {
+            const choice = picked === null ? undefined : choices[Number(picked)];
+            if (choice !== undefined) onChange([...value, choice]);
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt("Add a backup model")}>
+            <SelectValue placeholder={gt("Add a backup model")} />
+          </SelectTrigger>
+          <SelectPopup>
+            {choices.map((choice, index) => (
+              <SelectItem key={`${choice.instanceId}/${choice.model}`} value={String(index)}>
+                {choice.label} · {choice.model}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      )}
     </div>
   );
 }

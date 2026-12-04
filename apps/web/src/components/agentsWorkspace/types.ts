@@ -89,6 +89,14 @@ export interface WorkspaceGroup {
   readonly handoffLimit?: number;
   /** A member that stops before finishing hands its work so far to the manager. */
   readonly takeOverStopped?: boolean;
+  /** Times a stopped member is told to continue in its own session first (see managerPackage). */
+  readonly retryStopped?: number;
+  /** Models a stopped member is switched to, in order, when continuing does not help. */
+  readonly backupModels?: ReadonlyArray<{
+    readonly instanceId: string;
+    readonly label?: string;
+    readonly model: string;
+  }>;
   readonly favorite?: boolean;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
   readonly avatar?: string | undefined;
@@ -153,6 +161,10 @@ export interface WorkspaceGroupRequest {
   readonly handoffTaskId?: string;
   /** Hand-offs between the user's message and this request (0 for the user's own). */
   readonly depth?: number;
+  /** Times this request was told to continue or moved to a backup model after stopping. */
+  readonly attempt?: number;
+  /** The models this request has run on, once it was moved to a backup (see stoppedRecovery). */
+  readonly triedModels?: ReadonlyArray<string>;
 }
 
 export interface WorkspaceEvent {
