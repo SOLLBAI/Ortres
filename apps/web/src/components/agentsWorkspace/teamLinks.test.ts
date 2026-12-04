@@ -398,6 +398,31 @@ describe("talking along workflow links", () => {
     expect(withoutTaskBlocks(reply)).toBe("Giao tiếp cho 3.");
   });
 
+  it("hands out the tasks of team_handoff tool calls, with or without a tasks block", () => {
+    const settled = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "Asked 2.\n\n```tasks\n@3: test it\n```",
+      handoffs: [
+        { to: "@2", task: "Write it\n\n- keep the schema" },
+        { to: "Nobody", task: "lost" },
+      ],
+      at: AT,
+      newId: ids(),
+    });
+    expect(
+      settled.tasks
+        .filter((task) => task.assignedBy === "lead")
+        .map((task) => [task.agentId, task.title]),
+    ).toEqual([
+      ["two", "Write it\n\n- keep the schema"],
+      ["three", "test it"],
+    ]);
+    expect(notes(settled).some((note) => note.includes("no team member is named @Nobody"))).toBe(
+      true,
+    );
+  });
+
   it("drops hand-off blocks from the text shown in the chat, keeping other code", () => {
     expect(withoutTaskBlocks("Asked @3.\n\n```\n@Kilo Code 3: solve it\n```")).toBe("Asked @3.");
     expect(withoutTaskBlocks("```ts\nconst a = 1;\n```")).toBe("```ts\nconst a = 1;\n```");

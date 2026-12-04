@@ -3555,6 +3555,7 @@
   "c52ca593b391d5d3": "Stopped handing out: this request already went through {count} hand-offs. Reply in the chat to continue.",
   "2b53dfe95a69bcae": "You stopped @{name}.",
   "fa236bad459a09f3": "You stopped @{name}; @{manager} was told.",
+  "1b1d3531c8bba8c7": "{name} handed out work.",
   "9feec7e98f3757ea": "{name} finished without a written answer.",
   "3591693752df7b22": "{name}'s session ended ({status}) without an answer.",
   "8c4f4ec4de08ed72": "接続",

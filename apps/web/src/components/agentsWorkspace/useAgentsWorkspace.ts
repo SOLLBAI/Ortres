@@ -52,6 +52,7 @@ import {
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  type TeamHandoff,
 } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
@@ -863,6 +864,8 @@ export function useAgentsWorkspace(input: {
         status?: string;
         /** The turn this outcome is for; an outcome for an earlier turn is ignored. */
         turnMessageId?: string;
+        /** The team_handoff tool calls of the run. */
+        handoffs?: ReadonlyArray<TeamHandoff>;
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
@@ -906,6 +909,7 @@ export function useAgentsWorkspace(input: {
         requestId,
         succeeded: outcome.succeeded,
         text: outcome.text,
+        ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
         at: nowIso(),
         newId,
         harness: harness ?? null,

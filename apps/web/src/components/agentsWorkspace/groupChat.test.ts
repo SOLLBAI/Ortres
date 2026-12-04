@@ -488,7 +488,45 @@ describe("sessionTurnOutcome", () => {
       },
       "turn-msg-1",
     );
-    expect(outcome).toEqual({ kind: "answered", text: ["Hello!", "How can I help?"].join("\n\n") });
+    expect(outcome).toEqual({
+      kind: "answered",
+      text: ["Hello!", "How can I help?"].join("\n\n"),
+      handoffs: [],
+    });
+  });
+
+  it("reads the run's team_handoff tool calls, whatever the harness calls the tool", () => {
+    const tool = (toolName: string, input: unknown, runId = "run-1", status = "completed") => ({
+      runId,
+      type: "dynamic_tool",
+      status,
+      toolName,
+      input,
+    });
+    const outcome = sessionTurnOutcome(
+      {
+        runs: [run("completed")],
+        messages: [reply("Asked both.")],
+        turnItems: [
+          tool("t3-code.team_handoff", { to: "Kilo Code 3", task: "Write it\n\n1. Schema" }),
+          tool("mcp__t3-code__team_handoff", { to: "@4", task: "Review it" }),
+          // Another run's call, a refused call, a malformed one and another tool are skipped.
+          tool("t3-code.team_handoff", { to: "5", task: "old" }, "run-0"),
+          tool("t3-code.team_handoff", { to: "5", task: "bad" }, "run-1", "failed"),
+          tool("t3-code.team_handoff", { to: 5 }),
+          tool("t3-code.not_team_handoff", { to: "5", task: "no" }),
+        ],
+      },
+      "turn-msg-1",
+    );
+    expect(outcome).toEqual({
+      kind: "answered",
+      text: "Asked both.",
+      handoffs: [
+        { to: "Kilo Code 3", task: "Write it\n\n1. Schema" },
+        { to: "@4", task: "Review it" },
+      ],
+    });
   });
 
   it("reports a failed run", () => {
