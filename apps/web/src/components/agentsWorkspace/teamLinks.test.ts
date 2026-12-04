@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  chainAbove,
   handoffTurnText,
   markStopRequested,
   repliesTurnText,
@@ -447,8 +448,8 @@ describe("talking along workflow links", () => {
     expect(turn("two")).toContain("- @1 (team manager)");
     expect(turn("two")).not.toContain("- @4");
     expect(turn("two")).not.toContain("```mermaid");
-    // Linked to no one, it can still reach the manager.
-    expect(turn("four")).toContain("You may hand work only to: @1.");
+    // Linked to no one, it does the work itself; it is not handed the manager by default.
+    expect(turn("four")).toContain("There is no one you can hand work to");
     // The manager sees the whole team and its workflow.
     expect(turn("lead")).toContain("You may hand work to any member.");
     expect(turn("lead")).toContain("- @4");
@@ -480,23 +481,53 @@ describe("talking along workflow links", () => {
     expect(turn).toContain("- @1 (Lead) (team manager)\n");
   });
 
-  it("lets anyone reach the manager, and the manager anyone, without a drawn link", () => {
-    const handed = (from: string, text: string) =>
-      settleGroupRequest(running(from), {
-        requestId: "req",
-        succeeded: true,
-        text,
+  it("follows the workflow, but lets a member take a problem straight up its task's chain", () => {
+    const newId = ids();
+    const answer = (state: AgentsWorkspaceState, requestId: string, text: string) =>
+      settleGroupRequest(state, { requestId, succeeded: true, text, at: AT, newId });
+    const ask = (state: AgentsWorkspaceState, agentId: string, requestId: string, from: string) => {
+      const task = state.tasks.find((t) => t.agentId === agentId && t.assignedBy === from)!;
+      return startGroupRequest(state, {
+        groupId: "team",
+        agentId,
+        text: task.title,
+        requestId,
         at: AT,
-        newId: ids(),
-      })
-        .tasks.filter((task) => task.assignedBy !== undefined)
-        .map((task) => [task.assignedBy, task.agentId]);
-    // 4 is linked to no one, yet can raise a problem with the manager directly.
-    expect(handed("four", "```tasks\n@1: the build is broken\n```")).toEqual([["four", "lead"]]);
-    // The manager goes straight to 4 instead of down the chain.
-    expect(handed("lead", "```tasks\n@4: fix the build\n```")).toEqual([["lead", "four"]]);
-    // Members still talk only along the workflow's links.
-    expect(handed("four", "```tasks\n@3: help\n```")).toEqual([]);
+        threadId: `t-${agentId}`,
+        handoff: { fromAgentId: from, taskId: task.id },
+        depth: 1,
+      });
+    };
+    const handedBy = (state: AgentsWorkspaceState, from: string) =>
+      state.tasks.filter((task) => task.assignedBy === from).map((task) => task.agentId);
+
+    // 4 is linked to no one: it cannot hand work to the manager out of the blue.
+    expect(handedBy(answer(running("four"), "req", "```tasks\n@1: help\n```"), "four")).toEqual([]);
+    // The manager goes straight to anyone.
+    expect(handedBy(answer(running("lead"), "req", "```tasks\n@4: fix it\n```"), "lead")).toEqual([
+      "four",
+    ]);
+
+    // The manager (1) asks 2, who asks 3. 3 is not linked to 1, but 1 is up its task's chain.
+    const twoWorking = ask(
+      answer(running("lead"), "req", "```tasks\n@2: build it\n```"),
+      "two",
+      "req-2",
+      "lead",
+    );
+    const threeWorking = ask(
+      answer(twoWorking, "req-2", "```tasks\n@3: test it\n```"),
+      "three",
+      "req-3",
+      "two",
+    );
+    const toThree = threeWorking.tasks.find((task) => task.agentId === "three")!;
+    expect(chainAbove(threeWorking, toThree.id).map((member) => member.name)).toEqual(["2", "1"]);
+    const raised = answer(threeWorking, "req-3", "```tasks\n@1: the spec contradicts itself\n```");
+    expect(handedBy(raised, "three")).toEqual(["lead"]);
+    expect(handoffTurnText("2", "test it", false, ["1"])).toContain(
+      "you may go straight to someone further up this task: @1.",
+    );
   });
 
   it("tells a member who leads the team, who manages it, and who is asking", () => {
@@ -514,7 +545,7 @@ describe("talking along workflow links", () => {
 
     expect(first).toContain("- the user (team leader, writes in the team chat)");
     expect(first).toContain("- @1 (team manager)");
-    expect(first).toContain("You can always reach @1, the team manager");
+    expect(first).toContain("only to raise a problem in earlier work");
     expect(first).toContain("Message from @1 in the team chat:");
     expect(first).not.toContain("Message from the user:");
     expect(first).toContain("[@1, the team manager, asked you in the team chat]");

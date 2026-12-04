@@ -293,9 +293,9 @@ export function unknownTaskNames(
 }
 
 /**
- * Whether `fromId` may hand work to `toId`: the manager reaches anyone (it can go straight to
- * whoever raised a problem), anyone reaches the manager without a drawn link (so news does not
- * climb the chain node by node), and other members talk along the workflow's links.
+ * Whether `fromId` may hand work to `toId` along the workflow: the manager reaches anyone (it can
+ * go straight to whoever raised a problem); other members follow the workflow's links. A member
+ * may also go up its task's chain (chainAbove) to raise a problem; settleGroupRequest adds that.
  */
 function mayHandTo(
   group: Pick<WorkspaceGroup, "deputyId">,
@@ -304,8 +304,33 @@ function mayHandTo(
   edges: ReadonlyArray<Pick<WorkspaceEdge, "source" | "target">>,
 ): boolean {
   if (fromId === toId) return false;
-  if (group.deputyId === fromId || group.deputyId === toId) return true;
+  if (group.deputyId === fromId) return true;
   return linkedInWorkflow(fromId, toId, edges);
+}
+
+/**
+ * Who is above a hand-off, nearest first: whoever handed the task, whoever handed them theirs,
+ * and so on up to the start (usually the manager). A member that finds a problem in earlier work
+ * may go straight to any of them instead of passing it back node by node.
+ */
+export function chainAbove(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
+  taskId: string | undefined,
+): ReadonlyArray<WorkspaceAgent> {
+  const out: WorkspaceAgent[] = [];
+  const seen = new Set<string>();
+  let task = state.tasks.find((candidate) => candidate.id === taskId);
+  while (task !== undefined && !seen.has(task.id)) {
+    seen.add(task.id);
+    const asker = state.agents.find((agent) => agent.id === task?.assignedBy);
+    if (asker !== undefined && !out.some((agent) => agent.id === asker.id)) out.push(asker);
+    const parentId = task.parentTaskId;
+    task =
+      parentId === undefined
+        ? undefined
+        : state.tasks.find((candidate) => candidate.id === parentId);
+  }
+  return out;
 }
 
 /** Two agents may talk only when the team workflow draws a link between them, either way. */
@@ -477,11 +502,24 @@ export function turnHeading(input: {
 }
 
 /** What a member's session is told when another agent asks it something in the team chat. */
-export function handoffTurnText(fromName: string, task: string, isManager = false): string {
+export function handoffTurnText(
+  fromName: string,
+  task: string,
+  isManager = false,
+  /** Who is further up this task's chain, above `fromName` (chainAbove). */
+  furtherUp: ReadonlyArray<string> = [],
+): string {
   return [
     `[@${fromName}${isManager ? ", the team manager," : ""} asked you in the team chat]`,
     task,
     `Reply to @${fromName} with the result only.`,
+    ...(furtherUp.length === 0
+      ? []
+      : [
+          `If the problem is in earlier work, you may go straight to someone further up this task: ${furtherUp
+            .map((name) => `@${name}`)
+            .join(", ")}.`,
+        ]),
   ].join("\n");
 }
 
@@ -632,18 +670,22 @@ export function settleGroupRequest(
     group !== undefined &&
     !isGroupDeleted(group) &&
     deputyAppliesWorkflows(request.agentId, group);
-  // Work is handed out with the team_handoff tool or a ```tasks block, to whoever the sender
-  // may reach (mayHandTo).
+  // Work is handed out with the team_handoff tool or a ```tasks block, along the workflow
+  // (mayHandTo) or up the chain of the task being worked on, to raise a problem (chainAbove).
   const others =
     group === undefined
       ? []
       : state.agents.filter(
           (member) => member.groupId === group.id && member.id !== request.agentId,
         );
+  const above = new Set(chainAbove(state, request.handoffTaskId).map((member) => member.id));
   const reachable =
     group === undefined
       ? []
-      : others.filter((member) => mayHandTo(group, request.agentId, member.id, state.edges));
+      : others.filter(
+          (member) =>
+            above.has(member.id) || mayHandTo(group, request.agentId, member.id, state.edges),
+        );
   const depth = (request.depth ?? 0) + 1;
   const wanted =
     input.succeeded && group !== undefined
@@ -979,9 +1021,7 @@ function teamRules(input: {
   // Whom this agent answers to, so a member knows where its replies go.
   const chain = input.isDeputy
     ? "- You are the team manager: the user leads the team and you report to them. You hand work to members and hear their replies; you may go straight to any member, such as the one who raised a problem."
-    : input.managerName === null
-      ? "- Whoever hands you work is who you report to."
-      : `- Whoever hands you work is who you report to. You can always reach @${input.managerName}, the team manager, for example to raise a problem or ask a question.`;
+    : "- Whoever hands you work is who you report to. Hand work on along the workflow; only to raise a problem in earlier work may you go straight to someone further up the task (they are named when you are asked).";
   const reach = input.isDeputy
     ? "You may hand work to any member."
     : input.contactNames.length === 0
