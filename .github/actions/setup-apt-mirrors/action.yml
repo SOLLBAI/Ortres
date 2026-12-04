@@ -5,6 +5,9 @@ runs:
   steps:
     - shell: bash
       run: |
+        # Only Blacksmith images ship this list; GitHub-hosted runners keep their own mirrors.
+        test -f /etc/apt/blacksmith-ubuntu-mirrors.txt || exit 0
+
         # Replace the existing Blacksmith mirror list as well as direct sources.
         printf '%s\tpriority:%s\n' \
           https://archive.ubuntu.com/ubuntu 1 \

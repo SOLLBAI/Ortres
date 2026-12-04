@@ -230,6 +230,29 @@ export async function scanAgentAssets(input: AgentAssetsScanInput): Promise<Agen
   };
 }
 
+async function isOfferedSkillDirectory(input: {
+  readonly directory: string;
+  readonly libraryDirectory: string;
+  readonly projectRoots: ReadonlyArray<string>;
+}): Promise<boolean> {
+  const resolved = NodePath.resolve(input.directory);
+  const parent = normalizedPath(NodePath.dirname(resolved));
+  const skillRoots = [
+    input.libraryDirectory,
+    ...input.projectRoots.map((root) => NodePath.join(root, ".claude", "skills")),
+  ];
+  // The client may only name a folder the scanner can report: a direct child of the library or a
+  // registered project's skills directory. This check never touches the path until it matches.
+  if (!skillRoots.some((root) => normalizedPath(root) === parent)) return false;
+  const entry = await NodeFSP.lstat(resolved).catch(() => null);
+  if (entry === null || (!entry.isDirectory() && !entry.isSymbolicLink())) return false;
+  return (await readFileOrNull(NodePath.join(resolved, SKILL_FILE_NAME))) !== null;
+}
+
+function normalizedPath(value: string): string {
+  return normalizeProjectPathForComparison(NodePath.resolve(value));
+}
+
 export class AgentAssetsScanner extends Context.Service<
   AgentAssetsScanner,
   {
@@ -242,55 +265,83 @@ export class AgentAssetsScanner extends Context.Service<
   }
 >()("t3/agentAssets/AgentAssetsScanner") {}
 
-export const layer = Layer.effect(
-  AgentAssetsScanner,
-  Effect.gen(function* () {
-    const homeDirectory = NodeOS.homedir();
-    const projectStore = yield* ProjectStore.ProjectStoreV2;
-    const scan = Effect.fn("AgentAssetsScanner.scan")(function* (input?: {
-      readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
-    }) {
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const requested = input?.projectRoots ?? [];
-      // A client names projects; only the environment's own roots are read, never the path as sent,
-      // so a stale root or a path (or network host) the client made up is dropped.
-      const projects =
-        requested.length === 0
-          ? []
-          : yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
-      const known = new Map(
-        projects.map(
-          (project) =>
-            [
-              normalizeProjectPathForComparison(project.workspaceRoot),
-              { path: project.workspaceRoot, title: project.title },
-            ] as const,
-        ),
-      );
-      const projectRoots = requested.flatMap((root) => {
-        const project = known.get(normalizeProjectPathForComparison(root.path));
-        return project === undefined ? [] : [project];
+export function makeLayer(
+  options: {
+    readonly homeDirectory?: string;
+    readonly dataDirectory?: string;
+  } = {},
+) {
+  return Layer.effect(
+    AgentAssetsScanner,
+    Effect.gen(function* () {
+      const homeDirectory = options.homeDirectory ?? NodeOS.homedir();
+      const dataDirectory = options.dataDirectory ?? dataDirectoryOf({ homeDirectory });
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      const scan = Effect.fn("AgentAssetsScanner.scan")(function* (input?: {
+        readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
+      }) {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const requested = input?.projectRoots ?? [];
+        // A client names projects; only the environment's own roots are read, never the path as sent,
+        // so a stale root or a path (or network host) the client made up is dropped.
+        const projects =
+          requested.length === 0
+            ? []
+            : yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
+        const known = new Map(
+          projects.map(
+            (project) =>
+              [
+                normalizeProjectPathForComparison(project.workspaceRoot),
+                { path: project.workspaceRoot, title: project.title },
+              ] as const,
+          ),
+        );
+        const projectRoots = requested.flatMap((root) => {
+          const project = known.get(normalizeProjectPathForComparison(root.path));
+          return project === undefined ? [] : [project];
+        });
+        return yield* Effect.promise(() =>
+          scanAgentAssets({ homeDirectory, dataDirectory, now, projectRoots }),
+        );
       });
-      return yield* Effect.promise(() => scanAgentAssets({ homeDirectory, now, projectRoots }));
-    });
-    const installSkill = Effect.fn("AgentAssetsScanner.installSkill")(function* (
-      directory: string,
-    ) {
-      yield* Effect.tryPromise({
-        try: async () => {
-          const dataDirectory = dataDirectoryOf({ homeDirectory });
-          await importLibrarySkill({ baseDirectory: dataDirectory, sourceDirectory: directory });
-        },
-        catch: (cause) =>
-          new AgentAssetsError({
-            detail: cause instanceof Error ? cause.message : String(cause),
+      const installSkill = Effect.fn("AgentAssetsScanner.installSkill")(function* (
+        directory: string,
+      ) {
+        const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
+        const offered = yield* Effect.promise(() =>
+          isOfferedSkillDirectory({
+            directory,
+            libraryDirectory: librarySkillsDirectory(dataDirectory),
+            projectRoots: projects.map((project) => project.workspaceRoot),
           }),
+        );
+        if (!offered) {
+          return yield* new AgentAssetsError({
+            detail:
+              "That folder was not offered by this environment. Choose a skill from a registered project or the app library.",
+          });
+        }
+        yield* Effect.tryPromise({
+          try: async () => {
+            await importLibrarySkill({
+              baseDirectory: dataDirectory,
+              sourceDirectory: NodePath.resolve(directory),
+            });
+          },
+          catch: (cause) =>
+            new AgentAssetsError({
+              detail: cause instanceof Error ? cause.message : String(cause),
+            }),
+        });
+        return yield* scan();
       });
-      return yield* scan();
-    });
-    return { scan, installSkill };
-  }),
-).pipe(Layer.orDie);
+      return { scan, installSkill };
+    }),
+  ).pipe(Layer.orDie);
+}
+
+export const layer = makeLayer();
 
 /** An enabled MCP server from the shared library, in the shape harness SDKs accept. */
 export type LibraryMcpServerConfig =
