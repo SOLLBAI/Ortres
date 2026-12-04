@@ -6,7 +6,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { WorkflowDesignerDialog } from "./TeamDialogs";
 
-it("gives the workflow a near full-screen shell that survives the Mermaid tab", async () => {
+it("gives the workflow a large window that leaves the page around it and survives the Mermaid tab", async () => {
   await page.viewport(1366, 768);
   await using screen = await render(
     <WorkflowDesignerDialog
@@ -23,9 +23,11 @@ it("gives the workflow a near full-screen shell that survives the Mermaid tab", 
   const popup = document.querySelector('[data-slot="dialog-popup"]');
   expect(popup).not.toBeNull();
   const rect = popup!.getBoundingClientRect();
-  // Near the whole viewport on a laptop, not the old 1152px-wide dialog.
-  expect(rect.width).toBeGreaterThan(1366 * 0.9);
-  expect(rect.height).toBeGreaterThan(768 * 0.88);
+  // Large enough to draw in, but smaller than the screen so the page shows around it.
+  expect(rect.width).toBeGreaterThan(1366 * 0.8);
+  expect(rect.width).toBeLessThan(1366 * 0.9);
+  expect(rect.height).toBeGreaterThan(768 * 0.7);
+  expect(rect.height).toBeLessThan(768 * 0.85);
 
   expect(document.querySelector('[data-testid="designer"]')).not.toBeNull();
   expect(document.querySelector('[data-testid="checks"]')).not.toBeNull();
