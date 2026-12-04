@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { settleGroupRequest, startGroupRequest, taskAssignments } from "./groupChat";
+import {
+  settleGroupRequest,
+  startGroupRequest,
+  taskAssignments,
+  unknownTaskNames,
+  workspaceMessageText,
+} from "./groupChat";
 import type { AgentsWorkspaceState, WorkspaceAgent } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -67,6 +73,43 @@ describe("deputy task assignments", () => {
       { agentId: "two", title: "Write the spec" },
       { agentId: "three", title: "Build the form" },
     ]);
+  });
+
+  it("reads names with spaces and a block whose language tag was dropped", () => {
+    const untagged = [
+      "Đã giao cho Kilo Code 2 tính và báo cáo lại.",
+      "```",
+      "@Kilo Code 2: Giải phương trình x² = 4 và báo cáo kết quả",
+      "```",
+      "```mermaid",
+      "flowchart TD",
+      "  a[@3: not a task] --> b",
+      "```",
+    ].join("\n");
+    const members = [member("two", "Kilo Code 2"), member("three", "3")];
+    expect(taskAssignments(untagged, members)).toEqual([
+      { agentId: "two", title: "Giải phương trình x² = 4 và báo cáo kết quả" },
+    ]);
+    expect(unknownTaskNames(untagged, members)).toEqual([]);
+    expect(unknownTaskNames(reply, [member("two", "2"), member("three", "3")])).toEqual(["9"]);
+  });
+
+  it("says in the chat when a hand-off line names nobody in the team", () => {
+    const settled = settleGroupRequest(state(), {
+      requestId: "req",
+      succeeded: true,
+      text: reply,
+      at: AT,
+      newId: (() => {
+        let id = 0;
+        return () => `n-${(id += 1)}`;
+      })(),
+    });
+    const notes = (settled.messages.team ?? []).filter((message) => message.role === "system");
+    expect(notes).toHaveLength(1);
+    expect(workspaceMessageText(notes[0]!.text)).toBe(
+      "Not handed out: no team member is named @9.",
+    );
   });
 
   it("turns the deputy's tasks block into waiting tasks for each member", () => {
