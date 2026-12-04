@@ -34,7 +34,7 @@ import { extractMermaidBlock } from "./workflowMermaid";
 import { insertTeamCommand } from "./teamCommandInsertion";
 import { AgentAvatar } from "./WorkspaceChrome";
 import type { WorkspaceAgent, WorkspaceMessage } from "./types";
-import { isGroupVisibleMessage } from "./groupChat";
+import { isGroupVisibleMessage, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
 
 function formatTime(value: string): string {
@@ -297,7 +297,7 @@ export function TeamChat({
             if (message.role === "system") {
               return (
                 <p key={message.id} className="text-center text-4xs text-muted-foreground">
-                  {message.text}
+                  {workspaceMessageText(message.text)}
                 </p>
               );
             }
@@ -313,11 +313,13 @@ export function TeamChat({
                           onClick={onOpenTasks}
                         >
                           <ListChecksIcon className="mt-0.5 size-3.5 shrink-0" />
-                          <span className="min-w-0 flex-1">{message.text}</span>
+                          <span className="min-w-0 flex-1">
+                            {workspaceMessageText(message.text)}
+                          </span>
                           <ChevronRightIcon className="mt-0.5 size-3 shrink-0 opacity-70" />
                         </button>
                       ) : (
-                        message.text
+                        workspaceMessageText(message.text)
                       )}
                     </div>
                     {recipient !== null ? (
@@ -344,7 +346,9 @@ export function TeamChat({
                     <span className="block text-4xs font-medium uppercase tracking-widest text-muted-foreground">
                       <T>Task assigned</T>
                     </span>
-                    <span className="mt-0.5 block text-xs">{message.text}</span>
+                    <span className="mt-0.5 block text-xs">
+                      {workspaceMessageText(message.text)}
+                    </span>
                   </span>
                   <ChevronRightIcon className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
                 </button>
@@ -375,11 +379,13 @@ export function TeamChat({
                   </div>
                   {repliedTo === undefined ? null : (
                     <div className="mt-1 line-clamp-2 rounded-lg border-s-2 border-primary/40 bg-background/70 px-2 py-1 text-4xs text-muted-foreground">
-                      {repliedTo.text}
+                      {workspaceMessageText(repliedTo.text)}
                     </div>
                   )}
                   <div className="mt-0.5 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
-                    <span className="whitespace-pre-wrap">{message.text}</span>
+                    <span className="whitespace-pre-wrap">
+                      {workspaceMessageText(message.text)}
+                    </span>
                   </div>
                   {onApplyMermaid !== undefined && extractMermaidBlock(message.text) !== null ? (
                     <Button

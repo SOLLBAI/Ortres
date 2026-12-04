@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { finalizeGroupRequests, isGroupVisibleMessage, startGroupRequest } from "./groupChat";
+import { msg } from "gt-react";
+
+import {
+  finalizeGroupRequests,
+  isGroupVisibleMessage,
+  startGroupRequest,
+  workspaceMessageText,
+} from "./groupChat";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 import { parseWorkspaceState } from "./workspaceData";
 
@@ -176,5 +183,17 @@ describe("isGroupVisibleMessage", () => {
     ).toBe(false);
     expect(isGroupVisibleMessage({ ...base, role: "agent", requestId: "r1" })).toBe(false);
     expect(isGroupVisibleMessage({ ...base, role: "user", visibility: "session" })).toBe(false);
+  });
+});
+
+describe("workspaceMessageText", () => {
+  it("shows the final answer as readable text, not the encoded msg() string", () => {
+    expect(workspaceMessageText(msg("Done: {task}", { task: "@7 xin chào" }))).toBe(
+      "Done: @7 xin chào",
+    );
+  });
+
+  it("leaves what the user typed untouched, braces included", () => {
+    expect(workspaceMessageText("@7 hello {name}")).toBe("@7 hello {name}");
   });
 });
