@@ -323,6 +323,95 @@ describe("deputy workflows", () => {
   });
 });
 
+describe("team context cost", () => {
+  const lead = { ...agent(), id: "lead", name: "1", role: "Deputy", instructions: "Own it." };
+  const two = { ...lead, id: "two", name: "2", role: "Member", instructions: "A long prompt." };
+  const three = { ...lead, id: "three", name: "3", role: "Member", instructions: "" };
+  const edge = (source: string, target: string) => ({
+    id: `${source}-${target}`,
+    source,
+    target,
+    kind: "delegation" as const,
+    condition: "always" as const,
+  });
+
+  it("leaves members' prompts out of the workflow it sends", () => {
+    const turn = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [two],
+      edges: [edge("lead", "two")],
+      text: "hi",
+      firstTurn: true,
+    });
+    expect(turn.text).not.toContain("%% prompt a_");
+    expect(turn.text).not.toContain("A long prompt.");
+  });
+
+  it("sends only the part that changed, without the drawing guide again", () => {
+    const first = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [two, three],
+      edges: [edge("lead", "two")],
+      text: "hi",
+      firstTurn: true,
+    });
+    const later = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [two, three],
+      edges: [edge("lead", "two"), edge("two", "three")],
+      text: "next",
+      firstTurn: false,
+      previousRosterKey: first.rosterKey,
+    });
+    expect(later.text).toContain("Workflow now:");
+    expect(later.text).not.toContain("Members now:");
+    expect(later.text).not.toContain("To design or change the team workflow");
+    expect(later.text.endsWith("next")).toBe(true);
+  });
+
+  it("does not tell the deputy about the workflow it applied itself", () => {
+    const reply = ["```mermaid", "flowchart LR", '  n1["Backend"] --> n2["Worker"]', "```"].join(
+      "\n",
+    );
+    const started = sessionState();
+    const deputy = { ...started.agents[0]!, instructions: "" };
+    const worker = { ...deputy, id: "worker", name: "Worker" };
+    const leadGroup = { ...group(), ownerIsUser: true, decidePolicy: "decide" as const };
+    const before = sessionTurnText({
+      agent: deputy,
+      group: leadGroup,
+      members: [worker],
+      edges: [],
+      text: "design it",
+      firstTurn: true,
+    });
+    const settled = settleGroupRequest(
+      {
+        ...started,
+        agents: [{ ...deputy, sessionRosterKey: before.rosterKey }, worker],
+        groups: [leadGroup],
+      },
+      { requestId: "req-1", succeeded: true, text: reply, at: LATER, newId: () => "final-1" },
+    );
+    const after = settled.agents.find((candidate) => candidate.id === deputy.id)!;
+    expect(settled.edges).toHaveLength(1);
+    expect(
+      sessionTurnText({
+        agent: after,
+        group: leadGroup,
+        members: settled.agents.filter((candidate) => candidate.id !== deputy.id),
+        edges: settled.edges,
+        text: "thanks",
+        firstTurn: false,
+        previousRosterKey: after.sessionRosterKey,
+      }).text,
+    ).toBe("thanks");
+  });
+});
+
 describe("sessionTurnOutcome", () => {
   const run = (status: string) => ({ id: "run-1", userMessageId: "turn-msg-1", status });
   const reply = (text: string, streaming = false) => ({

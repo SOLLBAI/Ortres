@@ -262,11 +262,27 @@ export function settleGroupRequest(
       : state;
   return {
     ...base,
-    agents: base.agents.map((candidate) =>
-      candidate.id === request.agentId
-        ? { ...candidate, status, progress: input.succeeded ? 100 : candidate.progress }
-        : candidate,
-    ),
+    agents: base.agents.map((candidate) => {
+      if (candidate.id !== request.agentId) return candidate;
+      const settled = {
+        ...candidate,
+        status,
+        progress: input.succeeded ? 100 : candidate.progress,
+      };
+      // The deputy drew the workflow it just applied, so its session must not be told it back.
+      if (!autoApply || group === undefined || candidate.sessionRosterKey === undefined) {
+        return settled;
+      }
+      return {
+        ...settled,
+        sessionRosterKey: teamContextKey({
+          agent: candidate,
+          group,
+          members: base.agents.filter((member) => member.groupId === group.id),
+          edges: base.edges,
+        }),
+      };
+    }),
     tasks: base.tasks.map((task) =>
       task.agentId === request.agentId && (task.status === "running" || task.status === "queued")
         ? {
@@ -286,30 +302,6 @@ export function settleGroupRequest(
     ),
     updatedAt: input.at,
   };
-}
-
-/** The team as the agent should know it: who is in it and how the workflow links them. */
-function teamBrief(input: {
-  readonly agent: WorkspaceAgent;
-  readonly members: ReadonlyArray<WorkspaceAgent>;
-  readonly edges: ReadonlyArray<WorkspaceEdge>;
-}): { readonly roster: string; readonly workflow: string } {
-  // The workflow carries instructions as prompt lines, so drop any old deputy rule there too.
-  const everyone = [input.agent, ...input.members].map((member) => ({
-    ...member,
-    instructions: ownInstructions(member),
-  }));
-  const roster = everyone
-    .map(
-      (member) =>
-        `- @${member.name}${member.role ? ` (${member.role})` : ""}${
-          member.id === input.agent.id ? " (you)" : ""
-        }`,
-    )
-    .join("\n");
-  const ids = new Set(everyone.map((member) => member.id));
-  const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
-  return { roster, workflow: workflowToMermaid(everyone, teamEdges) };
 }
 
 /** Whether this agent is the deputy of a user-led team whose mode lets it apply workflows. */
@@ -339,6 +331,72 @@ function ownInstructions(agent: WorkspaceAgent): string {
   return text.trim();
 }
 
+/** What a session knows about its team; compared part by part to send only what changed. */
+interface TeamSnapshot {
+  readonly roster: string;
+  readonly workflow: string;
+  readonly mode: string;
+}
+
+/** The team as the agent should know it: who is in it, how the workflow links them, its mode. */
+function teamSnapshot(input: {
+  readonly agent: WorkspaceAgent;
+  readonly group: WorkspaceGroup;
+  readonly members: ReadonlyArray<WorkspaceAgent>;
+  readonly edges: ReadonlyArray<WorkspaceEdge>;
+}): TeamSnapshot {
+  const everyone = [input.agent, ...input.members.filter((member) => member.id !== input.agent.id)];
+  const roster = everyone
+    .map(
+      (member) =>
+        `- @${member.name}${member.role ? ` (${member.role})` : ""}${
+          member.id === input.agent.id ? " (you)" : ""
+        }`,
+    )
+    .join("\n");
+  const ids = new Set(everyone.map((member) => member.id));
+  const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
+  // Members' prompts stay out: they are long, each agent has its own, and they would make every
+  // prompt edit resend the whole workflow.
+  const workflow = workflowToMermaid(
+    everyone.map((member) => ({ ...member, instructions: "" })),
+    teamEdges,
+  );
+  const rule = deputyRule(input.agent, input.group);
+  const mode = [
+    deputyAppliesWorkflows(input.agent.id, input.group)
+      ? "A ```mermaid workflow in your reply is applied to the team canvas as soon as you answer."
+      : "A ```mermaid workflow in your reply is only proposed: the user applies it with a button, so do not say it is applied.",
+    ...(rule === null ? [] : [`How you decide (the user set this for the team): ${rule}`]),
+  ].join("\n");
+  return { roster, workflow, mode };
+}
+
+function parseSnapshot(key: string | undefined): TeamSnapshot | null {
+  if (key === undefined) return null;
+  try {
+    const value = JSON.parse(key) as Partial<TeamSnapshot>;
+    return typeof value.roster === "string" &&
+      typeof value.workflow === "string" &&
+      typeof value.mode === "string"
+      ? { roster: value.roster, workflow: value.workflow, mode: value.mode }
+      : null;
+  } catch {
+    // A key saved before snapshots were stored part by part.
+    return null;
+  }
+}
+
+/** The key a session's team snapshot is stored under (`WorkspaceAgent.sessionRosterKey`). */
+function teamContextKey(input: {
+  readonly agent: WorkspaceAgent;
+  readonly group: WorkspaceGroup;
+  readonly members: ReadonlyArray<WorkspaceAgent>;
+  readonly edges: ReadonlyArray<WorkspaceEdge>;
+}): string {
+  return JSON.stringify(teamSnapshot(input));
+}
+
 const WORKFLOW_FORMAT = [
   "To design or change the team workflow, answer with one ```mermaid block the team page can apply:",
   '- start with `flowchart LR`; give every member a node whose label is exactly its name, e.g. `n1["1"]`',
@@ -348,10 +406,12 @@ const WORKFLOW_FORMAT = [
   "Use only the members listed; a node with a new name adds a new member.",
 ].join("\n");
 
+const mermaidBlock = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
+
 /**
- * What the agent's session receives for a team request. The first turn of a new session also
- * carries who the agent is and its team, since nothing else tells the harness that; an agent
- * saved as a profile gets its instructions from the profile instead.
+ * What the agent's session receives for a team request. The session keeps its history, so the
+ * team (and how to draw a workflow) is sent once, on the first turn; later turns carry only the
+ * parts that changed since, as a short note, and otherwise just the user's message.
  */
 export function sessionTurnText(input: {
   readonly agent: WorkspaceAgent;
@@ -360,27 +420,20 @@ export function sessionTurnText(input: {
   readonly edges: ReadonlyArray<WorkspaceEdge>;
   readonly text: string;
   readonly firstTurn: boolean;
-  /** The roster key the session last received; a different one sends the team again. */
+  /** The team snapshot the session last received (`teamContextKey`). */
   readonly previousRosterKey?: string | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const { agent, group } = input;
-  const brief = teamBrief(input);
-  const rule = deputyRule(agent, group);
-  const rosterKey = [brief.roster, brief.workflow, rule ?? ""].join("\n");
-  const team = [
-    `Team members:\n${brief.roster}`,
-    `Current team workflow:\n\`\`\`mermaid\n${brief.workflow}\n\`\`\``,
-    WORKFLOW_FORMAT,
-    deputyAppliesWorkflows(agent.id, group)
-      ? "A ```mermaid workflow in your reply is applied to the team canvas as soon as you answer."
-      : "A ```mermaid workflow in your reply is only proposed: the user applies it with a button, so do not say it is applied.",
-    ...(rule === null ? [] : [`How you decide (the user set this for the team):\n${rule}`]),
-  ];
+  const snapshot = teamSnapshot(input);
+  const rosterKey = JSON.stringify(snapshot);
   if (input.firstTurn) {
     const lines = [
       `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".`,
       "The user writes to you from the team chat. Reply with the answer they should see there.",
-      ...team,
+      `Team members:\n${snapshot.roster}`,
+      `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
+      WORKFLOW_FORMAT,
+      snapshot.mode,
       agent.profileId === undefined && ownInstructions(agent)
         ? `Your instructions:\n${ownInstructions(agent)}`
         : "",
@@ -388,13 +441,16 @@ export function sessionTurnText(input: {
     ];
     return { text: lines.filter((line) => line.length > 0).join("\n\n"), rosterKey };
   }
-  if (input.previousRosterKey === rosterKey) return { text: input.text, rosterKey };
-  // The team changed since the session last heard about it (members added or removed, links
-  // redrawn, the deputy's decision rule changed), so it would otherwise keep the old team.
-  const lines = [
-    `Team update for "${group.name}": this replaces what you knew about the team.`,
-    ...team,
-    `Message from the user:\n${input.text}`,
-  ];
+  const previous = parseSnapshot(input.previousRosterKey);
+  const changed = [
+    previous?.roster === snapshot.roster ? "" : `Members now:\n${snapshot.roster}`,
+    previous?.workflow === snapshot.workflow
+      ? ""
+      : `Workflow now:\n${mermaidBlock(snapshot.workflow)}`,
+    previous?.mode === snapshot.mode ? "" : snapshot.mode,
+  ].filter((part) => part.length > 0);
+  if (changed.length === 0) return { text: input.text, rosterKey };
+  // Only what changed since the session last heard about the team, so long chats stay cheap.
+  const lines = [`[Team update]`, ...changed, `Message from the user:\n${input.text}`];
   return { text: lines.join("\n\n"), rosterKey };
 }
