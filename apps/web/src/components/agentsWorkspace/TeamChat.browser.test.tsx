@@ -212,3 +212,24 @@ it("shows no mode switch for a team without a deputy mode", async () => {
   );
   expect(screen.container.textContent).not.toContain("Decide and report");
 });
+
+it("puts a message's time under its bubble", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const at = "2026-01-01T17:01:00.000Z";
+  const time = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  await using screen = await render(
+    <TeamChat
+      members={[lead]}
+      leader={lead}
+      messages={[
+        { id: "m1", role: "agent", text: "Plan ready", at, senderId: lead.id, recipientId: null },
+      ]}
+      onSendMessage={() => {}}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+    />,
+  );
+  const bubble = screen.getByText("Plan ready").element();
+  const stamp = screen.getByText(time).element();
+  expect(bubble.compareDocumentPosition(stamp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

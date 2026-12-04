@@ -347,11 +347,14 @@ export function TeamChat({
                           workspaceMessageText(message.text)
                         )}
                       </div>
-                      {recipient !== null ? (
-                        <p className="mt-0.5 text-end text-4xs text-muted-foreground">
-                          {gt("to @{name}", { name: recipient.name })}
-                        </p>
-                      ) : null}
+                      <p className="mt-0.5 text-end text-4xs text-muted-foreground">
+                        {recipient !== null
+                          ? gt("to @{name} · {time}", {
+                              name: recipient.name,
+                              time: formatTime(message.at),
+                            })
+                          : formatTime(message.at)}
+                      </p>
                     </div>
                   </div>
                 );
@@ -396,14 +399,9 @@ export function TeamChat({
                     />
                   </button>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="truncate text-3xs font-semibold">
-                        {sender?.name ?? gt("Agent")}
-                      </span>
-                      <span className="text-4xs text-muted-foreground">
-                        {formatTime(message.at)}
-                      </span>
-                    </div>
+                    <span className="block truncate text-3xs font-semibold">
+                      {sender?.name ?? gt("Agent")}
+                    </span>
                     {repliedTo === undefined ? null : (
                       <div className="mt-1 line-clamp-2 rounded-lg border-s-2 border-primary/40 bg-background/70 px-2 py-1 text-4xs text-muted-foreground">
                         {workspaceMessageText(repliedTo.text)}
@@ -419,6 +417,10 @@ export function TeamChat({
                         headingLevelOffset={2}
                       />
                     </div>
+                    {/* The time sits under the bubble, like a messenger. */}
+                    <p className="mt-0.5 ps-1 text-4xs text-muted-foreground">
+                      {formatTime(message.at)}
+                    </p>
                     {message.workflowApplied === true ? (
                       // The deputy's mode let it apply this workflow when the answer arrived.
                       <p className="mt-1 flex items-center gap-1 text-4xs text-success-foreground">
