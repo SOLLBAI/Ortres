@@ -153,9 +153,12 @@ export function WorkflowDesignerDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup variant="work-window" bottomStickOnMobile={false} className="flex flex-col">
-        <DialogHeader>
-          <DialogTitle>{gt("Design workflow · {team}", { team: teamName })}</DialogTitle>
-          <DialogDescription>
+        {/* A compact header so the canvas gets the room; the how-to sits in the designer toolbar. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 pb-2 pe-12">
+          <DialogTitle size="compact">
+            {gt("Design workflow · {team}", { team: teamName })}
+          </DialogTitle>
+          <DialogDescription className="sr-only">
             {view === "designer" ? (
               <T>
                 Drag agents to arrange them. Turn on Connect, then drag from one agent to another to
@@ -169,7 +172,7 @@ export function WorkflowDesignerDialog({
             )}
           </DialogDescription>
           <SegmentedTabs
-            className="mt-2 max-w-xs"
+            className="w-52"
             value={view}
             onChange={setView}
             tabs={[
@@ -177,9 +180,9 @@ export function WorkflowDesignerDialog({
               { id: "mermaid", label: gt("Mermaid") },
             ]}
           />
-          {checks === undefined ? null : <div className="mt-2">{checks}</div>}
-        </DialogHeader>
-        <div className="mx-4 mb-4 flex min-h-0 flex-1 overflow-hidden rounded-xl border border-foreground/20">
+          {checks === undefined ? null : <div className="basis-full text-3xs">{checks}</div>}
+        </div>
+        <div className="mx-2 mb-2 flex min-h-0 flex-1 overflow-hidden rounded-lg border border-foreground/20">
           {view === "designer" ? children : mermaid}
         </div>
       </DialogPopup>

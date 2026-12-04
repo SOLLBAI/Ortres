@@ -774,10 +774,7 @@ function AgentsWorkspaceLayout() {
               />
             }
           >
-            <LegacyWorkflowDesigner
-              onClose={() => setDesignerOpen(false)}
-              onDeleteGroup={(id, name) => setDeleteTarget({ id, name })}
-            />
+            <LegacyWorkflowDesigner />
           </WorkflowDesignerDialog>
           <AddTeamMembersDialog
             open={addMembersOpen}

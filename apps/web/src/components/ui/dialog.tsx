@@ -229,10 +229,21 @@ function DialogFooter({
   );
 }
 
-function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
+function DialogTitle({
+  className,
+  size = "default",
+  ...props
+}: DialogPrimitive.Title.Props & {
+  /** `compact` for work windows whose header should leave the room to the content. */
+  size?: "default" | "compact";
+}) {
   return (
     <DialogPrimitive.Title
-      className={cn("wrap-anywhere font-semibold text-xl leading-snug", className)}
+      className={cn(
+        "wrap-anywhere font-semibold leading-snug",
+        size === "compact" ? "text-sm" : "text-xl",
+        className,
+      )}
       data-slot="dialog-title"
       {...props}
     />
