@@ -236,6 +236,27 @@ function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonl
   });
 }
 
+/** A task an agent handed out by calling the team_handoff tool of the app's MCP server. */
+export interface TeamHandoff {
+  readonly to: string;
+  readonly task: string;
+}
+
+/** The tool calls first, then any lines of a hand-off block (for harnesses without the tool). */
+function handoffLines(
+  text: string,
+  handoffs: ReadonlyArray<TeamHandoff>,
+): ReadonlyArray<{ readonly name: string; readonly title: string }> {
+  return [
+    ...handoffs.flatMap((handoff) => {
+      const name = handoff.to.trim().replace(/^@/, "").trim();
+      const title = handoff.task.trim();
+      return name.length === 0 || title.length === 0 ? [] : [{ name, title }];
+    }),
+    ...taskLines(text),
+  ];
+}
+
 /**
  * The tasks a deputy hands out: one `@name: what to do` line each in a hand-off block (see
  * taskLines). Lines for someone outside the team are skipped (unknownTaskNames lists them). Each
@@ -244,10 +265,11 @@ function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonl
 export function taskAssignments(
   text: string,
   members: ReadonlyArray<Pick<WorkspaceAgent, "id" | "name">>,
+  handoffs: ReadonlyArray<TeamHandoff> = [],
 ): ReadonlyArray<{ readonly agentId: string; readonly title: string }> {
   const byName = new Map(members.map((member) => [member.name.trim().toLowerCase(), member.id]));
   const out: Array<{ agentId: string; title: string }> = [];
-  for (const line of taskLines(text)) {
+  for (const line of handoffLines(text, handoffs)) {
     const agentId = byName.get(line.name.toLowerCase());
     if (agentId !== undefined) out.push({ agentId, title: line.title });
   }
@@ -258,11 +280,12 @@ export function taskAssignments(
 export function unknownTaskNames(
   text: string,
   members: ReadonlyArray<Pick<WorkspaceAgent, "name">>,
+  handoffs: ReadonlyArray<TeamHandoff> = [],
 ): ReadonlyArray<string> {
   const names = new Set(members.map((member) => member.name.trim().toLowerCase()));
   return [
     ...new Set(
-      taskLines(text)
+      handoffLines(text, handoffs)
         .map((line) => line.name)
         .filter((name) => !names.has(name.toLowerCase())),
     ),
@@ -368,7 +391,7 @@ export function takeoverTurnText(input: {
     `[@${input.stoppedName} stopped before finishing: it may be out of quota or was cancelled]`,
     `Its task:\n${input.task}`,
     `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
-    "Hand the rest to another member you may hand work to, with a ```tasks block that says what is already done so they continue from there. If no one can take it, tell the user in one short message.",
+    "Hand the rest to another member you may hand work to, with the team_handoff tool (or a ```tasks block), saying what is already done so they continue from there. If no one can take it, tell the user in one short message.",
   ].join("\n\n");
 }
 
@@ -491,14 +514,41 @@ export interface SessionTurnView {
     readonly text: string;
     readonly streaming: boolean;
   }>;
+  /** Tool calls are read for the team_handoff calls of the run. */
+  readonly turnItems?: ReadonlyArray<{
+    readonly runId: string | null;
+    readonly type: string;
+    readonly status?: string;
+    readonly toolName?: string | null;
+    readonly input?: unknown;
+  }>;
 }
 
 export type SessionTurnOutcome =
   | { readonly kind: "pending" }
-  | { readonly kind: "answered"; readonly text: string }
+  | {
+      readonly kind: "answered";
+      readonly text: string;
+      readonly handoffs: ReadonlyArray<TeamHandoff>;
+    }
   | { readonly kind: "failed"; readonly status: string; readonly text: string };
 
 const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
+
+// Harnesses name MCP tools differently: "t3-code.team_handoff", "mcp__t3-code__team_handoff".
+const HANDOFF_TOOL = /(?:^|\.|__)team_handoff$/i;
+
+/** The team_handoff calls a run made, in order; a call the server refused is skipped. */
+function runHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
+  return (view.turnItems ?? []).flatMap((item) => {
+    if (item.runId !== runId || item.type !== "dynamic_tool" || item.status === "failed") return [];
+    if (!HANDOFF_TOOL.test(item.toolName ?? "")) return [];
+    const input = item.input as { readonly to?: unknown; readonly task?: unknown } | null;
+    return typeof input?.to === "string" && typeof input.task === "string"
+      ? [{ to: input.to, task: input.task }]
+      : [];
+  });
+}
 
 /**
  * Whether the session finished the turn started by `turnMessageId`, and with what answer: the
@@ -519,7 +569,7 @@ export function sessionTurnOutcome(
       .map((message) => message.text.trim())
       .filter((part) => part.length > 0)
       .join("\n\n");
-    return { kind: "answered", text };
+    return { kind: "answered", text, handoffs: runHandoffs(view, run.id) };
   }
   if (SESSION_RUN_FAILED.has(run.status)) {
     const text = replies
@@ -543,6 +593,8 @@ export function settleGroupRequest(
     readonly text: string;
     readonly at: string;
     readonly newId: () => string;
+    /** The team_handoff tool calls of the run, handed out like the lines of a tasks block. */
+    readonly handoffs?: ReadonlyArray<TeamHandoff>;
     /** The harness new members get when an applied workflow adds them. */
     readonly harness?: {
       readonly id: string;
@@ -564,7 +616,7 @@ export function settleGroupRequest(
     group !== undefined &&
     !isGroupDeleted(group) &&
     deputyAppliesWorkflows(request.agentId, group);
-  // Work is handed out with a ```tasks block. The deputy coordinates the whole team; any other
+  // Work is handed out with the team_handoff tool or a ```tasks block. The deputy coordinates the whole team; any other
   // member hands work only to the members it is linked to in the team workflow.
   const isDeputy = group !== undefined && group.deputyId === request.agentId;
   const others =
@@ -577,14 +629,19 @@ export function settleGroupRequest(
     ? others
     : others.filter((member) => linkedInWorkflow(request.agentId, member.id, state.edges));
   const depth = (request.depth ?? 0) + 1;
-  const wanted = input.succeeded && group !== undefined ? taskAssignments(input.text, others) : [];
+  const wanted =
+    input.succeeded && group !== undefined
+      ? taskAssignments(input.text, others, input.handoffs)
+      : [];
   // How many hand-offs one user message may set off is a team setting (managerPackage).
   const limit = group === undefined ? 0 : managerSettings(group).handoffLimit;
   const tooDeep = wanted.length > 0 && depth > limit;
   const reachableIds = new Set(reachable.map((member) => member.id));
   // A hand-off line that cannot be sent sends nothing; say so instead of letting a claim stand.
   const unknown =
-    input.succeeded && group !== undefined ? unknownTaskNames(input.text, others) : [];
+    input.succeeded && group !== undefined
+      ? unknownTaskNames(input.text, others, input.handoffs)
+      : [];
   const unlinked = [
     ...new Set(
       wanted
@@ -895,7 +952,7 @@ function teamRules(input: {
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
-    `- ${reach} Hand off with a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    `- ${reach} Hand off by calling the team_handoff tool, once per member: \`to\` is their name as in the roster, \`task\` is everything they need. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
     "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
   ].join("\n");
