@@ -294,57 +294,89 @@ export function stoppedWorkTakenBy(
   return state.agents.find((agent) => agent.id === id && agent.groupId === group.id) ?? null;
 }
 
-/**
- * Once every member an agent asked has replied, the turn that has it report on: to whoever asked
- * it, or to the user. Null while hand-offs are still out or the agent is busy (it then hears the
- * replies with its next turn).
- */
-export function reportBackTurn(
-  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
-  requestId: string,
-): {
+/** A turn that has an agent act on replies waiting in its inbox (see inboxTurn). */
+export interface InboxTurn {
   readonly groupId: string;
   readonly agentId: string;
   readonly text: string;
   readonly depth: number;
   readonly continuesTaskId?: string;
-} | null {
-  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === requestId);
-  if (request === undefined || request.status !== "done") return null;
-  const handOff = state.tasks.find((task) => task.id === request.handoffTaskId);
-  const askerId = handOff?.assignedBy;
-  if (handOff === undefined || askerId === undefined) return null;
-  const asker = state.agents.find(
-    (agent) => agent.id === askerId && agent.groupId === request.groupId,
+}
+
+/**
+ * The turn that has an idle agent act on the replies waiting for it right away, like a person
+ * reading new messages in a group chat, instead of waiting for the user to write. Once everyone
+ * it asked has replied, it reports on to whoever asked it. Null when nothing is waiting or the
+ * agent is busy (it then hears the replies when its run ends).
+ */
+export function inboxTurn(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
+  agentId: string,
+  groupId: string,
+): InboxTurn | null {
+  const agent = state.agents.find(
+    (candidate) => candidate.id === agentId && candidate.groupId === groupId,
   );
-  if (asker === undefined || (asker.pendingReplies ?? []).length === 0) return null;
+  if (agent === undefined || (agent.pendingReplies ?? []).length === 0) return null;
+  const busy = (state.groupRequests ?? []).some(
+    (candidate) => candidate.agentId === agentId && candidate.status === "running",
+  );
+  if (busy) return null;
   // Work is still out while a task, or anything handed on from it, has not been answered.
   const open = (task: WorkspaceTask): boolean =>
     task.status === "queued" ||
     task.status === "running" ||
     state.tasks.some((child) => child.parentTaskId === task.id && open(child));
-  const stillOut = state.tasks.some((task) => task.assignedBy === askerId && open(task));
-  const busy = (state.groupRequests ?? []).some(
-    (candidate) => candidate.agentId === askerId && candidate.status === "running",
-  );
-  if (stillOut || busy) return null;
-  const parent = state.tasks.find((task) => task.id === handOff.parentTaskId);
+  const handedOut = state.tasks.filter((task) => task.assignedBy === agentId);
+  const waitingOn = [
+    ...new Set(
+      handedOut
+        .filter(open)
+        .map((task) => state.agents.find((member) => member.id === task.agentId)?.name)
+        .filter((name): name is string => name !== undefined),
+    ),
+  ];
+  const latest = handedOut.at(-1);
+  const parent = state.tasks.find((task) => task.id === latest?.parentTaskId);
   const above =
     parent?.assignedBy === undefined
       ? null
-      : state.agents.find((agent) => agent.id === parent.assignedBy);
+      : state.agents.find((member) => member.id === parent.assignedBy);
   const target = above == null ? "the user" : `@${above.name}`;
+  // Counted on from the hand-offs, so acting on replies never resets the team's hand-off limit.
+  const depth = latest?.depth ?? 1;
+  if (waitingOn.length > 0) {
+    return {
+      groupId,
+      agentId,
+      text: [
+        `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
+        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. If nothing needs you yet, reply in one short line. Report to ${target} once everyone has replied.`,
+      ].join("\n"),
+      depth,
+    };
+  }
   return {
-    groupId: request.groupId,
-    agentId: askerId,
+    groupId,
+    agentId,
     text: [
       "[Everyone you asked has replied]",
       `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them. If something is still missing, hand it out instead.`,
     ].join("\n"),
-    // Counted on from the reply, so reporting back never resets the team's hand-off limit.
-    depth: request.depth ?? 1,
+    depth,
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
+}
+
+/** After a member answers a hand-off, the turn that has whoever asked act on the reply. */
+export function reportBackTurn(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
+  requestId: string,
+): InboxTurn | null {
+  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === requestId);
+  if (request === undefined || request.status !== "done") return null;
+  const askerId = state.tasks.find((task) => task.id === request.handoffTaskId)?.assignedBy;
+  return askerId === undefined ? null : inboxTurn(state, askerId, request.groupId);
 }
 
 /** The turn that hands a stopped member's work, with what it did so far, to whoever takes over. */
