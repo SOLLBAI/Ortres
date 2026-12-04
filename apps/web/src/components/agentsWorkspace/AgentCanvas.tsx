@@ -36,6 +36,7 @@ import {
 } from "./types";
 import { cn } from "~/lib/utils";
 import { isImageAvatar } from "./avatar";
+import { edgeLanes, routeEdge, type Box } from "./workflowEdgeRoute";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
@@ -92,13 +93,8 @@ function groupBounds(
   };
 }
 
-function edgePath(source: WorkspaceAgent, target: WorkspaceAgent): string {
-  const sx = source.x + NODE_WIDTH;
-  const sy = source.y + nodeHeight(source) / 2;
-  const tx = target.x;
-  const ty = target.y + nodeHeight(target) / 2;
-  const dx = Math.max(60, Math.abs(tx - sx) * 0.5);
-  return `M ${sx} ${sy} C ${sx + dx} ${sy}, ${tx - dx} ${ty}, ${tx} ${ty}`;
+function agentBox(agent: WorkspaceAgent): Box {
+  return { x: agent.x, y: agent.y, width: NODE_WIDTH, height: nodeHeight(agent) };
 }
 
 function StatusDot({ status }: { status: WorkspaceAgent["status"] }) {
@@ -303,6 +299,20 @@ function AgentCard({
 export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
   function AgentCanvas(props, ref) {
     const gt = useGT();
+    /** What a link's label says: its condition and loop cap; a plain hand-off has none. */
+    const edgeLabel = (edge: WorkspaceEdge): string | null => {
+      const condition =
+        edge.condition === "failure"
+          ? gt("failure")
+          : edge.condition === "success"
+            ? gt("success")
+            : edge.condition === "approval"
+              ? gt("approval")
+              : null;
+      const cap = edge.maxLoops === undefined ? null : gt("max {count}", { count: edge.maxLoops });
+      const parts = [condition, cap].filter((part): part is string => part !== null);
+      return parts.length === 0 ? null : parts.join(" · ");
+    };
     const containerRef = useRef<HTMLDivElement | null>(null);
     const [marquee, setMarquee] = useState<{
       startX: number;
@@ -382,6 +392,7 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         ),
       [hiddenAgents, view.edges],
     );
+    const lanes = useMemo(() => edgeLanes(visibleEdges), [visibleEdges]);
     const agentById = useMemo(
       () => new Map(view.agents.map((agent) => [agent.id, agent])),
       [view.agents],
@@ -654,7 +665,9 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
               if (!source || !target) return null;
               const dimmed =
                 props.dependenciesOnly && edge.kind !== "dependency" && edge.kind !== "result";
-              const path = edgePath(source, target);
+              const route = routeEdge(agentBox(source), agentBox(target), lanes.get(edge.id));
+              const path = route.path;
+              const label = edgeLabel(edge);
               return (
                 <g
                   key={edge.id}
@@ -689,11 +702,44 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                     d={path}
                     fill="none"
                     stroke={EDGE_COLORS[edge.kind]}
-                    strokeWidth={edge.kind === "dependency" ? 2.4 : 2}
-                    strokeDasharray={edge.kind === "communication" ? "5 6" : undefined}
+                    strokeWidth={1.75}
+                    strokeLinejoin="round"
+                    strokeDasharray={
+                      edge.kind === "communication"
+                        ? "5 6"
+                        : edge.kind === "dependency"
+                          ? "2 5"
+                          : undefined
+                    }
                     markerEnd={`url(#arrow-${edge.kind})`}
                     pointerEvents="none"
                   />
+                  {label === null ? null : (
+                    // A label sits on the middle of the link, like a draw.io edge label.
+                    <g pointerEvents="none">
+                      <rect
+                        x={route.label.x - (label.length * 5.6 + 12) / 2}
+                        y={route.label.y - 9}
+                        width={label.length * 5.6 + 12}
+                        height={18}
+                        rx={9}
+                        fill="var(--background)"
+                        stroke={EDGE_COLORS[edge.kind]}
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={route.label.x}
+                        y={route.label.y}
+                        dominantBaseline="central"
+                        textAnchor="middle"
+                        fontSize={10}
+                        fontWeight={500}
+                        fill={EDGE_COLORS[edge.kind]}
+                      >
+                        {label}
+                      </text>
+                    </g>
+                  )}
                 </g>
               );
             })}
@@ -703,11 +749,12 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                   key={kind}
                   id={`arrow-${kind}`}
                   viewBox="0 0 10 10"
-                  refX="8"
+                  refX="10"
                   refY="5"
-                  markerWidth="8"
-                  markerHeight="8"
-                  orient="auto-start-reverse"
+                  markerWidth="9"
+                  markerHeight="9"
+                  markerUnits="userSpaceOnUse"
+                  orient="auto"
                 >
                   <path d="M 0 0 L 10 5 L 0 10 z" fill={EDGE_COLORS[kind]} />
                 </marker>
