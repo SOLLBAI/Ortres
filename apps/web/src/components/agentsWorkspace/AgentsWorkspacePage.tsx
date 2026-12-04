@@ -52,6 +52,7 @@ import {
   type WorkflowSnapshot,
 } from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
+import { workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
@@ -713,6 +714,19 @@ function AgentsWorkspaceLayout() {
                             onSendNow: () => workspace.flushGroupBatches(activeGroup.id),
                             onUnsend: (messageId) =>
                               workspace.unsendGroupMessage(activeGroup.id, messageId),
+                          }
+                        : undefined
+                    }
+                    working={
+                      isGroup && activeGroup !== null && !isDeleted
+                        ? {
+                            members: workingMembers(workspace.state, activeGroup),
+                            onStop: (requestId) => void workspace.stopGroupRequest(requestId),
+                            onStopAll: () => {
+                              for (const member of workingMembers(workspace.state, activeGroup)) {
+                                void workspace.stopGroupRequest(member.requestId);
+                              }
+                            },
                           }
                         : undefined
                     }

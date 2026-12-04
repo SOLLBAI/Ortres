@@ -367,3 +367,48 @@ it("shows hand-offs and replies as messages between members", async () => {
   // The reply sits right under the hand-off, so it does not quote it again.
   expect(screen.getByText("@Kilo Code 3 Giải phương trình x + 2 = 0").all()).toHaveLength(1);
 });
+
+it("shows who is working above the composer, each with Stop", async () => {
+  const manager = createAgent({ name: "Kilo Code 1" });
+  const worker = createAgent({ name: "Kilo Code 3" });
+  const onStop = vi.fn();
+  const onStopAll = vi.fn();
+  await page.viewport(800, 480);
+
+  await using _screen = await render(
+    <div className="flex h-[420px] w-[720px] flex-col">
+      <TeamChat
+        members={[manager, worker]}
+        leader={manager}
+        messages={[]}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+        environmentId={environmentId}
+        gitCwd="/workspace"
+        working={{
+          members: [
+            { requestId: "r1", agent: manager, isManager: true, stopping: false },
+            { requestId: "r3", agent: worker, isManager: false, stopping: false },
+          ],
+          onStop,
+          onStopAll,
+        }}
+      />
+    </div>,
+  );
+
+  await expect.element(page.getByText("(manager) is working…")).toBeVisible();
+  await expect.element(page.getByText("is working…", { exact: true })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Stop Kilo Code 3" }));
+  expect(onStop).toHaveBeenCalledWith("r3");
+  await userEvent.click(page.getByRole("button", { name: "Stop Kilo Code 1" }));
+  expect(onStop).toHaveBeenLastCalledWith("r1");
+
+  // With nothing typed, Send is Stop for the whole team; typing brings Send back.
+  await userEvent.click(page.getByRole("button", { name: "Stop all 2 running sessions" }));
+  expect(onStopAll).toHaveBeenCalledOnce();
+  await userEvent.type(page.getByRole("textbox"), "one more thing");
+  await expect.element(page.getByRole("button", { name: "Send message" })).toBeVisible();
+  expect(page.getByRole("button", { name: "Stop all 2 running sessions" }).query()).toBeNull();
+});

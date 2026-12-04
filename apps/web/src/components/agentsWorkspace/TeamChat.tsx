@@ -17,6 +17,7 @@ import {
   PaperclipIcon,
   SendIcon,
   Undo2Icon,
+  SquareIcon,
   SmileIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -42,6 +43,7 @@ import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
+import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
@@ -71,6 +73,7 @@ export function TeamChat({
   showSkillsInSlashMenu = true,
   deputyMode,
   replyDelay,
+  working,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -107,9 +110,19 @@ export function TeamChat({
         readonly onUnsend: (messageId: string) => void;
       }
     | undefined;
+  /** Members whose sessions are running now, each with Stop; absent hides the bar. */
+  working?:
+    | {
+        readonly members: ReadonlyArray<WorkingMember>;
+        readonly onStop: (requestId: string) => void;
+        /** Stops every running session in the team, like a chat's Stop while it runs. */
+        readonly onStopAll: () => void;
+      }
+    | undefined;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState("");
+  const stoppable = (working?.members ?? []).filter((member) => !member.stopping);
   // The "@…" typed at the caret; the member list follows it like a chat app's mention picker.
   const [typedMention, setTypedMention] = useState<{ start: number; query: string } | null>(null);
   const [highlight, setHighlight] = useState(0);
@@ -527,6 +540,9 @@ export function TeamChat({
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
+        {working === undefined ? null : (
+          <WorkingMembersBar working={working.members} onStop={working.onStop} />
+        )}
         {replyDelay === undefined || replyDelay.deadline === null ? null : (
           <PendingRepliesBar deadline={replyDelay.deadline} onSendNow={replyDelay.onSendNow} />
         )}
@@ -721,15 +737,31 @@ export function TeamChat({
           >
             <SmileIcon className="size-4" />
           </Button>
-          <Button
-            aria-label={gt("Send message")}
-            size="icon-sm"
-            variant="default"
-            disabled={readOnly || draft.trim().length === 0}
-            onClick={send}
-          >
-            <SendIcon className="size-4" />
-          </Button>
+          {/* While the team works and nothing is typed, Send becomes Stop, like a chat. */}
+          {stoppable.length > 0 && draft.trim().length === 0 ? (
+            <Button
+              aria-label={gt(
+                "{count, plural, one {Stop the running session} other {Stop all {count} running sessions}}",
+                { count: stoppable.length },
+              )}
+              size="icon-sm"
+              variant="destructive"
+              disabled={readOnly}
+              onClick={working?.onStopAll}
+            >
+              <SquareIcon className="size-3.5 fill-current" />
+            </Button>
+          ) : (
+            <Button
+              aria-label={gt("Send message")}
+              size="icon-sm"
+              variant="default"
+              disabled={readOnly || draft.trim().length === 0}
+              onClick={send}
+            >
+              <SendIcon className="size-4" />
+            </Button>
+          )}
         </div>
         <div className="mt-0.5 flex items-center gap-2">
           {replyDelay === undefined ? null : (
