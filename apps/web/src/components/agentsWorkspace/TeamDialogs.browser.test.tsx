@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -13,6 +13,9 @@ it("gives the workflow a large window that leaves the page around it and survive
       open
       onOpenChange={() => {}}
       teamName="Development Team"
+      dirty={false}
+      onSave={() => {}}
+      onDiscard={() => {}}
       mermaid={<div data-testid="mermaid">mermaid</div>}
       checks={<div data-testid="checks">checks</div>}
     >
@@ -46,6 +49,9 @@ it("takes the whole screen on a phone", async () => {
       open
       onOpenChange={() => {}}
       teamName="Development Team"
+      dirty={false}
+      onSave={() => {}}
+      onDiscard={() => {}}
       mermaid={<div>mermaid</div>}
     >
       <div>canvas</div>
@@ -57,4 +63,44 @@ it("takes the whole screen on a phone", async () => {
   const rect = popup!.getBoundingClientRect();
   expect(rect.width).toBeGreaterThanOrEqual(414);
   expect(rect.height).toBeGreaterThanOrEqual(896);
+});
+
+it("asks clearly before Cancel throws changes away, and offers Save when closed", async () => {
+  await page.viewport(1366, 768);
+  const onSave = vi.fn();
+  const onDiscard = vi.fn();
+  const onOpenChange = vi.fn();
+  await using screen = await render(
+    <WorkflowDesignerDialog
+      open
+      onOpenChange={onOpenChange}
+      teamName="Development Team"
+      dirty
+      onSave={onSave}
+      onDiscard={onDiscard}
+      mermaid={<div>mermaid</div>}
+    >
+      <div>canvas</div>
+    </WorkflowDesignerDialog>,
+  );
+
+  await expect.element(page.getByText("You have unsaved changes to the workflow.")).toBeVisible();
+
+  // Cancel asks before discarding; Keep editing goes back to the designer.
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await expect.element(page.getByText("Discard your workflow changes?")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Keep editing" }));
+  await expect.element(page.getByText("Discard your workflow changes?")).not.toBeInTheDocument();
+  expect(onDiscard).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await userEvent.click(page.getByRole("button", { name: "Discard changes" }));
+  expect(onDiscard).toHaveBeenCalledOnce();
+
+  // Escape with unsaved changes asks Save or Discard instead of closing.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByText("Save your workflow changes?")).toBeVisible();
+  expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Save" }));
+  expect(onSave).toHaveBeenCalledOnce();
 });

@@ -45,6 +45,12 @@ import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
 import { startAgents } from "./orchestration";
 import { TeamSessionPane } from "./TeamSessionPane";
+import {
+  restoreWorkflow,
+  workflowChanged,
+  workflowSnapshot,
+  type WorkflowSnapshot,
+} from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
 import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
@@ -122,6 +128,8 @@ function AgentsWorkspaceLayout() {
   const navigate = useNavigate();
   const isWide = useMediaQuery("xl");
   const [designerOpen, setDesignerOpen] = useState(false);
+  /** The team's workflow as it was when the designer opened, for Save / Cancel. */
+  const [designerSnapshot, setDesignerSnapshot] = useState<WorkflowSnapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
   const applyTeamMermaid = (code: string) => {
@@ -341,6 +349,20 @@ function AgentsWorkspaceLayout() {
       ? null
       : { ...viewed, threadId: viewed.threadId };
   })();
+
+  const openDesigner = () => {
+    if (activeGroup === null) return;
+    setDesignerSnapshot(workflowSnapshot(workspace.state, activeGroup.id));
+    setDesignerOpen(true);
+  };
+  const closeDesigner = (discard: boolean) => {
+    const snapshot = designerSnapshot;
+    if (discard && snapshot !== null) {
+      workspace.setState((current) => restoreWorkflow(current, snapshot));
+    }
+    setDesignerSnapshot(null);
+    setDesignerOpen(false);
+  };
 
   const selectRow = (row: ConversationRow) => {
     setViewedSessionAgentId(null);
@@ -710,7 +732,7 @@ function AgentsWorkspaceLayout() {
                   key={selectedKey ?? "workflow"}
                   scope={workflowScope}
                   onOpenAgent={isDeleted ? () => {} : openAgentChat}
-                  onDesignWorkflow={isGroup && !isDeleted ? () => setDesignerOpen(true) : undefined}
+                  onDesignWorkflow={isGroup && !isDeleted ? openDesigner : undefined}
                   readOnly={isDeleted}
                 />
               ) : null}
@@ -791,7 +813,7 @@ function AgentsWorkspaceLayout() {
                 }}
                 onAddChild={(id) => openCreate(`parent=${id}`)}
                 onAddMembers={isGroup && !isDeleted ? () => setAddMembersOpen(true) : undefined}
-                onDesignWorkflow={isGroup && !isDeleted ? () => setDesignerOpen(true) : undefined}
+                onDesignWorkflow={isGroup && !isDeleted ? openDesigner : undefined}
                 onDissolveTeam={
                   isGroup && activeGroup !== null && !isDeleted
                     ? () => setDeleteTarget({ id: activeGroup.id, name: activeGroup.name })
@@ -820,7 +842,10 @@ function AgentsWorkspaceLayout() {
         <>
           <WorkflowDesignerDialog
             open={designerOpen}
-            onOpenChange={setDesignerOpen}
+            onOpenChange={(open) => (open ? setDesignerOpen(true) : closeDesigner(false))}
+            dirty={designerSnapshot !== null && workflowChanged(designerSnapshot, workspace.state)}
+            onSave={() => closeDesigner(false)}
+            onDiscard={() => closeDesigner(true)}
             teamName={activeGroup.name}
             checks={
               <TeamWorkflowChecks
