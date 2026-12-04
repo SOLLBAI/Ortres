@@ -2,11 +2,13 @@ import { decodeOptions, msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
 
+import { deputyInstructions } from "./deputyPolicy";
 import { startAgents } from "./orchestration";
 import { isGroupDeleted } from "./teamDeletion";
 import { workflowToMermaid } from "./workflowMermaid";
 import type {
   AgentsWorkspaceState,
+  DeputyDecisionPolicy,
   WorkspaceAgent,
   WorkspaceEdge,
   WorkspaceGroup,
@@ -266,7 +268,11 @@ function teamBrief(input: {
   readonly members: ReadonlyArray<WorkspaceAgent>;
   readonly edges: ReadonlyArray<WorkspaceEdge>;
 }): { readonly roster: string; readonly workflow: string } {
-  const everyone = [input.agent, ...input.members];
+  // The workflow carries instructions as prompt lines, so drop any old deputy rule there too.
+  const everyone = [input.agent, ...input.members].map((member) => ({
+    ...member,
+    instructions: ownInstructions(member),
+  }));
   const roster = everyone
     .map(
       (member) =>
@@ -278,6 +284,24 @@ function teamBrief(input: {
   const ids = new Set(everyone.map((member) => member.id));
   const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
   return { roster, workflow: workflowToMermaid(everyone, teamEdges) };
+}
+
+const DEPUTY_POLICIES: ReadonlyArray<DeputyDecisionPolicy> = ["decide", "balanced", "ask"];
+
+/** The deputy rule the team currently uses, or null when the agent is not this team's deputy. */
+function deputyRule(agent: WorkspaceAgent, group: WorkspaceGroup): string | null {
+  if (group.ownerIsUser !== true || group.deputyId !== agent.id) return null;
+  return deputyInstructions(group.decidePolicy ?? "balanced");
+}
+
+/**
+ * The agent's own instructions without the deputy rule older teams wrote into them, so the
+ * session only hears the team's current rule.
+ */
+function ownInstructions(agent: WorkspaceAgent): string {
+  let text = agent.instructions;
+  for (const policy of DEPUTY_POLICIES) text = text.replace(deputyInstructions(policy), "");
+  return text.trim();
 }
 
 const WORKFLOW_FORMAT = [
@@ -306,19 +330,21 @@ export function sessionTurnText(input: {
 }): { readonly text: string; readonly rosterKey: string } {
   const { agent, group } = input;
   const brief = teamBrief(input);
-  const rosterKey = `${brief.roster}\n${brief.workflow}`;
+  const rule = deputyRule(agent, group);
+  const rosterKey = [brief.roster, brief.workflow, rule ?? ""].join("\n");
   const team = [
     `Team members:\n${brief.roster}`,
     `Current team workflow:\n\`\`\`mermaid\n${brief.workflow}\n\`\`\``,
     WORKFLOW_FORMAT,
+    ...(rule === null ? [] : [`How you decide (the user set this for the team):\n${rule}`]),
   ];
   if (input.firstTurn) {
     const lines = [
       `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".`,
       "The user writes to you from the team chat. Reply with the answer they should see there.",
       ...team,
-      agent.profileId === undefined && agent.instructions.trim()
-        ? `Your instructions:\n${agent.instructions.trim()}`
+      agent.profileId === undefined && ownInstructions(agent)
+        ? `Your instructions:\n${ownInstructions(agent)}`
         : "",
       `Message from the user:\n${input.text}`,
     ];
@@ -326,7 +352,7 @@ export function sessionTurnText(input: {
   }
   if (input.previousRosterKey === rosterKey) return { text: input.text, rosterKey };
   // The team changed since the session last heard about it (members added or removed, links
-  // redrawn), so the agent would otherwise keep planning with the old team.
+  // redrawn, the deputy's decision rule changed), so it would otherwise keep the old team.
   const lines = [
     `Team update for "${group.name}": this replaces what you knew about the team.`,
     ...team,

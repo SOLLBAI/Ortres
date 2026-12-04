@@ -8,6 +8,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import type { ProviderOption } from "./agentForm";
+import { DeputyPolicyPicker } from "./DeputyPolicyPicker";
 import { TeamMemberPicker } from "./TeamMemberPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import {
@@ -269,51 +270,7 @@ export function CreateTeamForm({
                 <T>How much the deputy decides before asking you</T>
               </span>
             </div>
-            <div className="grid gap-1.5 sm:grid-cols-3">
-              {(
-                [
-                  {
-                    value: "decide",
-                    label: gt("Decide and report"),
-                    hint: gt("The deputy answers work questions and tells you what it chose."),
-                  },
-                  {
-                    value: "balanced",
-                    label: gt("Ask when unsure"),
-                    hint: gt("The deputy decides when it can and asks you otherwise."),
-                  },
-                  {
-                    value: "ask",
-                    label: gt("Ask me first"),
-                    hint: gt(
-                      "The deputy asks you before answering questions that change the plan.",
-                    ),
-                  },
-                ] as const satisfies ReadonlyArray<{
-                  value: DeputyDecisionPolicy;
-                  label: string;
-                  hint: string;
-                }>
-              ).map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={decidePolicy === option.value}
-                  className={cn(
-                    "rounded-md border border-border px-2.5 py-2 text-left transition-colors",
-                    decidePolicy === option.value
-                      ? "border-primary/60 bg-primary/5"
-                      : "hover:bg-muted/50",
-                  )}
-                  onClick={() => setDecidePolicy(option.value)}
-                >
-                  <span className="block text-2xs font-medium">{option.label}</span>
-                  <span className="mt-0.5 block text-3xs leading-relaxed text-muted-foreground">
-                    {option.hint}
-                  </span>
-                </button>
-              ))}
-            </div>
+            <DeputyPolicyPicker value={decidePolicy} onChange={setDecidePolicy} />
           </section>
 
           <TeamMemberPicker
