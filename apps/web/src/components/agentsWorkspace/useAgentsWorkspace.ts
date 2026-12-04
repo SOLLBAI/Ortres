@@ -45,6 +45,7 @@ import {
   startGroupRequest,
 } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
+import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
   addAgentToWorkspace,
@@ -55,7 +56,7 @@ import {
 } from "./workspaceState";
 /** The agent with its session link removed, so its next request starts a fresh session. */
 function withoutThread(agent: WorkspaceAgent): WorkspaceAgent {
-  const { threadId: _threadId, ...rest } = agent;
+  const { threadId: _threadId, sessionTagged: _sessionTagged, ...rest } = agent;
   return rest;
 }
 
@@ -86,6 +87,10 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const startThreadTurnRef = useRef(startThreadTurn);
+  const setThreadTag = useOrchestrationCommand(threadEnvironment.setTag, {
+    reportFailure: false,
+  });
+  const setThreadTagRef = useRef(setThreadTag);
   // `useAtomCommand` returns a fresh function per render; keep the commands out
   // of effect dependencies so a render cannot restart a load or a save timer.
   const getTeamWorkspaceRef = useRef(getTeamWorkspace);
@@ -94,7 +99,36 @@ export function useAgentsWorkspace(input: {
     getTeamWorkspaceRef.current = getTeamWorkspace;
     saveTeamWorkspaceRef.current = saveTeamWorkspace;
     startThreadTurnRef.current = startThreadTurn;
+    setThreadTagRef.current = setThreadTag;
   });
+
+  // Team members' sessions are real threads; tag each one once so the chat page's sidebar keeps
+  // them out (they are watched here). This also tags sessions made before the tag existed.
+  const taggingRef = useRef<Set<string>>(new Set());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tags server threads, then records it
+  useEffect(() => {
+    for (const agent of state.agents) {
+      const threadId = agent.threadId;
+      if (threadId === undefined || agent.sessionTagged === true) continue;
+      if (taggingRef.current.has(threadId)) continue;
+      taggingRef.current.add(threadId);
+      void Promise.resolve(
+        setThreadTagRef.current({
+          environmentId: input.environmentId as never,
+          input: { threadId: threadId as never, tag: TEAM_SESSION_THREAD_TAG, tagged: true },
+        }),
+      ).then((result) => {
+        taggingRef.current.delete(threadId);
+        if (result._tag !== "Success") return;
+        setState((latest) => ({
+          ...latest,
+          agents: latest.agents.map((candidate) =>
+            candidate.threadId === threadId ? { ...candidate, sessionTagged: true } : candidate,
+          ),
+        }));
+      });
+    }
+  }, [input.environmentId, state.agents]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [activeAgentId, setActiveAgentId] = useState<string | null>(
     () => state.agents[0]?.id ?? null,

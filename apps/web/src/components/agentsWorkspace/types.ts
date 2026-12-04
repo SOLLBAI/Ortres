@@ -29,6 +29,8 @@ export interface WorkspaceAgent {
   readonly threadId?: string;
   /** The team roster and workflow its session last received, to resend them when they change. */
   readonly sessionRosterKey?: string;
+  /** Its session thread carries the team tag, so the chat page's sidebar leaves it out. */
+  readonly sessionTagged?: boolean;
   readonly instructions: string;
   readonly status: AgentStatus;
   readonly progress: number;
