@@ -11,6 +11,7 @@ import {
   startGroupRequest,
   workspaceMessageText,
 } from "./groupChat";
+import { deputyInstructions } from "./deputyPolicy";
 import { orchestrationTick } from "./orchestration";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 import { parseWorkspaceState } from "./workspaceData";
@@ -385,5 +386,75 @@ describe("sessionTurnText", () => {
     expect(later.text).toContain("@3 (Worker)");
     expect(later.text).toContain("```mermaid");
     expect(later.text.endsWith("@1 design the 1->2->3 workflow")).toBe(true);
+  });
+
+  const userLed = (decidePolicy: "decide" | "balanced" | "ask"): WorkspaceGroup => ({
+    ...group(),
+    leaderId: "lead",
+    deputyId: "lead",
+    ownerIsUser: true,
+    decidePolicy,
+  });
+
+  it("gives the deputy the team's decision rule, and only the deputy", () => {
+    const deputy = sessionTurnText({
+      agent: lead,
+      group: userLed("decide"),
+      members: [techLead],
+      edges: [],
+      text: "@1 hello",
+      firstTurn: true,
+    });
+    expect(deputy.text).toContain("How you decide");
+    expect(deputy.text).toContain("Decide almost everything yourself");
+    const member = sessionTurnText({
+      agent: techLead,
+      group: userLed("decide"),
+      members: [lead],
+      edges: [],
+      text: "@2 hello",
+      firstTurn: true,
+    });
+    expect(member.text).not.toContain("How you decide");
+  });
+
+  it("tells a running deputy session when the user changes the rule", () => {
+    const first = sessionTurnText({
+      agent: lead,
+      group: userLed("decide"),
+      members: [techLead],
+      edges: [],
+      text: "@1 hello",
+      firstTurn: true,
+    });
+    const later = sessionTurnText({
+      agent: lead,
+      group: userLed("ask"),
+      members: [techLead],
+      edges: [],
+      text: "@1 plan the release",
+      firstTurn: false,
+      previousRosterKey: first.rosterKey,
+    });
+    expect(later.text).toContain("Team update");
+    expect(later.text).toContain("Ask the user before answering any question");
+    expect(later.text).not.toContain("Decide almost everything yourself");
+  });
+
+  it("drops the rule an older team wrote into the deputy's instructions", () => {
+    const older = {
+      ...lead,
+      instructions: `Own the plan.\n\n${deputyInstructions("decide")}`,
+    };
+    const turn = sessionTurnText({
+      agent: older,
+      group: userLed("ask"),
+      members: [techLead],
+      edges: [],
+      text: "@1 hello",
+      firstTurn: true,
+    });
+    expect(turn.text).toContain("Your instructions:\nOwn the plan.");
+    expect(turn.text).not.toContain("Decide almost everything yourself");
   });
 });

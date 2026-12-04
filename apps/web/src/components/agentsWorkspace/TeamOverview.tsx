@@ -30,6 +30,7 @@ import {
 } from "../ui/dialog";
 import { AgentInspector } from "./AgentInspector";
 import { AvatarPicker } from "./AvatarPicker";
+import { DeputyPolicyPicker } from "./DeputyPolicyPicker";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
 import { AGENT_STATUS_TONES } from "./types";
@@ -479,6 +480,21 @@ export function TeamOverview({
                     />
                   );
                 })}
+                {group?.ownerIsUser === true && onUpdateGroup !== undefined && !readOnly ? (
+                  <section className="mt-3 grid gap-1.5 px-1">
+                    <span className="text-4xs uppercase tracking-widest text-muted-foreground">
+                      <T>Deputy questions</T>
+                    </span>
+                    <DeputyPolicyPicker
+                      stacked
+                      value={group.decidePolicy ?? "balanced"}
+                      onChange={(decidePolicy) => onUpdateGroup(group.id, { decidePolicy })}
+                    />
+                    <p className="text-4xs leading-relaxed text-muted-foreground">
+                      <T>The deputy follows the new choice from its next message.</T>
+                    </p>
+                  </section>
+                ) : null}
               </div>
             ) : tab === "workflow" ? (
               <div className="space-y-3 px-2 pb-3">

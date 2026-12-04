@@ -90,9 +90,9 @@ describe("buildTeamFromDraft", () => {
     const deputy = harness("Coordinator", 0);
     const team = buildTeamFromDraft(draft({ members: [deputy], deputyKey: deputy.key }), []);
     expect(team!.group.decidePolicy).toBe("balanced");
+    // The rule travels with the team context, so it is not frozen into the instructions.
     const coordinator = team!.agents.find((agent) => agent.id === team!.deputyId)!;
-    expect(coordinator.instructions).toContain("Ask the user only when the decision is theirs");
-    expect(coordinator.instructions).toContain("Batch every pending question");
+    expect(coordinator.instructions).not.toContain("Batch every pending question");
   });
 
   it("honours a decide or ask policy and keeps an existing agent's instructions", () => {
@@ -111,9 +111,6 @@ describe("buildTeamFromDraft", () => {
     );
     expect(team!.group.decidePolicy).toBe("ask");
     const coordinator = team!.agents.find((agent) => agent.id === team!.deputyId)!;
-    expect(coordinator.instructions).toContain("Own the plan.");
-    expect(coordinator.instructions).toContain(
-      "Ask the user before answering any question that changes the plan or the result.",
-    );
+    expect(coordinator.instructions).toBe("Own the plan.");
   });
 });
