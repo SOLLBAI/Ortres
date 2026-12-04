@@ -49,6 +49,11 @@ export function startGroupRequest(
     readonly depth?: number;
     /** The request's opening message stays in the session (results routed back to an agent). */
     readonly hidden?: boolean;
+    /**
+     * The hand-off this request carries on with, without a new hand-off message: an agent
+     * reporting back on work it was asked for replies to whoever asked it.
+     */
+    readonly continuesTaskId?: string;
   },
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
@@ -110,7 +115,11 @@ export function startGroupRequest(
     createdAt: input.at,
     ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
     ...(input.turnMessageId === undefined ? {} : { turnMessageId: input.turnMessageId }),
-    ...(input.handoff === undefined ? {} : { handoffTaskId: input.handoff.taskId }),
+    ...(input.handoff !== undefined
+      ? { handoffTaskId: input.handoff.taskId }
+      : input.continuesTaskId === undefined
+        ? {}
+        : { handoffTaskId: input.continuesTaskId }),
     ...(input.depth === undefined ? {} : { depth: input.depth }),
   };
   const batched = new Set(input.batchedMessageIds ?? []);
@@ -282,6 +291,59 @@ export function stoppedWorkTakenBy(
   return state.agents.find((agent) => agent.id === id && agent.groupId === group.id) ?? null;
 }
 
+/**
+ * Once every member an agent asked has replied, the turn that has it report on: to whoever asked
+ * it, or to the user. Null while hand-offs are still out or the agent is busy (it then hears the
+ * replies with its next turn).
+ */
+export function reportBackTurn(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
+  requestId: string,
+): {
+  readonly groupId: string;
+  readonly agentId: string;
+  readonly text: string;
+  readonly depth: number;
+  readonly continuesTaskId?: string;
+} | null {
+  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === requestId);
+  if (request === undefined || request.status !== "done") return null;
+  const handOff = state.tasks.find((task) => task.id === request.handoffTaskId);
+  const askerId = handOff?.assignedBy;
+  if (handOff === undefined || askerId === undefined) return null;
+  const asker = state.agents.find(
+    (agent) => agent.id === askerId && agent.groupId === request.groupId,
+  );
+  if (asker === undefined || (asker.pendingReplies ?? []).length === 0) return null;
+  // Work is still out while a task, or anything handed on from it, has not been answered.
+  const open = (task: WorkspaceTask): boolean =>
+    task.status === "queued" ||
+    task.status === "running" ||
+    state.tasks.some((child) => child.parentTaskId === task.id && open(child));
+  const stillOut = state.tasks.some((task) => task.assignedBy === askerId && open(task));
+  const busy = (state.groupRequests ?? []).some(
+    (candidate) => candidate.agentId === askerId && candidate.status === "running",
+  );
+  if (stillOut || busy) return null;
+  const parent = state.tasks.find((task) => task.id === handOff.parentTaskId);
+  const above =
+    parent?.assignedBy === undefined
+      ? null
+      : state.agents.find((agent) => agent.id === parent.assignedBy);
+  const target = above == null ? "the user" : `@${above.name}`;
+  return {
+    groupId: request.groupId,
+    agentId: askerId,
+    text: [
+      "[Everyone you asked has replied]",
+      `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them. If something is still missing, hand it out instead.`,
+    ].join("\n"),
+    // Counted on from the reply, so reporting back never resets the team's hand-off limit.
+    depth: request.depth ?? 1,
+    ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
+  };
+}
+
 /** The turn that hands a stopped member's work, with what it did so far, to whoever takes over. */
 export function takeoverTurnText(input: {
   readonly stoppedName: string;
@@ -296,10 +358,24 @@ export function takeoverTurnText(input: {
   ].join("\n\n");
 }
 
+/** Who a session turn is from, for `sessionTurnText`; undefined when it is the user's message. */
+export function turnHeading(input: {
+  readonly fromName: string | undefined;
+  readonly hidden: boolean;
+}): string | undefined {
+  // Model prompt text, like the other turn texts here; the chat UI never shows it.
+  const [fromMember, fromApp] = [
+    `Message from @${input.fromName ?? ""} in the team chat`,
+    "From the team chat",
+  ];
+  if (input.fromName !== undefined) return fromMember;
+  return input.hidden ? fromApp : undefined;
+}
+
 /** What a member's session is told when another agent asks it something in the team chat. */
-export function handoffTurnText(fromName: string, task: string): string {
+export function handoffTurnText(fromName: string, task: string, isManager = false): string {
   return [
-    `[@${fromName} asked you in the team chat]`,
+    `[@${fromName}${isManager ? ", the team manager," : ""} asked you in the team chat]`,
     task,
     `Reply to @${fromName} with the result only.`,
   ].join("\n");
@@ -517,6 +593,8 @@ export function settleGroupRequest(
           result: "",
           assignedBy: request.agentId,
           depth,
+          // The work the assigner was itself asked for, so it can report back up the chain.
+          ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
         }));
   // A member answering a hand-off replies to whoever asked, like a person in a group chat.
   const handOff = state.tasks.find((task) => task.id === request.handoffTaskId);
@@ -548,7 +626,8 @@ export function settleGroupRequest(
   return {
     ...base,
     agents: base.agents.map((candidate) => {
-      if (candidate.id === askedBy && input.succeeded) {
+      // A reply that only handed the work on is not an answer yet; the asker hears the real one.
+      if (candidate.id === askedBy && input.succeeded && assigned.length === 0) {
         // The asker hears the reply with its next turn, not with a turn of its own.
         return {
           ...candidate,
@@ -646,14 +725,18 @@ function teamSnapshot(input: {
   readonly edges: ReadonlyArray<WorkspaceEdge>;
 }): TeamSnapshot {
   const everyone = [input.agent, ...input.members.filter((member) => member.id !== input.agent.id)];
-  const roster = everyone
-    .map(
+  const manager = everyone.find((member) => member.id === input.group.deputyId) ?? null;
+  const roster = [
+    ...(input.group.ownerIsUser === true
+      ? ["- the user (team leader, writes in the team chat)"]
+      : []),
+    ...everyone.map(
       (member) =>
         `- @${member.name}${member.role ? ` (${member.role})` : ""}${
-          member.id === input.agent.id ? " (you)" : ""
-        }`,
-    )
-    .join("\n");
+          member.id === manager?.id ? " (team manager)" : ""
+        }${member.id === input.agent.id ? " (you)" : ""}`,
+    ),
+  ].join("\n");
   const ids = new Set(everyone.map((member) => member.id));
   const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
   // Members' prompts stay out: they are long, each agent has its own, and they would make every
@@ -670,6 +753,7 @@ function teamSnapshot(input: {
   const mode = [
     teamRules({
       isDeputy,
+      managerName: manager?.name ?? null,
       linkedNames: linked.map((member) => member.name),
     }),
     deputyAppliesWorkflows(input.agent.id, input.group)
@@ -686,8 +770,15 @@ function teamSnapshot(input: {
  */
 function teamRules(input: {
   readonly isDeputy: boolean;
+  readonly managerName: string | null;
   readonly linkedNames: ReadonlyArray<string>;
 }): string {
+  // Who is above this agent, so a member knows whom it works for and reports to.
+  const chain = input.isDeputy
+    ? "- You are the team manager: the user leads the team and you report to them. You hand work to members and hear their replies."
+    : input.managerName === null
+      ? "- The user leads the team. Whoever hands you work is who you report to."
+      : `- The user leads the team and @${input.managerName} is its manager. Whoever hands you work (usually @${input.managerName}) is who you report to.`;
   const reach = input.isDeputy
     ? "As the deputy you may hand work to any member."
     : input.linkedNames.length === 0
@@ -698,6 +789,7 @@ function teamRules(input: {
   return [
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
+    chain,
     `- ${reach} Hand off with a \`\`\`tasks block, one \`@name: what to do\` line each.`,
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
     "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
@@ -754,7 +846,10 @@ export function sessionTurnText(input: {
   readonly firstTurn: boolean;
   /** The team snapshot the session last received (`teamContextKey`). */
   readonly previousRosterKey?: string | undefined;
+  /** What the message is, when it is not the user's: another member asking, or the app reporting. */
+  readonly heading?: string | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
+  const heading = input.heading ?? "Message from the user";
   const { agent, group } = input;
   const snapshot = teamSnapshot(input);
   const rosterKey = JSON.stringify(snapshot);
@@ -769,7 +864,7 @@ export function sessionTurnText(input: {
       agent.profileId === undefined && ownInstructions(agent)
         ? `Your instructions:\n${ownInstructions(agent)}`
         : "",
-      `Message from the user:\n${input.text}`,
+      `${heading}:\n${input.text}`,
     ];
     return { text: lines.filter((line) => line.length > 0).join("\n\n"), rosterKey };
   }
@@ -783,6 +878,6 @@ export function sessionTurnText(input: {
   ].filter((part) => part.length > 0);
   if (changed.length === 0) return { text: input.text, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.
-  const lines = [`[Team update]`, ...changed, `Message from the user:\n${input.text}`];
+  const lines = [`[Team update]`, ...changed, `${heading}:\n${input.text}`];
   return { text: lines.join("\n\n"), rosterKey };
 }

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  handoffTurnText,
   repliesTurnText,
+  reportBackTurn,
   stoppedWorkTakenBy,
   takeoverTurnText,
+  turnHeading,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
@@ -227,6 +230,74 @@ describe("talking along workflow links", () => {
     expect(settled.tasks.some((task) => task.assignedBy === "two")).toBe(false);
   });
 
+  it("has each asker report back up the chain once everyone it asked has replied", () => {
+    const newId = ids();
+    const answer = (
+      state: AgentsWorkspaceState,
+      requestId: string,
+      text: string,
+    ): AgentsWorkspaceState =>
+      settleGroupRequest(state, { requestId, succeeded: true, text, at: AT, newId });
+    const ask = (
+      state: AgentsWorkspaceState,
+      agentId: string,
+      requestId: string,
+      fromAgentId: string,
+      depth: number,
+    ): AgentsWorkspaceState => {
+      const task = state.tasks.find(
+        (candidate) => candidate.agentId === agentId && candidate.assignedBy === fromAgentId,
+      )!;
+      return startGroupRequest(state, {
+        groupId: "team",
+        agentId,
+        text: task.title,
+        requestId,
+        at: AT,
+        threadId: `t-${agentId}`,
+        handoff: { fromAgentId, taskId: task.id },
+        depth,
+      });
+    };
+
+    // The user asks the manager (1), who asks 2, who asks 3.
+    const managerAsked = answer(running("lead"), "req", "```tasks\n@2: write and test it\n```");
+    const twoWorking = ask(managerAsked, "two", "req-2", "lead", 1);
+    // Nothing to report while 2 is still out.
+    expect(reportBackTurn(twoWorking, "req")).toBeNull();
+    const twoAsked = answer(twoWorking, "req-2", "```tasks\n@3: write the tests\n```");
+    const toManager = twoAsked.tasks.find((task) => task.assignedBy === "lead")!;
+    const toThree = twoAsked.tasks.find((task) => task.assignedBy === "two")!;
+    expect(toThree.parentTaskId).toBe(toManager.id);
+    // 2 only passed the work on: the manager has nothing to hear or report yet.
+    expect(twoAsked.agents.find((agent) => agent.id === "lead")?.pendingReplies).toBeUndefined();
+    expect(reportBackTurn(twoAsked, "req-2")).toBeNull();
+
+    const threeDone = answer(ask(twoAsked, "three", "req-3", "two", 2), "req-3", "4 tests pass.");
+    const twoReports = reportBackTurn(threeDone, "req-3");
+    expect(twoReports).toMatchObject({ agentId: "two", continuesTaskId: toManager.id, depth: 2 });
+    expect(twoReports?.text).toContain("Tell @1 how it went");
+
+    // 2's report is a reply to the manager, which then reports to the user.
+    const reporting = startGroupRequest(threeDone, {
+      ...twoReports!,
+      requestId: "req-2b",
+      at: AT,
+      threadId: "t-two",
+      hidden: true,
+    });
+    expect(reporting.agents.find((agent) => agent.id === "two")?.pendingReplies).toBeUndefined();
+    const reported = answer(reporting, "req-2b", "Done: written and tested, 4 pass.");
+    const reply = (reported.messages.team ?? []).find(
+      (message) => message.requestId === "req-2b" && message.final,
+    );
+    expect(reply).toMatchObject({ senderId: "two", recipientId: "lead" });
+    const managerReports = reportBackTurn(reported, "req-2b");
+    expect(managerReports).toMatchObject({ agentId: "lead" });
+    expect(managerReports?.continuesTaskId).toBeUndefined();
+    expect(managerReports?.text).toContain("Tell the user how it went");
+  });
+
   it("drops hand-off blocks from the text shown in the chat, keeping other code", () => {
     expect(withoutTaskBlocks("Asked @3.\n\n```\n@Kilo Code 3: solve it\n```")).toBe("Asked @3.");
     expect(withoutTaskBlocks("```ts\nconst a = 1;\n```")).toBe("```ts\nconst a = 1;\n```");
@@ -252,5 +323,27 @@ describe("talking along workflow links", () => {
     expect(turn("lead")).toContain("As the deputy you may hand work to any member.");
     expect(turn("two")).toContain("do not do it yourself in the same reply");
     expect(turn("two")).toContain("No greetings, thanks, acknowledgements or status pings");
+  });
+
+  it("tells a member who leads the team, who manages it, and who is asking", () => {
+    const state = running("two");
+    const two = state.agents.find((agent) => agent.id === "two")!;
+    const first = sessionTurnText({
+      agent: two,
+      group: team,
+      members: state.agents.filter((agent) => agent.id !== "two"),
+      edges: state.edges,
+      text: handoffTurnText("1", "write the tests", true),
+      firstTurn: true,
+      heading: turnHeading({ fromName: "1", hidden: false }),
+    }).text;
+
+    expect(first).toContain("- the user (team leader, writes in the team chat)");
+    expect(first).toContain("- @1 (team manager)");
+    expect(first).toContain("@1 is its manager. Whoever hands you work (usually @1)");
+    expect(first).toContain("Message from @1 in the team chat:");
+    expect(first).not.toContain("Message from the user:");
+    expect(first).toContain("[@1, the team manager, asked you in the team chat]");
+    expect(turnHeading({ fromName: undefined, hidden: false })).toBeUndefined();
   });
 });

@@ -110,6 +110,8 @@ export interface WorkspaceTask {
   readonly assignedBy?: string;
   /** How many hand-offs deep this task is from the user's message (the team's hand-off limit). */
   readonly depth?: number;
+  /** The task the assigner was itself working on when it handed this out; replies go up it. */
+  readonly parentTaskId?: string;
 }
 
 export interface WorkspaceMessage {
@@ -147,7 +149,7 @@ export interface WorkspaceGroupRequest {
   readonly threadId?: string;
   /** The user message of the session turn, which identifies the run that answers it. */
   readonly turnMessageId?: string;
-  /** The hand-off task this request runs; its answer is a result, not a chat reply. */
+  /** The hand-off this request answers; its reply goes to whoever handed it out. */
   readonly handoffTaskId?: string;
   /** Hand-offs between the user's message and this request (0 for the user's own). */
   readonly depth?: number;

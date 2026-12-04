@@ -358,4 +358,6 @@ it("shows hand-offs and replies as messages between members", async () => {
   await expect.element(page.getByText("→ @Kilo Code 3")).toBeVisible();
   await expect.element(page.getByText("→ @Kilo Code 1")).toBeVisible();
   await expect.element(page.getByText("x + 2 = 0 ⇒ x = −2")).toBeVisible();
+  // The reply sits right under the hand-off, so it does not quote it again.
+  expect(screen.getByText("@Kilo Code 3 Giải phương trình x + 2 = 0").all()).toHaveLength(1);
 });
