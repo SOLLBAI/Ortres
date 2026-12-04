@@ -152,7 +152,11 @@ export function WorkflowDesignerDialog({
   const [view, setView] = useState<"designer" | "mermaid">("designer");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPopup variant="work-window" bottomStickOnMobile={false} className="flex flex-col">
+      <DialogPopup
+        variant="work-window-compact"
+        bottomStickOnMobile={false}
+        className="flex flex-col"
+      >
         {/* A compact header so the canvas gets the room; the how-to sits in the designer toolbar. */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-3 pb-2 pe-12">
           <DialogTitle size="compact">
