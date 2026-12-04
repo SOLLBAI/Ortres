@@ -1,3 +1,12 @@
+import {
+  type EnvironmentId,
+  type ProviderDriverKind,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import {
+  resolveProviderSkillsForCwd,
+  resolveProviderSlashCommandsForCwd,
+} from "@t3tools/client-runtime/providerSkills";
 import { T, useGT } from "gt-react";
 import {
   ChevronRightIcon,
@@ -7,11 +16,22 @@ import {
   SmileIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
+import { detectComposerTrigger, type ComposerTrigger } from "../../composer-logic";
+import { useRenderedAppearance } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import {
+  ComposerCommandMenu,
+  composerSuggestionOptionId,
+  type ComposerCommandItem,
+} from "../chat/ComposerCommandMenu";
+import { DeferredComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
+import { useComposerMenuItems } from "../chat/useComposerMenuItems";
+import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
 import { extractMermaidBlock } from "./workflowMermaid";
+import { insertTeamCommand } from "./teamCommandInsertion";
 import { AgentAvatar } from "./WorkspaceChrome";
 import type { WorkspaceAgent, WorkspaceMessage } from "./types";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
@@ -22,6 +42,9 @@ function formatTime(value: string): string {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+const PLACEHOLDER_ENVIRONMENT_ID = "00000000-0000-0000-0000-000000000000" as EnvironmentId;
+const EMPTY_LINKED_ENVIRONMENTS = new Map<EnvironmentId, string>();
+
 export function TeamChat({
   members,
   leader,
@@ -30,7 +53,12 @@ export function TeamChat({
   onOpenTasks,
   onOpenAgent,
   onApplyMermaid,
+  onTaggedAgentChange,
   readOnly = false,
+  providers = [],
+  environmentId,
+  gitCwd,
+  showSkillsInSlashMenu = true,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -40,18 +68,104 @@ export function TeamChat({
   onOpenAgent: (agentId: string) => void;
   /** A team member replied with a ```mermaid workflow; apply it to the team's canvas. */
   onApplyMermaid?: ((code: string) => void) | undefined;
+  /** Keeps the workspace inspector on the agent this draft is tagged for. */
+  onTaggedAgentChange?: ((agentId: string | null) => void) | undefined;
   readOnly?: boolean;
+  /** The environment's providers, so a tagged agent's own commands can be offered. */
+  providers?: ReadonlyArray<ServerProvider>;
+  environmentId?: EnvironmentId | undefined;
+  gitCwd?: string | undefined;
+  showSkillsInSlashMenu?: boolean;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState("");
   // The "@…" typed at the caret; the member list follows it like a chat app's mention picker.
   const [typedMention, setTypedMention] = useState<{ start: number; query: string } | null>(null);
   const [highlight, setHighlight] = useState(0);
+  const [caret, setCaret] = useState(0);
+  const [commandHighlightId, setCommandHighlightId] = useState<string | null>(null);
+  const [commandMenuDismissed, setCommandMenuDismissed] = useState(false);
+  const [mentionConflict, setMentionConflict] = useState<string | null>(null);
+  const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
+  const commandListId = useId();
+  const resolvedTheme = useRenderedAppearance();
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const mentionTarget = routeMention(draft, members, leader?.id ?? null);
   const byId = new Map(members.map((member) => [member.id, member]));
+  const taggedAgent =
+    mentionTarget.mention === null || mentionTarget.targetAgentId === null
+      ? null
+      : (byId.get(mentionTarget.targetAgentId) ?? null);
+
+  const rawTrigger = detectComposerTrigger(draft, caret);
+  const slashTrigger = rawTrigger?.kind === "slash-command" ? rawTrigger : null;
+  const agentProvider =
+    taggedAgent === null
+      ? undefined
+      : providers.find((provider) => provider.instanceId === taggedAgent.providerInstanceId);
+  const providerAvailable =
+    agentProvider !== undefined &&
+    agentProvider.enabled &&
+    agentProvider.installed &&
+    agentProvider.status !== "disabled" &&
+    agentProvider.status !== "error";
+  const resolvedSkills =
+    providerAvailable && agentProvider !== undefined
+      ? resolveProviderSkillsForCwd(agentProvider, gitCwd)
+      : [];
+  const scopedSkills =
+    taggedAgent !== null && taggedAgent.skills.length > 0
+      ? resolvedSkills.filter(
+          (skill) =>
+            taggedAgent.skills.includes(skill.name) ||
+            (skill.displayName !== undefined && taggedAgent.skills.includes(skill.displayName)),
+        )
+      : resolvedSkills;
+  const { refresh: refreshWorkspaceSnapshot, scanning: workspaceSkillsScanning } =
+    useProviderWorkspaceSnapshotRefresh({
+      environmentId: environmentId ?? null,
+      gitCwd: gitCwd ?? null,
+      instanceId: agentProvider?.instanceId,
+    });
+  const composerTrigger: ComposerTrigger | null =
+    slashTrigger !== null &&
+    taggedAgent !== null &&
+    providerAvailable &&
+    environmentId !== undefined &&
+    !readOnly
+      ? slashTrigger
+      : null;
+  const {
+    items: commandItems,
+    isLoading: commandLoading,
+    emptyState: commandEmptyState,
+  } = useComposerMenuItems({
+    composerTrigger,
+    environmentId: environmentId ?? PLACEHOLDER_ENVIRONMENT_ID,
+    linkedEnvironments: EMPTY_LINKED_ENVIRONMENTS,
+    gitCwd: gitCwd ?? null,
+    activeThreadId: null,
+    pullRequestProjectId: null,
+    pullRequestRepository: null,
+    threadPullRequests: undefined,
+    sideChatAvailable: false,
+    sideChatDisabledReason: null,
+    freshSessionAvailable: true,
+    compactSlashCommand: taggedAgent === null ? null : { enabled: true, reason: null },
+    selectedProvider: agentProvider?.driver ?? ("codex" as ProviderDriverKind),
+    selectedProviderSkills: scopedSkills,
+    selectedProviderSlashCommands:
+      providerAvailable && agentProvider !== undefined
+        ? resolveProviderSlashCommandsForCwd(agentProvider, gitCwd)
+        : [],
+    showSkillsInSlashMenu,
+    workspaceSkillsScanning,
+    questionAttachmentTarget: null,
+    modelMentions: { instanceEntries: [], modelOptionsByInstance: new Map() },
+    allowBuiltInSlashCommandsAfterText: true,
+  });
 
   const send = () => {
     if (readOnly) return;
@@ -59,19 +173,53 @@ export function TeamChat({
     if (text.length === 0) return;
     onSendMessage(text);
     setDraft("");
+    setCaret(0);
+    setTypedMention(null);
+    setMentionConflict(null);
+    setCommandHighlightId(null);
   };
 
   const candidates =
     typedMention !== null ? mentionCandidates(members, typedMention.query) : members;
   const pickerOpen = typedMention !== null && candidates.length > 0;
+  const commandMenuVisible = composerTrigger !== null && !commandMenuDismissed;
+  const commandHintVisible =
+    slashTrigger !== null && taggedAgent === null && !readOnly && !commandMenuDismissed;
+  const commandUnavailableVisible =
+    slashTrigger !== null &&
+    taggedAgent !== null &&
+    (!providerAvailable || environmentId === undefined) &&
+    !readOnly &&
+    !commandMenuDismissed;
+  const commandPanelOpen = commandMenuVisible || commandHintVisible || commandUnavailableVisible;
+  const activeCommandItemId =
+    commandItems.find((item) => item.id === commandHighlightId)?.id ?? commandItems[0]?.id ?? null;
+  const activeCommandItem = commandItems.find((item) => item.id === activeCommandItemId) ?? null;
 
-  const syncMention = (text: string, caret: number) => {
-    const next = activeMention(text, caret);
+  const syncMention = (text: string, nextCaret: number) => {
+    const next = activeMention(text, nextCaret);
+    setCaret(nextCaret);
     setTypedMention(next);
     if (next !== null) setHighlight(0);
+    setMentionConflict(null);
+    const nextRoute = routeMention(text, members, null);
+    if (nextRoute.mention === null) {
+      if (mentionTarget.mention !== null) onTaggedAgentChange?.(null);
+    } else if (nextRoute.targetAgentId !== mentionTarget.targetAgentId) {
+      onTaggedAgentChange?.(nextRoute.targetAgentId);
+    }
   };
 
   const insertMention = (member: WorkspaceAgent) => {
+    const active = routeMention(draft, members, null);
+    if (active.mention !== null) {
+      setMentionConflict(
+        active.targetAgentId === member.id
+          ? gt("@{name} is already tagged.", { name: member.name })
+          : gt("One agent per message. Remove @{name} first.", { name: active.mention }),
+      );
+      return;
+    }
     let base = draft;
     let mention = typedMention;
     if (mention === null) {
@@ -83,12 +231,39 @@ export function TeamChat({
     }
     const result = insertMentionAt(base, mention, member.name);
     setDraft(result.text);
+    setCaret(result.caret);
     setTypedMention(null);
+    setMentionConflict(null);
+    onTaggedAgentChange?.(member.id);
     requestAnimationFrame(() => {
       const input = inputRef.current;
       if (input === null) return;
       input.focus();
       input.setSelectionRange(result.caret, result.caret);
+    });
+  };
+
+  const insertCommandItem = (item: ComposerCommandItem) => {
+    if (
+      composerTrigger === null ||
+      (item.type !== "slash-command" &&
+        item.type !== "provider-slash-command" &&
+        item.type !== "skill")
+    ) {
+      return;
+    }
+    const { text: next, caret: nextCaret } = insertTeamCommand(draft, composerTrigger, item);
+    setDraft(next);
+    setCaret(nextCaret);
+    setCommandHighlightId(null);
+    setCommandMenuDismissed(false);
+    setTypedMention(null);
+    setMentionConflict(null);
+    requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (input === null) return;
+      input.focus();
+      input.setSelectionRange(nextCaret, nextCaret);
     });
   };
 
@@ -213,7 +388,30 @@ export function TeamChat({
         )}
       </div>
 
-      <div className="relative shrink-0 border-t border-border p-2.5">
+      <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
+        <DeferredComposerCommandMenuLayer open={commandPanelOpen} anchor={composerElement}>
+          {commandHintVisible ? (
+            <div className="rounded-xl border border-border bg-popover px-3 py-2.5 text-xs text-muted-foreground shadow-md">
+              <T>Type @ and pick one agent to browse their commands and skills.</T>
+            </div>
+          ) : commandUnavailableVisible ? (
+            <div className="rounded-xl border border-border bg-popover px-3 py-2.5 text-xs text-muted-foreground shadow-md">
+              <T>Commands are unavailable for this agent.</T>
+            </div>
+          ) : (
+            <ComposerCommandMenu
+              listId={commandListId}
+              items={commandItems}
+              resolvedTheme={resolvedTheme}
+              isLoading={commandLoading}
+              triggerKind={composerTrigger?.kind ?? null}
+              emptyStateText={commandEmptyState}
+              activeItemId={activeCommandItemId}
+              onHighlightedItemChange={setCommandHighlightId}
+              onSelect={insertCommandItem}
+            />
+          )}
+        </DeferredComposerCommandMenuLayer>
         {pickerOpen ? (
           <div
             role="listbox"
@@ -261,6 +459,9 @@ export function TeamChat({
             <T>This team was deleted. Undo to restore it before sending messages.</T>
           </p>
         ) : null}
+        {mentionConflict === null ? null : (
+          <p className="mb-1 text-3xs text-destructive">{mentionConflict}</p>
+        )}
         <div className="flex items-end gap-1 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
           <Button
             aria-label={gt("Attach a file")}
@@ -286,16 +487,34 @@ export function TeamChat({
             rows={1}
             value={draft}
             disabled={readOnly}
-            placeholder={readOnly ? gt("Read-only") : gt("Message the team…")}
+            aria-autocomplete={commandMenuVisible ? "list" : undefined}
+            aria-controls={commandMenuVisible ? commandListId : undefined}
+            aria-expanded={commandMenuVisible}
+            aria-activedescendant={
+              commandMenuVisible && activeCommandItemId !== null
+                ? composerSuggestionOptionId(commandListId, activeCommandItemId)
+                : undefined
+            }
+            placeholder={readOnly ? gt("Read-only") : gt("Message team or @ one agent")}
             className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
             onChange={(event) => {
-              setDraft(event.target.value);
-              syncMention(event.target.value, event.target.selectionStart);
+              const value = event.target.value;
+              setDraft(value);
+              setCommandMenuDismissed(false);
+              syncMention(value, event.target.selectionStart);
+              if (
+                detectComposerTrigger(value, event.target.selectionStart)?.kind === "slash-command"
+              ) {
+                refreshWorkspaceSnapshot();
+              }
             }}
             onSelect={(event) =>
               syncMention(event.currentTarget.value, event.currentTarget.selectionStart)
             }
-            onBlur={() => setTypedMention(null)}
+            onBlur={() => {
+              setTypedMention(null);
+              setCommandMenuDismissed(true);
+            }}
             onKeyDown={(event) => {
               if (pickerOpen) {
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -315,6 +534,36 @@ export function TeamChat({
                   setTypedMention(null);
                   return;
                 }
+              }
+              if (commandMenuVisible) {
+                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                  event.preventDefault();
+                  if (commandItems.length > 0) {
+                    const current = commandItems.findIndex(
+                      (item) => item.id === activeCommandItemId,
+                    );
+                    const step = event.key === "ArrowDown" ? 1 : -1;
+                    const nextIndex =
+                      (Math.max(current, 0) + step + commandItems.length) % commandItems.length;
+                    setCommandHighlightId(commandItems[nextIndex]?.id ?? null);
+                  }
+                  return;
+                }
+                if (event.key === "Enter" || event.key === "Tab") {
+                  event.preventDefault();
+                  if (activeCommandItem !== null) insertCommandItem(activeCommandItem);
+                  return;
+                }
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  setCommandMenuDismissed(true);
+                  return;
+                }
+              }
+              if ((commandHintVisible || commandUnavailableVisible) && event.key === "Escape") {
+                event.preventDefault();
+                setCommandMenuDismissed(true);
+                return;
               }
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();

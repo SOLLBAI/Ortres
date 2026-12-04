@@ -83,6 +83,7 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
+  allowBuiltInSlashCommandsAfterText = false,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -109,6 +110,8 @@ export function useComposerMenuItems({
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
     readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   };
+  /** Teams tag an agent before the slash, so their menu still needs the built-in commands. */
+  readonly allowBuiltInSlashCommandsAfterText?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -344,7 +347,7 @@ export function useComposerMenuItems({
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],
-        composerTrigger.rangeStart === 0,
+        composerTrigger.rangeStart === 0 || allowBuiltInSlashCommandsAfterText,
       );
       return searchSlashCommandItems(slashCommandItems, query);
     }
