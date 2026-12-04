@@ -759,10 +759,7 @@ function AgentsWorkspaceLayout() {
                 edges={isDeleted ? state.edges : visibleState.edges}
                 tasks={conversationTasks}
                 events={conversationEvents}
-                messageLog={state.messages}
-                projectTitle={project.title}
                 environmentId={project.environmentId}
-                workspaceRoot={project.workspaceRoot}
                 providerOptions={providerOptions}
                 marketplaceItems={marketplace.items}
                 inspectorTab={workspace.inspectorTab}
@@ -781,15 +778,6 @@ function AgentsWorkspaceLayout() {
                 onUpdateGroup={
                   isDeleted ? undefined : (id, patch) => workspace.updateGroup(id, patch)
                 }
-                onAddMessage={(id, text) => {
-                  workspace.addMessage(id, text, "user");
-                  workspace.addMessage(
-                    id,
-                    gt("Instruction queued. The agent will apply it on its next step."),
-                    "system",
-                  );
-                }}
-                onAddChild={(id) => openCreate(`parent=${id}`)}
                 onAddMembers={isGroup && !isDeleted ? () => setAddMembersOpen(true) : undefined}
                 onDesignWorkflow={isGroup && !isDeleted ? () => setDesignerOpen(true) : undefined}
                 onDissolveTeam={
@@ -802,14 +790,6 @@ function AgentsWorkspaceLayout() {
                   if (isDeleted) return;
                   workspace.removeAgents([id]);
                   selectConversation(null);
-                }}
-                onPause={(id) => {
-                  if (isDeleted) return;
-                  workspace.updateAgent(id, { status: "paused" });
-                }}
-                onRun={(id) => {
-                  if (isDeleted) return;
-                  workspace.setState((current) => startAgents(current, [id]));
                 }}
               />
             </div>
