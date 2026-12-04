@@ -42,6 +42,7 @@ import {
   type WorkspaceConversation,
 } from "./AgentsWorkspaceContext";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
+import { AgentLanding } from "./AgentLanding";
 import { startAgents } from "./orchestration";
 import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
@@ -435,8 +436,13 @@ function AgentsWorkspaceLayout() {
           )}
         >
           {conversation === null ? (
-            <EmptyWorkspace
-              onCreate={() => openCreate("type=team")}
+            <AgentLanding
+              hasItems={
+                state.agents.some((candidate) => candidate.groupId === null) ||
+                state.groups.some((group) => !isGroupDeleted(group))
+              }
+              onCreateAgent={() => openCreate("type=agent")}
+              onCreateTeam={() => openCreate("type=team")}
               onBrowse={() => openCreate("type=team&template=software-dev")}
             />
           ) : (
@@ -774,32 +780,6 @@ function AgentsWorkspaceLayout() {
         onConfirm={confirmDeleteTeam}
       />
     </SidebarInset>
-  );
-}
-
-function EmptyWorkspace({ onCreate, onBrowse }: { onCreate: () => void; onBrowse: () => void }) {
-  const gt = useGT();
-  return (
-    <div className="grid min-h-0 flex-1 place-items-center p-8 text-center">
-      <div className="max-w-sm">
-        <UsersIcon className="mx-auto size-8 text-muted-foreground" />
-        <h2 className="mt-3 text-lg font-semibold">
-          <T>No agents yet</T>
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          <T>Create an agent or start from a team template to begin.</T>
-        </p>
-        <div className="mt-4 flex items-center justify-center gap-2">
-          <Button size="sm" onClick={onCreate}>
-            <UsersIcon className="size-3.5" />
-            {gt("Create a team")}
-          </Button>
-          <Button size="sm" variant="outline" onClick={onBrowse}>
-            {gt("Browse templates")}
-          </Button>
-        </div>
-      </div>
-    </div>
   );
 }
 
