@@ -33,6 +33,7 @@ import {
   type AgentDraft,
 } from "./agentForm";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
+import { agentFooterState } from "./agentFooter";
 import { visibleWorkspaceState } from "./teamDeletion";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
@@ -131,6 +132,7 @@ export function CreateWorkspaceFrame({
   const installedIntegrations = installedMarketplaceItems(marketplace.items, "integration");
 
   const stepIndex = STEPS.findIndex((entry) => entry.id === step);
+  const footerState = agentFooterState(stepIndex, STEPS.length);
 
   const update = (patch: Partial<AgentDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const validationIssues = agentDraftIssues(draft, providerOptions);
@@ -834,41 +836,44 @@ export function CreateWorkspaceFrame({
             ) : null}
 
             <footer className="flex h-14 shrink-0 items-center gap-2 border-t border-border px-4">
-              <Button size="sm" variant="ghost-muted" disabled={stepIndex === 0} onClick={previous}>
+              <Button
+                size="sm"
+                variant="ghost-muted"
+                disabled={footerState.isFirstStep}
+                onClick={previous}
+              >
                 <ArrowLeftIcon className="size-3.5" />
                 {gt("Back")}
               </Button>
-              <span
-                className={cn(
-                  "ms-auto text-3xs",
-                  issues.length > 0 ? "text-destructive" : "text-muted-foreground",
-                )}
-              >
-                {issues.length > 0
-                  ? providerHasNoModels
-                    ? gt("This provider has no models. Connect it in Settings.")
-                    : gt("A name, provider, and model are required.")
-                  : gt("Step {current} of {total}", {
-                      current: stepIndex + 1,
-                      total: STEPS.length,
-                    })}
+              <span className="ms-auto truncate text-3xs text-muted-foreground">
+                {gt("Step {current} of {total}", {
+                  current: stepIndex + 1,
+                  total: STEPS.length,
+                })}
               </span>
-              {stepIndex < STEPS.length - 1 ? (
+              {footerState.showNext ? (
                 <Button size="sm" variant="outline" onClick={next}>
                   {gt("Next")}
                   <ArrowRightIcon className="size-3.5" />
                 </Button>
               ) : null}
-              <Button size="sm" disabled={!canSave} onClick={() => void save()}>
-                <CheckIcon className="size-3.5" />
-                {editingAgent !== null
-                  ? submitting
-                    ? gt("Saving…")
-                    : gt("Save changes")
-                  : submitting
-                    ? gt("Creating…")
-                    : gt("Create agent")}
-              </Button>
+              {footerState.showSubmit ? (
+                <>
+                  <Button size="sm" variant="ghost-muted" onClick={close}>
+                    <T>Cancel</T>
+                  </Button>
+                  <Button size="sm" disabled={!canSave} onClick={() => void save()}>
+                    <CheckIcon className="size-3.5" />
+                    {editingAgent !== null
+                      ? submitting
+                        ? gt("Saving…")
+                        : gt("Save changes")
+                      : submitting
+                        ? gt("Creating…")
+                        : gt("Create agent")}
+                  </Button>
+                </>
+              ) : null}
             </footer>
           </div>
         )}

@@ -34,11 +34,13 @@ import {
   resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
   type EnvironmentPullRequestEntry,
+  type EnvironmentPullRequestError,
   applyPullRequestOverrides,
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
   settlePullRequestOverrides,
   mergePullRequestListDelta,
+  repositoryAccessRequired,
   sameMergedPullRequestList,
 } from "./pullRequestList.logic";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
@@ -1066,5 +1068,38 @@ describe("sameMergedPullRequestList", () => {
         entries: [{ ...listed, title: "A different title" }],
       }),
     ).toBe(false);
+  });
+});
+
+describe("repository access", () => {
+  const skipped = {
+    environmentId: "env-1",
+    projectId: "project-1",
+    projectTitle: "one",
+    message: "acme/one is not authorized for the GitHub App.",
+    repository: "acme/one",
+    reason: "repository-not-authorized" as const,
+  } as unknown as EnvironmentPullRequestError;
+
+  it("requires the skipped scoped project", () => {
+    expect(repositoryAccessRequired([skipped], "project-1", "env-1")).toEqual({
+      projectId: "project-1",
+      projectTitle: "one",
+      repository: "acme/one",
+    });
+    expect(repositoryAccessRequired([skipped], "project-2", "env-1")).toBeNull();
+    expect(repositoryAccessRequired([skipped], "project-1", "env-2")).toBeNull();
+    expect(repositoryAccessRequired([skipped], undefined)).toBeNull();
+  });
+
+  it("does not treat a generic project error or a filtered empty list as access-required", () => {
+    const generic = {
+      environmentId: "env-1",
+      projectId: "project-1",
+      projectTitle: "one",
+      message: "acme/one could not be read.",
+    } as unknown as EnvironmentPullRequestError;
+    expect(repositoryAccessRequired([generic], "project-1", "env-1")).toBeNull();
+    expect(repositoryAccessRequired([], "project-1", "env-1")).toBeNull();
   });
 });
