@@ -352,7 +352,7 @@ function AgentsWorkspaceLayout() {
     if (isGroup && activeGroup !== null) {
       const route = routeMention(text, members, leader?.id ?? null);
       if (route.targetAgentId !== null) {
-        workspace.sendGroupRequest({
+        void workspace.sendGroupRequest({
           groupId: activeGroup.id,
           agentId: route.targetAgentId,
           text,

@@ -140,8 +140,14 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
   const events = [...state.events];
   const completedAgents: string[] = [];
   const startedAgents: string[] = [];
+  // An agent working a request in a real harness session is settled by that session, not here.
+  const sessionDriven = new Set(
+    (state.groupRequests ?? [])
+      .filter((request) => request.status === "running" && request.threadId !== undefined)
+      .map((request) => request.agentId),
+  );
   const agents = state.agents.map((agent) => {
-    if (isAgentInDeletedGroup(state, agent)) return agent;
+    if (isAgentInDeletedGroup(state, agent) || sessionDriven.has(agent.id)) return agent;
     const result = tickAgent(agent, dependenciesOf(state, agent.id));
     if (result.completed) completedAgents.push(agent.id);
     if (result.started) startedAgents.push(agent.id);

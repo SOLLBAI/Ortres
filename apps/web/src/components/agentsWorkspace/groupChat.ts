@@ -4,7 +4,13 @@ import { m } from "~/i18n/messages";
 
 import { startAgents } from "./orchestration";
 import { isGroupDeleted } from "./teamDeletion";
-import type { AgentsWorkspaceState, WorkspaceGroupRequest, WorkspaceMessage } from "./types";
+import type {
+  AgentsWorkspaceState,
+  WorkspaceAgent,
+  WorkspaceGroup,
+  WorkspaceGroupRequest,
+  WorkspaceMessage,
+} from "./types";
 
 /**
  * Delivers a group request to exactly one member and starts its working session. The user's
@@ -19,6 +25,9 @@ export function startGroupRequest(
     readonly text: string;
     readonly requestId: string;
     readonly at: string;
+    /** The harness session the request goes to; absent runs the old simulation. */
+    readonly threadId?: string;
+    readonly turnMessageId?: string;
   },
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
@@ -37,6 +46,7 @@ export function startGroupRequest(
             status: "idle" as const,
             progress: 0,
             currentTask: input.text,
+            ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
           }
         : candidate,
     ),
@@ -59,6 +69,8 @@ export function startGroupRequest(
     text: input.text,
     status: "running",
     createdAt: input.at,
+    ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+    ...(input.turnMessageId === undefined ? {} : { turnMessageId: input.turnMessageId }),
   };
   return {
     ...started,
@@ -86,7 +98,8 @@ export function finalizeGroupRequests(
   const messages: Record<string, ReadonlyArray<WorkspaceMessage>> = { ...state.messages };
   let changed = false;
   const nextRequests = requests.map((request) => {
-    if (request.status !== "running") return request;
+    // A request sent to a real session is settled by settleGroupRequest when the session answers.
+    if (request.status !== "running" || request.threadId !== undefined) return request;
     const agent = state.agents.find((candidate) => candidate.id === request.agentId);
     if (agent === undefined || !FINAL_AGENT_STATUSES.has(agent.status)) return request;
     const succeeded = agent.status === "completed";
@@ -132,4 +145,144 @@ export function isGroupVisibleMessage(message: WorkspaceMessage): boolean {
  */
 export function workspaceMessageText(text: string): string {
   return typeof decodeOptions(text)?.$_source === "string" ? m(text) : text;
+}
+
+/** The parts of a thread projection that decide whether a session answered a turn. */
+export interface SessionTurnView {
+  readonly runs: ReadonlyArray<{
+    readonly id: string;
+    readonly userMessageId: string;
+    readonly status: string;
+  }>;
+  readonly messages: ReadonlyArray<{
+    readonly runId: string | null;
+    readonly role: string;
+    readonly text: string;
+    readonly streaming: boolean;
+  }>;
+}
+
+export type SessionTurnOutcome =
+  | { readonly kind: "pending" }
+  | { readonly kind: "answered"; readonly text: string }
+  | { readonly kind: "failed"; readonly status: string; readonly text: string };
+
+const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
+
+/**
+ * Whether the session finished the turn started by `turnMessageId`, and with what answer: the
+ * run's assistant messages, joined in order. A run that is still going is pending.
+ */
+export function sessionTurnOutcome(
+  view: SessionTurnView,
+  turnMessageId: string,
+): SessionTurnOutcome {
+  const run = view.runs.find((candidate) => candidate.userMessageId === turnMessageId);
+  if (run === undefined) return { kind: "pending" };
+  const replies = view.messages.filter(
+    (message) => message.runId === run.id && message.role === "assistant",
+  );
+  if (run.status === "completed") {
+    if (replies.some((message) => message.streaming)) return { kind: "pending" };
+    const text = replies
+      .map((message) => message.text.trim())
+      .filter((part) => part.length > 0)
+      .join("\n\n");
+    return { kind: "answered", text };
+  }
+  if (SESSION_RUN_FAILED.has(run.status)) {
+    const text = replies
+      .map((message) => message.text.trim())
+      .filter((part) => part.length > 0)
+      .join("\n\n");
+    return { kind: "failed", status: run.status, text };
+  }
+  return { kind: "pending" };
+}
+
+/**
+ * Posts the session's answer as the request's one final group message and settles the agent.
+ * Idempotent: a request that is no longer running is left as it is.
+ */
+export function settleGroupRequest(
+  state: AgentsWorkspaceState,
+  input: {
+    readonly requestId: string;
+    readonly succeeded: boolean;
+    readonly text: string;
+    readonly at: string;
+    readonly newId: () => string;
+  },
+): AgentsWorkspaceState {
+  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
+  if (request === undefined || request.status !== "running") return state;
+  const log = state.messages[request.groupId] ?? [];
+  const final: WorkspaceMessage = {
+    id: input.newId(),
+    role: "agent",
+    text: input.text,
+    at: input.at,
+    senderId: request.agentId,
+    recipientId: null,
+    requestId: request.messageId,
+    replyToId: request.messageId,
+    visibility: "group",
+    final: true,
+  };
+  const status = input.succeeded ? ("completed" as const) : ("failed" as const);
+  return {
+    ...state,
+    agents: state.agents.map((candidate) =>
+      candidate.id === request.agentId
+        ? { ...candidate, status, progress: input.succeeded ? 100 : candidate.progress }
+        : candidate,
+    ),
+    tasks: state.tasks.map((task) =>
+      task.agentId === request.agentId && (task.status === "running" || task.status === "queued")
+        ? {
+            ...task,
+            status,
+            progress: input.succeeded ? 100 : task.progress,
+            finishedAt: input.at,
+            result: input.text,
+          }
+        : task,
+    ),
+    messages: { ...state.messages, [request.groupId]: [...log, final] },
+    groupRequests: (state.groupRequests ?? []).map((candidate) =>
+      candidate.id === request.id
+        ? { ...candidate, status: input.succeeded ? ("done" as const) : ("failed" as const) }
+        : candidate,
+    ),
+    updatedAt: input.at,
+  };
+}
+
+/**
+ * What the agent's session receives for a team request. The first turn of a new session also
+ * carries who the agent is and its team, since nothing else tells the harness that; an agent
+ * saved as a profile gets its instructions from the profile instead.
+ */
+export function sessionTurnText(input: {
+  readonly agent: WorkspaceAgent;
+  readonly group: WorkspaceGroup;
+  readonly members: ReadonlyArray<WorkspaceAgent>;
+  readonly text: string;
+  readonly firstTurn: boolean;
+}): string {
+  if (!input.firstTurn) return input.text;
+  const { agent, group } = input;
+  const roster = input.members
+    .map((member) => `- @${member.name}${member.role ? ` (${member.role})` : ""}`)
+    .join("\n");
+  const lines = [
+    `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".`,
+    "The user writes to you from the team chat. Reply with the answer they should see there.",
+    roster ? `Team members:\n${roster}` : "",
+    agent.profileId === undefined && agent.instructions.trim()
+      ? `Your instructions:\n${agent.instructions.trim()}`
+      : "",
+    `Message from the user:\n${input.text}`,
+  ];
+  return lines.filter((line) => line.length > 0).join("\n\n");
 }

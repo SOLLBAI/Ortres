@@ -5,9 +5,13 @@ import { msg } from "gt-react";
 import {
   finalizeGroupRequests,
   isGroupVisibleMessage,
+  sessionTurnOutcome,
+  sessionTurnText,
+  settleGroupRequest,
   startGroupRequest,
   workspaceMessageText,
 } from "./groupChat";
+import { orchestrationTick } from "./orchestration";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 import { parseWorkspaceState } from "./workspaceData";
 
@@ -195,5 +199,147 @@ describe("workspaceMessageText", () => {
 
   it("leaves what the user typed untouched, braces included", () => {
     expect(workspaceMessageText("@7 hello {name}")).toBe("@7 hello {name}");
+  });
+});
+
+function sessionState(): AgentsWorkspaceState {
+  return startGroupRequest(state(), {
+    groupId: "team",
+    agentId: "backend",
+    text: "@Backend hello",
+    requestId: "req-1",
+    at: AT,
+    threadId: "thread-1",
+    turnMessageId: "turn-msg-1",
+  });
+}
+
+describe("session-backed group requests", () => {
+  it("records the session on the request and the agent", () => {
+    const started = sessionState();
+    expect(started.groupRequests?.[0]).toMatchObject({
+      threadId: "thread-1",
+      turnMessageId: "turn-msg-1",
+      status: "running",
+    });
+    expect(started.agents[0]?.threadId).toBe("thread-1");
+  });
+
+  it("is not finished by the simulation: no fake progress and no echoed answer", () => {
+    let current = sessionState();
+    for (let index = 0; index < 40; index += 1) {
+      current = finalizeGroupRequests(orchestrationTick(current), {
+        at: LATER,
+        newId: () => `final-${index}`,
+      });
+    }
+    expect(current.agents[0]?.status).toBe("running");
+    expect(current.agents[0]?.progress).toBe(0);
+    expect(current.messages.team?.some((message) => message.final === true)).toBe(false);
+  });
+
+  it("posts the session's own answer as the one final message", () => {
+    const settled = settleGroupRequest(sessionState(), {
+      requestId: "req-1",
+      succeeded: true,
+      text: "Hi! What should I build?",
+      at: LATER,
+      newId: () => "final-1",
+    });
+    const finals = (settled.messages.team ?? []).filter((message) => message.final === true);
+    expect(finals).toEqual([
+      expect.objectContaining({ text: "Hi! What should I build?", senderId: "backend" }),
+    ]);
+    expect(settled.groupRequests?.[0]?.status).toBe("done");
+    expect(settled.agents[0]?.status).toBe("completed");
+    // A second settle (a late re-render) changes nothing.
+    expect(
+      settleGroupRequest(settled, {
+        requestId: "req-1",
+        succeeded: true,
+        text: "again",
+        at: LATER,
+        newId: () => "final-2",
+      }),
+    ).toBe(settled);
+  });
+});
+
+describe("sessionTurnOutcome", () => {
+  const run = (status: string) => ({ id: "run-1", userMessageId: "turn-msg-1", status });
+  const reply = (text: string, streaming = false) => ({
+    runId: "run-1",
+    role: "assistant",
+    text,
+    streaming,
+  });
+
+  it("waits until the run for the message exists and completes", () => {
+    expect(sessionTurnOutcome({ runs: [], messages: [] }, "turn-msg-1")).toEqual({
+      kind: "pending",
+    });
+    expect(
+      sessionTurnOutcome({ runs: [run("running")], messages: [reply("Hi")] }, "turn-msg-1"),
+    ).toEqual({ kind: "pending" });
+    expect(
+      sessionTurnOutcome({ runs: [run("completed")], messages: [reply("Hi", true)] }, "turn-msg-1"),
+    ).toEqual({ kind: "pending" });
+  });
+
+  it("returns the assistant's answer, not the user's message", () => {
+    const outcome = sessionTurnOutcome(
+      {
+        runs: [run("completed")],
+        messages: [
+          { runId: "run-1", role: "user", text: "@Backend hello", streaming: false },
+          reply("Hello! "),
+          reply("How can I help?"),
+        ],
+      },
+      "turn-msg-1",
+    );
+    expect(outcome).toEqual({ kind: "answered", text: ["Hello!", "How can I help?"].join("\n\n") });
+  });
+
+  it("reports a failed run", () => {
+    expect(sessionTurnOutcome({ runs: [run("failed")], messages: [] }, "turn-msg-1")).toEqual({
+      kind: "failed",
+      status: "failed",
+      text: "",
+    });
+  });
+});
+
+describe("sessionTurnText", () => {
+  const base = {
+    ...agent(),
+    role: "Engineer",
+    instructions: "Write tests first.",
+  } as WorkspaceAgent;
+
+  it("introduces the agent and its team on the first turn", () => {
+    const text = sessionTurnText({
+      agent: base,
+      group: group(),
+      members: [{ ...base, id: "qa", name: "QA", role: "Tester" } as WorkspaceAgent],
+      text: "@Backend hello",
+      firstTurn: true,
+    });
+    expect(text).toContain('in the team "Team"');
+    expect(text).toContain("@QA (Tester)");
+    expect(text).toContain("Write tests first.");
+    expect(text.endsWith("@Backend hello")).toBe(true);
+  });
+
+  it("sends only the message on later turns", () => {
+    expect(
+      sessionTurnText({
+        agent: base,
+        group: group(),
+        members: [],
+        text: "@Backend again",
+        firstTurn: false,
+      }),
+    ).toBe("@Backend again");
   });
 });

@@ -25,6 +25,8 @@ export interface WorkspaceAgent {
   readonly avatar?: string | undefined;
   /** The agent profile this agent was saved as, so threads can start with it. */
   readonly profileId?: string;
+  /** The real harness session (thread) that runs this agent's team requests. */
+  readonly threadId?: string;
   readonly instructions: string;
   readonly status: AgentStatus;
   readonly progress: number;
@@ -121,6 +123,10 @@ export interface WorkspaceGroupRequest {
   readonly text: string;
   readonly status: "running" | "done" | "failed";
   readonly createdAt: string;
+  /** The harness session the request was sent to; absent for simulated (older) requests. */
+  readonly threadId?: string;
+  /** The user message of the session turn, which identifies the run that answers it. */
+  readonly turnMessageId?: string;
 }
 
 export interface WorkspaceEvent {

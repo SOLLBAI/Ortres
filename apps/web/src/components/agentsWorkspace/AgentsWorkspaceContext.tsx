@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useMemo, type ReactNode } from 
 
 import { useProjects } from "~/state/entities";
 import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
+import { GroupSessionWatchers } from "./GroupSessionWatchers";
 import type { ProviderOption } from "./agentForm";
 import type { WorkspaceAgent, WorkspaceGroup } from "./types";
 import { useAgentsWorkspace } from "./useAgentsWorkspace";
@@ -156,7 +157,20 @@ export function AgentsWorkspaceProvider({
     ],
   );
 
+  const agentNames = useMemo(
+    () => new Map(workspace.state.agents.map((agent) => [agent.id, agent.name])),
+    [workspace.state.agents],
+  );
+
   return (
-    <AgentsWorkspaceContext.Provider value={value}>{children}</AgentsWorkspaceContext.Provider>
+    <AgentsWorkspaceContext.Provider value={value}>
+      <GroupSessionWatchers
+        environmentId={project.environmentId}
+        requests={workspace.state.groupRequests ?? []}
+        agentNames={agentNames}
+        onSettle={workspace.settleGroupSessionRequest}
+      />
+      {children}
+    </AgentsWorkspaceContext.Provider>
   );
 }
