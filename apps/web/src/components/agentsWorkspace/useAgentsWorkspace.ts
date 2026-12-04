@@ -42,6 +42,7 @@ import {
 } from "./teamDeletion";
 import {
   finalizeGroupRequests,
+  chainAbove,
   handoffTurnText,
   markStopRequested,
   repliesTurnText,
@@ -683,7 +684,14 @@ export function useAgentsWorkspace(input: {
           agent.pendingReplies,
           handedOutBy === undefined
             ? input.text
-            : handoffTurnText(handedOutBy.name, input.text, handedOutBy.id === group.deputyId),
+            : handoffTurnText(
+                handedOutBy.name,
+                input.text,
+                handedOutBy.id === group.deputyId,
+                chainAbove(next, input.handoff?.taskId)
+                  .filter((member) => member.id !== handedOutBy.id)
+                  .map((member) => member.name),
+              ),
         ),
         // Say who is talking: a member's session must not take a hand-off for the user's words.
         heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
