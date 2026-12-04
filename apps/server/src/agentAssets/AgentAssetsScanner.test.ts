@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Tests the scanner's read-only disk walk.
-import { ProjectId, type AgentAssetsProjectRoot } from "@t3tools/contracts";
+import { AgentAssetsError, ProjectId, type AgentAssetsProjectRoot } from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as AgentAssetsScanner from "./AgentAssetsScanner.ts";
+import { listLibrarySkills } from "./SkillLibrary.ts";
 
 const createdRoots: string[] = [];
 
@@ -44,6 +45,10 @@ afterEach(async () => {
     createdRoots.splice(0).map((root) => NodeFSP.rm(root, { recursive: true, force: true })),
   );
 });
+
+// A local folder spelled as a network path, so the test never contacts a host.
+const networkSpelling = (root: string) =>
+  Effect.map(HostProcess.isWindows, (isWindows) => (isWindows ? `\\\\?\\${root}` : `//${root}`));
 
 describe("scanAgentAssets", () => {
   it("lists only the app library's skills", async () => {
@@ -131,10 +136,6 @@ describe("AgentAssetsScanner.scan", () => {
     return root;
   }
 
-  // A local folder spelled as a network path, so the test never contacts a host.
-  const networkSpelling = (root: string) =>
-    Effect.map(HostProcess.isWindows, (isWindows) => (isWindows ? `\\\\?\\${root}` : `//${root}`));
-
   const scanProjects = (
     knownWorkspaceRoots: ReadonlyArray<string>,
     projectRoots: ReadonlyArray<AgentAssetsProjectRoot>,
@@ -201,6 +202,129 @@ describe("AgentAssetsScanner.scan", () => {
       );
 
       expect(names).toEqual(["share"]);
+    }),
+  );
+});
+
+describe("AgentAssetsScanner.installSkill", () => {
+  const projectSkills = (root: string) => NodePath.join(root, ".claude", "skills");
+
+  async function writeSkillAt(
+    skillsDirectory: string,
+    folder: string,
+    name: string,
+  ): Promise<string> {
+    const directory = NodePath.join(skillsDirectory, folder);
+    await writeFile(NodePath.join(directory, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    return directory;
+  }
+
+  const install = (
+    homeDirectory: string,
+    dataDirectory: string,
+    knownWorkspaceRoots: ReadonlyArray<string>,
+    directory: string,
+  ) =>
+    Effect.flatMap(AgentAssetsScanner.AgentAssetsScanner, (scanner) =>
+      scanner.installSkill(directory),
+    ).pipe(
+      Effect.provide(
+        AgentAssetsScanner.makeLayer({ homeDirectory, dataDirectory }).pipe(
+          Layer.provide(
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              listShells: () =>
+                Effect.succeed(
+                  knownWorkspaceRoots.map((workspaceRoot, index) => ({
+                    id: ProjectId.make(`project-${index + 1}`),
+                    title: `Project ${index + 1}`,
+                    workspaceRoot,
+                    defaultModelSelection: null,
+                    scripts: [],
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    updatedAt: "2026-01-01T00:00:00.000Z",
+                  })),
+                ),
+            }),
+          ),
+        ),
+      ),
+    );
+
+  it.effect("installs a skill the scanner reported for a registered project", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const skill = yield* Effect.promise(() =>
+        writeSkillAt(projectSkills(project), "alpha", "Alpha"),
+      );
+
+      const result = yield* install(home, dataDirectory, [project], `${skill}${NodePath.sep}`);
+
+      expect(result.skills.map((candidate) => candidate.slug)).toContain("alpha");
+      expect(
+        (yield* Effect.promise(() => listLibrarySkills(dataDirectory))).map((entry) => entry.name),
+      ).toEqual(["alpha"]);
+    }),
+  );
+
+  it.effect("installs a project skill that lives on a network share", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      yield* Effect.promise(() => writeSkillAt(projectSkills(project), "shared", "Shared"));
+      const share = yield* networkSpelling(project);
+      const shareSkill = NodePath.join(share, ".claude", "skills", "shared");
+
+      const result = yield* install(home, dataDirectory, [share], shareSkill);
+
+      expect(result.skills.map((candidate) => candidate.slug)).toContain("shared");
+    }),
+  );
+
+  it.effect("refuses a local folder the environment did not offer", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const loose = yield* Effect.promise(() => makeRoot());
+      const skill = yield* Effect.promise(() => writeSkillAt(loose, "loose", "Loose"));
+
+      const error = yield* install(home, dataDirectory, [], skill).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(AgentAssetsError);
+      expect(yield* Effect.promise(() => listLibrarySkills(dataDirectory))).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses a network folder the environment did not offer", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const loose = yield* Effect.promise(() => makeRoot());
+      yield* Effect.promise(() => writeSkillAt(loose, "loose", "Loose"));
+      const madeUp = yield* networkSpelling(loose);
+      const skill = NodePath.join(madeUp, "loose");
+
+      const error = yield* install(home, dataDirectory, [], skill).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(AgentAssetsError);
+      expect(yield* Effect.promise(() => listLibrarySkills(dataDirectory))).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses a folder inside a registered project but outside its skills directory", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const skill = yield* Effect.promise(() =>
+        writeSkillAt(NodePath.join(project, "docs"), "secret", "Secret"),
+      );
+
+      const error = yield* install(home, dataDirectory, [project], skill).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(AgentAssetsError);
     }),
   );
 });
