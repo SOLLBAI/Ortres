@@ -66,7 +66,7 @@ function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn()) {
   );
 }
 
-it("shows a recently deleted team with a countdown and undo", async () => {
+it("keeps recently deleted teams folded at the bottom, with a countdown and undo", async () => {
   const onUndoDelete = vi.fn();
   await using screen = await render(
     <AgentsConversationList
@@ -88,8 +88,12 @@ it("shows a recently deleted team with a countdown and undo", async () => {
     />,
   );
 
-  expect(screen.getByText("Recently deleted")).not.toBeNull();
-  expect(screen.getByText("Development Team")).not.toBeNull();
+  // Folded under the list until its arrow opens it.
+  const toggle = screen.getByRole("button", { name: /Recently deleted/ });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("Development Team").query()).toBeNull();
+  await userEvent.click(toggle);
+  await expect.element(screen.getByText("Development Team")).toBeVisible();
   expect(screen.getByText(/Deletes in /)).not.toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(onUndoDelete).toHaveBeenCalledWith("dev");

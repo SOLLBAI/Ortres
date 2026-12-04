@@ -2,6 +2,7 @@ import { T, useGT } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
+  ChevronUpIcon,
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
@@ -92,6 +93,7 @@ export function AgentsConversationList({
   // Teams start expanded, like project folders in the chat sidebar; the row arrow folds one.
   const [collapsedTeams, setCollapsedTeams] = useState<ReadonlySet<string>>(() => new Set());
   const [now, setNow] = useState(() => Date.now());
+  const [deletedOpen, setDeletedOpen] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- countdown follows the stored deletion timestamp, not a timer held in memory
   useEffect(() => {
@@ -221,7 +223,7 @@ export function AgentsConversationList({
           }
         }}
       >
-        {visible.length === 0 && deletedRows.length === 0 ? (
+        {visible.length === 0 ? (
           <div className="px-2 py-8 text-center">
             <UsersIcon className="mx-auto size-6 text-muted-foreground" />
             <p className="mt-2 text-xs font-medium">
@@ -362,60 +364,75 @@ export function AgentsConversationList({
             );
           })
         )}
-        {deletedRows.length === 0 ? null : (
-          <div className="mt-2 border-t border-border pt-2">
-            <p className="px-2 pb-1 text-4xs uppercase tracking-widest text-muted-foreground">
-              <T>Recently deleted</T>
-            </p>
-            {deletedRows.map((row) => {
-              const remaining = deletionRemainingMs(row, now);
-              const expired = isGroupDeletionExpired(row, now);
-              return (
-                <div
-                  key={row.key}
-                  className="mb-0.5 flex items-center gap-2 rounded-lg px-2 py-2 opacity-60"
-                >
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                    onClick={() => onSelect(row)}
-                  >
-                    <AgentAvatar
-                      name={row.name}
-                      color={row.color}
-                      avatar={row.avatar}
-                      square={row.kind === "group"}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-xs font-medium text-foreground">
-                        {row.name}
-                      </span>
-                      <span className="block truncate text-3xs text-muted-foreground">
-                        {expired ? (
-                          <T>Awaiting permanent deletion</T>
-                        ) : (
-                          gt("Deletes in {time}", { time: formatDeletionCountdown(remaining) })
-                        )}
-                      </span>
-                    </span>
-                  </button>
-                  {expired || onUndoDelete === undefined ? null : (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        onUndoDelete(row.id);
-                      }}
-                    >
-                      <T>Undo</T>
-                    </Button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
       </div>
+      {deletedRows.length === 0 ? null : (
+        // Pinned under the list, folded by default: deleted teams wait here until they purge.
+        <div className="shrink-0 border-t border-border p-1.5">
+          <button
+            type="button"
+            aria-expanded={deletedOpen}
+            className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-4xs font-medium uppercase tracking-widest text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+            onClick={() => setDeletedOpen((open) => !open)}
+          >
+            <Trash2Icon className="size-3" />
+            <T>Recently deleted</T>
+            <span className="tabular-nums">{deletedRows.length}</span>
+            <ChevronUpIcon
+              className={cn("ms-auto size-3.5 transition-transform", deletedOpen && "rotate-180")}
+            />
+          </button>
+          {deletedOpen ? (
+            <div className="mt-1 max-h-56 overflow-y-auto">
+              {deletedRows.map((row) => {
+                const remaining = deletionRemainingMs(row, now);
+                const expired = isGroupDeletionExpired(row, now);
+                return (
+                  <div
+                    key={row.key}
+                    className="mb-0.5 flex items-center gap-2 rounded-lg px-2 py-2 opacity-60"
+                  >
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      onClick={() => onSelect(row)}
+                    >
+                      <AgentAvatar
+                        name={row.name}
+                        color={row.color}
+                        avatar={row.avatar}
+                        square={row.kind === "group"}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium text-foreground">
+                          {row.name}
+                        </span>
+                        <span className="block truncate text-3xs text-muted-foreground">
+                          {expired ? (
+                            <T>Awaiting permanent deletion</T>
+                          ) : (
+                            gt("Deletes in {time}", { time: formatDeletionCountdown(remaining) })
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                    {expired || onUndoDelete === undefined ? null : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          onUndoDelete(row.id);
+                        }}
+                      >
+                        <T>Undo</T>
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      )}
     </aside>
   );
 }
