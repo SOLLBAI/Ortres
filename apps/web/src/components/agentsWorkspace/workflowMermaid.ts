@@ -38,14 +38,25 @@ const HEADER = /^(flowchart|graph)\b/i;
 // id, optional shape with label: A, A[Label], A(Label), A{Label}, A([Label]), A[[Label]], A((Label))
 const NODE =
   /^([A-Za-z0-9_][\w-]*)\s*(?:(\[\[|\(\(|\(\[|\[|\(|\{)\s*"?([^\])}"]*?)"?\s*(?:\]\]|\)\)|\]\)|\]|\)|\}))?$/;
-// arrows, optionally with an inline label: -->, -.->, ==>, ---, -- label -->, -->|label|
+// arrows, optionally with an inline label: -->, <-->, ---, -- label -->, -->|label|, and the
+// older -.-> and ==> styles
 const ARROW =
-  /\s*(?:(--|-\.|==)\s+([^|>-][^>]*?)\s+(-->|\.->|==>)|(-->|-\.->|==>|---)(?:\s*\|([^|]*)\|)?)\s*/;
+  /\s*(?:(--|-\.|==)\s+([^|>-][^>]*?)\s+(-->|\.->|==>)|(<-->|-->|-\.->|==>|---)(?:\s*\|([^|]*)\|)?)\s*/;
 
-function kindOfArrow(arrow: string): EdgeKind {
+// What a link means is written on its label, in words (`-->|reports to|`), as Mermaid diagrams
+// usually do. Older diagrams used the arrow's style instead; those still read the same.
+const RESULT_WORDS = /\b(report|result|return|repl(y|ies)|answer|hands? back)|kết quả|báo/i;
+const DEPENDENCY_WORDS = /\b(then|after|before|waits?|blocks|unblocks|depends)\b|sau đó|chờ/i;
+const TALK_WORDS = /\b(talks?|chats?|discuss(es)?)\b|trao đổi/i;
+
+function kindOfArrow(arrow: string, label: string | undefined): EdgeKind {
   if (arrow.includes(".")) return "dependency";
   if (arrow.includes("=")) return "result";
-  if (arrow === "---") return "communication";
+  if (arrow === "---" || arrow === "<-->") return "communication";
+  const words = label ?? "";
+  if (RESULT_WORDS.test(words)) return "result";
+  if (DEPENDENCY_WORDS.test(words)) return "dependency";
+  if (TALK_WORDS.test(words)) return "communication";
   return "delegation";
 }
 
@@ -54,14 +65,13 @@ function maxLoopsOf(label: string | undefined): number | undefined {
   return match === null ? undefined : Number(match[1]);
 }
 
+// "on failure", "if approved", or the bare condition an older label held.
 function conditionOf(label: string | undefined): EdgeCondition {
-  const value = (label ?? "")
-    .replace(/\bmax\s*\d{1,3}\b/i, "")
-    .trim()
-    .toLowerCase();
-  return (CONDITIONS as ReadonlyArray<string>).includes(value)
-    ? (value as EdgeCondition)
-    : "always";
+  const value = (label ?? "").toLowerCase();
+  if (/\bfail(ure|s|ed)?\b/.test(value)) return "failure";
+  if (/\bapprov(al|ed|es)\b/.test(value)) return "approval";
+  if (/\bsucce(ss|eds)\b/.test(value)) return "success";
+  return CONDITIONS.find((condition) => value.trim() === condition) ?? "always";
 }
 
 function parseNode(raw: string, nodes: Map<string, MermaidNode>): string | null {
@@ -77,8 +87,10 @@ function parseNode(raw: string, nodes: Map<string, MermaidNode>): string | null 
 }
 
 /**
- * Reads a Mermaid flowchart. Arrows: --> delegation, -.-> dependency, ==> result, --- talk;
- * |success|, |failure|, |approval| set the condition. Unreadable lines are reported, not fatal.
+ * Reads a Mermaid flowchart. A link's label says what it means: `-->|delegates|`,
+ * `-->|reports to|`, `-->|then|` (the target waits), `<-->|talks|`; "on failure", "on success",
+ * "on approval" and "max N" set its condition and loop cap. The older arrow styles (-.-> waits,
+ * ==> reports, --- talks) still work. Unreadable lines are reported, not fatal.
  */
 export function parseMermaidWorkflow(source: string): ParsedMermaid {
   const nodes = new Map<string, MermaidNode>();
@@ -118,7 +130,7 @@ export function parseMermaidWorkflow(source: string): ParsedMermaid {
       const label = match[2] ?? match[5];
       const maxLoops = maxLoopsOf(label);
       arrows.push({
-        kind: kindOfArrow(arrow),
+        kind: kindOfArrow(arrow, label),
         condition: conditionOf(label),
         ...(maxLoops === undefined ? {} : { maxLoops }),
       });
@@ -140,9 +152,17 @@ export function parseMermaidWorkflow(source: string): ParsedMermaid {
   return { nodes: [...nodes.values()], links, prompts, errors };
 }
 
+/** A readable node id from the agent's name: "Kilo Code 3" -> kilo_code_3, "Quản lý" -> quan_ly. */
 function mermaidId(agent: WorkspaceAgent, used: Set<string>): string {
-  const base = agent.name.replace(/[^A-Za-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || "agent";
-  let id = /^[A-Za-z_]/.test(base) ? base : `a_${base}`;
+  const slug = agent.name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  const base = slug === "" ? "member" : /^[a-z]/.test(slug) ? slug : `member_${slug}`;
+  let id = base;
   for (let suffix = 2; used.has(id); suffix += 1) id = `${base}_${suffix}`;
   used.add(id);
   return id;
@@ -152,11 +172,12 @@ function escapeLabel(label: string): string {
   return label.replace(/["[\]{}()|]/g, " ").trim() || "agent";
 }
 
-const ARROWS: Record<EdgeKind, string> = {
-  delegation: "-->",
-  dependency: "-.->",
-  result: "==>",
-  communication: "---",
+// Mermaid syntax that parseMermaidWorkflow reads back, not UI copy.
+const LINKS: Record<EdgeKind, { readonly arrow: string; readonly words: ReadonlyArray<string> }> = {
+  delegation: { arrow: "-->", words: ["delegates"] },
+  dependency: { arrow: "-->", words: ["then"] },
+  result: { arrow: "-->", words: ["reports", "to"] },
+  communication: { arrow: "<-->", words: ["talks"] },
 };
 
 /** Writes the agents and links as a Mermaid flowchart (left to right). */
@@ -174,12 +195,13 @@ export function workflowToMermaid(
     const from = ids.get(edge.source);
     const to = ids.get(edge.target);
     if (from === undefined || to === undefined) continue;
-    const words = [
-      ...(edge.condition === "always" ? [] : [edge.condition]),
-      ...(edge.maxLoops === undefined ? [] : [`max ${edge.maxLoops}`]),
-    ];
-    const label = words.length === 0 ? "" : `|${words.join(" ")}|`;
-    lines.push(`  ${from} ${ARROWS[edge.kind]}${label} ${to}`);
+    const link = LINKS[edge.kind];
+    const label = [
+      ...link.words,
+      ...(edge.condition === "always" ? [] : [`on ${edge.condition}`]),
+    ].join(" ");
+    const loops = edge.maxLoops === undefined ? "" : `, max ${edge.maxLoops}`;
+    lines.push(`  ${from} ${link.arrow}|${label}${loops}| ${to}`);
   }
   for (const agent of agents) {
     const instructions = agent.instructions.trim();
