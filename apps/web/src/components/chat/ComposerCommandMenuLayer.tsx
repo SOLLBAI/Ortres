@@ -48,9 +48,10 @@ export function ComposerCommandMenuLayer(props: {
       const rect = (mainSurface ?? form ?? anchor).getBoundingClientRect();
       const rootFontSizePx =
         Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
-      const drawerInsetRem = Number.parseFloat(
+      const parsedDrawerInsetRem = Number.parseFloat(
         window.getComputedStyle(form ?? anchor).getPropertyValue("--chat-composer-drawer-inset"),
       );
+      const drawerInsetRem = Number.isFinite(parsedDrawerInsetRem) ? parsedDrawerInsetRem : 0;
       const drawerInset = drawerInsetRem * rootFontSizePx;
       const width = rect.width - drawerInset * 2;
       if (width <= 0) {

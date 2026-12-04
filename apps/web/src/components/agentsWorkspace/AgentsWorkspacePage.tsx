@@ -22,6 +22,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
@@ -175,6 +176,11 @@ function AgentsWorkspaceLayout() {
     selectConversation,
   } = useAgentsWorkspaceContext();
   const state = workspace.state;
+  const providers = useEnvironmentProviders().get(project.environmentId) ?? [];
+  const showSkillsInSlashMenu = useEnvironmentSettings(
+    project.environmentId,
+    (settings) => settings.showSkillsInSlashMenu,
+  );
   const isDeleted = activeGroup !== null && isGroupDeleted(activeGroup);
   const deletedExpired = isDeleted && activeGroup !== null && isGroupDeletionExpired(activeGroup);
   const visibleState = visibleWorkspaceState(state);
@@ -593,7 +599,12 @@ function AgentsWorkspaceLayout() {
                           }
                     }
                     onApplyMermaid={isGroup && !isDeleted ? applyTeamMermaid : undefined}
+                    onTaggedAgentChange={isDeleted ? undefined : (id) => workspace.selectOnly(id)}
                     readOnly={isDeleted}
+                    providers={providers}
+                    environmentId={project.environmentId}
+                    gitCwd={project.workspaceRoot}
+                    showSkillsInSlashMenu={showSkillsInSlashMenu}
                   />
                 </>
               ) : null}

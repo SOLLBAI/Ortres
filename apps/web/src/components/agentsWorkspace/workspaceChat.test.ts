@@ -84,6 +84,12 @@ describe("workspace chat logic", () => {
     expect(
       routeMention("@Backend Agent ship the API", [lead, backend, backendOps], lead.id),
     ).toEqual({ targetAgentId: "backend", mention: "Backend Agent" });
+    const alpha = agent("alpha", "Alpha", "Backend Agent", "idle");
+    const bravo = agent("bravo", "Bravo", "Frontend Agent", "idle");
+    expect(routeMention("@Alpha then @Bravo", [alpha, bravo], lead.id)).toEqual({
+      targetAgentId: "alpha",
+      mention: "Alpha",
+    });
     expect(routeMention("How is it going?", [lead, backend, backendOps], lead.id)).toEqual({
       targetAgentId: "lead",
       mention: null,
