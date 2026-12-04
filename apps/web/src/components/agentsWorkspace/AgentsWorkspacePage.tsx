@@ -45,6 +45,7 @@ import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
 import { startAgents } from "./orchestration";
 import { TeamSessionPane } from "./TeamSessionPane";
+import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
 import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
@@ -393,7 +394,8 @@ function AgentsWorkspaceLayout() {
     if (isGroup && activeGroup !== null) {
       const route = routeMention(text, members, leader?.id ?? null);
       if (route.targetAgentId !== null) {
-        void workspace.sendGroupRequest({
+        // Waits the team's reply delay so several short messages go out as one request.
+        workspace.queueGroupMessage({
           groupId: activeGroup.id,
           agentId: route.targetAgentId,
           text,
@@ -674,6 +676,22 @@ function AgentsWorkspaceLayout() {
                     environmentId={project.environmentId}
                     gitCwd={project.workspaceRoot}
                     showSkillsInSlashMenu={showSkillsInSlashMenu}
+                    replyDelay={
+                      isGroup && activeGroup !== null && !isDeleted
+                        ? {
+                            seconds: replyDelaySeconds(activeGroup),
+                            onChange: (replyDelaySeconds) => {
+                              workspace.updateGroup(activeGroup.id, { replyDelaySeconds });
+                              // "Right away" also sends what is already waiting.
+                              if (replyDelaySeconds === 0) {
+                                workspace.flushGroupBatches(activeGroup.id);
+                              }
+                            },
+                            deadline: groupBatchDeadline(workspace.state, activeGroup),
+                            onSendNow: () => workspace.flushGroupBatches(activeGroup.id),
+                          }
+                        : undefined
+                    }
                     deputyMode={
                       isGroup && activeGroup?.ownerIsUser === true && !isDeleted
                         ? {

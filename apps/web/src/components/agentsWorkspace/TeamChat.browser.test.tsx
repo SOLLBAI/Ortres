@@ -233,3 +233,57 @@ it("puts a message's time under its bubble", async () => {
   const stamp = screen.getByText(time).element();
   expect(bubble.compareDocumentPosition(stamp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+it("shows waiting messages with a countdown and sends them on Send now", async () => {
+  const deputy = createAgent({ name: "Deputy" });
+  const onSendNow = vi.fn();
+  // A fixed clock, so the countdown reads the same on any runner.
+  const now = Date.parse("2026-01-01T10:00:00.000Z");
+  vi.setSystemTime(now);
+  const at = new Date(now).toISOString();
+
+  await using screen = await render(
+    <div className="flex h-[560px] w-[720px] flex-col">
+      <TeamChat
+        members={[deputy]}
+        leader={deputy}
+        messages={[
+          {
+            id: "m1",
+            role: "user",
+            text: "make a landing page",
+            at,
+            recipientId: deputy.id,
+            pending: true,
+          },
+          {
+            id: "m2",
+            role: "user",
+            text: "dark theme please",
+            at,
+            recipientId: deputy.id,
+            pending: true,
+          },
+        ]}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+        environmentId={environmentId}
+        gitCwd="/workspace"
+        replyDelay={{
+          seconds: 60,
+          onChange: () => {},
+          deadline: now + 42_000,
+          onSendNow,
+        }}
+      />
+    </div>,
+  );
+
+  await expect.element(page.getByText(/Gathering your messages · sending in 0:42/)).toBeVisible();
+  await expect.element(page.getByText(/Waiting to send/).first()).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Reply after: 1 min/ })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Send now" }));
+  expect(onSendNow).toHaveBeenCalledOnce();
+  vi.useRealTimers();
+});

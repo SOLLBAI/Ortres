@@ -39,6 +39,11 @@ export function startGroupRequest(
      * that runs.
      */
     readonly handoff?: { readonly fromAgentId: string; readonly taskId: string };
+    /**
+     * Messages already in the chat that this request sends together (see replyBatching); they
+     * become the request instead of a new message. `requestId` is the last one's id.
+     */
+    readonly batchedMessageIds?: ReadonlyArray<string>;
   },
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
@@ -100,11 +105,20 @@ export function startGroupRequest(
     ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
     ...(input.turnMessageId === undefined ? {} : { turnMessageId: input.turnMessageId }),
   };
+  const batched = new Set(input.batchedMessageIds ?? []);
+  const log = started.messages[input.groupId] ?? [];
   return {
     ...started,
     messages: {
       ...started.messages,
-      [input.groupId]: [...(started.messages[input.groupId] ?? []), message],
+      [input.groupId]:
+        batched.size === 0
+          ? [...log, message]
+          : log.map((existing) => {
+              if (!batched.has(existing.id)) return existing;
+              const { pending: _pending, ...sent } = existing;
+              return { ...sent, recipientId: agent.id, requestId: input.requestId };
+            }),
     },
     groupRequests: [...(started.groupRequests ?? []), request],
     updatedAt: input.at,

@@ -40,6 +40,7 @@ import { insertTeamCommand } from "./teamCommandInsertion";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
+import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
@@ -68,6 +69,7 @@ export function TeamChat({
   gitCwd,
   showSkillsInSlashMenu = true,
   deputyMode,
+  replyDelay,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -90,6 +92,16 @@ export function TeamChat({
     | {
         readonly value: DeputyDecisionPolicy;
         readonly onChange: (policy: DeputyDecisionPolicy) => void;
+      }
+    | undefined;
+  /** How long the team waits to gather your messages, and when the waiting ones go out. */
+  replyDelay?:
+    | {
+        readonly seconds: number;
+        readonly onChange: (seconds: number) => void;
+        /** When the waiting messages are sent (ms since epoch); null when none wait. */
+        readonly deadline: number | null;
+        readonly onSendNow: () => void;
       }
     | undefined;
 }) {
@@ -348,12 +360,14 @@ export function TeamChat({
                         )}
                       </div>
                       <p className="mt-0.5 text-end text-4xs text-muted-foreground">
-                        {recipient !== null
-                          ? gt("to @{name} · {time}", {
-                              name: recipient.name,
-                              time: formatTime(message.at),
-                            })
-                          : formatTime(message.at)}
+                        {message.pending === true
+                          ? gt("Waiting to send · {time}", { time: formatTime(message.at) })
+                          : recipient !== null
+                            ? gt("to @{name} · {time}", {
+                                name: recipient.name,
+                                time: formatTime(message.at),
+                              })
+                            : formatTime(message.at)}
                       </p>
                     </div>
                   </div>
@@ -480,6 +494,9 @@ export function TeamChat({
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
+        {replyDelay === undefined || replyDelay.deadline === null ? null : (
+          <PendingRepliesBar deadline={replyDelay.deadline} onSendNow={replyDelay.onSendNow} />
+        )}
         <DeferredComposerCommandMenuLayer open={commandPanelOpen} anchor={composerElement}>
           {commandHintVisible ? (
             <div className="rounded-xl border border-border bg-popover px-3 py-2.5 text-xs text-muted-foreground shadow-md">
@@ -682,6 +699,13 @@ export function TeamChat({
           </Button>
         </div>
         <div className="mt-0.5 flex items-center gap-2">
+          {replyDelay === undefined ? null : (
+            <ReplyDelayMenu
+              value={replyDelay.seconds}
+              onChange={replyDelay.onChange}
+              disabled={readOnly}
+            />
+          )}
           {deputyMode === undefined ? null : (
             <DeputyModeMenu
               value={deputyMode.value}
