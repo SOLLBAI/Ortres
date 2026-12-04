@@ -40,10 +40,8 @@ import {
 } from "./teamDeletion";
 import {
   finalizeGroupRequests,
-  MAX_HANDOFF_DEPTH,
-  finishedRound,
   handoffTurnText,
-  resultsTurnText,
+  repliesTurnText,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
@@ -563,8 +561,10 @@ export function useAgentsWorkspace(input: {
         group,
         members,
         edges: current.edges,
-        text:
+        text: repliesTurnText(
+          agent.pendingReplies,
           handedOutBy === undefined ? input.text : handoffTurnText(handedOutBy.name, input.text),
+        ),
         firstTurn,
         previousRosterKey: agent.sessionRosterKey,
       });
@@ -752,30 +752,6 @@ export function useAgentsWorkspace(input: {
           depth: task.depth ?? 1,
         });
       }
-      // The last result of a hand-off round goes back to the agent that handed the work out,
-      // all results in one turn; its answer is what the team chat shows next.
-      const handedOff = next.tasks.find((task) => task.id === request.handoffTaskId);
-      if (handedOff?.roundId === undefined) return;
-      const round = finishedRound(next, handedOff.roundId);
-      const assigner = (next.groupRequests ?? []).find(
-        (candidate) => candidate.id === handedOff.roundId,
-      );
-      if (round === null || assigner === undefined) return;
-      const depth = (handedOff.depth ?? 1) + 1;
-      if (depth > MAX_HANDOFF_DEPTH) return;
-      void sendGroupRequest({
-        groupId: request.groupId,
-        agentId: assigner.agentId,
-        text: resultsTurnText(
-          round.map((task) => ({
-            name: next.agents.find((agent) => agent.id === task.agentId)?.name ?? task.agentId,
-            ok: task.status === "completed",
-            text: task.result,
-          })),
-        ),
-        depth,
-        hidden: true,
-      });
     },
     [sendGroupRequest],
   );

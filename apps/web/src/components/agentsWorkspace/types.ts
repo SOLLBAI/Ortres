@@ -31,6 +31,8 @@ export interface WorkspaceAgent {
   readonly sessionRosterKey?: string;
   /** Its session thread carries the team tag, so the chat page's sidebar leaves it out. */
   readonly sessionTagged?: boolean;
+  /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */
+  readonly pendingReplies?: ReadonlyArray<{ readonly fromName: string; readonly text: string }>;
   readonly instructions: string;
   readonly status: AgentStatus;
   readonly progress: number;
@@ -102,8 +104,6 @@ export interface WorkspaceTask {
   readonly result: string;
   /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
   readonly assignedBy?: string;
-  /** The assigner's request that handed this out; its results go back together, in one turn. */
-  readonly roundId?: string;
   /** How many hand-offs deep this task is from the user's message (see MAX_HANDOFF_DEPTH). */
   readonly depth?: number;
 }
@@ -115,8 +115,7 @@ export interface WorkspaceMessage {
   readonly at: string;
   readonly senderId?: string | null;
   readonly recipientId?: string | null;
-  /** "task": a hand-off card; "result": a member's answer to a hand-off, shown folded. */
-  readonly kind?: "text" | "task" | "result";
+  readonly kind?: "text" | "task";
   readonly taskId?: string;
   /** Links a final group answer to the user request that asked for it. */
   readonly requestId?: string;

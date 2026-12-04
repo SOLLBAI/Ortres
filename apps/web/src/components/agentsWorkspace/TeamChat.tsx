@@ -40,10 +40,9 @@ import { insertTeamCommand } from "./teamCommandInsertion";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
-import { HandoffResult } from "./HandoffResult";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
-import { isGroupVisibleMessage, workspaceMessageText } from "./groupChat";
+import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
 
 function formatTime(value: string): string {
@@ -124,7 +123,14 @@ export function TeamChat({
   const mentionTarget = routeMention(draft, members, leader?.id ?? null);
   const byId = new Map(members.map((member) => [member.id, member]));
   // Work stays in the agent session: the group only shows the request and its one final answer.
-  const visibleMessages = messages.filter(isGroupVisibleMessage);
+  // An agent's reply that only handed work out shows as its hand-off messages, not as a bubble.
+  const visibleMessages = messages.filter(
+    (message) =>
+      isGroupVisibleMessage(message) &&
+      (message.role !== "agent" ||
+        message.kind === "task" ||
+        withoutTaskBlocks(workspaceMessageText(message.text)).length > 0),
+  );
   const { attach: attachChatLog, ...chatScroll } = useChatScroll({
     count: visibleMessages.length,
     lastIsOwn: visibleMessages[visibleMessages.length - 1]?.role === "user",
@@ -374,16 +380,6 @@ export function TeamChat({
                   </div>
                 );
               }
-              if (message.kind === "result") {
-                return (
-                  <HandoffResult
-                    key={message.id}
-                    sender={sender}
-                    text={workspaceMessageText(message.text)}
-                    time={formatTime(message.at)}
-                  />
-                );
-              }
               if (message.kind === "task") {
                 return (
                   <button
@@ -426,6 +422,13 @@ export function TeamChat({
                   <div className="min-w-0 flex-1">
                     <span className="block truncate text-3xs font-semibold">
                       {sender?.name ?? gt("Agent")}
+                      {recipient === null ? null : (
+                        // Who it is talking to, like a reply in a group chat.
+                        <span className="font-normal text-muted-foreground">
+                          {" "}
+                          {gt("→ @{name}", { name: recipient.name })}
+                        </span>
+                      )}
                     </span>
                     {repliedTo === undefined ? null : (
                       <div className="mt-1 line-clamp-2 rounded-lg border-s-2 border-primary/40 bg-background/70 px-2 py-1 text-4xs text-muted-foreground">
@@ -435,7 +438,7 @@ export function TeamChat({
                     <div className="mt-0.5 min-w-0 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
                       {/* Answers come from real sessions in markdown; render them like the chat page. */}
                       <ChatMarkdown
-                        text={workspaceMessageText(message.text)}
+                        text={withoutTaskBlocks(workspaceMessageText(message.text))}
                         cwd={gitCwd}
                         environmentId={environmentId}
                         isStreaming={false}

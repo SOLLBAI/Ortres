@@ -59,17 +59,18 @@ export function startGroupRequest(
   // startAgents titles the task from currentTask, so claim the request before starting.
   const claimed: AgentsWorkspaceState = {
     ...state,
-    agents: state.agents.map((candidate) =>
-      candidate.id === agent.id
-        ? {
-            ...candidate,
-            status: "idle" as const,
-            progress: 0,
-            currentTask: input.text,
-            ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-          }
-        : candidate,
-    ),
+    agents: state.agents.map((candidate) => {
+      if (candidate.id !== agent.id) return candidate;
+      // Replies it was waiting to hear go into this turn's text (see repliesTurnText).
+      const { pendingReplies: _heard, ...rest } = candidate;
+      return {
+        ...rest,
+        status: "idle" as const,
+        progress: 0,
+        currentTask: input.text,
+        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+      };
+    }),
     // startAgents adds a task unless one is running, so the handed-out task starts running here.
     tasks: state.tasks.map((task) =>
       task.id === input.handoff?.taskId ? { ...task, status: "running" as const } : task,
@@ -88,10 +89,10 @@ export function startGroupRequest(
           visibility: input.hidden === true ? "session" : "group",
         }
       : {
+          // The assigner's message to the member, like one person tagging another in a group.
           id: input.requestId,
           role: "agent",
-          kind: "task",
-          text: `@${agent.name}: ${input.text}`,
+          text: `@${agent.name} ${input.text}`,
           at: input.at,
           senderId: input.handoff.fromAgentId,
           recipientId: agent.id,
@@ -265,38 +266,45 @@ function linkedInWorkflow(
   );
 }
 
-/** What a member's session is told when another agent hands it a task (the model reads this). */
+/** What a member's session is told when another agent asks it something in the team chat. */
 export function handoffTurnText(fromName: string, task: string): string {
-  return [`[Task from @${fromName}]`, task, "Reply with the result only."].join("\n");
+  return [
+    `[@${fromName} asked you in the team chat]`,
+    task,
+    `Reply to @${fromName} with the result only.`,
+  ].join("\n");
 }
 
 /**
- * The tasks of an assigner's hand-off round, once every one of them has finished; null while
- * any is still waiting or running. Their results go back to the assigner together.
+ * Replies to an agent's hand-offs that arrived since its last turn, put in front of its next
+ * turn: it hears them like messages it scrolled past, without a model turn of their own.
  */
-export function finishedRound(
-  state: Pick<AgentsWorkspaceState, "tasks">,
-  roundId: string,
-): ReadonlyArray<WorkspaceTask> | null {
-  const round = state.tasks.filter((task) => task.roundId === roundId);
-  if (round.length === 0) return null;
-  return round.every((task) => task.status === "completed" || task.status === "failed")
-    ? round
-    : null;
+export function repliesTurnText(
+  replies: ReadonlyArray<{ readonly fromName: string; readonly text: string }> | undefined,
+  text: string,
+): string {
+  if (replies === undefined || replies.length === 0) return text;
+  return [
+    "[Replies to you in the team chat since your last turn]",
+    ...replies.map((reply) => `@${reply.fromName}:\n${reply.text.trim()}`),
+    text,
+  ].join("\n\n");
 }
 
-/** The turn that brings a round's results back to the agent that handed the work out. */
-export function resultsTurnText(
-  results: ReadonlyArray<{ readonly name: string; readonly ok: boolean; readonly text: string }>,
-): string {
-  return [
-    "[Results from your hand-offs]",
-    ...results.map(
-      (result) =>
-        `@${result.name}${result.ok ? "" : " (failed)"}:\n${result.text.trim() || "(no answer)"}`,
-    ),
-    "If the work is done, reply with the final result for the user, without a ```tasks block. Hand off again only for concrete work that is still missing.",
-  ].join("\n\n");
+/**
+ * A reply's text without its hand-off blocks: each `@name: task` line is posted as its own
+ * message, so the chat would otherwise show the work twice.
+ */
+export function withoutTaskBlocks(text: string): string {
+  return text
+    .replace(/```([^\n`]*)\n([\s\S]*?)```/g, (block, lang: string, body: string) => {
+      const tag = lang.trim().toLowerCase();
+      const handOff =
+        (tag === "tasks" || tag === "task" || tag === "") && /^\s*(?:[-*]\s*)?@[^:]+:/m.test(body);
+      return handOff ? "" : block;
+    })
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 /** The parts of a thread projection that decide whether a session answered a turn. */
@@ -464,22 +472,23 @@ export function settleGroupRequest(
           finishedAt: null,
           result: "",
           assignedBy: request.agentId,
-          roundId: request.id,
           depth,
         }));
+  // A member answering a hand-off replies to whoever asked, like a person in a group chat.
+  const handOff = state.tasks.find((task) => task.id === request.handoffTaskId);
+  const askedBy = handOff?.assignedBy ?? null;
+  const replier = state.agents.find((candidate) => candidate.id === request.agentId);
   const final: WorkspaceMessage = {
     id: input.newId(),
     role: "agent",
     text: input.text,
     at: input.at,
     senderId: request.agentId,
-    recipientId: null,
+    recipientId: askedBy,
     requestId: request.messageId,
     replyToId: request.messageId,
     visibility: "group",
     final: true,
-    // A member's answer to a hand-off is its result, shown folded; the team's answer comes after.
-    ...(request.handoffTaskId === undefined ? {} : { kind: "result" as const }),
     ...(autoApply ? { workflowApplied: true } : {}),
   };
   const status = input.succeeded ? ("completed" as const) : ("failed" as const);
@@ -495,6 +504,16 @@ export function settleGroupRequest(
   return {
     ...base,
     agents: base.agents.map((candidate) => {
+      if (candidate.id === askedBy && input.succeeded) {
+        // The asker hears the reply with its next turn, not with a turn of its own.
+        return {
+          ...candidate,
+          pendingReplies: [
+            ...(candidate.pendingReplies ?? []),
+            { fromName: replier?.name ?? "", text: input.text },
+          ],
+        };
+      }
       if (candidate.id !== request.agentId) return candidate;
       const settled = {
         ...candidate,
@@ -634,10 +653,10 @@ function teamRules(input: {
           .join(", ")}.`;
   return [
     "Team rules:",
-    "- Work in your own session; only your final answer is shared with the team.",
+    "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     `- ${reach} Hand off with a \`\`\`tasks block, one \`@name: what to do\` line each.`,
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
-    "- When results come back, finish with the result; hand off again only for concrete missing work.",
+    "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
   ].join("\n");
 }
 
