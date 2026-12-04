@@ -7,6 +7,7 @@ import { ArrowLeftIcon, EyeIcon, MessagesSquareIcon, SquareIcon } from "lucide-r
 import { useThreadProjection } from "~/state/entities";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 import { Button } from "../ui/button";
+import { MemberRequests } from "./MemberRequests";
 import { AgentAvatar } from "./WorkspaceChrome";
 
 const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
@@ -87,6 +88,12 @@ export function TeamSessionPane({
             {() => (
               // Where the composer would be: this session is watched here, not chatted with.
               <div className="chat-composer-lane shrink-0 pb-3">
+                <MemberRequests
+                  className="chat-content-lane mb-2"
+                  environmentId={environmentId}
+                  threadId={agent.threadId}
+                  agentName={agent.name}
+                />
                 <div className="chat-content-lane flex items-center gap-2 rounded-xl border border-dashed border-border bg-muted/40 px-3 py-2 text-3xs text-muted-foreground">
                   <EyeIcon className="size-3.5 shrink-0" />
                   <span className="min-w-0 flex-1">

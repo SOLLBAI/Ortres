@@ -7,7 +7,10 @@ import { render } from "../../../test/render";
 import { TeamSessionPane } from "./TeamSessionPane";
 
 // The pane's own bar is under test; the session's timeline just shows where the composer goes.
-vi.mock("~/state/entities", () => ({ useThreadProjection: () => ({ projection: {} }) }));
+vi.mock("~/state/entities", () => ({
+  useThreadProjection: () => ({ projection: { runtimeRequests: [], turnItems: [] } }),
+}));
+vi.mock("~/state/use-orchestration-command", () => ({ useOrchestrationCommand: () => () => {} }));
 vi.mock("../chat/ReadOnlyThreadTimeline", () => ({
   ReadOnlyThreadTimeline: ({ children }: { children: () => ReactNode }) => children(),
 }));

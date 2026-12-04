@@ -43,6 +43,7 @@ import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
+import { MemberRequests } from "./MemberRequests";
 import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
@@ -542,6 +543,20 @@ export function TeamChat({
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
+        {/* A member whose harness asks something waits until it is answered here. */}
+        {working === undefined || environmentId === undefined
+          ? null
+          : working.members.map(({ requestId, agent }) =>
+              agent.threadId === undefined ? null : (
+                <MemberRequests
+                  key={requestId}
+                  className="mb-2"
+                  environmentId={environmentId}
+                  threadId={agent.threadId}
+                  agentName={agent.name}
+                />
+              ),
+            )}
         {working === undefined ? null : (
           <WorkingMembersBar
             working={working.members}
