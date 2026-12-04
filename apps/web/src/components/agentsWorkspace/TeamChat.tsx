@@ -11,6 +11,7 @@ import { T, useGT } from "gt-react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  CheckIcon,
   ChevronRightIcon,
   ListChecksIcon,
   PaperclipIcon,
@@ -418,7 +419,14 @@ export function TeamChat({
                         headingLevelOffset={2}
                       />
                     </div>
-                    {onApplyMermaid !== undefined && extractMermaidBlock(message.text) !== null ? (
+                    {message.workflowApplied === true ? (
+                      // The deputy's mode let it apply this workflow when the answer arrived.
+                      <p className="mt-1 flex items-center gap-1 text-4xs text-success-foreground">
+                        <CheckIcon className="size-3" />
+                        <T>Applied to the team workflow</T>
+                      </p>
+                    ) : onApplyMermaid !== undefined &&
+                      extractMermaidBlock(message.text) !== null ? (
                       <Button
                         size="xs"
                         variant="outline"

@@ -168,7 +168,17 @@ export function AgentsWorkspaceProvider({
         environmentId={project.environmentId}
         requests={workspace.state.groupRequests ?? []}
         agentNames={agentNames}
-        onSettle={workspace.settleGroupSessionRequest}
+        onSettle={(requestId, outcome) => {
+          // Members a deputy's workflow adds get the first harness, like the Apply button does.
+          const harness = providerOptions[0];
+          workspace.settleGroupSessionRequest(
+            requestId,
+            outcome,
+            harness === undefined
+              ? null
+              : { id: harness.id, label: harness.label, model: harness.models[0] ?? "" },
+          );
+        }}
       />
       {children}
     </AgentsWorkspaceContext.Provider>

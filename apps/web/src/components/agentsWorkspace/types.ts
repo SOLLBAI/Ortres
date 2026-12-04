@@ -113,6 +113,8 @@ export interface WorkspaceMessage {
   readonly final?: boolean;
   /** Session-only messages stay in the agent session and never render in the group. */
   readonly visibility?: "group" | "session";
+  /** The ```mermaid workflow in this answer was applied to the team when it arrived. */
+  readonly workflowApplied?: boolean;
 }
 
 /** A group-channel request whose single final answer is still outstanding. */

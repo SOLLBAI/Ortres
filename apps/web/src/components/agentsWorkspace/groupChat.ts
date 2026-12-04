@@ -5,7 +5,7 @@ import { m } from "~/i18n/messages";
 import { deputyInstructions } from "./deputyPolicy";
 import { startAgents } from "./orchestration";
 import { isGroupDeleted } from "./teamDeletion";
-import { workflowToMermaid } from "./workflowMermaid";
+import { applyMermaidWorkflow, extractMermaidBlock, workflowToMermaid } from "./workflowMermaid";
 import type {
   AgentsWorkspaceState,
   DeputyDecisionPolicy,
@@ -216,11 +216,27 @@ export function settleGroupRequest(
     readonly text: string;
     readonly at: string;
     readonly newId: () => string;
+    /** The harness new members get when an applied workflow adds them. */
+    readonly harness?: {
+      readonly id: string;
+      readonly label: string;
+      readonly model: string;
+    } | null;
   },
 ): AgentsWorkspaceState {
   const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
   if (request === undefined || request.status !== "running") return state;
   const log = state.messages[request.groupId] ?? [];
+  const group = state.groups.find((candidate) => candidate.id === request.groupId);
+  const workflow = extractMermaidBlock(input.text);
+  // Outside "Ask me first", a workflow the deputy draws is applied right away, as it said it
+  // would; otherwise the user applies it from the chat.
+  const autoApply =
+    input.succeeded &&
+    workflow !== null &&
+    group !== undefined &&
+    !isGroupDeleted(group) &&
+    deputyAppliesWorkflows(request.agentId, group);
   const final: WorkspaceMessage = {
     id: input.newId(),
     role: "agent",
@@ -232,16 +248,26 @@ export function settleGroupRequest(
     replyToId: request.messageId,
     visibility: "group",
     final: true,
+    ...(autoApply ? { workflowApplied: true } : {}),
   };
   const status = input.succeeded ? ("completed" as const) : ("failed" as const);
+  const base =
+    autoApply && workflow !== null
+      ? applyMermaidWorkflow(state, {
+          groupId: request.groupId,
+          parentId: request.agentId,
+          code: workflow,
+          harness: input.harness ?? null,
+        })
+      : state;
   return {
-    ...state,
-    agents: state.agents.map((candidate) =>
+    ...base,
+    agents: base.agents.map((candidate) =>
       candidate.id === request.agentId
         ? { ...candidate, status, progress: input.succeeded ? 100 : candidate.progress }
         : candidate,
     ),
-    tasks: state.tasks.map((task) =>
+    tasks: base.tasks.map((task) =>
       task.agentId === request.agentId && (task.status === "running" || task.status === "queued")
         ? {
             ...task,
@@ -252,8 +278,8 @@ export function settleGroupRequest(
           }
         : task,
     ),
-    messages: { ...state.messages, [request.groupId]: [...log, final] },
-    groupRequests: (state.groupRequests ?? []).map((candidate) =>
+    messages: { ...base.messages, [request.groupId]: [...log, final] },
+    groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
         ? { ...candidate, status: input.succeeded ? ("done" as const) : ("failed" as const) }
         : candidate,
@@ -284,6 +310,15 @@ function teamBrief(input: {
   const ids = new Set(everyone.map((member) => member.id));
   const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
   return { roster, workflow: workflowToMermaid(everyone, teamEdges) };
+}
+
+/** Whether this agent is the deputy of a user-led team whose mode lets it apply workflows. */
+function deputyAppliesWorkflows(agentId: string, group: WorkspaceGroup): boolean {
+  return (
+    group.ownerIsUser === true &&
+    group.deputyId === agentId &&
+    (group.decidePolicy ?? "balanced") !== "ask"
+  );
 }
 
 const DEPUTY_POLICIES: ReadonlyArray<DeputyDecisionPolicy> = ["decide", "balanced", "ask"];
@@ -336,6 +371,9 @@ export function sessionTurnText(input: {
     `Team members:\n${brief.roster}`,
     `Current team workflow:\n\`\`\`mermaid\n${brief.workflow}\n\`\`\``,
     WORKFLOW_FORMAT,
+    deputyAppliesWorkflows(agent.id, group)
+      ? "A ```mermaid workflow in your reply is applied to the team canvas as soon as you answer."
+      : "A ```mermaid workflow in your reply is only proposed: the user applies it with a button, so do not say it is applied.",
     ...(rule === null ? [] : [`How you decide (the user set this for the team):\n${rule}`]),
   ];
   if (input.firstTurn) {
