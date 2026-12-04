@@ -13,6 +13,7 @@ function session(
   overrides: Partial<TeamSession> & Pick<TeamSession, "agentId" | "name">,
 ): TeamSession {
   return {
+    threadId: null,
     color: "#5b8cff",
     runtime: "Codex Â· gpt-5",
     status: "running",
@@ -156,22 +157,41 @@ it("collapses and reopens the nested session list", async () => {
   expect(screen.container.textContent).toContain("API login");
 });
 
-it("hides the nested list when no agent is working", async () => {
+it("keeps idle members listed under the team, and hides the list for a team with no members", async () => {
   await using screen = await render(
     list([
       groupRow({
         key: "group:dev",
         id: "dev",
         name: "Development Team",
-        sessions: [],
-        restingCount: 3,
+        sessions: [
+          session({ agentId: "agent-a", name: "Backend" }),
+          session({
+            agentId: "agent-b",
+            name: "QA",
+            status: "idle",
+            taskTitle: null,
+            startedAt: null,
+          }),
+        ],
       }),
+      groupRow({ key: "group:empty", id: "empty", name: "Empty Team", sessions: [] }),
     ]),
   );
 
-  expect(screen.container.textContent).toContain("Development Team");
-  expect(screen.container.textContent).not.toContain("API login");
-  expect(screen.container.querySelector("button[aria-expanded]")).toBeNull();
+  const text = screen.container.textContent ?? "";
+  expect(text).toContain("QA");
+  expect(text).toContain("No session yet");
+  expect(text).toContain("1 running");
+  const dots = [...screen.container.querySelectorAll("[data-activity]")].map((dot) =>
+    dot.getAttribute("data-activity"),
+  );
+  expect(dots).toEqual(["running", "none"]);
+  expect(screen.container.querySelector('[data-activity="running"]')?.className).toContain(
+    "bg-success",
+  );
+  // Only the team with members has a sessions list.
+  expect(screen.container.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
 });
 
 it("shows a tooltip that matches each add button's label without blocking the click", async () => {

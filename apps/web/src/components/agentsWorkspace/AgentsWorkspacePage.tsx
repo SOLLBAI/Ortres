@@ -1,4 +1,6 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, shadcn/no-restyle -- The orchestration workspace derives conversations from live orchestration state. */
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
@@ -27,6 +29,7 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
@@ -164,6 +167,20 @@ function AgentsWorkspaceLayout() {
     // The sessions box lives in the list pane; opening one has to show the chat on phones.
     setMobilePane("chat");
   };
+  /** A member with a real session opens that thread like the chat sidebar; others open their chat. */
+  const openSession = (agentId: string) => {
+    const threadId = state.agents.find((candidate) => candidate.id === agentId)?.threadId;
+    if (threadId === undefined) {
+      openAgentChat(agentId);
+      return;
+    }
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(
+        scopeThreadRef(project.environmentId as EnvironmentId, threadId as ThreadId),
+      ),
+    });
+  };
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const {
     project,
@@ -234,8 +251,7 @@ function AgentsWorkspaceLayout() {
         status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
         groupId: null,
-        sessions: sessions.live,
-        restingCount: sessions.resting,
+        sessions,
       };
     });
     const agentRows = visibleState.agents
@@ -425,7 +441,8 @@ function AgentsWorkspaceLayout() {
             onSelect={selectRow}
             onNewAgent={() => openCreate("type=agent")}
             onNewTeam={() => openCreate("type=team")}
-            onOpenSession={openAgentChat}
+            environmentId={project.environmentId}
+            onOpenSession={openSession}
             onPauseSession={(id) => workspace.updateAgent(id, { status: "paused" })}
             onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
             deletedRows={deletedRows}

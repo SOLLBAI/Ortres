@@ -266,6 +266,8 @@ export function canAgentMessage(
 /** One agent's live session in a team, for the sessions box under the team in the list. */
 export interface TeamSession {
   readonly agentId: string;
+  /** The agent's real harness session, once its first team request created one. */
+  readonly threadId: string | null;
   readonly name: string;
   readonly color: string;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
@@ -279,14 +281,6 @@ export interface TeamSession {
   readonly startedAt: string | null;
 }
 
-const LIVE_SESSION_STATUSES: ReadonlyArray<AgentStatus> = [
-  "running",
-  "planning",
-  "waiting",
-  "blocked",
-  "paused",
-  "failed",
-];
 const SESSION_ORDER: Readonly<Record<AgentStatus, number>> = {
   running: 0,
   planning: 1,
@@ -299,15 +293,14 @@ const SESSION_ORDER: Readonly<Record<AgentStatus, number>> = {
 };
 
 /**
- * The team's sessions: agents with live work (running, waiting, blocked, paused or failed),
- * busiest first, and how many are resting (idle or done).
+ * Every member's session, listed under the team whether it is working or not, like the chat
+ * sidebar lists a project's threads. Busiest first, then by name.
  */
 export function teamSessions(
   members: ReadonlyArray<WorkspaceAgent>,
   tasks: ReadonlyArray<WorkspaceTask>,
-): { readonly live: ReadonlyArray<TeamSession>; readonly resting: number } {
-  const live = members
-    .filter((agent) => LIVE_SESSION_STATUSES.includes(agent.status))
+): ReadonlyArray<TeamSession> {
+  return members
     .map((agent): TeamSession => {
       const task =
         [...tasks]
@@ -319,6 +312,7 @@ export function teamSessions(
           .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null;
       return {
         agentId: agent.id,
+        threadId: agent.threadId ?? null,
         name: agent.name,
         color: agent.color,
         avatar: agent.avatar,
@@ -330,8 +324,9 @@ export function teamSessions(
         startedAt: task?.startedAt ?? null,
       };
     })
-    .sort((a, b) => SESSION_ORDER[a.status] - SESSION_ORDER[b.status]);
-  return { live, resting: members.length - live.length };
+    .sort(
+      (a, b) => SESSION_ORDER[a.status] - SESSION_ORDER[b.status] || a.name.localeCompare(b.name),
+    );
 }
 
 /** "45s", "12m", "2h 5m": how long a session has been on its task. */
