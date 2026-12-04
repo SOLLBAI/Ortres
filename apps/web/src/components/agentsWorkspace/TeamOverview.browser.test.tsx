@@ -26,9 +26,6 @@ function overview(
       edges={[]}
       tasks={[]}
       events={[]}
-      messageLog={{}}
-      projectTitle="Project"
-      workspaceRoot="/workspace"
       providerOptions={[]}
       marketplaceItems={[]}
       inspectorTab="chat"
@@ -37,12 +34,8 @@ function overview(
       onSetInspectorTab={() => {}}
       onUpdateAgent={() => {}}
       onUpdateGroup={onUpdateGroup}
-      onAddMessage={() => {}}
-      onAddChild={() => {}}
       onDissolveTeam={onDissolveTeam}
       onDelete={() => {}}
-      onPause={() => {}}
-      onRun={() => {}}
     />
   );
 }

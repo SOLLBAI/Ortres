@@ -1,17 +1,7 @@
 import type { EnvironmentId, MarketplaceItem } from "@t3tools/contracts";
-import {
-  BotIcon,
-  CirclePauseIcon,
-  CirclePlayIcon,
-  FilesIcon,
-  MessageSquareIcon,
-  Settings2Icon,
-  SquarePenIcon,
-  Trash2Icon,
-  WaypointsIcon,
-} from "lucide-react";
+import { BotIcon, Settings2Icon, SquarePenIcon, Trash2Icon } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -19,9 +9,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { AGENT_STATUS_LABELS, AGENT_STATUS_TONES, type WorkspaceAgent } from "./types";
-import { workspaceMessageText } from "./groupChat";
 import { AvatarPicker } from "./AvatarPicker";
-import { executionModeOptions, memoryOptions } from "./workspaceData";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import type { InspectorTab } from "./useAgentsWorkspace";
@@ -37,16 +25,8 @@ interface AgentInspectorProps {
   /** Shows the save-as-agent-profile action when the agent belongs to a server environment. */
   environmentId?: EnvironmentId | undefined;
   tab: InspectorTab;
-  projectTitle: string;
-  workspaceRoot: string;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
-  messages: ReadonlyArray<{
-    id: string;
-    role: "user" | "agent" | "system";
-    text: string;
-    at: string;
-  }>;
   tasks: ReadonlyArray<{
     id: string;
     title: string;
@@ -54,22 +34,15 @@ interface AgentInspectorProps {
     progress: number;
     result: string;
   }>;
-  onAddMessage: (text: string) => void;
-  onAddChild: () => void;
   /** Set when the agent cannot be deleted, such as a team member. */
   deleteDisabledReason?: string | undefined;
   onDelete: () => void;
-  onPause: () => void;
-  onRun: () => void;
   onTabChange: (tab: InspectorTab) => void;
   onUpdate: (patch: Partial<WorkspaceAgent>) => void;
 }
 
 const TABS: ReadonlyArray<{ id: InspectorTab; label: string; icon: typeof BotIcon }> = [
-  { id: "chat", label: msg("Chat"), icon: MessageSquareIcon },
-  { id: "context", label: msg("Context"), icon: SquarePenIcon },
-  { id: "worktree", label: msg("Worktree"), icon: WaypointsIcon },
-  { id: "files", label: msg("Files"), icon: FilesIcon },
+  { id: "context", label: msg("Instructions"), icon: SquarePenIcon },
   { id: "tasks", label: msg("Tasks"), icon: BotIcon },
   { id: "settings", label: msg("Settings"), icon: Settings2Icon },
 ];
@@ -114,7 +87,6 @@ function ListEditor({
 
 export function AgentInspector(props: AgentInspectorProps) {
   const gt = useGT();
-  const [draft, setDraft] = useState("");
 
   if (props.agent === null) {
     return (
@@ -128,7 +100,7 @@ export function AgentInspector(props: AgentInspectorProps) {
               <T>Select an agent</T>
             </p>
             <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">
-              <T>Open an agent to chat, inspect its worktree, and change its configuration.</T>
+              <T>Open an agent to see its tasks and change its instructions and settings.</T>
             </p>
           </div>
         </div>
@@ -137,6 +109,8 @@ export function AgentInspector(props: AgentInspectorProps) {
   }
 
   const agent = props.agent;
+  // Older saved tabs (chat, worktree, files) are gone; they open on the instructions.
+  const activeTab = TABS.some((candidate) => candidate.id === props.tab) ? props.tab : "context";
   const marketplaceSkills = installedMarketplaceItems(props.marketplaceItems, "skill");
   const marketplaceMcpServers = installedMarketplaceItems(props.marketplaceItems, "mcp");
   const marketplaceIntegrations = installedMarketplaceItems(props.marketplaceItems, "integration");
@@ -211,18 +185,6 @@ export function AgentInspector(props: AgentInspectorProps) {
           </span>
         </div>
         <div className="mt-3 flex items-center gap-1">
-          <Button size="xs" variant="outline" onClick={props.onRun}>
-            <CirclePlayIcon className="size-3.5" />
-            {gt("Run")}
-          </Button>
-          <Button size="xs" variant="outline" onClick={props.onPause}>
-            <CirclePauseIcon className="size-3.5" />
-            {gt("Pause")}
-          </Button>
-          <Button size="xs" variant="outline" onClick={props.onAddChild}>
-            <BotIcon className="size-3.5" />
-            {gt("Child")}
-          </Button>
           {props.environmentId ? (
             <WorkspaceAgentProfileButton
               agent={agent}
@@ -241,19 +203,12 @@ export function AgentInspector(props: AgentInspectorProps) {
             <Trash2Icon className="size-3.5" />
           </Button>
         </div>
-        {props.deleteDisabledReason !== undefined ? (
-          <p className="mt-2 text-3xs text-muted-foreground">{props.deleteDisabledReason}</p>
+        {agent.status === "running" && agent.currentTask.trim() !== "" ? (
+          // What it is doing now; finished work lives in the Tasks tab.
+          <p className="mt-2 line-clamp-2 text-3xs text-muted-foreground">
+            {gt("Working on: {task}", { task: agent.currentTask })}
+          </p>
         ) : null}
-        <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted">
-          <div
-            className="h-full rounded-full transition-[width] duration-500"
-            style={{ width: `${agent.progress}%`, backgroundColor: agent.color }}
-          />
-        </div>
-        <p className="mt-1 flex items-center justify-between text-3xs text-muted-foreground">
-          <span className="truncate">{agent.currentTask}</span>
-          <span>{agent.progress}%</span>
-        </p>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col">
@@ -263,7 +218,7 @@ export function AgentInspector(props: AgentInspectorProps) {
               key={tab.id}
               type="button"
               className={
-                props.tab === tab.id
+                activeTab === tab.id
                   ? "flex shrink-0 items-center gap-1 rounded-md bg-muted px-2 py-1 text-3xs font-medium text-foreground"
                   : "flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-3xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-muted-foreground"
               }
@@ -276,52 +231,7 @@ export function AgentInspector(props: AgentInspectorProps) {
         </nav>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {props.tab === "chat" ? (
-            <div className="flex h-full min-h-0 flex-col gap-2">
-              <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
-                {props.messages.length === 0 ? (
-                  <p className="rounded-lg border border-dashed border-border p-3 text-2xs text-muted-foreground">
-                    <T>Ask for a status update, add instructions, or review a result.</T>
-                  </p>
-                ) : null}
-                {props.messages.map((message) => (
-                  <div
-                    key={message.id}
-                    className={
-                      message.role === "user"
-                        ? "ml-5 rounded-lg rounded-br-sm bg-muted px-2.5 py-2 text-2xs text-foreground"
-                        : "mr-2 rounded-lg border border-border bg-muted px-2.5 py-2 text-2xs text-muted-foreground"
-                    }
-                  >
-                    {workspaceMessageText(message.text)}
-                  </div>
-                ))}
-              </div>
-              <form
-                className="flex items-center gap-1.5"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const text = draft.trim();
-                  if (text.length === 0) return;
-                  props.onAddMessage(text);
-                  setDraft("");
-                }}
-              >
-                <Input
-                  size="sm"
-                  aria-label={gt("Message agent")}
-                  placeholder={gt("Message {agent}", { agent: agent.name })}
-                  value={draft}
-                  onValueChange={setDraft}
-                />
-                <Button size="xs" type="submit" variant="outline">
-                  {gt("Send")}
-                </Button>
-              </form>
-            </div>
-          ) : null}
-
-          {props.tab === "context" ? (
+          {activeTab === "context" ? (
             <div className="grid gap-3">
               <Field label={gt("System instructions")}>
                 <Textarea
@@ -337,104 +247,10 @@ export function AgentInspector(props: AgentInspectorProps) {
                   onValueChange={(value) => props.onUpdate({ specialization: value })}
                 />
               </Field>
-              <div className="grid grid-cols-2 gap-2 text-3xs">
-                <div className="rounded-lg border border-border bg-muted/50 p-2">
-                  <p className="text-muted-foreground">
-                    <T>Project</T>
-                  </p>
-                  <p className="truncate text-muted-foreground">{props.projectTitle}</p>
-                </div>
-                <div className="rounded-lg border border-border bg-muted/50 p-2">
-                  <p className="text-muted-foreground">
-                    <T>Memory</T>
-                  </p>
-                  <p className="capitalize text-muted-foreground">{agent.memory}</p>
-                </div>
-                <div className="rounded-lg border border-border bg-muted/50 p-2">
-                  <p className="text-muted-foreground">
-                    <T>Delegation depth</T>
-                  </p>
-                  <p className="text-muted-foreground">
-                    {agent.maxDelegationDepth}{" "}
-                    <span className="text-muted-foreground">
-                      <T>levels</T>
-                    </span>
-                  </p>
-                </div>
-                <div className="rounded-lg border border-border bg-muted/50 p-2">
-                  <p className="text-muted-foreground">
-                    <T>Parent</T>
-                  </p>
-                  <p className="truncate text-muted-foreground">
-                    {agent.parentId ? gt("Assigned") : gt("Root agent")}
-                  </p>
-                </div>
-              </div>
             </div>
           ) : null}
 
-          {props.tab === "worktree" ? (
-            <div className="grid gap-3">
-              <Field label={gt("Worktree")}>
-                <Input
-                  size="sm"
-                  value={agent.worktree}
-                  placeholder={props.workspaceRoot}
-                  onValueChange={(value) => props.onUpdate({ worktree: value })}
-                />
-              </Field>
-              <div className="rounded-lg border border-border bg-muted/50 p-3 text-2xs text-foreground/60">
-                <p className="flex items-center justify-between">
-                  <span>
-                    <T>Branch</T>
-                  </span>
-                  <span className="text-muted-foreground">{gt("Not created")}</span>
-                </p>
-                <p className="mt-2 flex items-center justify-between">
-                  <span>
-                    <T>Changes</T>
-                  </span>
-                  <span className="text-muted-foreground">0</span>
-                </p>
-                <p className="mt-2 flex items-center justify-between">
-                  <span>
-                    <T>Status</T>
-                  </span>
-                  <span className="text-primary">
-                    <T>Clean</T>
-                  </span>
-                </p>
-              </div>
-              <p className="text-3xs leading-relaxed text-muted-foreground">
-                <T>
-                  Worktrees are attached when the agent starts a real thread. This workspace tracks
-                  the assignment without creating branches.
-                </T>
-              </p>
-            </div>
-          ) : null}
-
-          {props.tab === "files" ? (
-            <div className="grid gap-2">
-              {agent.artifacts.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-border p-3 text-2xs text-muted-foreground">
-                  <T>No generated artifacts yet. Run the agent to collect results.</T>
-                </p>
-              ) : (
-                agent.artifacts.map((artifact) => (
-                  <div
-                    key={artifact}
-                    className="flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-2.5 py-2 text-2xs text-muted-foreground"
-                  >
-                    <FilesIcon className="size-3.5 text-muted-foreground" />
-                    <span className="truncate">{artifact}</span>
-                  </div>
-                ))
-              )}
-            </div>
-          ) : null}
-
-          {props.tab === "tasks" ? (
+          {activeTab === "tasks" ? (
             <div className="grid gap-2">
               {props.tasks.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border p-3 text-2xs text-muted-foreground">
@@ -467,7 +283,7 @@ export function AgentInspector(props: AgentInspectorProps) {
             </div>
           ) : null}
 
-          {props.tab === "settings" ? (
+          {activeTab === "settings" ? (
             <div className="grid gap-2.5">
               <Field label={gt("Name")}>
                 <Input
@@ -525,69 +341,6 @@ export function AgentInspector(props: AgentInspectorProps) {
                   value={agent.model}
                   placeholder={gt("Model ID")}
                   onValueChange={(value) => props.onUpdate({ model: value })}
-                />
-              </Field>
-              <Field label={gt("Harness")}>
-                <Input
-                  size="sm"
-                  value={agent.harness}
-                  onValueChange={(value) => props.onUpdate({ harness: value })}
-                />
-              </Field>
-              <Field label={gt("Execution mode")}>
-                <Select
-                  value={agent.executionMode}
-                  onValueChange={(value) => {
-                    if (value !== null) {
-                      props.onUpdate({
-                        executionMode: value as WorkspaceAgent["executionMode"],
-                      });
-                    }
-                  }}
-                >
-                  <SelectTrigger size="sm">
-                    <SelectValue>{agent.executionMode}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {executionModeOptions.map((mode) => (
-                      <SelectItem key={mode} value={mode}>
-                        {mode}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </Field>
-              <Field label={gt("Memory")}>
-                <Select
-                  value={agent.memory}
-                  onValueChange={(value) => {
-                    if (value !== null) {
-                      props.onUpdate({ memory: value as WorkspaceAgent["memory"] });
-                    }
-                  }}
-                >
-                  <SelectTrigger size="sm">
-                    <SelectValue>{agent.memory}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {memoryOptions.map((memory) => (
-                      <SelectItem key={memory} value={memory}>
-                        {memory}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </Field>
-              <Field label={gt("Maximum delegation depth")}>
-                <Input
-                  size="sm"
-                  type="number"
-                  min={0}
-                  max={8}
-                  value={agent.maxDelegationDepth}
-                  onValueChange={(value) =>
-                    props.onUpdate({ maxDelegationDepth: Number(value) || 0 })
-                  }
                 />
               </Field>
               <ListEditor

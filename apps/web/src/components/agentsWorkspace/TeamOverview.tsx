@@ -38,7 +38,6 @@ import type {
   WorkspaceEdge,
   WorkspaceEvent,
   WorkspaceGroup,
-  WorkspaceMessage,
   WorkspaceTask,
 } from "./types";
 import type { InspectorTab } from "./useAgentsWorkspace";
@@ -146,10 +145,7 @@ export function TeamOverview({
   edges,
   tasks,
   events,
-  messageLog,
-  projectTitle,
   environmentId,
-  workspaceRoot,
   providerOptions,
   marketplaceItems,
   inspectorTab,
@@ -158,15 +154,11 @@ export function TeamOverview({
   onSetInspectorTab,
   onUpdateAgent,
   onUpdateGroup,
-  onAddMessage,
-  onAddChild,
   onAddMembers,
   onDesignWorkflow,
   onDissolveTeam,
   onRemoveFromTeam,
   onDelete,
-  onPause,
-  onRun,
   readOnly = false,
   onUndoDelete,
 }: {
@@ -177,10 +169,7 @@ export function TeamOverview({
   edges: ReadonlyArray<WorkspaceEdge>;
   tasks: ReadonlyArray<WorkspaceTask>;
   events: ReadonlyArray<WorkspaceEvent>;
-  messageLog: Readonly<Record<string, ReadonlyArray<WorkspaceMessage>>>;
-  projectTitle: string;
   environmentId?: EnvironmentId | undefined;
-  workspaceRoot: string;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
   inspectorTab: InspectorTab;
@@ -190,8 +179,6 @@ export function TeamOverview({
   onUpdateAgent: (id: string, patch: Partial<WorkspaceAgent>) => void;
   /** Updates the team itself, such as its avatar. */
   onUpdateGroup?: ((id: string, patch: Partial<WorkspaceGroup>) => void) | undefined;
-  onAddMessage: (id: string, text: string) => void;
-  onAddChild: (id: string) => void;
   /** Opens the add-agents dialog for this team. */
   onAddMembers?: (() => void) | undefined;
   /** Opens the drag-and-drop workflow designer for this team. */
@@ -201,8 +188,6 @@ export function TeamOverview({
   /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
   onRemoveFromTeam?: ((id: string) => void) | undefined;
   onDelete: (id: string) => void;
-  onPause: (id: string) => void;
-  onRun: (id: string) => void;
   /** A soft-deleted team's snapshot is strictly read-only until it is restored. */
   readOnly?: boolean;
   onUndoDelete?: (() => void) | undefined;
@@ -263,21 +248,14 @@ export function TeamOverview({
           <AgentInspector
             agent={detailAgent}
             tab={inspectorTab}
-            projectTitle={projectTitle}
             environmentId={environmentId}
-            workspaceRoot={workspaceRoot}
             providerOptions={providerOptions}
             marketplaceItems={marketplaceItems}
-            messages={messageLog[detailAgent.id] ?? []}
             tasks={tasks.filter((task) => task.agentId === detailAgent.id)}
-            onAddMessage={(text) => onAddMessage(detailAgent.id, text)}
-            onAddChild={() => onAddChild(detailAgent.id)}
             deleteDisabledReason={
               detailAgent.groupId !== null ? gt("Remove this agent from its team first") : undefined
             }
             onDelete={() => onDelete(detailAgent.id)}
-            onPause={() => onPause(detailAgent.id)}
-            onRun={() => onRun(detailAgent.id)}
             onTabChange={onSetInspectorTab}
             onUpdate={(patch) => onUpdateAgent(detailAgent.id, patch)}
           />
