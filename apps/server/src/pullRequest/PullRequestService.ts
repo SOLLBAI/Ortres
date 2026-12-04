@@ -382,6 +382,8 @@ interface WorkspaceProjects {
     string,
     { readonly kind: SourceControlProviderKind; readonly projectCount: number }
   >;
+  /** Projects skipped because the signed-in GitHub App was not granted their repository. */
+  readonly repositoryAccess: ReadonlyArray<PullRequestListProjectError>;
   readonly viewerRoots: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly refinedProjectIdsByHost: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
 }
@@ -1049,6 +1051,7 @@ export const make = Effect.gen(function* () {
             >();
             const viewerRoots = new Map<string, string[]>();
             const refinedProjectIdsByHost = new Map<string, ProjectId[]>();
+            const repositoryAccess: PullRequestListProjectError[] = [];
             const seen = new Set<string>();
             for (const project of projects) {
               if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
@@ -1078,6 +1081,13 @@ export const make = Effect.gen(function* () {
                 appSignedInHosts.has(host.toLowerCase()) &&
                 !isRepositoryAuthorized(authorizedGithub[host.toLowerCase()], repository)
               ) {
+                repositoryAccess.push({
+                  projectId: project.id,
+                  projectTitle: project.title,
+                  message: `${repository} is not authorized for the GitHub App.`,
+                  repository,
+                  reason: "repository-not-authorized",
+                });
                 continue;
               }
               if (
@@ -1121,7 +1131,14 @@ export const make = Effect.gen(function* () {
                     : sourceControlDefinitions.canonicalRepositoryKey(repositoryKey.toLowerCase()),
               });
             }
-            return { projects, supported, unimplemented, viewerRoots, refinedProjectIdsByHost };
+            return {
+              projects,
+              supported,
+              unimplemented,
+              viewerRoots,
+              refinedProjectIdsByHost,
+              repositoryAccess,
+            };
           }),
         );
       }),
@@ -1491,6 +1508,7 @@ export const make = Effect.gen(function* () {
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
+      repositoryAccess,
     } = yield* listWorkspaceProjects(input);
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
@@ -1547,7 +1565,7 @@ export const make = Effect.gen(function* () {
         viewers: viewers as PullRequestListResult["viewers"],
         providers,
         entries: [],
-        errors: unreadable,
+        errors: [...repositoryAccess, ...unreadable],
         truncated: false,
         nextCursors: {},
       };
@@ -1813,7 +1831,7 @@ export const make = Effect.gen(function* () {
       viewers: viewers as PullRequestListResult["viewers"],
       providers,
       entries,
-      errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
+      errors: [...repositoryAccess, ...unreadable, ...batches.flatMap((batch) => batch.errors)],
       truncated: batches.some((batch) => batch.truncated),
       nextCursors,
     };

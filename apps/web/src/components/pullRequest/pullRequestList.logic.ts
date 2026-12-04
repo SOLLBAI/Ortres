@@ -40,6 +40,36 @@ export interface EnvironmentPullRequestError extends PullRequestListProjectError
   readonly environmentId: EnvironmentId;
 }
 
+export interface PullRequestRepositoryAccess {
+  readonly projectId: string;
+  readonly projectTitle: string;
+  readonly repository: string;
+}
+
+/** The scoped project could not be read because the GitHub App lacks its repository. */
+export function repositoryAccessRequired(
+  errors: ReadonlyArray<EnvironmentPullRequestError>,
+  scopedProjectId: string | undefined,
+  scopedEnvironmentId?: string | null,
+): PullRequestRepositoryAccess | null {
+  if (scopedProjectId === undefined) return null;
+  const error = errors.find(
+    (candidate) =>
+      candidate.projectId === scopedProjectId &&
+      candidate.reason === "repository-not-authorized" &&
+      (scopedEnvironmentId === undefined ||
+        scopedEnvironmentId === null ||
+        candidate.environmentId === scopedEnvironmentId),
+  );
+  return error === undefined
+    ? null
+    : {
+        projectId: error.projectId,
+        projectTitle: error.projectTitle,
+        repository: error.repository ?? error.projectTitle,
+      };
+}
+
 export type PullRequestGroupKey = "reviewRequested" | "authored" | "others";
 
 export interface PullRequestGroup<Entry extends PullRequestListEntry = PullRequestListEntry> {

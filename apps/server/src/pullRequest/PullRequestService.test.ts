@@ -944,7 +944,25 @@ it.effect("restricts a signed-in GitHub App to authorized repositories", () =>
     const none = yield* makeService({ settings: settings([]), projects, providers });
     const empty = yield* none.list({ state: "open" });
     assert.deepStrictEqual(empty.entries, []);
+    assert.deepStrictEqual(
+      empty.errors.map(({ projectId, reason, repository }) => ({
+        projectId,
+        reason,
+        repository,
+      })),
+      [
+        { projectId: projects[0]!.id, reason: "repository-not-authorized", repository: "acme/one" },
+        { projectId: projects[1]!.id, reason: "repository-not-authorized", repository: "acme/two" },
+      ],
+    );
     assert.deepStrictEqual(asked, []);
+
+    const scoped = yield* none.list({ state: "open", projectId: projects[0]!.id });
+    assert.deepStrictEqual(scoped.entries, []);
+    assert.deepStrictEqual(
+      scoped.errors.map(({ projectId, reason }) => ({ projectId, reason })),
+      [{ projectId: projects[0]!.id, reason: "repository-not-authorized" }],
+    );
 
     const selected = yield* makeService({
       settings: settings(["acme/one"]),
@@ -955,6 +973,10 @@ it.effect("restricts a signed-in GitHub App to authorized repositories", () =>
     assert.deepStrictEqual(
       listed.entries.map((entry) => entry.repository),
       ["acme/one"],
+    );
+    assert.deepStrictEqual(
+      listed.errors.map(({ projectId, reason }) => ({ projectId, reason })),
+      [{ projectId: projects[1]!.id, reason: "repository-not-authorized" }],
     );
     assert.deepStrictEqual(asked, ["acme/one"]);
   }),
