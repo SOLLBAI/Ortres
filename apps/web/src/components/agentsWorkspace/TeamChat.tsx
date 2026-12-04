@@ -38,7 +38,8 @@ import { extractMermaidBlock } from "./workflowMermaid";
 import { insertTeamCommand } from "./teamCommandInsertion";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
-import type { WorkspaceAgent, WorkspaceMessage } from "./types";
+import { DeputyModeMenu } from "./DeputyModeMenu";
+import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
 
@@ -65,6 +66,7 @@ export function TeamChat({
   environmentId,
   gitCwd,
   showSkillsInSlashMenu = true,
+  deputyMode,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -82,6 +84,13 @@ export function TeamChat({
   environmentId?: EnvironmentId | undefined;
   gitCwd?: string | undefined;
   showSkillsInSlashMenu?: boolean;
+  /** The deputy's mode, for a team the user leads; absent hides the switch. */
+  deputyMode?:
+    | {
+        readonly value: DeputyDecisionPolicy;
+        readonly onChange: (policy: DeputyDecisionPolicy) => void;
+      }
+    | undefined;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState("");
@@ -662,13 +671,22 @@ export function TeamChat({
             <SendIcon className="size-4" />
           </Button>
         </div>
-        <p className="mt-1 px-1 text-4xs text-muted-foreground">
-          {mentionTarget.mention
-            ? gt("Routing to @{name}", { name: mentionTarget.mention })
-            : leader
-              ? gt("Plain messages go to {name}", { name: leader.name })
-              : null}
-        </p>
+        <div className="mt-0.5 flex items-center gap-2">
+          {deputyMode === undefined ? null : (
+            <DeputyModeMenu
+              value={deputyMode.value}
+              onChange={deputyMode.onChange}
+              disabled={readOnly}
+            />
+          )}
+          <p className="min-w-0 truncate px-1 text-4xs text-muted-foreground">
+            {mentionTarget.mention
+              ? gt("Routing to @{name}", { name: mentionTarget.mention })
+              : leader
+                ? gt("Plain messages go to {name}", { name: leader.name })
+                : null}
+          </p>
+        </div>
       </div>
     </div>
   );

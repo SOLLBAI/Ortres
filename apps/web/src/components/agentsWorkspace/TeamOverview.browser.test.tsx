@@ -82,25 +82,3 @@ describe("team avatar", () => {
     expect(onUpdateGroup).toHaveBeenCalledWith("team-1", { avatar: "🦊" });
   });
 });
-
-describe("deputy questions", () => {
-  const userLed: WorkspaceGroup = { ...group, ownerIsUser: true, decidePolicy: "decide" };
-
-  it("changes how much the deputy decides after the team exists", async () => {
-    const onUpdateGroup = vi.fn();
-    await using screen = await render(overview(() => {}, onUpdateGroup, userLed));
-
-    await expect
-      .element(screen.getByRole("button", { name: /Decide and report/ }))
-      .toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(screen.getByRole("button", { name: /Ask me first/ }));
-
-    expect(onUpdateGroup).toHaveBeenCalledWith("team-1", { decidePolicy: "ask" });
-  });
-
-  it("is not offered for a team without a user leader", async () => {
-    await using screen = await render(overview(() => {}, vi.fn()));
-
-    expect(screen.container.textContent).not.toContain("Decide and report");
-  });
-});

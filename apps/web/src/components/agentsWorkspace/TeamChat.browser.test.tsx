@@ -177,3 +177,38 @@ it("opens at the latest message and jumps up and down with the arrows", async ()
   await userEvent.click(screen.getByRole("button", { name: "Scroll to the latest message" }));
   await expect.element(screen.getByText("Message number 29")).toBeInViewport();
 });
+
+it("switches the deputy's mode from under the composer", async () => {
+  const deputy = createAgent({ name: "Lead", role: "Deputy" });
+  const onChange = vi.fn();
+  await using screen = await render(
+    <TeamChat
+      members={[deputy]}
+      leader={deputy}
+      messages={[]}
+      onSendMessage={() => {}}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+      deputyMode={{ value: "decide", onChange }}
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Deputy mode: Decide and report" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: /Ask me first/ }));
+  expect(onChange).toHaveBeenCalledWith("ask");
+});
+
+it("shows no mode switch for a team without a deputy mode", async () => {
+  const lead = createAgent({ name: "Lead" });
+  await using screen = await render(
+    <TeamChat
+      members={[lead]}
+      leader={lead}
+      messages={[]}
+      onSendMessage={() => {}}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+    />,
+  );
+  expect(screen.container.textContent).not.toContain("Decide and report");
+});

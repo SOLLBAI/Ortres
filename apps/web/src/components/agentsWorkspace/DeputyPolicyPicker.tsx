@@ -3,22 +3,10 @@ import { useGT } from "gt-react";
 import { cn } from "~/lib/utils";
 import type { DeputyDecisionPolicy } from "./types";
 
-/**
- * How much the deputy decides before asking the user. Used when creating a team and from the
- * team's members tab, where a change reaches the deputy's session on its next message.
- */
-export function DeputyPolicyPicker({
-  value,
-  onChange,
-  stacked = false,
-}: {
-  value: DeputyDecisionPolicy;
-  onChange: (policy: DeputyDecisionPolicy) => void;
-  /** One option per row, for narrow panels. */
-  stacked?: boolean;
-}) {
+/** The three deputy modes, with a short label and what each one means. */
+export function useDeputyPolicyOptions() {
   const gt = useGT();
-  const options = [
+  return [
     {
       value: "decide",
       label: gt("Decide and report"),
@@ -39,8 +27,19 @@ export function DeputyPolicyPicker({
     label: string;
     hint: string;
   }>;
+}
+
+/** How much the deputy decides before asking the user, picked when creating a team. */
+export function DeputyPolicyPicker({
+  value,
+  onChange,
+}: {
+  value: DeputyDecisionPolicy;
+  onChange: (policy: DeputyDecisionPolicy) => void;
+}) {
+  const options = useDeputyPolicyOptions();
   return (
-    <div className={cn("grid gap-1.5", !stacked && "sm:grid-cols-3")}>
+    <div className="grid gap-1.5 sm:grid-cols-3">
       {options.map((option) => (
         <button
           key={option.value}

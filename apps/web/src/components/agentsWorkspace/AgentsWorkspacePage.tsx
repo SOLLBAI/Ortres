@@ -634,6 +634,15 @@ function AgentsWorkspaceLayout() {
                     environmentId={project.environmentId}
                     gitCwd={project.workspaceRoot}
                     showSkillsInSlashMenu={showSkillsInSlashMenu}
+                    deputyMode={
+                      isGroup && activeGroup?.ownerIsUser === true && !isDeleted
+                        ? {
+                            value: activeGroup.decidePolicy ?? "balanced",
+                            onChange: (decidePolicy) =>
+                              workspace.updateGroup(activeGroup.id, { decidePolicy }),
+                          }
+                        : undefined
+                    }
                   />
                 </>
               ) : null}
