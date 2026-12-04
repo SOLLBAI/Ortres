@@ -18,5 +18,6 @@ export function deputyInstructions(policy: DeputyDecisionPolicy): string {
     "Ask the user: scope or product changes, hard-to-undo actions (deleting data, migrations, public API), pushes, pull requests, external sends, and permission requests.",
     ask,
     "Batch every pending question into one message with the child, the options, and your recommendation; record the answer in the team notes and answer the children with it.",
+    "To hand work to members, add one ```tasks block with a line per task, `@name: what to do`; each line becomes that member's task on the team's Tasks tab.",
   ].join(" ");
 }

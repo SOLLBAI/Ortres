@@ -295,7 +295,8 @@ export function TeamOverview({
 
   const isTeam = group !== null;
   const status = isTeam ? teamStatus(members) : (agent?.status ?? "idle");
-  const teamTasks = tasks;
+  // A team's tasks are what its deputy handed to members; the user's own requests are not tasks.
+  const teamTasks = tasks.filter((task) => task.assignedBy !== undefined);
 
   return (
     <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">

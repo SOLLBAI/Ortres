@@ -49,6 +49,7 @@ import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
 import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
+import { TeamTasksPanel } from "./TeamTasksPanel";
 import { MermaidWorkflowPanel } from "./MermaidWorkflowPanel";
 import { TeamWorkflowChecks } from "./WorkflowIssues";
 import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
@@ -346,6 +347,25 @@ function AgentsWorkspaceLayout() {
     if (conversation?.kind === "agent" && conversation.id === candidate.id) {
       selectConversation(null);
     }
+  };
+
+  /** Sends a task the deputy handed out to its member's session, as a team-chat request. */
+  const sendTeamTask = (task: WorkspaceTask) => {
+    if (isDeleted || activeGroup === null) return;
+    const member = members.find((candidate) => candidate.id === task.agentId);
+    if (member === undefined) return;
+    // The request starts synchronously; mark the task after so the start cannot overwrite it.
+    void workspace.sendGroupRequest({
+      groupId: activeGroup.id,
+      agentId: member.id,
+      text: `@${member.name} ${task.title}`,
+    });
+    workspace.setState((current) => ({
+      ...current,
+      tasks: current.tasks.map((candidate) =>
+        candidate.id === task.id ? { ...candidate, status: "running" as const } : candidate,
+      ),
+    }));
   };
 
   const sendMessage = (text: string) => {
@@ -658,12 +678,22 @@ function AgentsWorkspaceLayout() {
               ) : null}
 
               {middleTab === "tasks" ? (
-                <TasksPanel
-                  tasks={conversationTasks}
-                  members={chatMembers}
-                  onRun={runConversation}
-                  readOnly={isDeleted}
-                />
+                isGroup ? (
+                  <TeamTasksPanel
+                    tasks={conversationTasks}
+                    members={members}
+                    deputyName={leader?.name ?? null}
+                    onSendTask={sendTeamTask}
+                    readOnly={isDeleted}
+                  />
+                ) : (
+                  <TasksPanel
+                    tasks={conversationTasks}
+                    members={chatMembers}
+                    onRun={runConversation}
+                    readOnly={isDeleted}
+                  />
+                )
               ) : null}
 
               {middleTab === "activity" ? (

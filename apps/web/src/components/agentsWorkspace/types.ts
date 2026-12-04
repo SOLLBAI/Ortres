@@ -96,6 +96,8 @@ export interface WorkspaceTask {
   readonly startedAt: string;
   readonly finishedAt: string | null;
   readonly result: string;
+  /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
+  readonly assignedBy?: string;
 }
 
 export interface WorkspaceMessage {
