@@ -292,6 +292,22 @@ export function unknownTaskNames(
   ];
 }
 
+/**
+ * Whether `fromId` may hand work to `toId`: the manager reaches anyone (it can go straight to
+ * whoever raised a problem), anyone reaches the manager without a drawn link (so news does not
+ * climb the chain node by node), and other members talk along the workflow's links.
+ */
+function mayHandTo(
+  group: Pick<WorkspaceGroup, "deputyId">,
+  fromId: string,
+  toId: string,
+  edges: ReadonlyArray<Pick<WorkspaceEdge, "source" | "target">>,
+): boolean {
+  if (fromId === toId) return false;
+  if (group.deputyId === fromId || group.deputyId === toId) return true;
+  return linkedInWorkflow(fromId, toId, edges);
+}
+
 /** Two agents may talk only when the team workflow draws a link between them, either way. */
 function linkedInWorkflow(
   a: string,
@@ -616,18 +632,18 @@ export function settleGroupRequest(
     group !== undefined &&
     !isGroupDeleted(group) &&
     deputyAppliesWorkflows(request.agentId, group);
-  // Work is handed out with the team_handoff tool or a ```tasks block. The deputy coordinates the whole team; any other
-  // member hands work only to the members it is linked to in the team workflow.
-  const isDeputy = group !== undefined && group.deputyId === request.agentId;
+  // Work is handed out with the team_handoff tool or a ```tasks block, to whoever the sender
+  // may reach (mayHandTo).
   const others =
     group === undefined
       ? []
       : state.agents.filter(
           (member) => member.groupId === group.id && member.id !== request.agentId,
         );
-  const reachable = isDeputy
-    ? others
-    : others.filter((member) => linkedInWorkflow(request.agentId, member.id, state.edges));
+  const reachable =
+    group === undefined
+      ? []
+      : others.filter((member) => mayHandTo(group, request.agentId, member.id, state.edges));
   const depth = (request.depth ?? 0) + 1;
   const wanted =
     input.succeeded && group !== undefined
@@ -879,7 +895,12 @@ interface TeamSnapshot {
   readonly mode: string;
 }
 
-/** The team as the agent should know it: who is in it, how the workflow links them, its mode. */
+/**
+ * The team as the agent should know it. The manager sees everyone and the whole workflow; any
+ * other member sees only who it can talk to (the manager and its linked members, with their
+ * roles), so a worker is not told about parts of the team it never deals with. Each turn sends
+ * what changed (sessionTurnText), so a redrawn workflow reaches every member on its next turn.
+ */
 function teamSnapshot(input: {
   readonly agent: WorkspaceAgent;
   readonly group: WorkspaceGroup;
@@ -888,39 +909,46 @@ function teamSnapshot(input: {
 }): TeamSnapshot {
   const everyone = [input.agent, ...input.members.filter((member) => member.id !== input.agent.id)];
   const manager = everyone.find((member) => member.id === input.group.deputyId) ?? null;
+  const isDeputy = manager?.id === input.agent.id;
+  // Without a manager in the team there is no one coordinating, so everyone sees all of it.
+  const seesWholeTeam = isDeputy || manager === null;
+  const ids = new Set(everyone.map((member) => member.id));
+  const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
+  const contacts = everyone.filter((member) =>
+    mayHandTo(input.group, input.agent.id, member.id, teamEdges),
+  );
+  const line = (member: WorkspaceAgent) =>
+    `- @${member.name}${member.role ? ` (${member.role})` : ""}${
+      member.id === manager?.id ? " (team manager)" : ""
+    }${member.id === input.agent.id ? " (you)" : ""}`;
   const roster = [
     ...(input.group.ownerIsUser === true
       ? ["- the user (team leader, writes in the team chat)"]
       : []),
-    ...everyone.map(
-      (member) =>
-        `- @${member.name}${member.role ? ` (${member.role})` : ""}${
-          member.id === manager?.id ? " (team manager)" : ""
-        }${member.id === input.agent.id ? " (you)" : ""}`,
-    ),
+    ...(seesWholeTeam ? everyone : [input.agent, ...contacts]).map(line),
   ].join("\n");
-  const ids = new Set(everyone.map((member) => member.id));
-  const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
   // Members' prompts stay out: they are long, each agent has its own, and they would make every
   // prompt edit resend the whole workflow.
-  const workflow = workflowToMermaid(
-    everyone.map((member) => ({ ...member, instructions: "" })),
-    teamEdges,
-  );
+  const workflow = seesWholeTeam
+    ? workflowToMermaid(
+        everyone.map((member) => ({ ...member, instructions: "" })),
+        teamEdges,
+      )
+    : "";
   const rule = deputyRule(input.agent, input.group);
-  const linked = input.members.filter((member) =>
-    linkedInWorkflow(input.agent.id, member.id, teamEdges),
-  );
-  const isDeputy = input.group.deputyId === input.agent.id;
   const mode = [
     teamRules({
       isDeputy,
       managerName: manager?.name ?? null,
-      linkedNames: linked.map((member) => member.name),
+      contactNames: contacts.map((member) => member.name),
     }),
-    deputyAppliesWorkflows(input.agent.id, input.group)
-      ? "A ```mermaid workflow in your reply is applied to the team canvas as soon as you answer."
-      : "A ```mermaid workflow in your reply is only proposed: the user applies it with a button, so do not say it is applied.",
+    ...(seesWholeTeam
+      ? [
+          deputyAppliesWorkflows(input.agent.id, input.group)
+            ? "A ```mermaid workflow in your reply is applied to the team canvas as soon as you answer."
+            : "A ```mermaid workflow in your reply is only proposed: the user applies it with a button, so do not say it is applied.",
+        ]
+      : []),
     ...(rule === null ? [] : [`How you decide (the user set this for the team): ${rule}`]),
   ].join("\n");
   return { roster, workflow, mode };
@@ -933,21 +961,20 @@ function teamSnapshot(input: {
 function teamRules(input: {
   readonly isDeputy: boolean;
   readonly managerName: string | null;
-  readonly linkedNames: ReadonlyArray<string>;
+  /** Who this agent may hand work to (mayHandTo). */
+  readonly contactNames: ReadonlyArray<string>;
 }): string {
-  // Who is above this agent, so a member knows whom it works for and reports to.
+  // Whom this agent answers to, so a member knows where its replies go.
   const chain = input.isDeputy
-    ? "- You are the team manager: the user leads the team and you report to them. You hand work to members and hear their replies."
+    ? "- You are the team manager: the user leads the team and you report to them. You hand work to members and hear their replies; you may go straight to any member, such as the one who raised a problem."
     : input.managerName === null
-      ? "- The user leads the team. Whoever hands you work is who you report to."
-      : `- The user leads the team and @${input.managerName} is its manager. Whoever hands you work (usually @${input.managerName}) is who you report to.`;
+      ? "- Whoever hands you work is who you report to."
+      : `- Whoever hands you work is who you report to. You can always reach @${input.managerName}, the team manager, for example to raise a problem or ask a question.`;
   const reach = input.isDeputy
-    ? "As the deputy you may hand work to any member."
-    : input.linkedNames.length === 0
-      ? "No one is linked to you in the workflow, so do the work yourself; do not hand it off."
-      : `You may hand work only to the members linked to you in the workflow: ${input.linkedNames
-          .map((name) => `@${name}`)
-          .join(", ")}.`;
+    ? "You may hand work to any member."
+    : input.contactNames.length === 0
+      ? "There is no one you can hand work to, so do the work yourself."
+      : `You may hand work only to: ${input.contactNames.map((name) => `@${name}`).join(", ")}.`;
   return [
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
@@ -1015,13 +1042,15 @@ export function sessionTurnText(input: {
   const { agent, group } = input;
   const snapshot = teamSnapshot(input);
   const rosterKey = JSON.stringify(snapshot);
+  // A member under a manager only hears who it can talk to, not the whole team (teamSnapshot).
+  const wholeTeam = snapshot.workflow !== "";
   if (input.firstTurn) {
     const lines = [
       `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".`,
       "The user writes to you from the team chat. Reply with the answer they should see there.",
-      `Team members:\n${snapshot.roster}`,
-      `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
-      WORKFLOW_FORMAT,
+      wholeTeam ? `Team members:\n${snapshot.roster}` : `Who you can talk to:\n${snapshot.roster}`,
+      snapshot.workflow === "" ? "" : `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
+      snapshot.workflow === "" ? "" : WORKFLOW_FORMAT,
       snapshot.mode,
       agent.profileId === undefined && ownInstructions(agent)
         ? `Your instructions:\n${ownInstructions(agent)}`
@@ -1032,8 +1061,12 @@ export function sessionTurnText(input: {
   }
   const previous = parseSnapshot(input.previousRosterKey);
   const changed = [
-    previous?.roster === snapshot.roster ? "" : `Members now:\n${snapshot.roster}`,
-    previous?.workflow === snapshot.workflow
+    previous?.roster === snapshot.roster
+      ? ""
+      : wholeTeam
+        ? `Members now:\n${snapshot.roster}`
+        : `Who you can talk to now:\n${snapshot.roster}`,
+    previous?.workflow === snapshot.workflow || snapshot.workflow === ""
       ? ""
       : `Workflow now:\n${mermaidBlock(snapshot.workflow)}`,
     previous?.mode === snapshot.mode ? "" : snapshot.mode,

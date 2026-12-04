@@ -441,13 +441,39 @@ describe("talking along workflow links", () => {
         firstTurn: true,
       }).text;
 
-    expect(turn("two")).toContain(
-      "You may hand work only to the members linked to you in the workflow: @1, @3.",
-    );
-    expect(turn("four")).toContain("No one is linked to you in the workflow");
-    expect(turn("lead")).toContain("As the deputy you may hand work to any member.");
+    // A member hears only who it can talk to: the manager, always, and its linked members.
+    expect(turn("two")).toContain("You may hand work only to: @1, @3.");
+    expect(turn("two")).toContain("Who you can talk to:");
+    expect(turn("two")).toContain("- @1 (team manager)");
+    expect(turn("two")).not.toContain("- @4");
+    expect(turn("two")).not.toContain("```mermaid");
+    // Linked to no one, it can still reach the manager.
+    expect(turn("four")).toContain("You may hand work only to: @1.");
+    // The manager sees the whole team and its workflow.
+    expect(turn("lead")).toContain("You may hand work to any member.");
+    expect(turn("lead")).toContain("- @4");
+    expect(turn("lead")).toContain("```mermaid");
     expect(turn("two")).toContain("do not do it yourself in the same reply");
     expect(turn("two")).toContain("No greetings, thanks, acknowledgements or status pings");
+  });
+
+  it("lets anyone reach the manager, and the manager anyone, without a drawn link", () => {
+    const handed = (from: string, text: string) =>
+      settleGroupRequest(running(from), {
+        requestId: "req",
+        succeeded: true,
+        text,
+        at: AT,
+        newId: ids(),
+      })
+        .tasks.filter((task) => task.assignedBy !== undefined)
+        .map((task) => [task.assignedBy, task.agentId]);
+    // 4 is linked to no one, yet can raise a problem with the manager directly.
+    expect(handed("four", "```tasks\n@1: the build is broken\n```")).toEqual([["four", "lead"]]);
+    // The manager goes straight to 4 instead of down the chain.
+    expect(handed("lead", "```tasks\n@4: fix the build\n```")).toEqual([["lead", "four"]]);
+    // Members still talk only along the workflow's links.
+    expect(handed("four", "```tasks\n@3: help\n```")).toEqual([]);
   });
 
   it("tells a member who leads the team, who manages it, and who is asking", () => {
@@ -465,7 +491,7 @@ describe("talking along workflow links", () => {
 
     expect(first).toContain("- the user (team leader, writes in the team chat)");
     expect(first).toContain("- @1 (team manager)");
-    expect(first).toContain("@1 is its manager. Whoever hands you work (usually @1)");
+    expect(first).toContain("You can always reach @1, the team manager");
     expect(first).toContain("Message from @1 in the team chat:");
     expect(first).not.toContain("Message from the user:");
     expect(first).toContain("[@1, the team manager, asked you in the team chat]");
