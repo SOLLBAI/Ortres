@@ -14,6 +14,7 @@ import type {
   WorkspaceGroup,
   WorkspaceGroupRequest,
   WorkspaceMessage,
+  WorkspaceTask,
 } from "./types";
 
 /**
@@ -151,6 +152,27 @@ export function workspaceMessageText(text: string): string {
   return typeof decodeOptions(text)?.$_source === "string" ? m(text) : text;
 }
 
+/**
+ * The tasks a deputy hands out in a ```tasks block: one `@name: what to do` line each (a leading
+ * "-" is fine). Lines for someone outside the team, or without a task, are skipped.
+ */
+export function taskAssignments(
+  text: string,
+  members: ReadonlyArray<Pick<WorkspaceAgent, "id" | "name">>,
+): ReadonlyArray<{ readonly agentId: string; readonly title: string }> {
+  const block = /```tasks\s*\n([\s\S]*?)```/i.exec(text)?.[1];
+  if (block === undefined) return [];
+  const byName = new Map(members.map((member) => [member.name.toLowerCase(), member.id]));
+  const out: Array<{ agentId: string; title: string }> = [];
+  for (const line of block.split(/\r?\n/)) {
+    const match = /^\s*(?:[-*]\s*)?@([^:\s]+)\s*:\s*(.+?)\s*$/.exec(line);
+    if (match === null) continue;
+    const agentId = byName.get(match[1]!.toLowerCase());
+    if (agentId !== undefined) out.push({ agentId, title: match[2]! });
+  }
+  return out;
+}
+
 /** The parts of a thread projection that decide whether a session answered a turn. */
 export interface SessionTurnView {
   readonly runs: ReadonlyArray<{
@@ -237,6 +259,26 @@ export function settleGroupRequest(
     group !== undefined &&
     !isGroupDeleted(group) &&
     deputyAppliesWorkflows(request.agentId, group);
+  // The deputy hands work out with a ```tasks block; each line becomes that member's task.
+  const assigned =
+    input.succeeded && group !== undefined && group.deputyId === request.agentId
+      ? taskAssignments(
+          input.text,
+          state.agents.filter(
+            (member) => member.groupId === group.id && member.id !== request.agentId,
+          ),
+        ).map((assignment): WorkspaceTask => ({
+          id: input.newId(),
+          agentId: assignment.agentId,
+          title: assignment.title,
+          status: "queued",
+          progress: 0,
+          startedAt: input.at,
+          finishedAt: null,
+          result: "",
+          assignedBy: request.agentId,
+        }))
+      : [];
   const final: WorkspaceMessage = {
     id: input.newId(),
     role: "agent",
@@ -283,17 +325,22 @@ export function settleGroupRequest(
         }),
       };
     }),
-    tasks: base.tasks.map((task) =>
-      task.agentId === request.agentId && (task.status === "running" || task.status === "queued")
-        ? {
-            ...task,
-            status,
-            progress: input.succeeded ? 100 : task.progress,
-            finishedAt: input.at,
-            result: input.text,
-          }
-        : task,
-    ),
+    tasks: [
+      ...base.tasks.map((task) =>
+        // A deputy's task waiting to be sent stays queued; a sent one is running.
+        task.agentId === request.agentId &&
+        (task.status === "running" || (task.status === "queued" && task.assignedBy === undefined))
+          ? {
+              ...task,
+              status,
+              progress: input.succeeded ? 100 : task.progress,
+              finishedAt: input.at,
+              result: input.text,
+            }
+          : task,
+      ),
+      ...assigned,
+    ],
     messages: { ...base.messages, [request.groupId]: [...log, final] },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
