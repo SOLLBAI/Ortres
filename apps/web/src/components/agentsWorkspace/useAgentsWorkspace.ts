@@ -32,6 +32,7 @@ import {
   restoreGroup,
   softDeleteGroup,
 } from "./teamDeletion";
+import { finalizeGroupRequests, startGroupRequest } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
@@ -149,7 +150,13 @@ export function useAgentsWorkspace(input: {
   const active = hasActiveAgents(state);
   useEffect(() => {
     if (!active) return;
-    const interval = setInterval(() => setState((current) => orchestrationTick(current)), 550);
+    const interval = setInterval(
+      () =>
+        setState((current) =>
+          finalizeGroupRequests(orchestrationTick(current), { at: nowIso(), newId }),
+        ),
+      550,
+    );
     return () => clearInterval(interval);
   }, [active]);
 
@@ -427,6 +434,16 @@ export function useAgentsWorkspace(input: {
     [],
   );
 
+  /** Sends one group request to one member; only its final answer returns to the group. */
+  const sendGroupRequest = useCallback(
+    (input: { groupId: string; agentId: string; text: string }) => {
+      const requestId = newId();
+      const at = nowIso();
+      setState((current) => startGroupRequest(current, { ...input, requestId, at }));
+    },
+    [],
+  );
+
   const addTeam = useCallback(
     (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
       const group = input.group;
@@ -474,6 +491,7 @@ export function useAgentsWorkspace(input: {
     selectAll,
     addMessage,
     addConversationMessage,
+    sendGroupRequest,
     addTeam,
     pause: () => setState((current) => pauseAgents(current)),
     resume: () => setState((current) => resumeAgents(current)),

@@ -34,6 +34,7 @@ import { extractMermaidBlock } from "./workflowMermaid";
 import { insertTeamCommand } from "./teamCommandInsertion";
 import { AgentAvatar } from "./WorkspaceChrome";
 import type { WorkspaceAgent, WorkspaceMessage } from "./types";
+import { isGroupVisibleMessage } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
 
 function formatTime(value: string): string {
@@ -94,6 +95,9 @@ export function TeamChat({
 
   const mentionTarget = routeMention(draft, members, leader?.id ?? null);
   const byId = new Map(members.map((member) => [member.id, member]));
+  // Work stays in the agent session: the group only shows the request and its one final answer.
+  const visibleMessages = messages.filter(isGroupVisibleMessage);
+  const messageById = new Map(messages.map((message) => [message.id, message]));
   const taggedAgent =
     mentionTarget.mention === null || mentionTarget.targetAgentId === null
       ? null
@@ -285,9 +289,11 @@ export function TeamChat({
             </div>
           </div>
         ) : (
-          messages.map((message) => {
+          visibleMessages.map((message) => {
             const sender = message.senderId ? (byId.get(message.senderId) ?? null) : null;
             const recipient = message.recipientId ? (byId.get(message.recipientId) ?? null) : null;
+            const repliedTo =
+              message.replyToId === undefined ? undefined : messageById.get(message.replyToId);
             if (message.role === "system") {
               return (
                 <p key={message.id} className="text-center text-4xs text-muted-foreground">
@@ -367,6 +373,11 @@ export function TeamChat({
                     </span>
                     <span className="text-4xs text-muted-foreground">{formatTime(message.at)}</span>
                   </div>
+                  {repliedTo === undefined ? null : (
+                    <div className="mt-1 line-clamp-2 rounded-lg border-s-2 border-primary/40 bg-background/70 px-2 py-1 text-4xs text-muted-foreground">
+                      {repliedTo.text}
+                    </div>
+                  )}
                   <div className="mt-0.5 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
                     <span className="whitespace-pre-wrap">{message.text}</span>
                   </div>

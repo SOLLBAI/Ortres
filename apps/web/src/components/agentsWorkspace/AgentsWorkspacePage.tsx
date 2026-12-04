@@ -351,11 +351,20 @@ function AgentsWorkspaceLayout() {
     if (conversation === null) return;
     if (isGroup && activeGroup !== null) {
       const route = routeMention(text, members, leader?.id ?? null);
-      workspace.addConversationMessage(activeGroup.id, {
-        role: "user",
-        text,
-        recipientId: route.targetAgentId,
-      });
+      if (route.targetAgentId !== null) {
+        workspace.sendGroupRequest({
+          groupId: activeGroup.id,
+          agentId: route.targetAgentId,
+          text,
+        });
+      } else {
+        // No member to run the request: keep the message in the channel without a recipient.
+        workspace.addConversationMessage(activeGroup.id, {
+          role: "user",
+          text,
+          recipientId: null,
+        });
+      }
       return;
     }
     if (agent !== null) {
