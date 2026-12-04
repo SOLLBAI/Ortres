@@ -1,4 +1,6 @@
 {
+  "b996c5cc2f6c0eca": "Done: {task}",
+  "f387195463d2226c": "Could not finish: {task}",
   "1bfecc083644f1a7": "Assign the team leader or deputy role to another member first.",
   "8e82e48058134707": "The team is working. Stop it before removing members.",
   "2009297b4b03de6f": "This agent is not in the team.",

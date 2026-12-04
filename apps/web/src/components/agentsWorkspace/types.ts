@@ -103,6 +103,24 @@ export interface WorkspaceMessage {
   readonly recipientId?: string | null;
   readonly kind?: "text" | "task";
   readonly taskId?: string;
+  /** Links a final group answer to the user request that asked for it. */
+  readonly requestId?: string;
+  readonly replyToId?: string;
+  readonly final?: boolean;
+  /** Session-only messages stay in the agent session and never render in the group. */
+  readonly visibility?: "group" | "session";
+}
+
+/** A group-channel request whose single final answer is still outstanding. */
+export interface WorkspaceGroupRequest {
+  readonly id: string;
+  readonly groupId: string;
+  readonly agentId: string;
+  /** The user message id that started the request. */
+  readonly messageId: string;
+  readonly text: string;
+  readonly status: "running" | "done" | "failed";
+  readonly createdAt: string;
 }
 
 export interface WorkspaceEvent {
@@ -127,6 +145,8 @@ export interface AgentsWorkspaceState {
   readonly groups: ReadonlyArray<WorkspaceGroup>;
   readonly tasks: ReadonlyArray<WorkspaceTask>;
   readonly messages: Readonly<Record<string, ReadonlyArray<WorkspaceMessage>>>;
+  /** Group requests waiting for exactly one final answer; absent in older saved state. */
+  readonly groupRequests?: ReadonlyArray<WorkspaceGroupRequest>;
   readonly events: ReadonlyArray<WorkspaceEvent>;
   readonly viewport: WorkspaceViewport;
   readonly updatedAt: string;
