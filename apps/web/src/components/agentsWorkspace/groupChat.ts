@@ -281,10 +281,13 @@ function linkedInWorkflow(
 export function stoppedWorkTakenBy(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
   group: WorkspaceGroup,
-  request: Pick<WorkspaceGroupRequest, "agentId" | "handoffTaskId">,
+  request: Pick<WorkspaceGroupRequest, "agentId" | "handoffTaskId" | "stopRequested">,
   succeeded: boolean,
 ): WorkspaceAgent | null {
-  if (succeeded || !managerSettings(group).takeOverStopped) return null;
+  // Work the user stopped stays stopped; the asker is only told (see settleGroupRequest).
+  if (succeeded || request.stopRequested === true || !managerSettings(group).takeOverStopped) {
+    return null;
+  }
   const askedBy = state.tasks.find((task) => task.id === request.handoffTaskId)?.assignedBy;
   const id = askedBy ?? group.deputyId ?? null;
   if (id === null || id === request.agentId) return null;
@@ -356,6 +359,57 @@ export function takeoverTurnText(input: {
     `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
     "Hand the rest to another member you may hand work to, with a ```tasks block that says what is already done so they continue from there. If no one can take it, tell the user in one short message.",
   ].join("\n\n");
+}
+
+/** What an asker hears when the user stopped the member it asked, with the work so far. */
+function stoppedReplyText(workSoFar: string): string {
+  return [
+    "[The user stopped this run before it finished; do not restart it unless the user asks]",
+    `Work so far:\n${workSoFar.trim() || "(nothing yet)"}`,
+  ].join("\n");
+}
+
+/** The team's members whose sessions are running a request now, for the chat's Stop buttons. */
+export function workingMembers(
+  state: Pick<AgentsWorkspaceState, "agents" | "groupRequests">,
+  group: Pick<WorkspaceGroup, "id" | "deputyId">,
+): ReadonlyArray<{
+  readonly requestId: string;
+  readonly agent: WorkspaceAgent;
+  readonly isManager: boolean;
+  readonly stopping: boolean;
+}> {
+  return (state.groupRequests ?? []).flatMap((request) => {
+    if (request.groupId !== group.id || request.status !== "running") return [];
+    if (request.threadId === undefined) return [];
+    const agent = state.agents.find((candidate) => candidate.id === request.agentId);
+    if (agent === undefined) return [];
+    return [
+      {
+        requestId: request.id,
+        agent,
+        isManager: agent.id === group.deputyId,
+        stopping: request.stopRequested === true,
+      },
+    ];
+  });
+}
+
+/** The request marked as stopped by the user, before its session is interrupted. */
+export function markStopRequested(
+  state: AgentsWorkspaceState,
+  requestId: string,
+): AgentsWorkspaceState {
+  const requests = state.groupRequests ?? [];
+  if (!requests.some((request) => request.id === requestId && request.status === "running")) {
+    return state;
+  }
+  return {
+    ...state,
+    groupRequests: requests.map((request) =>
+      request.id === requestId ? { ...request, stopRequested: true } : request,
+    ),
+  };
 }
 
 /** Who a session turn is from, for `sessionTurnText`; undefined when it is the user's message. */
@@ -530,6 +584,9 @@ export function settleGroupRequest(
   const sender = state.agents.find((candidate) => candidate.id === request.agentId);
   const takeOver =
     group === undefined ? null : stoppedWorkTakenBy(state, group, request, input.succeeded);
+  // The user stopped this run: whoever asked for the work (or the manager) is told, so its next
+  // turn knows the work did not finish and why.
+  const stoppedByUser = request.stopRequested === true && !input.succeeded;
   const note = (text: string): WorkspaceMessage => ({
     id: input.newId(),
     role: "system",
@@ -600,6 +657,31 @@ export function settleGroupRequest(
   const handOff = state.tasks.find((task) => task.id === request.handoffTaskId);
   const askedBy = handOff?.assignedBy ?? null;
   const replier = state.agents.find((candidate) => candidate.id === request.agentId);
+  const toldOfStop = !stoppedByUser
+    ? undefined
+    : state.agents.find(
+        (candidate) =>
+          candidate.id === (askedBy ?? group?.deputyId) &&
+          candidate.id !== request.agentId &&
+          candidate.groupId === request.groupId,
+      );
+  const stopNote: ReadonlyArray<WorkspaceMessage> = !stoppedByUser
+    ? []
+    : [
+        {
+          id: input.newId(),
+          role: "system",
+          text:
+            toldOfStop === undefined
+              ? msg("You stopped @{name}.", { name: replier?.name ?? "" })
+              : msg("You stopped @{name}; @{manager} was told.", {
+                  name: replier?.name ?? "",
+                  manager: toldOfStop.name,
+                }),
+          at: input.at,
+          visibility: "group",
+        },
+      ];
   const final: WorkspaceMessage = {
     id: input.newId(),
     role: "agent",
@@ -627,6 +709,15 @@ export function settleGroupRequest(
     ...base,
     agents: base.agents.map((candidate) => {
       // A reply that only handed the work on is not an answer yet; the asker hears the real one.
+      if (stoppedByUser && candidate.id === toldOfStop?.id) {
+        return {
+          ...candidate,
+          pendingReplies: [
+            ...(candidate.pendingReplies ?? []),
+            { fromName: replier?.name ?? "", text: stoppedReplyText(input.text) },
+          ],
+        };
+      }
       if (candidate.id === askedBy && input.succeeded && assigned.length === 0) {
         // The asker hears the reply with its next turn, not with a turn of its own.
         return {
@@ -673,7 +764,10 @@ export function settleGroupRequest(
       ),
       ...assigned,
     ],
-    messages: { ...base.messages, [request.groupId]: [...log, final, ...notSent] },
+    messages: {
+      ...base.messages,
+      [request.groupId]: [...log, final, ...stopNote, ...notSent],
+    },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
         ? { ...candidate, status: input.succeeded ? ("done" as const) : ("failed" as const) }
