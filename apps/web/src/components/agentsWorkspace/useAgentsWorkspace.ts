@@ -40,6 +40,7 @@ import {
 } from "./teamDeletion";
 import {
   finalizeGroupRequests,
+  handoffTurnText,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
@@ -496,7 +497,12 @@ export function useAgentsWorkspace(input: {
    * only the session's final answer returns to the group, via settleGroupSessionRequest.
    */
   const sendGroupRequest = useCallback(
-    async (input: { groupId: string; agentId: string; text: string }) => {
+    async (input: {
+      groupId: string;
+      agentId: string;
+      text: string;
+      handoff?: { readonly fromAgentId: string; readonly taskId: string };
+    }) => {
       const requestId = newId();
       const at = nowIso();
       const current = stateRef.current;
@@ -530,12 +536,17 @@ export function useAgentsWorkspace(input: {
       const members = current.agents.filter(
         (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
       );
+      const handedOutBy =
+        input.handoff === undefined
+          ? undefined
+          : current.agents.find((candidate) => candidate.id === input.handoff?.fromAgentId);
       const turn = sessionTurnText({
         agent,
         group,
         members,
         edges: current.edges,
-        text: input.text,
+        text:
+          handedOutBy === undefined ? input.text : handoffTurnText(handedOutBy.name, input.text),
         firstTurn,
         previousRosterKey: agent.sessionRosterKey,
       });
@@ -606,24 +617,41 @@ export function useAgentsWorkspace(input: {
     [hookInput.environmentId, hookInput.projectId],
   );
 
-  /** Posts a harness session's answer to its group request. */
+  /**
+   * Posts a harness session's answer to its group request. Tasks the deputy hands out in that
+   * answer are then sent to each member's session, so the members actually do them.
+   */
   const settleGroupSessionRequest = useCallback(
     (
       requestId: string,
       outcome: { succeeded: boolean; text: string },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
-      setState((current) =>
-        settleGroupRequest(current, {
-          requestId,
-          ...outcome,
-          at: nowIso(),
-          newId,
-          harness: harness ?? null,
-        }),
-      );
+      const current = stateRef.current;
+      const next = settleGroupRequest(current, {
+        requestId,
+        ...outcome,
+        at: nowIso(),
+        newId,
+        harness: harness ?? null,
+      });
+      if (next === current) return;
+      stateRef.current = next;
+      setState(next);
+      const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
+      if (request === undefined) return;
+      const known = new Set(current.tasks.map((task) => task.id));
+      for (const task of next.tasks) {
+        if (known.has(task.id) || task.assignedBy !== request.agentId) continue;
+        void sendGroupRequest({
+          groupId: request.groupId,
+          agentId: task.agentId,
+          text: task.title,
+          handoff: { fromAgentId: request.agentId, taskId: task.id },
+        });
+      }
     },
-    [],
+    [sendGroupRequest],
   );
 
   const addTeam = useCallback(

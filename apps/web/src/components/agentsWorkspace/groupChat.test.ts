@@ -101,6 +101,50 @@ describe("startGroupRequest", () => {
       expect.objectContaining({ agentId: "backend", status: "running", messageId: "req-1" }),
     ]);
   });
+
+  it("runs a task the deputy handed out, shown as the deputy's task card", () => {
+    const worker = { ...agent(), id: "worker", name: "3" } as WorkspaceAgent;
+    const queued = {
+      ...state(),
+      agents: [agent(), worker],
+      tasks: [
+        {
+          id: "task-1",
+          agentId: "worker",
+          title: "Say hello to the user",
+          status: "queued" as const,
+          progress: 0,
+          startedAt: AT,
+          finishedAt: null,
+          result: "",
+          assignedBy: "backend",
+        },
+      ],
+    };
+    const started = startGroupRequest(queued, {
+      groupId: "team",
+      agentId: "worker",
+      text: "Say hello to the user",
+      requestId: "req-2",
+      at: AT,
+      handoff: { fromAgentId: "backend", taskId: "task-1" },
+    });
+    const card = (started.messages.team ?? [])[0]!;
+
+    expect(card).toMatchObject({
+      role: "agent",
+      kind: "task",
+      senderId: "backend",
+      recipientId: "worker",
+      text: "@3: Say hello to the user",
+    });
+    expect(isGroupVisibleMessage(card)).toBe(true);
+    // The deputy's task is the one running; no second task is made for the same work.
+    expect(started.tasks).toEqual([
+      expect.objectContaining({ id: "task-1", status: "running", assignedBy: "backend" }),
+    ]);
+    expect(started.agents.find((candidate) => candidate.id === "worker")?.status).toBe("running");
+  });
 });
 
 describe("finalizeGroupRequests", () => {
