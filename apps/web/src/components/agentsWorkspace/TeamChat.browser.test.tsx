@@ -366,6 +366,7 @@ it("shows who is working above the composer, each with Stop", async () => {
   const manager = createAgent({ name: "Kilo Code 1" });
   const worker = createAgent({ name: "Kilo Code 3" });
   const onStop = vi.fn();
+  const onStopAll = vi.fn();
   await page.viewport(800, 480);
 
   await using _screen = await render(
@@ -385,6 +386,7 @@ it("shows who is working above the composer, each with Stop", async () => {
             { requestId: "r3", agent: worker, isManager: false, stopping: false },
           ],
           onStop,
+          onStopAll,
         }}
       />
     </div>,
@@ -396,4 +398,11 @@ it("shows who is working above the composer, each with Stop", async () => {
   expect(onStop).toHaveBeenCalledWith("r3");
   await userEvent.click(page.getByRole("button", { name: "Stop Kilo Code 1" }));
   expect(onStop).toHaveBeenLastCalledWith("r1");
+
+  // With nothing typed, Send is Stop for the whole team; typing brings Send back.
+  await userEvent.click(page.getByRole("button", { name: "Stop all 2 running sessions" }));
+  expect(onStopAll).toHaveBeenCalledOnce();
+  await userEvent.type(page.getByRole("textbox"), "one more thing");
+  await expect.element(page.getByRole("button", { name: "Send message" })).toBeVisible();
+  expect(page.getByRole("button", { name: "Stop all 2 running sessions" }).query()).toBeNull();
 });

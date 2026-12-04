@@ -720,6 +720,11 @@ function AgentsWorkspaceLayout() {
                         ? {
                             members: workingMembers(workspace.state, activeGroup),
                             onStop: (requestId) => void workspace.stopGroupRequest(requestId),
+                            onStopAll: () => {
+                              for (const member of workingMembers(workspace.state, activeGroup)) {
+                                void workspace.stopGroupRequest(member.requestId);
+                              }
+                            },
                           }
                         : undefined
                     }
