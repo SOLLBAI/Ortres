@@ -117,6 +117,8 @@ export function TeamChat({
         readonly onStop: (requestId: string) => void;
         /** Stops every running session in the team, like a chat's Stop while it runs. */
         readonly onStopAll: () => void;
+        /** Opens a member's live session to watch it think and work. */
+        readonly onOpen?: ((agentId: string) => void) | undefined;
       }
     | undefined;
 }) {
@@ -541,7 +543,11 @@ export function TeamChat({
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
         {working === undefined ? null : (
-          <WorkingMembersBar working={working.members} onStop={working.onStop} />
+          <WorkingMembersBar
+            working={working.members}
+            onStop={working.onStop}
+            onOpen={working.onOpen}
+          />
         )}
         {replyDelay === undefined || replyDelay.deadline === null ? null : (
           <PendingRepliesBar deadline={replyDelay.deadline} onSendNow={replyDelay.onSendNow} />
