@@ -456,10 +456,15 @@ export const PullRequestProviderSummary = Schema.Struct({
 });
 export type PullRequestProviderSummary = typeof PullRequestProviderSummary.Type;
 
+export const PullRequestListProjectErrorReason = Schema.Literal("repository-not-authorized");
+export type PullRequestListProjectErrorReason = typeof PullRequestListProjectErrorReason.Type;
+
 export const PullRequestListProjectError = Schema.Struct({
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   message: TrimmedNonEmptyString,
+  repository: Schema.optional(TrimmedNonEmptyString),
+  reason: Schema.optional(PullRequestListProjectErrorReason),
 });
 export type PullRequestListProjectError = typeof PullRequestListProjectError.Type;
 

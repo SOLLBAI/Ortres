@@ -53,6 +53,7 @@ import {
   settlePullRequestOverrides,
   comparePullRequestsByRecency,
   largestPullRequestReadCount,
+  repositoryAccessRequired,
   sameMergedPullRequestList,
 } from "./pullRequestList.logic";
 import {
@@ -349,6 +350,31 @@ export function PullRequestsPage() {
       });
     }
   }, [projectsKnown, search.projectId, projectScopeOptions, updateListScope]);
+
+  const hostScope = search.host;
+  const staleProjectScope =
+    projectsKnown && search.projectId !== undefined && scopedProjectId === undefined;
+  const staleHostScope =
+    projectsKnown &&
+    hostScope !== undefined &&
+    !expectedHosts.some((expected) => expected.host.toLowerCase() === hostScope.toLowerCase());
+  const staleScopeKey =
+    staleProjectScope && search.projectId !== undefined
+      ? `project:${search.projectId}`
+      : staleHostScope && hostScope !== undefined
+        ? `host:${hostScope}`
+        : null;
+  const clearedStaleScope = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A persisted project or host that no longer resolves would keep the list filtered to nothing.
+  useEffect(() => {
+    if (staleScopeKey === null) {
+      clearedStaleScope.current = null;
+      return;
+    }
+    if (clearedStaleScope.current === staleScopeKey) return;
+    clearedStaleScope.current = staleScopeKey;
+    updateListScope({ projectId: undefined, host: undefined });
+  }, [staleScopeKey, updateListScope]);
 
   const typedQuery = (search.q ?? "").trim();
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -808,6 +834,11 @@ export function PullRequestsPage() {
 
   const viewers = baselineQuery.data?.viewers ?? listData?.viewers ?? EMPTY_VIEWERS;
   const listErrors = baselineQuery.data?.errors ?? listData?.errors ?? [];
+  const repositoryAccess = repositoryAccessRequired(
+    listErrors,
+    scopedProjectId,
+    scopedProject?.environmentId,
+  );
   const facets = collectPullRequestListFacets(
     [
       ...(facetQuery.data?.entries ?? []),
@@ -1326,6 +1357,7 @@ export function PullRequestsPage() {
       <GitHubRepositoryAccess
         environmentId={repositoryAccessEnvironmentId}
         onChanged={() => void refreshFromHost()}
+        variant={repositoryAccess === null ? "toolbar" : "inline"}
       />
     );
   const listBody = (
@@ -1367,13 +1399,14 @@ export function PullRequestsPage() {
             search.state !== "open" ||
             search.involvement !== "all" ||
             scopedProjectId !== undefined ||
-            search.host !== undefined
+            (hostScope !== undefined && !staleHostScope)
           }
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
           canLoadMore={listData?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
           onClearQuery={() => updateListScope({ q: undefined })}
           onLoadMore={loadMore}
+          repositoryAccess={repositoryAccess}
           repositoryAccessControl={repositoryAccessControl}
         />
       ) : (

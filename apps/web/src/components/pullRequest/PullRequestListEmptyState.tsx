@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { openAddProjectDialog } from "../AddProjectDialog";
 import { Button } from "../ui/button";
 import { PullRequestListGhost } from "./PullRequestGhosts";
+import type { PullRequestRepositoryAccess } from "./pullRequestList.logic";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 
 function BranchMark({ joined }: { joined: boolean }) {
@@ -59,6 +60,7 @@ export function PullRequestListEmptyState({
   onClearQuery,
   onLoadMore,
   onRefresh,
+  repositoryAccess,
   repositoryAccessControl,
 }: {
   query: string;
@@ -71,6 +73,7 @@ export function PullRequestListEmptyState({
   onClearQuery: () => void;
   onLoadMore: () => void;
   onRefresh: () => void;
+  repositoryAccess?: PullRequestRepositoryAccess | null;
   repositoryAccessControl?: ReactNode;
 }) {
   const gt = useGT();
@@ -93,6 +96,37 @@ export function PullRequestListEmptyState({
             <PlusIcon className="size-3.5" />
             <T>Add project</T>
           </Button>
+        </EmptyContent>
+      </Empty>
+    );
+  }
+
+  if (repositoryAccess !== undefined && repositoryAccess !== null) {
+    return (
+      <Empty>
+        <BranchMark joined={false} />
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>Repository access required</T>
+          </EmptyTitle>
+          <EmptyDescription>
+            {gt(
+              "The GitHub App cannot read {repository} for {project}. Choose it in GitHub repositories to include its pull requests.",
+              {
+                repository: repositoryAccess.repository,
+                project: repositoryAccess.projectTitle,
+              },
+            )}
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <div className="flex flex-wrap justify-center gap-2">
+            {repositoryAccessControl}
+            <Button size="sm" variant="outline" disabled={refreshing} onClick={onRefresh}>
+              <RefreshIcon size="sm" refreshing={refreshing} />
+              {refreshing ? gt("Checking...") : gt("Check again")}
+            </Button>
+          </div>
         </EmptyContent>
       </Empty>
     );
