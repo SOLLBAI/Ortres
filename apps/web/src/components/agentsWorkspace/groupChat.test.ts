@@ -102,7 +102,7 @@ describe("startGroupRequest", () => {
     ]);
   });
 
-  it("runs a task the deputy handed out, shown as the deputy's task card", () => {
+  it("runs a task the deputy handed out, posted as the deputy's message to the member", () => {
     const worker = { ...agent(), id: "worker", name: "3" } as WorkspaceAgent;
     const queued = {
       ...state(),
@@ -133,10 +133,9 @@ describe("startGroupRequest", () => {
 
     expect(card).toMatchObject({
       role: "agent",
-      kind: "task",
       senderId: "backend",
       recipientId: "worker",
-      text: "@3: Say hello to the user",
+      text: "@3 Say hello to the user",
     });
     expect(isGroupVisibleMessage(card)).toBe(true);
     // The deputy's task is the one running; no second task is made for the same work.

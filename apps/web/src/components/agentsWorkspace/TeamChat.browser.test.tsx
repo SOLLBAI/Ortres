@@ -288,22 +288,42 @@ it("shows waiting messages with a countdown and sends them on Send now", async (
   vi.useRealTimers();
 });
 
-it("folds a member's hand-off result to one line until opened", async () => {
-  const deputy = createAgent({ name: "1" });
-  const worker = createAgent({ name: "Kilo Code 2" });
+it("shows hand-offs and replies as messages between members", async () => {
+  const deputy = createAgent({ name: "Kilo Code 1" });
+  const worker = createAgent({ name: "Kilo Code 3" });
   const at = "2026-01-01T10:00:00.000Z";
 
   await using screen = await render(
-    <div className="flex h-[480px] w-[720px] flex-col">
+    <div className="flex h-[560px] w-[720px] flex-col">
       <TeamChat
         members={[deputy, worker]}
         leader={deputy}
         messages={[
           {
+            id: "u",
+            role: "user",
+            text: "giao cho thằng 3 giải x+2=0 đi",
+            at,
+            recipientId: deputy.id,
+            requestId: "u",
+            visibility: "group",
+          },
+          {
+            id: "d",
+            role: "agent",
+            text: "Đã giao cho Kilo Code 3.\n\n```\n@Kilo Code 3: Giải phương trình x + 2 = 0\n```",
+            at,
+            senderId: deputy.id,
+            recipientId: null,
+            requestId: "u",
+            replyToId: "u",
+            final: true,
+            visibility: "group",
+          },
+          {
             id: "h",
             role: "agent",
-            kind: "task",
-            text: "@Kilo Code 2: Solve x² = 4",
+            text: "@Kilo Code 3 Giải phương trình x + 2 = 0",
             at,
             senderId: deputy.id,
             recipientId: worker.id,
@@ -313,11 +333,10 @@ it("folds a member's hand-off result to one line until opened", async () => {
           {
             id: "r",
             role: "agent",
-            kind: "result",
-            text: "x = 2 or x = -2\nTake the square root of both sides.",
+            text: "x + 2 = 0 ⇒ x = −2",
             at,
             senderId: worker.id,
-            recipientId: null,
+            recipientId: deputy.id,
             requestId: "h",
             replyToId: "h",
             final: true,
@@ -333,11 +352,10 @@ it("folds a member's hand-off result to one line until opened", async () => {
     </div>,
   );
 
-  const toggle = screen.getByRole("button", { name: /@Kilo Code 2 finished/ });
-  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect
-    .element(page.getByText("Take the square root of both sides.", { exact: false }))
-    .not.toBeInTheDocument();
-  await userEvent.click(toggle);
-  await expect.element(page.getByText(/Take the square root of both sides\./)).toBeVisible();
+  await expect.element(page.getByText("Đã giao cho Kilo Code 3.")).toBeVisible();
+  // The hand-off line is its own message, so the deputy's reply does not repeat it.
+  expect(screen.getByText("@Kilo Code 3: Giải phương trình x + 2 = 0").query()).toBeNull();
+  await expect.element(page.getByText("→ @Kilo Code 3")).toBeVisible();
+  await expect.element(page.getByText("→ @Kilo Code 1")).toBeVisible();
+  await expect.element(page.getByText("x + 2 = 0 ⇒ x = −2")).toBeVisible();
 });

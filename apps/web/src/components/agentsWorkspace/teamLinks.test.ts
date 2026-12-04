@@ -2,11 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   MAX_HANDOFF_DEPTH,
-  finishedRound,
-  resultsTurnText,
+  repliesTurnText,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  withoutTaskBlocks,
   workspaceMessageText,
 } from "./groupChat";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceEdge, WorkspaceGroup } from "./types";
@@ -82,7 +82,7 @@ describe("talking along workflow links", () => {
     });
 
     expect(settled.tasks.filter((task) => task.assignedBy === "two")).toEqual([
-      expect.objectContaining({ agentId: "three", roundId: "req", depth: 1 }),
+      expect.objectContaining({ agentId: "three", depth: 1 }),
     ]);
     expect(notes(settled)).toEqual([
       "Not handed out: @2 is not linked to @4 in the team workflow.",
@@ -102,17 +102,15 @@ describe("talking along workflow links", () => {
     expect(notes(settled)[0]).toMatch(/^Stopped handing out/);
   });
 
-  it("posts a member's answer to a hand-off as a folded result and closes the round", () => {
+  it("posts a member's answer as a reply to whoever asked, heard with the asker's next turn", () => {
     const handed = settleGroupRequest(running("two"), {
       requestId: "req",
       succeeded: true,
-      text: "```tasks\n@3: write the tests\n```",
+      text: "Asked @3.\n\n```tasks\n@3: write the tests\n```",
       at: AT,
       newId: ids(),
     });
     const task = handed.tasks.find((candidate) => candidate.assignedBy === "two")!;
-    expect(finishedRound(handed, "req")).toBeNull();
-
     const working = startGroupRequest(handed, {
       groupId: "team",
       agentId: "three",
@@ -123,6 +121,15 @@ describe("talking along workflow links", () => {
       handoff: { fromAgentId: "two", taskId: task.id },
       depth: 1,
     });
+    const handOff = (working.messages.team ?? []).find((message) => message.id === "req-3");
+    expect(handOff).toMatchObject({
+      role: "agent",
+      senderId: "two",
+      recipientId: "three",
+      text: "@3 write the tests",
+    });
+    expect(handOff?.kind).toBeUndefined();
+
     const done = settleGroupRequest(working, {
       requestId: "req-3",
       succeeded: true,
@@ -130,21 +137,32 @@ describe("talking along workflow links", () => {
       at: AT,
       newId: ids(),
     });
-
-    const result = (done.messages.team ?? []).find(
+    const reply = (done.messages.team ?? []).find(
       (message) => message.requestId === "req-3" && message.final,
     );
-    expect(result).toMatchObject({ kind: "result", senderId: "three" });
-    expect(finishedRound(done, "req")).toEqual([
-      expect.objectContaining({
-        id: task.id,
-        status: "completed",
-        result: "Tests written: 4 passing.",
-      }),
-    ]);
-    expect(resultsTurnText([{ name: "3", ok: true, text: "Tests written: 4 passing." }])).toContain(
-      "@3:\nTests written: 4 passing.",
+    expect(reply).toMatchObject({ senderId: "three", recipientId: "two", replyToId: "req-3" });
+    expect(reply?.kind).toBeUndefined();
+    const asker = done.agents.find((agent) => agent.id === "two")!;
+    expect(asker.pendingReplies).toEqual([{ fromName: "3", text: "Tests written: 4 passing." }]);
+    expect(repliesTurnText(asker.pendingReplies, "next question")).toBe(
+      "[Replies to you in the team chat since your last turn]\n\n@3:\nTests written: 4 passing.\n\nnext question",
     );
+
+    // Its next request hears them and clears the inbox.
+    const next = startGroupRequest(done, {
+      groupId: "team",
+      agentId: "two",
+      text: "next question",
+      requestId: "req-4",
+      at: AT,
+      threadId: "t",
+    });
+    expect(next.agents.find((agent) => agent.id === "two")?.pendingReplies).toBeUndefined();
+  });
+
+  it("drops hand-off blocks from the text shown in the chat, keeping other code", () => {
+    expect(withoutTaskBlocks("Asked @3.\n\n```\n@Kilo Code 3: solve it\n```")).toBe("Asked @3.");
+    expect(withoutTaskBlocks("```ts\nconst a = 1;\n```")).toBe("```ts\nconst a = 1;\n```");
   });
 
   it("tells each agent whom it may hand work to, and to skip small talk", () => {
@@ -165,6 +183,7 @@ describe("talking along workflow links", () => {
     );
     expect(turn("four")).toContain("No one is linked to you in the workflow");
     expect(turn("lead")).toContain("As the deputy you may hand work to any member.");
+    expect(turn("two")).toContain("do not do it yourself in the same reply");
     expect(turn("two")).toContain("No greetings, thanks, acknowledgements or status pings");
   });
 });
