@@ -42,8 +42,10 @@ import {
   finalizeGroupRequests,
   handoffTurnText,
   repliesTurnText,
+  reportBackTurn,
   stoppedWorkTakenBy,
   takeoverTurnText,
+  turnHeading,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
@@ -521,6 +523,8 @@ export function useAgentsWorkspace(input: {
       hidden?: boolean;
       /** Waiting messages this request sends together; the last one's id is the request's. */
       batchedMessageIds?: ReadonlyArray<string>;
+      /** The hand-off a report-back turn answers (see reportBackTurn). */
+      continuesTaskId?: string;
     }) => {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       const at = nowIso();
@@ -566,10 +570,14 @@ export function useAgentsWorkspace(input: {
         edges: current.edges,
         text: repliesTurnText(
           agent.pendingReplies,
-          handedOutBy === undefined ? input.text : handoffTurnText(handedOutBy.name, input.text),
+          handedOutBy === undefined
+            ? input.text
+            : handoffTurnText(handedOutBy.name, input.text, handedOutBy.id === group.deputyId),
         ),
         firstTurn,
         previousRosterKey: agent.sessionRosterKey,
+        // Say who is talking: a member's session must not take a hand-off for the user's words.
+        heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
       });
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
@@ -757,6 +765,9 @@ export function useAgentsWorkspace(input: {
       }
       // A member that stopped before finishing (out of quota, cancelled) hands what it did so
       // far to whoever asked for the work, or the manager, to pass on to someone else.
+      // The last reply to an agent's hand-offs has it report on, like a manager telling the user.
+      const report = reportBackTurn(next, requestId);
+      if (report !== null) void sendGroupRequest({ ...report, hidden: true });
       const group = current.groups.find((candidate) => candidate.id === request.groupId);
       const taker =
         group === undefined ? null : stoppedWorkTakenBy(current, group, request, outcome.succeeded);

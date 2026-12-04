@@ -135,7 +135,8 @@ export function TeamChat({
     count: visibleMessages.length,
     lastIsOwn: visibleMessages[visibleMessages.length - 1]?.role === "user",
   });
-  const messageById = new Map(messages.map((message) => [message.id, message]));
+  // Only messages the chat shows can be quoted: a hidden turn's prompt never surfaces in a reply.
+  const messageById = new Map(visibleMessages.map((message) => [message.id, message]));
   const taggedAgent =
     mentionTarget.mention === null || mentionTarget.targetAgentId === null
       ? null
@@ -331,13 +332,17 @@ export function TeamChat({
               </div>
             </div>
           ) : (
-            visibleMessages.map((message) => {
+            visibleMessages.map((message, index) => {
               const sender = message.senderId ? (byId.get(message.senderId) ?? null) : null;
               const recipient = message.recipientId
                 ? (byId.get(message.recipientId) ?? null)
                 : null;
+              // Like a messenger, a reply quotes its message only when others came in between.
               const repliedTo =
-                message.replyToId === undefined ? undefined : messageById.get(message.replyToId);
+                message.replyToId === undefined ||
+                visibleMessages[index - 1]?.id === message.replyToId
+                  ? undefined
+                  : messageById.get(message.replyToId);
               if (message.role === "system") {
                 return (
                   <p key={message.id} className="text-center text-4xs text-muted-foreground">
