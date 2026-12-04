@@ -1,11 +1,61 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useQuietThreadShell } from "~/state/entities";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-import { AgentAvatar, StatusDot } from "./WorkspaceChrome";
+import { AgentAvatar } from "./WorkspaceChrome";
 import { formatElapsed, type TeamSession } from "./workspaceChat";
+
+/** What a session row shows: running is green, like a working thread in the chat sidebar. */
+type SessionActivity = "running" | "needs-you" | "failed" | "paused" | "idle" | "none";
+
+const ACTIVITY_DOT: Readonly<Record<SessionActivity, string>> = {
+  running: "bg-success animate-pulse",
+  "needs-you": "bg-warning",
+  failed: "bg-error",
+  paused: "bg-muted-foreground/60",
+  idle: "bg-muted-foreground/40",
+  none: "border border-muted-foreground/50 bg-transparent",
+};
+
+/**
+ * A member's activity: from its real session when it has one (so work started from the chat page
+ * shows too), otherwise from the workspace status.
+ */
+function sessionActivity(
+  session: Pick<TeamSession, "status" | "threadId">,
+  shell: {
+    readonly runtime: Parameters<typeof threadRuntimeIsActive>[0];
+    readonly hasPendingApprovals: boolean;
+    readonly hasPendingUserInput: boolean;
+  } | null,
+): SessionActivity {
+  if (session.threadId !== null && shell !== null) {
+    if (shell.hasPendingApprovals || shell.hasPendingUserInput) return "needs-you";
+    if (threadRuntimeIsActive(shell.runtime)) return "running";
+    if (shell.runtime?.status === "failed") return "failed";
+    return "idle";
+  }
+  switch (session.status) {
+    case "running":
+    case "planning":
+      return "running";
+    case "waiting":
+    case "blocked":
+      return "needs-you";
+    case "failed":
+      return "failed";
+    case "paused":
+      return "paused";
+    default:
+      return session.threadId === null ? "none" : "idle";
+  }
+}
 
 /** Ticks once a second so elapsed times stay current while sessions run. */
 function useNow(active: boolean): number {
@@ -19,37 +69,141 @@ function useNow(active: boolean): number {
   return now;
 }
 
+function SessionRow({
+  session,
+  environmentId,
+  onOpen,
+  onPause,
+  onResume,
+}: {
+  session: TeamSession;
+  environmentId: string | undefined;
+  onOpen: (agentId: string) => void;
+  onPause: (agentId: string) => void;
+  onResume: (agentId: string) => void;
+}) {
+  const gt = useGT();
+  const ref =
+    session.threadId === null || environmentId === undefined
+      ? null
+      : scopeThreadRef(environmentId as EnvironmentId, session.threadId as ThreadId);
+  const shell = useQuietThreadShell(ref);
+  const activity = sessionActivity(session, shell);
+  const now = useNow(activity === "running" && session.startedAt !== null);
+  const detail =
+    activity === "needs-you"
+      ? gt("Needs your answer")
+      : activity === "failed"
+        ? gt("Failed")
+        : activity === "running"
+          ? (session.taskTitle ?? gt("Working"))
+          : session.threadId === null
+            ? gt("No session yet")
+            : (shell?.title ?? gt("Idle"));
+  // Only simulated work can be paused here; a real session is stopped from its thread.
+  const pausable = session.threadId === null && (activity === "running" || activity === "paused");
+
+  return (
+    <li className="group/session flex items-center gap-1 px-1">
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left enabled:hover:bg-accent/60 disabled:cursor-default"
+        aria-label={
+          session.threadId === null
+            ? gt("{name} has no session yet", { name: session.name })
+            : gt("View {name}'s session", { name: session.name })
+        }
+        // A member without a session has nothing to view; there is no chat to open here.
+        disabled={session.threadId === null}
+        onClick={() => onOpen(session.agentId)}
+      >
+        <span
+          aria-hidden
+          data-activity={activity}
+          className={cn("size-1.5 shrink-0 rounded-full", ACTIVITY_DOT[activity])}
+        />
+        <AgentAvatar name={session.name} color={session.color} avatar={session.avatar} size="sm" />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-1">
+            <span
+              className={cn(
+                "truncate text-3xs font-medium",
+                activity === "running" && "text-success-foreground",
+              )}
+            >
+              {session.name}
+            </span>
+            <span className="truncate text-4xs text-muted-foreground">{session.runtime}</span>
+          </span>
+          <span
+            className={cn(
+              "block truncate text-4xs",
+              activity === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
+            )}
+          >
+            {detail}
+          </span>
+        </span>
+        {activity === "running" && session.startedAt !== null ? (
+          <span className="shrink-0 text-4xs tabular-nums text-muted-foreground">
+            {formatElapsed(session.startedAt, now)}
+          </span>
+        ) : null}
+      </button>
+      {pausable ? (
+        <Button
+          aria-label={
+            activity === "paused"
+              ? gt("Resume {name}", { name: session.name })
+              : gt("Pause {name}", { name: session.name })
+          }
+          size="icon-xs"
+          variant="ghost"
+          onClick={() =>
+            activity === "paused" ? onResume(session.agentId) : onPause(session.agentId)
+          }
+        >
+          {activity === "paused" ? (
+            <PlayIcon className="size-3" />
+          ) : (
+            <PauseIcon className="size-3" />
+          )}
+        </Button>
+      ) : null}
+    </li>
+  );
+}
+
 /**
- * The live sessions of a team's agents, shown under the team in the conversation list: who is
- * working, on what, for how long, and how far along. Resting agents are folded into a count.
+ * Every member's session under its team, like the chat sidebar nests threads under a project:
+ * always listed, running ones in green. Opening one shows its real session view-only.
  */
 export function TeamSessionsBox({
   sessions,
-  resting,
+  environmentId,
   onOpen,
   onPause,
   onResume,
 }: {
   sessions: ReadonlyArray<TeamSession>;
-  resting: number;
+  environmentId?: string | undefined;
   onOpen: (agentId: string) => void;
   onPause: (agentId: string) => void;
   onResume: (agentId: string) => void;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(true);
+  if (sessions.length === 0) return null;
   const running = sessions.filter(
     (session) => session.status === "running" || session.status === "planning",
   ).length;
-  const now = useNow(open && running > 0);
-  if (sessions.length === 0) return null;
 
   return (
-    <div className="mx-2 mb-1.5 ms-9 rounded-lg border border-border bg-card/40">
+    <div className="mb-1 ms-7">
       <button
         type="button"
         aria-expanded={open}
-        className="flex w-full items-center gap-1 px-2 py-1 text-left text-4xs font-medium uppercase tracking-widest text-muted-foreground hover:text-foreground"
+        className="flex w-full items-center gap-1 px-2 py-0.5 text-left text-4xs font-medium uppercase tracking-widest text-muted-foreground hover:text-foreground"
         onClick={() => setOpen((value) => !value)}
       >
         {open ? <ChevronDownIcon className="size-3" /> : <ChevronRightIcon className="size-3" />}
@@ -57,96 +211,23 @@ export function TeamSessionsBox({
         <span className="ms-auto normal-case tracking-normal">
           {running > 0
             ? gt("{count} running", { count: running })
-            : gt("{count} active", { count: sessions.length })}
+            : gt("{count, plural, one {{count} session} other {{count} sessions}}", {
+                count: sessions.length,
+              })}
         </span>
       </button>
       {open ? (
-        <ul className="border-t border-border/60 py-0.5">
-          {sessions.map((session) => {
-            const paused = session.status === "paused";
-            const detail =
-              session.status === "waiting"
-                ? gt("Waiting for another agent")
-                : session.status === "blocked"
-                  ? gt("Blocked")
-                  : session.status === "failed"
-                    ? gt("Failed")
-                    : (session.taskTitle ?? gt("No task"));
-            return (
-              <li key={session.agentId} className="group/session flex items-center gap-1.5 px-1">
-                <button
-                  type="button"
-                  className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-accent/60"
-                  aria-label={gt("Open {name}'s session", { name: session.name })}
-                  onClick={() => onOpen(session.agentId)}
-                >
-                  <span className="relative">
-                    <AgentAvatar
-                      name={session.name}
-                      color={session.color}
-                      avatar={session.avatar}
-                      size="sm"
-                    />
-                    <span className="absolute -end-0.5 -bottom-0.5 rounded-full bg-background p-px">
-                      <StatusDot status={session.status} />
-                    </span>
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-baseline gap-1">
-                      <span className="truncate text-3xs font-medium">{session.name}</span>
-                      <span className="truncate text-4xs text-muted-foreground">
-                        {session.runtime}
-                      </span>
-                    </span>
-                    <span
-                      className={cn(
-                        "block truncate text-4xs",
-                        session.status === "blocked" || session.status === "failed"
-                          ? "text-destructive-foreground"
-                          : "text-muted-foreground",
-                      )}
-                    >
-                      {detail}
-                    </span>
-                    {session.status === "running" || session.status === "planning" ? (
-                      <span className="mt-0.5 block h-0.5 overflow-hidden rounded-full bg-muted">
-                        <span
-                          className="block h-full rounded-full bg-primary transition-[width] duration-500"
-                          style={{ width: `${session.progress}%` }}
-                        />
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="shrink-0 text-end text-4xs tabular-nums text-muted-foreground">
-                    {session.startedAt === null ? null : (
-                      <span className="block">{formatElapsed(session.startedAt, now)}</span>
-                    )}
-                    {session.status === "running" ? (
-                      <span className="block">{session.progress}%</span>
-                    ) : null}
-                  </span>
-                </button>
-                <Button
-                  aria-label={
-                    paused
-                      ? gt("Resume {name}", { name: session.name })
-                      : gt("Pause {name}", { name: session.name })
-                  }
-                  size="icon-xs"
-                  variant="ghost"
-                  disabled={session.status === "failed"}
-                  onClick={() => (paused ? onResume(session.agentId) : onPause(session.agentId))}
-                >
-                  {paused ? <PlayIcon className="size-3" /> : <PauseIcon className="size-3" />}
-                </Button>
-              </li>
-            );
-          })}
-          {resting > 0 ? (
-            <li className="px-2 py-1 text-4xs text-muted-foreground">
-              {gt("+{count} resting", { count: resting })}
-            </li>
-          ) : null}
+        <ul className="border-s border-border/60 ps-1">
+          {sessions.map((session) => (
+            <SessionRow
+              key={session.agentId}
+              session={session}
+              environmentId={environmentId}
+              onOpen={onOpen}
+              onPause={onPause}
+              onResume={onResume}
+            />
+          ))}
         </ul>
       ) : null}
     </div>

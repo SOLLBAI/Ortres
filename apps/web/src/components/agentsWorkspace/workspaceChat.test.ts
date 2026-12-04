@@ -161,7 +161,7 @@ describe("canAgentMessage", () => {
 });
 
 describe("teamSessions", () => {
-  it("lists live sessions busiest first with their task, and counts resting agents", () => {
+  it("lists every member busiest first, idle and done ones included, with their task", () => {
     const running = {
       ...createAgent({ name: "Backend", harness: "Codex", model: "gpt-5" }),
       status: "running" as const,
@@ -182,15 +182,19 @@ describe("teamSessions", () => {
         result: "",
       },
     ];
-    const sessions = teamSessions([waiting, idle, running, done], tasks);
-    expect(sessions.live.map((session) => session.name)).toEqual(["Backend", "Frontend"]);
-    expect(sessions.live[0]).toMatchObject({
+    const sessions = teamSessions(
+      [waiting, idle, running, { ...done, threadId: "thread-docs" }],
+      tasks,
+    );
+    expect(sessions.map((session) => session.name)).toEqual(["Backend", "Frontend", "QA", "Docs"]);
+    expect(sessions[0]).toMatchObject({
       runtime: "Codex · gpt-5",
       taskTitle: "API login",
       progress: 60,
       startedAt: "2026-12-01T10:00:00.000Z",
+      threadId: null,
     });
-    expect(sessions.resting).toBe(2);
+    expect(sessions[3]?.threadId).toBe("thread-docs");
   });
 
   it("formats elapsed time", () => {

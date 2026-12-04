@@ -44,6 +44,7 @@ import {
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
 import { startAgents } from "./orchestration";
+import { SessionViewerDialog } from "./SessionViewerDialog";
 import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
@@ -164,6 +165,8 @@ function AgentsWorkspaceLayout() {
     // The sessions box lives in the list pane; opening one has to show the chat on phones.
     setMobilePane("chat");
   };
+  /** A member's session opens view-only; the team page is for watching, the team chat for talking. */
+  const [viewedSessionAgentId, setViewedSessionAgentId] = useState<string | null>(null);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const {
     project,
@@ -234,8 +237,7 @@ function AgentsWorkspaceLayout() {
         status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
         groupId: null,
-        sessions: sessions.live,
-        restingCount: sessions.resting,
+        sessions,
       };
     });
     const agentRows = visibleState.agents
@@ -425,7 +427,8 @@ function AgentsWorkspaceLayout() {
             onSelect={selectRow}
             onNewAgent={() => openCreate("type=agent")}
             onNewTeam={() => openCreate("type=team")}
-            onOpenSession={openAgentChat}
+            environmentId={project.environmentId}
+            onOpenSession={setViewedSessionAgentId}
             onPauseSession={(id) => workspace.updateAgent(id, { status: "paused" })}
             onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
             deletedRows={deletedRows}
@@ -435,6 +438,17 @@ function AgentsWorkspaceLayout() {
               const candidate = state.agents.find((agent) => agent.id === row.id);
               if (candidate !== undefined) void deleteAgent(candidate);
             }}
+          />
+          <SessionViewerDialog
+            session={(() => {
+              const viewed = state.agents.find((agent) => agent.id === viewedSessionAgentId);
+              return viewed?.threadId === undefined
+                ? null
+                : { name: viewed.name, threadId: viewed.threadId };
+            })()}
+            environmentId={project.environmentId}
+            cwd={project.workspaceRoot}
+            onClose={() => setViewedSessionAgentId(null)}
           />
         </div>
 

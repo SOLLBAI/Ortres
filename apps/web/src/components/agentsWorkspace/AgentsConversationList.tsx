@@ -42,7 +42,6 @@ export interface ConversationRow {
   readonly lastMessageRole?: "user" | "agent" | "system";
   /** Teams only: their agents' live sessions, shown in a box under the row. */
   readonly sessions?: ReadonlyArray<TeamSession>;
-  readonly restingCount?: number;
 }
 
 export interface DeletedConversationRow extends ConversationRow {
@@ -57,6 +56,7 @@ export function AgentsConversationList({
   onSelect,
   onNewAgent,
   onNewTeam,
+  environmentId,
   onOpenSession,
   onPauseSession,
   onResumeSession,
@@ -70,6 +70,8 @@ export function AgentsConversationList({
   onSelect: (row: ConversationRow) => void;
   onNewAgent: () => void;
   onNewTeam: () => void;
+  /** Where the members' harness sessions live, to show whether each one is running. */
+  environmentId?: string | undefined;
   onOpenSession: (agentId: string) => void;
   onPauseSession: (agentId: string) => void;
   onResumeSession: (agentId: string) => void;
@@ -318,7 +320,7 @@ export function AgentsConversationList({
                 {row.sessions === undefined ? null : (
                   <TeamSessionsBox
                     sessions={row.sessions}
-                    resting={row.restingCount ?? 0}
+                    environmentId={environmentId}
                     onOpen={onOpenSession}
                     onPause={onPauseSession}
                     onResume={onResumeSession}
