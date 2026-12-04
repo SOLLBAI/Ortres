@@ -1,8 +1,14 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync -- Workspace state persists to localStorage and ticks on a timer outside React. */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+
+import { newMessageId, newThreadId } from "~/lib/utils";
 import { serverEnvironment } from "~/state/server";
+import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
 
 import {
   hasActiveAgents,
@@ -32,7 +38,12 @@ import {
   restoreGroup,
   softDeleteGroup,
 } from "./teamDeletion";
-import { finalizeGroupRequests, startGroupRequest } from "./groupChat";
+import {
+  finalizeGroupRequests,
+  sessionTurnText,
+  settleGroupRequest,
+  startGroupRequest,
+} from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
@@ -42,6 +53,12 @@ import {
   workspaceSaveResult,
   type WorkspaceSaveResult,
 } from "./workspaceState";
+/** The agent with its session link removed, so its next request starts a fresh session. */
+function withoutThread(agent: WorkspaceAgent): WorkspaceAgent {
+  const { threadId: _threadId, ...rest } = agent;
+  return rest;
+}
+
 export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
 
 export function useAgentsWorkspace(input: {
@@ -49,6 +66,7 @@ export function useAgentsWorkspace(input: {
   projectId: string;
   workspaceRoot: string;
 }) {
+  const hookInput = input;
   const [state, setState] = useState<AgentsWorkspaceState>(() =>
     loadWorkspace(input.projectId, input.workspaceRoot),
   );
@@ -64,6 +82,10 @@ export function useAgentsWorkspace(input: {
   const saveTeamWorkspace = useAtomCommand(serverEnvironment.saveTeamWorkspace, {
     reportFailure: false,
   });
+  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
+    reportFailure: false,
+  });
+  const startThreadTurnRef = useRef(startThreadTurn);
   // `useAtomCommand` returns a fresh function per render; keep the commands out
   // of effect dependencies so a render cannot restart a load or a save timer.
   const getTeamWorkspaceRef = useRef(getTeamWorkspace);
@@ -71,6 +93,7 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     getTeamWorkspaceRef.current = getTeamWorkspace;
     saveTeamWorkspaceRef.current = saveTeamWorkspace;
+    startThreadTurnRef.current = startThreadTurn;
   });
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const [activeAgentId, setActiveAgentId] = useState<string | null>(
@@ -434,12 +457,107 @@ export function useAgentsWorkspace(input: {
     [],
   );
 
-  /** Sends one group request to one member; only its final answer returns to the group. */
+  /**
+   * Sends one group request to one member's harness session (created on its first request);
+   * only the session's final answer returns to the group, via settleGroupSessionRequest.
+   */
   const sendGroupRequest = useCallback(
-    (input: { groupId: string; agentId: string; text: string }) => {
+    async (input: { groupId: string; agentId: string; text: string }) => {
       const requestId = newId();
       const at = nowIso();
-      setState((current) => startGroupRequest(current, { ...input, requestId, at }));
+      const current = stateRef.current;
+      const agent = current.agents.find((candidate) => candidate.id === input.agentId);
+      const group = current.groups.find((candidate) => candidate.id === input.groupId);
+      if (agent === undefined || group === undefined) return;
+      const firstTurn = agent.threadId === undefined;
+      const threadId = agent.threadId ?? newThreadId();
+      const turnMessageId = newMessageId();
+      const next = startGroupRequest(current, { ...input, requestId, at, threadId, turnMessageId });
+      if (next === current) return;
+      stateRef.current = next;
+      setState(next);
+
+      const fail = (reason: string) =>
+        setState((latest) =>
+          settleGroupRequest(latest, {
+            requestId,
+            succeeded: false,
+            text: reason,
+            at: nowIso(),
+            newId,
+          }),
+        );
+      const model = agent.model.trim();
+      if (agent.providerInstanceId.trim() === "" || model === "") {
+        fail(`${agent.name} has no harness or model selected, so it could not run this request.`);
+        return;
+      }
+      const modelSelection = { instanceId: agent.providerInstanceId, model } as never;
+      const members = current.agents.filter(
+        (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
+      );
+      const result = await startThreadTurnRef.current({
+        environmentId: hookInput.environmentId as never,
+        input: {
+          threadId: threadId as never,
+          message: {
+            messageId: turnMessageId as never,
+            role: "user",
+            text: sessionTurnText({ agent, group, members, text: input.text, firstTurn }),
+            attachments: [],
+          },
+          modelSelection,
+          runtimeMode: DEFAULT_RUNTIME_MODE,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          ...(firstTurn
+            ? {
+                titleSeed: `${group.name} · ${agent.name}`,
+                bootstrap: {
+                  createThread: {
+                    projectId: hookInput.projectId as never,
+                    title: `${group.name} · ${agent.name}`,
+                    modelSelection,
+                    runtimeMode: DEFAULT_RUNTIME_MODE,
+                    interactionMode: DEFAULT_INTERACTION_MODE,
+                    branch: null,
+                    worktreePath: null,
+                    createdAt: at,
+                    ...(agent.profileId === undefined
+                      ? {}
+                      : { agentProfileId: agent.profileId as never }),
+                  },
+                },
+              }
+            : {}),
+          createdAt: at,
+        },
+      });
+      if (result._tag === "Failure") {
+        if (firstTurn) {
+          // The session was never created; the next request should try a fresh one.
+          setState((latest) => ({
+            ...latest,
+            agents: latest.agents.map((candidate) =>
+              candidate.id === agent.id && candidate.threadId === threadId
+                ? withoutThread(candidate)
+                : candidate,
+            ),
+          }));
+        }
+        fail(
+          `Could not start ${agent.name}'s session: ${String(squashAtomCommandFailure(result))}`,
+        );
+      }
+    },
+    [hookInput.environmentId, hookInput.projectId],
+  );
+
+  /** Posts a harness session's answer to its group request. */
+  const settleGroupSessionRequest = useCallback(
+    (requestId: string, outcome: { succeeded: boolean; text: string }) => {
+      setState((current) =>
+        settleGroupRequest(current, { requestId, ...outcome, at: nowIso(), newId }),
+      );
     },
     [],
   );
@@ -492,6 +610,7 @@ export function useAgentsWorkspace(input: {
     addMessage,
     addConversationMessage,
     sendGroupRequest,
+    settleGroupSessionRequest,
     addTeam,
     pause: () => setState((current) => pauseAgents(current)),
     resume: () => setState((current) => resumeAgents(current)),
