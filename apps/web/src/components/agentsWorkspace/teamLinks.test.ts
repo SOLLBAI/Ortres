@@ -6,6 +6,7 @@ import {
   repliesTurnText,
   reportBackTurn,
   stoppedWorkTakenBy,
+  taskAssignments,
   takeoverTurnText,
   turnHeading,
   sessionTurnText,
@@ -360,6 +361,41 @@ describe("talking along workflow links", () => {
     expect(stopped.agents.every((agent) => agent.pendingReplies === undefined)).toBe(true);
     // A finished request cannot be stopped.
     expect(markStopRequested(stopped, "req")).toBe(stopped);
+  });
+
+  it("keeps a hand-off's details on the lines below it, up to the next hand-off", () => {
+    // From a real run: the decisions under the first line were dropped, so the member got
+    // "with these 4 decisions:" and nothing else.
+    const reply = [
+      "Giao tiếp cho 3.",
+      "",
+      "```tasks",
+      "@3: Implement issue #149 với 4 quyết định sau:",
+      "",
+      "1. **Schema**: dùng JSON hiện tại.",
+      "2. **Task store**: `agent_tasks`.",
+      "",
+      "- @mention trong danh sách vẫn là chi tiết",
+      "@4: Review PR #150",
+      "```",
+    ].join("\n");
+    const members = [
+      { id: "three", name: "3" },
+      { id: "four", name: "4" },
+    ];
+    expect(taskAssignments(reply, members)).toEqual([
+      {
+        agentId: "three",
+        title:
+          "Implement issue #149 với 4 quyết định sau:\n1. **Schema**: dùng JSON hiện tại.\n2. **Task store**: `agent_tasks`.\n\n- @mention trong danh sách vẫn là chi tiết",
+      },
+      { agentId: "four", title: "Review PR #150" },
+    ]);
+    // A task line with nothing after the colon takes its details from the lines below.
+    expect(taskAssignments("```tasks\n@3:\nwrite the tests\n```", members)).toEqual([
+      { agentId: "three", title: "write the tests" },
+    ]);
+    expect(withoutTaskBlocks(reply)).toBe("Giao tiếp cho 3.");
   });
 
   it("drops hand-off blocks from the text shown in the chat, keeping other code", () => {
