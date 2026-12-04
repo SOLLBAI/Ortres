@@ -19,6 +19,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { AGENT_STATUS_LABELS, AGENT_STATUS_TONES, type WorkspaceAgent } from "./types";
+import { workspaceMessageText } from "./groupChat";
 import { AvatarPicker } from "./AvatarPicker";
 import { executionModeOptions, memoryOptions } from "./workspaceData";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
@@ -292,7 +293,7 @@ export function AgentInspector(props: AgentInspectorProps) {
                         : "mr-2 rounded-lg border border-border bg-muted px-2.5 py-2 text-2xs text-muted-foreground"
                     }
                   >
-                    {message.text}
+                    {workspaceMessageText(message.text)}
                   </div>
                 ))}
               </div>

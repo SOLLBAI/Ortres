@@ -1,4 +1,6 @@
-import { msg } from "gt-react";
+import { decodeOptions, msg } from "gt-react";
+
+import { m } from "~/i18n/messages";
 
 import { startAgents } from "./orchestration";
 import { isGroupDeleted } from "./teamDeletion";
@@ -121,4 +123,13 @@ export function isGroupVisibleMessage(message: WorkspaceMessage): boolean {
   if (message.visibility === "session") return false;
   if (message.requestId === undefined) return true;
   return message.role === "user" || message.final === true;
+}
+
+/**
+ * The text to show for a workspace message. Replies the app writes itself are stored as `msg()`
+ * strings (so they follow the UI language); those are resolved here. Anything else, such as what
+ * the user typed, is shown as is so braces in it are never read as placeholders.
+ */
+export function workspaceMessageText(text: string): string {
+  return typeof decodeOptions(text)?.$_source === "string" ? m(text) : text;
 }
