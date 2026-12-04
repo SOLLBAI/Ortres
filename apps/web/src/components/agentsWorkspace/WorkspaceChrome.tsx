@@ -28,7 +28,7 @@ export function AgentAvatar({
   color: string;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
   avatar?: string | undefined;
-  size?: "sm" | "md" | "lg";
+  size?: "xs" | "sm" | "md" | "lg";
   square?: boolean;
 }) {
   const initials = name
@@ -44,6 +44,7 @@ export function AgentAvatar({
       className={cn(
         "grid shrink-0 place-items-center overflow-hidden font-semibold text-foreground",
         square && !custom ? "rounded-lg" : "rounded-full",
+        size === "xs" && "size-4 text-4xs",
         size === "sm" && "size-7 text-3xs",
         size === "md" && "size-9 text-2xs",
         size === "lg" && "size-11 text-xs",

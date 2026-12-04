@@ -1,28 +1,60 @@
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ListChecksIcon, SendIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  CircleCheckIcon,
+  CircleXIcon,
+  ClockIcon,
+  ListChecksIcon,
+  LoaderCircleIcon,
+  SendIcon,
+} from "lucide-react";
+import { useState, type ComponentType } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-import { AgentAvatar } from "./WorkspaceChrome";
+import { AgentAvatar, SegmentedTabs } from "./WorkspaceChrome";
 import type { WorkspaceAgent, WorkspaceTask } from "./types";
 
-const STATUS_LABEL = {
-  queued: msg("Waiting"),
-  running: msg("In progress"),
-  completed: msg("Done"),
-  failed: msg("Failed"),
-} as const;
+type Status = WorkspaceTask["status"];
+type Filter = "all" | "active" | "finished";
 
-const STATUS_TONE: Readonly<Record<WorkspaceTask["status"], string>> = {
-  queued: "bg-muted text-muted-foreground",
-  running: "bg-success/15 text-success-foreground",
-  completed: "bg-primary/10 text-primary",
-  failed: "bg-destructive/10 text-destructive-foreground",
+/** Sections top to bottom: what is moving first, finished work last. */
+const STATUS_ORDER: ReadonlyArray<Status> = ["running", "queued", "failed", "completed"];
+
+const STATUS_LABEL: Readonly<Record<Status, string>> = {
+  running: msg("In progress"),
+  queued: msg("Waiting"),
+  failed: msg("Failed"),
+  completed: msg("Done"),
 };
 
+const STATUS_ICON: Readonly<Record<Status, ComponentType<{ className?: string }>>> = {
+  running: LoaderCircleIcon,
+  queued: ClockIcon,
+  failed: CircleXIcon,
+  completed: CircleCheckIcon,
+};
+
+const STATUS_TONE: Readonly<Record<Status, string>> = {
+  running: "text-primary",
+  queued: "text-muted-foreground",
+  failed: "text-destructive-foreground",
+  completed: "text-success-foreground",
+};
+
+const isActive = (task: WorkspaceTask) => task.status === "running" || task.status === "queued";
+
+function formatTime(value: string | null): string {
+  if (value === null) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 /**
- * A team's tasks: the work its deputy handed to each member, one section per member. The
- * project's to-do list holds the big shared work; these are the concrete pieces per agent.
+ * A team's tasks: the work its deputy handed to members. Progress and filters on top, then the
+ * tasks grouped by where they stand (in progress, waiting, failed, done), each with who has it
+ * and, once finished, what they answered.
  */
 export function TeamTasksPanel({
   tasks,
@@ -40,6 +72,8 @@ export function TeamTasksPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const [filter, setFilter] = useState<Filter>("all");
+  const [memberId, setMemberId] = useState<string | null>(null);
   const assigned = tasks.filter((task) => task.assignedBy !== undefined);
   if (assigned.length === 0) {
     return (
@@ -52,7 +86,7 @@ export function TeamTasksPanel({
           <p className="mt-1 text-3xs leading-relaxed text-muted-foreground">
             {deputyName === null
               ? gt("When the team's lead hands work to a member, it shows up here.")
-              : gt("When @{name} hands work to a member, it shows up here, per member.", {
+              : gt("When @{name} hands work to a member, it shows up here.", {
                   name: deputyName,
                 })}
           </p>
@@ -60,65 +94,204 @@ export function TeamTasksPanel({
       </div>
     );
   }
+
+  const byId = new Map(members.map((member) => [member.id, member]));
   const owners = members.filter((member) => assigned.some((task) => task.agentId === member.id));
+  const done = assigned.filter((task) => task.status === "completed").length;
+  const active = assigned.filter(isActive).length;
+  const shown = assigned.filter(
+    (task) =>
+      (memberId === null || task.agentId === memberId) &&
+      (filter === "all" || (filter === "active") === isActive(task)),
+  );
+
   return (
     <div
-      className={cn(
-        "min-h-0 flex-1 space-y-3 overflow-y-auto p-3",
-        readOnly && "pointer-events-none opacity-60",
-      )}
+      className={cn("flex min-h-0 flex-1 flex-col", readOnly && "pointer-events-none opacity-60")}
     >
-      {owners.map((member) => {
-        const own = assigned.filter((task) => task.agentId === member.id);
-        return (
-          <section key={member.id} className="rounded-xl border border-border bg-card/40 p-2">
-            <header className="mb-1.5 flex items-center gap-2 px-1">
-              <AgentAvatar
-                name={member.name}
-                color={member.color}
-                avatar={member.avatar}
-                size="sm"
+      <div className="shrink-0 space-y-2.5 border-b border-border px-3 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-40 flex-1">
+            <p className="text-xs font-medium">
+              {gt("{done} of {count} tasks done", { done, count: assigned.length })}
+            </p>
+            <div
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={assigned.length}
+              aria-valuenow={done}
+              className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
+            >
+              <div
+                className="h-full rounded-full bg-success transition-[width]"
+                style={{ width: `${Math.round((done / assigned.length) * 100)}%` }}
               />
-              <span className="truncate text-xs font-medium">{member.name}</span>
-              <span className="truncate text-4xs text-muted-foreground">{member.role}</span>
-              <span className="ms-auto text-4xs text-muted-foreground">
-                {gt("{done}/{count} done", {
-                  done: own.filter((task) => task.status === "completed").length,
-                  count: own.length,
-                })}
-              </span>
-            </header>
-            <ul className="space-y-1">
-              {own.map((task) => (
-                <li
-                  key={task.id}
-                  className="flex items-start gap-2 rounded-lg border border-border bg-background px-2 py-1.5"
+            </div>
+          </div>
+          <SegmentedTabs
+            className="w-64 shrink-0"
+            value={filter}
+            onChange={setFilter}
+            tabs={[
+              { id: "all", label: gt("All"), badge: assigned.length },
+              { id: "active", label: gt("Active"), badge: active },
+              { id: "finished", label: gt("Finished"), badge: assigned.length - active },
+            ]}
+          />
+        </div>
+        {owners.length > 1 ? (
+          // Pick a member to see only their tasks; pick them again to see everyone's.
+          <div className="flex flex-wrap items-center gap-1">
+            {owners.map((member) => {
+              const selected = memberId === member.id;
+              return (
+                <button
+                  key={member.id}
+                  type="button"
+                  aria-pressed={selected}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-full border py-0.5 ps-0.5 pe-2 text-3xs transition-colors",
+                    selected
+                      ? "border-primary/50 bg-primary/10 text-foreground"
+                      : "border-border text-muted-foreground hover:bg-accent/60",
+                  )}
+                  onClick={() => setMemberId(selected ? null : member.id)}
                 >
-                  <span className="min-w-0 flex-1 text-xs leading-relaxed">{task.title}</span>
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full px-1.5 py-0.5 text-4xs font-medium",
-                      STATUS_TONE[task.status],
-                    )}
-                  >
-                    {messages(STATUS_LABEL[task.status])}
+                  <AgentAvatar
+                    name={member.name}
+                    color={member.color}
+                    avatar={member.avatar}
+                    size="xs"
+                  />
+                  <span className="max-w-24 truncate">@{member.name}</span>
+                  <span className="tabular-nums opacity-70">
+                    {assigned.filter((task) => task.agentId === member.id).length}
                   </span>
-                  {task.status === "queued" && !readOnly ? (
-                    <Button
-                      aria-label={gt("Send this task to {name}", { name: member.name })}
-                      size="icon-xs"
-                      variant="ghost"
-                      onClick={() => onSendTask(task)}
-                    >
-                      <SendIcon className="size-3" />
-                    </Button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
+        {shown.length === 0 ? (
+          <p className="py-8 text-center text-3xs text-muted-foreground">
+            <T>No tasks match this filter.</T>
+          </p>
+        ) : (
+          STATUS_ORDER.map((status) => {
+            const group = shown.filter((task) => task.status === status);
+            if (group.length === 0) return null;
+            const Icon = STATUS_ICON[status];
+            return (
+              <section key={status} aria-label={messages(STATUS_LABEL[status])}>
+                <h3 className="mb-1.5 flex items-center gap-1.5 px-0.5 text-4xs font-semibold uppercase tracking-widest text-muted-foreground">
+                  <Icon className={cn("size-3", STATUS_TONE[status])} />
+                  {messages(STATUS_LABEL[status])}
+                  <span className="tabular-nums">{group.length}</span>
+                </h3>
+                <ul className="space-y-1.5">
+                  {group.map((task) => (
+                    <TaskCard
+                      key={task.id}
+                      task={task}
+                      owner={byId.get(task.agentId) ?? null}
+                      from={
+                        task.assignedBy === undefined ? null : (byId.get(task.assignedBy) ?? null)
+                      }
+                      onSend={readOnly ? undefined : () => onSendTask(task)}
+                    />
+                  ))}
+                </ul>
+              </section>
+            );
+          })
+        )}
+      </div>
     </div>
+  );
+}
+
+function TaskCard({
+  task,
+  owner,
+  from,
+  onSend,
+}: {
+  task: WorkspaceTask;
+  owner: WorkspaceAgent | null;
+  from: WorkspaceAgent | null;
+  onSend: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const Icon = STATUS_ICON[task.status];
+  const result = task.result.trim();
+  const finished = !isActive(task);
+  const time = formatTime(finished ? task.finishedAt : task.startedAt);
+  return (
+    <li className="rounded-xl border border-border bg-card px-3 py-2.5 shadow-xs">
+      <div className="flex items-start gap-2.5">
+        <Icon
+          className={cn(
+            "mt-0.5 size-4 shrink-0",
+            STATUS_TONE[task.status],
+            task.status === "running" && "animate-spin",
+          )}
+        />
+        <div className="min-w-0 flex-1">
+          <p className="line-clamp-2 text-xs leading-relaxed">{task.title}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-4xs text-muted-foreground">
+            {owner === null ? null : (
+              <span className="flex items-center gap-1 font-medium text-foreground">
+                <AgentAvatar
+                  name={owner.name}
+                  color={owner.color}
+                  avatar={owner.avatar}
+                  size="xs"
+                />
+                @{owner.name}
+              </span>
+            )}
+            {from === null ? null : <span>{gt("from @{name}", { name: from.name })}</span>}
+            {time === "" ? null : <span className="tabular-nums">{time}</span>}
+          </div>
+        </div>
+        {task.status === "queued" && onSend !== undefined ? (
+          <Button
+            aria-label={gt("Send this task to {name}", { name: owner?.name ?? "" })}
+            size="xs"
+            variant="outline"
+            onClick={onSend}
+          >
+            <SendIcon className="size-3" />
+            <T>Send</T>
+          </Button>
+        ) : null}
+      </div>
+      {finished && result.length > 0 ? (
+        // What the member answered, folded to a few lines until opened.
+        <div className="mt-2 ps-6.5">
+          <p
+            className={cn(
+              "whitespace-pre-wrap rounded-lg bg-muted/50 px-2.5 py-2 text-3xs leading-relaxed text-muted-foreground",
+              !open && "line-clamp-3",
+            )}
+          >
+            {result}
+          </p>
+          <button
+            type="button"
+            aria-expanded={open}
+            className="mt-1 flex items-center gap-0.5 text-4xs font-medium text-muted-foreground hover:text-foreground"
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? gt("Show less") : gt("Show answer")}
+            <ChevronDownIcon className={cn("size-3 transition-transform", open && "rotate-180")} />
+          </button>
+        </div>
+      ) : null}
+    </li>
   );
 }
