@@ -45,14 +45,7 @@ import type { InspectorTab } from "./useAgentsWorkspace";
 import { agentRemovalBlock, type RemoveAgentFromTeamBlock } from "./teamWorkspace";
 import { teamStatus } from "./workspaceChat";
 
-type OverviewTab = "members" | "workflow" | "tasks";
-
-const TASK_STATUS_MESSAGES: Record<WorkspaceTask["status"], string> = {
-  queued: msg("Queued"),
-  running: msg("In progress"),
-  completed: msg("Completed"),
-  failed: msg("Failed"),
-};
+type OverviewTab = "members" | "workflow";
 
 const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
   delegation: msg("Delegation"),
@@ -295,8 +288,6 @@ export function TeamOverview({
 
   const isTeam = group !== null;
   const status = isTeam ? teamStatus(members) : (agent?.status ?? "idle");
-  // A team's tasks are what its deputy handed to members; the user's own requests are not tasks.
-  const teamTasks = tasks.filter((task) => task.assignedBy !== undefined);
 
   return (
     <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">
@@ -378,8 +369,6 @@ export function TeamOverview({
             {isTeam ? (
               <>
                 <span>{gt("{count} members", { count: members.length })}</span>
-                <span aria-hidden>•</span>
-                <span>{gt("{count} tasks", { count: teamTasks.length })}</span>
               </>
             ) : (
               <>
@@ -413,7 +402,6 @@ export function TeamOverview({
                 tabs={[
                   { id: "members", label: gt("Members") },
                   { id: "workflow", label: gt("Workflow") },
-                  { id: "tasks", label: gt("Tasks"), badge: teamTasks.length },
                 ]}
               />
             </div>
@@ -481,7 +469,7 @@ export function TeamOverview({
                   );
                 })}
               </div>
-            ) : tab === "workflow" ? (
+            ) : (
               <div className="space-y-3 px-2 pb-3">
                 {readOnly || onDesignWorkflow === undefined ? null : (
                   <Button size="sm" variant="outline" className="w-full" onClick={onDesignWorkflow}>
@@ -509,24 +497,6 @@ export function TeamOverview({
                     );
                   })}
                 </div>
-              </div>
-            ) : (
-              <div className="px-2 pb-3">
-                {teamTasks.length === 0 ? (
-                  <p className="px-2 py-6 text-center text-3xs text-muted-foreground">
-                    <T>No tasks yet. Start the team to create work.</T>
-                  </p>
-                ) : (
-                  teamTasks.map((task) => (
-                    <div key={task.id} className="rounded-lg border border-border/60 px-2 py-1.5">
-                      <p className="truncate text-3xs font-medium">{task.title}</p>
-                      <p className="mt-0.5 text-4xs text-muted-foreground">
-                        {members.find((member) => member.id === task.agentId)?.name ?? task.agentId}{" "}
-                        · {messages(TASK_STATUS_MESSAGES[task.status])} · {task.progress}%
-                      </p>
-                    </div>
-                  ))
-                )}
               </div>
             )}
           </>
