@@ -113,25 +113,32 @@ describe("removeAgentFromTeamInState", () => {
     expect(result.state.messages).toEqual(state.messages);
   });
 
-  it("blocks a team that has any task attached to a member", () => {
+  it("blocks a team only while a member has work still to do", () => {
     const { state, memberId } = teamWithTwoMembers();
-    const withTask: AgentsWorkspaceState = {
-      ...state,
-      tasks: [
-        {
-          id: "task-1",
-          agentId: memberId,
-          title: "Ship it",
-          status: "completed",
-          progress: 100,
-          startedAt: "2026-01-01T00:00:00.000Z",
-        } as AgentsWorkspaceState["tasks"][number],
-      ],
-    };
-    expect(removeAgentFromTeamInState(withTask, memberId)).toEqual({
-      state: withTask,
-      blocked: "team-has-tasks",
-    });
+    const withTask = (status: AgentsWorkspaceState["tasks"][number]["status"]) =>
+      ({
+        ...state,
+        tasks: [
+          {
+            id: "task-1",
+            agentId: memberId,
+            title: "Ship it",
+            status,
+            progress: status === "completed" ? 100 : 0,
+            startedAt: "2026-01-01T00:00:00.000Z",
+          } as AgentsWorkspaceState["tasks"][number],
+        ],
+      }) satisfies AgentsWorkspaceState;
+    for (const status of ["queued", "running"] as const) {
+      expect(removeAgentFromTeamInState(withTask(status), memberId)).toEqual({
+        state: withTask(status),
+        blocked: "team-has-tasks",
+      });
+    }
+    // Finished and failed tasks are history: they no longer hold the team.
+    for (const status of ["completed", "failed"] as const) {
+      expect(removeAgentFromTeamInState(withTask(status), memberId).blocked).toBeNull();
+    }
   });
 
   it("blocks a team with a working member", () => {
