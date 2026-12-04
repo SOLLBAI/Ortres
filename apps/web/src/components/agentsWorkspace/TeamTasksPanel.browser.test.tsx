@@ -1,0 +1,83 @@
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { TeamTasksPanel } from "./TeamTasksPanel";
+import type { WorkspaceTask } from "./types";
+import { createAgent } from "./workspaceData";
+
+const AT = "2026-01-01T10:00:00.000Z";
+
+/** The user's own request: a task nobody handed out. */
+function withoutAssigner({ assignedBy: _assignedBy, ...task }: WorkspaceTask): WorkspaceTask {
+  return task;
+}
+
+it("groups the deputy's tasks by status, filters them and folds answers", async () => {
+  const deputy = createAgent({ name: "1" });
+  const two = createAgent({ name: "2" });
+  const three = createAgent({ name: "3" });
+  const task = (
+    id: string,
+    agentId: string,
+    title: string,
+    status: WorkspaceTask["status"],
+    result = "",
+  ) =>
+    ({
+      id,
+      agentId,
+      title,
+      status,
+      progress: status === "completed" ? 100 : 0,
+      startedAt: AT,
+      finishedAt: status === "completed" || status === "failed" ? AT : null,
+      result,
+      assignedBy: deputy.id,
+    }) satisfies WorkspaceTask;
+  const onSendTask = vi.fn();
+
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[
+          task(
+            "t1",
+            three.id,
+            "Answer 1+1 in the team chat with a one-line explanation",
+            "completed",
+            "1 + 1 = 2.\nAdding one to one gives two.",
+          ),
+          task("t2", two.id, "Review the landing page code", "running"),
+          task("t3", three.id, "Greet the user in Vietnamese", "queued"),
+          withoutAssigner(task("t4", deputy.id, "The user's own request", "running")),
+        ]}
+        members={[deputy, two, three]}
+        deputyName="1"
+        onSendTask={onSendTask}
+      />
+    </div>,
+  );
+
+  await expect.element(page.getByText("1 of 3 tasks done")).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "In progress" })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Waiting" })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Done" })).toBeVisible();
+  await expect.element(page.getByText("The user's own request")).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Send this task to 3" }));
+  expect(onSendTask).toHaveBeenCalledWith(expect.objectContaining({ id: "t3" }));
+
+  await userEvent.click(screen.getByRole("button", { name: "Show answer" }));
+  await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("tab", { name: /Finished/ }));
+  await expect.element(page.getByRole("region", { name: "Waiting" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("tab", { name: /All/ }));
+
+  await userEvent.click(screen.getByRole("button", { name: /@2/ }));
+  await expect.element(page.getByText("Greet the user in Vietnamese")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Review the landing page code")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /@2/ }));
+});
