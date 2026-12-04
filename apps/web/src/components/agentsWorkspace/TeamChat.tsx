@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
+import ChatMarkdown from "../ChatMarkdown";
+
 import { detectComposerTrigger, type ComposerTrigger } from "../../composer-logic";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
@@ -355,7 +357,7 @@ export function TeamChat({
               );
             }
             return (
-              <div key={message.id} className="flex max-w-[85%] items-start gap-2">
+              <div key={message.id} className="flex w-full max-w-[92%] items-start gap-2">
                 <button
                   type="button"
                   aria-label={sender ? gt("Open {name}", { name: sender.name }) : undefined}
@@ -370,7 +372,7 @@ export function TeamChat({
                     size="sm"
                   />
                 </button>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-1.5">
                     <span className="truncate text-3xs font-semibold">
                       {sender?.name ?? gt("Agent")}
@@ -382,10 +384,15 @@ export function TeamChat({
                       {workspaceMessageText(repliedTo.text)}
                     </div>
                   )}
-                  <div className="mt-0.5 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
-                    <span className="whitespace-pre-wrap">
-                      {workspaceMessageText(message.text)}
-                    </span>
+                  <div className="mt-0.5 min-w-0 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
+                    {/* Answers come from real sessions in markdown; render them like the chat page. */}
+                    <ChatMarkdown
+                      text={workspaceMessageText(message.text)}
+                      cwd={gitCwd}
+                      environmentId={environmentId}
+                      isStreaming={false}
+                      headingLevelOffset={2}
+                    />
                   </div>
                   {onApplyMermaid !== undefined && extractMermaidBlock(message.text) !== null ? (
                     <Button

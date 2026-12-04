@@ -95,3 +95,41 @@ it("refuses a second tagged agent with a visible reason", async () => {
     .toBeVisible();
   expect((composer.element() as HTMLTextAreaElement).value).toBe("@Backend @Fro");
 });
+
+it("renders an agent's markdown answer like the chat page", async () => {
+  const lead = createAgent({ name: "Lead" });
+
+  await using screen = await render(
+    <TeamChat
+      members={[lead]}
+      leader={lead}
+      messages={[
+        {
+          id: "answer",
+          role: "agent",
+          senderId: lead.id,
+          recipientId: null,
+          at: "2026-01-01T10:00:00.000Z",
+          visibility: "group",
+          text: [
+            "## Roles",
+            "",
+            "| Agent | Role |",
+            "|---|---|",
+            "| @1 | **Project Manager** |",
+          ].join("\n"),
+        },
+      ]}
+      onSendMessage={() => {}}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+      environmentId={environmentId}
+      gitCwd="/workspace"
+    />,
+  );
+
+  await expect.element(screen.getByRole("table")).toBeVisible();
+  await expect.element(screen.getByText("Project Manager", { exact: true })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("|---|");
+  expect(screen.container.textContent).not.toContain("**");
+});
