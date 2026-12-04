@@ -158,7 +158,7 @@ function AgentsWorkspaceLayout() {
       role: "user",
       recipientId: deputyId,
       text: gt(
-        '@{deputy} Please design this team\'s workflow and write each member\'s system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; --> delegates, -.-> depends on, ==> returns a result, --- talks to; add |success|, |failure| or |approval| for conditions and "max N" on any loop. For each member add lines like "%% prompt Node: what it owns, how it works, what it hands back". You may add members the work needs.',
+        '@{deputy} Please design this team\'s workflow and write each member\'s system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; draw each link as an arrow with what it means on its label: -->|delegates|, -->|reports to|, -->|then| (waits for), <-->|talks|; add "on success", "on failure" or "on approval" for conditions and "max N" on any loop. For each member add lines like "%% prompt Node: what it owns, how it works, what it hands back". You may add members the work needs.',
         {
           deputy: deputy?.name ?? gt("Deputy"),
           members: members.map((member) => member.name).join(", "),

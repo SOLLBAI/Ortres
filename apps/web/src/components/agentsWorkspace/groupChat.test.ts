@@ -524,7 +524,7 @@ describe("sessionTurnText", () => {
     expect(turn.text).toContain("@1 (Project Manager) (you)");
     expect(turn.text).toContain("@2 (Tech Lead)");
     expect(turn.text).toContain("```mermaid\nflowchart LR");
-    expect(turn.text).toContain("a_1 --> a_2");
+    expect(turn.text).toContain("member_1 -->|delegates| member_2");
     expect(turn.text).toContain("label is exactly its name");
     expect(turn.text).toContain("Write tests first.");
     expect(turn.text.endsWith("@1 hello")).toBe(true);

@@ -53,12 +53,59 @@ describe("workflow round trip", () => {
         },
       ],
     );
-    expect(code).toContain('Backend_Agent["Backend Agent"]');
-    expect(code).toContain("Deputy -.->|success| Backend_Agent");
-    const plan = planMermaidWorkflow(`${code}\n  Backend_Agent --> Reviewer`, [deputy, backend]);
-    expect(plan.matched.get("Deputy")).toBe(deputy.id);
-    expect(plan.matched.get("Backend_Agent")).toBe(backend.id);
+    // Readable ids, and what the link means written on its label.
+    expect(code).toContain('backend_agent["Backend Agent"]');
+    expect(code).toContain("deputy -->|then on success| backend_agent");
+    const plan = planMermaidWorkflow(`${code}\n  backend_agent --> Reviewer`, [deputy, backend]);
+    expect(plan.matched.get("deputy")).toBe(deputy.id);
+    expect(plan.matched.get("backend_agent")).toBe(backend.id);
     expect(plan.newNodes.map((node) => node.label)).toEqual(["Reviewer"]);
+    expect(plan.links[0]).toMatchObject({ kind: "dependency", condition: "success" });
+  });
+
+  it("reads what each link means from its label, and the older arrow styles too", () => {
+    const links = (source: string) =>
+      parseMermaidWorkflow(source).links.map(({ kind, condition, maxLoops }) => ({
+        kind,
+        condition,
+        ...(maxLoops === undefined ? {} : { maxLoops }),
+      }));
+    expect(
+      links(
+        [
+          "flowchart LR",
+          "  pm -->|delegates| dev",
+          "  dev -->|reports to| pm",
+          "  dev -->|then| qa",
+          "  qa <-->|talks| dev",
+          "  qa -->|delegates on failure, max 3| dev",
+          "  pm --> dev",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      { kind: "delegation", condition: "always" },
+      { kind: "result", condition: "always" },
+      { kind: "dependency", condition: "always" },
+      { kind: "communication", condition: "always" },
+      { kind: "delegation", condition: "failure", maxLoops: 3 },
+      { kind: "delegation", condition: "always" },
+    ]);
+    expect(links("flowchart LR\n  a -.-> b\n  b ==> a\n  a --- b\n  a -->|failure| b")).toEqual([
+      { kind: "dependency", condition: "always" },
+      { kind: "result", condition: "always" },
+      { kind: "communication", condition: "always" },
+      { kind: "delegation", condition: "failure" },
+    ]);
+  });
+
+  it("gives nodes readable ids, whatever the name's script", () => {
+    const code = workflowToMermaid(
+      [createAgent({ name: "Quản lý" }), createAgent({ name: "1" }), createAgent({ name: "1" })],
+      [],
+    );
+    expect(code).toContain('quan_ly["Quản lý"]');
+    expect(code).toContain('member_1["1"]');
+    expect(code).toContain('member_1_2["1"]');
   });
 });
 
@@ -184,8 +231,8 @@ describe("mermaid prompts", () => {
       "Coordinate and report to the user.",
     );
     const exported = workflowToMermaid(next.agents, next.edges);
-    expect(exported).toContain("%% prompt Backend: Own the API layer.");
-    expect(exported).toContain("%% prompt Backend: Write integration tests.");
+    expect(exported).toContain("%% prompt backend: Own the API layer.");
+    expect(exported).toContain("%% prompt backend: Write integration tests.");
   });
 });
 

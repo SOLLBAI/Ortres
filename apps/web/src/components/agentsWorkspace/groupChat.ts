@@ -959,11 +959,11 @@ function teamContextKey(input: {
 }
 
 const WORKFLOW_FORMAT = [
-  "To design or change the team workflow, answer with one ```mermaid block the team page can apply:",
-  '- start with `flowchart LR`; give every member a node whose label is exactly its name, e.g. `n1["1"]`',
-  "- `A --> B` A hands work to B, `B ==> A` B returns results to A, `A -.-> B` B waits for A, `A --- B` they talk",
-  "- add `|failure|` or `|success|` to an arrow for rework or approval paths, e.g. `n2 -->|failure| n3`",
-  "- add `%% prompt <node id>: <instruction>` lines for each member's role instructions",
+  "To design or change the team workflow, answer with one ```mermaid flowchart the team page can apply:",
+  '- start with `flowchart LR`; give every member a node whose label is exactly its name, e.g. `kilo_code_3["Kilo Code 3"]`',
+  "- draw each link as an arrow with what it means on its label: `a -->|delegates| b`, `b -->|reports to| a`, `a -->|then| b` (b waits for a), `a <-->|talks| b`",
+  "- add `on failure`, `on success` or `on approval` to a label for conditional paths, and `max N` to cap a loop, e.g. `qa -->|delegates on failure, max 3| dev`",
+  "- add `%% prompt <node id>: <instruction>` comment lines for each member's role instructions",
   "Use only the members listed; a node with a new name adds a new member.",
 ].join("\n");
 
