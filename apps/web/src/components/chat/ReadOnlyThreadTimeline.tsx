@@ -38,12 +38,21 @@ const ignore = () => {};
  * environment's thread both show a thread this way.
  */
 export function ReadOnlyThreadTimeline(props: {
-  /** Keys the list. It holds no ":" so the timeline finds no environment thread behind it. */
+  /**
+   * Keys the list. Without `environmentId` it holds no ":" so the timeline finds no environment
+   * thread behind it; with one it is the thread's own key so rows read their detail from it.
+   */
   readonly threadKey: string;
+  /**
+   * The environment the thread lives in, for a thread this client is connected to (a team
+   * member's session): expanded rows then load their detail from it, as in the thread's own chat.
+   */
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly markdownCwd?: string | undefined;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
-  /** Where expanded rows read an item's detail. */
-  readonly turnItemSource: TurnItemSource;
+  /** Where expanded rows read an item's detail; absent reads it from `environmentId`. */
+  readonly turnItemSource?: TurnItemSource | undefined;
   /** Preview URLs for the messages' attachments, keyed by attachment id. */
   readonly attachmentUrls: (
     items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
@@ -113,10 +122,12 @@ export function ReadOnlyThreadTimeline(props: {
             onFileOpen={props.onFileOpen}
             onFileDownload={props.onFileOpen}
             renderHtmlRender={props.renderHtmlRender}
-            turnItemSource={props.turnItemSource}
+            {...(props.turnItemSource === undefined
+              ? {}
+              : { turnItemSource: props.turnItemSource })}
             historyControls={props.historyControls}
-            activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
-            markdownCwd={undefined}
+            activeThreadEnvironmentId={props.environmentId ?? NO_ENVIRONMENT_ID}
+            markdownCwd={props.markdownCwd}
             resolvedTheme={resolvedTheme}
             timestampFormat="locale"
             workspaceRoot={undefined}

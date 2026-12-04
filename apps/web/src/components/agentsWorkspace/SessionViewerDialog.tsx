@@ -1,38 +1,19 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { EyeIcon } from "lucide-react";
 
-import { useQuietThreadShell, useThreadProjection } from "~/state/entities";
-import ChatMarkdown from "../ChatMarkdown";
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
+import { useThreadProjection } from "~/state/entities";
+import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
+import { Dialog, DialogDescription, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 
-interface ViewedMessage {
-  readonly id: string;
-  readonly role: string;
-  readonly text: string;
-  readonly streaming: boolean;
-}
+const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
+const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
+const ignore = () => {};
 
-/** The user and assistant messages of a session, in order; system notes stay out. */
-export function viewableSessionMessages(
-  messages: ReadonlyArray<ViewedMessage>,
-): ReadonlyArray<ViewedMessage> {
-  return messages.filter(
-    (message) =>
-      (message.role === "user" || message.role === "assistant") && message.text.trim().length > 0,
-  );
-}
-
-function SessionTranscript({
+/** The session drawn by the chat page's own timeline (tools, work log, plans), read-only. */
+function SessionTimeline({
   environmentId,
   threadId,
   cwd,
@@ -43,9 +24,6 @@ function SessionTranscript({
 }) {
   const ref = scopeThreadRef(environmentId as EnvironmentId, threadId as ThreadId);
   const thread = useThreadProjection(ref);
-  const shell = useQuietThreadShell(ref);
-  const running = threadRuntimeIsActive(shell?.runtime);
-
   if (thread === null) {
     return (
       <p className="py-6 text-center text-xs text-muted-foreground">
@@ -53,47 +31,33 @@ function SessionTranscript({
       </p>
     );
   }
-  const messages = viewableSessionMessages(thread.projection.messages);
   return (
-    <div className="space-y-3">
-      {messages.length === 0 ? (
-        <p className="py-6 text-center text-xs text-muted-foreground">
-          <T>This session has no messages yet.</T>
-        </p>
-      ) : null}
-      {messages.map((message) =>
-        message.role === "user" ? (
-          <div key={message.id} className="flex justify-end">
-            <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-muted px-3 py-2 text-xs">
-              {message.text}
-            </div>
-          </div>
-        ) : (
-          <div key={message.id} className="min-w-0 text-xs">
-            <ChatMarkdown
-              text={message.text}
-              cwd={cwd}
-              environmentId={environmentId as EnvironmentId}
-              threadRef={ref}
-              isStreaming={message.streaming}
-              headingLevelOffset={2}
-            />
-          </div>
-        ),
-      )}
-      {running ? (
-        <p className="flex items-center gap-1.5 text-4xs text-success-foreground">
-          <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-success" />
-          <T>Working…</T>
-        </p>
-      ) : null}
+    // `data-chat-canvas` gives the timeline the gutters it has in a thread's own chat.
+    <div
+      data-chat-canvas
+      className="flex h-full min-h-0 flex-col [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
+    >
+      <ReadOnlyThreadTimeline
+        threadKey={threadKey(ref)}
+        environmentId={environmentId as EnvironmentId}
+        markdownCwd={cwd}
+        projection={thread.projection}
+        historyControls={undefined}
+        attachmentUrls={noAttachmentUrls}
+        onImageExpand={ignore}
+        onFileOpen={ignore}
+        renderHtmlRender={() => null}
+      >
+        {/* No composer: messages to this agent go through the team chat. */}
+        {() => null}
+      </ReadOnlyThreadTimeline>
     </div>
   );
 }
 
 /**
- * Watches one member's harness session without a composer: the team page is for following the
- * agents, and messages to them go through the team chat.
+ * Watches one member's harness session the way the chat page shows a thread, without its
+ * composer: the team page is for following the agents, and messages go through the team chat.
  */
 export function SessionViewerDialog({
   session,
@@ -114,23 +78,21 @@ export function SessionViewerDialog({
         if (!open) onClose();
       }}
     >
-      <DialogPopup className="flex max-h-[85vh] max-w-3xl flex-col">
+      <DialogPopup variant="work-window" bottomStickOnMobile={false} className="flex flex-col">
         <DialogHeader>
-          <DialogTitle>{gt("{name}'s session", { name: session?.name ?? "" })}</DialogTitle>
+          <DialogTitle size="compact">
+            {gt("{name}'s session", { name: session?.name ?? "" })}
+          </DialogTitle>
           <DialogDescription>
             <EyeIcon className="me-1.5 inline size-3.5 align-[-2px]" />
             <T>View only. Message this agent from the team chat.</T>
           </DialogDescription>
         </DialogHeader>
-        <DialogPanel className="min-h-0 flex-1 overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {session === null ? null : (
-            <SessionTranscript
-              environmentId={environmentId}
-              threadId={session.threadId}
-              cwd={cwd}
-            />
+            <SessionTimeline environmentId={environmentId} threadId={session.threadId} cwd={cwd} />
           )}
-        </DialogPanel>
+        </div>
       </DialogPopup>
     </Dialog>
   );
