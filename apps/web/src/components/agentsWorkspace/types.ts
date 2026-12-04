@@ -165,6 +165,8 @@ export interface WorkspaceGroupRequest {
   readonly attempt?: number;
   /** The models this request has run on, once it was moved to a backup (see stoppedRecovery). */
   readonly triedModels?: ReadonlyArray<string>;
+  /** The user pressed Stop: the run ends as stopped, without continuing or a take-over. */
+  readonly stopRequested?: boolean;
 }
 
 export interface WorkspaceEvent {

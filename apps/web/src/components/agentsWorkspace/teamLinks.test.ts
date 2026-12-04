@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   handoffTurnText,
+  markStopRequested,
   repliesTurnText,
   reportBackTurn,
   stoppedWorkTakenBy,
@@ -11,6 +12,7 @@ import {
   settleGroupRequest,
   startGroupRequest,
   withoutTaskBlocks,
+  workingMembers,
   workspaceMessageText,
 } from "./groupChat";
 import { MANAGER_DEFAULTS, managerSettings } from "./managerPackage";
@@ -296,6 +298,68 @@ describe("talking along workflow links", () => {
     expect(managerReports).toMatchObject({ agentId: "lead" });
     expect(managerReports?.continuesTaskId).toBeUndefined();
     expect(managerReports?.text).toContain("Tell the user how it went");
+  });
+
+  it("stops a member the user stopped, and tells whoever asked it, without a take-over", () => {
+    const newId = ids();
+    const handed = settleGroupRequest(running("two"), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@3: write the tests\n```",
+      at: AT,
+      newId,
+    });
+    const task = handed.tasks.find((candidate) => candidate.assignedBy === "two")!;
+    const working = startGroupRequest(handed, {
+      groupId: "team",
+      agentId: "three",
+      text: task.title,
+      requestId: "req-3",
+      at: AT,
+      threadId: "t3",
+      handoff: { fromAgentId: "two", taskId: task.id },
+      depth: 1,
+    });
+    expect(workingMembers(working, team)).toMatchObject([
+      { requestId: "req-3", agent: { id: "three" }, isManager: false, stopping: false },
+    ]);
+
+    const stopping = markStopRequested(working, "req-3");
+    expect(workingMembers(stopping, team)[0]?.stopping).toBe(true);
+    const request = stopping.groupRequests!.find((candidate) => candidate.id === "req-3")!;
+    expect(stoppedWorkTakenBy(stopping, team, request, false)).toBeNull();
+
+    const stopped = settleGroupRequest(stopping, {
+      requestId: "req-3",
+      succeeded: false,
+      text: "Wrote 2 of 4 tests",
+      at: AT,
+      newId,
+    });
+    expect(notes(stopped)).toContain("You stopped @3; @2 was told.");
+    expect(notes(stopped).some((note) => note.includes("takes over"))).toBe(false);
+    const asker = stopped.agents.find((agent) => agent.id === "two")!;
+    expect(asker.pendingReplies).toEqual([
+      {
+        fromName: "3",
+        text: "[The user stopped this run before it finished; do not restart it unless the user asks]\nWork so far:\nWrote 2 of 4 tests",
+      },
+    ]);
+    expect(workingMembers(stopped, team)).toEqual([]);
+  });
+
+  it("stops the manager's own run without telling anyone else", () => {
+    const stopped = settleGroupRequest(markStopRequested(running("lead"), "req"), {
+      requestId: "req",
+      succeeded: false,
+      text: "",
+      at: AT,
+      newId: ids(),
+    });
+    expect(notes(stopped)).toContain("You stopped @1.");
+    expect(stopped.agents.every((agent) => agent.pendingReplies === undefined)).toBe(true);
+    // A finished request cannot be stopped.
+    expect(markStopRequested(stopped, "req")).toBe(stopped);
   });
 
   it("drops hand-off blocks from the text shown in the chat, keeping other code", () => {

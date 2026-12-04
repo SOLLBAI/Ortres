@@ -1,8 +1,10 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync -- Workspace state persists to localStorage and ticks on a timer outside React. */
+import { msg } from "gt-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
+import { m } from "~/i18n/messages";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
@@ -41,6 +43,7 @@ import {
 import {
   finalizeGroupRequests,
   handoffTurnText,
+  markStopRequested,
   repliesTurnText,
   reportBackTurn,
   stoppedWorkTakenBy,
@@ -113,6 +116,10 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const setThreadTagRef = useRef(setThreadTag);
+  const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+  const interruptThreadTurnRef = useRef(interruptThreadTurn);
   // `useAtomCommand` returns a fresh function per render; keep the commands out
   // of effect dependencies so a render cannot restart a load or a save timer.
   const getTeamWorkspaceRef = useRef(getTeamWorkspace);
@@ -122,6 +129,7 @@ export function useAgentsWorkspace(input: {
     saveTeamWorkspaceRef.current = saveTeamWorkspace;
     startThreadTurnRef.current = startThreadTurn;
     setThreadTagRef.current = setThreadTag;
+    interruptThreadTurnRef.current = interruptThreadTurn;
   });
 
   // Team members' sessions are real threads; tag each one once so the chat page's sidebar keeps
@@ -841,6 +849,7 @@ export function useAgentsWorkspace(input: {
       if (
         !outcome.succeeded &&
         outcome.status !== undefined &&
+        running?.stopRequested !== true &&
         running !== undefined &&
         stoppedAgent !== undefined &&
         stoppedGroup !== undefined
@@ -911,6 +920,39 @@ export function useAgentsWorkspace(input: {
     [resumeGroupRequest, sendGroupRequest],
   );
 
+  /**
+   * Stops a member's run from the team chat, like Stop in a chat: the session is interrupted and
+   * the request ends as stopped by the user, without continuing or handing the work to anyone.
+   */
+  const stopGroupRequest = useCallback(
+    async (requestId: string) => {
+      const current = stateRef.current;
+      const marked = markStopRequested(current, requestId);
+      if (marked === current) return;
+      stateRef.current = marked;
+      setState(marked);
+      const request = (marked.groupRequests ?? []).find((candidate) => candidate.id === requestId);
+      if (request?.threadId === undefined) return;
+      const result = await interruptThreadTurnRef.current({
+        environmentId: hookInput.environmentId as never,
+        input: { threadId: request.threadId as never },
+      });
+      if (result._tag === "Failure") {
+        // The session could not be reached, so nothing will report the run's end: settle it here.
+        settleGroupSessionRequest(requestId, {
+          succeeded: false,
+          text: m(
+            msg("Stopped. The session did not answer the stop: {reason}", {
+              reason: String(squashAtomCommandFailure(result)),
+            }),
+          ),
+          status: "interrupted",
+        });
+      }
+    },
+    [hookInput.environmentId, settleGroupSessionRequest],
+  );
+
   const addTeam = useCallback(
     (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
       const group = input.group;
@@ -962,6 +1004,7 @@ export function useAgentsWorkspace(input: {
     queueGroupMessage,
     flushGroupBatches,
     settleGroupSessionRequest,
+    stopGroupRequest,
     addTeam,
     pause: () => setState((current) => pauseAgents(current)),
     resume: () => setState((current) => resumeAgents(current)),

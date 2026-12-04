@@ -41,6 +41,7 @@ import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
+import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
@@ -70,6 +71,7 @@ export function TeamChat({
   showSkillsInSlashMenu = true,
   deputyMode,
   replyDelay,
+  working,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -102,6 +104,13 @@ export function TeamChat({
         /** When the waiting messages are sent (ms since epoch); null when none wait. */
         readonly deadline: number | null;
         readonly onSendNow: () => void;
+      }
+    | undefined;
+  /** Members whose sessions are running now, each with Stop; absent hides the bar. */
+  working?:
+    | {
+        readonly members: ReadonlyArray<WorkingMember>;
+        readonly onStop: (requestId: string) => void;
       }
     | undefined;
 }) {
@@ -513,6 +522,9 @@ export function TeamChat({
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
+        {working === undefined ? null : (
+          <WorkingMembersBar working={working.members} onStop={working.onStop} />
+        )}
         {replyDelay === undefined || replyDelay.deadline === null ? null : (
           <PendingRepliesBar deadline={replyDelay.deadline} onSendNow={replyDelay.onSendNow} />
         )}
