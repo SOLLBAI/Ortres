@@ -373,6 +373,7 @@ it("shows who is working above the composer, each with Stop", async () => {
   const worker = createAgent({ name: "Kilo Code 3" });
   const onStop = vi.fn();
   const onStopAll = vi.fn();
+  const onOpen = vi.fn();
   await page.viewport(800, 480);
 
   await using _screen = await render(
@@ -393,12 +394,16 @@ it("shows who is working above the composer, each with Stop", async () => {
           ],
           onStop,
           onStopAll,
+          onOpen,
         }}
       />
     </div>,
   );
 
   await expect.element(page.getByText("(manager) is working…")).toBeVisible();
+  // A row opens that member's live session, with its thinking, like the chat page.
+  await userEvent.click(page.getByRole("button", { name: "Watch Kilo Code 3's session" }));
+  expect(onOpen).toHaveBeenCalledWith(worker.id);
   await expect.element(page.getByText("is working…", { exact: true })).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Stop Kilo Code 3" }));
   expect(onStop).toHaveBeenCalledWith("r3");

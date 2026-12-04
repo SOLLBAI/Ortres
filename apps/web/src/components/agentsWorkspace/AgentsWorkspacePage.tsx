@@ -722,6 +722,7 @@ function AgentsWorkspaceLayout() {
                         ? {
                             members: workingMembers(workspace.state, activeGroup),
                             onStop: (requestId) => void workspace.stopGroupRequest(requestId),
+                            onOpen: openSession,
                             onStopAll: () => {
                               for (const member of workingMembers(workspace.state, activeGroup)) {
                                 void workspace.stopGroupRequest(member.requestId);
