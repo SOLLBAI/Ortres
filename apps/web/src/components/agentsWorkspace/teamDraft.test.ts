@@ -7,6 +7,7 @@ import {
   teamDraftProblems,
   type TeamDraft,
 } from "./teamDraft";
+import { MANAGER_DEFAULTS } from "./managerPackage";
 import { createAgent } from "./workspaceData";
 
 const harness = (name: string, index: number) =>
@@ -84,6 +85,25 @@ describe("buildTeamFromDraft", () => {
 
   it("refuses to build a team without a deputy", () => {
     expect(buildTeamFromDraft(draft(), [])).toBeNull();
+  });
+
+  it("packs the manager's defaults into a new team and keeps what the form changed", () => {
+    const deputy = harness("Coordinator", 0);
+    const plain = buildTeamFromDraft(draft({ members: [deputy], deputyKey: deputy.key }), []);
+    expect(plain!.group).toMatchObject({
+      replyDelaySeconds: MANAGER_DEFAULTS.replyDelaySeconds,
+      handoffLimit: MANAGER_DEFAULTS.handoffLimit,
+      takeOverStopped: true,
+    });
+    const tuned = buildTeamFromDraft(
+      draft({
+        members: [deputy],
+        deputyKey: deputy.key,
+        manager: { handoffLimit: 3, takeOverStopped: false },
+      }),
+      [],
+    );
+    expect(tuned!.group).toMatchObject({ handoffLimit: 3, takeOverStopped: false });
   });
 
   it("defaults the deputy to asking when unsure and records the policy", () => {

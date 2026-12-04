@@ -8,7 +8,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import type { ProviderOption } from "./agentForm";
-import { DeputyPolicyPicker } from "./DeputyPolicyPicker";
+import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
+import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { TeamMemberPicker } from "./TeamMemberPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import {
@@ -18,12 +19,7 @@ import {
   teamDraftProblems,
   type TeamMemberEntry,
 } from "./teamDraft";
-import {
-  ROLE_COLORS,
-  type DeputyDecisionPolicy,
-  type WorkspaceAgent,
-  type WorkspaceGroup,
-} from "./types";
+import { ROLE_COLORS, type WorkspaceAgent, type WorkspaceGroup } from "./types";
 
 const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
 
@@ -71,7 +67,8 @@ export function CreateTeamForm({
     ),
   );
   const [deputyKey, setDeputyKey] = useState<string | null>(() => members[0]?.key ?? null);
-  const [decidePolicy, setDecidePolicy] = useState<DeputyDecisionPolicy>("balanced");
+  // The manager comes packaged with defaults; the form lets the user change the editable part.
+  const [manager, setManager] = useState<ManagerSettings>(MANAGER_DEFAULTS);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,7 +79,8 @@ export function CreateTeamForm({
     color,
     members,
     deputyKey: effectiveDeputy,
-    decidePolicy,
+    decidePolicy: manager.decidePolicy,
+    manager,
   };
   const problems = teamDraftProblems(draft);
 
@@ -264,13 +262,16 @@ export function CreateTeamForm({
           <section className="grid gap-2">
             <div className="flex items-baseline justify-between gap-2">
               <span className={LABEL_CLASS}>
-                <T>Deputy questions</T>
+                <T>Manager</T>
               </span>
               <span className="text-3xs text-muted-foreground">
-                <T>How much the deputy decides before asking you</T>
+                <T>Ready to go; change what you like</T>
               </span>
             </div>
-            <DeputyPolicyPicker value={decidePolicy} onChange={setDecidePolicy} />
+            <ManagerSettingsPanel
+              value={manager}
+              onChange={(patch) => setManager((current) => ({ ...current, ...patch }))}
+            />
           </section>
 
           <TeamMemberPicker

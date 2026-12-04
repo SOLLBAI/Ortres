@@ -1,3 +1,4 @@
+import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
@@ -46,6 +47,8 @@ export interface TeamDraft {
   readonly deputyKey: string | null;
   /** Defaults to `balanced` when the form does not set one. */
   readonly decidePolicy?: DeputyDecisionPolicy;
+  /** The manager's other settings; the package defaults fill in what the form leaves out. */
+  readonly manager?: Partial<Omit<ManagerSettings, "decidePolicy">>;
 }
 
 export type TeamDraftProblem = "missing-name" | "missing-deputy";
@@ -171,7 +174,10 @@ export function buildTeamFromDraft(
     leaderId: deputyAgent.id,
     deputyId: deputyAgent.id,
     ownerIsUser: true,
-    decidePolicy: draft.decidePolicy ?? "balanced",
+    decidePolicy: draft.decidePolicy ?? MANAGER_DEFAULTS.decidePolicy,
+    replyDelaySeconds: draft.manager?.replyDelaySeconds ?? MANAGER_DEFAULTS.replyDelaySeconds,
+    handoffLimit: draft.manager?.handoffLimit ?? MANAGER_DEFAULTS.handoffLimit,
+    takeOverStopped: draft.manager?.takeOverStopped ?? MANAGER_DEFAULTS.takeOverStopped,
     favorite: false,
     collapsed: false,
   };

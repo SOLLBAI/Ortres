@@ -3,6 +3,7 @@ import { decodeOptions, msg } from "gt-react";
 import { m } from "~/i18n/messages";
 
 import { deputyInstructions } from "./deputyPolicy";
+import { managerSettings } from "./managerPackage";
 import { startAgents } from "./orchestration";
 import { isGroupDeleted } from "./teamDeletion";
 import { applyMermaidWorkflow, extractMermaidBlock, workflowToMermaid } from "./workflowMermaid";
@@ -248,9 +249,6 @@ export function unknownTaskNames(
   ];
 }
 
-/** How many hand-offs one user message may set off before the team stops and waits for them. */
-export const MAX_HANDOFF_DEPTH = 6;
-
 /** Two agents may talk only when the team workflow draws a link between them, either way. */
 function linkedInWorkflow(
   a: string,
@@ -264,6 +262,38 @@ function linkedInWorkflow(
         (edge.source === a && edge.target === b) || (edge.source === b && edge.target === a),
     )
   );
+}
+
+/**
+ * Who picks up a member's work when it stops before finishing (out of quota, cancelled): the
+ * agent that asked for it, or the manager when the user asked the member directly. Null when
+ * the team turned this off, the work did not fail, or there is no one else to take it.
+ */
+export function stoppedWorkTakenBy(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
+  group: WorkspaceGroup,
+  request: Pick<WorkspaceGroupRequest, "agentId" | "handoffTaskId">,
+  succeeded: boolean,
+): WorkspaceAgent | null {
+  if (succeeded || !managerSettings(group).takeOverStopped) return null;
+  const askedBy = state.tasks.find((task) => task.id === request.handoffTaskId)?.assignedBy;
+  const id = askedBy ?? group.deputyId ?? null;
+  if (id === null || id === request.agentId) return null;
+  return state.agents.find((agent) => agent.id === id && agent.groupId === group.id) ?? null;
+}
+
+/** The turn that hands a stopped member's work, with what it did so far, to whoever takes over. */
+export function takeoverTurnText(input: {
+  readonly stoppedName: string;
+  readonly task: string;
+  readonly workSoFar: string;
+}): string {
+  return [
+    `[@${input.stoppedName} stopped before finishing: it may be out of quota or was cancelled]`,
+    `Its task:\n${input.task}`,
+    `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
+    "Hand the rest to another member you may hand work to, with a ```tasks block that says what is already done so they continue from there. If no one can take it, tell the user in one short message.",
+  ].join("\n\n");
 }
 
 /** What a member's session is told when another agent asks it something in the team chat. */
@@ -407,7 +437,9 @@ export function settleGroupRequest(
     : others.filter((member) => linkedInWorkflow(request.agentId, member.id, state.edges));
   const depth = (request.depth ?? 0) + 1;
   const wanted = input.succeeded && group !== undefined ? taskAssignments(input.text, others) : [];
-  const tooDeep = wanted.length > 0 && depth > MAX_HANDOFF_DEPTH;
+  // How many hand-offs one user message may set off is a team setting (managerPackage).
+  const limit = group === undefined ? 0 : managerSettings(group).handoffLimit;
+  const tooDeep = wanted.length > 0 && depth > limit;
   const reachableIds = new Set(reachable.map((member) => member.id));
   // A hand-off line that cannot be sent sends nothing; say so instead of letting a claim stand.
   const unknown =
@@ -420,6 +452,8 @@ export function settleGroupRequest(
     ),
   ];
   const sender = state.agents.find((candidate) => candidate.id === request.agentId);
+  const takeOver =
+    group === undefined ? null : stoppedWorkTakenBy(state, group, request, input.succeeded);
   const note = (text: string): WorkspaceMessage => ({
     id: input.newId(),
     role: "system",
@@ -447,12 +481,22 @@ export function settleGroupRequest(
             }),
           ),
         ]),
+    ...(takeOver === null
+      ? []
+      : [
+          note(
+            msg("@{name} stopped before finishing; @{manager} takes over its work.", {
+              name: sender?.name ?? "",
+              manager: takeOver.name,
+            }),
+          ),
+        ]),
     ...(tooDeep
       ? [
           note(
             msg(
               "Stopped handing out: this request already went through {count} hand-offs. Reply in the chat to continue.",
-              { count: MAX_HANDOFF_DEPTH },
+              { count: limit },
             ),
           ),
         ]

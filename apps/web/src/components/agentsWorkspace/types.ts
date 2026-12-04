@@ -85,6 +85,10 @@ export interface WorkspaceGroup {
   readonly decidePolicy?: DeputyDecisionPolicy;
   /** Seconds the team waits after your last message before sending; 0 sends right away. */
   readonly replyDelaySeconds?: number;
+  /** How many hand-offs one user message may set off (see managerPackage). */
+  readonly handoffLimit?: number;
+  /** A member that stops before finishing hands its work so far to the manager. */
+  readonly takeOverStopped?: boolean;
   readonly favorite?: boolean;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
   readonly avatar?: string | undefined;
@@ -104,7 +108,7 @@ export interface WorkspaceTask {
   readonly result: string;
   /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
   readonly assignedBy?: string;
-  /** How many hand-offs deep this task is from the user's message (see MAX_HANDOFF_DEPTH). */
+  /** How many hand-offs deep this task is from the user's message (the team's hand-off limit). */
   readonly depth?: number;
 }
 
