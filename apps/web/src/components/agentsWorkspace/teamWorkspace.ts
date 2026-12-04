@@ -1,6 +1,5 @@
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup, WorkspaceTask } from "./types";
 import { enforceTeamManagers } from "./teamManager";
-import { teamTaskCount } from "./workspaceChat";
 import { newId } from "./workspaceData";
 
 /** Statuses that mean a member is still working, so the team cannot change shape. */
@@ -20,20 +19,29 @@ export type RemoveAgentFromTeamBlock =
 
 /**
  * Why an agent cannot leave its team right now, or null when it can. Mirrors the mutation below:
- * a team with any task or a working member is busy, and its leader/deputy holds a reference that
+ * a team with unfinished tasks or a working member is busy, and its leader/deputy holds a reference that
  * has to move to another member first.
  */
 export function agentRemovalBlock(input: {
   readonly group: Pick<WorkspaceGroup, "id" | "leaderId" | "deputyId">;
   readonly members: ReadonlyArray<Pick<WorkspaceAgent, "id" | "status">>;
-  readonly tasks: ReadonlyArray<{ readonly agentId: string }>;
+  readonly tasks: ReadonlyArray<Pick<WorkspaceTask, "agentId" | "status">>;
   readonly agentId: string;
 }): RemoveAgentFromTeamBlock | null {
   if (!input.members.some((member) => member.id === input.agentId)) return "not-in-team";
   if (input.group.leaderId === input.agentId || input.group.deputyId === input.agentId) {
     return "is-manager";
   }
-  if (teamTaskCount(input.members, input.tasks) > 0) return "team-has-tasks";
+  // Only work still to do holds the team; finished and failed tasks are history.
+  const memberIds = new Set(input.members.map((member) => member.id));
+  if (
+    input.tasks.some(
+      (task) =>
+        memberIds.has(task.agentId) && (task.status === "queued" || task.status === "running"),
+    )
+  ) {
+    return "team-has-tasks";
+  }
   if (input.members.some((member) => TEAM_WORKING_STATUSES.includes(member.status))) {
     return "team-active";
   }
