@@ -4,9 +4,11 @@ import { m } from "~/i18n/messages";
 
 import { startAgents } from "./orchestration";
 import { isGroupDeleted } from "./teamDeletion";
+import { workflowToMermaid } from "./workflowMermaid";
 import type {
   AgentsWorkspaceState,
   WorkspaceAgent,
+  WorkspaceEdge,
   WorkspaceGroup,
   WorkspaceGroupRequest,
   WorkspaceMessage,
@@ -258,6 +260,35 @@ export function settleGroupRequest(
   };
 }
 
+/** The team as the agent should know it: who is in it and how the workflow links them. */
+function teamBrief(input: {
+  readonly agent: WorkspaceAgent;
+  readonly members: ReadonlyArray<WorkspaceAgent>;
+  readonly edges: ReadonlyArray<WorkspaceEdge>;
+}): { readonly roster: string; readonly workflow: string } {
+  const everyone = [input.agent, ...input.members];
+  const roster = everyone
+    .map(
+      (member) =>
+        `- @${member.name}${member.role ? ` (${member.role})` : ""}${
+          member.id === input.agent.id ? " (you)" : ""
+        }`,
+    )
+    .join("\n");
+  const ids = new Set(everyone.map((member) => member.id));
+  const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
+  return { roster, workflow: workflowToMermaid(everyone, teamEdges) };
+}
+
+const WORKFLOW_FORMAT = [
+  "To design or change the team workflow, answer with one ```mermaid block the team page can apply:",
+  '- start with `flowchart LR`; give every member a node whose label is exactly its name, e.g. `n1["1"]`',
+  "- `A --> B` A hands work to B, `B ==> A` B returns results to A, `A -.-> B` B waits for A, `A --- B` they talk",
+  "- add `|failure|` or `|success|` to an arrow for rework or approval paths, e.g. `n2 -->|failure| n3`",
+  "- add `%% prompt <node id>: <instruction>` lines for each member's role instructions",
+  "Use only the members listed; a node with a new name adds a new member.",
+].join("\n");
+
 /**
  * What the agent's session receives for a team request. The first turn of a new session also
  * carries who the agent is and its team, since nothing else tells the harness that; an agent
@@ -267,22 +298,39 @@ export function sessionTurnText(input: {
   readonly agent: WorkspaceAgent;
   readonly group: WorkspaceGroup;
   readonly members: ReadonlyArray<WorkspaceAgent>;
+  readonly edges: ReadonlyArray<WorkspaceEdge>;
   readonly text: string;
   readonly firstTurn: boolean;
-}): string {
-  if (!input.firstTurn) return input.text;
+  /** The roster key the session last received; a different one sends the team again. */
+  readonly previousRosterKey?: string | undefined;
+}): { readonly text: string; readonly rosterKey: string } {
   const { agent, group } = input;
-  const roster = input.members
-    .map((member) => `- @${member.name}${member.role ? ` (${member.role})` : ""}`)
-    .join("\n");
+  const brief = teamBrief(input);
+  const rosterKey = `${brief.roster}\n${brief.workflow}`;
+  const team = [
+    `Team members:\n${brief.roster}`,
+    `Current team workflow:\n\`\`\`mermaid\n${brief.workflow}\n\`\`\``,
+    WORKFLOW_FORMAT,
+  ];
+  if (input.firstTurn) {
+    const lines = [
+      `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".`,
+      "The user writes to you from the team chat. Reply with the answer they should see there.",
+      ...team,
+      agent.profileId === undefined && agent.instructions.trim()
+        ? `Your instructions:\n${agent.instructions.trim()}`
+        : "",
+      `Message from the user:\n${input.text}`,
+    ];
+    return { text: lines.filter((line) => line.length > 0).join("\n\n"), rosterKey };
+  }
+  if (input.previousRosterKey === rosterKey) return { text: input.text, rosterKey };
+  // The team changed since the session last heard about it (members added or removed, links
+  // redrawn), so the agent would otherwise keep planning with the old team.
   const lines = [
-    `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".`,
-    "The user writes to you from the team chat. Reply with the answer they should see there.",
-    roster ? `Team members:\n${roster}` : "",
-    agent.profileId === undefined && agent.instructions.trim()
-      ? `Your instructions:\n${agent.instructions.trim()}`
-      : "",
+    `Team update for "${group.name}": this replaces what you knew about the team.`,
+    ...team,
     `Message from the user:\n${input.text}`,
   ];
-  return lines.filter((line) => line.length > 0).join("\n\n");
+  return { text: lines.join("\n\n"), rosterKey };
 }

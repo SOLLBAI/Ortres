@@ -496,6 +496,15 @@ export function useAgentsWorkspace(input: {
       const members = current.agents.filter(
         (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
       );
+      const turn = sessionTurnText({
+        agent,
+        group,
+        members,
+        edges: current.edges,
+        text: input.text,
+        firstTurn,
+        previousRosterKey: agent.sessionRosterKey,
+      });
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
         input: {
@@ -503,7 +512,7 @@ export function useAgentsWorkspace(input: {
           message: {
             messageId: turnMessageId as never,
             role: "user",
-            text: sessionTurnText({ agent, group, members, text: input.text, firstTurn }),
+            text: turn.text,
             attachments: [],
           },
           modelSelection,
@@ -532,6 +541,17 @@ export function useAgentsWorkspace(input: {
           createdAt: at,
         },
       });
+      if (result._tag === "Success") {
+        // The session now knows this team; later turns resend it only when it changes.
+        setState((latest) => ({
+          ...latest,
+          agents: latest.agents.map((candidate) =>
+            candidate.id === agent.id
+              ? { ...candidate, sessionRosterKey: turn.rosterKey }
+              : candidate,
+          ),
+        }));
+      }
       if (result._tag === "Failure") {
         if (firstTurn) {
           // The session was never created; the next request should try a fresh one.
