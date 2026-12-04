@@ -1,6 +1,4 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, shadcn/no-restyle -- The orchestration workspace derives conversations from live orchestration state. */
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
@@ -29,7 +27,6 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
-import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
@@ -47,6 +44,7 @@ import {
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
 import { startAgents } from "./orchestration";
+import { SessionViewerDialog } from "./SessionViewerDialog";
 import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
@@ -167,20 +165,8 @@ function AgentsWorkspaceLayout() {
     // The sessions box lives in the list pane; opening one has to show the chat on phones.
     setMobilePane("chat");
   };
-  /** A member with a real session opens that thread like the chat sidebar; others open their chat. */
-  const openSession = (agentId: string) => {
-    const threadId = state.agents.find((candidate) => candidate.id === agentId)?.threadId;
-    if (threadId === undefined) {
-      openAgentChat(agentId);
-      return;
-    }
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(
-        scopeThreadRef(project.environmentId as EnvironmentId, threadId as ThreadId),
-      ),
-    });
-  };
+  /** A member's session opens view-only; the team page is for watching, the team chat for talking. */
+  const [viewedSessionAgentId, setViewedSessionAgentId] = useState<string | null>(null);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const {
     project,
@@ -442,7 +428,7 @@ function AgentsWorkspaceLayout() {
             onNewAgent={() => openCreate("type=agent")}
             onNewTeam={() => openCreate("type=team")}
             environmentId={project.environmentId}
-            onOpenSession={openSession}
+            onOpenSession={setViewedSessionAgentId}
             onPauseSession={(id) => workspace.updateAgent(id, { status: "paused" })}
             onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
             deletedRows={deletedRows}
@@ -452,6 +438,17 @@ function AgentsWorkspaceLayout() {
               const candidate = state.agents.find((agent) => agent.id === row.id);
               if (candidate !== undefined) void deleteAgent(candidate);
             }}
+          />
+          <SessionViewerDialog
+            session={(() => {
+              const viewed = state.agents.find((agent) => agent.id === viewedSessionAgentId);
+              return viewed?.threadId === undefined
+                ? null
+                : { name: viewed.name, threadId: viewed.threadId };
+            })()}
+            environmentId={project.environmentId}
+            cwd={project.workspaceRoot}
+            onClose={() => setViewedSessionAgentId(null)}
           />
         </div>
 

@@ -107,8 +107,14 @@ function SessionRow({
     <li className="group/session flex items-center gap-1 px-1">
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-accent/60"
-        aria-label={gt("Open {name}'s session", { name: session.name })}
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left enabled:hover:bg-accent/60 disabled:cursor-default"
+        aria-label={
+          session.threadId === null
+            ? gt("{name} has no session yet", { name: session.name })
+            : gt("View {name}'s session", { name: session.name })
+        }
+        // A member without a session has nothing to view; there is no chat to open here.
+        disabled={session.threadId === null}
         onClick={() => onOpen(session.agentId)}
       >
         <span
@@ -170,7 +176,7 @@ function SessionRow({
 
 /**
  * Every member's session under its team, like the chat sidebar nests threads under a project:
- * always listed, running ones in green. Opening one goes to its real thread when it has one.
+ * always listed, running ones in green. Opening one shows its real session view-only.
  */
 export function TeamSessionsBox({
   sessions,

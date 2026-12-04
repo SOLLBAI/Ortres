@@ -104,7 +104,7 @@ it("lists each group's running sessions underneath it and opens one on click", a
           key: "group:dev",
           id: "dev",
           name: "Development Team",
-          sessions: [session({ agentId: "agent-a", name: "Backend" })],
+          sessions: [session({ agentId: "agent-a", name: "Backend", threadId: "thread-a" })],
         }),
         groupRow({
           key: "group:research",
@@ -134,8 +134,12 @@ it("lists each group's running sessions underneath it and opens one on click", a
   expect(text.indexOf("Backend")).toBeLessThan(text.indexOf("Research Team"));
   expect(text.indexOf("Research Team")).toBeLessThan(text.indexOf("Frontend"));
 
-  await userEvent.click(screen.getByRole("button", { name: /Open Backend's session/ }));
+  await userEvent.click(screen.getByRole("button", { name: /View Backend's session/ }));
   expect(onOpenSession).toHaveBeenCalledWith("agent-a");
+  // A member without a session has nothing to view and no chat to fall back to.
+  await expect
+    .element(screen.getByRole("button", { name: /Frontend has no session yet/ }))
+    .toBeDisabled();
 });
 
 it("collapses and reopens the nested session list", async () => {
