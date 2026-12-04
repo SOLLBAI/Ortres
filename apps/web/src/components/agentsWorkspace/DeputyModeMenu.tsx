@@ -1,0 +1,64 @@
+import { useGT } from "gt-react";
+import { ChevronDownIcon, ShieldIcon } from "lucide-react";
+
+import { Button } from "../ui/button";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "../ui/menu";
+import { useDeputyPolicyOptions } from "./DeputyPolicyPicker";
+import type { DeputyDecisionPolicy } from "./types";
+
+/**
+ * The deputy's mode, under the team chat like a chat composer's mode switch: how much it decides
+ * before asking you. A change reaches the deputy's session with the next message.
+ */
+export function DeputyModeMenu({
+  value,
+  onChange,
+  disabled = false,
+}: {
+  value: DeputyDecisionPolicy;
+  onChange: (policy: DeputyDecisionPolicy) => void;
+  disabled?: boolean;
+}) {
+  const gt = useGT();
+  const options = useDeputyPolicyOptions();
+  const current = options.find((option) => option.value === value) ?? options[1];
+  return (
+    <Menu>
+      <MenuTrigger
+        aria-label={gt("Deputy mode: {mode}", { mode: current.label })}
+        disabled={disabled}
+        render={<Button size="xs" variant="ghost" />}
+      >
+        <ShieldIcon className="size-3" />
+        {current.label}
+        <ChevronDownIcon className="size-3 opacity-60" />
+      </MenuTrigger>
+      <MenuPopup align="start" side="top" className="w-72">
+        <MenuGroup>
+          <MenuGroupLabel>{gt("Deputy mode")}</MenuGroupLabel>
+          <MenuRadioGroup
+            value={value}
+            onValueChange={(next) => onChange(next as DeputyDecisionPolicy)}
+          >
+            {options.map((option) => (
+              <MenuRadioItem key={option.value} value={option.value} closeOnClick>
+                <span className="block text-xs font-medium">{option.label}</span>
+                <span className="block text-3xs leading-relaxed text-muted-foreground">
+                  {option.hint}
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
