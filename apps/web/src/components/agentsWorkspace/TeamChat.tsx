@@ -16,6 +16,7 @@ import {
   ListChecksIcon,
   PaperclipIcon,
   SendIcon,
+  Undo2Icon,
   SmileIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -102,6 +103,8 @@ export function TeamChat({
         /** When the waiting messages are sent (ms since epoch); null when none wait. */
         readonly deadline: number | null;
         readonly onSendNow: () => void;
+        /** Takes back a message that is still waiting to be sent. */
+        readonly onUnsend: (messageId: string) => void;
       }
     | undefined;
 }) {
@@ -371,7 +374,18 @@ export function TeamChat({
                           workspaceMessageText(message.text)
                         )}
                       </div>
-                      <p className="mt-0.5 text-end text-4xs text-muted-foreground">
+                      <p className="mt-0.5 flex items-center justify-end gap-1.5 text-end text-4xs text-muted-foreground">
+                        {message.pending === true && replyDelay !== undefined && !readOnly ? (
+                          // Nothing has reached an agent yet, so it can still be taken back.
+                          <button
+                            type="button"
+                            className="flex items-center gap-0.5 font-medium hover:text-foreground"
+                            onClick={() => replyDelay.onUnsend(message.id)}
+                          >
+                            <Undo2Icon className="size-3" />
+                            <T>Unsend</T>
+                          </button>
+                        ) : null}
                         {message.pending === true
                           ? gt("Waiting to send · {time}", { time: formatTime(message.at) })
                           : recipient !== null

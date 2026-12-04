@@ -711,6 +711,8 @@ function AgentsWorkspaceLayout() {
                             },
                             deadline: groupBatchDeadline(workspace.state, activeGroup),
                             onSendNow: () => workspace.flushGroupBatches(activeGroup.id),
+                            onUnsend: (messageId) =>
+                              workspace.unsendGroupMessage(activeGroup.id, messageId),
                           }
                         : undefined
                     }

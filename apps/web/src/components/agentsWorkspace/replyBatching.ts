@@ -49,6 +49,27 @@ export function queueBatchedMessage(
   };
 }
 
+/**
+ * Takes back a message that is still waiting to be sent: nothing has reached an agent yet, so it
+ * simply leaves the chat. A message that already went out stays.
+ */
+export function unsendWaitingMessage(
+  state: AgentsWorkspaceState,
+  input: { readonly groupId: string; readonly messageId: string },
+): AgentsWorkspaceState {
+  const log = state.messages[input.groupId] ?? [];
+  if (!log.some((message) => message.id === input.messageId && message.pending === true)) {
+    return state;
+  }
+  return {
+    ...state,
+    messages: {
+      ...state.messages,
+      [input.groupId]: log.filter((message) => message.id !== input.messageId),
+    },
+  };
+}
+
 export interface PendingBatch {
   readonly groupId: string;
   readonly agentId: string;

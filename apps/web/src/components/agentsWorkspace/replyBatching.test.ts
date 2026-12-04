@@ -7,6 +7,7 @@ import {
   pendingBatches,
   queueBatchedMessage,
   replyDelaySeconds,
+  unsendWaitingMessage,
 } from "./replyBatching";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 
@@ -104,5 +105,29 @@ describe("pendingBatches", () => {
     expect(sent.groupRequests).toEqual([
       expect.objectContaining({ id: "m2", messageId: "m2", text: batch.text, agentId: "deputy" }),
     ]);
+  });
+});
+
+describe("unsendWaitingMessage", () => {
+  it("takes back a waiting message, so the rest go out without it", () => {
+    const after = unsendWaitingMessage(queuedTwice(), { groupId: "team", messageId: "m2" });
+    expect(after.messages.team?.map((message) => message.id)).toEqual(["m1"]);
+    expect(pendingBatches(after)).toEqual([
+      expect.objectContaining({ messageIds: ["m1"], text: "make a landing page", lastAt: AT }),
+    ]);
+    const empty = unsendWaitingMessage(after, { groupId: "team", messageId: "m1" });
+    expect(pendingBatches(empty)).toEqual([]);
+  });
+
+  it("leaves a message that was already sent", () => {
+    const sent = startGroupRequest(queuedTwice(), {
+      groupId: "team",
+      agentId: "deputy",
+      text: "make a landing page",
+      requestId: "m2",
+      at: AT2,
+      batchedMessageIds: ["m1", "m2"],
+    });
+    expect(unsendWaitingMessage(sent, { groupId: "team", messageId: "m2" })).toBe(sent);
   });
 });
