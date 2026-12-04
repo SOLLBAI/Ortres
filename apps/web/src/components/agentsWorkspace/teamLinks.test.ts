@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   handoffTurnText,
+  inboxTurn,
   markStopRequested,
   repliesTurnText,
   reportBackTurn,
@@ -299,6 +300,73 @@ describe("talking along workflow links", () => {
     expect(managerReports).toMatchObject({ agentId: "lead" });
     expect(managerReports?.continuesTaskId).toBeUndefined();
     expect(managerReports?.text).toContain("Tell the user how it went");
+  });
+
+  it("wakes the asker on each reply, even while others it asked are still working", () => {
+    // From a real run: 3 answered the manager while 2 was still out, and the manager heard
+    // nothing until the user wrote again.
+    const newId = ids();
+    const handed = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@2: write it\n@3: test it\n```",
+      at: AT,
+      newId,
+    });
+    const start = (state: AgentsWorkspaceState, agentId: string, requestId: string) =>
+      startGroupRequest(state, {
+        groupId: "team",
+        agentId,
+        text: "task",
+        requestId,
+        at: AT,
+        threadId: `t-${agentId}`,
+        handoff: {
+          fromAgentId: "lead",
+          taskId: state.tasks.find((task) => task.agentId === agentId)!.id,
+        },
+        depth: 1,
+      });
+    const bothWorking = start(start(handed, "two", "req-2"), "three", "req-3");
+    const threeDone = settleGroupRequest(bothWorking, {
+      requestId: "req-3",
+      succeeded: true,
+      text: "Which framework?",
+      at: AT,
+      newId,
+    });
+    const wake = reportBackTurn(threeDone, "req-3");
+    expect(wake).toMatchObject({ agentId: "lead", depth: 1 });
+    expect(wake?.continuesTaskId).toBeUndefined();
+    expect(wake?.text).toContain("still working: @2");
+
+    // A busy agent hears its replies when its run ends instead.
+    const leadBusy = startGroupRequest(threeDone, {
+      groupId: "team",
+      agentId: "lead",
+      text: "more",
+      requestId: "req-lead",
+      at: AT,
+      threadId: "t",
+      depth: 0,
+    });
+    const twoDone = settleGroupRequest(leadBusy, {
+      requestId: "req-2",
+      succeeded: true,
+      text: "Written.",
+      at: AT,
+      newId,
+    });
+    expect(reportBackTurn(twoDone, "req-2")).toBeNull();
+    const leadDone = settleGroupRequest(twoDone, {
+      requestId: "req-lead",
+      succeeded: true,
+      text: "Noted.",
+      at: AT,
+      newId,
+    });
+    const missed = inboxTurn(leadDone, "lead", "team");
+    expect(missed?.text).toContain("Tell the user how it went");
   });
 
   it("stops a member the user stopped, and tells whoever asked it, without a take-over", () => {

@@ -45,6 +45,7 @@ import {
   handoffTurnText,
   markStopRequested,
   repliesTurnText,
+  inboxTurn,
   reportBackTurn,
   stoppedWorkTakenBy,
   takeoverTurnText,
@@ -926,11 +927,20 @@ export function useAgentsWorkspace(input: {
           depth: task.depth ?? 1,
         });
       }
-      // A member that stopped before finishing (out of quota, cancelled) hands what it did so
-      // far to whoever asked for the work, or the manager, to pass on to someone else.
-      // The last reply to an agent's hand-offs has it report on, like a manager telling the user.
+      // A reply wakes whoever asked, like a message in a group chat; it acts on it right away.
       const report = reportBackTurn(next, requestId);
       if (report !== null) void sendGroupRequest({ ...report, hidden: true });
+      // Replies that came in while this agent was busy are read once its run ends, unless the
+      // user stopped it or it just handed out work (those replies will wake it anyway).
+      const handedOutNow = next.tasks.some(
+        (task) => !known.has(task.id) && task.assignedBy === request.agentId,
+      );
+      if (request.stopRequested !== true && !handedOutNow) {
+        const missed = inboxTurn(next, request.agentId, request.groupId);
+        if (missed !== null) void sendGroupRequest({ ...missed, hidden: true });
+      }
+      // A member that stopped before finishing (out of quota, cancelled) hands what it did so
+      // far to whoever asked for the work, or the manager, to pass on to someone else.
       const group = current.groups.find((candidate) => candidate.id === request.groupId);
       const taker =
         group === undefined ? null : stoppedWorkTakenBy(current, group, request, outcome.succeeded);
