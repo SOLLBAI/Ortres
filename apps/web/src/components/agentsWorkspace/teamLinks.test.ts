@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  MAX_HANDOFF_DEPTH,
   repliesTurnText,
+  stoppedWorkTakenBy,
+  takeoverTurnText,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
   withoutTaskBlocks,
   workspaceMessageText,
 } from "./groupChat";
+import { MANAGER_DEFAULTS, managerSettings } from "./managerPackage";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceEdge, WorkspaceGroup } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -90,7 +92,7 @@ describe("talking along workflow links", () => {
   });
 
   it("stops a chain of hand-offs at the limit", () => {
-    const settled = settleGroupRequest(running("two", MAX_HANDOFF_DEPTH), {
+    const settled = settleGroupRequest(running("two", MANAGER_DEFAULTS.handoffLimit), {
       requestId: "req",
       succeeded: true,
       text: "```tasks\n@3: one more\n```",
@@ -158,6 +160,71 @@ describe("talking along workflow links", () => {
       threadId: "t",
     });
     expect(next.agents.find((agent) => agent.id === "two")?.pendingReplies).toBeUndefined();
+  });
+
+  it("hands a stopped member's work so far to whoever asked it, unless the team turned that off", () => {
+    const handed = settleGroupRequest(running("two"), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@3: write the tests\n```",
+      at: AT,
+      newId: ids(),
+    });
+    const task = handed.tasks.find((candidate) => candidate.assignedBy === "two")!;
+    const working = startGroupRequest(handed, {
+      groupId: "team",
+      agentId: "three",
+      text: task.title,
+      requestId: "req-3",
+      at: AT,
+      threadId: "t3",
+      handoff: { fromAgentId: "two", taskId: task.id },
+      depth: 1,
+    });
+    const request = { agentId: "three", handoffTaskId: task.id };
+
+    expect(stoppedWorkTakenBy(working, team, request, false)?.id).toBe("two");
+    expect(stoppedWorkTakenBy(working, team, request, true)).toBeNull();
+    expect(
+      stoppedWorkTakenBy(working, { ...team, takeOverStopped: false }, request, false),
+    ).toBeNull();
+    // Work the user sent straight to a member goes to the manager.
+    expect(stoppedWorkTakenBy(working, team, { agentId: "three" }, false)?.id).toBe("lead");
+    // The manager stopping has nobody above it.
+    expect(stoppedWorkTakenBy(working, team, { agentId: "lead" }, false)).toBeNull();
+
+    const stopped = settleGroupRequest(working, {
+      requestId: "req-3",
+      succeeded: false,
+      text: "Wrote 2 of 4 tests",
+      at: AT,
+      newId: ids(),
+    });
+    expect(notes(stopped).some((note) => note.includes("@3 stopped before finishing"))).toBe(true);
+
+    const turn = takeoverTurnText({ stoppedName: "3", task: task.title, workSoFar: "  " });
+    expect(turn).toContain("Its task:\nwrite the tests");
+    expect(turn).toContain("(nothing yet)");
+  });
+
+  it("fills in the manager's defaults for older teams", () => {
+    expect(managerSettings(team)).toEqual(MANAGER_DEFAULTS);
+    expect(managerSettings({ ...team, handoffLimit: 0 }).handoffLimit).toBe(
+      MANAGER_DEFAULTS.handoffLimit,
+    );
+  });
+
+  it("uses the team's own hand-off limit", () => {
+    const state = running("two", 3);
+    const strict = { ...state, groups: [{ ...team, handoffLimit: 3 }] };
+    const settled = settleGroupRequest(strict, {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@3: one more\n```",
+      at: AT,
+      newId: ids(),
+    });
+    expect(settled.tasks.some((task) => task.assignedBy === "two")).toBe(false);
   });
 
   it("drops hand-off blocks from the text shown in the chat, keeping other code", () => {

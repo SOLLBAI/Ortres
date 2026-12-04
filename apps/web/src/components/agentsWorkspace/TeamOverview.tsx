@@ -28,6 +28,8 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
+import { managerSettings } from "./managerPackage";
 import { AgentInspector } from "./AgentInspector";
 import { AvatarPicker } from "./AvatarPicker";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
@@ -44,7 +46,7 @@ import type { InspectorTab } from "./useAgentsWorkspace";
 import { agentRemovalBlock, type RemoveAgentFromTeamBlock } from "./teamWorkspace";
 import { teamStatus } from "./workspaceChat";
 
-type OverviewTab = "members" | "workflow";
+type OverviewTab = "members" | "workflow" | "manager";
 
 const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
   delegation: msg("Delegation"),
@@ -380,6 +382,10 @@ export function TeamOverview({
                 tabs={[
                   { id: "members", label: gt("Members") },
                   { id: "workflow", label: gt("Workflow") },
+                  // Only a team you lead has a manager (its AI deputy) to set up.
+                  ...(group?.ownerIsUser === true
+                    ? [{ id: "manager" as const, label: gt("Manager") }]
+                    : []),
                 ]}
               />
             </div>
@@ -446,6 +452,14 @@ export function TeamOverview({
                     />
                   );
                 })}
+              </div>
+            ) : tab === "manager" && group !== null ? (
+              <div className="px-3 pb-3">
+                <ManagerSettingsPanel
+                  value={managerSettings(group)}
+                  onChange={(patch) => onUpdateGroup?.(group.id, patch)}
+                  disabled={readOnly || onUpdateGroup === undefined}
+                />
               </div>
             ) : (
               <div className="space-y-3 px-2 pb-3">

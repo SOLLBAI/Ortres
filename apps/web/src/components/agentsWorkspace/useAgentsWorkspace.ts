@@ -42,12 +42,15 @@ import {
   finalizeGroupRequests,
   handoffTurnText,
   repliesTurnText,
+  stoppedWorkTakenBy,
+  takeoverTurnText,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
 } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
+import { managerSettings } from "./managerPackage";
 import {
   batchDeadline,
   pendingBatches,
@@ -752,6 +755,27 @@ export function useAgentsWorkspace(input: {
           depth: task.depth ?? 1,
         });
       }
+      // A member that stopped before finishing (out of quota, cancelled) hands what it did so
+      // far to whoever asked for the work, or the manager, to pass on to someone else.
+      const group = current.groups.find((candidate) => candidate.id === request.groupId);
+      const taker =
+        group === undefined ? null : stoppedWorkTakenBy(current, group, request, outcome.succeeded);
+      if (taker === null || group === undefined) return;
+      const depth = (request.depth ?? 0) + 1;
+      if (depth > managerSettings(group).handoffLimit) return;
+      const stopped = current.agents.find((agent) => agent.id === request.agentId);
+      const task = current.tasks.find((candidate) => candidate.id === request.handoffTaskId);
+      void sendGroupRequest({
+        groupId: request.groupId,
+        agentId: taker.id,
+        text: takeoverTurnText({
+          stoppedName: stopped?.name ?? "",
+          task: task?.title ?? request.text,
+          workSoFar: outcome.text,
+        }),
+        depth,
+        hidden: true,
+      });
     },
     [sendGroupRequest],
   );
