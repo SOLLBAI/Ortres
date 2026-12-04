@@ -33,6 +33,12 @@ export function startGroupRequest(
     /** The harness session the request goes to; absent runs the old simulation. */
     readonly threadId?: string;
     readonly turnMessageId?: string;
+    /**
+     * Set when the deputy hands this work out rather than the user asking: the hand-off shows in
+     * the chat as the deputy's task card, and the deputy's queued task for the member is the one
+     * that runs.
+     */
+    readonly handoff?: { readonly fromAgentId: string; readonly taskId: string };
   },
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
@@ -55,17 +61,34 @@ export function startGroupRequest(
           }
         : candidate,
     ),
+    // startAgents adds a task unless one is running, so the handed-out task starts running here.
+    tasks: state.tasks.map((task) =>
+      task.id === input.handoff?.taskId ? { ...task, status: "running" as const } : task,
+    ),
   };
   const started = startAgents(claimed, [agent.id]);
-  const message: WorkspaceMessage = {
-    id: input.requestId,
-    role: "user",
-    text: input.text,
-    at: input.at,
-    recipientId: agent.id,
-    requestId: input.requestId,
-    visibility: "group",
-  };
+  const message: WorkspaceMessage =
+    input.handoff === undefined
+      ? {
+          id: input.requestId,
+          role: "user",
+          text: input.text,
+          at: input.at,
+          recipientId: agent.id,
+          requestId: input.requestId,
+          visibility: "group",
+        }
+      : {
+          id: input.requestId,
+          role: "agent",
+          kind: "task",
+          text: `@${agent.name}: ${input.text}`,
+          at: input.at,
+          senderId: input.handoff.fromAgentId,
+          recipientId: agent.id,
+          requestId: input.requestId,
+          visibility: "group",
+        };
   const request: WorkspaceGroupRequest = {
     id: input.requestId,
     groupId: input.groupId,
@@ -140,7 +163,8 @@ export function finalizeGroupRequests(
 export function isGroupVisibleMessage(message: WorkspaceMessage): boolean {
   if (message.visibility === "session") return false;
   if (message.requestId === undefined) return true;
-  return message.role === "user" || message.final === true;
+  // A request's opening message (the user's, or the deputy's hand-off) and its final answer.
+  return message.role === "user" || message.final === true || message.id === message.requestId;
 }
 
 /**
@@ -154,7 +178,8 @@ export function workspaceMessageText(text: string): string {
 
 /**
  * The tasks a deputy hands out in a ```tasks block: one `@name: what to do` line each (a leading
- * "-" is fine). Lines for someone outside the team, or without a task, are skipped.
+ * "-" is fine). Lines for someone outside the team, or without a task, are skipped. Each task is
+ * then sent to that member's session, so the member really does the work.
  */
 export function taskAssignments(
   text: string,
@@ -171,6 +196,11 @@ export function taskAssignments(
     if (agentId !== undefined) out.push({ agentId, title: match[2]! });
   }
   return out;
+}
+
+/** What a member's session is told when the deputy hands it a task (the model reads this). */
+export function handoffTurnText(deputyName: string, task: string): string {
+  return [`[Task from @${deputyName}, the team's deputy]`, task].join("\n");
 }
 
 /** The parts of a thread projection that decide whether a session answered a turn. */
