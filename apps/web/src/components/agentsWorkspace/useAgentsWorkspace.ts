@@ -40,7 +40,10 @@ import {
 } from "./teamDeletion";
 import {
   finalizeGroupRequests,
+  MAX_HANDOFF_DEPTH,
+  finishedRound,
   handoffTurnText,
+  resultsTurnText,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
@@ -511,6 +514,10 @@ export function useAgentsWorkspace(input: {
       agentId: string;
       text: string;
       handoff?: { readonly fromAgentId: string; readonly taskId: string };
+      /** Hand-offs between the user's message and this request. */
+      depth?: number;
+      /** Keeps the opening message in the session (results routed back to an agent). */
+      hidden?: boolean;
       /** Waiting messages this request sends together; the last one's id is the request's. */
       batchedMessageIds?: ReadonlyArray<string>;
     }) => {
@@ -742,8 +749,33 @@ export function useAgentsWorkspace(input: {
           agentId: task.agentId,
           text: task.title,
           handoff: { fromAgentId: request.agentId, taskId: task.id },
+          depth: task.depth ?? 1,
         });
       }
+      // The last result of a hand-off round goes back to the agent that handed the work out,
+      // all results in one turn; its answer is what the team chat shows next.
+      const handedOff = next.tasks.find((task) => task.id === request.handoffTaskId);
+      if (handedOff?.roundId === undefined) return;
+      const round = finishedRound(next, handedOff.roundId);
+      const assigner = (next.groupRequests ?? []).find(
+        (candidate) => candidate.id === handedOff.roundId,
+      );
+      if (round === null || assigner === undefined) return;
+      const depth = (handedOff.depth ?? 1) + 1;
+      if (depth > MAX_HANDOFF_DEPTH) return;
+      void sendGroupRequest({
+        groupId: request.groupId,
+        agentId: assigner.agentId,
+        text: resultsTurnText(
+          round.map((task) => ({
+            name: next.agents.find((agent) => agent.id === task.agentId)?.name ?? task.agentId,
+            ok: task.status === "completed",
+            text: task.result,
+          })),
+        ),
+        depth,
+        hidden: true,
+      });
     },
     [sendGroupRequest],
   );

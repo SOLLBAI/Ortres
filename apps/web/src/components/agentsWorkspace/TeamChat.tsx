@@ -40,6 +40,7 @@ import { insertTeamCommand } from "./teamCommandInsertion";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
+import { HandoffResult } from "./HandoffResult";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, workspaceMessageText } from "./groupChat";
@@ -371,6 +372,16 @@ export function TeamChat({
                       </p>
                     </div>
                   </div>
+                );
+              }
+              if (message.kind === "result") {
+                return (
+                  <HandoffResult
+                    key={message.id}
+                    sender={sender}
+                    text={workspaceMessageText(message.text)}
+                    time={formatTime(message.at)}
+                  />
                 );
               }
               if (message.kind === "task") {

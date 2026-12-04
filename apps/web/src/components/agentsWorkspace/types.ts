@@ -102,6 +102,10 @@ export interface WorkspaceTask {
   readonly result: string;
   /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
   readonly assignedBy?: string;
+  /** The assigner's request that handed this out; its results go back together, in one turn. */
+  readonly roundId?: string;
+  /** How many hand-offs deep this task is from the user's message (see MAX_HANDOFF_DEPTH). */
+  readonly depth?: number;
 }
 
 export interface WorkspaceMessage {
@@ -111,7 +115,8 @@ export interface WorkspaceMessage {
   readonly at: string;
   readonly senderId?: string | null;
   readonly recipientId?: string | null;
-  readonly kind?: "text" | "task";
+  /** "task": a hand-off card; "result": a member's answer to a hand-off, shown folded. */
+  readonly kind?: "text" | "task" | "result";
   readonly taskId?: string;
   /** Links a final group answer to the user request that asked for it. */
   readonly requestId?: string;
@@ -139,6 +144,10 @@ export interface WorkspaceGroupRequest {
   readonly threadId?: string;
   /** The user message of the session turn, which identifies the run that answers it. */
   readonly turnMessageId?: string;
+  /** The hand-off task this request runs; its answer is a result, not a chat reply. */
+  readonly handoffTaskId?: string;
+  /** Hand-offs between the user's message and this request (0 for the user's own). */
+  readonly depth?: number;
 }
 
 export interface WorkspaceEvent {
