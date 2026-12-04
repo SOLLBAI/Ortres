@@ -237,6 +237,8 @@ it("puts a message's time under its bubble", async () => {
 it("shows waiting messages with a countdown and sends them on Send now", async () => {
   const deputy = createAgent({ name: "Deputy" });
   const onSendNow = vi.fn();
+  const onUnsend = vi.fn();
+  await page.viewport(800, 620);
   // A fixed clock, so the countdown reads the same on any runner.
   const now = Date.parse("2026-01-01T10:00:00.000Z");
   vi.setSystemTime(now);
@@ -275,6 +277,7 @@ it("shows waiting messages with a countdown and sends them on Send now", async (
           onChange: () => {},
           deadline: now + 42_000,
           onSendNow,
+          onUnsend,
         }}
       />
     </div>,
@@ -283,6 +286,9 @@ it("shows waiting messages with a countdown and sends them on Send now", async (
   await expect.element(page.getByText(/Gathering your messages · sending in 0:42/)).toBeVisible();
   await expect.element(page.getByText(/Waiting to send/).first()).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Reply after: 1 min/ })).toBeVisible();
+  // Still waiting, so either message can be taken back.
+  await userEvent.click(screen.getByRole("button", { name: "Unsend" }).nth(1));
+  expect(onUnsend).toHaveBeenCalledWith("m2");
   await userEvent.click(screen.getByRole("button", { name: "Send now" }));
   expect(onSendNow).toHaveBeenCalledOnce();
   vi.useRealTimers();

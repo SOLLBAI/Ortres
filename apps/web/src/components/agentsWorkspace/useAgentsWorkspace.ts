@@ -66,6 +66,7 @@ import {
   batchDeadline,
   pendingBatches,
   queueBatchedMessage,
+  unsendWaitingMessage,
   replyDelaySeconds,
 } from "./replyBatching";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
@@ -790,6 +791,39 @@ export function useAgentsWorkspace(input: {
     [scheduleGroupBatch, sendGroupRequest],
   );
 
+  /**
+   * Takes back a waiting message before its wait ends. The agent's other waiting messages, if
+   * any, go out when the wait from the last of them ends.
+   */
+  const unsendGroupMessage = useCallback(
+    (groupId: string, messageId: string) => {
+      const current = stateRef.current;
+      const agentId = current.messages[groupId]?.find(
+        (message) => message.id === messageId,
+      )?.recipientId;
+      const next = unsendWaitingMessage(current, { groupId, messageId });
+      if (next === current || agentId == null) return;
+      stateRef.current = next;
+      setState(next);
+      const group = next.groups.find((candidate) => candidate.id === groupId);
+      const rest = pendingBatches(next).find(
+        (batch) => batch.groupId === groupId && batch.agentId === agentId,
+      );
+      if (rest === undefined || group === undefined) {
+        const key = batchKey(groupId, agentId);
+        clearTimeout(batchTimers.current.get(key));
+        batchTimers.current.delete(key);
+        return;
+      }
+      scheduleGroupBatch(
+        groupId,
+        agentId,
+        batchDeadline(rest.lastAt, replyDelaySeconds(group)) - Date.now(),
+      );
+    },
+    [scheduleGroupBatch],
+  );
+
   /** Sends all of a team's waiting messages now ("Send now"). */
   const flushGroupBatches = useCallback(
     (groupId: string) => {
@@ -1003,6 +1037,7 @@ export function useAgentsWorkspace(input: {
     sendGroupRequest,
     queueGroupMessage,
     flushGroupBatches,
+    unsendGroupMessage,
     settleGroupSessionRequest,
     stopGroupRequest,
     addTeam,
