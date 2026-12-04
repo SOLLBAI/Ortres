@@ -574,9 +574,19 @@ export function useAgentsWorkspace(input: {
 
   /** Posts a harness session's answer to its group request. */
   const settleGroupSessionRequest = useCallback(
-    (requestId: string, outcome: { succeeded: boolean; text: string }) => {
+    (
+      requestId: string,
+      outcome: { succeeded: boolean; text: string },
+      harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
+    ) => {
       setState((current) =>
-        settleGroupRequest(current, { requestId, ...outcome, at: nowIso(), newId }),
+        settleGroupRequest(current, {
+          requestId,
+          ...outcome,
+          at: nowIso(),
+          newId,
+          harness: harness ?? null,
+        }),
       );
     },
     [],

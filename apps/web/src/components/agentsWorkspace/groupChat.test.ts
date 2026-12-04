@@ -266,6 +266,63 @@ describe("session-backed group requests", () => {
   });
 });
 
+describe("deputy workflows", () => {
+  const reply = [
+    "Here is the flow.",
+    "```mermaid",
+    "flowchart LR",
+    '  n1["Backend"] --> n2["Worker"]',
+    "  n2 ==> n1",
+    "```",
+  ].join("\n");
+  const led = (decidePolicy: "decide" | "balanced" | "ask"): AgentsWorkspaceState => {
+    const started = sessionState();
+    return {
+      ...started,
+      agents: [...started.agents, { ...agent(), id: "worker", name: "Worker" }],
+      groups: [{ ...group(), ownerIsUser: true, decidePolicy }],
+    };
+  };
+  const settle = (current: AgentsWorkspaceState) =>
+    settleGroupRequest(current, {
+      requestId: "req-1",
+      succeeded: true,
+      text: reply,
+      at: LATER,
+      newId: () => "final-1",
+    });
+
+  it("applies the deputy's workflow when its mode lets it decide", () => {
+    const settled = settle(led("decide"));
+    expect(settled.edges.map((edge) => [edge.source, edge.target, edge.kind])).toEqual([
+      ["backend", "worker", "delegation"],
+      ["worker", "backend", "result"],
+    ]);
+    expect(settled.messages.team?.at(-1)).toMatchObject({ final: true, workflowApplied: true });
+  });
+
+  it("leaves the workflow to the user's button in Ask me first", () => {
+    const settled = settle(led("ask"));
+    expect(settled.edges).toEqual([]);
+    expect(settled.messages.team?.at(-1)?.workflowApplied).toBeUndefined();
+  });
+
+  it("tells the deputy whether its workflow is applied or only proposed", () => {
+    const deputy = { ...led("balanced").agents[0]!, instructions: "" };
+    const turn = (decidePolicy: "balanced" | "ask") =>
+      sessionTurnText({
+        agent: deputy,
+        group: { ...group(), ownerIsUser: true, decidePolicy },
+        members: [],
+        edges: [],
+        text: "@Backend design it",
+        firstTurn: true,
+      }).text;
+    expect(turn("balanced")).toContain("applied to the team canvas as soon as you answer");
+    expect(turn("ask")).toContain("only proposed");
+  });
+});
+
 describe("sessionTurnOutcome", () => {
   const run = (status: string) => ({ id: "run-1", userMessageId: "turn-msg-1", status });
   const reply = (text: string, streaming = false) => ({
