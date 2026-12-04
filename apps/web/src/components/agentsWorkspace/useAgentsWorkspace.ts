@@ -47,6 +47,12 @@ import {
 } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
+import {
+  batchDeadline,
+  pendingBatches,
+  queueBatchedMessage,
+  replyDelaySeconds,
+} from "./replyBatching";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
   addAgentToWorkspace,
@@ -62,6 +68,9 @@ function withoutThread(agent: WorkspaceAgent): WorkspaceAgent {
 }
 
 export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
+
+/** The key of one team-and-agent wait in the reply-batching timers. */
+const batchKey = (groupId: string, agentId: string) => `${groupId}|${agentId}`;
 
 export function useAgentsWorkspace(input: {
   environmentId: string;
@@ -502,8 +511,10 @@ export function useAgentsWorkspace(input: {
       agentId: string;
       text: string;
       handoff?: { readonly fromAgentId: string; readonly taskId: string };
+      /** Waiting messages this request sends together; the last one's id is the request's. */
+      batchedMessageIds?: ReadonlyArray<string>;
     }) => {
-      const requestId = newId();
+      const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       const at = nowIso();
       const current = stateRef.current;
       const agent = current.agents.find((candidate) => candidate.id === input.agentId);
@@ -617,6 +628,89 @@ export function useAgentsWorkspace(input: {
     [hookInput.environmentId, hookInput.projectId],
   );
 
+  /** One timer per team and agent: the wait before that agent's waiting messages go out. */
+  const batchTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  /** Sends an agent's waiting team-chat messages now, as one request. */
+  const flushGroupBatch = useCallback(
+    (groupId: string, agentId: string) => {
+      const key = batchKey(groupId, agentId);
+      clearTimeout(batchTimers.current.get(key));
+      batchTimers.current.delete(key);
+      const batch = pendingBatches(stateRef.current).find(
+        (candidate) => candidate.groupId === groupId && candidate.agentId === agentId,
+      );
+      if (batch === undefined) return;
+      void sendGroupRequest({
+        groupId,
+        agentId,
+        text: batch.text,
+        batchedMessageIds: batch.messageIds,
+      });
+    },
+    [sendGroupRequest],
+  );
+
+  const scheduleGroupBatch = useCallback(
+    (groupId: string, agentId: string, delayMs: number) => {
+      const key = batchKey(groupId, agentId);
+      clearTimeout(batchTimers.current.get(key));
+      batchTimers.current.set(
+        key,
+        setTimeout(() => flushGroupBatch(groupId, agentId), Math.max(0, delayMs)),
+      );
+    },
+    [flushGroupBatch],
+  );
+
+  /**
+   * Sends a team-chat message to an agent. With a reply delay it waits in the chat instead, and
+   * every message to the same agent restarts the wait, so a thought typed as several short
+   * messages reaches the agent as one request.
+   */
+  const queueGroupMessage = useCallback(
+    (input: { groupId: string; agentId: string; text: string }) => {
+      const current = stateRef.current;
+      const group = current.groups.find((candidate) => candidate.id === input.groupId);
+      if (group === undefined) return;
+      const delayMs = replyDelaySeconds(group) * 1000;
+      if (delayMs <= 0) {
+        void sendGroupRequest(input);
+        return;
+      }
+      const next = queueBatchedMessage(current, { ...input, id: newId(), at: nowIso() });
+      stateRef.current = next;
+      setState(next);
+      scheduleGroupBatch(input.groupId, input.agentId, delayMs);
+    },
+    [scheduleGroupBatch, sendGroupRequest],
+  );
+
+  /** Sends all of a team's waiting messages now ("Send now"). */
+  const flushGroupBatches = useCallback(
+    (groupId: string) => {
+      for (const batch of pendingBatches(stateRef.current)) {
+        if (batch.groupId === groupId) flushGroupBatch(batch.groupId, batch.agentId);
+      }
+    },
+    [flushGroupBatch],
+  );
+
+  // Messages left waiting by a reload go out when their wait ends (right away if it already has).
+  useEffect(() => {
+    const timers = batchTimers.current;
+    for (const batch of pendingBatches(stateRef.current)) {
+      const group = stateRef.current.groups.find((candidate) => candidate.id === batch.groupId);
+      if (group === undefined) continue;
+      const deadline = batchDeadline(batch.lastAt, replyDelaySeconds(group));
+      scheduleGroupBatch(batch.groupId, batch.agentId, deadline - Date.now());
+    }
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, [scheduleGroupBatch]);
+
   /**
    * Posts a harness session's answer to its group request. Tasks the deputy hands out in that
    * answer are then sent to each member's session, so the members actually do them.
@@ -702,6 +796,8 @@ export function useAgentsWorkspace(input: {
     addMessage,
     addConversationMessage,
     sendGroupRequest,
+    queueGroupMessage,
+    flushGroupBatches,
     settleGroupSessionRequest,
     addTeam,
     pause: () => setState((current) => pauseAgents(current)),

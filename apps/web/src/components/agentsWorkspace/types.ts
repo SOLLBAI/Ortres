@@ -81,6 +81,8 @@ export interface WorkspaceGroup {
   readonly ownerIsUser?: boolean;
   /** Decide-vs-ask policy the deputy follows for questions it could answer itself. */
   readonly decidePolicy?: DeputyDecisionPolicy;
+  /** Seconds the team waits after your last message before sending; 0 sends right away. */
+  readonly replyDelaySeconds?: number;
   readonly favorite?: boolean;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
   readonly avatar?: string | undefined;
@@ -119,6 +121,8 @@ export interface WorkspaceMessage {
   readonly visibility?: "group" | "session";
   /** The ```mermaid workflow in this answer was applied to the team when it arrived. */
   readonly workflowApplied?: boolean;
+  /** Waiting, with the user's other messages to the same agent, to be sent as one request. */
+  readonly pending?: boolean;
 }
 
 /** A group-channel request whose single final answer is still outstanding. */
