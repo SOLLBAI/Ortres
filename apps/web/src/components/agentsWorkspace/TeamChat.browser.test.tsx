@@ -287,3 +287,57 @@ it("shows waiting messages with a countdown and sends them on Send now", async (
   expect(onSendNow).toHaveBeenCalledOnce();
   vi.useRealTimers();
 });
+
+it("folds a member's hand-off result to one line until opened", async () => {
+  const deputy = createAgent({ name: "1" });
+  const worker = createAgent({ name: "Kilo Code 2" });
+  const at = "2026-01-01T10:00:00.000Z";
+
+  await using screen = await render(
+    <div className="flex h-[480px] w-[720px] flex-col">
+      <TeamChat
+        members={[deputy, worker]}
+        leader={deputy}
+        messages={[
+          {
+            id: "h",
+            role: "agent",
+            kind: "task",
+            text: "@Kilo Code 2: Solve x² = 4",
+            at,
+            senderId: deputy.id,
+            recipientId: worker.id,
+            requestId: "h",
+            visibility: "group",
+          },
+          {
+            id: "r",
+            role: "agent",
+            kind: "result",
+            text: "x = 2 or x = -2\nTake the square root of both sides.",
+            at,
+            senderId: worker.id,
+            recipientId: null,
+            requestId: "h",
+            replyToId: "h",
+            final: true,
+            visibility: "group",
+          },
+        ]}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+        environmentId={environmentId}
+        gitCwd="/workspace"
+      />
+    </div>,
+  );
+
+  const toggle = screen.getByRole("button", { name: /@Kilo Code 2 finished/ });
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .element(page.getByText("Take the square root of both sides.", { exact: false }))
+    .not.toBeInTheDocument();
+  await userEvent.click(toggle);
+  await expect.element(page.getByText(/Take the square root of both sides\./)).toBeVisible();
+});
