@@ -973,7 +973,7 @@ function teamSnapshot(input: {
     const about = memberDescription(member);
     return `- @${member.name}${member.role ? ` (${member.role})` : ""}${
       member.id === manager?.id ? " (team manager)" : ""
-    }${member.id === input.agent.id ? " (you)" : ""}${about === "" ? "" : `: ${about}`}`;
+    }${member.id === input.agent.id ? " (you)" : about === "" ? "" : `: ${about}`}`;
   };
   const roster = [
     ...(input.group.ownerIsUser === true
@@ -1098,7 +1098,9 @@ export function sessionTurnText(input: {
   const wholeTeam = snapshot.workflow !== "";
   if (input.firstTurn) {
     const lines = [
-      `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".`,
+      `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".${
+        memberDescription(agent) === "" ? "" : ` Your part: ${memberDescription(agent)}`
+      }`,
       "The user writes to you from the team chat. Reply with the answer they should see there.",
       wholeTeam ? `Team members:\n${snapshot.roster}` : `Who you can talk to:\n${snapshot.roster}`,
       snapshot.workflow === "" ? "" : `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,

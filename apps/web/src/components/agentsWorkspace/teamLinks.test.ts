@@ -477,6 +477,20 @@ describe("talking along workflow links", () => {
       firstTurn: true,
     }).text;
     expect(turn).toContain("- @3 (Tester): Writes and runs the integration tests.");
+    // Its own description opens its first turn, so it knows what it is there for.
+    const three = agents.find((agent) => agent.id === "three")!;
+    const own = sessionTurnText({
+      agent: three,
+      group: team,
+      members: agents.filter((agent) => agent.id !== "three"),
+      edges: state.edges,
+      text: "hi",
+      firstTurn: true,
+    }).text;
+    expect(own).toContain(
+      'You are @3, Tester, in the team "Team". Your part: Writes and runs the integration tests.',
+    );
+    expect(own).toContain("- @3 (Tester) (you)\n");
     // A description that only repeats the role adds nothing.
     expect(turn).toContain("- @1 (Lead) (team manager)\n");
   });
