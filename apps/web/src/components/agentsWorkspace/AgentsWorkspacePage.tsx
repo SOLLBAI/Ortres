@@ -44,7 +44,7 @@ import {
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
 import { startAgents } from "./orchestration";
-import { SessionViewerDialog } from "./SessionViewerDialog";
+import { TeamSessionPane } from "./TeamSessionPane";
 import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
@@ -161,12 +161,16 @@ function AgentsWorkspaceLayout() {
 
   const [mobilePane, setMobilePane] = useState<MobilePane>("list");
   const openAgentChat = (id: string) => {
+    setViewedSessionAgentId(null);
     selectConversation({ kind: "agent", id });
     setMiddleTab("chat");
     // The sessions box lives in the list pane; opening one has to show the chat on phones.
     setMobilePane("chat");
   };
-  /** A member's session opens view-only; the team page is for watching, the team chat for talking. */
+  /**
+   * A member's session opens in the main pane, read-only, like a chat with an agent without its
+   * composer: the team page is for watching, the team chat for talking.
+   */
   const [viewedSessionAgentId, setViewedSessionAgentId] = useState<string | null>(null);
   const [addMembersOpen, setAddMembersOpen] = useState(false);
   const {
@@ -323,7 +327,22 @@ function AgentsWorkspaceLayout() {
     navigate({ href: search === undefined ? "/agents/new" : `/agents/new?${search}` });
   };
 
+  const openSession = (agentId: string) => {
+    const member = state.agents.find((candidate) => candidate.id === agentId);
+    if (member?.threadId === undefined || member.groupId === null) return;
+    selectConversation({ kind: "group", id: member.groupId });
+    setViewedSessionAgentId(member.id);
+    setMobilePane("chat");
+  };
+  const viewedSession = (() => {
+    const viewed = state.agents.find((candidate) => candidate.id === viewedSessionAgentId);
+    return viewed?.threadId === undefined || viewed.groupId !== activeGroup?.id
+      ? null
+      : { ...viewed, threadId: viewed.threadId };
+  })();
+
   const selectRow = (row: ConversationRow) => {
+    setViewedSessionAgentId(null);
     selectConversation({ kind: row.kind, id: row.id });
     setMiddleTab("chat");
     setMobilePane("chat");
@@ -448,7 +467,7 @@ function AgentsWorkspaceLayout() {
             onNewAgent={() => openCreate("type=agent")}
             onNewTeam={() => openCreate("type=team")}
             environmentId={project.environmentId}
-            onOpenSession={setViewedSessionAgentId}
+            onOpenSession={openSession}
             onPauseSession={(id) => workspace.updateAgent(id, { status: "paused" })}
             onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
             deletedRows={deletedRows}
@@ -458,17 +477,6 @@ function AgentsWorkspaceLayout() {
               const candidate = state.agents.find((agent) => agent.id === row.id);
               if (candidate !== undefined) void deleteAgent(candidate);
             }}
-          />
-          <SessionViewerDialog
-            session={(() => {
-              const viewed = state.agents.find((agent) => agent.id === viewedSessionAgentId);
-              return viewed?.threadId === undefined
-                ? null
-                : { name: viewed.name, threadId: viewed.threadId };
-            })()}
-            environmentId={project.environmentId}
-            cwd={project.workspaceRoot}
-            onClose={() => setViewedSessionAgentId(null)}
           />
         </div>
 
@@ -617,21 +625,33 @@ function AgentsWorkspaceLayout() {
                 </Menu>
               </header>
 
-              <div className="flex h-9 shrink-0 items-center border-b border-border px-2">
-                <SegmentedTabs
-                  className="max-w-xl"
-                  value={middleTab}
-                  onChange={setMiddleTab}
-                  tabs={[
-                    { id: "chat", label: isGroup ? gt("Team Chat") : gt("Chat") },
-                    { id: "workflow", label: gt("Workflow") },
-                    { id: "tasks", label: gt("Tasks"), badge: conversationTasks.length },
-                    { id: "activity", label: gt("Activity") },
-                  ]}
+              {viewedSession !== null ? (
+                <TeamSessionPane
+                  agent={viewedSession}
+                  environmentId={project.environmentId}
+                  cwd={project.workspaceRoot}
+                  onBack={() => {
+                    setViewedSessionAgentId(null);
+                    setMiddleTab("chat");
+                  }}
                 />
-              </div>
+              ) : (
+                <div className="flex h-9 shrink-0 items-center border-b border-border px-2">
+                  <SegmentedTabs
+                    className="max-w-xl"
+                    value={middleTab}
+                    onChange={setMiddleTab}
+                    tabs={[
+                      { id: "chat", label: isGroup ? gt("Team Chat") : gt("Chat") },
+                      { id: "workflow", label: gt("Workflow") },
+                      { id: "tasks", label: gt("Tasks"), badge: conversationTasks.length },
+                      { id: "activity", label: gt("Activity") },
+                    ]}
+                  />
+                </div>
+              )}
 
-              {middleTab === "chat" ? (
+              {viewedSession === null && middleTab === "chat" ? (
                 <>
                   <TeamChat
                     members={chatMembers}
@@ -667,7 +687,7 @@ function AgentsWorkspaceLayout() {
                 </>
               ) : null}
 
-              {middleTab === "workflow" ? (
+              {viewedSession === null && middleTab === "workflow" ? (
                 <WorkflowCanvasPanel
                   key={selectedKey ?? "workflow"}
                   scope={workflowScope}
@@ -677,7 +697,7 @@ function AgentsWorkspaceLayout() {
                 />
               ) : null}
 
-              {middleTab === "tasks" ? (
+              {viewedSession === null && middleTab === "tasks" ? (
                 isGroup ? (
                   <TeamTasksPanel
                     tasks={conversationTasks}
@@ -696,7 +716,7 @@ function AgentsWorkspaceLayout() {
                 )
               ) : null}
 
-              {middleTab === "activity" ? (
+              {viewedSession === null && middleTab === "activity" ? (
                 <ActivityPanel events={conversationEvents} members={chatMembers} />
               ) : null}
             </>
