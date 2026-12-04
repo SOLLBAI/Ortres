@@ -2,7 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon, EyeIcon, MessagesSquareIcon } from "lucide-react";
+import { ArrowLeftIcon, EyeIcon, MessagesSquareIcon, SquareIcon } from "lucide-react";
 
 import { useThreadProjection } from "~/state/entities";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
@@ -16,13 +16,15 @@ const ignore = () => {};
 /**
  * A team member's session in the page's main pane, drawn like a chat with an agent (the chat
  * page's own timeline) but read-only: where the composer would be there is a bar that sends you
- * back to the team chat, since messages to team members go through it.
+ * back to the team chat, since messages to team members go through it. While the member works,
+ * the bar has Stop, like a chat's, which stops it the way Stop in the team chat does.
  */
 export function TeamSessionPane({
   agent,
   environmentId,
   cwd,
   onBack,
+  running,
 }: {
   agent: {
     readonly name: string;
@@ -34,6 +36,8 @@ export function TeamSessionPane({
   environmentId: string;
   cwd: string | undefined;
   onBack: () => void;
+  /** Set while the member is working; `stopping` once Stop was pressed. */
+  running?: { readonly stopping: boolean; readonly onStop: () => void } | undefined;
 }) {
   const gt = useGT();
   const ref = scopeThreadRef(environmentId as EnvironmentId, agent.threadId as ThreadId);
@@ -88,6 +92,18 @@ export function TeamSessionPane({
                   <span className="min-w-0 flex-1">
                     {gt("Read-only. Message @{name} from the team chat.", { name: agent.name })}
                   </span>
+                  {running === undefined ? null : (
+                    <Button
+                      size="xs"
+                      variant="destructive"
+                      disabled={running.stopping}
+                      aria-label={gt("Stop {name}", { name: agent.name })}
+                      onClick={running.onStop}
+                    >
+                      <SquareIcon className="size-3 fill-current" />
+                      {running.stopping ? <T>Stopping…</T> : <T>Stop</T>}
+                    </Button>
+                  )}
                   <Button size="xs" variant="outline" onClick={onBack}>
                     <MessagesSquareIcon className="size-3.5" />
                     <T>Team chat</T>
