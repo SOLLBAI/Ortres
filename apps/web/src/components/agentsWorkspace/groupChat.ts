@@ -208,21 +208,32 @@ export function workspaceMessageText(text: string): string {
 }
 
 /**
- * The `@name: what to do` lines of the hand-off blocks in a reply: a ```tasks block, or any
- * fenced block without a language (models often drop the tag). A leading "-" is fine. The name
- * is read up to the colon, so names with spaces ("Kilo Code 2") work.
+ * The hand-offs in a reply's hand-off blocks: a ```tasks block, or any fenced block without a
+ * language (models often drop the tag). Each starts with an `@name: what to do` line (a leading
+ * "-" is fine; the name is read up to the colon, so "Kilo Code 2" works) and runs on over the
+ * lines below it until the next `@name:` line, so a task can carry its details and lists.
  */
 function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonly title: string }> {
-  const out: Array<{ name: string; title: string }> = [];
+  const out: Array<{ name: string; first: string; rest: string[] }> = [];
   for (const block of text.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)) {
     const lang = block[1]!.trim().toLowerCase();
     if (lang !== "tasks" && lang !== "task" && lang !== "") continue;
+    let current: { name: string; first: string; rest: string[] } | null = null;
     for (const line of block[2]!.split(/\r?\n/)) {
-      const match = /^\s*(?:[-*]\s*)?@([^:]+?)\s*:\s*(.+?)\s*$/.exec(line);
-      if (match !== null) out.push({ name: match[1]!.trim(), title: match[2]! });
+      const match = /^\s*(?:[-*]\s*)?@([^:\n]+?)\s*:\s*(.*?)\s*$/.exec(line);
+      if (match !== null && match[1]!.trim().length > 0) {
+        current = { name: match[1]!.trim(), first: match[2]!, rest: [] };
+        out.push(current);
+      } else if (current !== null) {
+        current.rest.push(line.trimEnd());
+      }
     }
   }
-  return out;
+  return out.flatMap((task) => {
+    const details = task.rest.join("\n").trim();
+    const title = [task.first.trim(), details].filter((part) => part.length > 0).join("\n");
+    return title.length === 0 ? [] : [{ name: task.name, title }];
+  });
 }
 
 /**
@@ -884,7 +895,7 @@ function teamRules(input: {
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
-    `- ${reach} Hand off with a \`\`\`tasks block, one \`@name: what to do\` line each.`,
+    `- ${reach} Hand off with a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
     "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
   ].join("\n");
