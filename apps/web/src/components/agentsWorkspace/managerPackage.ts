@@ -8,6 +8,14 @@ import { msg } from "gt-react";
 import { DEFAULT_REPLY_DELAY_SECONDS, replyDelaySeconds } from "./replyBatching";
 import type { DeputyDecisionPolicy, WorkspaceGroup } from "./types";
 
+/** A model to switch a stopped member to: a harness instance and one of its models. */
+export interface BackupModel {
+  readonly instanceId: string;
+  /** The harness's name, shown in the chat when a member is moved to it. */
+  readonly label?: string;
+  readonly model: string;
+}
+
 export interface ManagerSettings {
   /** How much the manager decides before asking the user. */
   readonly decidePolicy: DeputyDecisionPolicy;
@@ -17,6 +25,10 @@ export interface ManagerSettings {
   readonly handoffLimit: number;
   /** When a member stops before finishing, its work so far goes to the manager to hand on. */
   readonly takeOverStopped: boolean;
+  /** How many times a member that stopped is told to continue in its own session first. */
+  readonly retryStopped: number;
+  /** Models to switch a member to, in order, when continuing does not get it going again. */
+  readonly backupModels: ReadonlyArray<BackupModel>;
 }
 
 export const MANAGER_DEFAULTS: ManagerSettings = {
@@ -24,9 +36,13 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   replyDelaySeconds: DEFAULT_REPLY_DELAY_SECONDS,
   handoffLimit: 6,
   takeOverStopped: true,
+  retryStopped: 1,
+  backupModels: [],
 };
 
 export const HANDOFF_LIMIT_CHOICES: ReadonlyArray<number> = [3, 6, 10];
+
+export const RETRY_STOPPED_CHOICES: ReadonlyArray<number> = [0, 1, 2];
 
 /** What every manager does, whatever the team's settings; shown read-only. */
 export const MANAGER_BUILT_INS: ReadonlyArray<string> = [
@@ -41,10 +57,16 @@ export const MANAGER_BUILT_INS: ReadonlyArray<string> = [
 export function managerSettings(
   group: Pick<
     WorkspaceGroup,
-    "decidePolicy" | "replyDelaySeconds" | "handoffLimit" | "takeOverStopped"
+    | "decidePolicy"
+    | "replyDelaySeconds"
+    | "handoffLimit"
+    | "takeOverStopped"
+    | "retryStopped"
+    | "backupModels"
   >,
 ): ManagerSettings {
   const limit = group.handoffLimit;
+  const retries = group.retryStopped;
   return {
     decidePolicy: group.decidePolicy ?? MANAGER_DEFAULTS.decidePolicy,
     replyDelaySeconds: replyDelaySeconds(group),
@@ -53,5 +75,10 @@ export function managerSettings(
         ? MANAGER_DEFAULTS.handoffLimit
         : limit,
     takeOverStopped: group.takeOverStopped ?? MANAGER_DEFAULTS.takeOverStopped,
+    retryStopped:
+      retries === undefined || !Number.isInteger(retries) || retries < 0
+        ? MANAGER_DEFAULTS.retryStopped
+        : retries,
+    backupModels: group.backupModels ?? MANAGER_DEFAULTS.backupModels,
   };
 }

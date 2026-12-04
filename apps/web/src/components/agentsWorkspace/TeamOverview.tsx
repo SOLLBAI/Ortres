@@ -459,6 +459,7 @@ export function TeamOverview({
                   value={managerSettings(group)}
                   onChange={(patch) => onUpdateGroup?.(group.id, patch)}
                   disabled={readOnly || onUpdateGroup === undefined}
+                  providers={providerOptions}
                 />
               </div>
             ) : (

@@ -271,6 +271,7 @@ export function CreateTeamForm({
             <ManagerSettingsPanel
               value={manager}
               onChange={(patch) => setManager((current) => ({ ...current, ...patch }))}
+              providers={providerOptions}
             />
           </section>
 

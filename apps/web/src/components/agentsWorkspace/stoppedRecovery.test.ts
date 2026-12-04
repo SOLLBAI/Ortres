@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { continueTurnText, recoveryStep, resumeStoppedRequest } from "./stoppedRecovery";
+import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+
+const AT = "2026-01-01T10:00:00.000Z";
+const team: WorkspaceGroup = {
+  id: "team",
+  name: "Team",
+  color: "#5b8cff",
+  leaderId: "lead",
+  deputyId: "lead",
+  ownerIsUser: true,
+  collapsed: false,
+  retryStopped: 1,
+  backupModels: [
+    { instanceId: "codex", label: "Codex", model: "gpt-5" },
+    { instanceId: "kilo", label: "Kilo", model: "sonnet" },
+  ],
+};
+const worker = {
+  id: "three",
+  name: "3",
+  groupId: "team",
+  providerInstanceId: "kilo",
+  providerLabel: "Kilo",
+  model: "opus",
+  threadId: "thread-3",
+  sessionRosterKey: "key",
+} as unknown as WorkspaceAgent;
+
+function stateWith(request: Partial<NonNullable<AgentsWorkspaceState["groupRequests"]>[number]>) {
+  return {
+    version: 1,
+    projectId: "p",
+    agents: [worker],
+    groups: [team],
+    edges: [],
+    tasks: [],
+    messages: { team: [] },
+    events: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    updatedAt: AT,
+    groupRequests: [
+      {
+        id: "req",
+        groupId: "team",
+        agentId: "three",
+        messageId: "req",
+        text: "solve x^2 = 4",
+        status: "running",
+        createdAt: AT,
+        threadId: "thread-3",
+        turnMessageId: "turn-1",
+        ...request,
+      },
+    ],
+  } as unknown as AgentsWorkspaceState;
+}
+
+const ids = () => {
+  let next = 0;
+  return () => `id-${++next}`;
+};
+
+describe("getting a stopped member going again", () => {
+  it("continues first, then tries each backup model once, then gives up", () => {
+    const step = (request: { attempt?: number; triedModels?: ReadonlyArray<string> }) =>
+      recoveryStep({ group: team, agent: worker, request, status: "failed" });
+
+    expect(step({})).toEqual({ kind: "continue" });
+    expect(step({ attempt: 1 })).toMatchObject({
+      kind: "switch",
+      instanceId: "codex",
+      model: "gpt-5",
+      newSession: true,
+    });
+    // Same harness, other model: it carries on in the same session.
+    expect(step({ attempt: 2, triedModels: ["kilo\u0000opus", "codex\u0000gpt-5"] })).toMatchObject(
+      {
+        kind: "switch",
+        instanceId: "kilo",
+        model: "sonnet",
+        newSession: false,
+      },
+    );
+    expect(
+      step({ attempt: 3, triedModels: ["kilo\u0000opus", "codex\u0000gpt-5", "kilo\u0000sonnet"] }),
+    ).toBeNull();
+  });
+
+  it("leaves a run the user cancelled alone, and skips continuing when the team turned it off", () => {
+    expect(
+      recoveryStep({ group: team, agent: worker, request: {}, status: "cancelled" }),
+    ).toBeNull();
+    expect(
+      recoveryStep({
+        group: { ...team, retryStopped: 0 },
+        agent: worker,
+        request: {},
+        status: "interrupted",
+      }),
+    ).toMatchObject({ kind: "switch", instanceId: "codex" });
+  });
+
+  it("keeps the request running under a new turn and says so in the chat", () => {
+    const continued = resumeStoppedRequest(stateWith({}), {
+      requestId: "req",
+      step: { kind: "continue" },
+      status: "failed",
+      at: AT,
+      turnMessageId: "turn-2",
+      threadId: undefined,
+      newId: ids(),
+    })!;
+    expect(continued.request).toMatchObject({
+      status: "running",
+      threadId: "thread-3",
+      turnMessageId: "turn-2",
+      attempt: 1,
+    });
+    expect(continued.newSession).toBe(false);
+    expect(continued.state.messages.team?.[0]?.text).toContain("telling it to continue");
+
+    const moved = resumeStoppedRequest(stateWith({ attempt: 1 }), {
+      requestId: "req",
+      step: {
+        kind: "switch",
+        instanceId: "codex",
+        label: "Codex",
+        model: "gpt-5",
+        newSession: true,
+      },
+      status: "failed",
+      at: AT,
+      turnMessageId: "turn-3",
+      threadId: "thread-new",
+      newId: ids(),
+    })!;
+    expect(moved.newSession).toBe(true);
+    expect(moved.agent).toMatchObject({
+      providerInstanceId: "codex",
+      providerLabel: "Codex",
+      model: "gpt-5",
+      threadId: "thread-new",
+    });
+    expect(moved.agent.sessionRosterKey).toBeUndefined();
+    expect(moved.request.triedModels).toEqual(["kilo\u0000opus", "codex\u0000gpt-5"]);
+    expect(moved.state.messages.team?.[0]?.text).toContain("Codex · gpt-5");
+  });
+
+  it("tells a new session the task and what was done so far", () => {
+    expect(
+      continueTurnText({ status: "failed", task: "t", workSoFar: "", newSession: false }),
+    ).toContain("Continue where you left off");
+    const fresh = continueTurnText({
+      status: "failed",
+      task: "solve x^2 = 4",
+      workSoFar: "x = 2 so far",
+      newSession: true,
+    });
+    expect(fresh).toContain("The task:\nsolve x^2 = 4");
+    expect(fresh).toContain("What was done so far:\nx = 2 so far");
+  });
+});

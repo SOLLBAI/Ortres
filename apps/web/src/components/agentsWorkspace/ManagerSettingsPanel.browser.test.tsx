@@ -28,3 +28,40 @@ it("shows the manager's built-in rules and lets the team change its settings", a
   await userEvent.click(page.getByRole("switch"));
   expect(onChange).toHaveBeenLastCalledWith({ takeOverStopped: false });
 });
+
+it("lets the team choose how a stopped member is got going again", async () => {
+  await page.viewport(520, 1100);
+  const onChange = vi.fn();
+  await using _screen = await render(
+    <div className="p-4">
+      <ManagerSettingsPanel
+        value={{
+          ...MANAGER_DEFAULTS,
+          backupModels: [{ instanceId: "codex", label: "Codex", model: "gpt-5" }],
+        }}
+        onChange={onChange}
+        providers={[
+          { id: "codex", label: "Codex", models: ["gpt-5", "gpt-5-mini"] },
+          { id: "kilo", label: "Kilo", models: ["sonnet"] },
+        ]}
+      />
+    </div>,
+  );
+  await expect
+    .element(page.getByRole("radio", { name: "Continue once" }))
+    .toHaveAttribute("aria-checked", "true");
+  await expect.element(page.getByText("Codex · gpt-5", { exact: true })).toBeVisible();
+
+  await userEvent.click(page.getByRole("radio", { name: "Continue 2 times" }));
+  expect(onChange).toHaveBeenLastCalledWith({ retryStopped: 2 });
+  await userEvent.click(page.getByRole("combobox", { name: "Add a backup model" }));
+  await userEvent.click(page.getByRole("option", { name: "Kilo · sonnet" }));
+  expect(onChange).toHaveBeenLastCalledWith({
+    backupModels: [
+      { instanceId: "codex", label: "Codex", model: "gpt-5" },
+      { instanceId: "kilo", label: "Kilo", model: "sonnet" },
+    ],
+  });
+  await userEvent.click(page.getByRole("button", { name: "Remove gpt-5" }));
+  expect(onChange).toHaveBeenLastCalledWith({ backupModels: [] });
+});
