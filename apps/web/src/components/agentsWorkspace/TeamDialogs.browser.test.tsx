@@ -7,7 +7,7 @@ import { render } from "../../../test/render";
 import { WorkflowDesignerDialog, AddTeamMembersDialog } from "./TeamDialogs";
 import { createAgent } from "./workspaceData";
 
-it("gives the workflow a large window that leaves the page around it and survives the Mermaid tab", async () => {
+it("gives the workflow a near-full-screen window that survives the Mermaid tab", async () => {
   await page.viewport(1366, 768);
   await using screen = await render(
     <WorkflowDesignerDialog
@@ -27,11 +27,11 @@ it("gives the workflow a large window that leaves the page around it and survive
   const popup = document.querySelector('[data-slot="dialog-popup"]');
   expect(popup).not.toBeNull();
   const rect = popup!.getBoundingClientRect();
-  // Large enough to draw in, but smaller than the screen so the page shows around it.
-  expect(rect.width).toBeGreaterThan(1366 * 0.8);
-  expect(rect.width).toBeLessThan(1366 * 0.9);
-  expect(rect.height).toBeGreaterThan(768 * 0.7);
-  expect(rect.height).toBeLessThan(768 * 0.85);
+  // Most of the viewport, with only a small margin so the canvas gets the room.
+  expect(rect.width).toBeGreaterThan(1366 * 0.9);
+  expect(rect.width).toBeLessThan(1366);
+  expect(rect.height).toBeGreaterThan(768 * 0.9);
+  expect(rect.height).toBeLessThan(768);
 
   expect(document.querySelector('[data-testid="designer"]')).not.toBeNull();
   expect(document.querySelector('[data-testid="checks"]')).not.toBeNull();
@@ -41,6 +41,31 @@ it("gives the workflow a large window that leaves the page around it and survive
   expect(document.querySelector('[data-testid="designer"]')).toBeNull();
   expect(document.querySelector('[data-testid="checks"]')).not.toBeNull();
   expect(document.querySelector('[data-slot="dialog-popup"]')).toBe(popup);
+});
+
+it("caps the workflow window width on very wide screens", async () => {
+  await page.viewport(1920, 1080);
+  await using _screen = await render(
+    <WorkflowDesignerDialog
+      open
+      onOpenChange={() => {}}
+      teamName="Development Team"
+      dirty={false}
+      onSave={() => {}}
+      onDiscard={() => {}}
+      mermaid={<div>mermaid</div>}
+    >
+      <div>canvas</div>
+    </WorkflowDesignerDialog>,
+  );
+
+  const popup = document.querySelector('[data-slot="dialog-popup"]');
+  expect(popup).not.toBeNull();
+  const rect = popup!.getBoundingClientRect();
+  expect(rect.width).toBeGreaterThanOrEqual(1790);
+  expect(rect.width).toBeLessThanOrEqual(1800);
+  expect(rect.height).toBeGreaterThan(1080 * 0.9);
+  expect(rect.height).toBeLessThan(1080);
 });
 
 it("takes the whole screen on a phone", async () => {

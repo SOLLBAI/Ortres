@@ -181,7 +181,7 @@ export function WorkflowDesignerDialog({
     <>
       <Dialog open={open} onOpenChange={requestOpenChange}>
         <DialogPopup
-          variant="work-window-compact"
+          variant="work-window-large"
           bottomStickOnMobile={false}
           className="flex flex-col"
         >
