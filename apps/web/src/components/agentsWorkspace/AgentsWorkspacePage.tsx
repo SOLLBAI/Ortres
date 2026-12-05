@@ -178,8 +178,8 @@ function AgentsWorkspaceLayout() {
           harness === undefined
             ? null
             : { id: harness.id, label: harness.label, model: harness.models[0]?.slug ?? "" },
-      }),
-    );
+      });
+    });
   };
 
   /** Asks the deputy to design the workflow; its ```mermaid reply can be applied from the chat. */
@@ -1206,10 +1206,14 @@ export function WorkflowCanvasPanel({
       onOpenAgent={onOpenAgent}
       onSelect={workspace.toggleSelected}
       onSetViewport={workspace.setViewport}
-      onToggleGroup={workflowLocked ? () => {} : (id) => {
-        const group = scope.groups.find((candidate) => candidate.id === id);
-        if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
-      }}
+      onToggleGroup={
+        workflowLocked
+          ? () => {}
+          : (id) => {
+              const group = scope.groups.find((candidate) => candidate.id === id);
+              if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
+            }
+      }
     />
   );
   return (
