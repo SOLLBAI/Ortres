@@ -19,6 +19,9 @@ import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  OrchestratorMcpAgentProfilesResult,
+  OrchestratorMcpAgentProfilesInput,
+  AgentProfileId,
   SourceControlCloneRepositoryInput,
   SourceControlCloneRepositoryResult,
 } from "@t3tools/contracts";
@@ -28,6 +31,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as AgentProfiles from "../../../agentProfiles/AgentProfileService.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -152,6 +156,12 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
           "'worktree': new checkout from `baseRef`. Honor a requested base. Otherwise, independent work uses the default branch as `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, use the local default branch. Required unpublished commits and dependent or stacked work use their local base with `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`, a project worktree. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied.",
       }),
     ),
+    agentProfile: Schema.optional(
+      AgentProfileId.annotate({
+        description:
+          "Agent profile id from `t3_agent_profiles`. The thread starts under that profile. An unknown or archived profile is refused; the thread is not started.",
+      }),
+    ),
     message: Schema.optional(
       Schema.String.check(Schema.isMaxLength(120000)).annotate({
         description: "First prompt. Omit it and `attachments` for idle.",
@@ -180,6 +190,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   dependencies: [
     ...shared.dependencies,
     ThreadLaunchService.ThreadLaunchService,
+    AgentProfiles.AgentProfileService,
     ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,
@@ -193,8 +204,23 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const AgentProfilesTool = Tool.make("t3_agent_profiles", {
+  success: OrchestratorMcpAgentProfilesResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  description:
+    "List the agent profiles a thread can start as. Pass an `id` as `t3_thread_launch` `agentProfile`. Instructions stay on the server.",
+  parameters: OrchestratorMcpAgentProfilesInput,
+  dependencies: [McpInvocationContext.McpInvocationContext, AgentProfiles.AgentProfileService],
+})
+  .annotate(Tool.Title, "List agent profiles")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
+  AgentProfilesTool,
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,

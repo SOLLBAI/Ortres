@@ -19,6 +19,7 @@ export const LEAN_MCP_TOOL_NAMES: ReadonlyArray<string> = [
   "delete_scheduled_task",
   "create_threads",
   "t3_thread_launch",
+  "t3_agent_profiles",
   "t3_thread_list",
   "t3_thread_read",
   "t3_thread_update",
