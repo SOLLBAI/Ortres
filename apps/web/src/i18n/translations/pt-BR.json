@@ -3406,7 +3406,7 @@
   "f510356291976f4f": "Undo",
   "2a1419da20c2bb27": "Queued",
   "9756b09ffd8a55c6": "In progress",
-  "1f3fa234c9becb42": "@{deputy} Please design this team's workflow and write each member's system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; --> delegates, -.-> depends on, ==> returns a result, --- talks to; add |success|, |failure| or |approval| for conditions and \"max N\" on any loop. For each member add lines like \"%% prompt Node: what it owns, how it works, what it hands back\". You may add members the work needs.",
+  "669a775a7546b720": "@{deputy} Please design this team's workflow and write each member's system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; draw each link as an arrow with what it means on its label: -->|delegates|, -->|reports to|, -->|then| (waits for), <-->|talks|; add \"on success\", \"on failure\" or \"on approval\" for conditions and \"max N\" on any loop. For each member add lines like \"%% prompt Node: what it owns, how it works, what it hands back\". You may add members the work needs.",
   "557f287a3d98ae0f": "Deputy",
   "50aedba20a5d87bd": "members",
   "c6d5f3ff0472d8c7": "tasks",
@@ -3838,7 +3838,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "no computador que abriu esta página"],
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -3850,7 +3853,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quem executar recebe este acesso"],
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ],
       "i": 2,
       "t": "span"
     }

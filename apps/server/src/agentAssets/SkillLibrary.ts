@@ -100,7 +100,7 @@ export async function listLibrarySkills(
 export async function importLibrarySkill(input: {
   readonly baseDirectory: string;
   readonly sourceDirectory: string;
-  readonly name?: string;
+  readonly name?: string | undefined;
   readonly force?: boolean;
 }): Promise<LibrarySkill> {
   const contents = await readFileOrNull(NodePath.join(input.sourceDirectory, SKILL_FILE_NAME));

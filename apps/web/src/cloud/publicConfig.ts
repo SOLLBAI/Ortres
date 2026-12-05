@@ -1,4 +1,7 @@
-import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
+import {
+  clerkFrontendApiHostnameFromPublishableKey,
+  relayClerkTokenOptions,
+} from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
@@ -35,8 +38,41 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
   };
 }
 
+/**
+ * True only on the origins the production Clerk instance serves: the Electron auth shell, or the
+ * HTTPS root the publishable key names and its subdomains. A custom provider hostname (a
+ * `.clerk.accounts.dev` tenant) is scoped to exactly that host.
+ */
+function isProductionOrigin(clerkPublishableKey: string): boolean {
+  if (typeof window === "undefined") return false;
+  if ("desktopBridge" in window) return true;
+
+  const { location } = window;
+  if (location.protocol !== "https:" || location.port !== "") return false;
+
+  let frontendApiHostname: string;
+  try {
+    frontendApiHostname = clerkFrontendApiHostnameFromPublishableKey(clerkPublishableKey);
+  } catch {
+    return false;
+  }
+
+  const hostname = location.hostname;
+  if (frontendApiHostname.startsWith("clerk.")) {
+    const root = frontendApiHostname.slice("clerk.".length);
+    return hostname === root || hostname.endsWith(`.${root}`);
+  }
+  return hostname === frontendApiHostname;
+}
+
 export function hasCloudPublicConfig(): boolean {
-  return false;
+  const { clerkPublishableKey, clerkJwtTemplate, relayUrl } = resolveCloudPublicConfig();
+  return (
+    clerkPublishableKey !== null &&
+    clerkJwtTemplate !== null &&
+    relayUrl !== null &&
+    isProductionOrigin(clerkPublishableKey)
+  );
 }
 
 export function resolveRelayClerkTokenOptions() {

@@ -40,6 +40,7 @@ const workspaceFiles = [
   "packages/provider-kiro/package.json",
   "packages/provider-muse/package.json",
   "packages/provider-noname/package.json",
+  "packages/provider-omp/package.json",
   "packages/provider-opencode/package.json",
   "packages/issue-tracker-linear/package.json",
   "packages/issue-tracker-vikunja/package.json",
@@ -240,9 +241,12 @@ try {
     },
   );
 
-  NodeChildProcess.execFileSync("vp", ["install", "--lockfile-only", "--ignore-scripts"], {
+  // Windows can only launch the `.cmd` shim through a shell, so resolve it explicitly there.
+  const vp = process.platform === "win32" ? "vp.cmd" : "vp";
+  NodeChildProcess.execFileSync(vp, ["install", "--lockfile-only", "--ignore-scripts"], {
     cwd: tempRoot,
     stdio: "inherit",
+    shell: process.platform === "win32",
   });
 
   const lockfile = NodeFS.readFileSync(NodePath.resolve(tempRoot, "pnpm-lock.yaml"), "utf8");

@@ -137,8 +137,11 @@ export const make = Effect.gen(function* () {
       isProviderTextGenerationCapable(provider) &&
       (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(provider.driver)) &&
       !exhaustedUsageWindow(provider, now, model);
+    // Review guides must reach a Codex or Claude agent, so the local-only policy never applies to them.
+    const fallbackPolicy =
+      operation === "generateReviewGuide" ? "any" : settings.textGenerationFallback;
     // "Local models only" holds even before any instance is marked local.
-    const localPolicy = settings.textGenerationFallback !== "any";
+    const localPolicy = fallbackPolicy !== "any";
     const noLocalModel = new TextGenerationError({
       operation,
       detail:
@@ -182,7 +185,7 @@ export const make = Effect.gen(function* () {
           provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !==
             false);
       const fallback =
-        settings.textGenerationFallback === "none"
+        fallbackPolicy === "none"
           ? null
           : (localTextGenerationModelSelection(snapshots, (provider) =>
               usableElsewhere(provider, ""),
@@ -199,14 +202,14 @@ export const make = Effect.gen(function* () {
               {
                 includeConfiguredInstances: true,
                 defaultModelSelection: settings.defaultModelSelection,
-                policy: settings.textGenerationFallback,
+                policy: fallbackPolicy,
                 inferenceServers: settings.inferenceServers,
               },
             ));
       if (fallback !== null) {
         selection = fallback;
         substituted = true;
-      } else if (localPolicy || operation !== "generateReviewGuide") return yield* noLocalModel;
+      } else if (localPolicy) return yield* noLocalModel;
     }
     // Only a selection M3 chose; one the user picked keeps the options they gave it.
     if (substituted) {

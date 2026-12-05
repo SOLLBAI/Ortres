@@ -85,6 +85,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -147,6 +148,11 @@ const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 const MAX_WAIT_TIMEOUT_MS = 45_000;
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
+const secretRequestsTotal = Metric.counter("t3_secret_requests_total", {
+  description: "Secret requests, tagged by the status they finished with.",
+});
+const countSecretRequest = (status: string) =>
+  Metric.update(Metric.withAttributes(secretRequestsTotal, { status }), 1);
 const TASK_WAKE_EVENTS = [
   { thread: "parent", eventType: "subagent.updated" },
   { thread: "child", eventType: "run.updated" },
@@ -2670,6 +2676,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
         yield* Effect.annotateCurrentSpan({ "secret_request.status": "saved_pasted" });
+        yield* countSecretRequest("saved_pasted");
         return { status: "saved" as const, file };
       }
       const runId = run.id;
@@ -2785,6 +2792,7 @@ const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => "timed_out" as const),
             );
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
+      yield* countSecretRequest(status);
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
       if (delivery === "file") {
         const saved = yield* secretRequests

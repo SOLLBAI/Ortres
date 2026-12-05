@@ -9,7 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const nowIso = DateTime.formatIso(yield* DateTime.now);
-  const systemActor = JSON.stringify({ type: "system", label: "migration" });
+  const systemActor = '{"type":"system","label":"migration"}';
 
   // Recorded before the rows move, so the update can still see the old status.
   yield* sql`

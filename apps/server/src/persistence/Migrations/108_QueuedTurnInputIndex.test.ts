@@ -7,11 +7,11 @@ import { runMigrations } from "../Migrations.ts";
 
 const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
 
-layer("086_QueuedTurnInputIndex", (it) => {
+layer("108_QueuedTurnInputIndex", (it) => {
   it.effect("keeps a user message with a malformed payload migratable and writable", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 85 });
+      yield* runMigrations({ toMigrationInclusive: 107 });
       const insertUserMessage = (id: string) => sql`
         INSERT INTO orchestration_v2_projection_turn_items (
           turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
@@ -36,10 +36,10 @@ layer("086_QueuedTurnInputIndex", (it) => {
     }),
   );
 
-  it.effect("re-guards the index on a database that ran the unguarded migration 86", () =>
+  it.effect("re-guards the index on a database that ran the unguarded migration", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 91 });
+      yield* runMigrations({ toMigrationInclusive: 113 });
       yield* sql`DROP INDEX orchestration_v2_projection_turn_items_queued_input_idx`;
       yield* sql`
         CREATE INDEX orchestration_v2_projection_turn_items_queued_input_idx
