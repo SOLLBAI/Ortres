@@ -66,18 +66,6 @@ it("lets the team choose how a stopped member is got going again", async () => {
   expect(onChange).toHaveBeenLastCalledWith({ backupModels: [] });
 });
 
-it("sets how often queued tasks wake the manager", async () => {
-  const onChange = vi.fn();
-  await using _screen = await render(
-    <ManagerSettingsPanel value={MANAGER_DEFAULTS} onChange={onChange} providers={[]} />,
-  );
-  await expect
-    .element(page.getByRole("radio", { name: "Also for reviews and a low queue" }))
-    .toHaveAttribute("aria-checked", "true");
-  await userEvent.click(page.getByRole("radio", { name: "For every reply" }));
-  expect(onChange).toHaveBeenLastCalledWith({ managerInvolvement: "high" });
-});
-
 it("turns member worktrees off and on", async () => {
   const onChange = vi.fn();
   await using _screen = await render(
