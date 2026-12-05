@@ -58,6 +58,12 @@ function formatTime(value: string): string {
 const PLACEHOLDER_ENVIRONMENT_ID = "00000000-0000-0000-0000-000000000000" as EnvironmentId;
 const EMPTY_LINKED_ENVIRONMENTS = new Map<EnvironmentId, string>();
 
+/**
+ * The one conversation log for the Agents workspace: an individual agent's private chat and a
+ * team's group chat both render here. It mounts a bounded window (`useChatScroll`) and fetches
+ * earlier server pages on demand, so a long conversation neither renders nor downloads all of
+ * its history at once.
+ */
 export function TeamChat({
   members,
   leader,
@@ -75,6 +81,8 @@ export function TeamChat({
   deputyMode,
   replyDelay,
   working,
+  hasOlder = false,
+  onLoadOlder,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -86,6 +94,10 @@ export function TeamChat({
   onApplyMermaid?: ((code: string) => void) | undefined;
   /** Keeps the workspace inspector on the agent this draft is tagged for. */
   onTaggedAgentChange?: ((agentId: string | null) => void) | undefined;
+  /** Older history exists on the server, before the first loaded message. */
+  hasOlder?: boolean;
+  /** Fetches the next older page when the reader reaches the start. */
+  onLoadOlder?: (() => void | Promise<void>) | undefined;
   readOnly?: boolean;
   /** The environment's providers, so a tagged agent's own commands can be offered. */
   providers?: ReadonlyArray<ServerProvider>;
@@ -153,6 +165,8 @@ export function TeamChat({
   const { attach: attachChatLog, ...chatScroll } = useChatScroll({
     count: visibleMessages.length,
     lastIsOwn: visibleMessages[visibleMessages.length - 1]?.role === "user",
+    hasOlder,
+    onLoadOlder,
   });
   // Only messages the chat shows can be quoted: a hidden turn's prompt never surfaces in a reply.
   const messageById = new Map(visibleMessages.map((message) => [message.id, message]));
@@ -352,7 +366,15 @@ export function TeamChat({
             </div>
           ) : (
             <>
-              {chatScroll.start === 0 ? null : (
+              {chatScroll.start === 0 ? (
+                hasOlder ? (
+                  <div className="flex justify-center">
+                    <Button size="xs" variant="ghost" onClick={chatScroll.loadOlder}>
+                      <T>Load earlier messages</T>
+                    </Button>
+                  </div>
+                ) : null
+              ) : (
                 <div className="flex justify-center">
                   <Button size="xs" variant="ghost" onClick={chatScroll.showEarlier}>
                     {gt(

@@ -95,6 +95,7 @@ import {
   mergeTeamWorkspaceFromServer,
   newerWorkspace,
 } from "./teamWorkspaceSync";
+import { INITIAL_MESSAGE_PAGE, OLDER_MESSAGE_PAGE } from "./messagePaging";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
   addAgentToWorkspace,
@@ -136,11 +137,17 @@ export function useAgentsWorkspace(input: {
     loadWorkspace(input.projectId, input.workspaceRoot),
   );
   const [serverReady, setServerReady] = useState(false);
+  /** Conversations whose server history has messages older than the page the browser holds. */
+  const [olderConversations, setOlderConversations] = useState<ReadonlySet<string>>(new Set());
+  const olderConversationsRef = useRef(olderConversations);
   const initialState = useRef(state);
   const stateRef = useRef(state);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+  useEffect(() => {
+    olderConversationsRef.current = olderConversations;
+  }, [olderConversations]);
   const getTeamWorkspace = useAtomCommand(serverEnvironment.getTeamWorkspace, {
     reportFailure: false,
   });
@@ -291,11 +298,16 @@ export function useAgentsWorkspace(input: {
     async (reapply?: (state: AgentsWorkspaceState) => AgentsWorkspaceState) => {
       const result = await getTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never },
+        input: {
+          projectId: input.projectId as never,
+          messagesPerConversation: INITIAL_MESSAGE_PAGE,
+        },
       });
       if (result._tag !== "Success" || result.value.state === null) return;
       const remote = parseWorkspaceState(result.value.state, input.projectId);
       if (remote === null) return;
+      const older = result.value.olderMessages ?? [];
+      if (older.length > 0) setOlderConversations((current) => new Set([...current, ...older]));
       setState((current) => {
         const merged = mergeTeamWorkspaceFromServer(current, remote);
         return reapply === undefined ? merged : reapply(merged);
@@ -310,7 +322,10 @@ export function useAgentsWorkspace(input: {
     void (async () => {
       const result = await getTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never },
+        input: {
+          projectId: input.projectId as never,
+          messagesPerConversation: INITIAL_MESSAGE_PAGE,
+        },
       });
       if (cancelled) return;
       if (result._tag === "Success" && result.value.state !== null) {
@@ -323,6 +338,7 @@ export function useAgentsWorkspace(input: {
           setState((current) =>
             current === initialState.current ? newerWorkspace(current, ready) : current,
           );
+          setOlderConversations(new Set(result.value.olderMessages ?? []));
         }
       } else if (result._tag === "Success") {
         void saveTeamWorkspaceRef.current({
@@ -354,7 +370,10 @@ export function useAgentsWorkspace(input: {
         if (managerTurnRunning(state)) {
           const result = await getTeamWorkspaceRef.current({
             environmentId: input.environmentId as never,
-            input: { projectId: input.projectId as never },
+            input: {
+              projectId: input.projectId as never,
+              messagesPerConversation: INITIAL_MESSAGE_PAGE,
+            },
           });
           const remote =
             result._tag === "Success" && result.value.state !== null
@@ -1457,6 +1476,64 @@ export function useAgentsWorkspace(input: {
     );
   }, []);
 
+  const hasOlderMessages = useCallback(
+    (conversationId: string) => olderConversations.has(conversationId),
+    [olderConversations],
+  );
+
+  /**
+   * Fetches the page before the earliest loaded message and puts it in front of the conversation.
+   * The server keeps the full history; the browser only carries the pages it has read.
+   */
+  const loadOlderMessages = useCallback(
+    async (conversationId: string) => {
+      if (!olderConversationsRef.current.has(conversationId)) return;
+      const loaded = stateRef.current.messages[conversationId] ?? [];
+      const before = loaded[0]?.id;
+      if (before === undefined) return;
+      const result = await getTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: {
+          projectId: input.projectId as never,
+          messagesWindow: { conversationId, before, limit: OLDER_MESSAGE_PAGE },
+        },
+      });
+      if (result._tag !== "Success" || result.value.state === null) return;
+      const parsed = parseWorkspaceState(result.value.state, input.projectId);
+      const page = parsed?.messages[conversationId] ?? [];
+      if (page.length === 0) {
+        setOlderConversations((current) => {
+          const next = new Set(current);
+          next.delete(conversationId);
+          return next;
+        });
+        return;
+      }
+      setState((current) => {
+        const existing = current.messages[conversationId] ?? [];
+        const known = new Set(existing.map((message) => message.id));
+        const older = page.filter((message) => !known.has(message.id));
+        if (older.length === 0) return current;
+        return {
+          ...current,
+          messages: { ...current.messages, [conversationId]: [...older, ...existing] },
+          updatedAt: nowIso(),
+        };
+      });
+      const hasMore =
+        result.value.olderMessages !== undefined
+          ? result.value.olderMessages.includes(conversationId)
+          : page.length >= OLDER_MESSAGE_PAGE;
+      setOlderConversations((current) => {
+        const next = new Set(current);
+        if (hasMore) next.add(conversationId);
+        else next.delete(conversationId);
+        return next;
+      });
+    },
+    [input.environmentId, input.projectId],
+  );
+
   return {
     state,
     stats,
@@ -1501,6 +1578,8 @@ export function useAgentsWorkspace(input: {
     stopGroupRequest,
     approveProposal,
     rejectProposal,
+    hasOlderMessages,
+    loadOlderMessages,
     addTeam,
     pause: () => setState((current) => pauseAgents(current)),
     resume: () => setState((current) => resumeAgents(current)),
