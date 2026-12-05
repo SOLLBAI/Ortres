@@ -8,7 +8,12 @@
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceTask } from "./types";
+import type {
+  AgentsWorkspaceState,
+  ManagerInvolvement,
+  WorkspaceAgent,
+  WorkspaceTask,
+} from "./types";
 
 /** One change the manager made to the queue with a team_queue_* tool, in the order it made them. */
 export type QueueOp =
@@ -19,6 +24,7 @@ export type QueueOp =
       readonly to?: ReadonlyArray<string>;
       readonly after?: ReadonlyArray<string>;
       readonly urgent?: boolean;
+      readonly review?: boolean;
     }
   | {
       readonly kind: "edit";
@@ -27,6 +33,7 @@ export type QueueOp =
       readonly to?: ReadonlyArray<string>;
       readonly after?: ReadonlyArray<string>;
       readonly urgent?: boolean;
+      readonly review?: boolean;
     }
   | { readonly kind: "remove"; readonly key: string }
   | { readonly kind: "send"; readonly key: string; readonly to: string };
@@ -80,6 +87,7 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
               to: names(entry.to),
               after: names(entry.after),
               urgent: flag(entry.urgent),
+              review: flag(entry.review),
             }),
           },
         ];
@@ -96,6 +104,7 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
             to: names(input.to),
             after: names(input.after),
             urgent: flag(input.urgent),
+            review: flag(input.review),
           }),
         },
       ];
@@ -183,6 +192,7 @@ export function applyQueueOps(
           ...(pool.length === 0 ? {} : { pool }),
           ...(op.after === undefined || op.after.length === 0 ? {} : { after: op.after }),
           ...(op.urgent === true ? { urgent: true } : {}),
+          ...(op.review === true ? { review: true } : {}),
         },
       });
       continue;
@@ -207,10 +217,11 @@ export function applyQueueOps(
       continue;
     }
     const pool = idsOf(op.to);
-    const { pool: _pool, after: _after, urgent: _urgent, ...rest } = current.queue;
+    const { pool: _pool, after: _after, urgent: _urgent, review: _review, ...rest } = current.queue;
     const nextPool = pool ?? current.queue.pool ?? [];
     const nextAfter = op.after ?? current.queue.after ?? [];
     const nextUrgent = op.urgent ?? current.queue.urgent ?? false;
+    const nextReview = op.review ?? current.queue.review ?? false;
     tasks[index] = {
       ...current,
       ...(op.task === undefined ? {} : { title: op.task }),
@@ -219,6 +230,7 @@ export function applyQueueOps(
         ...(nextPool.length === 0 ? {} : { pool: nextPool }),
         ...(nextAfter.length === 0 ? {} : { after: nextAfter }),
         ...(nextUrgent ? { urgent: true } : {}),
+        ...(nextReview ? { review: true } : {}),
       },
     };
   }
@@ -320,6 +332,36 @@ export function takeQueuedTask(
   return tasks.map((task) =>
     task.id === taskId && isWaitingInQueue(task) ? { ...task, agentId, status: "running" } : task,
   );
+}
+
+/**
+ * Whether a member's reply should wake whoever asked. A reply to a hand-off always does; a reply
+ * to a queued task depends on the team's setting (see ManagerInvolvement). Trouble and the end,
+ * when nobody is working any more, always wake it. A reply that does not wake it waits with the
+ * others and is read on its next turn.
+ */
+export function managerWakes(
+  state: Pick<AgentsWorkspaceState, "tasks" | "groupRequests">,
+  input: {
+    readonly requestId: string;
+    readonly managerId: string;
+    readonly involvement: ManagerInvolvement;
+  },
+): boolean {
+  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
+  const task = state.tasks.find((candidate) => candidate.id === request?.handoffTaskId);
+  if (request === undefined || task?.queue === undefined) return true;
+  if (input.involvement === "high" || task.status === "failed") return true;
+  const working = (state.groupRequests ?? []).some(
+    (candidate) =>
+      candidate.groupId === request.groupId &&
+      candidate.status === "running" &&
+      candidate.agentId !== input.managerId,
+  );
+  if (!working) return true;
+  if (input.involvement === "low") return false;
+  // Balanced: results it asked to check, and a queue about to run dry so it can add more.
+  return task.queue.review === true || queuedTasks(state.tasks, request.groupId).length <= 1;
 }
 
 /** How the queue stands, for the manager's wake turn: how many wait and which are stuck. */

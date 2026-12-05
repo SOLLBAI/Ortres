@@ -70,6 +70,12 @@ export interface WorkspaceEdge {
   readonly maxLoops?: number;
 }
 
+/**
+ * How often replies to queued tasks wake the manager: only for trouble and the end (low), also
+ * for tasks it asked to review and when the queue runs low (balanced), or for every reply (high).
+ */
+export type ManagerInvolvement = "low" | "balanced" | "high";
+
 export interface WorkspaceGroup {
   readonly id: string;
   readonly name: string;
@@ -89,6 +95,8 @@ export interface WorkspaceGroup {
   readonly handoffLimit?: number;
   /** A member that stops before finishing hands its work so far to the manager. */
   readonly takeOverStopped?: boolean;
+  /** Which replies to queued tasks wake the manager (see managerWakes). */
+  readonly managerInvolvement?: ManagerInvolvement;
   /** Each member's session works in its own git worktree, removed when its part is done. */
   readonly memberWorktrees?: boolean;
   /** Times a stopped member is told to continue in its own session first (see managerPackage). */
@@ -132,6 +140,8 @@ export interface WorkspaceTask {
     /** Keys of queued tasks that must be done first. */
     readonly after?: ReadonlyArray<string>;
     readonly urgent?: boolean;
+    /** The manager reads the result before the work goes on. */
+    readonly review?: boolean;
     /** The manager sent it to a member next (team_queue_send). */
     readonly next?: boolean;
   };

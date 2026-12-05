@@ -9,6 +9,7 @@ import type { ProviderOption } from "./agentForm";
 import {
   HANDOFF_LIMIT_CHOICES,
   MANAGER_BUILT_INS,
+  MANAGER_INVOLVEMENT_CHOICES,
   RETRY_STOPPED_CHOICES,
   type ManagerSettings,
 } from "./managerPackage";
@@ -16,7 +17,7 @@ import { REPLY_DELAY_CHOICES } from "./replyBatching";
 
 const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
 
-function Choices<V extends number>({
+function Choices<V extends number | string>({
   label,
   value,
   options,
@@ -126,6 +127,31 @@ export function ManagerSettingsPanel({
           options={HANDOFF_LIMIT_CHOICES}
           onChange={(handoffLimit) => onChange({ handoffLimit })}
           format={(count) => gt("Up to {count}", { count })}
+        />
+      </section>
+
+      <section className="grid gap-1.5">
+        <span className={LABEL_CLASS}>
+          <T>Wake the manager for queued tasks</T>
+        </span>
+        <span className="text-3xs leading-relaxed text-muted-foreground">
+          <T>
+            Free members take queued tasks on their own. Waking the manager more often lets it check
+            results and add work sooner, and costs more tokens.
+          </T>
+        </span>
+        <Choices
+          label={gt("Wake the manager for queued tasks")}
+          value={value.managerInvolvement}
+          options={MANAGER_INVOLVEMENT_CHOICES}
+          onChange={(managerInvolvement) => onChange({ managerInvolvement })}
+          format={(level) =>
+            level === "low"
+              ? gt("Only for problems and the end")
+              : level === "balanced"
+                ? gt("Also for reviews and a low queue")
+                : gt("For every reply")
+          }
         />
       </section>
 

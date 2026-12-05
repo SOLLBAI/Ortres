@@ -61,7 +61,13 @@ import {
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { managerSettings } from "./managerPackage";
-import { queueDispatch, queuedTaskText, takeQueuedTask, type QueueOp } from "./taskQueue";
+import {
+  managerWakes,
+  queueDispatch,
+  queuedTaskText,
+  takeQueuedTask,
+  type QueueOp,
+} from "./taskQueue";
 import {
   continueTurnText,
   recoveryStep,
@@ -1051,7 +1057,18 @@ export function useAgentsWorkspace(input: {
       dispatchQueue(request.groupId);
       // A reply wakes whoever asked, like a message in a group chat (see wakeAsker).
       const report = reportBackTurn(stateRef.current, requestId);
-      if (report !== null) wakeAsker(report);
+      if (
+        report !== null &&
+        managerWakes(stateRef.current, {
+          requestId,
+          managerId: report.agentId,
+          involvement: managerSettings(
+            next.groups.find((candidate) => candidate.id === request.groupId) ?? {},
+          ).managerInvolvement,
+        })
+      ) {
+        wakeAsker(report);
+      }
       // Replies that came in while this agent was busy are read once its run ends, unless the
       // user stopped it or it just handed out work (those replies will wake it anyway).
       const handedOutNow = next.tasks.some(

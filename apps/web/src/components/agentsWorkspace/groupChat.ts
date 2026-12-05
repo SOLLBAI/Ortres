@@ -690,7 +690,7 @@ const ACTION_BLOCK = /```(?:tasks?|mermaid)[^\n`]*\n[\s\S]*?```/gi;
  * before it are progress notes between tool calls ("I'll check the tree first…"), so they stay
  * in the session; a tasks or mermaid block written in one of them is kept.
  */
-export function finalReply(texts: ReadonlyArray<string>): string {
+function finalReply(texts: ReadonlyArray<string>): string {
   const parts = texts.map((text) => text.trim()).filter((part) => part.length > 0);
   const last = parts.at(-1) ?? "";
   const earlierBlocks = parts
@@ -1162,7 +1162,7 @@ function teamRules(input: {
     `- ${reach} Hand off by calling the team_handoff tool, once per member: \`to\` is their name as in the roster, \`task\` is everything they need. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
-          "- For several tasks, queue them with the team_queue_add tool instead: whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+          "- For several tasks, queue them with the team_queue_add tool instead: whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
         ]
       : []),
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
@@ -1212,7 +1212,7 @@ const mermaidBlock = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
  * parts that changed since, as a short note, and otherwise just the user's message.
  */
 /** How a member in its own git worktree shares its work, and cleans up when its part is done. */
-export function worktreeRules(projectRoot: string): string {
+function worktreeRules(projectRoot: string): string {
   return [
     "Your workspace:",
     "- You work in your own git worktree, on your own branch, so teammates' edits never collide with yours. `git branch --show-current` names your branch; `git rev-parse --show-toplevel` gives your worktree's path.",

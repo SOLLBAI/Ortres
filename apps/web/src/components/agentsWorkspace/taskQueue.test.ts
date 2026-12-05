@@ -8,6 +8,7 @@ import {
 } from "./groupChat";
 import {
   applyQueueOps,
+  managerWakes,
   queueDispatch,
   queuedTasks,
   queuedTaskText,
@@ -316,5 +317,49 @@ describe("the team's task queue", () => {
     expect(wake?.stillWorking).toBe(false);
     expect(wake?.text).toContain("the queue is stuck");
     expect(wake?.text).toContain("Waiting on tasks that are not done: b.");
+  });
+});
+
+describe("when replies to queued tasks wake the manager", () => {
+  /** Fast finished a queued task while Slow is still on another, with `left` tasks still waiting. */
+  function fastFinished(review: boolean, left: number, failed = false) {
+    const newId = ids();
+    const keys = ["a", "b", ...Array.from({ length: left }, (_, index) => `rest-${index}`)];
+    let { state } = queue(
+      base(),
+      keys.map((key) => add(key, key === "a" && review ? { review: true } : {})),
+      newId,
+    );
+    const [a, b] = queuedTasks(state.tasks, "team");
+    let tasks = takeQueuedTask(state.tasks, a!.id, "fast");
+    tasks = takeQueuedTask(tasks, b!.id, "slow");
+    state = { ...state, tasks: [...tasks] };
+    state = work(work(state, "fast", a!.id, newId).started, "slow", b!.id, newId).started;
+    state = settleGroupRequest(state, {
+      requestId: `req-${a!.id}`,
+      succeeded: !failed,
+      text: "a done",
+      at: AT,
+      newId,
+    });
+    return (involvement: "low" | "balanced" | "high") =>
+      managerWakes(state, { requestId: `req-${a!.id}`, managerId: "lead", involvement });
+  }
+
+  it("wakes for every reply only when set to high", () => {
+    const wakes = fastFinished(false, 3);
+    expect(wakes("high")).toBe(true);
+    expect(wakes("balanced")).toBe(false);
+    expect(wakes("low")).toBe(false);
+  });
+
+  it("wakes for a task it asked to review, and a queue about to run dry, when balanced", () => {
+    expect(fastFinished(true, 3)("balanced")).toBe(true);
+    expect(fastFinished(true, 3)("low")).toBe(false);
+    expect(fastFinished(false, 1)("balanced")).toBe(true);
+  });
+
+  it("always wakes for a failed task", () => {
+    expect(fastFinished(false, 3, true)("low")).toBe(true);
   });
 });
