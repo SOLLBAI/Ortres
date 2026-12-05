@@ -1216,8 +1216,10 @@ export function useAgentsWorkspace(input: {
   const addTeam = useCallback(
     (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
       const group = input.group;
-      const memberIds = new Set(input.agents.map((agent) => agent.id));
-      setState((current) => addTeamToState(current, group, input.agents, input.leaderId));
+      // Already-grouped agents are dropped: this flow must never move an agent out of its team.
+      const joining = input.agents.filter((agent) => agent.groupId === null);
+      const memberIds = new Set(joining.map((agent) => agent.id));
+      setState((current) => addTeamToState(current, group, joining, input.leaderId));
       setSelectedIds(new Set(memberIds));
       setActiveAgentId(input.leaderId);
     },

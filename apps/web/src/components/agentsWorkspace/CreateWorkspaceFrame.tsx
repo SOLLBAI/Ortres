@@ -376,7 +376,7 @@ export function CreateWorkspaceFrame({
 
         {kind === "team" ? (
           <CreateTeamForm
-            agents={visibleState.agents}
+            agents={visibleState.agents.filter((agent) => agent.groupId === null)}
             providerOptions={providerOptions}
             parentId={parentId ?? null}
             initialName={template?.kind === "team" ? messages(template.name) : ""}
