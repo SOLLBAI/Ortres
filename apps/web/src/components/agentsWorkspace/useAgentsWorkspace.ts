@@ -36,6 +36,7 @@ import { enforceTeamManagers } from "./teamManager";
 import {
   DELETED_TEAM_TTL_MS,
   isAgentInDeletedGroup,
+  isGroupDeleted,
   purgeDeletedGroups,
   restoreGroup,
   softDeleteGroup,
@@ -60,6 +61,7 @@ import {
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { managerSettings } from "./managerPackage";
+import { queueDispatch, queuedTaskText, takeQueuedTask, type QueueOp } from "./taskQueue";
 import {
   continueTurnText,
   recoveryStep,
@@ -921,6 +923,41 @@ export function useAgentsWorkspace(input: {
   }, []);
 
   /**
+   * Gives every free member of the team the next queued task it may take (see taskQueue), so a
+   * member that finishes early starts on more work without waiting for the manager.
+   */
+  const dispatchQueue = useCallback(
+    (groupId: string) => {
+      const current = stateRef.current;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
+      const managerId = group?.deputyId;
+      if (group === undefined || managerId == null || isGroupDeleted(group)) return;
+      const picks = queueDispatch(current, { groupId, managerId });
+      if (picks.length === 0) return;
+      let tasks = current.tasks;
+      for (const { agent, task } of picks) tasks = takeQueuedTask(tasks, task.id, agent.id);
+      const next = { ...current, tasks };
+      stateRef.current = next;
+      setState(next);
+      for (const { agent, task } of picks) {
+        void sendGroupRequest({
+          groupId,
+          agentId: agent.id,
+          text: queuedTaskText(task, next.tasks),
+          handoff: { fromAgentId: managerId, taskId: task.id },
+          depth: task.depth ?? 1,
+        });
+      }
+    },
+    [sendGroupRequest],
+  );
+
+  // Tasks left in a queue by a reload go out to whoever is free.
+  useEffect(() => {
+    for (const group of stateRef.current.groups) dispatchQueue(group.id);
+  }, [dispatchQueue]);
+
+  /**
    * Posts a harness session's answer to its group request. Tasks the deputy hands out in that
    * answer are then sent to each member's session, so the members actually do them.
    */
@@ -938,6 +975,8 @@ export function useAgentsWorkspace(input: {
         handoffs?: ReadonlyArray<TeamHandoff>;
         /** The run called team_silent. */
         silent?: boolean;
+        /** The run's team_queue_* calls. */
+        queueOps?: ReadonlyArray<QueueOp>;
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
@@ -983,6 +1022,7 @@ export function useAgentsWorkspace(input: {
         text: outcome.text,
         ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
         ...(outcome.silent === true ? { silent: true } : {}),
+        ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
         at: nowIso(),
         newId,
         harness: harness ?? null,
@@ -994,7 +1034,10 @@ export function useAgentsWorkspace(input: {
       if (request === undefined) return;
       const known = new Set(current.tasks.map((task) => task.id));
       for (const task of next.tasks) {
-        if (known.has(task.id) || task.assignedBy !== request.agentId) continue;
+        // Queued tasks wait for a free member instead (dispatchQueue below).
+        if (known.has(task.id) || task.assignedBy !== request.agentId || task.queue !== undefined) {
+          continue;
+        }
         void sendGroupRequest({
           groupId: request.groupId,
           agentId: task.agentId,
@@ -1003,8 +1046,11 @@ export function useAgentsWorkspace(input: {
           depth: task.depth ?? 1,
         });
       }
+      // A member that just finished, and any the manager just queued for, take the next tasks;
+      // before waking the asker, so it hears who is working on what.
+      dispatchQueue(request.groupId);
       // A reply wakes whoever asked, like a message in a group chat (see wakeAsker).
-      const report = reportBackTurn(next, requestId);
+      const report = reportBackTurn(stateRef.current, requestId);
       if (report !== null) wakeAsker(report);
       // Replies that came in while this agent was busy are read once its run ends, unless the
       // user stopped it or it just handed out work (those replies will wake it anyway).
@@ -1012,7 +1058,7 @@ export function useAgentsWorkspace(input: {
         (task) => !known.has(task.id) && task.assignedBy === request.agentId,
       );
       if (request.stopRequested !== true && !handedOutNow) {
-        const missed = inboxTurn(next, request.agentId, request.groupId);
+        const missed = inboxTurn(stateRef.current, request.agentId, request.groupId);
         if (missed !== null) {
           const { stillWorking: _stillWorking, ...turn } = missed;
           void sendGroupRequest({ ...turn, hidden: true });
@@ -1040,7 +1086,7 @@ export function useAgentsWorkspace(input: {
         hidden: true,
       });
     },
-    [resumeGroupRequest, sendGroupRequest, wakeAsker],
+    [dispatchQueue, resumeGroupRequest, sendGroupRequest, wakeAsker],
   );
 
   /**

@@ -5,6 +5,13 @@ import { m } from "~/i18n/messages";
 import { deputyInstructions } from "./deputyPolicy";
 import { managerSettings } from "./managerPackage";
 import { startAgents } from "./orchestration";
+import {
+  applyQueueOps,
+  isWaitingInQueue,
+  queueSummary,
+  runQueueOps,
+  type QueueOp,
+} from "./taskQueue";
 import { isGroupDeleted } from "./teamDeletion";
 import { applyMermaidWorkflow, extractMermaidBlock, workflowToMermaid } from "./workflowMermaid";
 import type {
@@ -408,7 +415,8 @@ export function inboxTurn(
   const waitingOn = [
     ...new Set(
       handedOut
-        .filter(open)
+        // A task still in the queue is held by the asker itself, not worked on yet.
+        .filter((task) => !isWaitingInQueue(task) && open(task))
         .map((task) => state.agents.find((member) => member.id === task.agentId)?.name)
         .filter((name): name is string => name !== undefined),
     ),
@@ -422,6 +430,7 @@ export function inboxTurn(
   const target = above == null ? "the user" : `@${above.name}`;
   // Counted on from the hand-offs, so acting on replies never resets the team's hand-off limit.
   const depth = latest?.depth ?? 1;
+  const queue = queueSummary(state, { groupId, managerId: agentId });
   if (waitingOn.length > 0) {
     return {
       groupId,
@@ -429,9 +438,26 @@ export function inboxTurn(
       text: [
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
         `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. If nothing here needs ${target}, call the team_silent tool, so this turn stays out of the chat. Report to ${target} once everyone has replied.`,
-      ].join("\n"),
+        queue,
+      ]
+        .filter((line) => line.length > 0)
+        .join("\n"),
       depth,
       stillWorking: true,
+    };
+  }
+  // Nobody is working, yet tasks wait in the queue: none can be given out as they stand.
+  if (queue !== "") {
+    return {
+      groupId,
+      agentId,
+      text: [
+        "[New replies to you; nobody is working, but the queue is stuck]",
+        queue,
+        "No free member may take what is left. Change those tasks with team_queue_edit (`to`, `after`) or take them out with team_queue_remove, or tell the user what is blocking them.",
+      ].join("\n"),
+      depth,
+      stillWorking: false,
     };
   }
   return {
@@ -622,6 +648,8 @@ export type SessionTurnOutcome =
       readonly handoffs: ReadonlyArray<TeamHandoff>;
       /** It called team_silent: what it wrote stays in its session. */
       readonly silent: boolean;
+      /** Its team_queue_* calls, in order. */
+      readonly queueOps: ReadonlyArray<QueueOp>;
     }
   | { readonly kind: "failed"; readonly status: string; readonly text: string };
 
@@ -694,6 +722,7 @@ export function sessionTurnOutcome(
       text,
       handoffs: runHandoffs(view, run.id),
       silent: runIsSilent(view, run.id),
+      queueOps: runQueueOps(view, run.id),
     };
   }
   if (SESSION_RUN_FAILED.has(run.status)) {
@@ -722,6 +751,8 @@ export function settleGroupRequest(
     readonly handoffs?: ReadonlyArray<TeamHandoff>;
     /** The run called team_silent: its answer stays in its session and goes to no one. */
     readonly silent?: boolean;
+    /** The manager's team_queue_* calls; anyone else's are refused with a note. */
+    readonly queueOps?: ReadonlyArray<QueueOp>;
     /** The harness new members get when an applied workflow adds them. */
     readonly harness?: {
       readonly id: string;
@@ -906,6 +937,43 @@ export function settleGroupRequest(
           harness: input.harness ?? null,
         })
       : state;
+  const settledTasks = [
+    ...base.tasks.map((task) =>
+      // A deputy's task waiting to be sent stays queued; a sent one is running.
+      task.agentId === request.agentId &&
+      (task.status === "running" || (task.status === "queued" && task.assignedBy === undefined))
+        ? {
+            ...task,
+            status,
+            progress: input.succeeded ? 100 : task.progress,
+            finishedAt: input.at,
+            result: input.text,
+          }
+        : task,
+    ),
+    ...assigned,
+  ];
+  // The manager's queue changes apply when its turn ends, like its hand-offs (see taskQueue).
+  const queueOps = input.succeeded ? (input.queueOps ?? []) : [];
+  const queued =
+    queueOps.length === 0
+      ? { tasks: settledTasks, notes: [] as ReadonlyArray<string> }
+      : group === undefined || group.deputyId !== request.agentId
+        ? { tasks: settledTasks, notes: [msg("Only the team manager can queue tasks.")] }
+        : applyQueueOps(
+            { agents: base.agents, tasks: settledTasks },
+            {
+              groupId: request.groupId,
+              managerId: request.agentId,
+              ops: queueOps,
+              at: input.at,
+              newId: input.newId,
+              depth: (request.depth ?? 0) + 1,
+              ...(request.handoffTaskId === undefined
+                ? {}
+                : { parentTaskId: request.handoffTaskId }),
+            },
+          );
   return {
     ...base,
     agents: base.agents.map((candidate) => {
@@ -949,25 +1017,10 @@ export function settleGroupRequest(
         }),
       };
     }),
-    tasks: [
-      ...base.tasks.map((task) =>
-        // A deputy's task waiting to be sent stays queued; a sent one is running.
-        task.agentId === request.agentId &&
-        (task.status === "running" || (task.status === "queued" && task.assignedBy === undefined))
-          ? {
-              ...task,
-              status,
-              progress: input.succeeded ? 100 : task.progress,
-              finishedAt: input.at,
-              result: input.text,
-            }
-          : task,
-      ),
-      ...assigned,
-    ],
+    tasks: queued.tasks,
     messages: {
       ...base.messages,
-      [request.groupId]: [...log, final, ...stopNote, ...notSent],
+      [request.groupId]: [...log, final, ...stopNote, ...notSent, ...queued.notes.map(note)],
     },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
@@ -1107,6 +1160,11 @@ function teamRules(input: {
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
     `- ${reach} Hand off by calling the team_handoff tool, once per member: \`to\` is their name as in the roster, \`task\` is everything they need. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    ...(input.isDeputy
+      ? [
+          "- For several tasks, queue them with the team_queue_add tool instead: whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+        ]
+      : []),
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
     "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
   ].join("\n");

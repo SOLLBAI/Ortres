@@ -494,6 +494,7 @@ describe("sessionTurnOutcome", () => {
       text: "How can I help?",
       handoffs: [],
       silent: false,
+      queueOps: [],
     });
   });
 
@@ -520,6 +521,7 @@ describe("sessionTurnOutcome", () => {
       ].join("\n\n"),
       handoffs: [],
       silent: false,
+      queueOps: [],
     });
   });
 
@@ -571,6 +573,7 @@ describe("sessionTurnOutcome", () => {
         { to: "@4", task: "Review it" },
       ],
       silent: false,
+      queueOps: [],
     });
   });
 
