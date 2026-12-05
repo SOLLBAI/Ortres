@@ -12410,7 +12410,7 @@
   "7295ef78b7179bef": "Falló la limpieza en {label}",
   "fa9ff87775b5fecc": "No se pudo ejecutar la limpieza en {label}",
   "e34367e495289538": "Limpieza",
-  "9f0ff9f8f6205221": "Activa una regla de limpieza para usar esto.",
+  "0362db41f580f0aa": "Delete now removes worktrees that no session owns and have no local changes.",
   "2a83c8767b3e1918": "Eliminando…",
   "527a2b6d78ecd186": "Última ejecución",
   "1c2aff0e7746630f": "Actualiza los entornos seleccionados para usar la limpieza de almacenamiento, o elige una máquina que la admita.",

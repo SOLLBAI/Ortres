@@ -2457,6 +2457,50 @@ describe("orphan worktree reports", () => {
       ),
   );
 
+  it.live.each(["off-clean", "off-dirty", "on-clean", "on-dirty"] as const)(
+    "manual cleanup removes a clean orphan worktree (%s)",
+    (variant) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const [rules, state] = variant.split("-") as ["off" | "on", "clean" | "dirty"];
+          const fixture = yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            ...(rules === "on" ? { worktreeOnDelete: true } : {}),
+          });
+          const orphan = `${fixture.config.worktreesDir}/manual-orphan`;
+          yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "manual-orphan", orphan]);
+          if (state === "dirty")
+            yield* fixture.fs.writeFileString(`${orphan}/tracked.txt`, "unsaved\n");
+          yield* fixture.fs.utimes(orphan, 1, 1);
+
+          const entries = (yield* fixture.service.runNow).entries.filter(
+            (entry) =>
+              entry.path?.replaceAll("\\", "/").toLowerCase() ===
+              orphan.replaceAll("\\", "/").toLowerCase(),
+          );
+          expect(entries).toEqual([
+            expect.objectContaining(
+              state === "clean"
+                ? { outcome: "removed", reason: "No thread uses this worktree" }
+                : {
+                    outcome: "kept",
+                    reason: "No thread uses this worktree; has uncommitted changes (1 file)",
+                  },
+            ),
+          ]);
+          expect(yield* fixture.fs.exists(orphan)).toBe(state !== "clean");
+          // The branch stays; only the checkout goes.
+          expect(
+            (yield* fixture.command(fixture.repo, [
+              "branch",
+              "--list",
+              "manual-orphan",
+            ])).stdout.trim(),
+          ).not.toBe("");
+        }),
+      ),
+  );
+
   it.live.each(["active", "outside-active-snapshot"] as const)(
     "does not report a folder referenced by a thread (%s)",
     (location) =>

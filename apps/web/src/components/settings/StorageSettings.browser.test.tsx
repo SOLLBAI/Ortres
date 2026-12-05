@@ -149,14 +149,26 @@ const deleteButton = (container: HTMLElement) =>
     (button) => button.textContent === "Delete now",
   )!;
 
-it("keeps cleanup disabled when settled retention and all other rules are off", async () => {
+it("offers a manual cleanup when no automatic rules are on", async () => {
   setup();
+  state.run.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      trigger: "manual",
+      startedAt: "",
+      finishedAt: "",
+      entries: [],
+      counts: { removed: 0, kept: 0, failed: 0 },
+      omittedCount: 0,
+      bytesFreed: 0,
+    },
+  });
   await using screen = await render(panel());
   const button = deleteButton(screen.container);
 
-  expect(button.disabled).toBe(true);
+  expect(button.disabled).toBe(false);
   await act(async () => button.click());
-  expect(state.run).not.toHaveBeenCalled();
+  expect(state.run).toHaveBeenCalled();
 });
 
 const rule = "Delete old browser artifacts";
