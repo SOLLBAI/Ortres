@@ -81,10 +81,12 @@ it("answers a member's question and approval from the team chat", async () => {
 });
 
 it("prefers a typed answer over picked options", () => {
-  expect(questionAnswer({}, { picked: ["SQLite"], text: "  DuckDB " })).toBe("DuckDB");
+  expect(questionAnswer({ multiSelect: false }, { picked: ["SQLite"], text: "  DuckDB " })).toBe(
+    "DuckDB",
+  );
   expect(questionAnswer({ multiSelect: true }, { picked: ["a", "b"], text: "" })).toEqual([
     "a",
     "b",
   ]);
-  expect(questionAnswer({}, undefined)).toBeNull();
+  expect(questionAnswer({ multiSelect: false }, undefined)).toBeNull();
 });
