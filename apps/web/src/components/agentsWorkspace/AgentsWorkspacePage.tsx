@@ -212,6 +212,8 @@ function AgentsWorkspaceLayout() {
     selectConversation,
   } = useAgentsWorkspaceContext();
   const state = workspace.state;
+  const workflowConnectMode = workspace.connectMode;
+  const setWorkflowConnectMode = workspace.setConnectMode;
   const providers = useEnvironmentProviders().get(project.environmentId) ?? [];
   const showSkillsInSlashMenu = useEnvironmentSettings(
     project.environmentId,
@@ -238,6 +240,13 @@ function AgentsWorkspaceLayout() {
   // A team that is still working may be viewed, but its workflow graph stays as it is.
   const workflowLockReason =
     activeGroup === null ? null : teamWorkflowLockReasonForGroup(state, activeGroup.id);
+
+  // Leave Connect mode as soon as the workflow locks, so the canvas does not stay armed.
+  useEffect(() => {
+    if (workflowLockReason !== null && workflowConnectMode) {
+      setWorkflowConnectMode(false);
+    }
+  }, [workflowLockReason, workflowConnectMode, setWorkflowConnectMode]);
 
   // A soft-deleted or purged team cannot stay selected: fall back to the empty workspace.
   useEffect(() => {
@@ -1123,15 +1132,11 @@ export function WorkflowCanvasPanel({
         }
       }}
       onDeleteEdge={workflowLocked ? () => {} : workspace.removeEdge}
-      onMoveAgent={(id, x, y) => {
-        if (workflowLocked) return;
-        workspace.updateAgent(id, { x, y });
-      }}
+      onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
       onOpenAgent={onOpenAgent}
       onSelect={workspace.toggleSelected}
       onSetViewport={workspace.setViewport}
       onToggleGroup={(id) => {
-        if (workflowLocked) return;
         const group = scope.groups.find((candidate) => candidate.id === id);
         if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
       }}

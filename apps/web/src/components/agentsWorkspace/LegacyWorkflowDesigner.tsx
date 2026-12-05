@@ -175,10 +175,7 @@ export function LegacyWorkflowDesigner() {
             }
           }}
           onDeleteEdge={locked ? () => {} : workspace.removeEdge}
-          onMoveAgent={(id, x, y) => {
-            if (locked) return;
-            workspace.updateAgent(id, { x, y });
-          }}
+          onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
           onOpenAgent={(id) => {
             workspace.selectOnly(id);
             workspace.setInspectorTab("chat");
@@ -186,7 +183,6 @@ export function LegacyWorkflowDesigner() {
           onSelect={workspace.toggleSelected}
           onSetViewport={workspace.setViewport}
           onToggleGroup={(id) => {
-            if (locked) return;
             const group = visibleState.groups.find((candidate) => candidate.id === id);
             if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
           }}
