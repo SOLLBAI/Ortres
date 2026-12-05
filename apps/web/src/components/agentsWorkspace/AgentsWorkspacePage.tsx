@@ -43,6 +43,7 @@ import {
 } from "./AgentsWorkspaceContext";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
+import { canChangeAgentModel } from "./agentModelLock";
 import { startAgents } from "./orchestration";
 import { TeamSessionPane } from "./TeamSessionPane";
 import {
@@ -363,6 +364,20 @@ function AgentsWorkspaceLayout() {
       ? null
       : { ...viewed, threadId: viewed.threadId };
   })();
+  // The session's model control lists the models of the member's current provider (switching the
+  // provider itself stays in Agent details), and the model is locked while the member is not idle.
+  const sessionModel = useMemo(
+    () =>
+      viewedSession === null
+        ? null
+        : {
+            models:
+              providerOptions.find((option) => option.id === viewedSession.providerInstanceId)
+                ?.models ?? [],
+            locked: !canChangeAgentModel(viewedSession, state.tasks),
+          },
+    [providerOptions, state.tasks, viewedSession],
+  );
 
   const openDesigner = () => {
     if (activeGroup === null) return;
@@ -673,6 +688,9 @@ function AgentsWorkspaceLayout() {
                     viewedSession.id,
                     (requestId) => void workspace.stopGroupRequest(requestId),
                   )}
+                  models={sessionModel?.models ?? []}
+                  modelLocked={sessionModel?.locked ?? false}
+                  onModelChange={(model) => workspace.updateAgentModel(viewedSession.id, model)}
                   onBack={() => {
                     setViewedSessionAgentId(null);
                     setMiddleTab("chat");

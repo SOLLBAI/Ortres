@@ -3742,6 +3742,7 @@
   "c151759706a524a4": "{name}'s session",
   "f7000fe5a374b07e": "Read-only. Message @{name} from the team chat.",
   "381ceed77cb8b2b3": "Stop {name}",
+  "6fbaa077f4d2c089": "Model can only be changed while this agent is idle.",
   "c57e25e864646c3f": "Loading the session…",
   "aba7e8025f1ab49b": "Stopping…",
   "0be6b2546df12f66": "Стоп",
