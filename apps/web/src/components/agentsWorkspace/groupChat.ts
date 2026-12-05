@@ -1110,6 +1110,16 @@ const mermaidBlock = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
  * team (and how to draw a workflow) is sent once, on the first turn; later turns carry only the
  * parts that changed since, as a short note, and otherwise just the user's message.
  */
+/** How a member in its own git worktree shares its work, and cleans up when its part is done. */
+export function worktreeRules(projectRoot: string): string {
+  return [
+    "Your workspace:",
+    "- You work in your own git worktree, on your own branch, so teammates' edits never collide with yours. `git branch --show-current` names your branch; `git rev-parse --show-toplevel` gives your worktree's path.",
+    "- Teammates do not see your files. Commit your work before you hand it on or report back, and say which branch it is on, so the next member can `git merge` it.",
+    `- When your part is finished and committed, remove your worktree: from the project folder (${projectRoot}) run \`git worktree remove <your worktree path>\`. Your branch and its commits stay. Never remove it while you still have uncommitted work, and do not use --force.`,
+  ].join("\n");
+}
+
 export function sessionTurnText(input: {
   readonly agent: WorkspaceAgent;
   readonly group: WorkspaceGroup;
@@ -1121,6 +1131,8 @@ export function sessionTurnText(input: {
   readonly previousRosterKey?: string | undefined;
   /** What the message is, when it is not the user's: another member asking, or the app reporting. */
   readonly heading?: string | undefined;
+  /** The session was started in its own git worktree of this project folder. */
+  readonly worktreeOf?: string | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
   const { agent, group } = input;
@@ -1138,6 +1150,7 @@ export function sessionTurnText(input: {
       snapshot.workflow === "" ? "" : `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
       snapshot.workflow === "" ? "" : WORKFLOW_FORMAT,
       snapshot.mode,
+      input.worktreeOf === undefined ? "" : worktreeRules(input.worktreeOf),
       agent.profileId === undefined && ownInstructions(agent)
         ? `Your instructions:\n${ownInstructions(agent)}`
         : "",

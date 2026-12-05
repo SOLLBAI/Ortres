@@ -178,6 +178,7 @@ export function buildTeamFromDraft(
     replyDelaySeconds: draft.manager?.replyDelaySeconds ?? MANAGER_DEFAULTS.replyDelaySeconds,
     handoffLimit: draft.manager?.handoffLimit ?? MANAGER_DEFAULTS.handoffLimit,
     takeOverStopped: draft.manager?.takeOverStopped ?? MANAGER_DEFAULTS.takeOverStopped,
+    memberWorktrees: draft.manager?.memberWorktrees ?? MANAGER_DEFAULTS.memberWorktrees,
     retryStopped: draft.manager?.retryStopped ?? MANAGER_DEFAULTS.retryStopped,
     backupModels: draft.manager?.backupModels ?? MANAGER_DEFAULTS.backupModels,
     favorite: false,

@@ -89,6 +89,8 @@ export interface WorkspaceGroup {
   readonly handoffLimit?: number;
   /** A member that stops before finishing hands its work so far to the manager. */
   readonly takeOverStopped?: boolean;
+  /** Each member's session works in its own git worktree, removed when its part is done. */
+  readonly memberWorktrees?: boolean;
   /** Times a stopped member is told to continue in its own session first (see managerPackage). */
   readonly retryStopped?: number;
   /** Models a stopped member is switched to, in order, when continuing does not help. */
