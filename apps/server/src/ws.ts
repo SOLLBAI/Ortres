@@ -2199,52 +2199,59 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  threadLaunch
-                    .checkWorktreeBase({
-                      commandId: input.commandId,
-                      projectId: input.projectId,
-                      workspaceStrategy: input.workspaceStrategy,
-                    })
-                    .pipe(
-                      Effect.andThen(
-                        ThreadMessageIntake.launchThread({
+                  (input.agentProfileId === undefined
+                    ? Effect.void
+                    : agentProfiles.requireLaunchable(input.agentProfileId).pipe(Effect.asVoid)
+                  ).pipe(
+                    Effect.andThen(
+                      threadLaunch
+                        .checkWorktreeBase({
                           commandId: input.commandId,
-                          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                          ...(input.reuseExistingThread === undefined
-                            ? {}
-                            : { reuseExistingThread: input.reuseExistingThread }),
                           projectId: input.projectId,
-                          title: input.title,
-                          ...(input.generateTitle === undefined
-                            ? {}
-                            : { generateTitle: input.generateTitle }),
-                          modelSelection: input.modelSelection,
-                          runtimeMode: input.runtimeMode,
-                          interactionMode: input.interactionMode,
                           workspaceStrategy: input.workspaceStrategy,
-                          ...(input.agentProfileId === undefined
-                            ? {}
-                            : { agentProfileId: input.agentProfileId }),
-                          ...(input.initialMessage === undefined
-                            ? {}
-                            : {
-                                initialMessage: {
-                                  ...(input.initialMessage.messageId === undefined
-                                    ? {}
-                                    : { messageId: input.initialMessage.messageId }),
-                                  text: input.initialMessage.text,
-                                  attachments: input.initialMessage.attachments,
-                                  ...(input.initialMessage.context === undefined
-                                    ? {}
-                                    : { context: input.initialMessage.context }),
-                                },
-                              }),
-                          createdBy: "user",
-                          creationSource: input.creationSource ?? "web",
-                        }),
-                      ),
-                      Effect.provide(intakeContext),
+                        })
+                        .pipe(
+                          Effect.andThen(
+                            ThreadMessageIntake.launchThread({
+                              commandId: input.commandId,
+                              ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                              ...(input.reuseExistingThread === undefined
+                                ? {}
+                                : { reuseExistingThread: input.reuseExistingThread }),
+                              projectId: input.projectId,
+                              title: input.title,
+                              ...(input.generateTitle === undefined
+                                ? {}
+                                : { generateTitle: input.generateTitle }),
+                              modelSelection: input.modelSelection,
+                              runtimeMode: input.runtimeMode,
+                              interactionMode: input.interactionMode,
+                              workspaceStrategy: input.workspaceStrategy,
+                              ...(input.agentProfileId === undefined
+                                ? {}
+                                : { agentProfileId: input.agentProfileId }),
+                              ...(input.initialMessage === undefined
+                                ? {}
+                                : {
+                                    initialMessage: {
+                                      ...(input.initialMessage.messageId === undefined
+                                        ? {}
+                                        : { messageId: input.initialMessage.messageId }),
+                                      text: input.initialMessage.text,
+                                      attachments: input.initialMessage.attachments,
+                                      ...(input.initialMessage.context === undefined
+                                        ? {}
+                                        : { context: input.initialMessage.context }),
+                                    },
+                                  }),
+                              createdBy: "user",
+                              creationSource: input.creationSource ?? "web",
+                            }),
+                          ),
+                          Effect.provide(intakeContext),
+                        ),
                     ),
+                  ),
                 )
                 .pipe(
                   Effect.map((result) => ({
@@ -2253,6 +2260,13 @@ export const layerWsRpc = (
                   })),
                   Effect.catchTags({
                     AttachmentClaimError: (cause) =>
+                      new OrchestrationV2ThreadLaunchError({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        message: cause.message,
+                        cause,
+                      }),
+                    AgentProfileNotLaunchableError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,

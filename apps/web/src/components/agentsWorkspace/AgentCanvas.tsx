@@ -34,6 +34,8 @@ import {
 } from "./types";
 import { cn } from "~/lib/utils";
 import { isImageAvatar } from "./avatar";
+import { modelLabelForSlug } from "./agentModelLabels";
+import type { ProviderOption } from "./agentForm";
 import { edgeLanes, routeEdge, type Box } from "./workflowEdgeRoute";
 
 const MIN_ZOOM = 0.25;
@@ -61,6 +63,7 @@ interface AgentCanvasProps {
   onSelect: (id: string, additive: boolean) => void;
   onSetViewport: (viewport: WorkspaceViewport) => void;
   onToggleGroup: (id: string) => void;
+  providerOptions: ReadonlyArray<ProviderOption>;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -112,6 +115,7 @@ function AgentCard({
   onConnectStart,
   childCount,
   dependencies,
+  modelLabel,
 }: {
   agent: WorkspaceAgent;
   active: boolean;
@@ -119,6 +123,7 @@ function AgentCard({
   connectSource: boolean;
   childCount: number;
   dependencies: number;
+  modelLabel: string;
   onOpen: () => void;
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   onConnectStart: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -218,7 +223,7 @@ function AgentCard({
                 <GaugeIcon className="size-3" />
                 {dependencies}
               </span>
-              <span className="truncate">{agent.model || agent.harness}</span>
+              <span className="truncate">{modelLabel || agent.harness}</span>
             </span>
             <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/node:opacity-100">
               <button
@@ -812,6 +817,11 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                   .length
               }
               selected={props.selectedIds.has(agent.id)}
+              modelLabel={modelLabelForSlug(
+                props.providerOptions,
+                agent.providerInstanceId,
+                agent.model,
+              )}
               connectSource={connectSource === agent.id}
               onConnectStart={(event) => {
                 event.stopPropagation();

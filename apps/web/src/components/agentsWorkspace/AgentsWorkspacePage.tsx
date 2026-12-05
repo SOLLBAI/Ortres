@@ -19,7 +19,7 @@ import {
   ZoomOutIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
@@ -43,8 +43,11 @@ import {
 } from "./AgentsWorkspaceContext";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
+import { modelLabelForSlug } from "./agentModelLabels";
+import { canChangeAgentModel } from "./agentModelLock";
 import { startAgents } from "./orchestration";
 import { TeamSessionPane } from "./TeamSessionPane";
+import { useSessionOpening } from "./useSessionOpening";
 import {
   restoreWorkflow,
   workflowChanged,
@@ -62,6 +65,7 @@ import { TeamTasksPanel } from "./TeamTasksPanel";
 import { MermaidWorkflowPanel } from "./MermaidWorkflowPanel";
 import { TeamWorkflowChecks } from "./WorkflowIssues";
 import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
+import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
 import { buildMembersForTeam } from "./teamDraft";
@@ -103,7 +107,6 @@ export function AgentsWorkspacePage({
   readonly requestedConversation?: WorkspaceConversation | null;
 }) {
   const projects = useProjects();
-  const providersByEnvironment = useEnvironmentProviders();
   const project = projects[0] ?? null;
 
   if (project === null) {
@@ -124,11 +127,26 @@ export function AgentsWorkspacePage({
     );
   }
 
-  const providers = providersByEnvironment.get(project.environmentId) ?? [];
+  return (
+    <AgentsWorkspacePageContent project={project} requestedConversation={requestedConversation} />
+  );
+}
+
+/** Settings and providers are scoped to a project, so this mounts only once one exists. */
+function AgentsWorkspacePageContent({
+  project,
+  requestedConversation,
+}: {
+  readonly project: NonNullable<ReturnType<typeof useProjects>[number]>;
+  readonly requestedConversation: WorkspaceConversation | null;
+}) {
+  const providers = useEnvironmentProviders().get(project.environmentId) ?? [];
+  const settings = useEnvironmentSettings(project.environmentId);
   return (
     <AgentsWorkspaceProvider
       project={project}
       providers={providers}
+      settings={settings}
       requestedConversation={requestedConversation}
     >
       <AgentsWorkspaceLayout />
@@ -148,23 +166,26 @@ function AgentsWorkspaceLayout() {
   /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
   const applyTeamMermaid = (code: string) => {
     if (activeGroup === null || isGroupDeleted(activeGroup)) return;
+    const groupId = activeGroup.id;
     const harness = providerOptions[0];
-    workspace.setState((current) =>
-      applyMermaidWorkflow(current, {
-        groupId: activeGroup.id,
+    workspace.setState((current) => {
+      if (teamWorkflowLockReasonForGroup(current, groupId) !== null) return current;
+      return applyMermaidWorkflow(current, {
+        groupId,
         parentId: activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null,
         code,
         harness:
           harness === undefined
             ? null
-            : { id: harness.id, label: harness.label, model: harness.models[0] ?? "" },
-      }),
-    );
+            : { id: harness.id, label: harness.label, model: harness.models[0]?.slug ?? "" },
+      });
+    });
   };
 
   /** Asks the deputy to design the workflow; its ```mermaid reply can be applied from the chat. */
   const askDeputyToDesign = () => {
     if (activeGroup === null || isGroupDeleted(activeGroup)) return;
+    if (teamWorkflowLockReasonForGroup(workspace.state, activeGroup.id) !== null) return;
     const deputyId = activeGroup.deputyId ?? leader?.id ?? null;
     const deputy = members.find((member) => member.id === deputyId);
     workspace.addConversationMessage(activeGroup.id, {
@@ -183,7 +204,9 @@ function AgentsWorkspaceLayout() {
   };
 
   const [mobilePane, setMobilePane] = useState<MobilePane>("list");
+  const sessionOpening = useSessionOpening();
   const openAgentChat = (id: string) => {
+    sessionOpening.clear();
     setViewedSessionAgentId(null);
     selectConversation({ kind: "agent", id });
     setMiddleTab("chat");
@@ -208,6 +231,8 @@ function AgentsWorkspaceLayout() {
     selectConversation,
   } = useAgentsWorkspaceContext();
   const state = workspace.state;
+  const workflowConnectMode = workspace.connectMode;
+  const setWorkflowConnectMode = workspace.setConnectMode;
   const providers = useEnvironmentProviders().get(project.environmentId) ?? [];
   const showSkillsInSlashMenu = useEnvironmentSettings(
     project.environmentId,
@@ -221,7 +246,11 @@ function AgentsWorkspaceLayout() {
   const mermaidHarness =
     firstHarness === undefined
       ? null
-      : { id: firstHarness.id, label: firstHarness.label, model: firstHarness.models[0] ?? "" };
+      : {
+          id: firstHarness.id,
+          label: firstHarness.label,
+          model: firstHarness.models[0]?.slug ?? "",
+        };
   const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
   const [overviewPreference, setOverviewPreference] = useState<boolean | null>(null);
   const overviewOpen = overviewPreference ?? isWide;
@@ -231,6 +260,16 @@ function AgentsWorkspaceLayout() {
       ? (state.agents.find((candidate) => candidate.id === conversation.id) ?? null)
       : null;
   const isGroup = activeGroup !== null;
+  // A team that is still working may be viewed, but its workflow graph stays as it is.
+  const workflowLockReason =
+    activeGroup === null ? null : teamWorkflowLockReasonForGroup(state, activeGroup.id);
+
+  // Leave Connect mode as soon as the workflow locks, so the canvas does not stay armed.
+  useEffect(() => {
+    if (workflowLockReason !== null && workflowConnectMode) {
+      setWorkflowConnectMode(false);
+    }
+  }, [workflowLockReason, workflowConnectMode, setWorkflowConnectMode]);
 
   // A soft-deleted or purged team cannot stay selected: fall back to the empty workspace.
   useEffect(() => {
@@ -252,7 +291,9 @@ function AgentsWorkspaceLayout() {
         (candidate) => candidate.groupId === group.id,
       );
       const taskCount = teamTaskCount(groupMembers, visibleState.tasks);
-      const sessions = teamSessions(groupMembers, visibleState.tasks);
+      const sessions = teamSessions(groupMembers, visibleState.tasks, (member) =>
+        modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
+      );
       return {
         ...lastMessage(group.id),
         key: `group:${group.id}`,
@@ -284,7 +325,14 @@ function AgentsWorkspaceLayout() {
         groupId: candidate.groupId,
       }));
     return [...groupRows, ...agentRows];
-  }, [gt, state.messages, visibleState.agents, visibleState.groups, visibleState.tasks]);
+  }, [
+    gt,
+    providerOptions,
+    state.messages,
+    visibleState.agents,
+    visibleState.groups,
+    visibleState.tasks,
+  ]);
 
   const deletedRows = useMemo<ReadonlyArray<DeletedConversationRow>>(() => {
     return state.groups
@@ -353,6 +401,13 @@ function AgentsWorkspaceLayout() {
   const openSession = (agentId: string) => {
     const member = state.agents.find((candidate) => candidate.id === agentId);
     if (member?.threadId === undefined || member.groupId === null) return;
+    // A session-to-session switch clears the old content for one short beat; opening the first
+    // session (or clicking the open one) does not.
+    if (viewedSessionAgentId !== null && viewedSessionAgentId !== agentId) {
+      sessionOpening.begin();
+    } else {
+      sessionOpening.clear();
+    }
     selectConversation({ kind: "group", id: member.groupId });
     setViewedSessionAgentId(member.id);
     setMobilePane("chat");
@@ -363,15 +418,33 @@ function AgentsWorkspaceLayout() {
       ? null
       : { ...viewed, threadId: viewed.threadId };
   })();
+  // The session's model control lists the models of the member's current provider (switching the
+  // provider itself stays in Agent details), and the model is locked while the member is not idle.
+  const sessionModel = useMemo(
+    () =>
+      viewedSession === null
+        ? null
+        : {
+            models:
+              providerOptions.find((option) => option.id === viewedSession.providerInstanceId)
+                ?.models ?? [],
+            locked: !canChangeAgentModel(viewedSession, state.tasks),
+          },
+    [providerOptions, state.tasks, viewedSession],
+  );
 
   const openDesigner = () => {
     if (activeGroup === null) return;
+    if (teamWorkflowLockReasonForGroup(workspace.state, activeGroup.id) !== null) return;
     setDesignerSnapshot(workflowSnapshot(workspace.state, activeGroup.id));
     setDesignerOpen(true);
   };
   const closeDesigner = (discard: boolean) => {
     const snapshot = designerSnapshot;
-    if (discard && snapshot !== null) {
+    const locked =
+      activeGroup !== null &&
+      teamWorkflowLockReasonForGroup(workspace.state, activeGroup.id) !== null;
+    if (discard && snapshot !== null && !locked) {
       workspace.setState((current) => restoreWorkflow(current, snapshot));
     }
     setDesignerSnapshot(null);
@@ -379,6 +452,7 @@ function AgentsWorkspaceLayout() {
   };
 
   const selectRow = (row: ConversationRow) => {
+    sessionOpening.clear();
     setViewedSessionAgentId(null);
     selectConversation({ kind: row.kind, id: row.id });
     setMiddleTab("chat");
@@ -665,15 +739,21 @@ function AgentsWorkspaceLayout() {
 
               {viewedSession !== null ? (
                 <TeamSessionPane
+                  key={viewedSession.id}
                   agent={viewedSession}
                   environmentId={project.environmentId}
                   cwd={project.workspaceRoot}
+                  opening={sessionOpening.opening}
                   running={sessionRun(
                     activeGroup === null ? [] : workingMembers(state, activeGroup),
                     viewedSession.id,
                     (requestId) => void workspace.stopGroupRequest(requestId),
                   )}
+                  models={sessionModel?.models ?? []}
+                  modelLocked={sessionModel?.locked ?? false}
+                  onModelChange={(model) => workspace.updateAgentModel(viewedSession.id, model)}
                   onBack={() => {
+                    sessionOpening.clear();
                     setViewedSessionAgentId(null);
                     setMiddleTab("chat");
                   }}
@@ -697,9 +777,18 @@ function AgentsWorkspaceLayout() {
               {viewedSession === null && middleTab === "chat" ? (
                 <>
                   <TeamChat
+                    key={selectedKey ?? "chat"}
                     members={chatMembers}
                     leader={chatLeader}
                     messages={conversationMessages}
+                    hasOlder={
+                      conversation === null ? false : workspace.hasOlderMessages(conversation.id)
+                    }
+                    onLoadOlder={
+                      conversation === null
+                        ? undefined
+                        : () => workspace.loadOlderMessages(conversation.id)
+                    }
                     onSendMessage={sendMessage}
                     onOpenTasks={() => setMiddleTab("tasks")}
                     onOpenAgent={
@@ -768,6 +857,7 @@ function AgentsWorkspaceLayout() {
                   scope={workflowScope}
                   onOpenAgent={isDeleted ? () => {} : openAgentChat}
                   onDesignWorkflow={isGroup && !isDeleted ? openDesigner : undefined}
+                  workflowLockReason={workflowLockReason}
                   readOnly={isDeleted}
                 />
               ) : null}
@@ -845,6 +935,7 @@ function AgentsWorkspaceLayout() {
                 }
                 onAddMembers={isGroup && !isDeleted ? () => setAddMembersOpen(true) : undefined}
                 onDesignWorkflow={isGroup && !isDeleted ? openDesigner : undefined}
+                workflowLockReason={workflowLockReason}
                 onDissolveTeam={
                   isGroup && activeGroup !== null && !isDeleted
                     ? () => setDeleteTarget({ id: activeGroup.id, name: activeGroup.name })
@@ -892,6 +983,7 @@ function AgentsWorkspaceLayout() {
                 members={members}
                 onApply={applyTeamMermaid}
                 onAskDeputy={askDeputyToDesign}
+                lockedReason={workflowLockReason}
                 checkState={state}
                 checkGroupId={activeGroup.id}
                 checkDeputyId={activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null}
@@ -905,7 +997,7 @@ function AgentsWorkspaceLayout() {
             open={addMembersOpen}
             onOpenChange={setAddMembersOpen}
             teamName={activeGroup.name}
-            agents={visibleState.agents.filter((candidate) => candidate.groupId !== activeGroup.id)}
+            agents={visibleState.agents}
             providerOptions={providerOptions}
             onAdd={(entries) => {
               const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
@@ -1076,39 +1168,52 @@ export function WorkflowCanvasPanel({
   scope,
   onOpenAgent,
   onDesignWorkflow,
+  workflowLockReason = null,
   readOnly = false,
 }: {
   scope: AgentsWorkspaceState;
   onOpenAgent: (id: string) => void;
   onDesignWorkflow?: (() => void) | undefined;
+  /** Why the workflow cannot be edited while the team works; null when it can. */
+  workflowLockReason?: string | null;
   readOnly?: boolean;
 }) {
   const gt = useGT();
-  const { workspace } = useAgentsWorkspaceContext();
+  const messages = useMessages();
+  const { workspace, providerOptions } = useAgentsWorkspaceContext();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
+  const workflowLockId = useId();
+  const workflowLocked = workflowLockReason !== null;
+  const lockText = workflowLockReason === null ? null : messages(workflowLockReason);
   const canvas = (
     <AgentCanvas
       ref={canvasRef}
       state={scope}
+      providerOptions={providerOptions}
       selectedIds={workspace.selectedIds}
       activeAgentId={workspace.activeAgentId}
-      connectMode={workspace.connectMode}
+      connectMode={workflowLocked ? false : workspace.connectMode}
       dependenciesOnly={workspace.showDependenciesOnly}
       onClearSelection={() => workspace.selectOnly(null)}
       onConnect={(source, target) => {
+        if (workflowLocked) return;
         if (source.length > 0 && target.length > 0) {
           workspace.addEdge(source, target, "delegation");
         }
       }}
-      onDeleteEdge={workspace.removeEdge}
-      onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
+      onDeleteEdge={workflowLocked ? () => {} : workspace.removeEdge}
+      onMoveAgent={workflowLocked ? () => {} : (id, x, y) => workspace.updateAgent(id, { x, y })}
       onOpenAgent={onOpenAgent}
       onSelect={workspace.toggleSelected}
       onSetViewport={workspace.setViewport}
-      onToggleGroup={(id) => {
-        const group = scope.groups.find((candidate) => candidate.id === id);
-        if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
-      }}
+      onToggleGroup={
+        workflowLocked
+          ? () => {}
+          : (id) => {
+              const group = scope.groups.find((candidate) => candidate.id === id);
+              if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
+            }
+      }
     />
   );
   return (
@@ -1128,10 +1233,24 @@ export function WorkflowCanvasPanel({
               )}
             </p>
             {readOnly || onDesignWorkflow === undefined ? null : (
-              <Button className="mt-4" size="sm" onClick={onDesignWorkflow}>
-                <WorkflowIcon className="size-3.5" />
-                <T>Design workflow</T>
-              </Button>
+              <>
+                <Button
+                  className="mt-4"
+                  size="sm"
+                  disabled={workflowLocked}
+                  aria-describedby={lockText === null ? undefined : workflowLockId}
+                  title={lockText ?? undefined}
+                  onClick={onDesignWorkflow}
+                >
+                  <WorkflowIcon className="size-3.5" />
+                  <T>Design workflow</T>
+                </Button>
+                {lockText === null ? null : (
+                  <p id={workflowLockId} className="mt-2 text-3xs text-muted-foreground">
+                    {lockText}
+                  </p>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -1148,10 +1267,22 @@ export function WorkflowCanvasPanel({
             <div className="pointer-events-none absolute start-2 top-2 rounded-md border border-border bg-background/90 px-2 py-0.5 text-3xs text-muted-foreground backdrop-blur">
               <T>Read-only</T>
             </div>
-          ) : (
+          ) : workflowLocked ? (
+            <div
+              id={workflowLockId}
+              role="status"
+              className="pointer-events-none absolute start-2 top-2 max-w-[280px] rounded-md border border-border bg-background/90 px-2 py-1 text-3xs leading-relaxed text-muted-foreground backdrop-blur"
+            >
+              {lockText}
+            </div>
+          ) : null}
+          {readOnly ? null : (
             <div className="absolute end-2 top-2 flex items-center gap-1 rounded-lg border border-border bg-background/90 p-0.5 backdrop-blur">
               <Button
                 aria-label={gt("Connect agents")}
+                aria-describedby={lockText === null ? undefined : workflowLockId}
+                disabled={workflowLocked}
+                title={lockText ?? undefined}
                 size="icon-sm"
                 variant={workspace.connectMode ? "secondary" : "ghost"}
                 onClick={() => workspace.setConnectMode(!workspace.connectMode)}

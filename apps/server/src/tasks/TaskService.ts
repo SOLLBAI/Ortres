@@ -445,6 +445,8 @@ export const layer = Layer.effect(
         status === "in_progress" && row.started_at === null ? timestamp : row.started_at;
       // Only a transition into a terminal state dates it; moving back clears it.
       const completedAt = status === "done" || status === "cancelled" ? timestamp : null;
+      // Leaving Done reopens the decision: the user has to confirm the finished work again.
+      const confirmedAt = row.status === "done" && status !== "done" ? null : row.confirmed_at;
 
       yield* sql`UPDATE agent_tasks SET
           status = ${status},
@@ -452,6 +454,7 @@ export const layer = Layer.effect(
           progress = ${status === "done" ? 100 : (options.progress ?? row.progress)},
           started_at = ${startedAt},
           completed_at = ${completedAt},
+          confirmed_at = ${confirmedAt},
           updated_at = ${timestamp},
           updated_by_json = ${encodeJson(actor)}
         WHERE task_id = ${id}`;

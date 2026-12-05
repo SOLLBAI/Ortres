@@ -2664,7 +2664,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               gt("{count, plural, one {Delete {count} thread?} other {Delete {count} threads?}}", {
                 count,
               }),
-              gt("This permanently clears conversation history for these threads."),
+              gt(
+                "This permanently clears conversation history, removes their harness session state, and deletes their worktrees when worktree cleanup allows.",
+              ),
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -3045,7 +3047,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 api.dialogs.confirm(
                   [
                     gt('Delete thread "{title}"?', { title: thread.title }),
-                    gt("This permanently clears conversation history for this thread."),
+                    gt(
+                      "This permanently clears conversation history, removes its harness session state, and deletes its worktree when worktree cleanup allows.",
+                    ),
                   ].join("\n"),
                   { variant: "destructive" },
                 ),

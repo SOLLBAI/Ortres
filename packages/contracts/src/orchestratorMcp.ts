@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
+import { AgentProfileId } from "./agentProfile.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
@@ -283,6 +284,29 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
 });
 export type OrchestratorMcpCreateThreadRequest = typeof OrchestratorMcpCreateThreadRequest.Type;
+
+/** One agent profile a thread can start as; its instructions stay on the server. */
+export const OrchestratorMcpAgentProfileSummary = Schema.Struct({
+  id: AgentProfileId,
+  name: TrimmedNonEmptyString,
+  archived: Schema.Boolean.annotate({
+    description:
+      "Archived profiles are listed only with includeArchived, and cannot start a thread.",
+  }),
+});
+export type OrchestratorMcpAgentProfileSummary = typeof OrchestratorMcpAgentProfileSummary.Type;
+
+export const OrchestratorMcpAgentProfilesInput = Schema.Struct({
+  includeArchived: Schema.optional(Schema.Boolean).annotate({
+    description: "Include archived profiles, which cannot start a thread. Default false.",
+  }),
+});
+export type OrchestratorMcpAgentProfilesInput = typeof OrchestratorMcpAgentProfilesInput.Type;
+
+export const OrchestratorMcpAgentProfilesResult = Schema.Struct({
+  profiles: Schema.Array(OrchestratorMcpAgentProfileSummary),
+});
+export type OrchestratorMcpAgentProfilesResult = typeof OrchestratorMcpAgentProfilesResult.Type;
 
 export const OrchestratorMcpCreateThreadsInput = Schema.Struct({
   threads: Schema.Array(OrchestratorMcpCreateThreadRequest).check(

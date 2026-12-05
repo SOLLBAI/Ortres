@@ -84,6 +84,61 @@ it.layer(layer)("TaskService parent links", (it) => {
     }),
   );
 
+  it.effect("a reopened backlog item waits for confirmation again", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const parent = yield* tasks.create({
+        id: TaskId.make("backlog-reopen"),
+        projectId,
+        title: "Reopen the backlog",
+        requiresConfirmation: true,
+      });
+      yield* tasks.create({
+        id: TaskId.make("part-reopen"),
+        projectId,
+        title: "Part to finish",
+        parentTaskId: parent.task.id,
+      });
+      yield* tasks.setStatus({
+        id: TaskId.make("part-reopen"),
+        status: "done",
+        actor: { type: "agent" },
+      });
+      const confirmed = yield* tasks.confirm({ id: parent.task.id });
+      assert.strictEqual(confirmed.task.status, "done");
+      assert.isDefined(confirmed.task.confirmedAt);
+
+      const reopened = yield* tasks.setStatus({
+        id: parent.task.id,
+        status: "todo",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(reopened.task.status, "todo");
+      assert.isUndefined(reopened.task.confirmedAt);
+      assert.strictEqual(reopened.task.rollup?.awaitingConfirmation, true);
+
+      const premature = yield* Effect.exit(
+        tasks.setStatus({
+          id: parent.task.id,
+          status: "done",
+          actor: { type: "agent" },
+        }),
+      );
+      assert.isTrue(Exit.isFailure(premature));
+      if (Exit.isFailure(premature)) {
+        const error = Cause.squash(premature.cause);
+        assert.instanceOf(error, TaskError);
+        assert.match(error.message, /waiting for the user to confirm/);
+      }
+
+      const reconfirmed = yield* tasks.confirm({ id: parent.task.id });
+      assert.strictEqual(reconfirmed.task.status, "done");
+      assert.isDefined(reconfirmed.task.confirmedAt);
+    }),
+  );
+
   it.effect("a part with a user decision flags its parent until it finishes", () =>
     Effect.gen(function* () {
       yield* runMigrations();

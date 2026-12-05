@@ -34,11 +34,15 @@ export function TeamMemberPicker({
 }) {
   const gt = useGT();
   const defaultProvider = providerOptions[0];
-  const [source, setSource] = useState<MemberSource>(agents.length > 0 ? "existing" : "harness");
+  // Only standalone agents can join a team; a member of any team is never offered.
+  const standaloneAgents = agents.filter((agent) => agent.groupId === null);
+  const [source, setSource] = useState<MemberSource>(
+    standaloneAgents.length > 0 ? "existing" : "harness",
+  );
   const [query, setQuery] = useState("");
   const [harnessId, setHarnessId] = useState(defaultProvider?.id ?? "");
   const harness = providerOptions.find((option) => option.id === harnessId) ?? defaultProvider;
-  const [harnessModel, setHarnessModel] = useState(defaultProvider?.models[0] ?? "");
+  const [harnessModel, setHarnessModel] = useState(defaultProvider?.models[0]?.slug ?? "");
   const [harnessName, setHarnessName] = useState("");
   const setMemberList = onChange;
 
@@ -46,7 +50,7 @@ export function TeamMemberPicker({
     members.flatMap((member) => (member.kind === "existing" ? [member.agentId] : [])),
   );
   const normalizedQuery = query.trim().toLowerCase();
-  const visibleAgents = agents.filter(
+  const visibleAgents = standaloneAgents.filter(
     (agent) =>
       normalizedQuery.length === 0 ||
       [agent.name, agent.role, agent.harness, agent.providerLabel]
@@ -57,6 +61,8 @@ export function TeamMemberPicker({
 
   const toggleExisting = (agent: WorkspaceAgent, checked: boolean) => {
     if (checked) {
+      // Grouped agents never join a team this way, whatever a caller passes in.
+      if (agent.groupId !== null) return;
       setMemberList([
         ...members,
         { key: `existing:${agent.id}`, kind: "existing", agentId: agent.id },
@@ -76,7 +82,7 @@ export function TeamMemberPicker({
         name: harnessName.trim() || `${harness.label} ${members.length + 1}`,
         providerInstanceId: harness.id,
         providerLabel: harness.label,
-        model: harnessModel || harness.models[0] || "",
+        model: harnessModel || harness.models[0]?.slug || "",
         index: members.length,
       }),
     ]);
@@ -119,9 +125,13 @@ export function TeamMemberPicker({
             />
           </div>
           <div className="max-h-64 overflow-y-auto p-1">
-            {agents.length === 0 ? (
+            {standaloneAgents.length === 0 ? (
               <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
-                <T>You have no agents yet. Add a harness instead.</T>
+                {agents.length === 0 ? (
+                  <T>You have no agents yet. Add a harness instead.</T>
+                ) : (
+                  <T>All your agents are already in a team. Add a harness instead.</T>
+                )}
               </p>
             ) : visibleAgents.length === 0 ? (
               <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
@@ -170,7 +180,7 @@ export function TeamMemberPicker({
                 if (value === null) return;
                 setHarnessId(value);
                 const option = providerOptions.find((candidate) => candidate.id === value);
-                setHarnessModel(option?.models[0] ?? "");
+                setHarnessModel(option?.models[0]?.slug ?? "");
               }}
             >
               <SelectTrigger size="sm">

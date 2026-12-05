@@ -352,7 +352,11 @@ export function useThreadActionMenu(input: {
               api.dialogs.confirm(
                 [
                   m(msg('Delete thread "{title}"?', { title: thread.title })),
-                  m(msg("This permanently clears conversation history for this thread.")),
+                  m(
+                    msg(
+                      "This permanently clears conversation history, removes its harness session state, and deletes its worktree when worktree cleanup allows.",
+                    ),
+                  ),
                 ].join("\n"),
                 { variant: "destructive" },
               ),

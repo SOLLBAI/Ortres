@@ -510,3 +510,68 @@ it("shows who is working above the composer, each with Stop", async () => {
   await expect.element(page.getByRole("button", { name: "Send message" })).toBeVisible();
   expect(page.getByRole("button", { name: "Stop all 2 running sessions" }).query()).toBeNull();
 });
+
+type TestMessage = {
+  readonly id: string;
+  readonly role: "user";
+  readonly text: string;
+  readonly at: string;
+  readonly recipientId: string | null;
+};
+
+const longMessages = (count: number): ReadonlyArray<TestMessage> =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `m${index + 1}`,
+    role: "user" as const,
+    text: `Message ${index + 1}`,
+    at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+    recipientId: null,
+  }));
+
+it("mounts a bounded window of a long team chat and reveals earlier messages", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const messages = longMessages(300);
+  await using screen = await render(
+    <div className="flex h-96 min-h-0 flex-col">
+      <TeamChat
+        members={[lead]}
+        leader={lead}
+        messages={messages}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+      />
+    </div>,
+  );
+
+  await expect.element(screen.getByText("Message 300", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("Message 1", { exact: true })).not.toBeInTheDocument();
+  const mounted = Array.from(document.querySelectorAll("div")).filter((element) =>
+    /^Message \d+$/.test(element.textContent ?? ""),
+  ).length;
+  expect(mounted).toBeLessThan(300);
+
+  const showEarlier = screen.getByRole("button", { name: /Show earlier messages/ });
+  await expect.element(showEarlier).toBeVisible();
+  await expect.element(screen.getByText("Message 1", { exact: true })).not.toBeInTheDocument();
+});
+
+it("offers a Load earlier messages control while older history remains", async () => {
+  const lead = createAgent({ name: "Lead" });
+  await using screen = await render(
+    <div className="flex h-96 min-h-0 flex-col">
+      <TeamChat
+        members={[lead]}
+        leader={lead}
+        messages={longMessages(40)}
+        hasOlder
+        onLoadOlder={() => new Promise(() => {})}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+      />
+    </div>,
+  );
+
+  await expect.element(screen.getByRole("button", { name: "Load earlier messages" })).toBeVisible();
+});

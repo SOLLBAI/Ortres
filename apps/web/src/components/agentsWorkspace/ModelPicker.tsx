@@ -16,24 +16,38 @@ import {
 /**
  * Model dropdown with search. A plain Select aligns its list to the trigger and keeps growing as
  * the list scrolls; a combobox has a fixed-height popup and filters long model lists quickly.
+ * `formatLabel` gives a model slug its friendly name (the value stays the slug), and `disabled`
+ * keeps the trigger read-only, e.g. while the agent behind it is working.
  */
 export function ModelPicker({
   models,
   value,
   onChange,
   placeholder,
+  formatLabel,
+  disabled = false,
+  ariaLabel,
 }: {
   models: ReadonlyArray<string>;
   value: string;
   onChange: (model: string) => void;
   placeholder?: string;
+  /** Friendly label for a model slug; defaults to the slug itself. */
+  formatLabel?: (model: string) => string;
+  disabled?: boolean;
+  /** Accessible name for the trigger; it has no visible input of its own. */
+  ariaLabel?: string;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const items = [...models];
+  const label = (model: string) => (formatLabel === undefined ? model : formatLabel(model));
   const filteredItems = needle
-    ? items.filter((model) => model.toLowerCase().includes(needle))
+    ? items.filter(
+        (model) =>
+          model.toLowerCase().includes(needle) || label(model).toLowerCase().includes(needle),
+      )
     : items;
 
   return (
@@ -41,13 +55,13 @@ export function ModelPicker({
       items={items}
       filteredItems={filteredItems}
       autoHighlight
-      itemToStringLabel={(model) => model}
+      itemToStringLabel={label}
       value={value || null}
       onOpenChange={(open) => {
         if (!open) setQuery("");
       }}
       onValueChange={(model) => {
-        if (model) onChange(model);
+        if (model && !disabled) onChange(model);
       }}
     >
       <ComboboxTrigger
@@ -57,11 +71,14 @@ export function ModelPicker({
             variant="outline"
             size="sm"
             className="w-full justify-between"
-            disabled={models.length === 0}
+            disabled={disabled || models.length === 0}
+            aria-label={ariaLabel}
           />
         }
       >
-        <span className="min-w-0 truncate">{value || placeholder || gt("Default model")}</span>
+        <span className="min-w-0 truncate">
+          {value ? label(value) : (placeholder ?? gt("Default model"))}
+        </span>
         <ChevronsUpDownIcon className="opacity-60" />
       </ComboboxTrigger>
       <ComboboxPopup align="start">
@@ -80,14 +97,15 @@ export function ModelPicker({
               <span
                 className="min-w-0 flex-1 line-clamp-2 wrap-anywhere"
                 onPointerEnter={(event) => {
-                  const label = event.currentTarget;
-                  label.title =
-                    label.scrollWidth > label.clientWidth || label.scrollHeight > label.clientHeight
+                  const display = event.currentTarget;
+                  display.title =
+                    display.scrollWidth > display.clientWidth ||
+                    display.scrollHeight > display.clientHeight
                       ? model
                       : "";
                 }}
               >
-                {model}
+                {label(model)}
               </span>
               {model === value ? <CheckIcon className="ml-auto" /> : null}
             </ComboboxItem>

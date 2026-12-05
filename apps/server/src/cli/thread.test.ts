@@ -181,6 +181,7 @@ it.effect(
           port: 3_773,
         }),
       });
+      let launchedArgs: Record<string, unknown> | undefined;
       using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
         Effect.succeed({
           call: (tool, args) => {
@@ -188,6 +189,7 @@ it.effect(
               case "t3_project_list":
                 return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
               case "t3_thread_launch":
+                launchedArgs = args as Record<string, unknown>;
                 return Effect.succeed({
                   structuredContent: { threadId, projectId: args.projectId, runId: null },
                 });
@@ -214,12 +216,15 @@ it.effect(
           identifier,
           "Inspect this project",
           "--json",
+          "--profile",
+          "reviewer",
           "--base-dir",
           baseDir,
         ]).pipe(
           Effect.provideService(HostProcess.HomeDirectory, home),
           Effect.provideService(HostProcess.WorkingDirectory, cwd),
         );
+        assert.strictEqual(launchedArgs?.agentProfile, "reviewer", identifier);
         assert.strictEqual(
           (yield* TestConsole.logLines).at(-1),
           JSON.stringify({ threadId, projectId: expectedProjectId, runId: null }),

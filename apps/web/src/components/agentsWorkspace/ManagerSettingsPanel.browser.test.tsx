@@ -43,8 +43,19 @@ it("lets the team choose how a stopped member is got going again", async () => {
         }}
         onChange={onChange}
         providers={[
-          { id: "codex", label: "Codex", models: ["gpt-5", "gpt-5-mini"] },
-          { id: "kilo", label: "Kilo", models: ["sonnet"] },
+          {
+            id: "codex",
+            label: "Codex",
+            models: [
+              { slug: "gpt-5", name: "gpt-5", isCustom: false },
+              { slug: "gpt-5-mini", name: "gpt-5-mini", isCustom: false },
+            ],
+          },
+          {
+            id: "kilo",
+            label: "Kilo",
+            models: [{ slug: "sonnet", name: "sonnet", isCustom: false }],
+          },
         ]}
       />
     </div>,

@@ -23,6 +23,11 @@ import {
   startAgents,
   workspaceStats,
 } from "./orchestration";
+import {
+  canChangeAgentModel,
+  updateAgentModelInWorkspace,
+  type AgentModelChange,
+} from "./agentModelLock";
 import { canAgentMessage } from "./workspaceChat";
 import {
   type AgentsWorkspaceState,
@@ -69,6 +74,12 @@ import { managerSettings } from "./managerPackage";
 import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
 import { applyMermaidWorkflow, extractMermaidBlock } from "./workflowMermaid";
 import {
+  addWorkflowEdgeToState,
+  removeWorkflowEdgeFromState,
+  updateWorkflowEdgeInState,
+} from "./workflowEdits";
+import { teamWorkflowLockReasonForGroup } from "./workflowLock";
+import {
   managerWakes,
   queueDispatch,
   queuedTaskText,
@@ -95,6 +106,7 @@ import {
   mergeTeamWorkspaceFromServer,
   newerWorkspace,
 } from "./teamWorkspaceSync";
+import { INITIAL_MESSAGE_PAGE, OLDER_MESSAGE_PAGE } from "./messagePaging";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
   addAgentToWorkspace,
@@ -136,11 +148,17 @@ export function useAgentsWorkspace(input: {
     loadWorkspace(input.projectId, input.workspaceRoot),
   );
   const [serverReady, setServerReady] = useState(false);
+  /** Conversations whose server history has messages older than the page the browser holds. */
+  const [olderConversations, setOlderConversations] = useState<ReadonlySet<string>>(new Set());
+  const olderConversationsRef = useRef(olderConversations);
   const initialState = useRef(state);
   const stateRef = useRef(state);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+  useEffect(() => {
+    olderConversationsRef.current = olderConversations;
+  }, [olderConversations]);
   const getTeamWorkspace = useAtomCommand(serverEnvironment.getTeamWorkspace, {
     reportFailure: false,
   });
@@ -291,11 +309,16 @@ export function useAgentsWorkspace(input: {
     async (reapply?: (state: AgentsWorkspaceState) => AgentsWorkspaceState) => {
       const result = await getTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never },
+        input: {
+          projectId: input.projectId as never,
+          messagesPerConversation: INITIAL_MESSAGE_PAGE,
+        },
       });
       if (result._tag !== "Success" || result.value.state === null) return;
       const remote = parseWorkspaceState(result.value.state, input.projectId);
       if (remote === null) return;
+      const older = result.value.olderMessages ?? [];
+      if (older.length > 0) setOlderConversations((current) => new Set([...current, ...older]));
       setState((current) => {
         const merged = mergeTeamWorkspaceFromServer(current, remote);
         return reapply === undefined ? merged : reapply(merged);
@@ -310,7 +333,10 @@ export function useAgentsWorkspace(input: {
     void (async () => {
       const result = await getTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never },
+        input: {
+          projectId: input.projectId as never,
+          messagesPerConversation: INITIAL_MESSAGE_PAGE,
+        },
       });
       if (cancelled) return;
       if (result._tag === "Success" && result.value.state !== null) {
@@ -323,6 +349,7 @@ export function useAgentsWorkspace(input: {
           setState((current) =>
             current === initialState.current ? newerWorkspace(current, ready) : current,
           );
+          setOlderConversations(new Set(result.value.olderMessages ?? []));
         }
       } else if (result._tag === "Success") {
         void saveTeamWorkspaceRef.current({
@@ -354,7 +381,10 @@ export function useAgentsWorkspace(input: {
         if (managerTurnRunning(state)) {
           const result = await getTeamWorkspaceRef.current({
             environmentId: input.environmentId as never,
-            input: { projectId: input.projectId as never },
+            input: {
+              projectId: input.projectId as never,
+              messagesPerConversation: INITIAL_MESSAGE_PAGE,
+            },
           });
           const remote =
             result._tag === "Success" && result.value.state !== null
@@ -433,11 +463,37 @@ export function useAgentsWorkspace(input: {
   }, [input.environmentId, input.projectId]);
 
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
-    const next = updateAgentInWorkspace(stateRef.current, id, patch);
-    if (next === stateRef.current) return next;
+    const current = stateRef.current;
+    // A model change rides the same idle lock as the session picker, so no caller can swap the
+    // model of an agent that started working; patches that keep the model, and unrelated fields
+    // such as x/y, favorite or workflow, go through as before.
+    if (
+      patch.model !== undefined &&
+      patch.model !== current.agents.find((candidate) => candidate.id === id)?.model
+    ) {
+      const agent = current.agents.find((candidate) => candidate.id === id);
+      if (agent === undefined || !canChangeAgentModel(agent, current.tasks)) return current;
+    }
+    const next = updateAgentInWorkspace(current, id, patch);
+    if (next === current) return next;
     stateRef.current = next;
     setState(next);
     return next;
+  }, []);
+
+  /**
+   * Changes one agent's model from its session. The idle lock lives in the shared mutation, not
+   * in the picker: a picker left open while the agent starts working comes back refused, and the
+   * agent keeps the model it is running on.
+   */
+  const updateAgentModel = useCallback((id: string, model: string): AgentModelChange => {
+    const current = stateRef.current;
+    const { state: next, change } = updateAgentModelInWorkspace(current, id, model);
+    if (next !== current) {
+      stateRef.current = next;
+      setState(next);
+    }
+    return change;
   }, []);
 
   const addAgent = useCallback(
@@ -513,39 +569,17 @@ export function useAgentsWorkspace(input: {
       kind: EdgeKind = "delegation",
       condition: EdgeCondition = "always",
     ) => {
-      if (source === target) return;
-      setState((current) => {
-        if (
-          current.edges.some(
-            (edge) => edge.source === source && edge.target === target && edge.kind === kind,
-          )
-        ) {
-          return current;
-        }
-        return {
-          ...current,
-          edges: [...current.edges, { id: newId(), source, target, kind, condition }],
-          updatedAt: nowIso(),
-        };
-      });
+      setState((current) => addWorkflowEdgeToState(current, { source, target, kind, condition }));
     },
     [],
   );
 
   const updateEdge = useCallback((id: string, patch: Partial<WorkspaceEdge>) => {
-    setState((current) => ({
-      ...current,
-      edges: current.edges.map((edge) => (edge.id === id ? { ...edge, ...patch } : edge)),
-      updatedAt: nowIso(),
-    }));
+    setState((current) => updateWorkflowEdgeInState(current, id, patch));
   }, []);
 
   const removeEdge = useCallback((id: string) => {
-    setState((current) => ({
-      ...current,
-      edges: current.edges.filter((edge) => edge.id !== id),
-      updatedAt: nowIso(),
-    }));
+    setState((current) => removeWorkflowEdgeFromState(current, id));
   }, []);
 
   const groupAgents = useCallback((ids: ReadonlyArray<string>, name: string, color: string) => {
@@ -1294,12 +1328,14 @@ export function useAgentsWorkspace(input: {
           code === null
             ? undefined
             : (merged) =>
-                applyMermaidWorkflow(merged, {
-                  groupId: request.groupId,
-                  parentId: request.agentId,
-                  code,
-                  harness: harness ?? null,
-                }),
+                teamWorkflowLockReasonForGroup(merged, request.groupId) === null
+                  ? applyMermaidWorkflow(merged, {
+                      groupId: request.groupId,
+                      parentId: request.agentId,
+                      code,
+                      harness: harness ?? null,
+                    })
+                  : merged,
         );
       }
       const known = new Set(current.tasks.map((task) => task.id));
@@ -1420,8 +1456,10 @@ export function useAgentsWorkspace(input: {
   const addTeam = useCallback(
     (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
       const group = input.group;
-      const memberIds = new Set(input.agents.map((agent) => agent.id));
-      setState((current) => addTeamToState(current, group, input.agents, input.leaderId));
+      // Already-grouped agents are dropped: this flow must never move an agent out of its team.
+      const joining = input.agents.filter((agent) => agent.groupId === null);
+      const memberIds = new Set(joining.map((agent) => agent.id));
+      setState((current) => addTeamToState(current, group, joining, input.leaderId));
       setSelectedIds(new Set(memberIds));
       setActiveAgentId(input.leaderId);
     },
@@ -1433,6 +1471,17 @@ export function useAgentsWorkspace(input: {
     setState((current) => {
       const proposal = (current.proposals ?? []).find((candidate) => candidate.id === proposalId);
       if (proposal === undefined) return current;
+      if (proposal.kind === "workflow") {
+        const groupId =
+          current.agents.find((agent) => agent.id === proposal.createdBy)?.groupId ??
+          proposal.agents
+            .map((agent) => current.agents.find((candidate) => candidate.id === agent.id)?.groupId)
+            .find((id) => id != null) ??
+          null;
+        if (groupId !== null && teamWorkflowLockReasonForGroup(current, groupId) !== null) {
+          return current;
+        }
+      }
       const applied =
         proposal.kind === "tasks"
           ? applyTaskPlanProposal(current, proposal.tasks)
@@ -1457,6 +1506,64 @@ export function useAgentsWorkspace(input: {
     );
   }, []);
 
+  const hasOlderMessages = useCallback(
+    (conversationId: string) => olderConversations.has(conversationId),
+    [olderConversations],
+  );
+
+  /**
+   * Fetches the page before the earliest loaded message and puts it in front of the conversation.
+   * The server keeps the full history; the browser only carries the pages it has read.
+   */
+  const loadOlderMessages = useCallback(
+    async (conversationId: string) => {
+      if (!olderConversationsRef.current.has(conversationId)) return;
+      const loaded = stateRef.current.messages[conversationId] ?? [];
+      const before = loaded[0]?.id;
+      if (before === undefined) return;
+      const result = await getTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: {
+          projectId: input.projectId as never,
+          messagesWindow: { conversationId, before, limit: OLDER_MESSAGE_PAGE },
+        },
+      });
+      if (result._tag !== "Success" || result.value.state === null) return;
+      const parsed = parseWorkspaceState(result.value.state, input.projectId);
+      const page = parsed?.messages[conversationId] ?? [];
+      if (page.length === 0) {
+        setOlderConversations((current) => {
+          const next = new Set(current);
+          next.delete(conversationId);
+          return next;
+        });
+        return;
+      }
+      setState((current) => {
+        const existing = current.messages[conversationId] ?? [];
+        const known = new Set(existing.map((message) => message.id));
+        const older = page.filter((message) => !known.has(message.id));
+        if (older.length === 0) return current;
+        return {
+          ...current,
+          messages: { ...current.messages, [conversationId]: [...older, ...existing] },
+          updatedAt: nowIso(),
+        };
+      });
+      const hasMore =
+        result.value.olderMessages !== undefined
+          ? result.value.olderMessages.includes(conversationId)
+          : page.length >= OLDER_MESSAGE_PAGE;
+      setOlderConversations((current) => {
+        const next = new Set(current);
+        if (hasMore) next.add(conversationId);
+        else next.delete(conversationId);
+        return next;
+      });
+    },
+    [input.environmentId, input.projectId],
+  );
+
   return {
     state,
     stats,
@@ -1472,6 +1579,7 @@ export function useAgentsWorkspace(input: {
     setShowDependenciesOnly,
     setState,
     updateAgent,
+    updateAgentModel,
     saveNow,
     addAgent,
     removeAgents,
@@ -1501,6 +1609,8 @@ export function useAgentsWorkspace(input: {
     stopGroupRequest,
     approveProposal,
     rejectProposal,
+    hasOlderMessages,
+    loadOlderMessages,
     addTeam,
     pause: () => setState((current) => pauseAgents(current)),
     resume: () => setState((current) => resumeAgents(current)),
