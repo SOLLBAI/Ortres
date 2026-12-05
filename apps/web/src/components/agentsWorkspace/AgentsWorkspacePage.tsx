@@ -1103,10 +1103,6 @@ export function WorkflowCanvasPanel({
       onDeleteEdge={workspace.removeEdge}
       onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
       onOpenAgent={onOpenAgent}
-      onPauseAgent={(id) => workspace.updateAgent(id, { status: "paused" })}
-      onRunAgent={(id) => {
-        workspace.setState((current) => startAgents(current, [id]));
-      }}
       onSelect={workspace.toggleSelected}
       onSetViewport={workspace.setViewport}
       onToggleGroup={(id) => {

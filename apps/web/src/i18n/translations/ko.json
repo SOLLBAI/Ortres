@@ -3336,8 +3336,6 @@
   "78afe8f657a424b5": "이 환경에서 사용량을 보고할 수 없습니다.",
   "7e007018635dcd2b": "이 연결로는 스레드나 프로젝트를 변경할 수 없습니다.",
   "11c63f243845fc87": "No specialization yet.",
-  "7797d405045305f8": "Run {agent}",
-  "f7750b1f9033a277": "Pause {agent}",
   "688f24bbe8cf8cf7": "Inspect {agent}",
   "eda1bba389899af6": "Configure {agent}",
   "f8c000234998e368": "Connect from {agent}",

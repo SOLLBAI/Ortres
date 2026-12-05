@@ -15,7 +15,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
-import { startAgents } from "./orchestration";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
 import { visibleWorkspaceState } from "./teamDeletion";
 
@@ -161,8 +160,6 @@ export function LegacyWorkflowDesigner() {
             workspace.selectOnly(id);
             workspace.setInspectorTab("chat");
           }}
-          onPauseAgent={(id) => workspace.updateAgent(id, { status: "paused" })}
-          onRunAgent={(id) => workspace.setState((current) => startAgents(current, [id]))}
           onSelect={workspace.toggleSelected}
           onSetViewport={workspace.setViewport}
           onToggleGroup={(id) => {

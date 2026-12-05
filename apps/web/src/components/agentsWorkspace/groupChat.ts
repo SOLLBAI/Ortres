@@ -697,7 +697,7 @@ export type SessionTurnOutcome =
       readonly silent: boolean;
       /** Its team_queue_* calls, in order. */
       readonly queueOps: ReadonlyArray<QueueOp>;
-      /** The run is still going but looping (see SILENT_LOOP): settle it and stop the run. */
+      /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
       readonly stopRun?: true;
     }
   | { readonly kind: "failed"; readonly status: string; readonly text: string };
@@ -720,6 +720,31 @@ function silentCalls(view: SessionTurnView, runId: string): number {
   ).length;
 }
 
+const QUEUE_TOOL_NAME = /(?:^|\.|__|t3-code_)team_queue_(?:add|edit|remove|send)$/i;
+const TOOL_ITEMS = new Set([
+  "dynamic_tool",
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+]);
+
+/**
+ * Whether the run kept working after handing out tasks: another tool call after an accepted
+ * team_handoff, other than queueing the rest or team_silent. Hand-offs go out only when the turn
+ * ends, so a manager that goes on re-reading and handing out again never sends anything.
+ */
+function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
+  let handedOut = false;
+  for (const item of view.turnItems ?? []) {
+    if (item.runId !== runId || !TOOL_ITEMS.has(item.type) || item.status === "failed") continue;
+    const name = item.toolName ?? "";
+    if (handedOut && !QUEUE_TOOL_NAME.test(name) && !SILENT_TOOL.test(name)) return true;
+    if (item.type === "dynamic_tool" && HANDOFF_TOOL.test(name)) handedOut = true;
+  }
+  return false;
+}
+
 /** Whether the run made a team_silent call the server accepted. */
 function runIsSilent(view: SessionTurnView, runId: string): boolean {
   return silentCalls(view, runId) > 0;
@@ -729,6 +754,8 @@ function runIsSilent(view: SessionTurnView, runId: string): boolean {
 // times in 30 minutes, because its harness gives the model another step after every tool call.
 // A second call means the turn is over, so the team chat ends it.
 const SILENT_LOOP = 2;
+// From another run: a manager handed out five issues, then read all six again and handed them
+// out again, four times in 16 minutes; nothing went out, since hand-offs wait for the turn's end.
 
 const asHandoff = (value: unknown): ReadonlyArray<TeamHandoff> => {
   const entry = value as { readonly to?: unknown; readonly task?: unknown } | null;
@@ -792,6 +819,21 @@ export function sessionTurnOutcome(
       text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
       handoffs: runHandoffs(view, run.id),
       silent: true,
+      queueOps: runQueueOps(view, run.id),
+      stopRun: true,
+    };
+  }
+  if (
+    run.status !== "completed" &&
+    !SESSION_RUN_FAILED.has(run.status) &&
+    workAfterHandoff(view, run.id)
+  ) {
+    // Ended here, the first batch goes out (one task per member) and the run stops.
+    return {
+      kind: "answered",
+      text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
+      handoffs: runHandoffs(view, run.id),
+      silent: runIsSilent(view, run.id),
       queueOps: runQueueOps(view, run.id),
       stopRun: true,
     };
