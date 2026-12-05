@@ -69,6 +69,12 @@ import { managerSettings } from "./managerPackage";
 import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
 import { applyMermaidWorkflow, extractMermaidBlock } from "./workflowMermaid";
 import {
+  addWorkflowEdgeToState,
+  removeWorkflowEdgeFromState,
+  updateWorkflowEdgeInState,
+} from "./workflowEdits";
+import { teamWorkflowLockReasonForGroup } from "./workflowLock";
+import {
   managerWakes,
   queueDispatch,
   queuedTaskText,
@@ -513,39 +519,17 @@ export function useAgentsWorkspace(input: {
       kind: EdgeKind = "delegation",
       condition: EdgeCondition = "always",
     ) => {
-      if (source === target) return;
-      setState((current) => {
-        if (
-          current.edges.some(
-            (edge) => edge.source === source && edge.target === target && edge.kind === kind,
-          )
-        ) {
-          return current;
-        }
-        return {
-          ...current,
-          edges: [...current.edges, { id: newId(), source, target, kind, condition }],
-          updatedAt: nowIso(),
-        };
-      });
+      setState((current) => addWorkflowEdgeToState(current, { source, target, kind, condition }));
     },
     [],
   );
 
   const updateEdge = useCallback((id: string, patch: Partial<WorkspaceEdge>) => {
-    setState((current) => ({
-      ...current,
-      edges: current.edges.map((edge) => (edge.id === id ? { ...edge, ...patch } : edge)),
-      updatedAt: nowIso(),
-    }));
+    setState((current) => updateWorkflowEdgeInState(current, id, patch));
   }, []);
 
   const removeEdge = useCallback((id: string) => {
-    setState((current) => ({
-      ...current,
-      edges: current.edges.filter((edge) => edge.id !== id),
-      updatedAt: nowIso(),
-    }));
+    setState((current) => removeWorkflowEdgeFromState(current, id));
   }, []);
 
   const groupAgents = useCallback((ids: ReadonlyArray<string>, name: string, color: string) => {
@@ -1294,12 +1278,14 @@ export function useAgentsWorkspace(input: {
           code === null
             ? undefined
             : (merged) =>
-                applyMermaidWorkflow(merged, {
-                  groupId: request.groupId,
-                  parentId: request.agentId,
-                  code,
-                  harness: harness ?? null,
-                }),
+                teamWorkflowLockReasonForGroup(merged, request.groupId) === null
+                  ? applyMermaidWorkflow(merged, {
+                      groupId: request.groupId,
+                      parentId: request.agentId,
+                      code,
+                      harness: harness ?? null,
+                    })
+                  : merged,
         );
       }
       const known = new Set(current.tasks.map((task) => task.id));
@@ -1435,6 +1421,17 @@ export function useAgentsWorkspace(input: {
     setState((current) => {
       const proposal = (current.proposals ?? []).find((candidate) => candidate.id === proposalId);
       if (proposal === undefined) return current;
+      if (proposal.kind === "workflow") {
+        const groupId =
+          current.agents.find((agent) => agent.id === proposal.createdBy)?.groupId ??
+          proposal.agents
+            .map((agent) => current.agents.find((candidate) => candidate.id === agent.id)?.groupId)
+            .find((id) => id != null) ??
+          null;
+        if (groupId !== null && teamWorkflowLockReasonForGroup(current, groupId) !== null) {
+          return current;
+        }
+      }
       const applied =
         proposal.kind === "tasks"
           ? applyTaskPlanProposal(current, proposal.tasks)

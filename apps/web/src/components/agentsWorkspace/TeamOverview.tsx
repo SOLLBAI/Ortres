@@ -13,7 +13,7 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useId } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
@@ -158,6 +158,7 @@ export function TeamOverview({
   onUpdateGroup,
   onAddMembers,
   onDesignWorkflow,
+  workflowLockReason = null,
   onDissolveTeam,
   onRemoveFromTeam,
   onDelete,
@@ -185,6 +186,8 @@ export function TeamOverview({
   onAddMembers?: (() => void) | undefined;
   /** Opens the drag-and-drop workflow designer for this team. */
   onDesignWorkflow?: (() => void) | undefined;
+  /** Why the workflow cannot be edited while the team works; null when it can. */
+  workflowLockReason?: string | null;
   /** Disbands this team; its agents stay in the workspace as specialists. */
   onDissolveTeam?: (() => void) | undefined;
   /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
@@ -196,6 +199,7 @@ export function TeamOverview({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const workflowLockId = useId();
   const confirmRemoveFromTeam = (member: WorkspaceAgent) => {
     const confirmation = requestConfirmDialog(
       gt(
@@ -465,10 +469,28 @@ export function TeamOverview({
             ) : (
               <div className="space-y-3 px-2 pb-3">
                 {readOnly || onDesignWorkflow === undefined ? null : (
-                  <Button size="sm" variant="outline" className="w-full" onClick={onDesignWorkflow}>
-                    <WorkflowIcon className="size-3.5" />
-                    <T>Design workflow</T>
-                  </Button>
+                  <div className="space-y-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full"
+                      disabled={workflowLockReason !== null}
+                      aria-describedby={workflowLockReason === null ? undefined : workflowLockId}
+                      title={workflowLockReason === null ? undefined : messages(workflowLockReason)}
+                      onClick={onDesignWorkflow}
+                    >
+                      <WorkflowIcon className="size-3.5" />
+                      <T>Design workflow</T>
+                    </Button>
+                    {workflowLockReason === null ? null : (
+                      <p
+                        id={workflowLockId}
+                        className="px-1 text-3xs leading-relaxed text-muted-foreground"
+                      >
+                        {messages(workflowLockReason)}
+                      </p>
+                    )}
+                  </div>
                 )}
                 <div className="space-y-1">
                   {edges.map((edge) => {
