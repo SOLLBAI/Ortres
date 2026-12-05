@@ -955,6 +955,10 @@ const threadStartCommand = Command.make("start", {
     Flag.withDescription("Branch name for the new worktree."),
     Flag.optional,
   ),
+  profile: Flag.String("profile").pipe(
+    Flag.withDescription("Agent profile id to start the thread as. t3_agent_profiles lists them."),
+    Flag.optional,
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -983,6 +987,7 @@ const threadStartCommand = Command.make("start", {
               ...output,
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               ...(modelSelection === undefined ? {} : { modelSelection }),
+              ...(Option.isNone(flags.profile) ? {} : { agentProfile: flags.profile.value }),
             },
             ThreadLaunchResult,
           );
