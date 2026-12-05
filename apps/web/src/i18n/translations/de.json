@@ -12414,7 +12414,7 @@
   "7295ef78b7179bef": "Bereinigung auf {label} fehlgeschlagen",
   "fa9ff87775b5fecc": "Bereinigung auf {label} konnte nicht ausgeführt werden",
   "e34367e495289538": "Bereinigung",
-  "9f0ff9f8f6205221": "Schalte eine Bereinigungsregel ein, um das zu nutzen.",
+  "0362db41f580f0aa": "Delete now removes worktrees that no session owns and have no local changes.",
   "2a83c8767b3e1918": "Wird gelöscht…",
   "527a2b6d78ecd186": "Letzte Ausführung",
   "1c2aff0e7746630f": "Aktualisiere die ausgewählten Umgebungen, um die Speicherbereinigung zu nutzen, oder wähle einen Rechner, der sie unterstützt.",

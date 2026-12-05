@@ -12373,7 +12373,7 @@
   "7295ef78b7179bef": "{label}에서 정리에 실패했습니다",
   "fa9ff87775b5fecc": "{label}에서 정리를 실행할 수 없습니다",
   "e34367e495289538": "정리",
-  "9f0ff9f8f6205221": "이 기능을 사용하려면 정리 규칙을 켜세요.",
+  "0362db41f580f0aa": "Delete now removes worktrees that no session owns and have no local changes.",
   "2a83c8767b3e1918": "삭제 중…",
   "527a2b6d78ecd186": "마지막 실행",
   "1c2aff0e7746630f": "저장 공간 정리를 사용하려면 선택한 환경을 업데이트하거나 이를 지원하는 머신을 선택하세요.",
