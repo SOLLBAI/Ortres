@@ -33,6 +33,8 @@ export interface ManagerSettings {
   readonly retryStopped: number;
   /** Models to switch a member to, in order, when continuing does not get it going again. */
   readonly backupModels: ReadonlyArray<BackupModel>;
+  /** A manager's plans and workflows wait for the user before they are applied. */
+  readonly requireApproval: boolean;
 }
 
 export const MANAGER_DEFAULTS: ManagerSettings = {
@@ -44,6 +46,7 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   memberWorktrees: true,
   retryStopped: 1,
   backupModels: [],
+  requireApproval: false,
 };
 
 export const HANDOFF_LIMIT_CHOICES: ReadonlyArray<number> = [3, 6, 10];
@@ -77,6 +80,7 @@ export function managerSettings(
     | "memberWorktrees"
     | "retryStopped"
     | "backupModels"
+    | "requireApproval"
   >,
 ): ManagerSettings {
   const limit = group.handoffLimit;
@@ -100,5 +104,6 @@ export function managerSettings(
         ? MANAGER_DEFAULTS.retryStopped
         : retries,
     backupModels: group.backupModels ?? MANAGER_DEFAULTS.backupModels,
+    requireApproval: group.requireApproval ?? MANAGER_DEFAULTS.requireApproval,
   };
 }

@@ -1,0 +1,670 @@
+import {
+  buildTeamBrief,
+  memberAllowedContacts,
+  validateTaskPlan,
+  type TaskPlanIssue,
+  type TaskPlanItem,
+  type TeamBrief,
+  type TeamBriefTask,
+  type TeamBriefTodo,
+  type TeamEdgeKind,
+  type TeamMemberStatus,
+} from "@t3tools/shared/teamPlanning";
+import {
+  delegationManagers,
+  layoutWorkflowNodes,
+  planMermaidWorkflow,
+  validateWorkflow,
+  workflowToMermaid,
+  type WorkflowEdgeCondition,
+  type WorkflowEdgeKind,
+} from "@t3tools/shared/teamWorkflow";
+
+export interface TeamDocumentAgent {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly specialization?: string;
+  readonly providerInstanceId: string;
+  readonly providerLabel?: string;
+  readonly harness: string;
+  readonly model: string;
+  readonly skills: ReadonlyArray<string>;
+  readonly mcpTools?: ReadonlyArray<string>;
+  readonly status: TeamMemberStatus;
+  readonly currentTask: string;
+  readonly progress: number;
+  readonly parentId: string | null;
+  readonly groupId: string | null;
+  readonly threadId?: string;
+  readonly instructions: string;
+  readonly maxDelegationDepth: number;
+  readonly executionMode: string;
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface TeamDocumentGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly leaderId?: string | null;
+  readonly deputyId?: string | null;
+  readonly ownerIsUser?: boolean;
+  readonly requireApproval?: boolean;
+  readonly maxDelegationDepth?: number;
+}
+
+export interface TeamDocumentEdge {
+  readonly id: string;
+  readonly source: string;
+  readonly target: string;
+  readonly kind: TeamEdgeKind;
+  readonly condition: WorkflowEdgeCondition;
+  readonly maxLoops?: number;
+}
+
+export interface TeamDocumentTask {
+  readonly id: string;
+  readonly agentId: string;
+  readonly title: string;
+  readonly description?: string;
+  readonly status: "queued" | "running" | "completed" | "failed";
+  readonly progress: number;
+  readonly startedAt: string;
+  readonly finishedAt: string | null;
+  readonly result: string;
+  readonly assignedBy?: string;
+  readonly depth?: number;
+  readonly parentTaskId?: string;
+  readonly dependsOn?: ReadonlyArray<string>;
+  readonly expectedOutput?: string;
+  readonly parentTodoId?: string;
+}
+
+export interface TeamTaskPlanProposal {
+  readonly id: string;
+  readonly kind: "tasks";
+  readonly createdBy: string;
+  readonly createdAt: string;
+  readonly summary: string;
+  readonly goal?: string;
+  readonly signature: string;
+  readonly tasks: ReadonlyArray<TeamDocumentTask>;
+}
+
+export interface TeamWorkflowProposal {
+  readonly id: string;
+  readonly kind: "workflow";
+  readonly createdBy: string;
+  readonly createdAt: string;
+  readonly summary: string;
+  readonly mermaid: string;
+  readonly signature: string;
+  readonly edges: ReadonlyArray<TeamDocumentEdge>;
+  readonly agents: ReadonlyArray<{
+    readonly id: string;
+    readonly parentId: string | null;
+    readonly instructions?: string;
+    readonly x: number;
+    readonly y: number;
+  }>;
+}
+
+export type TeamProposal = TeamTaskPlanProposal | TeamWorkflowProposal;
+
+export interface TeamDocument {
+  readonly version?: number;
+  readonly projectId?: string;
+  readonly agents: ReadonlyArray<TeamDocumentAgent>;
+  readonly edges: ReadonlyArray<TeamDocumentEdge>;
+  readonly groups: ReadonlyArray<TeamDocumentGroup>;
+  readonly tasks: ReadonlyArray<TeamDocumentTask>;
+  readonly proposals?: ReadonlyArray<TeamProposal>;
+  readonly messages?: Readonly<Record<string, unknown>>;
+  readonly events?: ReadonlyArray<unknown>;
+  readonly viewport?: unknown;
+  readonly updatedAt: string;
+  readonly [key: string]: unknown;
+}
+
+export function parseTeamDocument(raw: string | null): TeamDocument | null {
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !Array.isArray((parsed as { agents?: unknown }).agents) ||
+      !Array.isArray((parsed as { edges?: unknown }).edges) ||
+      !Array.isArray((parsed as { groups?: unknown }).groups) ||
+      !Array.isArray((parsed as { tasks?: unknown }).tasks)
+    ) {
+      return null;
+    }
+    return parsed as TeamDocument;
+  } catch {
+    return null;
+  }
+}
+
+export function withUpdatedAt(doc: TeamDocument, at: string): TeamDocument {
+  return { ...doc, updatedAt: at };
+}
+
+export function membersOf(doc: TeamDocument, groupId: string): ReadonlyArray<TeamDocumentAgent> {
+  return doc.agents.filter((agent) => agent.groupId === groupId);
+}
+
+export function groupOf(doc: TeamDocument, groupId: string): TeamDocumentGroup | null {
+  return doc.groups.find((group) => group.id === groupId) ?? null;
+}
+
+export function managerIdOf(group: TeamDocumentGroup): string | null {
+  return group.deputyId ?? group.leaderId ?? null;
+}
+
+export function isManager(group: TeamDocumentGroup, memberId: string): boolean {
+  return managerIdOf(group) === memberId;
+}
+
+/** The workspace agent whose harness session is this thread, if it belongs to a team. */
+export function memberForThread(
+  doc: TeamDocument,
+  threadId: string,
+): { readonly agent: TeamDocumentAgent; readonly group: TeamDocumentGroup } | null {
+  const agent = doc.agents.find((candidate) => candidate.threadId === threadId);
+  if (agent === undefined || agent.groupId === null) return null;
+  const group = groupOf(doc, agent.groupId);
+  return group === null ? null : { agent, group };
+}
+
+export function allowedContactsOf(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  memberId: string,
+): ReadonlyArray<string> {
+  const managerId = managerIdOf(group);
+  if (managerId === null) return [];
+  return memberAllowedContacts({
+    memberId,
+    managerId,
+    members: membersOf(doc, group.id),
+    edges: doc.edges.filter(
+      (edge) =>
+        edge.source === memberId && (edge.kind === "delegation" || edge.kind === "communication"),
+    ),
+  });
+}
+
+function tasksOfTeam(doc: TeamDocument, groupId: string): ReadonlyArray<TeamBriefTask> {
+  const memberIds = new Set(membersOf(doc, groupId).map((member) => member.id));
+  return doc.tasks
+    .filter((task) => memberIds.has(task.agentId))
+    .map((task) => ({
+      id: task.id,
+      title: task.title,
+      status: task.status,
+      assigneeId: task.agentId,
+      ...(task.parentTodoId === undefined ? {} : { parentTodoId: task.parentTodoId }),
+    }));
+}
+
+export function buildBrief(input: {
+  readonly doc: TeamDocument;
+  readonly group: TeamDocumentGroup;
+  readonly todos: ReadonlyArray<TeamBriefTodo>;
+}): TeamBrief {
+  const { doc, group } = input;
+  const members = membersOf(doc, group.id);
+  const managerId = managerIdOf(group) ?? members[0]?.id ?? "";
+  const manager = members.find((member) => member.id === managerId);
+  const edges = doc.edges.filter(
+    (edge) =>
+      members.some((member) => member.id === edge.source) &&
+      members.some((member) => member.id === edge.target),
+  );
+  const workflowAgents = members.map((member) => ({
+    id: member.id,
+    name: member.name,
+    instructions: member.instructions,
+  }));
+  const validationIssues = validateWorkflow(
+    members.map((member) => ({
+      id: member.id,
+      parentId: member.parentId,
+      providerInstanceId: member.providerInstanceId,
+      harness: member.harness,
+    })),
+    edges,
+    managerId,
+  ).map(
+    (issue) =>
+      `${issue.code}: ${issue.agentIds
+        .map((id) => members.find((member) => member.id === id)?.name ?? id)
+        .join(", ")}`,
+  );
+  return buildTeamBrief({
+    team: {
+      id: group.id,
+      name: group.name,
+      ...(group.description === undefined ? {} : { description: group.description }),
+      ownerIsUser: group.ownerIsUser === true,
+      managerId,
+    },
+    members: members.map((member) => ({
+      id: member.id,
+      name: member.name,
+      role: member.role,
+      ...(member.specialization === undefined ? {} : { specialization: member.specialization }),
+      ...(member.providerLabel === undefined ? {} : { providerLabel: member.providerLabel }),
+      ...(member.harness === "" ? {} : { harness: member.harness }),
+      ...(member.model === "" ? {} : { model: member.model }),
+      skills: member.skills,
+      status: member.status,
+      ...(member.currentTask === "" ? {} : { currentTask: member.currentTask }),
+      ...(member.progress === 0 ? {} : { progress: member.progress }),
+    })),
+    edges: edges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      kind: edge.kind as TeamEdgeKind,
+      condition: edge.condition,
+      ...(edge.maxLoops === undefined ? {} : { maxLoops: edge.maxLoops }),
+    })),
+    tasks: tasksOfTeam(doc, group.id),
+    todos: input.todos,
+    workflowMermaid: workflowToMermaid(workflowAgents, edges),
+    validationIssues,
+    constraints: {
+      maxDelegationDepth: group.maxDelegationDepth ?? manager?.maxDelegationDepth ?? 3,
+      executionMode: manager?.executionMode ?? "manual",
+      approvalRequired: group.requireApproval === true,
+    },
+  });
+}
+
+/** A member's own picture: itself, its tasks, and whom it may work with. */
+export function buildMemberBrief(input: {
+  readonly doc: TeamDocument;
+  readonly group: TeamDocumentGroup;
+  readonly memberId: string;
+}) {
+  const member = input.doc.agents.find((agent) => agent.id === input.memberId);
+  if (member === undefined) return null;
+  const contacts = allowedContactsOf(input.doc, input.group, member.id);
+  const contactSet = new Set(contacts);
+  return {
+    team: {
+      id: input.group.id,
+      name: input.group.name,
+      ...(input.group.description === undefined ? {} : { description: input.group.description }),
+      ownerIsUser: input.group.ownerIsUser === true,
+      managerId: managerIdOf(input.group) ?? "",
+    },
+    member: {
+      id: member.id,
+      name: member.name,
+      role: member.role,
+      ...(member.specialization === undefined ? {} : { specialization: member.specialization }),
+      skills: member.skills,
+      status: member.status,
+      ...(member.currentTask === "" ? {} : { currentTask: member.currentTask }),
+      ...(member.progress === 0 ? {} : { progress: member.progress }),
+    },
+    allowedContacts: { [member.id]: contacts } as Readonly<Record<string, ReadonlyArray<string>>>,
+    contacts: input.doc.agents
+      .filter((agent) => agent.groupId === input.group.id && contactSet.has(agent.id))
+      .map((agent) => ({ id: agent.id, name: agent.name, role: agent.role })),
+    tasks: input.doc.tasks
+      .filter((task) => task.agentId === member.id)
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        status: task.status,
+        assigneeId: task.agentId,
+        ...(task.parentTodoId === undefined ? {} : { parentTodoId: task.parentTodoId }),
+      })),
+  };
+}
+
+/** A short deterministic id, so retrying the same plan or workflow creates nothing twice. */
+function stableId(prefix: string, parts: ReadonlyArray<string>): string {
+  const text = parts.join("\u0001");
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${prefix}:${hash.toString(36)}`;
+}
+
+export function taskSignature(
+  teamId: string,
+  goal: string,
+  plan: ReadonlyArray<TaskPlanItem>,
+): string {
+  return stableId("plan", [
+    teamId,
+    goal.trim(),
+    ...plan.map((task) => `${task.key}\u0002${task.title}\u0002${task.assigneeId}`),
+  ]);
+}
+
+export function workflowSignature(teamId: string, source: string): string {
+  return stableId("workflow", [teamId, source.replace(/\s+/g, " ").trim()]);
+}
+
+export interface PlannedTasks {
+  readonly ok: boolean;
+  readonly issues: ReadonlyArray<TaskPlanIssue>;
+  readonly tasks: ReadonlyArray<TeamDocumentTask>;
+  readonly summary: string;
+  readonly signature: string;
+}
+
+export function planTasks(input: {
+  readonly doc: TeamDocument;
+  readonly group: TeamDocumentGroup;
+  readonly callerMemberId: string;
+  readonly goal: string;
+  readonly plan: ReadonlyArray<TaskPlanItem>;
+  readonly at: string;
+}): PlannedTasks {
+  const members = membersOf(input.doc, input.group.id);
+  const managerId = managerIdOf(input.group);
+  if (managerId === null) {
+    return {
+      ok: false,
+      issues: [
+        {
+          code: "missing-assignee",
+          message: "This team has no manager, so no plan can be assigned.",
+        },
+      ],
+      tasks: [],
+      summary: "",
+      signature: "",
+    };
+  }
+  const validation = validateTaskPlan({
+    plan: input.plan,
+    members,
+    edges: input.doc.edges,
+    managerId,
+    callerMemberId: input.callerMemberId,
+    maxDelegationDepth: input.group.maxDelegationDepth ?? 3,
+  });
+  if (!validation.ok) return { ...validation, tasks: [], summary: "", signature: "" };
+
+  const signature = taskSignature(input.group.id, input.goal, input.plan);
+  const byKey = new Map<string, string>();
+  for (const item of input.plan) {
+    byKey.set(item.key.trim(), stableId("team-task", [input.group.id, signature, item.key.trim()]));
+  }
+  const known = new Set(input.doc.tasks.map((task) => task.id));
+  const tasks: TeamDocumentTask[] = [];
+  for (const item of input.plan) {
+    const key = item.key.trim();
+    const id = byKey.get(key)!;
+    if (known.has(id)) continue;
+    tasks.push({
+      id,
+      agentId: item.assigneeId,
+      title: item.title,
+      ...(item.description === undefined ? {} : { description: item.description }),
+      status: "queued",
+      progress: 0,
+      startedAt: input.at,
+      finishedAt: null,
+      result: "",
+      assignedBy: managerId,
+      depth: 0,
+      dependsOn: (item.dependsOn ?? []).map((dependency) => byKey.get(dependency) ?? dependency),
+      ...(item.expectedOutput === undefined ? {} : { expectedOutput: item.expectedOutput }),
+      ...(item.parentTodoId === undefined ? {} : { parentTodoId: item.parentTodoId }),
+    });
+  }
+  const summary =
+    tasks.length === 0
+      ? "That plan is already on the team's task list."
+      : [
+          `${tasks.length} task${tasks.length === 1 ? "" : "s"} created:`,
+          ...input.plan.map(
+            (item) =>
+              `- ${item.title} -> ${
+                members.find((member) => member.id === item.assigneeId)?.name ?? item.assigneeId
+              }`,
+          ),
+        ].join("\n");
+  return { ok: true, issues: [], tasks, summary, signature };
+}
+
+export function addTasksToDocument(
+  doc: TeamDocument,
+  tasks: ReadonlyArray<TeamDocumentTask>,
+  at: string,
+): TeamDocument {
+  if (tasks.length === 0) return doc;
+  const known = new Set(doc.tasks.map((task) => task.id));
+  return {
+    ...doc,
+    tasks: [...doc.tasks, ...tasks.filter((task) => !known.has(task.id))],
+    updatedAt: at,
+  };
+}
+
+export function upsertProposal(
+  doc: TeamDocument,
+  proposal: TeamProposal,
+  at: string,
+): { readonly doc: TeamDocument; readonly existing: boolean } {
+  const existing = (doc.proposals ?? []).find(
+    (candidate) => candidate.signature === proposal.signature,
+  );
+  if (existing !== undefined) return { doc, existing: true };
+  return {
+    doc: { ...doc, proposals: [...(doc.proposals ?? []), proposal], updatedAt: at },
+    existing: false,
+  };
+}
+
+export interface WorkflowPreview {
+  readonly ok: boolean;
+  /** Parse errors, unknown nodes and an uncapped loop block the apply. */
+  readonly issues: ReadonlyArray<string>;
+  /** Design-time warnings the canvas also shows; they do not block. */
+  readonly warnings: ReadonlyArray<string>;
+  readonly edges: ReadonlyArray<TeamDocumentEdge>;
+  readonly agents: ReadonlyArray<{
+    readonly id: string;
+    readonly parentId: string | null;
+    readonly instructions?: string;
+    readonly x: number;
+    readonly y: number;
+  }>;
+  readonly mermaid: string;
+}
+
+export function previewWorkflow(input: {
+  readonly doc: TeamDocument;
+  readonly group: TeamDocumentGroup;
+  readonly source: string;
+}): WorkflowPreview {
+  const members = membersOf(input.doc, input.group.id);
+  const managerId = managerIdOf(input.group);
+  const plan = planMermaidWorkflow(input.source, members);
+  const issues: string[] = [...plan.errors];
+  if (plan.newNodes.length > 0) {
+    issues.push(
+      `Unknown members: ${plan.newNodes.map((node) => node.label).join(", ")}. Add new members in the team first.`,
+    );
+  }
+  const links = plan.links.flatMap((link) => {
+    const source = plan.matched.get(link.from);
+    const target = plan.matched.get(link.to);
+    if (source === undefined || target === undefined || source === target) {
+      issues.push(`Link ${link.from} -> ${link.to} does not join two team members.`);
+      return [];
+    }
+    return [
+      {
+        id: stableId("team-edge", [input.group.id, source, target, link.kind]),
+        source,
+        target,
+        kind: link.kind as TeamEdgeKind,
+        condition: link.condition,
+        ...(link.maxLoops === undefined ? {} : { maxLoops: link.maxLoops }),
+      },
+    ];
+  });
+  const seen = new Set<string>();
+  const edges = links.filter((edge) => {
+    const key = `${edge.source}>${edge.target}>${edge.kind}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const managerOf = delegationManagers(edges);
+  const promptOf = new Map<string, string>();
+  for (const [nodeId, prompt] of plan.prompts) {
+    const agentId = plan.matched.get(nodeId);
+    if (agentId !== undefined) promptOf.set(agentId, prompt);
+  }
+  const placedIds = [...new Set(plan.matched.values())];
+  const origin =
+    members.length === 0
+      ? { x: 80, y: 80 }
+      : {
+          x: Math.min(...members.map((member) => member.x)),
+          y: Math.min(...members.map((member) => member.y)),
+        };
+  const positions = layoutWorkflowNodes(
+    placedIds,
+    edges.map((edge) => ({ from: edge.source, to: edge.target })),
+    origin,
+  );
+  const placed = new Set(placedIds);
+  const agents: WorkflowPreview["agents"] = members
+    .filter((member) => placed.has(member.id))
+    .map((member) => {
+      const prompt = promptOf.get(member.id);
+      const delegated = managerOf.get(member.id);
+      return {
+        id: member.id,
+        parentId: delegated ?? (member.id === managerId ? member.parentId : managerId),
+        ...(prompt === undefined ? {} : { instructions: prompt }),
+        ...(positions.get(member.id) ?? { x: member.x, y: member.y }),
+      };
+    });
+
+  // Existing design-time checks, run on the graph the code would create.
+  const parentById = new Map(agents.map((agent) => [agent.id, agent.parentId]));
+  const warnings = validateWorkflow(
+    members.map((member) => ({
+      id: member.id,
+      parentId: parentById.get(member.id) ?? member.parentId,
+      providerInstanceId: member.providerInstanceId,
+      harness: member.harness,
+    })),
+    edges,
+    managerId,
+  ).map(
+    (issue) =>
+      `${issue.code}: ${issue.agentIds
+        .map((id) => members.find((member) => member.id === id)?.name ?? id)
+        .join(", ")}`,
+  );
+  const unbounded = warnings.find((warning) => warning.startsWith("unbounded-loop:"));
+  if (unbounded !== undefined) issues.push(unbounded);
+  return {
+    ok: issues.length === 0,
+    issues,
+    warnings: warnings.filter((warning) => !warning.startsWith("unbounded-loop:")),
+    edges,
+    agents,
+    mermaid: input.source.trim(),
+  };
+}
+
+export function applyWorkflowPreview(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  preview: WorkflowPreview,
+  at: string,
+): TeamDocument {
+  const teamIds = new Set(membersOf(doc, group.id).map((member) => member.id));
+  const patch = new Map(preview.agents.map((agent) => [agent.id, agent]));
+  return {
+    ...doc,
+    agents: doc.agents.map((agent) => {
+      const next = patch.get(agent.id);
+      if (next === undefined) return agent;
+      return {
+        ...agent,
+        parentId: next.parentId,
+        ...(next.instructions === undefined ? {} : { instructions: next.instructions }),
+        x: next.x,
+        y: next.y,
+      };
+    }),
+    edges: [
+      ...doc.edges.filter((edge) => !(teamIds.has(edge.source) && teamIds.has(edge.target))),
+      ...preview.edges,
+    ],
+    updatedAt: at,
+  };
+}
+
+export function workflowProposal(input: {
+  readonly group: TeamDocumentGroup;
+  readonly managerId: string;
+  readonly preview: WorkflowPreview;
+  readonly at: string;
+}): TeamWorkflowProposal {
+  return {
+    id: stableId("team-proposal", [
+      input.group.id,
+      "workflow",
+      workflowSignature(input.group.id, input.preview.mermaid),
+    ]),
+    kind: "workflow",
+    createdBy: input.managerId,
+    createdAt: input.at,
+    summary: "Workflow waiting for the user's approval.",
+    mermaid: input.preview.mermaid,
+    signature: workflowSignature(input.group.id, input.preview.mermaid),
+    edges: input.preview.edges,
+    agents: input.preview.agents,
+  };
+}
+
+export function taskPlanProposal(input: {
+  readonly group: TeamDocumentGroup;
+  readonly managerId: string;
+  readonly goal: string;
+  readonly tasks: ReadonlyArray<TeamDocumentTask>;
+  readonly signature: string;
+  readonly at: string;
+}): TeamTaskPlanProposal {
+  const signature = input.signature;
+  return {
+    id: stableId("team-proposal", [input.group.id, signature]),
+    kind: "tasks",
+    createdBy: input.managerId,
+    createdAt: input.at,
+    summary: `Task plan waiting for the user's approval (${input.tasks.length} tasks).`,
+    goal: input.goal,
+    signature,
+    tasks: input.tasks,
+  };
+}
+
+/** A concise error telling the manager exactly why the code cannot be applied. */
+export function workflowFailureMessage(preview: WorkflowPreview): string {
+  return `The workflow was not applied. ${preview.issues.join(" ")}`;
+}
+
+export type { TaskPlanItem, TeamBrief, TeamBriefTodo, TaskPlanIssue };
+export type { WorkflowEdgeKind };

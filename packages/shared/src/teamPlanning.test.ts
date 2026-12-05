@@ -177,4 +177,3 @@ describe("task plans", () => {
     expect(result.issues.map((issue) => issue.code)).toContain("invalid-priority");
   });
 });
-

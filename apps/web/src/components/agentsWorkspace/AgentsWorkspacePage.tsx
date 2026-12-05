@@ -57,6 +57,7 @@ import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
 import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
+import { TeamProposalsPanel } from "./TeamProposalsPanel";
 import { TeamTasksPanel } from "./TeamTasksPanel";
 import { MermaidWorkflowPanel } from "./MermaidWorkflowPanel";
 import { TeamWorkflowChecks } from "./WorkflowIssues";
@@ -773,13 +774,21 @@ function AgentsWorkspaceLayout() {
 
               {viewedSession === null && middleTab === "tasks" ? (
                 isGroup ? (
-                  <TeamTasksPanel
-                    tasks={conversationTasks}
-                    members={members}
-                    deputyName={leader?.name ?? null}
-                    onSendTask={sendTeamTask}
-                    readOnly={isDeleted}
-                  />
+                  <>
+                    <TeamProposalsPanel
+                      proposals={visibleState.proposals ?? []}
+                      members={members}
+                      onApprove={workspace.approveProposal}
+                      onReject={workspace.rejectProposal}
+                    />
+                    <TeamTasksPanel
+                      tasks={conversationTasks}
+                      members={members}
+                      deputyName={leader?.name ?? null}
+                      onSendTask={sendTeamTask}
+                      readOnly={isDeleted}
+                    />
+                  </>
                 ) : (
                   <TasksPanel
                     tasks={conversationTasks}

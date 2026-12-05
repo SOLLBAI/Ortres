@@ -1100,6 +1100,7 @@ function memberDescription(member: Pick<WorkspaceAgent, "role" | "description">)
 interface TeamSnapshot {
   readonly roster: string;
   readonly workflow: string;
+  readonly tasks: string;
   readonly mode: string;
   /** The agent's own instructions; a workflow's `%% prompt` line can change them. */
   readonly instructions: string;
@@ -1116,6 +1117,7 @@ function teamSnapshot(input: {
   readonly group: WorkspaceGroup;
   readonly members: ReadonlyArray<WorkspaceAgent>;
   readonly edges: ReadonlyArray<WorkspaceEdge>;
+  readonly tasks?: ReadonlyArray<WorkspaceTask>;
 }): TeamSnapshot {
   const everyone = [input.agent, ...input.members.filter((member) => member.id !== input.agent.id)];
   const manager = everyone.find((member) => member.id === input.group.deputyId) ?? null;
@@ -1148,6 +1150,20 @@ function teamSnapshot(input: {
       )
     : "";
   const rule = deputyRule(input.agent, input.group);
+  // Only the manager sees the team's open tasks, as it alone sees the whole team.
+  const teamTasks = (seesWholeTeam ? (input.tasks ?? []) : []).filter(
+    (task) => task.status === "queued" || task.status === "running",
+  );
+  const tasks =
+    teamTasks.length === 0
+      ? ""
+      : [
+          "Open team tasks:",
+          ...teamTasks.slice(0, 20).map((task) => {
+            const assignee = everyone.find((member) => member.id === task.agentId);
+            return `- ${task.title} -> @${assignee?.name ?? task.agentId} (${task.status})`;
+          }),
+        ].join("\n");
   const mode = [
     teamRules({
       isDeputy,
@@ -1159,12 +1175,17 @@ function teamSnapshot(input: {
           deputyAppliesWorkflows(input.agent.id, input.group)
             ? "A ```mermaid workflow in your reply is applied to the team canvas as soon as you answer."
             : "A ```mermaid workflow in your reply is only proposed: the user applies it with a button, so do not say it is applied.",
+          ...(input.group.requireApproval === true && isDeputy
+            ? [
+                "The user requires approval: your task plans and workflows wait for them before they are applied.",
+              ]
+            : []),
         ]
       : []),
     ...(rule === null ? [] : [`How you decide (the user set this for the team): ${rule}`]),
   ].join("\n");
   const instructions = input.agent.profileId === undefined ? ownInstructions(input.agent) : "";
-  return { roster, workflow, mode, instructions };
+  return { roster, workflow, tasks, mode, instructions };
 }
 
 /**
@@ -1213,6 +1234,7 @@ function parseSnapshot(
       ? {
           roster: value.roster,
           workflow: value.workflow,
+          tasks: typeof value.tasks === "string" ? value.tasks : "",
           mode: value.mode,
           // A key saved before instructions were part of it: assume the session has them.
           instructions: typeof value.instructions === "string" ? value.instructions : null,
@@ -1255,6 +1277,7 @@ export function sessionTurnText(input: {
   readonly group: WorkspaceGroup;
   readonly members: ReadonlyArray<WorkspaceAgent>;
   readonly edges: ReadonlyArray<WorkspaceEdge>;
+  readonly tasks?: ReadonlyArray<WorkspaceTask>;
   readonly text: string;
   readonly firstTurn: boolean;
   /** The team snapshot the session last received (`WorkspaceAgent.sessionRosterKey`). */
@@ -1277,6 +1300,7 @@ export function sessionTurnText(input: {
       }`,
       "The user writes to you from the team chat. Reply with the answer they should see there.",
       wholeTeam ? `Team members:\n${snapshot.roster}` : `Who you can talk to:\n${snapshot.roster}`,
+      snapshot.tasks,
       snapshot.workflow === "" ? "" : `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
       snapshot.workflow === "" ? "" : WORKFLOW_FORMAT,
       snapshot.mode,
@@ -1296,6 +1320,7 @@ export function sessionTurnText(input: {
     previous?.workflow === snapshot.workflow || snapshot.workflow === ""
       ? ""
       : `Workflow now:\n${mermaidBlock(snapshot.workflow)}`,
+    previous?.tasks === snapshot.tasks ? "" : snapshot.tasks,
     previous?.mode === snapshot.mode ? "" : snapshot.mode,
     previous === null ||
     previous.instructions === null ||

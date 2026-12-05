@@ -27,6 +27,8 @@ it("shows the manager's built-in rules and lets the team change its settings", a
   expect(onChange).toHaveBeenLastCalledWith({ handoffLimit: 3 });
   await userEvent.click(page.getByRole("switch", { name: /^Take over when a member stops/ }));
   expect(onChange).toHaveBeenLastCalledWith({ takeOverStopped: false });
+  await userEvent.click(page.getByRole("switch", { name: /^Require my approval/ }));
+  expect(onChange).toHaveBeenLastCalledWith({ requireApproval: true });
 });
 
 it("lets the team choose how a stopped member is got going again", async () => {

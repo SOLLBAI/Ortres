@@ -1,7 +1,293 @@
+import { OrchestratorMcpFailure, type ProjectId, type TaskListResult } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
+import * as TaskService from "../../../tasks/TaskService.ts";
+import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
+import {
+  addTasksToDocument,
+  applyWorkflowPreview,
+  buildBrief,
+  buildMemberBrief,
+  managerIdOf,
+  memberForThread,
+  parseTeamDocument,
+  planTasks,
+  previewWorkflow,
+  taskPlanProposal,
+  upsertProposal,
+  workflowFailureMessage,
+  workflowProposal,
+  type TeamDocument,
+} from "../../../team/teamDocument.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { readCaller, unavailable } from "../../threadAccess.ts";
 import { TeamToolkit } from "./tools.ts";
+
+interface TeamTarget {
+  readonly projectId?: ProjectId | undefined;
+  readonly teamId?: string | undefined;
+}
+
+interface PlanTaskInput {
+  readonly key: string;
+  readonly title: string;
+  readonly description?: string | undefined;
+  readonly assigneeId: string;
+  readonly priority: "low" | "medium" | "high" | "critical";
+  readonly expectedOutput?: string | undefined;
+  readonly dependsOn?: ReadonlyArray<string> | undefined;
+  readonly parentTodoId?: string | undefined;
+}
+
+interface PlanInput extends TeamTarget {
+  readonly goal: string;
+  readonly tasks: ReadonlyArray<PlanTaskInput>;
+}
+
+interface WorkflowInput extends TeamTarget {
+  readonly mermaid: string;
+}
+
+const invalid = (message: string) =>
+  new OrchestratorMcpFailure({ code: "invalid_request", message });
+
+const permissionDenied = () =>
+  new OrchestratorMcpFailure({
+    code: "capability_denied",
+    message:
+      "Only the team's manager may plan tasks or change its workflow. Members may read their own team context.",
+  });
+
+const now = Effect.map(DateTime.now, DateTime.formatIso);
+
+/** Reads the calling thread's team, or the named team when the caller belongs to it. */
+const loadTeam = Effect.fn("team.loadTeam")(function* (input: TeamTarget) {
+  const caller = yield* readCaller();
+  if (caller.caller === undefined) {
+    return yield* invalid("Team tools run inside a team member's M3 Code session.");
+  }
+  const projectId = input.projectId ?? caller.caller.projectId;
+  const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+  const result = yield* store.get({ projectId }).pipe(Effect.mapError(() => unavailable()));
+  const doc = parseTeamDocument(result.state);
+  if (doc === null) return yield* invalid("This project has no team workspace yet.");
+  const member = memberForThread(doc, caller.caller.id);
+  if (member === null) return yield* invalid("This session is not a member of a team.");
+  if (input.teamId !== undefined && input.teamId !== member.group.id) {
+    return yield* invalid("This session is not a member of that team.");
+  }
+  const managerId = managerIdOf(member.group);
+  if (managerId === null || managerId === "") {
+    return yield* invalid("This team has no manager.");
+  }
+  return { projectId, doc, group: member.group, memberId: member.agent.id, managerId };
+});
+
+const saveTeam = Effect.fn("team.saveTeam")(function* (projectId: ProjectId, doc: TeamDocument) {
+  const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+  // @effect-diagnostics-next-line globalJsonInEffect:off - the document is already opaque JSON.
+  const state = JSON.stringify(doc);
+  yield* store.save({ projectId, state }).pipe(Effect.mapError(() => unavailable()));
+});
+
+const summarizeProposals = (doc: TeamDocument) =>
+  (doc.proposals ?? []).map((proposal) => ({
+    id: proposal.id,
+    kind: proposal.kind,
+    summary: proposal.summary,
+    createdAt: proposal.createdAt,
+    createdBy: proposal.createdBy,
+  }));
+
+const teamTodos = Effect.fn("team.teamTodos")(function* (projectId: ProjectId, teamId: string) {
+  const tasks = yield* TaskService.TaskService;
+  const result = yield* tasks
+    .list({ projectId, teamId })
+    .pipe(Effect.orElseSucceed((): TaskListResult => ({ tasks: [] })));
+  return result.tasks.map((task) => ({
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    ...(task.parentTaskId === undefined ? {} : { parentTodoId: task.parentTaskId }),
+  }));
+});
+
+const context = Effect.fn("team.context")(function* (input: TeamTarget) {
+  const loaded = yield* loadTeam(input);
+  const todos = yield* teamTodos(loaded.projectId, loaded.group.id);
+  if (loaded.memberId === loaded.managerId) {
+    const brief = buildBrief({ doc: loaded.doc, group: loaded.group, todos });
+    return {
+      role: "manager" as const,
+      ...brief,
+      managerId: brief.team.managerId,
+      proposals: summarizeProposals(loaded.doc),
+    };
+  }
+  const own = buildMemberBrief({
+    doc: loaded.doc,
+    group: loaded.group,
+    memberId: loaded.memberId,
+  });
+  if (own === null) return yield* invalid("This session is not a member of a team.");
+  return { role: "member" as const, ...own, managerId: loaded.managerId };
+});
+
+const plan = Effect.fn("team.plan")(function* (input: PlanInput) {
+  const loaded = yield* loadTeam(input);
+  if (loaded.memberId !== loaded.managerId) return yield* permissionDenied();
+  const at = yield* now;
+  const planned = planTasks({
+    doc: loaded.doc,
+    group: loaded.group,
+    callerMemberId: loaded.memberId,
+    goal: input.goal,
+    plan: input.tasks.map((task) => ({
+      key: task.key,
+      title: task.title,
+      assigneeId: task.assigneeId,
+      priority: task.priority,
+      ...(task.description === undefined ? {} : { description: task.description }),
+      ...(task.expectedOutput === undefined ? {} : { expectedOutput: task.expectedOutput }),
+      ...(task.dependsOn === undefined ? {} : { dependsOn: task.dependsOn }),
+      ...(task.parentTodoId === undefined ? {} : { parentTodoId: task.parentTodoId }),
+    })),
+    at,
+  });
+  if (!planned.ok) {
+    return yield* invalid(planned.issues.map((issue) => issue.message).join(" "));
+  }
+  if (loaded.group.requireApproval === true) {
+    if (planned.tasks.length === 0) {
+      return { status: "unchanged" as const, taskIds: [], summary: planned.summary };
+    }
+    const proposal = taskPlanProposal({
+      group: loaded.group,
+      managerId: loaded.managerId,
+      goal: input.goal,
+      tasks: planned.tasks,
+      signature: planned.signature,
+      at,
+    });
+    const { doc } = upsertProposal(loaded.doc, proposal, at);
+    yield* saveTeam(loaded.projectId, doc);
+    return {
+      status: "pending_approval" as const,
+      taskIds: [] as ReadonlyArray<string>,
+      summary: proposal.summary,
+      proposalId: proposal.id,
+    };
+  }
+  if (planned.tasks.length === 0) {
+    return { status: "unchanged" as const, taskIds: [], summary: planned.summary };
+  }
+  const next = addTasksToDocument(loaded.doc, planned.tasks, at);
+  yield* saveTeam(loaded.projectId, next);
+  return {
+    status: "created" as const,
+    taskIds: planned.tasks.map((task) => task.id),
+    summary: planned.summary,
+  };
+});
+
+const design = Effect.fn("team.design")(function* (input: WorkflowInput) {
+  const loaded = yield* loadTeam(input);
+  if (loaded.memberId !== loaded.managerId) return yield* permissionDenied();
+  const preview = previewWorkflow({
+    doc: loaded.doc,
+    group: loaded.group,
+    source: input.mermaid,
+  });
+  return {
+    ok: preview.ok,
+    issues: preview.issues,
+    warnings: preview.warnings,
+    mermaid: preview.mermaid,
+    edges: preview.edges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      kind: edge.kind,
+      condition: edge.condition,
+      ...(edge.maxLoops === undefined ? {} : { maxLoops: edge.maxLoops }),
+    })),
+    members: loaded.doc.agents
+      .filter((agent) => agent.groupId === loaded.group.id)
+      .map((agent) => ({ id: agent.id, name: agent.name })),
+  };
+});
+
+const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
+  const loaded = yield* loadTeam(input);
+  if (loaded.memberId !== loaded.managerId) return yield* permissionDenied();
+  const preview = previewWorkflow({
+    doc: loaded.doc,
+    group: loaded.group,
+    source: input.mermaid,
+  });
+  if (!preview.ok) return yield* invalid(workflowFailureMessage(preview));
+  const at = yield* now;
+  if (loaded.group.requireApproval === true) {
+    const proposal = workflowProposal({
+      group: loaded.group,
+      managerId: loaded.managerId,
+      preview,
+      at,
+    });
+    const { doc } = upsertProposal(loaded.doc, proposal, at);
+    yield* saveTeam(loaded.projectId, doc);
+    return {
+      status: "pending_approval" as const,
+      summary: proposal.summary,
+      proposalId: proposal.id,
+      issues: preview.issues,
+      warnings: preview.warnings,
+      mermaid: preview.mermaid,
+    };
+  }
+  const memberIds = new Set(
+    loaded.doc.agents.filter((agent) => agent.groupId === loaded.group.id).map((agent) => agent.id),
+  );
+  const currentEdges = loaded.doc.edges
+    .filter((edge) => memberIds.has(edge.source) && memberIds.has(edge.target))
+    .map((edge) => `${edge.source}>${edge.target}>${edge.kind}`)
+    .sort();
+  const nextEdges = preview.edges
+    .map((edge) => `${edge.source}>${edge.target}>${edge.kind}`)
+    .sort();
+  const edgesMatch =
+    currentEdges.length === nextEdges.length &&
+    currentEdges.every((key, index) => key === nextEdges[index]);
+  const membersMatch = preview.agents.every((next) => {
+    const current = loaded.doc.agents.find((agent) => agent.id === next.id);
+    return (
+      current !== undefined &&
+      current.parentId === next.parentId &&
+      current.x === next.x &&
+      current.y === next.y &&
+      (next.instructions === undefined || current.instructions === next.instructions)
+    );
+  });
+  if (edgesMatch && membersMatch) {
+    return {
+      status: "unchanged" as const,
+      summary: "The workflow already matches that code.",
+      issues: preview.issues,
+      warnings: preview.warnings,
+      mermaid: preview.mermaid,
+    };
+  }
+  const next = applyWorkflowPreview(loaded.doc, loaded.group, preview, at);
+  yield* saveTeam(loaded.projectId, next);
+  return {
+    status: "applied" as const,
+    summary: `Workflow applied: ${preview.edges.length} links, ${preview.agents.length} members placed.`,
+    issues: preview.issues,
+    warnings: preview.warnings,
+    mermaid: preview.mermaid,
+  };
+});
 
 // The team chat applies queue changes when the manager's turn ends, as it does hand-offs.
 const queued = (what: string) =>
@@ -32,6 +318,10 @@ const handlers = {
   team_queue_send: McpToolAccess.actsAsCaller((input) =>
     Effect.succeed({ message: queued(`"${input.key}" goes to ${input.to} next`) }),
   ),
+  t3_team_context: McpToolAccess.readsAsCaller(context),
+  t3_team_plan_tasks: McpToolAccess.actsAsCaller(plan),
+  t3_team_workflow_design: McpToolAccess.readsAsCaller(design),
+  t3_team_workflow_apply: McpToolAccess.actsAsCaller(apply),
 } satisfies McpToolAccess.Handlers<typeof TeamToolkit.tools>;
 
 export const layer = McpToolAccess.toLayer(TeamToolkit, handlers);

@@ -97,6 +97,7 @@ export function TeamTasksPanel({
   }
 
   const byId = new Map(members.map((member) => [member.id, member]));
+  const titleById = new Map(tasks.map((task) => [task.id, task.title]));
   const owners = members.filter((member) => assigned.some((task) => task.agentId === member.id));
   const done = assigned.filter((task) => task.status === "completed").length;
   const active = assigned.filter(isActive).length;
@@ -206,6 +207,7 @@ export function TeamTasksPanel({
                       from={
                         task.assignedBy === undefined ? null : (byId.get(task.assignedBy) ?? null)
                       }
+                      dependsOnTitles={(task.dependsOn ?? []).map((id) => titleById.get(id) ?? id)}
                       onSend={
                         readOnly || isWaitingInQueue(task) ? undefined : () => onSendTask(task)
                       }
@@ -226,6 +228,7 @@ function TaskCard({
   owner,
   poolNames,
   from,
+  dependsOnTitles,
   onSend,
 }: {
   task: WorkspaceTask;
@@ -233,6 +236,7 @@ function TaskCard({
   /** Who may take a queued task; empty means any member. */
   poolNames: ReadonlyArray<string>;
   from: WorkspaceAgent | null;
+  dependsOnTitles: ReadonlyArray<string>;
   onSend: (() => void) | undefined;
 }) {
   const gt = useGT();
@@ -288,6 +292,21 @@ function TaskCard({
             {from === null ? null : <span>{gt("from @{name}", { name: from.name })}</span>}
             {time === "" ? null : <span className="tabular-nums">{time}</span>}
           </div>
+          {dependsOnTitles.length > 0 ? (
+            <p className="mt-1 text-4xs text-muted-foreground">
+              <T>After</T>: {dependsOnTitles.join(", ")}
+            </p>
+          ) : null}
+          {task.expectedOutput === undefined ? null : (
+            <p className="mt-0.5 line-clamp-2 text-4xs text-muted-foreground">
+              <T>Expected</T>: {task.expectedOutput}
+            </p>
+          )}
+          {task.parentTodoId === undefined ? null : (
+            <p className="mt-0.5 text-4xs text-muted-foreground">
+              <T>Project to-do</T>: {task.parentTodoId}
+            </p>
+          )}
         </div>
         {task.status === "queued" && onSend !== undefined ? (
           <Button

@@ -206,6 +206,24 @@ export function ManagerSettingsPanel({
       <label className="flex items-start justify-between gap-3">
         <span className="min-w-0">
           <span className="block text-xs font-medium">
+            <T>Require my approval</T>
+          </span>
+          <span className="block text-3xs leading-relaxed text-muted-foreground">
+            <T>
+              The manager's task plans and workflows wait for you on the Tasks tab before they are
+              applied.
+            </T>
+          </span>
+        </span>
+        <Switch
+          checked={value.requireApproval}
+          onCheckedChange={(requireApproval) => onChange({ requireApproval })}
+        />
+      </label>
+
+      <label className="flex items-start justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block text-xs font-medium">
             <T>Each member works in its own git worktree</T>
           </span>
           <span className="block text-3xs leading-relaxed text-muted-foreground">

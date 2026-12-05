@@ -107,6 +107,8 @@ export interface WorkspaceGroup {
     readonly label?: string;
     readonly model: string;
   }>;
+  /** A manager's plan or workflow waits for the user's approval before it is applied. */
+  readonly requireApproval?: boolean;
   readonly favorite?: boolean;
   /** A custom avatar: an emoji, text, or image source shown in a circle. */
   readonly avatar?: string | undefined;
@@ -119,6 +121,7 @@ export interface WorkspaceTask {
   readonly id: string;
   readonly agentId: string;
   readonly title: string;
+  readonly description?: string;
   readonly status: "queued" | "running" | "completed" | "failed";
   readonly progress: number;
   readonly startedAt: string;
@@ -130,6 +133,12 @@ export interface WorkspaceTask {
   readonly depth?: number;
   /** The task the assigner was itself working on when it handed this out; replies go up it. */
   readonly parentTaskId?: string;
+  /** Tasks that must finish first (set by a manager's task plan). */
+  readonly dependsOn?: ReadonlyArray<string>;
+  /** What the manager expects back from this task. */
+  readonly expectedOutput?: string;
+  /** The project to-do/backlog item this team task belongs to. */
+  readonly parentTodoId?: string;
   /** Set on a task the manager queued (taskQueue); `agentId` is the manager until it is taken. */
   readonly queue?: {
     readonly groupId: string;
@@ -146,6 +155,39 @@ export interface WorkspaceTask {
     readonly next?: boolean;
   };
 }
+
+/** A manager's task plan waiting for the user's approval. */
+export interface WorkspaceTaskProposal {
+  readonly id: string;
+  readonly kind: "tasks";
+  readonly createdBy: string;
+  readonly createdAt: string;
+  readonly summary: string;
+  readonly goal?: string;
+  readonly signature: string;
+  readonly tasks: ReadonlyArray<WorkspaceTask>;
+}
+
+/** A manager's workflow waiting for the user's approval. */
+export interface WorkspaceWorkflowProposal {
+  readonly id: string;
+  readonly kind: "workflow";
+  readonly createdBy: string;
+  readonly createdAt: string;
+  readonly summary: string;
+  readonly mermaid: string;
+  readonly signature: string;
+  readonly edges: ReadonlyArray<WorkspaceEdge>;
+  readonly agents: ReadonlyArray<{
+    readonly id: string;
+    readonly parentId: string | null;
+    readonly instructions?: string;
+    readonly x: number;
+    readonly y: number;
+  }>;
+}
+
+export type WorkspaceProposal = WorkspaceTaskProposal | WorkspaceWorkflowProposal;
 
 export interface WorkspaceMessage {
   readonly id: string;
@@ -215,6 +257,8 @@ export interface AgentsWorkspaceState {
   readonly edges: ReadonlyArray<WorkspaceEdge>;
   readonly groups: ReadonlyArray<WorkspaceGroup>;
   readonly tasks: ReadonlyArray<WorkspaceTask>;
+  /** A manager's task plans and workflows waiting for the user's approval. */
+  readonly proposals?: ReadonlyArray<WorkspaceProposal>;
   readonly messages: Readonly<Record<string, ReadonlyArray<WorkspaceMessage>>>;
   /** Group requests waiting for exactly one final answer; absent in older saved state. */
   readonly groupRequests?: ReadonlyArray<WorkspaceGroupRequest>;
