@@ -420,16 +420,26 @@ it.effect("records a team hand-off for the team chat to send", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const result = yield* server
-      .callTool({ name: "team_handoff", arguments: { to: "Kilo Code 2", task: "Write it" } })
+      .callTool({
+        name: "team_handoff",
+        arguments: {
+          tasks: [
+            { to: "Kilo Code 2", task: "Write it" },
+            { to: "Kilo Code 3", task: "Test it" },
+          ],
+        },
+      })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toMatchObject({ to: "Kilo Code 2", task: "Write it" });
+    expect(result.structuredContent).toMatchObject({
+      message: expect.stringContaining("Kilo Code 2, Kilo Code 3"),
+    });
 
     const invalid = yield* server
-      .callTool({ name: "team_handoff", arguments: { to: "Kilo Code 2", task: "" } })
+      .callTool({ name: "team_handoff", arguments: { tasks: [{ to: "Kilo Code 2", task: "" }] } })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),

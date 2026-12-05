@@ -709,15 +709,23 @@ function runIsSilent(view: SessionTurnView, runId: string): boolean {
   );
 }
 
-/** The team_handoff calls a run made, in order; a call the server refused is skipped. */
+const asHandoff = (value: unknown): ReadonlyArray<TeamHandoff> => {
+  const entry = value as { readonly to?: unknown; readonly task?: unknown } | null;
+  return typeof entry?.to === "string" && typeof entry.task === "string"
+    ? [{ to: entry.to, task: entry.task }]
+    : [];
+};
+
+/**
+ * The tasks a run handed out with team_handoff, in order: each call's `tasks`, or the single
+ * `to`/`task` of a session that still has the older tool. A call the server refused is skipped.
+ */
 function runHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
   return (view.turnItems ?? []).flatMap((item) => {
     if (item.runId !== runId || item.type !== "dynamic_tool" || item.status === "failed") return [];
     if (!HANDOFF_TOOL.test(item.toolName ?? "")) return [];
-    const input = item.input as { readonly to?: unknown; readonly task?: unknown } | null;
-    return typeof input?.to === "string" && typeof input.task === "string"
-      ? [{ to: input.to, task: input.task }]
-      : [];
+    const input = item.input as { readonly tasks?: unknown } | null;
+    return Array.isArray(input?.tasks) ? input.tasks.flatMap(asHandoff) : asHandoff(input);
   });
 }
 
@@ -830,10 +838,25 @@ export function settleGroupRequest(
             above.has(member.id) || mayHandTo(group, request.agentId, member.id, state.edges),
         );
   const depth = (request.depth ?? 0) + 1;
-  const wanted =
+  const asked =
     input.succeeded && group !== undefined
       ? taskAssignments(input.text, others, input.handoffs)
       : [];
+  // A direct hand-off is one task per member: it reports back when that one is done, and the
+  // rest wait in the queue (team_queue_add), where any free member can take them.
+  const firstFor = new Set<string>();
+  const wanted = asked.filter((assignment) => {
+    if (firstFor.has(assignment.agentId)) return false;
+    firstFor.add(assignment.agentId);
+    return true;
+  });
+  const doubled = [
+    ...new Set(
+      asked
+        .filter((assignment) => !wanted.includes(assignment))
+        .map((assignment) => others.find((member) => member.id === assignment.agentId)!.name),
+    ),
+  ];
   // How many hand-offs one user message may set off is a team setting (managerPackage).
   const limit = group === undefined ? 0 : managerSettings(group).handoffLimit;
   const tooDeep = wanted.length > 0 && depth > limit;
@@ -881,6 +904,16 @@ export function settleGroupRequest(
               from: sender?.name ?? "",
               names: unlinked.map((name) => `@${name}`).join(", "),
             }),
+          ),
+        ]),
+    ...(doubled.length === 0
+      ? []
+      : [
+          note(
+            msg(
+              "Not handed out: {names} already got a task in this reply. Hand out one task per member; queue the rest.",
+              { names: doubled.map((name) => `@${name}`).join(", ") },
+            ),
           ),
         ]),
     ...(takeOver === null
@@ -1212,10 +1245,10 @@ function teamRules(input: {
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
-    `- ${reach} Hand off by calling the team_handoff tool, once per member: \`to\` is their name as in the roster, \`task\` is everything they need. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    `- ${reach} Hand off with one team_handoff call listing everything you hand out now in \`tasks\`, so the members start at the same time: \`to\` is their name as in the roster, \`task\` is everything they need. One task per member: each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
-          "- For several tasks, queue them with the team_queue_add tool instead: whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+          "- When there are more tasks than one per member, or a task waits for another, queue them with the team_queue_add tool instead, one task each, never several bundled into one: whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
         ]
       : []),
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

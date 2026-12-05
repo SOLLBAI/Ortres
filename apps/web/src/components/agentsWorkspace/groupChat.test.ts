@@ -576,8 +576,14 @@ describe("sessionTurnOutcome", () => {
         turnItems: [
           tool("t3-code.team_handoff", { to: "Kilo Code 3", task: "Write it\n\n1. Schema" }),
           tool("mcp__t3-code__team_handoff", { to: "@4", task: "Review it" }),
-          // Kilo joins the server and tool names with one underscore.
-          tool("t3-code_team_handoff", { to: "Kilo Code 8", task: "Fix it" }),
+          // Kilo joins the server and tool names with one underscore; one call lists several tasks.
+          tool("t3-code_team_handoff", {
+            tasks: [
+              { to: "Kilo Code 8", task: "Fix it" },
+              { to: "Kilo Code 7", task: "Check it" },
+              { to: "", task: "" },
+            ],
+          }),
           // Another run's call, a refused call, a malformed one and another tool are skipped.
           tool("t3-code.team_handoff", { to: "5", task: "old" }, "run-0"),
           tool("t3-code.team_handoff", { to: "5", task: "bad" }, "run-1", "failed"),
@@ -594,6 +600,8 @@ describe("sessionTurnOutcome", () => {
         { to: "Kilo Code 3", task: "Write it\n\n1. Schema" },
         { to: "@4", task: "Review it" },
         { to: "Kilo Code 8", task: "Fix it" },
+        { to: "Kilo Code 7", task: "Check it" },
+        { to: "", task: "" },
       ],
       silent: false,
       queueOps: [],

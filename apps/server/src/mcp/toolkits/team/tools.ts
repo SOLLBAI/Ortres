@@ -11,21 +11,21 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 // turn ends and sends each task to that member's session. The call itself only records the task.
 const TeamHandoffTool = Tool.make("team_handoff", {
   description:
-    "In an agent team chat, hand a task to another member. It is sent when your turn ends, and the member's reply comes back to you. Call once per member. Outside a team chat it does nothing.",
+    "In an agent team chat, hand tasks to other members, one task per member, all in one call: they are sent together when your turn ends and the members work at the same time. Each member's reply comes back to you when its task is done. For more tasks than that, use team_queue_add. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
-    to: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
-      description: "The member's name, exactly as in the team roster.",
-    }),
-    task: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
-      description:
-        "Everything the member needs: the goal, the details, and what done looks like. They see only this.",
-    }),
+    tasks: Schema.Array(
+      Schema.Struct({
+        to: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
+          description: "The member's name, exactly as in the team roster.",
+        }),
+        task: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
+          description:
+            "One task: the goal, the details, and what done looks like. They see only this.",
+        }),
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
   }),
-  success: Schema.Struct({
-    to: Schema.String,
-    task: Schema.String,
-    message: Schema.String,
-  }),
+  success: Schema.Struct({ message: Schema.String }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: [
