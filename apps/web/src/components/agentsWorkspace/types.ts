@@ -115,6 +115,8 @@ export interface WorkspaceGroup {
   readonly collapsed: boolean;
   /** Set when the team is soft-deleted; it is purged with its agents an hour later. */
   readonly deletedAt?: string | undefined;
+  /** Set with `deletedAt` when the user chose to delete its members' sessions on purge. */
+  readonly deleteSessions?: boolean | undefined;
 }
 
 export interface WorkspaceTask {

@@ -474,9 +474,9 @@ function AgentsWorkspaceLayout() {
     if (ids.length > 0) workspace.setState((current) => startAgents(current, ids));
   };
 
-  const confirmDeleteTeam = () => {
+  const confirmDeleteTeam = (deleteSessions: boolean) => {
     if (deleteTarget === null) return;
-    workspace.deleteGroup(deleteTarget.id);
+    workspace.deleteGroup(deleteTarget.id, deleteSessions);
     if (deleteTarget.id === activeGroup?.id) setDesignerOpen(false);
     setDeleteTarget(null);
   };

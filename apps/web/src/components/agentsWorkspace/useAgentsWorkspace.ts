@@ -38,6 +38,7 @@ import {
   isAgentInDeletedGroup,
   isGroupDeleted,
   purgeDeletedGroups,
+  purgedSessionThreadIds,
   restoreGroup,
   softDeleteGroup,
 } from "./teamDeletion";
@@ -143,6 +144,10 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const interruptThreadTurnRef = useRef(interruptThreadTurn);
+  const deleteThread = useOrchestrationCommand(threadEnvironment.delete, {
+    reportFailure: false,
+  });
+  const deleteThreadRef = useRef(deleteThread);
   // `useAtomCommand` returns a fresh function per render; keep the commands out
   // of effect dependencies so a render cannot restart a load or a save timer.
   const getTeamWorkspaceRef = useRef(getTeamWorkspace);
@@ -153,7 +158,22 @@ export function useAgentsWorkspace(input: {
     startThreadTurnRef.current = startThreadTurn;
     setThreadTagRef.current = setThreadTag;
     interruptThreadTurnRef.current = interruptThreadTurn;
+    deleteThreadRef.current = deleteThread;
   });
+
+  // A team deleted with its sessions takes its members' threads along when it is purged.
+  // Read before the purge, which drops the agents that name the threads.
+  const deleteExpiredSessions = useCallback(
+    (current: AgentsWorkspaceState, now: number) => {
+      for (const threadId of purgedSessionThreadIds(current, now)) {
+        void deleteThreadRef.current({
+          environmentId: input.environmentId as never,
+          input: { threadId: threadId as never },
+        });
+      }
+    },
+    [input.environmentId],
+  );
 
   // Team members' sessions are real threads; tag each one once so the chat page's sidebar keeps
   // them out (they are watched here). This also tags sessions made before the tag existed.
@@ -219,7 +239,9 @@ export function useAgentsWorkspace(input: {
         const parsed = parseWorkspaceState(result.value.state, input.projectId);
         // A team created before the first load finished is newer than the server copy.
         if (parsed !== null) {
-          const ready = purgeDeletedGroups(parsed, Date.now());
+          const now = Date.now();
+          deleteExpiredSessions(parsed, now);
+          const ready = purgeDeletedGroups(parsed, now);
           setState((current) =>
             current === initialState.current ? newerWorkspace(current, ready) : current,
           );
@@ -238,7 +260,7 @@ export function useAgentsWorkspace(input: {
     return () => {
       cancelled = true;
     };
-  }, [input.environmentId, input.projectId]);
+  }, [deleteExpiredSessions, input.environmentId, input.projectId]);
 
   // Persist after edits settle so progress ticks do not write on every frame. Every save goes
   // through, even while members work for an hour: skipping them lost a whole run when the app
@@ -472,9 +494,12 @@ export function useAgentsWorkspace(input: {
     );
   }, []);
 
-  /** Soft-deletes the team; its members stay attached until the undo window ends. */
-  const removeGroup = useCallback((id: string) => {
-    setState((current) => softDeleteGroup(current, id));
+  /**
+   * Soft-deletes the team; its members stay attached until the undo window ends. With
+   * `deleteSessions`, the purge also deletes its members' session threads.
+   */
+  const removeGroup = useCallback((id: string, deleteSessions = false) => {
+    setState((current) => softDeleteGroup(current, id, Date.now(), deleteSessions));
   }, []);
 
   const undoRemoveGroup = useCallback((id: string) => {
@@ -494,11 +519,15 @@ export function useAgentsWorkspace(input: {
       .map((value) => value + DELETED_TEAM_TTL_MS);
     if (deadlines.length === 0) return;
     const timer = setTimeout(
-      () => setState((current) => purgeDeletedGroups(current, Date.now())),
+      () => {
+        const now = Date.now();
+        deleteExpiredSessions(stateRef.current, now);
+        setState((current) => purgeDeletedGroups(current, now));
+      },
       Math.max(0, Math.min(...deadlines) - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [state.groups]);
+  }, [deleteExpiredSessions, state.groups]);
 
   const setViewport = useCallback((viewport: WorkspaceViewport) => {
     setState((current) => ({ ...current, viewport }));
