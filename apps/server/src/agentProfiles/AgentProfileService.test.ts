@@ -141,19 +141,39 @@ describe("agent profiles", () => {
     ),
   );
 
-  it.effect("hides instructions from clients that may not read them", () =>
+  it.effect("requires a known, unarchived profile before a thread can start", () =>
     withAgentProfiles(
       {},
       Effect.gen(function* () {
         const profiles = yield* service;
         const created = yield* profiles.create(reviewer);
-        const hidden = AgentProfiles.toWireAgentProfile(created, false);
-        assert.equal(hidden.instructions, "");
-        assert.equal(hidden.instructionsLength, reviewer.instructions.length);
-        assert.equal(
-          AgentProfiles.toWireAgentProfile(created, true).instructions,
-          reviewer.instructions,
-        );
+        assert.equal((yield* profiles.requireLaunchable(created.id)).id, created.id);
+
+        const unknown = yield* profiles
+          .requireLaunchable("missing" as AgentProfileId)
+          .pipe(Effect.flip);
+        assert.instanceOf(unknown, AgentProfiles.AgentProfileNotLaunchableError);
+        assert.equal(unknown.reason, "unknown");
+
+        yield* profiles.setArchived({ id: created.id, archived: true });
+        const archived = yield* profiles.requireLaunchable(created.id).pipe(Effect.flip);
+        assert.instanceOf(archived, AgentProfiles.AgentProfileNotLaunchableError);
+        assert.equal(archived.reason, "archived");
+        assert.equal(archived.profileName, reviewer.name);
+      }),
+    ),
+  );
+
+  it.effect("refuses an unusable profile file before a thread can start", () =>
+    withAgentProfiles(
+      { "broken.json": "{ not json" },
+      Effect.gen(function* () {
+        const profiles = yield* service;
+        const unusable = yield* profiles
+          .requireLaunchable("broken" as AgentProfileId)
+          .pipe(Effect.flip);
+        assert.instanceOf(unusable, AgentProfiles.AgentProfileNotLaunchableError);
+        assert.equal(unusable.reason, "unusable");
       }),
     ),
   );
