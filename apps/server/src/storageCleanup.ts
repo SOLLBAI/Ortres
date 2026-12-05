@@ -5,6 +5,7 @@ import {
   GitCommandError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
+  ProviderSessionId,
   StorageCleanupReportEntry,
 } from "@t3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -2159,6 +2160,52 @@ const make = Effect.gen(function* () {
   });
 
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
+  // Deleted threads can leave provider session rows, bindings, resume cursors and imported
+  // transcript records behind. Harness state is only removed once no live thread still binds
+  // the session, so shared sessions outlive a single thread's deletion.
+  const cleanDeletedThreadHarnessState = Effect.fn("StorageCleanup.cleanDeletedThreadHarnessState")(
+    function* () {
+      yield* sql`
+      DELETE FROM orchestration_v2_projection_provider_session_bindings
+      WHERE thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+    `;
+      const orphanedSessions = yield* sql<{ readonly providerSessionId: string }>`
+      SELECT session.provider_session_id AS "providerSessionId"
+      FROM orchestration_v2_projection_provider_sessions AS session
+      WHERE session.thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS binding
+        WHERE binding.provider_session_id = session.provider_session_id
+      )
+    `;
+      for (const session of orphanedSessions) {
+        // A failed detach can leave a live process; its row keeps the worktree protected.
+        if (yield* providerSessions.isLive(ProviderSessionId.make(session.providerSessionId))) {
+          continue;
+        }
+        yield* sql`
+        DELETE FROM orchestration_v2_projection_provider_sessions
+        WHERE provider_session_id = ${session.providerSessionId}
+      `;
+      }
+      yield* sql`
+      DELETE FROM provider_session_runtime
+      WHERE thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+    `;
+      yield* sql`
+      DELETE FROM projection_thread_sessions
+      WHERE thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+    `;
+    },
+  );
   const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
     // Forks display their source history even after its thread is deleted. Keep
     // that ancestry, including deleted intermediate forks and archived children.
@@ -2327,6 +2374,12 @@ const make = Effect.gen(function* () {
     deletedWorktreeWaits = deletedWorktrees.waiting;
     keptDeletedWorktrees = deletedWorktrees.kept;
     sweptDeletions = deletionsAtStart;
+    // The sweep retries this after a failed effect or a delete that happened before a restart.
+    yield* cleanDeletedThreadHarnessState().pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("deleted thread harness cleanup failed", { cause }),
+      ),
+    );
     for (const category of [
       {
         kind: "browser-artifacts" as const,
