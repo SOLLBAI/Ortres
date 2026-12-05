@@ -109,9 +109,11 @@ export function parseWorkflowMermaid(source: string): ParsedWorkflow {
     const value = match[2]!.trimEnd();
     prompts.set(id, prompts.has(id) ? `${prompts.get(id)}\n${value}` : value);
   }
+  // Comments go first: a ";" inside a "%% prompt" line is prose, not a statement separator.
   const statements = text
-    .split(/\r?\n|;/)
-    .map((line) => line.replace(/%%.*$/, "").trim())
+    .split(/\r?\n/)
+    .flatMap((line) => line.replace(/%%.*$/, "").split(";"))
+    .map((line) => line.trim())
     .filter((line) => line.length > 0);
 
   for (const statement of statements) {

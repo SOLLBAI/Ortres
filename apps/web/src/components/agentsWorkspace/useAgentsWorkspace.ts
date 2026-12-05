@@ -67,6 +67,7 @@ import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { managerSettings } from "./managerPackage";
 import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
+import { applyMermaidWorkflow, extractMermaidBlock } from "./workflowMermaid";
 import {
   managerWakes,
   queueDispatch,
@@ -282,16 +283,26 @@ export function useAgentsWorkspace(input: {
    * Pulls what a manager's MCP tools wrote during a turn: task plans, proposals and the workflow
    * graph. Live statuses and chat stay this browser's, so the merge keeps each side's fields.
    */
-  const refreshFromServer = useCallback(async () => {
-    const result = await getTeamWorkspaceRef.current({
-      environmentId: input.environmentId as never,
-      input: { projectId: input.projectId as never },
-    });
-    if (result._tag !== "Success" || result.value.state === null) return;
-    const remote = parseWorkspaceState(result.value.state, input.projectId);
-    if (remote === null) return;
-    setState((current) => mergeTeamWorkspaceFromServer(current, remote));
-  }, [input.environmentId, input.projectId]);
+  /**
+   * Takes in what the manager's MCP tools wrote on the server. `reapply` runs on the merged
+   * state, for changes made here since that the server copy does not have yet.
+   */
+  const refreshFromServer = useCallback(
+    async (reapply?: (state: AgentsWorkspaceState) => AgentsWorkspaceState) => {
+      const result = await getTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never },
+      });
+      if (result._tag !== "Success" || result.value.state === null) return;
+      const remote = parseWorkspaceState(result.value.state, input.projectId);
+      if (remote === null) return;
+      setState((current) => {
+        const merged = mergeTeamWorkspaceFromServer(current, remote);
+        return reapply === undefined ? merged : reapply(merged);
+      });
+    },
+    [input.environmentId, input.projectId],
+  );
 
   // The server is the source of truth; this browser seeds it once when empty.
   useEffect(() => {
@@ -1272,7 +1283,24 @@ export function useAgentsWorkspace(input: {
         (request.agentId === requestGroup.deputyId || request.agentId === requestGroup.leaderId)
       ) {
         // A manager's turn may have written a task plan, proposal or workflow through MCP tools.
-        void refreshFromServer();
+        // A workflow in its reply was applied here just now, and the server copy does not have
+        // it yet: applied again over the merge, so its prompts and links are not taken back.
+        const before = new Set(current.messages[request.groupId] ?? []);
+        const applied = (next.messages[request.groupId] ?? []).find(
+          (message) => message.workflowApplied === true && !before.has(message),
+        );
+        const code = applied === undefined ? null : extractMermaidBlock(applied.text);
+        void refreshFromServer(
+          code === null
+            ? undefined
+            : (merged) =>
+                applyMermaidWorkflow(merged, {
+                  groupId: request.groupId,
+                  parentId: request.agentId,
+                  code,
+                  harness: harness ?? null,
+                }),
+        );
       }
       const known = new Set(current.tasks.map((task) => task.id));
       for (const task of next.tasks) {

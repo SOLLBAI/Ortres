@@ -652,6 +652,42 @@ describe("sessionTurnOutcome", () => {
     });
   });
 
+  it("ends a run that keeps working after handing out tasks, sending the first batch", () => {
+    const tool = (toolName: string, input: unknown = {}) => ({
+      runId: "run-1",
+      type: "dynamic_tool",
+      status: "completed",
+      toolName,
+      input,
+    });
+    const handoff = tool("t3-code_team_handoff", {
+      tasks: [{ to: "Kilo Code 1", task: "Fix #212" }],
+    });
+    const view = (items: ReadonlyArray<ReturnType<typeof tool>>) => ({
+      runs: [run("running")],
+      messages: [reply("Handing out the issues.")],
+      turnItems: items,
+    });
+    // Queueing the rest or keeping quiet after a hand-off is how a turn ends.
+    expect(
+      sessionTurnOutcome(
+        view([tool("t3-code.read_issue"), handoff, tool("t3-code_team_queue_add")]),
+        "turn-msg-1",
+      ),
+    ).toEqual({ kind: "pending" });
+    // Re-reading after it means the run is looping, and nothing has gone out yet.
+    expect(
+      sessionTurnOutcome(view([handoff, tool("t3-code_t3_team_context")]), "turn-msg-1"),
+    ).toEqual({
+      kind: "answered",
+      text: "Handing out the issues.",
+      handoffs: [{ to: "Kilo Code 1", task: "Fix #212" }],
+      silent: false,
+      queueOps: [],
+      stopRun: true,
+    });
+  });
+
   it("reports a failed run", () => {
     expect(sessionTurnOutcome({ runs: [run("failed")], messages: [] }, "turn-msg-1")).toEqual({
       kind: "failed",

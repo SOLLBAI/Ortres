@@ -3335,8 +3335,6 @@
   "78afe8f657a424b5": "この環境は使用量を報告できませんでした。",
   "7e007018635dcd2b": "この接続ではスレッドやプロジェクトを変更できません。",
   "11c63f243845fc87": "No specialization yet.",
-  "7797d405045305f8": "Run {agent}",
-  "f7750b1f9033a277": "Pause {agent}",
   "688f24bbe8cf8cf7": "Inspect {agent}",
   "eda1bba389899af6": "Configure {agent}",
   "f8c000234998e368": "Connect from {agent}",

@@ -11,8 +11,6 @@ import {
 import {
   ChevronDownIcon,
   ChevronRightIcon,
-  CirclePauseIcon,
-  CirclePlayIcon,
   GaugeIcon,
   MessageSquareIcon,
   Settings2Icon,
@@ -60,8 +58,6 @@ interface AgentCanvasProps {
   onDeleteEdge: (id: string) => void;
   onMoveAgent: (id: string, x: number, y: number) => void;
   onOpenAgent: (id: string) => void;
-  onPauseAgent: (id: string) => void;
-  onRunAgent: (id: string) => void;
   onSelect: (id: string, additive: boolean) => void;
   onSetViewport: (viewport: WorkspaceViewport) => void;
   onToggleGroup: (id: string) => void;
@@ -114,8 +110,6 @@ function AgentCard({
   onOpen,
   onPointerDown,
   onConnectStart,
-  onQuickRun,
-  onQuickPause,
   childCount,
   dependencies,
 }: {
@@ -128,8 +122,6 @@ function AgentCard({
   onOpen: () => void;
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   onConnectStart: (event: ReactPointerEvent<HTMLElement>) => void;
-  onQuickRun: () => void;
-  onQuickPause: () => void;
 }) {
   const gt = useGT();
   return (
@@ -229,30 +221,6 @@ function AgentCard({
               <span className="truncate">{agent.model || agent.harness}</span>
             </span>
             <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/node:opacity-100">
-              <button
-                type="button"
-                data-no-drag
-                aria-label={gt("Run {agent}", { agent: agent.name })}
-                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-muted hover:text-foreground"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onQuickRun();
-                }}
-              >
-                <CirclePlayIcon className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                data-no-drag
-                aria-label={gt("Pause {agent}", { agent: agent.name })}
-                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-muted hover:text-foreground"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onQuickPause();
-                }}
-              >
-                <CirclePauseIcon className="size-3.5" />
-              </button>
               <button
                 type="button"
                 data-no-drag
@@ -861,8 +829,6 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                 props.onOpenAgent(agent.id);
               }}
               onPointerDown={(event) => beginNodeDrag(event, agent)}
-              onQuickPause={() => props.onPauseAgent(agent.id)}
-              onQuickRun={() => props.onRunAgent(agent.id)}
             />
           ))}
         </div>
