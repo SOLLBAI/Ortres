@@ -13,10 +13,10 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "@tanstack/react-router";
 
 import { cn } from "~/lib/utils";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
+import { useCloseAppModal } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
@@ -83,7 +83,6 @@ export function CreateWorkspaceFrame({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const navigate = useNavigate();
   const { workspace, providerOptions, marketplace, selectConversation } =
     useAgentsWorkspaceContext();
   const visibleState = visibleWorkspaceState(workspace.state);
@@ -216,9 +215,12 @@ export function CreateWorkspaceFrame({
     });
   };
 
+  // The create frame is an app modal: closing steps back to the Agents page behind it, so its
+  // conversation, tab and scroll state survive instead of remounting from a fresh navigation.
+  const closeAppModal = useCloseAppModal("/agents");
   const close = () => {
     leaving.current = true;
-    void navigate({ href: "/agents" });
+    closeAppModal();
   };
 
   const save = async () => {
