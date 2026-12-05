@@ -61,7 +61,7 @@ export function CreateTeamForm({
         name: role.replace(/\s*Agent$/, "") || role,
         providerInstanceId: defaultProvider?.id ?? "",
         providerLabel: defaultProvider?.label ?? "ACP",
-        model: defaultProvider?.models[0] ?? "",
+        model: defaultProvider?.models[0]?.slug ?? "",
         index,
       }),
     ),

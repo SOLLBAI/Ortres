@@ -53,7 +53,7 @@ function ToolButton({
 export function LegacyWorkflowDesigner() {
   const gt = useGT();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
-  const { workspace } = useAgentsWorkspaceContext();
+  const { workspace, providerOptions } = useAgentsWorkspaceContext();
   const visibleState = visibleWorkspaceState(workspace.state);
   const hasSelection = visibleState.agents.some((agent) => workspace.selectedIds.has(agent.id));
 
@@ -144,6 +144,7 @@ export function LegacyWorkflowDesigner() {
         <AgentCanvas
           ref={canvasRef}
           state={visibleState}
+          providerOptions={providerOptions}
           selectedIds={workspace.selectedIds}
           activeAgentId={workspace.activeAgentId}
           connectMode={workspace.connectMode}

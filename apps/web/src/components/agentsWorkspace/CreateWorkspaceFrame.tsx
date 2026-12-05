@@ -533,7 +533,7 @@ export function CreateWorkspaceFrame({
                         update({
                           providerInstanceId: value,
                           providerLabel: option?.label ?? value,
-                          model: option?.models[0] ?? "",
+                          model: option?.models[0]?.slug ?? "",
                         });
                       }}
                     >

@@ -6,6 +6,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { DeputyPolicyPicker } from "./DeputyPolicyPicker";
 import type { ProviderOption } from "./agentForm";
+import { modelLabelForSlug } from "./agentModelLabels";
 import {
   HANDOFF_LIMIT_CHOICES,
   MANAGER_BUILT_INS,
@@ -258,9 +259,13 @@ function BackupModels({
     provider.models
       .filter(
         (model) =>
-          !value.some((backup) => backup.instanceId === provider.id && backup.model === model),
+          !value.some((backup) => backup.instanceId === provider.id && backup.model === model.slug),
       )
-      .map((model) => ({ instanceId: provider.id, label: provider.label, model })),
+      .map((model) => ({
+        instanceId: provider.id,
+        label: provider.label,
+        model: model.slug,
+      })),
   );
   return (
     <div className="grid gap-1">
@@ -273,7 +278,8 @@ function BackupModels({
             >
               <span className="tabular-nums text-muted-foreground">{index + 1}.</span>
               <span className="min-w-0 flex-1 truncate">
-                {backup.label ?? backup.instanceId} · {backup.model}
+                {backup.label ?? backup.instanceId} ·{" "}
+                {modelLabelForSlug(providers, backup.instanceId, backup.model)}
               </span>
               <button
                 type="button"
@@ -301,7 +307,7 @@ function BackupModels({
           <SelectPopup>
             {choices.map((choice, index) => (
               <SelectItem key={`${choice.instanceId}/${choice.model}`} value={String(index)}>
-                {choice.label} · {choice.model}
+                {choice.label} · {modelLabelForSlug(providers, choice.instanceId, choice.model)}
               </SelectItem>
             ))}
           </SelectPopup>
