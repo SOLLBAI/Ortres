@@ -781,6 +781,14 @@ function AgentsWorkspaceLayout() {
                     members={chatMembers}
                     leader={chatLeader}
                     messages={conversationMessages}
+                    hasOlder={
+                      conversation === null ? false : workspace.hasOlderMessages(conversation.id)
+                    }
+                    onLoadOlder={
+                      conversation === null
+                        ? undefined
+                        : () => workspace.loadOlderMessages(conversation.id)
+                    }
                     onSendMessage={sendMessage}
                     onOpenTasks={() => setMiddleTab("tasks")}
                     onOpenAgent={
