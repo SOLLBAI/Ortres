@@ -397,6 +397,7 @@ export function inboxTurn(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
   agentId: string,
   groupId: string,
+  options: InboxOptions = {},
 ): InboxTurn | null {
   const agent = state.agents.find(
     (candidate) => candidate.id === agentId && candidate.groupId === groupId,
@@ -460,28 +461,65 @@ export function inboxTurn(
       stillWorking: false,
     };
   }
+  const results = roundResults(
+    handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId),
+    state.agents,
+  );
   return {
     groupId,
     agentId,
     text: [
       "[Everyone you asked has replied]",
-      `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them. If something is still missing, hand it out instead.`,
-    ].join("\n"),
+      results,
+      options.worktrees === true
+        ? `Members worked in their own git worktrees, each on its own branch, and named it in its reply. Before you report, merge those branches into the branch you work on (\`git merge <branch>\`), fix any conflicts, run the project's checks and commit. Then tell ${target} in one short message which branch holds the combined work, how it went, and what is left.`
+        : `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them.`,
+      "If something is still missing, hand it out or queue it instead.",
+    ]
+      .filter((line) => line.length > 0)
+      .join("\n"),
     depth,
     stillWorking: false,
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
 }
 
+/** What the team chat knows about the team that changes an asker's turn. */
+export interface InboxOptions {
+  /** Members work in their own git worktrees, so the final report merges their branches. */
+  readonly worktrees?: boolean;
+}
+
+/** The results of the tasks an asker handed out, one line each, for its report. */
+function roundResults(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  agents: ReadonlyArray<WorkspaceAgent>,
+): string {
+  const finished = tasks.filter((task) => task.status === "completed" || task.status === "failed");
+  if (finished.length < 2) return "";
+  const line = (task: WorkspaceTask) => {
+    const who = agents.find((agent) => agent.id === task.agentId)?.name ?? "";
+    const name = task.queue?.key ?? task.title.split("\n")[0]!.slice(0, 60);
+    const result = task.result.trim().split("\n")[0]!.slice(0, 200);
+    return `- ${task.status === "failed" ? "failed" : "done"} ${name} (@${who}): ${result}`;
+  };
+  const failed = finished.filter((task) => task.status === "failed").length;
+  return [
+    `Tasks: ${finished.length - failed} done${failed === 0 ? "" : `, ${failed} failed`}.`,
+    ...finished.map(line),
+  ].join("\n");
+}
+
 /** After a member answers a hand-off, the turn that has whoever asked act on the reply. */
 export function reportBackTurn(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
   requestId: string,
+  options: InboxOptions = {},
 ): InboxTurn | null {
   const request = (state.groupRequests ?? []).find((candidate) => candidate.id === requestId);
   if (request === undefined || request.status !== "done") return null;
   const askerId = state.tasks.find((task) => task.id === request.handoffTaskId)?.assignedBy;
-  return askerId === undefined ? null : inboxTurn(state, askerId, request.groupId);
+  return askerId === undefined ? null : inboxTurn(state, askerId, request.groupId, options);
 }
 
 /** The turn that hands a stopped member's work, with what it did so far, to whoever takes over. */

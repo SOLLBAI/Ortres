@@ -363,3 +363,36 @@ describe("when replies to queued tasks wake the manager", () => {
     expect(fastFinished(false, 3, true)("low")).toBe(true);
   });
 });
+
+describe("the manager's final report", () => {
+  it("lists every task's result, and merges the members' branches when they used worktrees", () => {
+    const newId = ids();
+    let { state } = queue(base(), [add("a"), add("b")], newId);
+    const [a, b] = queuedTasks(state.tasks, "team");
+    let tasks = takeQueuedTask(state.tasks, a!.id, "fast");
+    tasks = takeQueuedTask(tasks, b!.id, "slow");
+    state = { ...state, tasks: [...tasks] };
+    state = work(work(state, "fast", a!.id, newId).started, "slow", b!.id, newId).started;
+    for (const [id, text] of [
+      [a!.id, "Login works.\nDetails below."],
+      [b!.id, "Tests pass on branch qa."],
+    ] as const) {
+      state = settleGroupRequest(state, {
+        requestId: `req-${id}`,
+        succeeded: true,
+        text,
+        at: AT,
+        newId,
+      });
+    }
+    const report = inboxTurn(state, "lead", "team", { worktrees: true });
+    expect(report?.stillWorking).toBe(false);
+    expect(report?.text).toContain(
+      "Tasks: 2 done.\n- done a (@Fast): Login works.\n- done b (@Slow): Tests pass on branch qa.",
+    );
+    expect(report?.text).toContain("merge those branches into the branch you work on");
+    const plain = inboxTurn(state, "lead", "team");
+    expect(plain?.text).not.toContain("git merge");
+    expect(plain?.text).toContain("sum up instead of copying them");
+  });
+});
