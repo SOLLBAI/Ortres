@@ -3604,6 +3604,8 @@
   "62e8d2c1c504ea12": "First tell it to continue in its own session, then move it to a backup model, in order. Only then does the manager take over.",
   "1ecb7be95f06a927": "Take over when a member stops",
   "f5cf9a80bc97e91b": "If a member still cannot finish, the manager gets what it did so far and hands the rest to someone else.",
+  "4ed1bd3372a109b1": "Each member works in its own git worktree",
+  "c996e2ca3fdbfe87": "Members don't edit the same files at once. Each commits on its own branch, says which branch the next member should merge, and removes its worktree when its part is done. Applies to sessions started from now on, in Git projects.",
   "54501b31032679a4": "@{name} is asking you",
   "815feab7543b07d6": "Answer for {name}",
   "070babcc726100d9": "Type an answer",
@@ -3872,10 +3874,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "på datorn som öppnade den här sidan"
-      ],
+      "c": [" ", "på datorn som öppnade den här sidan"],
       "i": 2,
       "t": "span"
     }
@@ -3887,10 +3886,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· den som kör den får den här åtkomsten"
-      ],
+      "c": [" ", "· den som kör den får den här åtkomsten"],
       "i": 2,
       "t": "span"
     }

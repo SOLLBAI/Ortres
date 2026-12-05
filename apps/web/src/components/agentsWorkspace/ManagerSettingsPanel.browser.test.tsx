@@ -25,7 +25,7 @@ it("shows the manager's built-in rules and lets the team change its settings", a
 
   await userEvent.click(page.getByRole("radio", { name: "Up to 3" }));
   expect(onChange).toHaveBeenLastCalledWith({ handoffLimit: 3 });
-  await userEvent.click(page.getByRole("switch"));
+  await userEvent.click(page.getByRole("switch", { name: /^Take over when a member stops/ }));
   expect(onChange).toHaveBeenLastCalledWith({ takeOverStopped: false });
 });
 
@@ -66,14 +66,13 @@ it("lets the team choose how a stopped member is got going again", async () => {
   expect(onChange).toHaveBeenLastCalledWith({ backupModels: [] });
 });
 
-it("sets how often queued tasks wake the manager", async () => {
+it("turns member worktrees off and on", async () => {
   const onChange = vi.fn();
   await using _screen = await render(
     <ManagerSettingsPanel value={MANAGER_DEFAULTS} onChange={onChange} providers={[]} />,
   );
-  await expect
-    .element(page.getByRole("radio", { name: "Also for reviews and a low queue" }))
-    .toHaveAttribute("aria-checked", "true");
-  await userEvent.click(page.getByRole("radio", { name: "For every reply" }));
-  expect(onChange).toHaveBeenLastCalledWith({ managerInvolvement: "high" });
+  const toggle = page.getByRole("switch", { name: /Each member works in its own git worktree/ });
+  await expect.element(toggle).toBeChecked();
+  await userEvent.click(toggle);
+  expect(onChange).toHaveBeenLastCalledWith({ memberWorktrees: false });
 });

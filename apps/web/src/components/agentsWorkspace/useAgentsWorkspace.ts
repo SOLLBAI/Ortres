@@ -104,6 +104,8 @@ export function useAgentsWorkspace(input: {
   environmentId: string;
   projectId: string;
   workspaceRoot: string;
+  /** The project folder is a Git repository, so members can work in worktrees. */
+  isGitRepo?: boolean;
 }) {
   const hookInput = input;
   const [state, setState] = useState<AgentsWorkspaceState>(() =>
@@ -572,6 +574,9 @@ export function useAgentsWorkspace(input: {
       const members = current.agents.filter(
         (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
       );
+      // A new session gets its own worktree, branched from what the project folder has checked out.
+      const inWorktree =
+        firstTurn && hookInput.isGitRepo === true && managerSettings(group).memberWorktrees;
       const turn = sessionTurnText({
         agent,
         group,
@@ -581,6 +586,7 @@ export function useAgentsWorkspace(input: {
         firstTurn,
         previousRosterKey: agent.sessionRosterKey,
         heading: input.heading,
+        worktreeOf: inWorktree ? hookInput.workspaceRoot : undefined,
       });
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
@@ -612,6 +618,16 @@ export function useAgentsWorkspace(input: {
                       ? {}
                       : { agentProfileId: agent.profileId as never }),
                   },
+                  ...(inWorktree
+                    ? {
+                        prepareWorktree: {
+                          projectCwd: hookInput.workspaceRoot,
+                          baseBranch: "HEAD",
+                          requireWorktree: true,
+                        },
+                        runSetupScript: true,
+                      }
+                    : {}),
                 },
               }
             : {}),
@@ -646,7 +662,7 @@ export function useAgentsWorkspace(input: {
         );
       }
     },
-    [hookInput.environmentId, hookInput.projectId],
+    [hookInput.environmentId, hookInput.projectId, hookInput.workspaceRoot, hookInput.isGitRepo],
   );
 
   /** Sends one group request to one member's harness session (see deliverGroupTurn). */

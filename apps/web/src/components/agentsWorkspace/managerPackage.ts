@@ -27,6 +27,8 @@ export interface ManagerSettings {
   readonly takeOverStopped: boolean;
   /** Which replies to queued tasks wake the manager. */
   readonly managerInvolvement: ManagerInvolvement;
+  /** New member sessions start in their own git worktree (Git projects only). */
+  readonly memberWorktrees: boolean;
   /** How many times a member that stopped is told to continue in its own session first. */
   readonly retryStopped: number;
   /** Models to switch a member to, in order, when continuing does not get it going again. */
@@ -39,6 +41,7 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   handoffLimit: 6,
   takeOverStopped: true,
   managerInvolvement: "balanced",
+  memberWorktrees: true,
   retryStopped: 1,
   backupModels: [],
 };
@@ -71,6 +74,7 @@ export function managerSettings(
     | "handoffLimit"
     | "takeOverStopped"
     | "managerInvolvement"
+    | "memberWorktrees"
     | "retryStopped"
     | "backupModels"
   >,
@@ -90,6 +94,7 @@ export function managerSettings(
     )
       ? (group.managerInvolvement ?? MANAGER_DEFAULTS.managerInvolvement)
       : MANAGER_DEFAULTS.managerInvolvement,
+    memberWorktrees: group.memberWorktrees ?? MANAGER_DEFAULTS.memberWorktrees,
     retryStopped:
       retries === undefined || !Number.isInteger(retries) || retries < 0
         ? MANAGER_DEFAULTS.retryStopped
