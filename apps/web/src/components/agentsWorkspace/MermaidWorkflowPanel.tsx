@@ -1,6 +1,6 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { BotIcon, CheckIcon, CopyIcon, RotateCcwIcon } from "lucide-react";
-import { Suspense, useState } from "react";
+import { Suspense, useId, useState } from "react";
 
 import { MermaidDiagram } from "../chat/MermaidDiagram";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -18,6 +18,7 @@ export function MermaidWorkflowPanel({
   members,
   onApply,
   onAskDeputy,
+  lockedReason = null,
   checkState,
   checkGroupId,
   checkDeputyId,
@@ -28,6 +29,8 @@ export function MermaidWorkflowPanel({
   members: ReadonlyArray<WorkspaceAgent>;
   onApply: (code: string) => void;
   onAskDeputy?: (() => void) | undefined;
+  /** Why the workflow cannot be applied while the team works; null when it can. */
+  lockedReason?: string | null;
   /** The team the code applies to, so the panel can show what the checks would say. */
   checkState: AgentsWorkspaceState;
   checkGroupId: string;
@@ -35,8 +38,12 @@ export function MermaidWorkflowPanel({
   checkHarness: { readonly id: string; readonly label: string; readonly model: string } | null;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const lockId = useId();
   const [code, setCode] = useState(currentCode);
   const [copied, setCopied] = useState(false);
+  const locked = lockedReason !== null;
+  const lockText = lockedReason === null ? null : messages(lockedReason);
   const plan = planMermaidWorkflow(code, members);
   const empty = plan.matched.size === 0 && plan.newNodes.length === 0;
 
@@ -49,7 +56,13 @@ export function MermaidWorkflowPanel({
           </span>
           <span className="ms-auto flex items-center gap-1">
             {onAskDeputy === undefined ? null : (
-              <Button size="xs" variant="outline" onClick={onAskDeputy}>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={locked}
+                title={lockText ?? undefined}
+                onClick={onAskDeputy}
+              >
                 <BotIcon className="size-3.5" />
                 <T>Ask deputy to design</T>
               </Button>
@@ -74,9 +87,21 @@ export function MermaidWorkflowPanel({
             </Button>
           </span>
         </div>
+        {lockText === null ? null : (
+          <p
+            id={lockId}
+            role="status"
+            className="border-b border-border bg-muted/40 px-3 py-1.5 text-3xs leading-relaxed text-muted-foreground"
+          >
+            {lockText}
+          </p>
+        )}
         <textarea
           aria-label={gt("Mermaid code")}
-          className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs text-foreground outline-none"
+          aria-readonly={locked}
+          aria-describedby={locked ? lockId : undefined}
+          className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-xs text-foreground outline-none read-only:opacity-70"
+          readOnly={locked}
           spellCheck={false}
           value={code}
           onChange={(event) => {
@@ -129,7 +154,13 @@ export function MermaidWorkflowPanel({
           <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
             <T>Preview</T>
           </span>
-          <Button size="xs" className="ms-auto" disabled={empty} onClick={() => onApply(code)}>
+          <Button
+            size="xs"
+            className="ms-auto"
+            disabled={empty || locked}
+            title={lockText ?? undefined}
+            onClick={() => onApply(code)}
+          >
             <CheckIcon className="size-3.5" />
             <T>Apply to workflow</T>
           </Button>
