@@ -905,7 +905,7 @@ function AgentsWorkspaceLayout() {
             open={addMembersOpen}
             onOpenChange={setAddMembersOpen}
             teamName={activeGroup.name}
-            agents={visibleState.agents.filter((candidate) => candidate.groupId !== activeGroup.id)}
+            agents={visibleState.agents.filter((candidate) => candidate.groupId === null)}
             providerOptions={providerOptions}
             onAdd={(entries) => {
               const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
