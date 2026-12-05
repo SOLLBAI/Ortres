@@ -1,4 +1,3 @@
-import { formatModelSlugName } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
 import { CheckIcon, ChevronsUpDownIcon } from "lucide-react";
 import { useState } from "react";
@@ -13,62 +12,56 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
-import type { AgentModelOption } from "./agentForm";
-import {
-  modelOptionLabel,
-  modelOptionSearchText,
-  modelOptionTriggerLabel,
-} from "./agentModelLabels";
 
 /**
  * Model dropdown with search. A plain Select aligns its list to the trigger and keeps growing as
  * the list scrolls; a combobox has a fixed-height popup and filters long model lists quickly.
- *
- * The value is the stored model slug; rows and the trigger show the friendly label, so the
- * picker matches the chat page while the agent keeps persisting the slug.
+ * `formatLabel` gives a model slug its friendly name (the value stays the slug), and `disabled`
+ * keeps the trigger read-only, e.g. while the agent behind it is working.
  */
 export function ModelPicker({
   models,
   value,
   onChange,
   placeholder,
+  formatLabel,
+  disabled = false,
+  ariaLabel,
 }: {
-  models: ReadonlyArray<AgentModelOption>;
+  models: ReadonlyArray<string>;
   value: string;
   onChange: (model: string) => void;
   placeholder?: string;
+  /** Friendly label for a model slug; defaults to the slug itself. */
+  formatLabel?: (model: string) => string;
+  disabled?: boolean;
+  /** Accessible name for the trigger; it has no visible input of its own. */
+  ariaLabel?: string;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const items = [...models];
+  const label = (model: string) => (formatLabel === undefined ? model : formatLabel(model));
   const filteredItems = needle
-    ? items.filter((model) => modelOptionSearchText(model).includes(needle))
+    ? items.filter(
+        (model) =>
+          model.toLowerCase().includes(needle) || label(model).toLowerCase().includes(needle),
+      )
     : items;
-  const selected = items.find((model) => model.slug === value);
-  const triggerLabel =
-    selected === undefined
-      ? value.length > 0
-        ? formatModelSlugName(value)
-        : ""
-      : modelOptionTriggerLabel(selected);
 
   return (
     <Combobox
       items={items}
       filteredItems={filteredItems}
       autoHighlight
-      itemToStringLabel={(model) => modelOptionTriggerLabel(model)}
-      itemToStringValue={(model) => model.slug}
-      isItemEqualToValue={(a, b) => a.slug === b.slug}
-      value={selected ?? null}
+      itemToStringLabel={label}
+      value={value || null}
       onOpenChange={(open) => {
         if (!open) setQuery("");
       }}
       onValueChange={(model) => {
-        const picked = model as AgentModelOption | string | null;
-        const slug = typeof picked === "string" ? picked : picked?.slug;
-        if (slug) onChange(slug);
+        if (model && !disabled) onChange(model);
       }}
     >
       <ComboboxTrigger
@@ -78,12 +71,13 @@ export function ModelPicker({
             variant="outline"
             size="sm"
             className="w-full justify-between"
-            disabled={models.length === 0}
+            disabled={disabled || models.length === 0}
+            aria-label={ariaLabel}
           />
         }
       >
         <span className="min-w-0 truncate">
-          {triggerLabel || placeholder || gt("Default model")}
+          {value ? label(value) : (placeholder ?? gt("Default model"))}
         </span>
         <ChevronsUpDownIcon className="opacity-60" />
       </ComboboxTrigger>
@@ -98,27 +92,24 @@ export function ModelPicker({
           <T>No matching models.</T>
         </ComboboxEmpty>
         <ComboboxList>
-          {(model: AgentModelOption) => {
-            const label = modelOptionLabel(model);
-            return (
-              <ComboboxItem key={model.slug} value={model}>
-                <span
-                  className="min-w-0 flex-1 line-clamp-2 wrap-anywhere"
-                  onPointerEnter={(event) => {
-                    const element = event.currentTarget;
-                    element.title =
-                      element.scrollWidth > element.clientWidth ||
-                      element.scrollHeight > element.clientHeight
-                        ? label
-                        : "";
-                  }}
-                >
-                  {label}
-                </span>
-                {model.slug === value ? <CheckIcon className="ml-auto" /> : null}
-              </ComboboxItem>
-            );
-          }}
+          {(model: string) => (
+            <ComboboxItem key={model} value={model}>
+              <span
+                className="min-w-0 flex-1 line-clamp-2 wrap-anywhere"
+                onPointerEnter={(event) => {
+                  const display = event.currentTarget;
+                  display.title =
+                    display.scrollWidth > display.clientWidth ||
+                    display.scrollHeight > display.clientHeight
+                      ? model
+                      : "";
+                }}
+              >
+                {label(model)}
+              </span>
+              {model === value ? <CheckIcon className="ml-auto" /> : null}
+            </ComboboxItem>
+          )}
         </ComboboxList>
       </ComboboxPopup>
     </Combobox>

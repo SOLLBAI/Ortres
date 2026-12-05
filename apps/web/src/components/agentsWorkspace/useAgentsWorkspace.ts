@@ -23,6 +23,11 @@ import {
   startAgents,
   workspaceStats,
 } from "./orchestration";
+import {
+  canChangeAgentModel,
+  updateAgentModelInWorkspace,
+  type AgentModelChange,
+} from "./agentModelLock";
 import { canAgentMessage } from "./workspaceChat";
 import {
   type AgentsWorkspaceState,
@@ -439,11 +444,37 @@ export function useAgentsWorkspace(input: {
   }, [input.environmentId, input.projectId]);
 
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
-    const next = updateAgentInWorkspace(stateRef.current, id, patch);
-    if (next === stateRef.current) return next;
+    const current = stateRef.current;
+    // A model change rides the same idle lock as the session picker, so no caller can swap the
+    // model of an agent that started working; patches that keep the model, and unrelated fields
+    // such as x/y, favorite or workflow, go through as before.
+    if (
+      patch.model !== undefined &&
+      patch.model !== current.agents.find((candidate) => candidate.id === id)?.model
+    ) {
+      const agent = current.agents.find((candidate) => candidate.id === id);
+      if (agent === undefined || !canChangeAgentModel(agent, current.tasks)) return current;
+    }
+    const next = updateAgentInWorkspace(current, id, patch);
+    if (next === current) return next;
     stateRef.current = next;
     setState(next);
     return next;
+  }, []);
+
+  /**
+   * Changes one agent's model from its session. The idle lock lives in the shared mutation, not
+   * in the picker: a picker left open while the agent starts working comes back refused, and the
+   * agent keeps the model it is running on.
+   */
+  const updateAgentModel = useCallback((id: string, model: string): AgentModelChange => {
+    const current = stateRef.current;
+    const { state: next, change } = updateAgentModelInWorkspace(current, id, model);
+    if (next !== current) {
+      stateRef.current = next;
+      setState(next);
+    }
+    return change;
   }, []);
 
   const addAgent = useCallback(
@@ -1471,6 +1502,7 @@ export function useAgentsWorkspace(input: {
     setShowDependenciesOnly,
     setState,
     updateAgent,
+    updateAgentModel,
     saveNow,
     addAgent,
     removeAgents,
