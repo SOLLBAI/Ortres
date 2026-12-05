@@ -296,9 +296,7 @@ const queued = (what: string) =>
 const handlers = {
   team_handoff: McpToolAccess.actsAsCaller((input) =>
     Effect.succeed({
-      to: input.to,
-      task: input.task,
-      message: `Queued for ${input.to}; it is sent when your turn ends. Don't repeat the task in your reply.`,
+      message: `Queued for ${input.tasks.map((entry) => entry.to).join(", ")}; sent together when your turn ends. Each reply comes back to you when that task is done. Don't repeat the tasks in your reply.`,
     }),
   ),
   team_silent: McpToolAccess.actsAsCaller(() =>

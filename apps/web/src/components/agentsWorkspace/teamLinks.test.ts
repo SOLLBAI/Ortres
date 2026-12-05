@@ -558,6 +558,30 @@ describe("talking along workflow links", () => {
     );
   });
 
+  it("hands a member one task per reply and says the rest were not sent", () => {
+    const settled = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "Asked 2 and 3.",
+      handoffs: [
+        { to: "2", task: "Issue #203" },
+        { to: "3", task: "Issue #205" },
+        { to: "2", task: "Issue #204" },
+      ],
+      at: AT,
+      newId: ids(),
+    });
+    expect(
+      settled.tasks
+        .filter((task) => task.assignedBy === "lead")
+        .map((task) => [task.agentId, task.title]),
+    ).toEqual([
+      ["two", "Issue #203"],
+      ["three", "Issue #205"],
+    ]);
+    expect(notes(settled).some((note) => note.includes("@2 already got a task"))).toBe(true);
+  });
+
   it("drops hand-off blocks from the text shown in the chat, keeping other code", () => {
     expect(withoutTaskBlocks("Asked @3.\n\n```\n@Kilo Code 3: solve it\n```")).toBe("Asked @3.");
     expect(withoutTaskBlocks("```ts\nconst a = 1;\n```")).toBe("```ts\nconst a = 1;\n```");

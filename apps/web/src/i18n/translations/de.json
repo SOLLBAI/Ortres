@@ -3556,6 +3556,7 @@
   "f387195463d2226c": "Could not finish: {task}",
   "d5984887d9c98d14": "Not handed out: no team member is named {names}.",
   "a7a9024f2b2d6508": "Not handed out: @{from} is not linked to {names} in the team workflow.",
+  "a8e3a0e697c90a46": "Not handed out: {names} already got a task in this reply. Hand out one task per member; queue the rest.",
   "066f0a91e03f09eb": "@{name} stopped before finishing; @{manager} takes over its work.",
   "c52ca593b391d5d3": "Stopped handing out: this request already went through {count} hand-offs. Reply in the chat to continue.",
   "2b53dfe95a69bcae": "You stopped @{name}.",
@@ -3886,10 +3887,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "auf dem Computer, der diese Seite geöffnet hat"
-      ],
+      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
       "i": 2,
       "t": "span"
     }
@@ -3901,10 +3899,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· wer es ausführt, erhält diesen Zugriff"
-      ],
+      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
       "i": 2,
       "t": "span"
     }
