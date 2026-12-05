@@ -376,6 +376,8 @@ export interface InboxTurn {
   readonly text: string;
   readonly depth: number;
   readonly continuesTaskId?: string;
+  /** Members it asked are still working, so the turn can wait for more replies to join it. */
+  readonly stillWorking: boolean;
 }
 
 /**
@@ -426,9 +428,10 @@ export function inboxTurn(
       agentId,
       text: [
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
-        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. If nothing needs you yet, reply in one short line. Report to ${target} once everyone has replied.`,
+        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. If nothing here needs ${target}, call the team_silent tool, so this turn stays out of the chat. Report to ${target} once everyone has replied.`,
       ].join("\n"),
       depth,
+      stillWorking: true,
     };
   }
   return {
@@ -439,6 +442,7 @@ export function inboxTurn(
       `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them. If something is still missing, hand it out instead.`,
     ].join("\n"),
     depth,
+    stillWorking: false,
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
 }
@@ -616,6 +620,8 @@ export type SessionTurnOutcome =
       readonly kind: "answered";
       readonly text: string;
       readonly handoffs: ReadonlyArray<TeamHandoff>;
+      /** It called team_silent: what it wrote stays in its session. */
+      readonly silent: boolean;
     }
   | { readonly kind: "failed"; readonly status: string; readonly text: string };
 
@@ -623,6 +629,18 @@ const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolle
 
 // Harnesses name MCP tools differently: "t3-code.team_handoff", "mcp__t3-code__team_handoff".
 const HANDOFF_TOOL = /(?:^|\.|__)team_handoff$/i;
+const SILENT_TOOL = /(?:^|\.|__)team_silent$/i;
+
+/** Whether the run made a team_silent call the server accepted. */
+function runIsSilent(view: SessionTurnView, runId: string): boolean {
+  return (view.turnItems ?? []).some(
+    (item) =>
+      item.runId === runId &&
+      item.type === "dynamic_tool" &&
+      item.status !== "failed" &&
+      SILENT_TOOL.test(item.toolName ?? ""),
+  );
+}
 
 /** The team_handoff calls a run made, in order; a call the server refused is skipped. */
 function runHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
@@ -671,7 +689,12 @@ export function sessionTurnOutcome(
   if (run.status === "completed") {
     if (replies.some((message) => message.streaming)) return { kind: "pending" };
     const text = finalReply(replies.map((message) => message.text));
-    return { kind: "answered", text, handoffs: runHandoffs(view, run.id) };
+    return {
+      kind: "answered",
+      text,
+      handoffs: runHandoffs(view, run.id),
+      silent: runIsSilent(view, run.id),
+    };
   }
   if (SESSION_RUN_FAILED.has(run.status)) {
     const text = replies
@@ -697,6 +720,8 @@ export function settleGroupRequest(
     readonly newId: () => string;
     /** The team_handoff tool calls of the run, handed out like the lines of a tasks block. */
     readonly handoffs?: ReadonlyArray<TeamHandoff>;
+    /** The run called team_silent: its answer stays in its session and goes to no one. */
+    readonly silent?: boolean;
     /** The harness new members get when an applied workflow adds them. */
     readonly harness?: {
       readonly id: string;
@@ -856,6 +881,8 @@ export function settleGroupRequest(
           visibility: "group",
         },
       ];
+  // Only an answered run can be silent; a stopped one always shows what it did.
+  const silent = input.silent === true && input.succeeded;
   const final: WorkspaceMessage = {
     id: input.newId(),
     role: "agent",
@@ -865,7 +892,7 @@ export function settleGroupRequest(
     recipientId: askedBy,
     requestId: request.messageId,
     replyToId: request.messageId,
-    visibility: "group",
+    visibility: silent ? "session" : "group",
     final: true,
     ...(autoApply ? { workflowApplied: true } : {}),
   };
@@ -892,7 +919,7 @@ export function settleGroupRequest(
           ],
         };
       }
-      if (candidate.id === askedBy && input.succeeded && assigned.length === 0) {
+      if (candidate.id === askedBy && input.succeeded && assigned.length === 0 && !silent) {
         // The asker hears the reply with its next turn, not with a turn of its own.
         return {
           ...candidate,

@@ -434,6 +434,12 @@ it.effect("records a team hand-off for the team chat to send", () =>
         Effect.flip,
       );
     expect(invalid).toMatchObject({ _tag: "InvalidParams" });
+
+    const silent = yield* server.callTool({ name: "team_silent", arguments: {} }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpServerClient, client),
+    );
+    expect(silent.isError).not.toBe(true);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerTeamToolkit.pipe(

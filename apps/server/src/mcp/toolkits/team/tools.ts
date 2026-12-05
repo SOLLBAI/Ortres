@@ -39,4 +39,23 @@ const TeamHandoffTool = Tool.make("team_handoff", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const TeamToolkit = Toolkit.make(TeamHandoffTool);
+const TeamSilentTool = Tool.make("team_silent", {
+  description:
+    "In an agent team chat, keep this turn out of the chat: call it when nothing you write now needs the user, such as when you only read replies or handed out more work. What you write stays in your session; your team_handoff calls are still sent. Outside a team chat it does nothing.",
+  // No `parameters`: Tool.EmptyParams serializes to the `type: "object"` schema MCP clients expect.
+  success: Schema.Struct({ message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Keep this turn out of the team chat")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const TeamToolkit = Toolkit.make(TeamHandoffTool, TeamSilentTool);

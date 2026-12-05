@@ -54,6 +54,7 @@ import {
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  type InboxTurn,
   type TeamHandoff,
 } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
@@ -859,6 +860,50 @@ export function useAgentsWorkspace(input: {
     };
   }, [scheduleGroupBatch]);
 
+  /** One timer per team and asker: replies that come in within the team's reply delay wake it once. */
+  const wakeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  /**
+   * Wakes whoever asked, to act on the replies waiting for it. While others it asked are still
+   * working, it waits for the team's reply delay so replies that come in close together are read
+   * in one turn; the wait runs from the first reply, so a steady stream cannot hold it back. The
+   * last reply wakes it right away.
+   */
+  const wakeAsker = useCallback(
+    (turn: InboxTurn) => {
+      const key = batchKey(turn.groupId, turn.agentId);
+      const group = stateRef.current.groups.find((candidate) => candidate.id === turn.groupId);
+      const delayMs = group === undefined ? 0 : replyDelaySeconds(group) * 1000;
+      const send = ({ stillWorking: _stillWorking, ...due }: InboxTurn) =>
+        void sendGroupRequest({ ...due, hidden: true });
+      if (!turn.stillWorking || delayMs <= 0) {
+        clearTimeout(wakeTimers.current.get(key));
+        wakeTimers.current.delete(key);
+        send(turn);
+        return;
+      }
+      if (wakeTimers.current.has(key)) return;
+      wakeTimers.current.set(
+        key,
+        setTimeout(() => {
+          wakeTimers.current.delete(key);
+          // Read again: the replies may have been heard meanwhile, or the asker got busy.
+          const due = inboxTurn(stateRef.current, turn.agentId, turn.groupId);
+          if (due !== null) send(due);
+        }, delayMs),
+      );
+    },
+    [sendGroupRequest],
+  );
+
+  useEffect(() => {
+    const timers = wakeTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
   /**
    * Posts a harness session's answer to its group request. Tasks the deputy hands out in that
    * answer are then sent to each member's session, so the members actually do them.
@@ -875,6 +920,8 @@ export function useAgentsWorkspace(input: {
         turnMessageId?: string;
         /** The team_handoff tool calls of the run. */
         handoffs?: ReadonlyArray<TeamHandoff>;
+        /** The run called team_silent. */
+        silent?: boolean;
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
@@ -919,6 +966,7 @@ export function useAgentsWorkspace(input: {
         succeeded: outcome.succeeded,
         text: outcome.text,
         ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
+        ...(outcome.silent === true ? { silent: true } : {}),
         at: nowIso(),
         newId,
         harness: harness ?? null,
@@ -939,9 +987,9 @@ export function useAgentsWorkspace(input: {
           depth: task.depth ?? 1,
         });
       }
-      // A reply wakes whoever asked, like a message in a group chat; it acts on it right away.
+      // A reply wakes whoever asked, like a message in a group chat (see wakeAsker).
       const report = reportBackTurn(next, requestId);
-      if (report !== null) void sendGroupRequest({ ...report, hidden: true });
+      if (report !== null) wakeAsker(report);
       // Replies that came in while this agent was busy are read once its run ends, unless the
       // user stopped it or it just handed out work (those replies will wake it anyway).
       const handedOutNow = next.tasks.some(
@@ -949,7 +997,10 @@ export function useAgentsWorkspace(input: {
       );
       if (request.stopRequested !== true && !handedOutNow) {
         const missed = inboxTurn(next, request.agentId, request.groupId);
-        if (missed !== null) void sendGroupRequest({ ...missed, hidden: true });
+        if (missed !== null) {
+          const { stillWorking: _stillWorking, ...turn } = missed;
+          void sendGroupRequest({ ...turn, hidden: true });
+        }
       }
       // A member that stopped before finishing (out of quota, cancelled) hands what it did so
       // far to whoever asked for the work, or the manager, to pass on to someone else.
@@ -973,7 +1024,7 @@ export function useAgentsWorkspace(input: {
         hidden: true,
       });
     },
-    [resumeGroupRequest, sendGroupRequest],
+    [resumeGroupRequest, sendGroupRequest, wakeAsker],
   );
 
   /**
