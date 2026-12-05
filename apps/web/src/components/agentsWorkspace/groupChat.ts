@@ -536,6 +536,15 @@ export function takeoverTurnText(input: {
   ].join("\n\n");
 }
 
+/**
+ * A task's first line, cut to fit one roster line. The full task went to the member; a manager
+ * resent every open task in full on each wake, 12 KB for six issues.
+ */
+export function taskHeadline(title: string): string {
+  const first = title.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return first.length > 100 ? `${first.slice(0, 99).trimEnd()}…` : first;
+}
+
 /** What an asker hears when the user stopped the member it asked, with the work so far. */
 function stoppedReplyText(workSoFar: string): string {
   return [
@@ -688,6 +697,8 @@ export type SessionTurnOutcome =
       readonly silent: boolean;
       /** Its team_queue_* calls, in order. */
       readonly queueOps: ReadonlyArray<QueueOp>;
+      /** The run is still going but looping (see SILENT_LOOP): settle it and stop the run. */
+      readonly stopRun?: true;
     }
   | { readonly kind: "failed"; readonly status: string; readonly text: string };
 
@@ -698,16 +709,26 @@ const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolle
 const HANDOFF_TOOL = /(?:^|\.|__|t3-code_)team_handoff$/i;
 const SILENT_TOOL = /(?:^|\.|__|t3-code_)team_silent$/i;
 
-/** Whether the run made a team_silent call the server accepted. */
-function runIsSilent(view: SessionTurnView, runId: string): boolean {
-  return (view.turnItems ?? []).some(
+/** How many team_silent calls the server accepted in the run. */
+function silentCalls(view: SessionTurnView, runId: string): number {
+  return (view.turnItems ?? []).filter(
     (item) =>
       item.runId === runId &&
       item.type === "dynamic_tool" &&
       item.status !== "failed" &&
       SILENT_TOOL.test(item.toolName ?? ""),
-  );
+  ).length;
 }
+
+/** Whether the run made a team_silent call the server accepted. */
+function runIsSilent(view: SessionTurnView, runId: string): boolean {
+  return silentCalls(view, runId) > 0;
+}
+
+// From a real run: a manager called team_silent, wrote the same line, and called it again, 42
+// times in 30 minutes, because its harness gives the model another step after every tool call.
+// A second call means the turn is over, so the team chat ends it.
+const SILENT_LOOP = 2;
 
 const asHandoff = (value: unknown): ReadonlyArray<TeamHandoff> => {
   const entry = value as { readonly to?: unknown; readonly task?: unknown } | null;
@@ -761,6 +782,20 @@ export function sessionTurnOutcome(
   const replies = view.messages.filter(
     (message) => message.runId === run.id && message.role === "assistant",
   );
+  if (
+    run.status !== "completed" &&
+    !SESSION_RUN_FAILED.has(run.status) &&
+    silentCalls(view, run.id) >= SILENT_LOOP
+  ) {
+    return {
+      kind: "answered",
+      text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
+      handoffs: runHandoffs(view, run.id),
+      silent: true,
+      queueOps: runQueueOps(view, run.id),
+      stopRun: true,
+    };
+  }
   if (run.status === "completed") {
     if (replies.some((message) => message.streaming)) return { kind: "pending" };
     const text = finalReply(replies.map((message) => message.text));
@@ -1195,7 +1230,7 @@ function teamSnapshot(input: {
           "Open team tasks:",
           ...teamTasks.slice(0, 20).map((task) => {
             const assignee = everyone.find((member) => member.id === task.agentId);
-            return `- ${task.title} -> @${assignee?.name ?? task.agentId} (${task.status})`;
+            return `- ${taskHeadline(task.title)} -> @${assignee?.name ?? task.agentId} (${task.status})`;
           }),
         ].join("\n");
   const mode = [

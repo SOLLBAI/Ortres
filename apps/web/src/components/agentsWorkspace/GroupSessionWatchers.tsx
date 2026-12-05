@@ -18,6 +18,7 @@ type Settle = (
     handoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
+    stopRun?: boolean;
   },
 ) => void;
 
@@ -52,6 +53,7 @@ function GroupSessionWatcher({
         handoffs: outcome.handoffs,
         silent: outcome.silent,
         queueOps: outcome.queueOps,
+        ...(outcome.stopRun === true ? { stopRun: true } : {}),
         text:
           outcome.text ||
           (outcome.handoffs.length > 0

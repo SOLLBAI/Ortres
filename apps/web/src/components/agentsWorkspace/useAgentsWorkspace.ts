@@ -85,7 +85,9 @@ import {
 import {
   applyTaskPlanProposal,
   applyWorkflowProposal,
+  managerTurnRunning,
   mergeTeamWorkspaceFromServer,
+  newerWorkspace,
 } from "./teamWorkspaceSync";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
@@ -218,7 +220,9 @@ export function useAgentsWorkspace(input: {
         // A team created before the first load finished is newer than the server copy.
         if (parsed !== null) {
           const ready = purgeDeletedGroups(parsed, Date.now());
-          setState((current) => (current === initialState.current ? ready : current));
+          setState((current) =>
+            current === initialState.current ? newerWorkspace(current, ready) : current,
+          );
         }
       } else if (result._tag === "Success") {
         void saveTeamWorkspaceRef.current({
@@ -236,28 +240,36 @@ export function useAgentsWorkspace(input: {
     };
   }, [input.environmentId, input.projectId]);
 
-  // Persist after edits settle so progress ticks do not write on every frame. While a team turn
-  // runs, its MCP tools write the same document; skipping saves keeps those writes from being
-  // overwritten by a stale browser snapshot. The turn's end refreshes and then saves.
+  // Persist after edits settle so progress ticks do not write on every frame. Every save goes
+  // through, even while members work for an hour: skipping them lost a whole run when the app
+  // reloaded. While a manager's turn runs, its MCP tools write the same document, so the save
+  // merges with the server's copy first instead of overwriting it.
   useEffect(() => {
     if (!serverReady) return;
-    if ((state.groupRequests ?? []).some((request) => request.status === "running")) return;
     if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       saveWorkspace(state);
-      const sent = JSON.stringify(state);
-      void saveTeamWorkspaceRef
-        .current({
+      void (async () => {
+        let toSave = state;
+        if (managerTurnRunning(state)) {
+          const result = await getTeamWorkspaceRef.current({
+            environmentId: input.environmentId as never,
+            input: { projectId: input.projectId as never },
+          });
+          const remote =
+            result._tag === "Success" && result.value.state !== null
+              ? parseWorkspaceState(result.value.state, input.projectId)
+              : null;
+          if (remote !== null) {
+            toSave = mergeTeamWorkspaceFromServer(state, remote);
+            setState((current) => mergeTeamWorkspaceFromServer(current, remote));
+          }
+        }
+        await saveTeamWorkspaceRef.current({
           environmentId: input.environmentId as never,
-          input: { projectId: input.projectId as never, state: sent },
-        })
-        .then((result) => {
-          if (result._tag !== "Success" || result.value.state === null) return;
-          if (result.value.state === sent) return;
-          const remote = parseWorkspaceState(result.value.state, input.projectId);
-          if (remote === null) return;
-          setState((current) => mergeTeamWorkspaceFromServer(current, remote));
+          input: { projectId: input.projectId as never, state: JSON.stringify(toSave) },
         });
+      })();
     }, 1_500);
     return () => {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
@@ -1037,10 +1049,27 @@ export function useAgentsWorkspace(input: {
         silent?: boolean;
         /** The run's team_queue_* calls. */
         queueOps?: ReadonlyArray<QueueOp>;
+        /** The run is looping: settle it, then stop it in its session. */
+        stopRun?: boolean;
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
       const current = stateRef.current;
+      if (outcome.stopRun === true) {
+        const looping = (current.groupRequests ?? []).find(
+          (candidate) => candidate.id === requestId && candidate.status === "running",
+        );
+        if (looping?.threadId !== undefined) {
+          // Settled first (below), so the run's "interrupted" end is not taken for a failure.
+          const threadId = looping.threadId;
+          queueMicrotask(() => {
+            void interruptThreadTurnRef.current({
+              environmentId: hookInput.environmentId as never,
+              input: { threadId: threadId as never },
+            });
+          });
+        }
+      }
       const running = (current.groupRequests ?? []).find(
         (candidate) => candidate.id === requestId && candidate.status === "running",
       );
@@ -1172,6 +1201,7 @@ export function useAgentsWorkspace(input: {
     },
     [
       dispatchQueue,
+      hookInput.environmentId,
       inboxOptions,
       refreshFromServer,
       resumeGroupRequest,

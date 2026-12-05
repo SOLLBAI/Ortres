@@ -9,6 +9,7 @@ import {
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  taskHeadline,
   type SessionTurnView,
   workspaceMessageText,
 } from "./groupChat";
@@ -626,12 +627,46 @@ describe("sessionTurnOutcome", () => {
     expect(outcome([silentCall("completed", "run-0")])).toMatchObject({ silent: false });
   });
 
+  it("ends a run that keeps calling team_silent, as a silent answer", () => {
+    const silentCall = () => ({
+      runId: "run-1",
+      type: "dynamic_tool",
+      status: "completed",
+      toolName: "t3-code_team_silent",
+      input: {},
+    });
+    const view = (calls: number) => ({
+      runs: [run("running")],
+      messages: [reply("Nothing needs the user yet.")],
+      turnItems: Array.from({ length: calls }, silentCall),
+    });
+    // One call: the run may still be finishing its turn.
+    expect(sessionTurnOutcome(view(1), "turn-msg-1")).toEqual({ kind: "pending" });
+    expect(sessionTurnOutcome(view(2), "turn-msg-1")).toEqual({
+      kind: "answered",
+      text: "Nothing needs the user yet.",
+      handoffs: [],
+      silent: true,
+      queueOps: [],
+      stopRun: true,
+    });
+  });
+
   it("reports a failed run", () => {
     expect(sessionTurnOutcome({ runs: [run("failed")], messages: [] }, "turn-msg-1")).toEqual({
       kind: "failed",
       status: "failed",
       text: "",
     });
+  });
+});
+
+describe("taskHeadline", () => {
+  it("keeps a task's first line, cut to one roster line", () => {
+    expect(taskHeadline("Fix #203\n\nDetails below")).toBe("Fix #203");
+    const long = taskHeadline(`Fullstack task ${"x".repeat(200)}`);
+    expect(long).toHaveLength(100);
+    expect(long.endsWith("…")).toBe(true);
   });
 });
 
