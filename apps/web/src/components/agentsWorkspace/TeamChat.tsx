@@ -351,161 +351,174 @@ export function TeamChat({
               </div>
             </div>
           ) : (
-            visibleMessages.map((message, index) => {
-              const sender = message.senderId ? (byId.get(message.senderId) ?? null) : null;
-              const recipient = message.recipientId
-                ? (byId.get(message.recipientId) ?? null)
-                : null;
-              // Like a messenger, a reply quotes its message only when others came in between.
-              const repliedTo =
-                message.replyToId === undefined ||
-                visibleMessages[index - 1]?.id === message.replyToId
-                  ? undefined
-                  : messageById.get(message.replyToId);
-              if (message.role === "system") {
-                return (
-                  <p key={message.id} className="text-center text-4xs text-muted-foreground">
-                    {workspaceMessageText(message.text)}
-                  </p>
-                );
-              }
-              if (message.role === "user") {
-                return (
-                  <div key={message.id} className="flex justify-end">
-                    <div className="max-w-[78%]">
-                      <div className="rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
-                        {message.kind === "task" ? (
-                          <button
-                            type="button"
-                            className="flex w-full items-start gap-2 text-left"
-                            onClick={onOpenTasks}
-                          >
-                            <ListChecksIcon className="mt-0.5 size-3.5 shrink-0" />
-                            <span className="min-w-0 flex-1">
-                              {workspaceMessageText(message.text)}
-                            </span>
-                            <ChevronRightIcon className="mt-0.5 size-3 shrink-0 opacity-70" />
-                          </button>
-                        ) : (
-                          workspaceMessageText(message.text)
-                        )}
-                      </div>
-                      <p className="mt-0.5 flex items-center justify-end gap-1.5 text-end text-4xs text-muted-foreground">
-                        {message.pending === true && replyDelay !== undefined && !readOnly ? (
-                          // Nothing has reached an agent yet, so it can still be taken back.
-                          <button
-                            type="button"
-                            className="flex items-center gap-0.5 font-medium hover:text-foreground"
-                            onClick={() => replyDelay.onUnsend(message.id)}
-                          >
-                            <Undo2Icon className="size-3" />
-                            <T>Unsend</T>
-                          </button>
-                        ) : null}
-                        {message.pending === true
-                          ? gt("Waiting to send · {time}", { time: formatTime(message.at) })
-                          : recipient !== null
-                            ? gt("to @{name} · {time}", {
-                                name: recipient.name,
-                                time: formatTime(message.at),
-                              })
-                            : formatTime(message.at)}
-                      </p>
-                    </div>
-                  </div>
-                );
-              }
-              if (message.kind === "task") {
-                return (
-                  <button
-                    key={message.id}
-                    type="button"
-                    className="flex w-full max-w-[85%] items-start gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left shadow-xs transition-colors hover:bg-accent/60"
-                    onClick={onOpenTasks}
-                  >
-                    <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                      <ListChecksIcon className="size-4" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-4xs font-medium uppercase tracking-widest text-muted-foreground">
-                        <T>Task assigned</T>
-                      </span>
-                      <span className="mt-0.5 block text-xs">
-                        {workspaceMessageText(message.text)}
-                      </span>
-                    </span>
-                    <ChevronRightIcon className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
-                  </button>
-                );
-              }
-              return (
-                <div key={message.id} className="flex w-full max-w-[92%] items-start gap-2">
-                  <button
-                    type="button"
-                    aria-label={sender ? gt("Open {name}", { name: sender.name }) : undefined}
-                    onClick={() => {
-                      if (sender !== null) onOpenAgent(sender.id);
-                    }}
-                  >
-                    <AgentAvatar
-                      name={sender?.name ?? "Agent"}
-                      color={sender?.color ?? "var(--primary)"}
-                      avatar={sender?.avatar}
-                      size="sm"
-                    />
-                  </button>
-                  <div className="min-w-0 flex-1">
-                    <span className="block truncate text-3xs font-semibold">
-                      {sender?.name ?? gt("Agent")}
-                      {recipient === null ? null : (
-                        // Who it is talking to, like a reply in a group chat.
-                        <span className="font-normal text-muted-foreground">
-                          {" "}
-                          {gt("→ @{name}", { name: recipient.name })}
-                        </span>
-                      )}
-                    </span>
-                    {repliedTo === undefined ? null : (
-                      <div className="mt-1 line-clamp-2 rounded-lg border-s-2 border-primary/40 bg-background/70 px-2 py-1 text-4xs text-muted-foreground">
-                        {workspaceMessageText(repliedTo.text)}
-                      </div>
+            <>
+              {chatScroll.start === 0 ? null : (
+                <div className="flex justify-center">
+                  <Button size="xs" variant="ghost" onClick={chatScroll.showEarlier}>
+                    {gt(
+                      "{count, plural, one {Show {count} earlier message} other {Show earlier messages ({count})}}",
+                      { count: chatScroll.start },
                     )}
-                    <div className="mt-0.5 min-w-0 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
-                      {/* Answers come from real sessions in markdown; render them like the chat page. */}
-                      <ChatMarkdown
-                        text={withoutTaskBlocks(workspaceMessageText(message.text))}
-                        cwd={gitCwd}
-                        environmentId={environmentId}
-                        isStreaming={false}
-                        headingLevelOffset={2}
-                      />
-                    </div>
-                    {/* The time sits under the bubble, like a messenger. */}
-                    <p className="mt-0.5 ps-1 text-4xs text-muted-foreground">
-                      {formatTime(message.at)}
-                    </p>
-                    {message.workflowApplied === true ? (
-                      // The deputy's mode let it apply this workflow when the answer arrived.
-                      <p className="mt-1 flex items-center gap-1 text-4xs text-success-foreground">
-                        <CheckIcon className="size-3" />
-                        <T>Applied to the team workflow</T>
-                      </p>
-                    ) : onApplyMermaid !== undefined &&
-                      extractMermaidBlock(message.text) !== null ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        className="mt-1"
-                        onClick={() => onApplyMermaid(extractMermaidBlock(message.text)!)}
-                      >
-                        <WorkflowIcon className="size-3.5" />
-                        <T>Apply workflow</T>
-                      </Button>
-                    ) : null}
-                  </div>
+                  </Button>
                 </div>
-              );
-            })
+              )}
+              {visibleMessages.slice(chatScroll.start).map((message, offset) => {
+                const index = chatScroll.start + offset;
+                const sender = message.senderId ? (byId.get(message.senderId) ?? null) : null;
+                const recipient = message.recipientId
+                  ? (byId.get(message.recipientId) ?? null)
+                  : null;
+                // Like a messenger, a reply quotes its message only when others came in between.
+                const repliedTo =
+                  message.replyToId === undefined ||
+                  visibleMessages[index - 1]?.id === message.replyToId
+                    ? undefined
+                    : messageById.get(message.replyToId);
+                if (message.role === "system") {
+                  return (
+                    <p key={message.id} className="text-center text-4xs text-muted-foreground">
+                      {workspaceMessageText(message.text)}
+                    </p>
+                  );
+                }
+                if (message.role === "user") {
+                  return (
+                    <div key={message.id} className="flex justify-end">
+                      <div className="max-w-[78%]">
+                        <div className="rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
+                          {message.kind === "task" ? (
+                            <button
+                              type="button"
+                              className="flex w-full items-start gap-2 text-left"
+                              onClick={onOpenTasks}
+                            >
+                              <ListChecksIcon className="mt-0.5 size-3.5 shrink-0" />
+                              <span className="min-w-0 flex-1">
+                                {workspaceMessageText(message.text)}
+                              </span>
+                              <ChevronRightIcon className="mt-0.5 size-3 shrink-0 opacity-70" />
+                            </button>
+                          ) : (
+                            workspaceMessageText(message.text)
+                          )}
+                        </div>
+                        <p className="mt-0.5 flex items-center justify-end gap-1.5 text-end text-4xs text-muted-foreground">
+                          {message.pending === true && replyDelay !== undefined && !readOnly ? (
+                            // Nothing has reached an agent yet, so it can still be taken back.
+                            <button
+                              type="button"
+                              className="flex items-center gap-0.5 font-medium hover:text-foreground"
+                              onClick={() => replyDelay.onUnsend(message.id)}
+                            >
+                              <Undo2Icon className="size-3" />
+                              <T>Unsend</T>
+                            </button>
+                          ) : null}
+                          {message.pending === true
+                            ? gt("Waiting to send · {time}", { time: formatTime(message.at) })
+                            : recipient !== null
+                              ? gt("to @{name} · {time}", {
+                                  name: recipient.name,
+                                  time: formatTime(message.at),
+                                })
+                              : formatTime(message.at)}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                }
+                if (message.kind === "task") {
+                  return (
+                    <button
+                      key={message.id}
+                      type="button"
+                      className="flex w-full max-w-[85%] items-start gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left shadow-xs transition-colors hover:bg-accent/60"
+                      onClick={onOpenTasks}
+                    >
+                      <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                        <ListChecksIcon className="size-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+                          <T>Task assigned</T>
+                        </span>
+                        <span className="mt-0.5 block text-xs">
+                          {workspaceMessageText(message.text)}
+                        </span>
+                      </span>
+                      <ChevronRightIcon className="mt-1 size-3.5 shrink-0 text-muted-foreground" />
+                    </button>
+                  );
+                }
+                return (
+                  <div key={message.id} className="flex w-full max-w-[92%] items-start gap-2">
+                    <button
+                      type="button"
+                      aria-label={sender ? gt("Open {name}", { name: sender.name }) : undefined}
+                      onClick={() => {
+                        if (sender !== null) onOpenAgent(sender.id);
+                      }}
+                    >
+                      <AgentAvatar
+                        name={sender?.name ?? "Agent"}
+                        color={sender?.color ?? "var(--primary)"}
+                        avatar={sender?.avatar}
+                        size="sm"
+                      />
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <span className="block truncate text-3xs font-semibold">
+                        {sender?.name ?? gt("Agent")}
+                        {recipient === null ? null : (
+                          // Who it is talking to, like a reply in a group chat.
+                          <span className="font-normal text-muted-foreground">
+                            {" "}
+                            {gt("→ @{name}", { name: recipient.name })}
+                          </span>
+                        )}
+                      </span>
+                      {repliedTo === undefined ? null : (
+                        <div className="mt-1 line-clamp-2 rounded-lg border-s-2 border-primary/40 bg-background/70 px-2 py-1 text-4xs text-muted-foreground">
+                          {workspaceMessageText(repliedTo.text)}
+                        </div>
+                      )}
+                      <div className="mt-0.5 min-w-0 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
+                        {/* Answers come from real sessions in markdown; render them like the chat page. */}
+                        <ChatMarkdown
+                          text={withoutTaskBlocks(workspaceMessageText(message.text))}
+                          cwd={gitCwd}
+                          environmentId={environmentId}
+                          isStreaming={false}
+                          headingLevelOffset={2}
+                        />
+                      </div>
+                      {/* The time sits under the bubble, like a messenger. */}
+                      <p className="mt-0.5 ps-1 text-4xs text-muted-foreground">
+                        {formatTime(message.at)}
+                      </p>
+                      {message.workflowApplied === true ? (
+                        // The deputy's mode let it apply this workflow when the answer arrived.
+                        <p className="mt-1 flex items-center gap-1 text-4xs text-success-foreground">
+                          <CheckIcon className="size-3" />
+                          <T>Applied to the team workflow</T>
+                        </p>
+                      ) : onApplyMermaid !== undefined &&
+                        extractMermaidBlock(message.text) !== null ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          className="mt-1"
+                          onClick={() => onApplyMermaid(extractMermaidBlock(message.text)!)}
+                        >
+                          <WorkflowIcon className="size-3.5" />
+                          <T>Apply workflow</T>
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </>
           )}
         </div>
         {/* Messenger-style jumps: to the first message, and back to the latest with a count of new ones. */}
