@@ -61,7 +61,7 @@ export function CreateTeamForm({
         name: role.replace(/\s*Agent$/, "") || role,
         providerInstanceId: defaultProvider?.id ?? "",
         providerLabel: defaultProvider?.label ?? "ACP",
-        model: defaultProvider?.models[0] ?? "",
+        model: defaultProvider?.models[0]?.slug ?? "",
         index,
       }),
     ),
@@ -196,7 +196,7 @@ export function CreateTeamForm({
               </div>
               {members.length === 0 ? (
                 <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
-                  <T>Add at least one AI member below; one of them becomes your deputy.</T>
+                  <T>Add an existing agent or a harness below; one of them becomes your deputy.</T>
                 </p>
               ) : (
                 members.map((member) => {
@@ -251,6 +251,13 @@ export function CreateTeamForm({
                 })
               )}
             </div>
+            <TeamMemberPicker
+              agents={agents}
+              providerOptions={providerOptions}
+              members={members}
+              onChange={setMemberList}
+              embedded
+            />
             <p className="text-3xs text-muted-foreground">
               <T>
                 The deputy is required: it receives team messages and hands work to the other
@@ -274,13 +281,6 @@ export function CreateTeamForm({
               providers={providerOptions}
             />
           </section>
-
-          <TeamMemberPicker
-            agents={agents}
-            providerOptions={providerOptions}
-            members={members}
-            onChange={setMemberList}
-          />
         </div>
       </div>
 

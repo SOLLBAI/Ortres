@@ -536,6 +536,15 @@ export function takeoverTurnText(input: {
   ].join("\n\n");
 }
 
+/**
+ * A task's first line, cut to fit one roster line. The full task went to the member; a manager
+ * resent every open task in full on each wake, 12 KB for six issues.
+ */
+export function taskHeadline(title: string): string {
+  const first = title.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return first.length > 100 ? `${first.slice(0, 99).trimEnd()}…` : first;
+}
+
 /** What an asker hears when the user stopped the member it asked, with the work so far. */
 function stoppedReplyText(workSoFar: string): string {
   return [
@@ -688,6 +697,8 @@ export type SessionTurnOutcome =
       readonly silent: boolean;
       /** Its team_queue_* calls, in order. */
       readonly queueOps: ReadonlyArray<QueueOp>;
+      /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
+      readonly stopRun?: true;
     }
   | { readonly kind: "failed"; readonly status: string; readonly text: string };
 
@@ -698,16 +709,53 @@ const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolle
 const HANDOFF_TOOL = /(?:^|\.|__|t3-code_)team_handoff$/i;
 const SILENT_TOOL = /(?:^|\.|__|t3-code_)team_silent$/i;
 
-/** Whether the run made a team_silent call the server accepted. */
-function runIsSilent(view: SessionTurnView, runId: string): boolean {
-  return (view.turnItems ?? []).some(
+/** How many team_silent calls the server accepted in the run. */
+function silentCalls(view: SessionTurnView, runId: string): number {
+  return (view.turnItems ?? []).filter(
     (item) =>
       item.runId === runId &&
       item.type === "dynamic_tool" &&
       item.status !== "failed" &&
       SILENT_TOOL.test(item.toolName ?? ""),
-  );
+  ).length;
 }
+
+const QUEUE_TOOL_NAME = /(?:^|\.|__|t3-code_)team_queue_(?:add|edit|remove|send)$/i;
+const TOOL_ITEMS = new Set([
+  "dynamic_tool",
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+]);
+
+/**
+ * Whether the run kept working after handing out tasks: another tool call after an accepted
+ * team_handoff, other than queueing the rest or team_silent. Hand-offs go out only when the turn
+ * ends, so a manager that goes on re-reading and handing out again never sends anything.
+ */
+function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
+  let handedOut = false;
+  for (const item of view.turnItems ?? []) {
+    if (item.runId !== runId || !TOOL_ITEMS.has(item.type) || item.status === "failed") continue;
+    const name = item.toolName ?? "";
+    if (handedOut && !QUEUE_TOOL_NAME.test(name) && !SILENT_TOOL.test(name)) return true;
+    if (item.type === "dynamic_tool" && HANDOFF_TOOL.test(name)) handedOut = true;
+  }
+  return false;
+}
+
+/** Whether the run made a team_silent call the server accepted. */
+function runIsSilent(view: SessionTurnView, runId: string): boolean {
+  return silentCalls(view, runId) > 0;
+}
+
+// From a real run: a manager called team_silent, wrote the same line, and called it again, 42
+// times in 30 minutes, because its harness gives the model another step after every tool call.
+// A second call means the turn is over, so the team chat ends it.
+const SILENT_LOOP = 2;
+// From another run: a manager handed out five issues, then read all six again and handed them
+// out again, four times in 16 minutes; nothing went out, since hand-offs wait for the turn's end.
 
 const asHandoff = (value: unknown): ReadonlyArray<TeamHandoff> => {
   const entry = value as { readonly to?: unknown; readonly task?: unknown } | null;
@@ -761,6 +809,35 @@ export function sessionTurnOutcome(
   const replies = view.messages.filter(
     (message) => message.runId === run.id && message.role === "assistant",
   );
+  if (
+    run.status !== "completed" &&
+    !SESSION_RUN_FAILED.has(run.status) &&
+    silentCalls(view, run.id) >= SILENT_LOOP
+  ) {
+    return {
+      kind: "answered",
+      text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
+      handoffs: runHandoffs(view, run.id),
+      silent: true,
+      queueOps: runQueueOps(view, run.id),
+      stopRun: true,
+    };
+  }
+  if (
+    run.status !== "completed" &&
+    !SESSION_RUN_FAILED.has(run.status) &&
+    workAfterHandoff(view, run.id)
+  ) {
+    // Ended here, the first batch goes out (one task per member) and the run stops.
+    return {
+      kind: "answered",
+      text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
+      handoffs: runHandoffs(view, run.id),
+      silent: runIsSilent(view, run.id),
+      queueOps: runQueueOps(view, run.id),
+      stopRun: true,
+    };
+  }
   if (run.status === "completed") {
     if (replies.some((message) => message.streaming)) return { kind: "pending" };
     const text = finalReply(replies.map((message) => message.text));
@@ -1195,7 +1272,7 @@ function teamSnapshot(input: {
           "Open team tasks:",
           ...teamTasks.slice(0, 20).map((task) => {
             const assignee = everyone.find((member) => member.id === task.agentId);
-            return `- ${task.title} -> @${assignee?.name ?? task.agentId} (${task.status})`;
+            return `- ${taskHeadline(task.title)} -> @${assignee?.name ?? task.agentId} (${task.status})`;
           }),
         ].join("\n");
   const mode = [
@@ -1296,13 +1373,20 @@ const mermaidBlock = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
  * team (and how to draw a workflow) is sent once, on the first turn; later turns carry only the
  * parts that changed since, as a short note, and otherwise just the user's message.
  */
-/** How a member in its own git worktree shares its work, and cleans up when its part is done. */
-function worktreeRules(projectRoot: string): string {
+/**
+ * How an agent in its own git worktree shares its work. The app makes and removes the worktrees:
+ * a member's goes when its task is done (its branch stays) and a fresh one comes with its next
+ * task, so no agent creates or removes worktrees itself.
+ */
+function worktreeRules(manager: boolean): string {
   return [
     "Your workspace:",
     "- You work in your own git worktree, on your own branch, so teammates' edits never collide with yours. `git branch --show-current` names your branch; `git rev-parse --show-toplevel` gives your worktree's path.",
     "- Teammates do not see your files. Commit your work before you hand it on or report back, and say which branch it is on, so the next member can `git merge` it.",
-    `- When your part is finished and committed, remove your worktree: from the project folder (${projectRoot}) run \`git worktree remove <your worktree path>\`. Your branch and its commits stay. Never remove it while you still have uncommitted work, and do not use --force.`,
+    "- Work only in this worktree. Never create another worktree or clone (no `git worktree add`), and never remove one, even when a task says so: the app does both.",
+    manager
+      ? "- Members get their own worktrees and branches from the app too. Never tell them to create or remove worktrees; just hand out the work and ask for the branch in their reply."
+      : "- When your task is done, the app removes your worktree (your branch and its commits stay) and gives you a fresh one with your next task. Anything left uncommitted keeps the worktree, so commit everything before you reply.",
   ].join("\n");
 }
 
@@ -1320,6 +1404,8 @@ export function sessionTurnText(input: {
   readonly heading?: string | undefined;
   /** The session was started in its own git worktree of this project folder. */
   readonly worktreeOf?: string | undefined;
+  /** The member's last worktree was removed and this turn runs in a fresh one. */
+  readonly newWorktree?: { readonly path: string; readonly branch: string } | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
   const { agent, group } = input;
@@ -1338,7 +1424,9 @@ export function sessionTurnText(input: {
       snapshot.workflow === "" ? "" : `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
       snapshot.workflow === "" ? "" : WORKFLOW_FORMAT,
       snapshot.mode,
-      input.worktreeOf === undefined ? "" : worktreeRules(input.worktreeOf),
+      input.worktreeOf === undefined
+        ? ""
+        : worktreeRules(group.leaderId === agent.id || group.deputyId === agent.id),
       snapshot.instructions === "" ? "" : `Your instructions:\n${snapshot.instructions}`,
       `${heading}:\n${input.text}`,
     ];
@@ -1361,6 +1449,9 @@ export function sessionTurnText(input: {
     previous.instructions === snapshot.instructions
       ? ""
       : `Your instructions now:\n${snapshot.instructions === "" ? "(none)" : snapshot.instructions}`,
+    input.newWorktree === undefined
+      ? ""
+      : `Your last worktree was removed after your task; its branch stays. You now work in a fresh worktree at ${input.newWorktree.path}, on the new branch ${input.newWorktree.branch}, started from what the project folder has checked out. Install dependencies there if the project needs them, and commit your work on this branch.`,
   ].filter((part) => part.length > 0);
   if (changed.length === 0) return { text: input.text, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.

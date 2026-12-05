@@ -277,16 +277,19 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
     });
     const deleted = plan.events.reduce(applyToProjection, projection);
     assert.deepEqual(deleted.thread.deletedAt, createdAt);
-    assert.deepEqual(
-      deleted.providerSessions.map((session) => session.status),
-      ["stopped"],
-    );
+    assert.deepEqual(deleted.providerSessions, []);
     assert.deepEqual(
       plan.effects.map((effect) => effect.request),
       [
         {
           type: "provider-session.detach",
           providerSessionId: ProviderSessionId.make("session:delete-plan:running"),
+          detail: "Thread deleted.",
+          revokeMcpCredential: true,
+        },
+        {
+          type: "provider-session.detach",
+          providerSessionId: ProviderSessionId.make("session:delete-plan:stopped"),
           detail: "Thread deleted.",
           revokeMcpCredential: true,
         },

@@ -73,12 +73,36 @@ interface PublishedSnapshot {
   readonly fileCount: number;
 }
 
+/** A launch named a profile it cannot start as, before any thread exists. */
+export class AgentProfileNotLaunchableError extends Schema.TaggedError<AgentProfileNotLaunchableError>()(
+  "AgentProfileNotLaunchableError",
+  {
+    profileId: Schema.String,
+    reason: Schema.Literals(["unknown", "archived", "unusable"]),
+    profileName: Schema.optional(Schema.String),
+  },
+) {
+  override get message(): string {
+    if (this.reason === "archived") {
+      return `The agent profile "${this.profileName ?? this.profileId}" is archived, so it cannot start a thread. Restore it or pick another profile.`;
+    }
+    if (this.reason === "unusable") {
+      return `The agent profile "${this.profileId}" is unusable. Fix or delete its file, then retry.`;
+    }
+    return `No agent profile "${this.profileId}" exists. Call t3_agent_profiles to list the available profiles.`;
+  }
+}
+
 export class AgentProfileService extends Context.Service<
   AgentProfileService,
   {
     readonly list: Effect.Effect<AgentProfileSnapshot, AgentProfileError>;
     /** The last published profile, archived ones included; no disk read. */
     readonly find: (id: AgentProfileId) => Effect.Effect<StoredAgentProfile | undefined>;
+    /** The profile a new thread may start as, or a clear refusal. */
+    readonly requireLaunchable: (
+      id: AgentProfileId,
+    ) => Effect.Effect<StoredAgentProfile, AgentProfileNotLaunchableError>;
     readonly create: (
       input: AgentProfileCreateInput,
     ) => Effect.Effect<StoredAgentProfile, AgentProfileError>;
@@ -428,12 +452,34 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const requireLaunchable: AgentProfileService["Service"]["requireLaunchable"] = Effect.fn(
+    "AgentProfileService.requireLaunchable",
+  )(function* (id) {
+    const current = yield* refresh;
+    const stored = current.snapshot.profiles.find((profile) => profile.id === id);
+    if (stored === undefined) {
+      return yield* new AgentProfileNotLaunchableError({
+        profileId: id,
+        reason: current.snapshot.issues.some((issue) => issue.id === id) ? "unusable" : "unknown",
+      });
+    }
+    if (stored.file.archivedAt !== null) {
+      return yield* new AgentProfileNotLaunchableError({
+        profileId: id,
+        reason: "archived",
+        profileName: stored.file.name,
+      });
+    }
+    return stored;
+  });
+
   return {
     list: Effect.map(refresh, (state) => state.snapshot),
     find: (id) =>
       Effect.map(Ref.get(published), (state) =>
         state.snapshot.profiles.find((profile) => profile.id === id),
       ),
+    requireLaunchable,
     create,
     update,
     setArchived,
@@ -481,5 +527,7 @@ export const agentProfileModelContext = Effect.fn("AgentProfileService.modelCont
 export const layerEmpty = Layer.mock(AgentProfileService)({
   list: Effect.succeed({ profiles: [], issues: [], directory: "" }),
   find: () => Effect.undefined,
+  requireLaunchable: (id) =>
+    Effect.fail(new AgentProfileNotLaunchableError({ profileId: id, reason: "unknown" })),
   streamChanges: Stream.make({ profiles: [], issues: [], directory: "" }),
 });

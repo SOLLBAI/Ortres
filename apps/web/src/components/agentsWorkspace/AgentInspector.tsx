@@ -13,12 +13,8 @@ import { AvatarPicker } from "./AvatarPicker";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import type { InspectorTab } from "./useAgentsWorkspace";
-
-interface ProviderOption {
-  readonly id: string;
-  readonly label: string;
-  readonly models: ReadonlyArray<string>;
-}
+import type { ProviderOption } from "./agentForm";
+import { ModelPicker } from "./ModelPicker";
 
 interface AgentInspectorProps {
   agent: WorkspaceAgent | null;
@@ -90,7 +86,7 @@ export function AgentInspector(props: AgentInspectorProps) {
 
   if (props.agent === null) {
     return (
-      <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-background">
+      <aside className="flex h-full min-h-0 w-full min-w-0 flex-col border-l border-border bg-background">
         <div className="grid flex-1 place-items-center p-8 text-center">
           <div>
             <span className="mx-auto grid size-10 place-items-center rounded-xl border border-border bg-muted/60">
@@ -109,6 +105,7 @@ export function AgentInspector(props: AgentInspectorProps) {
   }
 
   const agent = props.agent;
+  const provider = props.providerOptions.find((option) => option.id === agent.providerInstanceId);
   // Older saved tabs (chat, worktree, files) are gone; they open on the instructions.
   const activeTab = TABS.some((candidate) => candidate.id === props.tab) ? props.tab : "context";
   const marketplaceSkills = installedMarketplaceItems(props.marketplaceItems, "skill");
@@ -158,7 +155,7 @@ export function AgentInspector(props: AgentInspectorProps) {
   };
 
   return (
-    <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-background">
+    <aside className="flex h-full min-h-0 w-full min-w-0 flex-col border-l border-border bg-background">
       <header className="border-b border-border px-4 py-3">
         <div className="flex items-start gap-2.5">
           <span
@@ -327,7 +324,7 @@ export function AgentInspector(props: AgentInspectorProps) {
                     props.onUpdate({
                       providerInstanceId: value,
                       providerLabel: next?.label ?? agent.providerLabel,
-                      model: next?.models[0] ?? agent.model,
+                      model: next?.models[0]?.slug ?? agent.model,
                     });
                   }}
                 >
@@ -344,11 +341,11 @@ export function AgentInspector(props: AgentInspectorProps) {
                 </Select>
               </Field>
               <Field label={gt("Model")}>
-                <Input
-                  size="sm"
+                <ModelPicker
+                  models={provider?.models ?? []}
                   value={agent.model}
                   placeholder={gt("Model ID")}
-                  onValueChange={(value) => props.onUpdate({ model: value })}
+                  onChange={(model) => props.onUpdate({ model })}
                 />
               </Field>
               <ListEditor

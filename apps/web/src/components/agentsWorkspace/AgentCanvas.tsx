@@ -11,8 +11,6 @@ import {
 import {
   ChevronDownIcon,
   ChevronRightIcon,
-  CirclePauseIcon,
-  CirclePlayIcon,
   GaugeIcon,
   MessageSquareIcon,
   Settings2Icon,
@@ -36,6 +34,8 @@ import {
 } from "./types";
 import { cn } from "~/lib/utils";
 import { isImageAvatar } from "./avatar";
+import { modelLabelForSlug } from "./agentModelLabels";
+import type { ProviderOption } from "./agentForm";
 import { edgeLanes, routeEdge, type Box } from "./workflowEdgeRoute";
 
 const MIN_ZOOM = 0.25;
@@ -60,11 +60,10 @@ interface AgentCanvasProps {
   onDeleteEdge: (id: string) => void;
   onMoveAgent: (id: string, x: number, y: number) => void;
   onOpenAgent: (id: string) => void;
-  onPauseAgent: (id: string) => void;
-  onRunAgent: (id: string) => void;
   onSelect: (id: string, additive: boolean) => void;
   onSetViewport: (viewport: WorkspaceViewport) => void;
   onToggleGroup: (id: string) => void;
+  providerOptions: ReadonlyArray<ProviderOption>;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -114,10 +113,9 @@ function AgentCard({
   onOpen,
   onPointerDown,
   onConnectStart,
-  onQuickRun,
-  onQuickPause,
   childCount,
   dependencies,
+  modelLabel,
 }: {
   agent: WorkspaceAgent;
   active: boolean;
@@ -125,11 +123,10 @@ function AgentCard({
   connectSource: boolean;
   childCount: number;
   dependencies: number;
+  modelLabel: string;
   onOpen: () => void;
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   onConnectStart: (event: ReactPointerEvent<HTMLElement>) => void;
-  onQuickRun: () => void;
-  onQuickPause: () => void;
 }) {
   const gt = useGT();
   return (
@@ -226,33 +223,9 @@ function AgentCard({
                 <GaugeIcon className="size-3" />
                 {dependencies}
               </span>
-              <span className="truncate">{agent.model || agent.harness}</span>
+              <span className="truncate">{modelLabel || agent.harness}</span>
             </span>
             <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/node:opacity-100">
-              <button
-                type="button"
-                data-no-drag
-                aria-label={gt("Run {agent}", { agent: agent.name })}
-                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-muted hover:text-foreground"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onQuickRun();
-                }}
-              >
-                <CirclePlayIcon className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                data-no-drag
-                aria-label={gt("Pause {agent}", { agent: agent.name })}
-                className="grid size-6 place-items-center rounded text-foreground/60 hover:bg-muted hover:text-foreground"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onQuickPause();
-                }}
-              >
-                <CirclePauseIcon className="size-3.5" />
-              </button>
               <button
                 type="button"
                 data-no-drag
@@ -844,6 +817,11 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                   .length
               }
               selected={props.selectedIds.has(agent.id)}
+              modelLabel={modelLabelForSlug(
+                props.providerOptions,
+                agent.providerInstanceId,
+                agent.model,
+              )}
               connectSource={connectSource === agent.id}
               onConnectStart={(event) => {
                 event.stopPropagation();
@@ -861,8 +839,6 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                 props.onOpenAgent(agent.id);
               }}
               onPointerDown={(event) => beginNodeDrag(event, agent)}
-              onQuickPause={() => props.onPauseAgent(agent.id)}
-              onQuickRun={() => props.onRunAgent(agent.id)}
             />
           ))}
         </div>

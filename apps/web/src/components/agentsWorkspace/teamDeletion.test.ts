@@ -7,6 +7,10 @@ import {
   isAgentInDeletedGroup,
   isGroupDeleted,
   isGroupDeletionExpired,
+  purgeDeletedGroups,
+  purgedSessionThreadIds,
+  restoreGroup,
+  softDeleteGroup,
   visibleWorkspaceState,
 } from "./teamDeletion";
 import { seedWorkspace } from "./workspaceData";
@@ -65,5 +69,55 @@ describe("team deletion helpers", () => {
   it("returns the same state when nothing is deleted", () => {
     const state = seedWorkspace("project", "/workspace");
     expect(visibleWorkspaceState(state)).toBe(state);
+  });
+});
+
+describe("purging a deleted team", () => {
+  const withSessions = () => {
+    const state = seedWorkspace("project", "/workspace");
+    const group = state.groups[0]!;
+    const members = state.agents.filter((agent) => agent.groupId === group.id);
+    const member = members[0]!;
+    return {
+      group,
+      member,
+      state: {
+        ...state,
+        agents: state.agents.map((agent) =>
+          agent.groupId === group.id ? { ...agent, threadId: `thread-${agent.id}` } : agent,
+        ),
+        groupRequests: [
+          {
+            id: "req-1",
+            groupId: group.id,
+            agentId: member.id,
+            messageId: "msg-1",
+            text: "do it",
+            status: "running" as const,
+            createdAt: deletedAt,
+          },
+        ],
+      },
+      threadIds: members.map((agent) => `thread-${agent.id}`),
+    };
+  };
+  const afterUndo = deletedAtMs + TEAM_DELETION_UNDO_MS;
+
+  it("drops the team's requests with it", () => {
+    const { group, state } = withSessions();
+    const purged = purgeDeletedGroups(softDeleteGroup(state, group.id, deletedAtMs), afterUndo);
+    expect(purged.groupRequests).toEqual([]);
+  });
+
+  it("names its members' sessions only when deleted with them, once the undo window ends", () => {
+    const { group, state, threadIds } = withSessions();
+    const kept = softDeleteGroup(state, group.id, deletedAtMs);
+    expect(purgedSessionThreadIds(kept, afterUndo)).toEqual([]);
+
+    const dropped = softDeleteGroup(state, group.id, deletedAtMs, true);
+    expect(purgedSessionThreadIds(dropped, deletedAtMs + 1_000)).toEqual([]);
+    expect(purgedSessionThreadIds(dropped, afterUndo)).toEqual(threadIds);
+    // Undo forgets the choice.
+    expect(restoreGroup(dropped, group.id).groups[0]?.deleteSessions).toBeUndefined();
   });
 });

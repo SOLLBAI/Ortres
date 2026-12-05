@@ -5,6 +5,7 @@ import {
   GitCommandError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
+  ProviderSessionId,
   StorageCleanupReportEntry,
 } from "@t3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -557,10 +558,13 @@ const make = Effect.gen(function* () {
   });
 
   // null: not eligible, report it as an orphan as before.
-  const removeMergedOrphan = Effect.fn("StorageCleanup.removeMergedOrphan")(function* (
+  // Manual cleanup may remove a clean orphan whose branch has not merged: its commits stay on
+  // the branch, and local changes still keep the checkout.
+  const removeOrphanWorktree = Effect.fn("StorageCleanup.removeOrphanWorktree")(function* (
     worktreePath: string,
     rules: WorktreeCleanupRules,
     entry: StorageCleanupReportEntry,
+    requireMerged: boolean,
   ) {
     const symbolic = yield* git.execute({
       operation: "StorageCleanup.orphanBranch",
@@ -571,40 +575,42 @@ const make = Effect.gen(function* () {
     if (symbolic.exitCode !== 0) return null;
     const branch = symbolic.stdout.trim();
     const repository = yield* worktreeRepository(worktreePath);
-    const remotes = yield* git.execute({
-      operation: "StorageCleanup.listRemotes",
-      cwd: repository,
-      args: ["remote"],
-    });
-    if (remotes.stdout.trim() === "") return null;
-    const remote = yield* git.resolvePrimaryRemoteName(repository);
-    const defaultBranch = yield* git.resolveDefaultBranchName(repository, remote);
-    if (defaultBranch === null || defaultBranch === branch) return null;
     const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
-    const ancestor = yield* git.execute({
-      operation: "StorageCleanup.integratedBranch",
-      cwd: worktreePath,
-      args: [
-        "merge-base",
-        "--is-ancestor",
-        head.commitSha,
-        `refs/remotes/${remote}/${defaultBranch}`,
-      ],
-      allowNonZeroExit: true,
-    });
-    const pullRequest = yield* gitManager.branchPullRequest(
-      { cwd: worktreePath, branch },
-      { refresh: true, includeHeadRepository: true },
-    );
-    if (
-      !storageCleanupPullRequestMerged(pullRequest, {
-        branch,
-        defaultBranch,
-        headSha: head.commitSha,
-        integrated: ancestor.exitCode === 0,
-      })
-    )
-      return null;
+    if (requireMerged) {
+      const remotes = yield* git.execute({
+        operation: "StorageCleanup.listRemotes",
+        cwd: repository,
+        args: ["remote"],
+      });
+      if (remotes.stdout.trim() === "") return null;
+      const remote = yield* git.resolvePrimaryRemoteName(repository);
+      const defaultBranch = yield* git.resolveDefaultBranchName(repository, remote);
+      if (defaultBranch === null || defaultBranch === branch) return null;
+      const ancestor = yield* git.execute({
+        operation: "StorageCleanup.integratedBranch",
+        cwd: worktreePath,
+        args: [
+          "merge-base",
+          "--is-ancestor",
+          head.commitSha,
+          `refs/remotes/${remote}/${defaultBranch}`,
+        ],
+        allowNonZeroExit: true,
+      });
+      const pullRequest = yield* gitManager.branchPullRequest(
+        { cwd: worktreePath, branch },
+        { refresh: true, includeHeadRepository: true },
+      );
+      if (
+        !storageCleanupPullRequestMerged(pullRequest, {
+          branch,
+          defaultBranch,
+          headSha: head.commitSha,
+          integrated: ancestor.exitCode === 0,
+        })
+      )
+        return null;
+    }
     const changes = yield* localChangesReason(worktreePath, rules);
     if (changes !== null) return { keep: changes };
     const inspection = yield* measureWorktree(worktreePath, true);
@@ -642,6 +648,7 @@ const make = Effect.gen(function* () {
     scratchRoot: string | null,
     trigger: StorageCleanupReport["trigger"],
     rules: WorktreeCleanupRules,
+    manualCleanup = false,
   ) {
     const rows = yield* sql<{ worktreePath: string }>`
       SELECT DISTINCT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
@@ -765,8 +772,9 @@ const make = Effect.gen(function* () {
 
     // Agents sometimes run `git worktree add` themselves, so no thread owns the checkout.
     // With merged-worktree cleanup on, remove one only when its branch's pull request merged
-    // this exact head and it holds nothing the keep rule protects.
-    if (rules.worktreeOnMerge)
+    // this exact head and it holds nothing the keep rule protects. A manual run may remove one
+    // whose branch has not merged, because the branch and its commits stay.
+    if (rules.worktreeOnMerge || manualCleanup)
       for (const [key, orphan] of reported) {
         if (orphan.reason !== "No thread uses this worktree") continue;
         const entry: StorageCleanupReportEntry = {
@@ -780,7 +788,12 @@ const make = Effect.gen(function* () {
           bytes: null,
           files: null,
         };
-        const result = yield* removeMergedOrphan(orphan.path, rules, entry).pipe(
+        const result = yield* removeOrphanWorktree(
+          orphan.path,
+          rules,
+          entry,
+          rules.worktreeOnMerge,
+        ).pipe(
           Effect.catch((error) =>
             Effect.logWarning("storage cleanup failed for orphan worktree", {
               path: orphan.path,
@@ -796,7 +809,9 @@ const make = Effect.gen(function* () {
           entries.push({
             ...entry,
             outcome: "removed",
-            reason: "Pull request was merged; no thread used this worktree",
+            reason: rules.worktreeOnMerge
+              ? "Pull request was merged; no thread used this worktree"
+              : "No thread uses this worktree",
             bytes: result.removed,
           });
           yield* Effect.logInfo("storage cleanup removed orphan worktree", { path: orphan.path });
@@ -1342,8 +1357,8 @@ const make = Effect.gen(function* () {
     entries: StorageCleanupReportEntry[],
     trigger: StorageCleanupReport["trigger"],
   ) {
-    if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
-      return { waiting: false, kept: [] };
+    const hasPolicy = anyWorktreePolicy(serverSettings, worktreeCleanupEnabled);
+    if (!hasPolicy && trigger !== "manual") return { waiting: false, kept: [] };
     let waiting = false;
     const kept: string[] = [];
     const roots: Array<string> = [];
@@ -1368,6 +1383,19 @@ const make = Effect.gen(function* () {
     const scratchRoot = yield* fs
       .realPath(scratchFolderRoot(config.baseDir, path))
       .pipe(Effect.orElseSucceed(() => null));
+    // Without automatic rules, a manual run still removes clean worktrees that no session owns.
+    if (!hasPolicy) {
+      yield* reportOrphanWorktrees(
+        roots,
+        yield* projectStore.list({ includeDeleted: true }),
+        entries,
+        scratchRoot,
+        trigger,
+        resolveWorktreeCleanup(serverSettings, null),
+        true,
+      );
+      return { waiting: false, kept: [] };
+    }
     // Nothing can bring a scratch folder's files back, so these hold whatever the retention says.
     const scratchKeepReason = Effect.fn("StorageCleanup.scratchKeepReason")(function* (
       folder: string,
@@ -2086,6 +2114,7 @@ const make = Effect.gen(function* () {
       scratchRoot,
       trigger,
       resolveWorktreeCleanup(serverSettings, null),
+      trigger === "manual",
     );
     return { waiting, kept };
   });
@@ -2131,6 +2160,52 @@ const make = Effect.gen(function* () {
   });
 
   const reportRef = yield* SubscriptionRef.make<StorageCleanupReport | null>(null);
+  // Deleted threads can leave provider session rows, bindings, resume cursors and imported
+  // transcript records behind. Harness state is only removed once no live thread still binds
+  // the session, so shared sessions outlive a single thread's deletion.
+  const cleanDeletedThreadHarnessState = Effect.fn("StorageCleanup.cleanDeletedThreadHarnessState")(
+    function* () {
+      yield* sql`
+      DELETE FROM orchestration_v2_projection_provider_session_bindings
+      WHERE thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+    `;
+      const orphanedSessions = yield* sql<{ readonly providerSessionId: string }>`
+      SELECT session.provider_session_id AS "providerSessionId"
+      FROM orchestration_v2_projection_provider_sessions AS session
+      WHERE session.thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS binding
+        WHERE binding.provider_session_id = session.provider_session_id
+      )
+    `;
+      for (const session of orphanedSessions) {
+        // A failed detach can leave a live process; its row keeps the worktree protected.
+        if (yield* providerSessions.isLive(ProviderSessionId.make(session.providerSessionId))) {
+          continue;
+        }
+        yield* sql`
+        DELETE FROM orchestration_v2_projection_provider_sessions
+        WHERE provider_session_id = ${session.providerSessionId}
+      `;
+      }
+      yield* sql`
+      DELETE FROM provider_session_runtime
+      WHERE thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+    `;
+      yield* sql`
+      DELETE FROM projection_thread_sessions
+      WHERE thread_id IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
+    `;
+    },
+  );
   const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
     // Forks display their source history even after its thread is deleted. Keep
     // that ancestry, including deleted intermediate forks and archived children.
@@ -2299,6 +2374,12 @@ const make = Effect.gen(function* () {
     deletedWorktreeWaits = deletedWorktrees.waiting;
     keptDeletedWorktrees = deletedWorktrees.kept;
     sweptDeletions = deletionsAtStart;
+    // The sweep retries this after a failed effect or a delete that happened before a restart.
+    yield* cleanDeletedThreadHarnessState().pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("deleted thread harness cleanup failed", { cause }),
+      ),
+    );
     for (const category of [
       {
         kind: "browser-artifacts" as const,

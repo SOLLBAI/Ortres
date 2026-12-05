@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { TeamOverview } from "./TeamOverview";
 import type { WorkspaceGroup } from "./types";
+import { teamWorkflowLockReason } from "./workflowLock";
 
 const group: WorkspaceGroup = {
   id: "team-1",
@@ -16,6 +17,10 @@ function overview(
   onDissolveTeam: () => void,
   onUpdateGroup?: (id: string, patch: Partial<WorkspaceGroup>) => void,
   groupOverride?: WorkspaceGroup,
+  workflow?: {
+    onDesignWorkflow: () => void;
+    workflowLockReason: string | null;
+  },
 ) {
   return (
     <TeamOverview
@@ -34,6 +39,8 @@ function overview(
       onSetInspectorTab={() => {}}
       onUpdateAgent={() => {}}
       onUpdateGroup={onUpdateGroup}
+      onDesignWorkflow={workflow?.onDesignWorkflow}
+      workflowLockReason={workflow?.workflowLockReason ?? null}
       onDissolveTeam={onDissolveTeam}
       onDelete={() => {}}
     />
@@ -73,5 +80,43 @@ describe("team avatar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Use 🦊 as the avatar" }));
 
     expect(onUpdateGroup).toHaveBeenCalledWith("team-1", { avatar: "🦊" });
+  });
+});
+
+describe("team workflow lock", () => {
+  it("disables Design workflow with a reason while the team works", async () => {
+    const onDesignWorkflow = vi.fn();
+    const reason = teamWorkflowLockReason([{ id: "a", status: "running" }], []);
+    await using screen = await render(
+      overview(() => {}, undefined, undefined, {
+        onDesignWorkflow,
+        workflowLockReason: reason,
+      }),
+    );
+
+    await userEvent.click(screen.getByRole("tab", { name: "Workflow" }));
+    await expect.element(screen.getByRole("button", { name: "Design workflow" })).toBeDisabled();
+    await expect
+      .element(
+        screen.getByText("The team is working. You can edit the workflow when all work finishes."),
+      )
+      .toBeVisible();
+  });
+
+  it("allows Design workflow once the work finishes", async () => {
+    const onDesignWorkflow = vi.fn();
+    const reason = teamWorkflowLockReason([{ id: "a", status: "completed" }], []);
+    await using screen = await render(
+      overview(() => {}, undefined, undefined, {
+        onDesignWorkflow,
+        workflowLockReason: reason,
+      }),
+    );
+
+    await userEvent.click(screen.getByRole("tab", { name: "Workflow" }));
+    const button = screen.getByRole("button", { name: "Design workflow" });
+    await expect.element(button).toBeEnabled();
+    await userEvent.click(button);
+    expect(onDesignWorkflow).toHaveBeenCalledTimes(1);
   });
 });

@@ -26,4 +26,9 @@ it("confirms a team delete with Cancel focused", async () => {
 
   await userEvent.click(screen.getByRole("button", { name: "Delete team" }));
   expect(onConfirm).toHaveBeenCalledTimes(1);
+  expect(onConfirm).toHaveBeenLastCalledWith(false);
+
+  await userEvent.click(screen.getByRole("checkbox"));
+  await userEvent.click(screen.getByRole("button", { name: "Delete team" }));
+  expect(onConfirm).toHaveBeenLastCalledWith(true);
 });

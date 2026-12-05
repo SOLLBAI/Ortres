@@ -9,6 +9,7 @@ import {
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  taskHeadline,
   type SessionTurnView,
   workspaceMessageText,
 } from "./groupChat";
@@ -626,12 +627,82 @@ describe("sessionTurnOutcome", () => {
     expect(outcome([silentCall("completed", "run-0")])).toMatchObject({ silent: false });
   });
 
+  it("ends a run that keeps calling team_silent, as a silent answer", () => {
+    const silentCall = () => ({
+      runId: "run-1",
+      type: "dynamic_tool",
+      status: "completed",
+      toolName: "t3-code_team_silent",
+      input: {},
+    });
+    const view = (calls: number) => ({
+      runs: [run("running")],
+      messages: [reply("Nothing needs the user yet.")],
+      turnItems: Array.from({ length: calls }, silentCall),
+    });
+    // One call: the run may still be finishing its turn.
+    expect(sessionTurnOutcome(view(1), "turn-msg-1")).toEqual({ kind: "pending" });
+    expect(sessionTurnOutcome(view(2), "turn-msg-1")).toEqual({
+      kind: "answered",
+      text: "Nothing needs the user yet.",
+      handoffs: [],
+      silent: true,
+      queueOps: [],
+      stopRun: true,
+    });
+  });
+
+  it("ends a run that keeps working after handing out tasks, sending the first batch", () => {
+    const tool = (toolName: string, input: unknown = {}) => ({
+      runId: "run-1",
+      type: "dynamic_tool",
+      status: "completed",
+      toolName,
+      input,
+    });
+    const handoff = tool("t3-code_team_handoff", {
+      tasks: [{ to: "Kilo Code 1", task: "Fix #212" }],
+    });
+    const view = (items: ReadonlyArray<ReturnType<typeof tool>>) => ({
+      runs: [run("running")],
+      messages: [reply("Handing out the issues.")],
+      turnItems: items,
+    });
+    // Queueing the rest or keeping quiet after a hand-off is how a turn ends.
+    expect(
+      sessionTurnOutcome(
+        view([tool("t3-code.read_issue"), handoff, tool("t3-code_team_queue_add")]),
+        "turn-msg-1",
+      ),
+    ).toEqual({ kind: "pending" });
+    // Re-reading after it means the run is looping, and nothing has gone out yet.
+    expect(
+      sessionTurnOutcome(view([handoff, tool("t3-code_t3_team_context")]), "turn-msg-1"),
+    ).toEqual({
+      kind: "answered",
+      text: "Handing out the issues.",
+      handoffs: [{ to: "Kilo Code 1", task: "Fix #212" }],
+      silent: false,
+      queueOps: [],
+      stopRun: true,
+    });
+  });
+
   it("reports a failed run", () => {
     expect(sessionTurnOutcome({ runs: [run("failed")], messages: [] }, "turn-msg-1")).toEqual({
       kind: "failed",
       status: "failed",
       text: "",
     });
+  });
+});
+
+describe("taskHeadline", () => {
+  it("keeps a task's first line, cut to one roster line", () => {
+    expect(taskHeadline("Fix #203\n\nDetails below")).toBe("Fix #203");
+    const long = taskHeadline(`Fullstack task ${"x".repeat(200)}`);
+    expect(long).toHaveLength(100);
+    expect(long.endsWith("…")).toBe(true);
   });
 });
 

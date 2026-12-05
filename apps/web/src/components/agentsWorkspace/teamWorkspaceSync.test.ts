@@ -5,7 +5,9 @@ import type { AgentsWorkspaceState, WorkspaceEdge, WorkspaceGroup } from "./type
 import {
   applyTaskPlanProposal,
   applyWorkflowProposal,
+  managerTurnRunning,
   mergeTeamWorkspaceFromServer,
+  newerWorkspace,
 } from "./teamWorkspaceSync";
 
 const group: WorkspaceGroup = {
@@ -129,5 +131,33 @@ describe("proposal application", () => {
       y: 50,
       instructions: "Build",
     });
+  });
+});
+
+describe("saving while the team works", () => {
+  const request = (agentId: string) => ({
+    id: `req-${agentId}`,
+    groupId: "team-1",
+    agentId,
+    messageId: "msg",
+    text: "do it",
+    status: "running" as const,
+    createdAt: "2026-12-05T00:00:00.000Z",
+  });
+
+  it("merges with the server only while the manager's own turn runs", () => {
+    expect(managerTurnRunning(state({ groupRequests: [request("w")] }))).toBe(false);
+    expect(managerTurnRunning(state({ groupRequests: [request("m")] }))).toBe(true);
+    expect(
+      managerTurnRunning(state({ groupRequests: [{ ...request("m"), status: "done" }] })),
+    ).toBe(false);
+  });
+
+  it("opens this browser's copy when it is newer than the server's", () => {
+    const older = state({ updatedAt: "2026-12-05T06:44:00.000Z" });
+    const newer = state({ updatedAt: "2026-12-05T07:30:00.000Z" });
+    expect(newerWorkspace(newer, older)).toBe(newer);
+    expect(newerWorkspace(older, newer)).toBe(newer);
+    expect(newerWorkspace(state({ updatedAt: "not a date" }), older)).toBe(older);
   });
 });

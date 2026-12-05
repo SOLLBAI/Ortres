@@ -2339,7 +2339,7 @@
   "8523f86d3c21edf3": "이 환경의 서버는 아직 정리를 지원하지 않습니다. 정리를 사용하려면 서버를 업데이트하세요.",
   "0828126ed7f9d3f5": "이 스레드가 작업 중입니다. 먼저 중단한 뒤 다시 시도하세요.",
   "3e36eba09bae8803": "스레드를 삭제할까요?",
-  "f648c00c1c86f594": "“{title}”이(가) 터미널 기록을 포함해 영구적으로 삭제됩니다.",
+  "6ec22cba9ce29f12": "“{title}” will be permanently deleted, including its terminal history and harness session state. Its worktree is deleted when worktree cleanup allows.",
   "7089864a172bd9e3": "삭제",
   "4ef62b5dbba907d2": "고정 해제를 실행 취소할 수 없습니다",
   "f8b89d159e44c512": "정리를 실행 취소할 수 없습니다",

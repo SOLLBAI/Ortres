@@ -37,6 +37,23 @@ describe("parseMermaidWorkflow", () => {
   });
 });
 
+describe("prompt lines", () => {
+  it("keeps a semicolon inside a prompt as prose, not a new statement", () => {
+    const parsed = parseMermaidWorkflow(
+      [
+        "flowchart LR",
+        "  a[A] -->|delegates| b[B]",
+        "  %% prompt b: Handle loading, empty and error states; check keyboard access.",
+      ].join(String.fromCharCode(10)),
+    );
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.links).toHaveLength(1);
+    expect(parsed.prompts.get("b")).toBe(
+      "Handle loading, empty and error states; check keyboard access.",
+    );
+  });
+});
+
 describe("workflow round trip", () => {
   it("exports agents and links, and matches them back by name", () => {
     const deputy = createAgent({ name: "Deputy" });

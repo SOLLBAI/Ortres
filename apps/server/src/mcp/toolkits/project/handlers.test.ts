@@ -34,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as AgentProfiles from "../../../agentProfiles/AgentProfileService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
@@ -66,6 +67,12 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
+  /** Agent profiles a launch can name, as the profile service reports them. */
+  readonly agentProfiles?: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly archivedAt: string | null;
+  }>;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -77,6 +84,27 @@ const clientLaunchHarness = (input: {
     model: input.overrideModel === undefined ? modelSelection : null,
   };
   const layerDependencies = Layer.mergeAll(
+    input.agentProfiles === undefined
+      ? AgentProfiles.layerEmpty
+      : Layer.mock(AgentProfiles.AgentProfileService)({
+          list: Effect.succeed({
+            profiles: input.agentProfiles.map((profile) => ({
+              id: profile.id,
+              revision: "revision",
+              file: {
+                name: profile.name,
+                instructions: "",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                archivedAt: profile.archivedAt,
+              },
+            })) as never,
+            issues: [],
+            directory: "/profiles",
+          }),
+          find: () => Effect.undefined,
+          streamChanges: Stream.empty,
+        }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(input.providers ?? []),
       refreshWorkspaceSnapshot: () => Effect.succeed(input.providers ?? []),
@@ -1384,3 +1412,103 @@ it.effect("a project update or create that is refused tells the agent why", () =
     expect(dropped.at(-1)?.result).toMatchObject({ code: "invalid_request" });
   }),
 );
+
+const launchAsProfile = (input: {
+  readonly agentProfiles: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly archivedAt: string | null;
+  }>;
+  readonly agentProfile: string;
+}) =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      agentProfiles: input.agentProfiles,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_thread_launch", {
+        projectId,
+        title: "Profile launch",
+        message: "Audit the diff",
+        agentProfile: input.agentProfile,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+    return { result: result.at(-1)?.result, launched };
+  });
+
+it.effect("starts a thread as a known agent profile", () => {
+  return Effect.gen(function* () {
+    const { result, launched } = yield* launchAsProfile({
+      agentProfiles: [{ id: "reviewer", name: "Reviewer", archivedAt: null }],
+      agentProfile: "reviewer",
+    });
+
+    expect(result).toMatchObject({ threadId: expect.any(String) });
+    expect(launched).toHaveLength(1);
+    expect(launched[0]?.agentProfileId).toBe("reviewer");
+  });
+});
+
+it.effect("refuses an unknown agent profile before starting a thread", () => {
+  return Effect.gen(function* () {
+    const { result, launched } = yield* launchAsProfile({
+      agentProfiles: [{ id: "reviewer", name: "Reviewer", archivedAt: null }],
+      agentProfile: "missing",
+    });
+
+    expect(result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining('No agent profile "missing" exists'),
+    });
+    expect(launched).toHaveLength(0);
+  });
+});
+
+it.effect("refuses an archived agent profile before starting a thread", () => {
+  return Effect.gen(function* () {
+    const { result, launched } = yield* launchAsProfile({
+      agentProfiles: [{ id: "reviewer", name: "Reviewer", archivedAt: "2026-01-01T00:00:00.000Z" }],
+      agentProfile: "reviewer",
+    });
+
+    expect(result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining('"Reviewer" is archived'),
+    });
+    expect(launched).toHaveLength(0);
+  });
+});
+
+it.effect("lists launchable agent profiles by id and name only", () => {
+  return Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      agentProfiles: [
+        { id: "reviewer", name: "Reviewer", archivedAt: null },
+        { id: "old", name: "Old reviewer", archivedAt: "2026-01-01T00:00:00.000Z" },
+      ],
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_agent_profiles", {})
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(result.at(-1)?.result).toEqual({
+      profiles: [{ id: "reviewer", name: "Reviewer", archived: false }],
+    });
+  });
+});

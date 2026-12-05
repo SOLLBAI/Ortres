@@ -21,13 +21,20 @@ export function softDeleteGroup(
   state: AgentsWorkspaceState,
   groupId: string,
   nowMs = Date.now(),
+  deleteSessions = false,
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === groupId);
   if (group === undefined || group.deletedAt !== undefined) return state;
   return {
     ...state,
     groups: state.groups.map((candidate) =>
-      candidate.id === groupId ? { ...candidate, deletedAt: timestamp(nowMs) } : candidate,
+      candidate.id === groupId
+        ? {
+            ...candidate,
+            deletedAt: timestamp(nowMs),
+            ...(deleteSessions ? { deleteSessions: true } : {}),
+          }
+        : candidate,
     ),
     agents: state.agents.map((agent) =>
       agent.groupId === groupId
@@ -54,7 +61,9 @@ export function restoreGroup(
   return {
     ...state,
     groups: state.groups.map((candidate) =>
-      candidate.id === groupId ? { ...candidate, deletedAt: undefined } : candidate,
+      candidate.id === groupId
+        ? { ...candidate, deletedAt: undefined, deleteSessions: undefined }
+        : candidate,
     ),
     updatedAt: timestamp(nowMs),
   };
@@ -66,8 +75,39 @@ function deletionDeadline(group: WorkspaceGroup): number | null {
   return Number.isFinite(deletedAt) ? deletedAt + DELETED_TEAM_TTL_MS : null;
 }
 
+function expiredGroupIds(state: AgentsWorkspaceState, nowMs: number): Set<string> {
+  const expired = new Set<string>();
+  for (const group of state.groups) {
+    const deadline = deletionDeadline(group);
+    if (deadline !== null && deadline <= nowMs) expired.add(group.id);
+  }
+  return expired;
+}
+
 /**
- * Purges teams past their undo window with their agents, edges, tasks, messages and agent events.
+ * The member sessions (threads) to delete when the next purge runs: those of expired teams the
+ * user deleted with their sessions. Read before purging, since the purge drops the agents.
+ */
+export function purgedSessionThreadIds(
+  state: AgentsWorkspaceState,
+  nowMs = Date.now(),
+): ReadonlyArray<string> {
+  const expired = expiredGroupIds(state, nowMs);
+  const withSessions = new Set(
+    state.groups
+      .filter((group) => expired.has(group.id) && group.deleteSessions === true)
+      .map((group) => group.id),
+  );
+  return state.agents.flatMap((agent) =>
+    agent.groupId !== null && withSessions.has(agent.groupId) && agent.threadId !== undefined
+      ? [agent.threadId]
+      : [],
+  );
+}
+
+/**
+ * Purges teams past their undo window with their agents, edges, tasks, messages, requests,
+ * proposals and agent events.
  * Agents whose group is gone are removed too, never detached; running twice is a no-op.
  */
 export function purgeDeletedGroups(
@@ -75,37 +115,46 @@ export function purgeDeletedGroups(
   nowMs = Date.now(),
 ): AgentsWorkspaceState {
   const groupIds = new Set(state.groups.map((group) => group.id));
-  const expiredGroupIds = new Set<string>();
-  for (const group of state.groups) {
-    const deadline = deletionDeadline(group);
-    if (deadline !== null && deadline <= nowMs) expiredGroupIds.add(group.id);
-  }
+  const expiredGroups = expiredGroupIds(state, nowMs);
   const purgedAgentIds = new Set(
     state.agents
       .filter(
         (agent) =>
           agent.groupId !== null &&
-          (expiredGroupIds.has(agent.groupId) || !groupIds.has(agent.groupId)),
+          (expiredGroups.has(agent.groupId) || !groupIds.has(agent.groupId)),
       )
       .map((agent) => agent.id),
   );
-  if (expiredGroupIds.size === 0 && purgedAgentIds.size === 0) return state;
+  if (expiredGroups.size === 0 && purgedAgentIds.size === 0) return state;
 
   const messages: Record<string, ReadonlyArray<WorkspaceMessage>> = {};
   for (const [key, log] of Object.entries(state.messages)) {
-    if (expiredGroupIds.has(key) || purgedAgentIds.has(key)) continue;
+    if (expiredGroups.has(key) || purgedAgentIds.has(key)) continue;
     messages[key] = log;
   }
 
   return {
     ...state,
-    groups: state.groups.filter((group) => !expiredGroupIds.has(group.id)),
+    groups: state.groups.filter((group) => !expiredGroups.has(group.id)),
     agents: state.agents.filter((agent) => !purgedAgentIds.has(agent.id)),
     edges: state.edges.filter(
       (edge) => !purgedAgentIds.has(edge.source) && !purgedAgentIds.has(edge.target),
     ),
     tasks: state.tasks.filter((task) => !purgedAgentIds.has(task.agentId)),
     messages,
+    ...(state.groupRequests === undefined
+      ? {}
+      : {
+          groupRequests: state.groupRequests.filter(
+            (request) =>
+              !expiredGroups.has(request.groupId) && !purgedAgentIds.has(request.agentId),
+          ),
+        }),
+    ...(state.proposals === undefined
+      ? {}
+      : {
+          proposals: state.proposals.filter((proposal) => !purgedAgentIds.has(proposal.createdBy)),
+        }),
     events: state.events.filter(
       (event) => event.agentId === null || !purgedAgentIds.has(event.agentId),
     ),
