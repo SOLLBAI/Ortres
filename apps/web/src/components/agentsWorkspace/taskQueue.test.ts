@@ -131,7 +131,7 @@ describe("the team's task queue", () => {
             ],
           }),
           tool("mcp__t3-code__team_queue_edit", { key: "b", to: [] }),
-          tool("t3-code.team_queue_remove", { keys: ["c"] }),
+          tool("t3-code_team_queue_remove", { keys: ["c"] }),
           tool("t3-code.team_queue_send", { key: "b", to: "Slow" }),
           tool("t3-code.team_queue_add", { tasks: [{ key: "x", task: "refused" }] }, "failed"),
         ],

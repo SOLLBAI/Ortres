@@ -9,7 +9,6 @@ import {
 import type { WorkspaceAgent, WorkspaceEdge } from "./types";
 
 export type { WorkflowIssue, WorkflowIssueCode, WorkflowLimits };
-export { DEFAULT_WORKFLOW_LIMITS };
 
 export function validateWorkflow(
   agents: ReadonlyArray<WorkspaceAgent>,

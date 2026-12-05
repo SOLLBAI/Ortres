@@ -693,9 +693,10 @@ export type SessionTurnOutcome =
 
 const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
 
-// Harnesses name MCP tools differently: "t3-code.team_handoff", "mcp__t3-code__team_handoff".
-const HANDOFF_TOOL = /(?:^|\.|__)team_handoff$/i;
-const SILENT_TOOL = /(?:^|\.|__)team_silent$/i;
+// Harnesses name MCP tools differently: "t3-code.team_handoff", "mcp__t3-code__team_handoff",
+// and Kilo's "t3-code_team_handoff".
+const HANDOFF_TOOL = /(?:^|\.|__|t3-code_)team_handoff$/i;
+const SILENT_TOOL = /(?:^|\.|__|t3-code_)team_silent$/i;
 
 /** Whether the run made a team_silent call the server accepted. */
 function runIsSilent(view: SessionTurnView, runId: string): boolean {
