@@ -728,7 +728,7 @@ const ACTION_BLOCK = /```(?:tasks?|mermaid)[^\n`]*\n[\s\S]*?```/gi;
  * before it are progress notes between tool calls ("I'll check the tree first…"), so they stay
  * in the session; a tasks or mermaid block written in one of them is kept.
  */
-export function finalReply(texts: ReadonlyArray<string>): string {
+function finalReply(texts: ReadonlyArray<string>): string {
   const parts = texts.map((text) => text.trim()).filter((part) => part.length > 0);
   const last = parts.at(-1) ?? "";
   const earlierBlocks = parts
@@ -1250,7 +1250,7 @@ const mermaidBlock = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
  * parts that changed since, as a short note, and otherwise just the user's message.
  */
 /** How a member in its own git worktree shares its work, and cleans up when its part is done. */
-export function worktreeRules(projectRoot: string): string {
+function worktreeRules(projectRoot: string): string {
   return [
     "Your workspace:",
     "- You work in your own git worktree, on your own branch, so teammates' edits never collide with yours. `git branch --show-current` names your branch; `git rev-parse --show-toplevel` gives your worktree's path.",

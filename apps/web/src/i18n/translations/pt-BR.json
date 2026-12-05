@@ -3874,10 +3874,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ],
+      "c": [" ", "no computador que abriu esta página"],
       "i": 2,
       "t": "span"
     }
@@ -3889,10 +3886,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ],
+      "c": [" ", "· quem executar recebe este acesso"],
       "i": 2,
       "t": "span"
     }
