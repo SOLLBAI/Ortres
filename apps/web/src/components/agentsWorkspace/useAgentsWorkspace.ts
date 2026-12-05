@@ -55,6 +55,7 @@ import {
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  type InboxOptions,
   type InboxTurn,
   type TeamHandoff,
 } from "./groupChat";
@@ -884,6 +885,20 @@ export function useAgentsWorkspace(input: {
     };
   }, [scheduleGroupBatch]);
 
+  /** What changes an asker's turn: whether members work in worktrees, so it merges their branches. */
+  const inboxOptions = useCallback(
+    (groupId: string): InboxOptions => {
+      const group = stateRef.current.groups.find((candidate) => candidate.id === groupId);
+      return {
+        worktrees:
+          hookInput.isGitRepo === true &&
+          group !== undefined &&
+          managerSettings(group).memberWorktrees,
+      };
+    },
+    [hookInput.isGitRepo],
+  );
+
   /** One timer per team and asker: replies that come in within the team's reply delay wake it once. */
   const wakeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
@@ -912,12 +927,17 @@ export function useAgentsWorkspace(input: {
         setTimeout(() => {
           wakeTimers.current.delete(key);
           // Read again: the replies may have been heard meanwhile, or the asker got busy.
-          const due = inboxTurn(stateRef.current, turn.agentId, turn.groupId);
+          const due = inboxTurn(
+            stateRef.current,
+            turn.agentId,
+            turn.groupId,
+            inboxOptions(turn.groupId),
+          );
           if (due !== null) send(due);
         }, delayMs),
       );
     },
-    [sendGroupRequest],
+    [inboxOptions, sendGroupRequest],
   );
 
   useEffect(() => {
@@ -1056,7 +1076,7 @@ export function useAgentsWorkspace(input: {
       // before waking the asker, so it hears who is working on what.
       dispatchQueue(request.groupId);
       // A reply wakes whoever asked, like a message in a group chat (see wakeAsker).
-      const report = reportBackTurn(stateRef.current, requestId);
+      const report = reportBackTurn(stateRef.current, requestId, inboxOptions(request.groupId));
       if (
         report !== null &&
         managerWakes(stateRef.current, {
@@ -1075,7 +1095,12 @@ export function useAgentsWorkspace(input: {
         (task) => !known.has(task.id) && task.assignedBy === request.agentId,
       );
       if (request.stopRequested !== true && !handedOutNow) {
-        const missed = inboxTurn(stateRef.current, request.agentId, request.groupId);
+        const missed = inboxTurn(
+          stateRef.current,
+          request.agentId,
+          request.groupId,
+          inboxOptions(request.groupId),
+        );
         if (missed !== null) {
           const { stillWorking: _stillWorking, ...turn } = missed;
           void sendGroupRequest({ ...turn, hidden: true });
@@ -1103,7 +1128,7 @@ export function useAgentsWorkspace(input: {
         hidden: true,
       });
     },
-    [dispatchQueue, resumeGroupRequest, sendGroupRequest, wakeAsker],
+    [dispatchQueue, inboxOptions, resumeGroupRequest, sendGroupRequest, wakeAsker],
   );
 
   /**
