@@ -11,7 +11,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 // turn ends and sends each task to that member's session. The call itself only records the task.
 const TeamHandoffTool = Tool.make("team_handoff", {
   description:
-    "In an agent team chat, hand tasks to other members, one task per member, all in one call: they are sent together when your turn ends and the members work at the same time. Each member's reply comes back to you when its task is done. For more tasks than that, use team_queue_add. Outside a team chat it does nothing.",
+    "In an agent team chat, hand tasks to other members, one task per member, all in one call: they are sent together when your turn ends and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
