@@ -86,7 +86,7 @@ export function AgentInspector(props: AgentInspectorProps) {
 
   if (props.agent === null) {
     return (
-      <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-background">
+      <aside className="flex h-full min-h-0 w-full min-w-0 flex-col border-l border-border bg-background">
         <div className="grid flex-1 place-items-center p-8 text-center">
           <div>
             <span className="mx-auto grid size-10 place-items-center rounded-xl border border-border bg-muted/60">
@@ -155,7 +155,7 @@ export function AgentInspector(props: AgentInspectorProps) {
   };
 
   return (
-    <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-background">
+    <aside className="flex h-full min-h-0 w-full min-w-0 flex-col border-l border-border bg-background">
       <header className="border-b border-border px-4 py-3">
         <div className="flex items-start gap-2.5">
           <span
