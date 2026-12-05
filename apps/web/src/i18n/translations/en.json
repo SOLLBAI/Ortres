@@ -3647,6 +3647,7 @@
   "cd298478fef2417a": "No task called {key} is waiting in the queue.",
   "20960675d91936b2": "@{name} is already tagged.",
   "3502cd0784f5be50": "One agent per message. Remove @{name} first.",
+  "a8ad40b411b99568": "{count, plural, one {Show {count} earlier message} other {Show earlier messages ({count})}}",
   "d2fbc4adac706fb0": "Waiting to send · {time}",
   "5f7264e9ea63b4b4": "to @{name} · {time}",
   "b1687c7b2b91e569": "Open {name}",

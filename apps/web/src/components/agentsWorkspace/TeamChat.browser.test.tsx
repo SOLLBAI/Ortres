@@ -178,6 +178,55 @@ it("opens at the latest message and jumps up and down with the arrows", async ()
   await expect.element(screen.getByText("Message number 29")).toBeInViewport();
 });
 
+it("renders only the latest messages and loads earlier ones on scrolling up", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const messages = Array.from({ length: 100 }, (_, index) => ({
+    id: `m-${index}`,
+    role: index % 2 === 0 ? ("user" as const) : ("agent" as const),
+    senderId: index % 2 === 0 ? null : lead.id,
+    recipientId: index % 2 === 0 ? lead.id : null,
+    at: "2026-01-01T10:00:00.000Z",
+    visibility: "group" as const,
+    text: `Message number ${index}`,
+  }));
+  const text = (index: number) => screen.getByText(`Message number ${index}`, { exact: true });
+
+  await using screen = await render(
+    <div style={{ height: 320, display: "flex", flexDirection: "column" }}>
+      <TeamChat
+        members={[lead]}
+        leader={lead}
+        messages={messages}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+        environmentId={environmentId}
+        gitCwd="/workspace"
+      />
+    </div>,
+  );
+
+  await expect.element(text(99)).toBeInViewport();
+  await expect.element(text(60)).toBeInTheDocument();
+  await expect.element(text(59)).not.toBeInTheDocument();
+
+  // Reaching the top renders the page before, and the reader stays on the same message.
+  const log = text(60).element().closest(".overflow-y-auto") as HTMLElement;
+  log.scrollTo({ top: 0, behavior: "instant" });
+  await expect.element(text(20)).toBeInTheDocument();
+  await expect.element(text(19)).not.toBeInTheDocument();
+  await expect.element(text(60)).toBeInViewport();
+  await expect.element(text(20)).not.toBeInViewport();
+
+  // The first-message arrow renders everything and goes to the very first one.
+  await userEvent.click(screen.getByRole("button", { name: "Scroll to the first message" }));
+  await expect.element(text(0)).toBeInViewport();
+  // Back at the latest, the log drops what it loaded above.
+  await userEvent.click(screen.getByRole("button", { name: "Scroll to the latest message" }));
+  await expect.element(text(99)).toBeInViewport();
+  await expect.element(text(0)).not.toBeInTheDocument();
+});
+
 it("switches the deputy's mode from under the composer", async () => {
   const deputy = createAgent({ name: "Lead", role: "Deputy" });
   const onChange = vi.fn();
