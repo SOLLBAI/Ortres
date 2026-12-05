@@ -416,10 +416,15 @@ describe("team context cost", () => {
     expect(later.text.endsWith("next")).toBe(true);
   });
 
-  it("does not tell the deputy about the workflow it applied itself", () => {
-    const reply = ["```mermaid", "flowchart LR", '  n1["Backend"] --> n2["Worker"]', "```"].join(
-      "\n",
-    );
+  it("tells the deputy the workflow as applied, even one it drew itself", () => {
+    const reply = [
+      "```mermaid",
+      "flowchart LR",
+      '  user["User (Team Leader)"] --> n1["Backend (Deputy)"]',
+      '  n1["Backend"] --> n2["Worker"]',
+      "  %% prompt n1: Split the work.",
+      "```",
+    ].join("\n");
     const started = sessionState();
     const deputy = { ...started.agents[0]!, instructions: "" };
     const worker = { ...deputy, id: "worker", name: "Worker" };
@@ -441,18 +446,33 @@ describe("team context cost", () => {
       { requestId: "req-1", succeeded: true, text: reply, at: LATER, newId: () => "final-1" },
     );
     const after = settled.agents.find((candidate) => candidate.id === deputy.id)!;
+    // The user's node is not a new member, and its link is dropped.
+    expect(settled.agents.map((agent) => agent.name)).toEqual([deputy.name, "Worker"]);
     expect(settled.edges).toHaveLength(1);
+    const next = sessionTurnText({
+      agent: after,
+      group: leadGroup,
+      members: settled.agents.filter((candidate) => candidate.id !== deputy.id),
+      edges: settled.edges,
+      text: "thanks",
+      firstTurn: false,
+      previousRosterKey: after.sessionRosterKey,
+    });
+    expect(next.text).toContain("Workflow now:");
+    expect(next.text).toContain("Your instructions now:\nSplit the work.");
+    expect(next.text).not.toContain("User");
+    // Told once: the turn after that carries only the message.
     expect(
       sessionTurnText({
         agent: after,
         group: leadGroup,
         members: settled.agents.filter((candidate) => candidate.id !== deputy.id),
         edges: settled.edges,
-        text: "thanks",
+        text: "next",
         firstTurn: false,
-        previousRosterKey: after.sessionRosterKey,
+        previousRosterKey: next.rosterKey,
       }).text,
-    ).toBe("thanks");
+    ).toBe("next");
   });
 });
 
