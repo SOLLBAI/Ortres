@@ -39,7 +39,7 @@ export function AddTeamMembersDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   teamName: string;
-  /** Every agent; the picker offers only the standalone ones not yet in a team. */
+  /** Agents that can still join a team: standalone ones, not in any team. */
   agents: ReadonlyArray<WorkspaceAgent>;
   providerOptions: ReadonlyArray<ProviderOption>;
   onAdd: (members: ReadonlyArray<TeamMemberEntry>) => void;

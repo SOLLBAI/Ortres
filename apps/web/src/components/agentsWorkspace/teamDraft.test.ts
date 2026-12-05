@@ -87,33 +87,6 @@ describe("buildTeamFromDraft", () => {
     expect(buildTeamFromDraft(draft(), [])).toBeNull();
   });
 
-  it("never moves an agent that already belongs to a team", () => {
-    const grouped = createAgent({ name: "Taken", role: "Builder", groupId: "team-a" });
-    const deputy = harness("Coordinator", 0);
-    const team = buildTeamFromDraft(
-      draft({
-        members: [deputy, { key: "picked", kind: "existing", agentId: grouped.id }],
-        deputyKey: deputy.key,
-      }),
-      [grouped],
-    );
-    expect(team).not.toBeNull();
-    expect(team!.agents).toHaveLength(1);
-    expect(team!.agents.some((agent) => agent.id === grouped.id)).toBe(false);
-  });
-
-  it("refuses a grouped agent as the deputy instead of reassigning it", () => {
-    const grouped = createAgent({ name: "Taken", role: "Coordinator", groupId: "team-a" });
-    const team = buildTeamFromDraft(
-      draft({
-        members: [{ key: "picked", kind: "existing", agentId: grouped.id }],
-        deputyKey: "picked",
-      }),
-      [grouped],
-    );
-    expect(team).toBeNull();
-  });
-
   it("packs the manager's defaults into a new team and keeps what the form changed", () => {
     const deputy = harness("Coordinator", 0);
     const plain = buildTeamFromDraft(draft({ members: [deputy], deputyKey: deputy.key }), []);

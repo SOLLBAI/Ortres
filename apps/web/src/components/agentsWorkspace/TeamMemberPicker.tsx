@@ -34,8 +34,7 @@ export function TeamMemberPicker({
 }) {
   const gt = useGT();
   const defaultProvider = providerOptions[0];
-  // A team member picker only offers agents that are not already in a team; an agent belongs to
-  // one team at a time, so moving a grouped agent into another team would break its original team.
+  // Only standalone agents can join a team; a member of any team is never offered.
   const standaloneAgents = agents.filter((agent) => agent.groupId === null);
   const [source, setSource] = useState<MemberSource>(
     standaloneAgents.length > 0 ? "existing" : "harness",
@@ -61,9 +60,9 @@ export function TeamMemberPicker({
   );
 
   const toggleExisting = (agent: WorkspaceAgent, checked: boolean) => {
-    // Grouped agents are never offered; this keeps a stale draft from moving one.
-    if (agent.groupId !== null) return;
     if (checked) {
+      // Grouped agents never join a team this way, whatever a caller passes in.
+      if (agent.groupId !== null) return;
       setMemberList([
         ...members,
         { key: `existing:${agent.id}`, kind: "existing", agentId: agent.id },
@@ -126,13 +125,13 @@ export function TeamMemberPicker({
             />
           </div>
           <div className="max-h-64 overflow-y-auto p-1">
-            {agents.length === 0 ? (
+            {standaloneAgents.length === 0 ? (
               <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
-                <T>You have no agents yet. Add a harness instead.</T>
-              </p>
-            ) : standaloneAgents.length === 0 ? (
-              <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
-                <T>All your agents are already in a team. Add a harness instead.</T>
+                {agents.length === 0 ? (
+                  <T>You have no agents yet. Add a harness instead.</T>
+                ) : (
+                  <T>All your agents are already in a team. Add a harness instead.</T>
+                )}
               </p>
             ) : visibleAgents.length === 0 ? (
               <p className="px-3 py-4 text-center text-2xs text-muted-foreground">

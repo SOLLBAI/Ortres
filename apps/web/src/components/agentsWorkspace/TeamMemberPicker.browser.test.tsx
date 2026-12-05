@@ -1,96 +1,121 @@
-import { useState } from "react";
-import { describe, expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { useState } from "react";
 
 import "~/index.css";
-import { render } from "../../../test/render";
-import { createAgent } from "./workspaceData";
-import { TeamMemberPicker } from "./TeamMemberPicker";
-import type { ProviderOption } from "./agentForm";
-import type { TeamMemberEntry } from "./teamDraft";
 
-const PROVIDERS: ReadonlyArray<ProviderOption> = [
+import { render } from "../../../test/render";
+import type { ProviderOption } from "./agentForm";
+import { TeamMemberPicker } from "./TeamMemberPicker";
+import type { TeamMemberEntry } from "./teamDraft";
+import type { WorkspaceAgent } from "./types";
+import { createAgent } from "./workspaceData";
+
+const providerOptions: ReadonlyArray<ProviderOption> = [
   { id: "codex", label: "Codex", models: ["gpt-5"] },
 ];
 
-function PickerHarness({
-  agents,
-  providerOptions = PROVIDERS,
-}: {
-  agents: ReadonlyArray<ReturnType<typeof createAgent>>;
-  providerOptions?: ReadonlyArray<ProviderOption>;
-}) {
+const agent = (name: string, groupId: string | null): WorkspaceAgent =>
+  createAgent({ name, role: "QA Engineer", harness: "Codex", groupId });
+
+const renderPicker = (agents: ReadonlyArray<WorkspaceAgent>, onChange = vi.fn()) =>
+  render(
+    <TeamMemberPicker
+      agents={agents}
+      providerOptions={providerOptions}
+      members={[]}
+      onChange={onChange}
+    />,
+  );
+
+/** The picker is controlled: tick state only sticks when the parent keeps the members. */
+function PickerHarness({ agents }: { agents: ReadonlyArray<WorkspaceAgent> }) {
   const [members, setMembers] = useState<ReadonlyArray<TeamMemberEntry>>([]);
   return (
-    <div>
-      <p data-testid="picked">
-        {members
-          .map((member) => (member.kind === "existing" ? `existing:${member.agentId}` : "harness"))
-          .join(",")}
-      </p>
-      <TeamMemberPicker
-        agents={agents}
-        providerOptions={providerOptions}
-        members={members}
-        onChange={setMembers}
-      />
-    </div>
+    <TeamMemberPicker
+      agents={agents}
+      providerOptions={providerOptions}
+      members={members}
+      onChange={setMembers}
+    />
   );
 }
 
-const standalone = () => createAgent({ name: "Standalone Agent", role: "Builder" });
-const grouped = (name: string, groupId: string) => createAgent({ name, role: "Builder", groupId });
+it("offers only standalone agents, never a member of any team", async () => {
+  await using _screen = await render(
+    <PickerHarness
+      agents={[
+        agent("Standalone Free", null),
+        agent("Member Here", "team-here"),
+        agent("Member Elsewhere", "team-elsewhere"),
+      ]}
+    />,
+  );
 
-describe("TeamMemberPicker", () => {
-  it("lists standalone agents but never a member of any team", async () => {
-    const solo = standalone();
-    const inCurrent = grouped("Current Team Agent", "team-a");
-    const inOther = grouped("Other Team Agent", "team-b");
-    await using screen = await render(<PickerHarness agents={[solo, inCurrent, inOther]} />);
+  await expect.element(page.getByText("Standalone Free")).toBeVisible();
+  await expect.element(page.getByText("Member Here")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Member Elsewhere")).not.toBeInTheDocument();
 
-    await expect.element(screen.getByText("Standalone Agent")).toBeVisible();
-    await expect.element(screen.getByText("Current Team Agent")).not.toBeInTheDocument();
-    await expect.element(screen.getByText("Other Team Agent")).not.toBeInTheDocument();
-  });
+  // Ticking a standalone agent adds it to the draft; unticking removes it.
+  const row = page.getByRole("checkbox", { name: /Standalone Free/ });
+  await expect.element(row).not.toBeChecked();
+  await userEvent.click(page.getByText("Standalone Free"));
+  await expect.element(row).toBeChecked();
+  await userEvent.click(page.getByText("Standalone Free"));
+  await expect.element(row).not.toBeChecked();
+});
 
-  it("adds a standalone agent to the draft and never a grouped one", async () => {
-    const solo = standalone();
-    await using screen = await render(<PickerHarness agents={[solo]} />);
+it("narrows the standalone list with search without surfacing grouped agents", async () => {
+  await using _screen = await renderPicker([
+    agent("Atlas Free", null),
+    agent("Zephyr Free", null),
+    agent("Atlas Grouped", "team-here"),
+  ]);
 
-    await userEvent.click(screen.getByText("Standalone Agent"));
-    await expect.element(screen.getByTestId("picked")).toHaveTextContent(`existing:${solo.id}`);
+  await userEvent.type(page.getByPlaceholder("Search agents"), "Atlas");
 
-    // The grouped agent is not on the list, so there is nothing to add.
-    const rows = document.querySelectorAll('[role="checkbox"]');
-    expect(rows).toHaveLength(1);
-  });
+  await expect.element(page.getByText("Atlas Free")).toBeVisible();
+  await expect.element(page.getByText("Zephyr Free")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Atlas Grouped")).not.toBeInTheDocument();
+});
 
-  it("says when every agent already belongs to a team", async () => {
-    const agents = [grouped("Team A Agent", "team-a"), grouped("Team B Agent", "team-b")];
-    await using screen = await render(<PickerHarness agents={agents} />);
+it("asks for a harness when there are no agents at all", async () => {
+  await using _screen = await renderPicker([]);
 
-    // With nothing standalone to pick, the picker starts on the harness tab.
-    await userEvent.click(screen.getByRole("button", { name: "Add existing agents" }));
-    await expect
-      .element(page.getByText("All your agents are already in a team. Add a harness instead."))
-      .toBeVisible();
-    await expect.element(page.getByText("You have no agents yet.")).not.toBeInTheDocument();
-  });
+  await userEvent.click(page.getByRole("button", { name: "Add existing agents" }));
 
-  it("keeps the no-agents message distinct from every agent being grouped", async () => {
-    await using screen = await render(<PickerHarness agents={[]} />);
+  await expect
+    .element(page.getByText("You have no agents yet. Add a harness instead."))
+    .toBeVisible();
+});
 
-    await userEvent.click(screen.getByRole("button", { name: "Add existing agents" }));
-    await expect
-      .element(page.getByText("You have no agents yet. Add a harness instead."))
-      .toBeVisible();
-  });
+it("asks for a harness when every agent already belongs to a team", async () => {
+  await using _screen = await renderPicker([
+    agent("Member Here", "team-here"),
+    agent("Member Elsewhere", "team-elsewhere"),
+  ]);
 
-  it("still adds a new harness member", async () => {
-    await using screen = await render(<PickerHarness agents={[]} />);
+  await userEvent.click(page.getByRole("button", { name: "Add existing agents" }));
 
-    await userEvent.type(screen.getByPlaceholder("What the team calls it, e.g. Alex"), "Reviewer");
-    await userEvent.click(screen.getByRole("button", { name: "Add to team" }));
-    await expect.element(screen.getByTestId("picked")).toHaveTextContent("harness");
-  });
+  await expect
+    .element(page.getByText("All your agents are already in a team. Add a harness instead."))
+    .toBeVisible();
+});
+
+it("still adds a harness member with a name", async () => {
+  const onChange = vi.fn();
+  await using _screen = await renderPicker([agent("Standalone Free", null)], onChange);
+
+  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  await userEvent.type(page.getByPlaceholder("What the team calls it, e.g. Alex"), "Helper");
+  await userEvent.click(page.getByRole("button", { name: "Add to team" }));
+
+  expect(onChange).toHaveBeenLastCalledWith([
+    expect.objectContaining({
+      kind: "harness",
+      name: "Helper",
+      providerInstanceId: "codex",
+      providerLabel: "Codex",
+    }),
+  ]);
 });
