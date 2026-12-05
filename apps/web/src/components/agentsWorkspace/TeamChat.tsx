@@ -17,7 +17,6 @@ import {
   PaperclipIcon,
   SendIcon,
   Undo2Icon,
-  SquareIcon,
   SmileIcon,
   WorkflowIcon,
 } from "lucide-react";
@@ -43,6 +42,8 @@ import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
+import { MemberRequests } from "./MemberRequests";
+import { StopAllButton } from "./StopAllButton";
 import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
@@ -542,6 +543,20 @@ export function TeamChat({
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
+        {/* A member whose harness asks something waits until it is answered here. */}
+        {working === undefined || environmentId === undefined
+          ? null
+          : working.members.map(({ requestId, agent }) =>
+              agent.threadId === undefined ? null : (
+                <MemberRequests
+                  key={requestId}
+                  className="mb-2"
+                  environmentId={environmentId}
+                  threadId={agent.threadId}
+                  agentName={agent.name}
+                />
+              ),
+            )}
         {working === undefined ? null : (
           <WorkingMembersBar
             working={working.members}
@@ -745,18 +760,11 @@ export function TeamChat({
           </Button>
           {/* While the team works and nothing is typed, Send becomes Stop, like a chat. */}
           {stoppable.length > 0 && draft.trim().length === 0 ? (
-            <Button
-              aria-label={gt(
-                "{count, plural, one {Stop the running session} other {Stop all {count} running sessions}}",
-                { count: stoppable.length },
-              )}
-              size="icon-sm"
-              variant="destructive"
-              disabled={readOnly}
-              onClick={working?.onStopAll}
-            >
-              <SquareIcon className="size-3.5 fill-current" />
-            </Button>
+            <StopAllButton
+              count={stoppable.length}
+              disabled={readOnly || working === undefined}
+              onConfirm={() => working?.onStopAll()}
+            />
           ) : (
             <Button
               aria-label={gt("Send message")}

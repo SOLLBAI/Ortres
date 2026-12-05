@@ -310,6 +310,14 @@ export function AgentInspector(props: AgentInspectorProps) {
                   onValueChange={(value) => props.onUpdate({ role: value })}
                 />
               </Field>
+              <Field label={gt("Description")}>
+                <Textarea
+                  className="min-h-16"
+                  value={agent.description ?? ""}
+                  placeholder={gt("What it does, so teammates know when to ask it")}
+                  onChange={(event) => props.onUpdate({ description: event.target.value })}
+                />
+              </Field>
               <Field label={gt("Provider")}>
                 <Select
                   value={agent.providerInstanceId}
