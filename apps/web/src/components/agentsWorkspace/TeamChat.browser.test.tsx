@@ -368,6 +368,44 @@ it("shows hand-offs and replies as messages between members", async () => {
   expect(screen.getByText("@Kilo Code 3 Giải phương trình x + 2 = 0").all()).toHaveLength(1);
 });
 
+it("folds a long list of working members, and opens it again", async () => {
+  const members = Array.from({ length: 5 }, (_, index) =>
+    createAgent({ name: `Kilo Code ${index + 1}` }),
+  );
+  await using _screen = await render(
+    <div className="flex h-[520px] w-[720px] flex-col">
+      <TeamChat
+        members={members}
+        leader={members[0]!}
+        messages={[]}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+        environmentId={environmentId}
+        gitCwd="/workspace"
+        working={{
+          members: members.map((agent, index) => ({
+            requestId: `r${index}`,
+            agent,
+            isManager: index === 0,
+            stopping: false,
+          })),
+          onStop: () => {},
+          onStopAll: () => {},
+        }}
+      />
+    </div>,
+  );
+
+  const list = page.getByRole("list", { name: "Working now" });
+  await expect.element(list.getByText("@Kilo Code 2")).toBeVisible();
+  expect(list.getByText("@Kilo Code 3").query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Show 3 more" }));
+  await expect.element(list.getByText("@Kilo Code 5")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Show less" }));
+  expect(list.getByText("@Kilo Code 5").query()).toBeNull();
+});
+
 it("shows who is working above the composer, each with Stop", async () => {
   const manager = createAgent({ name: "Kilo Code 1" });
   const worker = createAgent({ name: "Kilo Code 3" });
@@ -410,8 +448,14 @@ it("shows who is working above the composer, each with Stop", async () => {
   await userEvent.click(page.getByRole("button", { name: "Stop Kilo Code 1" }));
   expect(onStop).toHaveBeenLastCalledWith("r1");
 
-  // With nothing typed, Send is Stop for the whole team; typing brings Send back.
+  // With nothing typed, Send is Stop for the whole team. It asks first; one member's Stop did not.
   await userEvent.click(page.getByRole("button", { name: "Stop all 2 running sessions" }));
+  const confirm = page.getByRole("alertdialog");
+  await expect.element(confirm.getByText("Stop all 2 running sessions?")).toBeVisible();
+  await userEvent.click(confirm.getByRole("button", { name: "Keep working" }));
+  expect(onStopAll).not.toHaveBeenCalled();
+  await userEvent.click(page.getByRole("button", { name: "Stop all 2 running sessions" }));
+  await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Stop all" }));
   expect(onStopAll).toHaveBeenCalledOnce();
   await userEvent.type(page.getByRole("textbox"), "one more thing");
   await expect.element(page.getByRole("button", { name: "Send message" })).toBeVisible();
