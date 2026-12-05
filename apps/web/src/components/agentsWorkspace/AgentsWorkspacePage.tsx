@@ -1132,11 +1132,11 @@ export function WorkflowCanvasPanel({
         }
       }}
       onDeleteEdge={workflowLocked ? () => {} : workspace.removeEdge}
-      onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
+      onMoveAgent={workflowLocked ? () => {} : (id, x, y) => workspace.updateAgent(id, { x, y })}
       onOpenAgent={onOpenAgent}
       onSelect={workspace.toggleSelected}
       onSetViewport={workspace.setViewport}
-      onToggleGroup={(id) => {
+      onToggleGroup={workflowLocked ? () => {} : (id) => {
         const group = scope.groups.find((candidate) => candidate.id === id);
         if (group) workspace.updateGroup(id, { collapsed: !group.collapsed });
       }}
