@@ -2457,12 +2457,16 @@ describe("orphan worktree reports", () => {
       ),
   );
 
-  it.live.each(["clean", "dirty"] as const)(
-    "manual cleanup removes a clean orphan worktree when no rules are on (%s)",
-    (state) =>
+  it.live.each(["off-clean", "off-dirty", "on-clean", "on-dirty"] as const)(
+    "manual cleanup removes a clean orphan worktree (%s)",
+    (variant) =>
       runCleanupTest(
         Effect.gen(function* () {
-          const fixture = yield* cleanupFixture({ ...DEFAULT_SERVER_SETTINGS.storageCleanup });
+          const [rules, state] = variant.split("-") as ["off" | "on", "clean" | "dirty"];
+          const fixture = yield* cleanupFixture({
+            ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+            ...(rules === "on" ? { worktreeOnDelete: true } : {}),
+          });
           const orphan = `${fixture.config.worktreesDir}/manual-orphan`;
           yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "manual-orphan", orphan]);
           if (state === "dirty")

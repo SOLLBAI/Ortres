@@ -2113,6 +2113,7 @@ const make = Effect.gen(function* () {
       scratchRoot,
       trigger,
       resolveWorktreeCleanup(serverSettings, null),
+      trigger === "manual",
     );
     return { waiting, kept };
   });
