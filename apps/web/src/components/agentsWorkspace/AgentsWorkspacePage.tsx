@@ -43,6 +43,7 @@ import {
 } from "./AgentsWorkspaceContext";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
+import { modelLabelForSlug } from "./agentModelLabels";
 import { startAgents } from "./orchestration";
 import { TeamSessionPane } from "./TeamSessionPane";
 import { useSessionOpening } from "./useSessionOpening";
@@ -105,7 +106,6 @@ export function AgentsWorkspacePage({
   readonly requestedConversation?: WorkspaceConversation | null;
 }) {
   const projects = useProjects();
-  const providersByEnvironment = useEnvironmentProviders();
   const project = projects[0] ?? null;
 
   if (project === null) {
@@ -126,11 +126,26 @@ export function AgentsWorkspacePage({
     );
   }
 
-  const providers = providersByEnvironment.get(project.environmentId) ?? [];
+  return (
+    <AgentsWorkspacePageContent project={project} requestedConversation={requestedConversation} />
+  );
+}
+
+/** Settings and providers are scoped to a project, so this mounts only once one exists. */
+function AgentsWorkspacePageContent({
+  project,
+  requestedConversation,
+}: {
+  readonly project: NonNullable<ReturnType<typeof useProjects>[number]>;
+  readonly requestedConversation: WorkspaceConversation | null;
+}) {
+  const providers = useEnvironmentProviders().get(project.environmentId) ?? [];
+  const settings = useEnvironmentSettings(project.environmentId);
   return (
     <AgentsWorkspaceProvider
       project={project}
       providers={providers}
+      settings={settings}
       requestedConversation={requestedConversation}
     >
       <AgentsWorkspaceLayout />
@@ -161,9 +176,9 @@ function AgentsWorkspaceLayout() {
         harness:
           harness === undefined
             ? null
-            : { id: harness.id, label: harness.label, model: harness.models[0] ?? "" },
-      });
-    });
+            : { id: harness.id, label: harness.label, model: harness.models[0]?.slug ?? "" },
+      }),
+    );
   };
 
   /** Asks the deputy to design the workflow; its ```mermaid reply can be applied from the chat. */
@@ -230,7 +245,11 @@ function AgentsWorkspaceLayout() {
   const mermaidHarness =
     firstHarness === undefined
       ? null
-      : { id: firstHarness.id, label: firstHarness.label, model: firstHarness.models[0] ?? "" };
+      : {
+          id: firstHarness.id,
+          label: firstHarness.label,
+          model: firstHarness.models[0]?.slug ?? "",
+        };
   const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
   const [overviewPreference, setOverviewPreference] = useState<boolean | null>(null);
   const overviewOpen = overviewPreference ?? isWide;
@@ -271,7 +290,9 @@ function AgentsWorkspaceLayout() {
         (candidate) => candidate.groupId === group.id,
       );
       const taskCount = teamTaskCount(groupMembers, visibleState.tasks);
-      const sessions = teamSessions(groupMembers, visibleState.tasks);
+      const sessions = teamSessions(groupMembers, visibleState.tasks, (member) =>
+        modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
+      );
       return {
         ...lastMessage(group.id),
         key: `group:${group.id}`,
@@ -303,7 +324,14 @@ function AgentsWorkspaceLayout() {
         groupId: candidate.groupId,
       }));
     return [...groupRows, ...agentRows];
-  }, [gt, state.messages, visibleState.agents, visibleState.groups, visibleState.tasks]);
+  }, [
+    gt,
+    providerOptions,
+    state.messages,
+    visibleState.agents,
+    visibleState.groups,
+    visibleState.tasks,
+  ]);
 
   const deletedRows = useMemo<ReadonlyArray<DeletedConversationRow>>(() => {
     return state.groups
@@ -1126,7 +1154,7 @@ export function WorkflowCanvasPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { workspace } = useAgentsWorkspaceContext();
+  const { workspace, providerOptions } = useAgentsWorkspaceContext();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
   const workflowLockId = useId();
   const workflowLocked = workflowLockReason !== null;
@@ -1135,6 +1163,7 @@ export function WorkflowCanvasPanel({
     <AgentCanvas
       ref={canvasRef}
       state={scope}
+      providerOptions={providerOptions}
       selectedIds={workspace.selectedIds}
       activeAgentId={workspace.activeAgentId}
       connectMode={workflowLocked ? false : workspace.connectMode}

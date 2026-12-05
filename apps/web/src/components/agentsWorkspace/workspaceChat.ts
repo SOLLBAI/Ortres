@@ -299,6 +299,7 @@ const SESSION_ORDER: Readonly<Record<AgentStatus, number>> = {
 export function teamSessions(
   members: ReadonlyArray<WorkspaceAgent>,
   tasks: ReadonlyArray<WorkspaceTask>,
+  modelLabel: (agent: WorkspaceAgent) => string = (agent) => agent.model,
 ): ReadonlyArray<TeamSession> {
   return members
     .map((agent): TeamSession => {
@@ -316,7 +317,9 @@ export function teamSessions(
         name: agent.name,
         color: agent.color,
         avatar: agent.avatar,
-        runtime: [agent.harness || agent.providerLabel, agent.model].filter(Boolean).join(" · "),
+        runtime: [agent.harness || agent.providerLabel, modelLabel(agent)]
+          .filter(Boolean)
+          .join(" · "),
         status: agent.status,
         taskTitle:
           task?.title ?? (agent.currentTask === "No active task" ? null : agent.currentTask),

@@ -13,7 +13,10 @@ import {
 const provider: ProviderOption = {
   id: "codex",
   label: "Codex",
-  models: ["gpt-5", "gpt-5-mini"],
+  models: [
+    { slug: "gpt-5", name: "GPT-5", isCustom: false },
+    { slug: "gpt-5-mini", name: "GPT-5 mini", isCustom: false },
+  ],
 };
 
 describe("agent draft validation", () => {

@@ -55,7 +55,7 @@ export function LegacyWorkflowDesigner() {
   const gt = useGT();
   const messages = useMessages();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
-  const { workspace, activeGroup, members } = useAgentsWorkspaceContext();
+  const { workspace, activeGroup, members, providerOptions } = useAgentsWorkspaceContext();
   const visibleState = visibleWorkspaceState(workspace.state);
   const hasSelection = visibleState.agents.some((agent) => workspace.selectedIds.has(agent.id));
   const memberIds = new Set(members.map((member) => member.id));
@@ -163,6 +163,7 @@ export function LegacyWorkflowDesigner() {
         <AgentCanvas
           ref={canvasRef}
           state={visibleState}
+          providerOptions={providerOptions}
           selectedIds={workspace.selectedIds}
           activeAgentId={workspace.activeAgentId}
           connectMode={locked ? false : workspace.connectMode}

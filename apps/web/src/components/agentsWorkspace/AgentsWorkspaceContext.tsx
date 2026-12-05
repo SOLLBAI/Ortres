@@ -2,9 +2,14 @@
 import { useNavigate } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 
+import type { ServerProvider } from "@t3tools/contracts";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
+
+import { getAppModelOptionsForInstance } from "~/modelSelection";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { vcsEnvironment } from "~/state/vcs";
+import { isProviderInstancePickerVisible, providerInstanceEntriesFor } from "~/providerInstances";
 import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
 import { GroupSessionWatchers } from "./GroupSessionWatchers";
 import type { ProviderOption } from "./agentForm";
@@ -45,16 +50,13 @@ export function useAgentsWorkspaceContext(): AgentsWorkspaceContextValue {
 export function AgentsWorkspaceProvider({
   project,
   providers,
+  settings,
   requestedConversation = null,
   children,
 }: {
   project: WorkspaceProject;
-  providers: ReadonlyArray<{
-    instanceId: string;
-    displayName?: string | undefined;
-    enabled: boolean;
-    models: ReadonlyArray<{ slug: string }>;
-  }>;
+  providers: ReadonlyArray<ServerProvider>;
+  settings: UnifiedSettings;
   requestedConversation?: WorkspaceConversation | null;
   children: ReactNode;
 }) {
@@ -75,14 +77,14 @@ export function AgentsWorkspaceProvider({
 
   const providerOptions = useMemo(
     () =>
-      providers
-        .filter((provider) => provider.enabled)
-        .map((provider) => ({
-          id: provider.instanceId,
-          label: provider.displayName ?? provider.instanceId,
-          models: provider.models.map((model) => model.slug),
+      providerInstanceEntriesFor(providers, settings, project.id)
+        .filter(isProviderInstancePickerVisible)
+        .map((entry) => ({
+          id: entry.instanceId as string,
+          label: entry.displayName,
+          models: getAppModelOptionsForInstance(settings, entry),
         })),
-    [providers],
+    [providers, project.id, settings],
   );
 
   const resolvedConversation = useMemo<WorkspaceConversation | null>(
@@ -186,7 +188,7 @@ export function AgentsWorkspaceProvider({
             outcome,
             harness === undefined
               ? null
-              : { id: harness.id, label: harness.label, model: harness.models[0] ?? "" },
+              : { id: harness.id, label: harness.label, model: harness.models[0]?.slug ?? "" },
           );
         }}
       />

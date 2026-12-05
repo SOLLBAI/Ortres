@@ -42,7 +42,7 @@ export function TeamMemberPicker({
   const [query, setQuery] = useState("");
   const [harnessId, setHarnessId] = useState(defaultProvider?.id ?? "");
   const harness = providerOptions.find((option) => option.id === harnessId) ?? defaultProvider;
-  const [harnessModel, setHarnessModel] = useState(defaultProvider?.models[0] ?? "");
+  const [harnessModel, setHarnessModel] = useState(defaultProvider?.models[0]?.slug ?? "");
   const [harnessName, setHarnessName] = useState("");
   const setMemberList = onChange;
 
@@ -82,7 +82,7 @@ export function TeamMemberPicker({
         name: harnessName.trim() || `${harness.label} ${members.length + 1}`,
         providerInstanceId: harness.id,
         providerLabel: harness.label,
-        model: harnessModel || harness.models[0] || "",
+        model: harnessModel || harness.models[0]?.slug || "",
         index: members.length,
       }),
     ]);
@@ -180,7 +180,7 @@ export function TeamMemberPicker({
                 if (value === null) return;
                 setHarnessId(value);
                 const option = providerOptions.find((candidate) => candidate.id === value);
-                setHarnessModel(option?.models[0] ?? "");
+                setHarnessModel(option?.models[0]?.slug ?? "");
               }}
             >
               <SelectTrigger size="sm">

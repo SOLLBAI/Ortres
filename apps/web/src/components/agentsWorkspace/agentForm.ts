@@ -3,10 +3,29 @@ import { msg } from "gt-react";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { createAgent, roleTemplates } from "./workspaceData";
 
+/** A model the picker shows by a friendly label while the agent stores its slug. */
+export interface AgentModelOption {
+  readonly slug: string;
+  readonly name: string;
+  readonly shortName?: string | undefined;
+  readonly subProvider?: string | undefined;
+  readonly aliases?: ReadonlyArray<string> | undefined;
+  readonly isCustom?: boolean | undefined;
+  readonly isUnavailable?: boolean | undefined;
+}
+
 export interface ProviderOption {
   readonly id: string;
   readonly label: string;
-  readonly models: ReadonlyArray<string>;
+  readonly models: ReadonlyArray<AgentModelOption>;
+}
+
+function defaultModelSlug(provider: ProviderOption | undefined): string {
+  return provider?.models[0]?.slug ?? "";
+}
+
+function providerHasModel(provider: ProviderOption, slug: string): boolean {
+  return provider.models.some((model) => model.slug === slug);
 }
 
 export interface AgentDraft {
@@ -52,7 +71,7 @@ export function agentDraftIssues(
   const provider = providerOptions.find((option) => option.id === draft.providerInstanceId);
   if (provider === undefined) {
     issues.push("provider", "model");
-  } else if (!provider.models.includes(draft.model)) {
+  } else if (!providerHasModel(provider, draft.model)) {
     issues.push("model");
   }
   return issues;
@@ -69,7 +88,7 @@ export function adoptDefaultProvider(
     ...draft,
     providerInstanceId: first.id,
     providerLabel: first.label,
-    model: draft.model || first.models[0] || "",
+    model: draft.model || defaultModelSlug(first),
   };
 }
 
@@ -87,7 +106,7 @@ export function initialAgentDraft(
     color: ROLE_COLORS[0]!,
     providerInstanceId: defaultProvider?.id ?? "",
     providerLabel: defaultProvider?.label ?? msg("Default provider"),
-    model: defaultProvider?.models[0] ?? "",
+    model: defaultModelSlug(defaultProvider),
     harness: "ACP",
     tools: roleTemplates[0]!.tools.join(", "),
     skills: "",

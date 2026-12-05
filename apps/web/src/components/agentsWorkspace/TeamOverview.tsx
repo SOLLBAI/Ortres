@@ -34,6 +34,7 @@ import { AgentInspector } from "./AgentInspector";
 import { AvatarPicker } from "./AvatarPicker";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
+import { modelLabelForSlug } from "./agentModelLabels";
 import { AGENT_STATUS_TONES } from "./types";
 import type {
   WorkspaceAgent,
@@ -358,7 +359,12 @@ export function TeamOverview({
               <>
                 <span className="truncate">{agent?.providerLabel}</span>
                 <span aria-hidden>•</span>
-                <span className="truncate">{agent?.model || agent?.harness}</span>
+                <span className="truncate">
+                  {agent
+                    ? modelLabelForSlug(providerOptions, agent.providerInstanceId, agent.model) ||
+                      agent.harness
+                    : null}
+                </span>
               </>
             )}
           </div>
