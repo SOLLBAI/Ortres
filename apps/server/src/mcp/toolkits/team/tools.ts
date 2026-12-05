@@ -82,6 +82,10 @@ const QueueTaskText = Schema.String.check(
   description:
     "Everything the member needs: the goal, the details, and what done looks like. They see only this.",
 });
+const QueueReview = Schema.Boolean.annotate({
+  description:
+    "Wake you with its result before the work goes on, to check it. Otherwise results wake you only as the team's setting says.",
+});
 const QueueResult = Schema.Struct({ message: Schema.String });
 
 const TeamQueueAddTool = Tool.make("team_queue_add", {
@@ -97,6 +101,7 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
         urgent: Schema.optional(Schema.Boolean).annotate({
           description: "Goes before the tasks that are not urgent.",
         }),
+        review: Schema.optional(QueueReview),
       }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
   }),
@@ -121,6 +126,7 @@ const TeamQueueEditTool = Tool.make("team_queue_edit", {
     to: Schema.optional(QueueTo),
     after: Schema.optional(QueueAfter),
     urgent: Schema.optional(Schema.Boolean),
+    review: Schema.optional(QueueReview),
   }),
   success: QueueResult,
   failure: OrchestratorMcpFailure,

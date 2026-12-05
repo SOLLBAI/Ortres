@@ -1162,7 +1162,7 @@ function teamRules(input: {
     `- ${reach} Hand off by calling the team_handoff tool, once per member: \`to\` is their name as in the roster, \`task\` is everything they need. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
-          "- For several tasks, queue them with the team_queue_add tool instead: whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+          "- For several tasks, queue them with the team_queue_add tool instead: whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
         ]
       : []),
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

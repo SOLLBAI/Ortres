@@ -6,7 +6,7 @@
 import { msg } from "gt-react";
 
 import { DEFAULT_REPLY_DELAY_SECONDS, replyDelaySeconds } from "./replyBatching";
-import type { DeputyDecisionPolicy, WorkspaceGroup } from "./types";
+import type { DeputyDecisionPolicy, ManagerInvolvement, WorkspaceGroup } from "./types";
 
 /** A model to switch a stopped member to: a harness instance and one of its models. */
 export interface BackupModel {
@@ -25,6 +25,8 @@ export interface ManagerSettings {
   readonly handoffLimit: number;
   /** When a member stops before finishing, its work so far goes to the manager to hand on. */
   readonly takeOverStopped: boolean;
+  /** Which replies to queued tasks wake the manager. */
+  readonly managerInvolvement: ManagerInvolvement;
   /** How many times a member that stopped is told to continue in its own session first. */
   readonly retryStopped: number;
   /** Models to switch a member to, in order, when continuing does not get it going again. */
@@ -36,11 +38,18 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   replyDelaySeconds: DEFAULT_REPLY_DELAY_SECONDS,
   handoffLimit: 6,
   takeOverStopped: true,
+  managerInvolvement: "balanced",
   retryStopped: 1,
   backupModels: [],
 };
 
 export const HANDOFF_LIMIT_CHOICES: ReadonlyArray<number> = [3, 6, 10];
+
+export const MANAGER_INVOLVEMENT_CHOICES: ReadonlyArray<ManagerInvolvement> = [
+  "low",
+  "balanced",
+  "high",
+];
 
 export const RETRY_STOPPED_CHOICES: ReadonlyArray<number> = [0, 1, 2];
 
@@ -61,6 +70,7 @@ export function managerSettings(
     | "replyDelaySeconds"
     | "handoffLimit"
     | "takeOverStopped"
+    | "managerInvolvement"
     | "retryStopped"
     | "backupModels"
   >,
@@ -75,6 +85,11 @@ export function managerSettings(
         ? MANAGER_DEFAULTS.handoffLimit
         : limit,
     takeOverStopped: group.takeOverStopped ?? MANAGER_DEFAULTS.takeOverStopped,
+    managerInvolvement: MANAGER_INVOLVEMENT_CHOICES.includes(
+      group.managerInvolvement ?? MANAGER_DEFAULTS.managerInvolvement,
+    )
+      ? (group.managerInvolvement ?? MANAGER_DEFAULTS.managerInvolvement)
+      : MANAGER_DEFAULTS.managerInvolvement,
     retryStopped:
       retries === undefined || !Number.isInteger(retries) || retries < 0
         ? MANAGER_DEFAULTS.retryStopped
