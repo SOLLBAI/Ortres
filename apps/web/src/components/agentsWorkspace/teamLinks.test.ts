@@ -526,6 +526,43 @@ describe("talking along workflow links", () => {
     expect(turn("two")).toContain("No greetings, thanks, acknowledgements or status pings");
   });
 
+  it("tells each member what its contacts do, from their descriptions", () => {
+    const state = running("two");
+    const agents = state.agents.map((agent) =>
+      agent.id === "three"
+        ? { ...agent, role: "Tester", description: "Writes and runs the\n  integration tests." }
+        : agent.id === "lead"
+          ? { ...agent, role: "Lead", description: "lead" }
+          : agent,
+    );
+    const two = agents.find((agent) => agent.id === "two")!;
+    const turn = sessionTurnText({
+      agent: two,
+      group: team,
+      members: agents.filter((agent) => agent.id !== "two"),
+      edges: state.edges,
+      text: "hi",
+      firstTurn: true,
+    }).text;
+    expect(turn).toContain("- @3 (Tester): Writes and runs the integration tests.");
+    // Its own description opens its first turn, so it knows what it is there for.
+    const three = agents.find((agent) => agent.id === "three")!;
+    const own = sessionTurnText({
+      agent: three,
+      group: team,
+      members: agents.filter((agent) => agent.id !== "three"),
+      edges: state.edges,
+      text: "hi",
+      firstTurn: true,
+    }).text;
+    expect(own).toContain(
+      'You are @3, Tester, in the team "Team". Your part: Writes and runs the integration tests.',
+    );
+    expect(own).toContain("- @3 (Tester) (you)\n");
+    // A description that only repeats the role adds nothing.
+    expect(turn).toContain("- @1 (Lead) (team manager)\n");
+  });
+
   it("follows the workflow, but lets a member take a problem straight up its task's chain", () => {
     const newId = ids();
     const answer = (state: AgentsWorkspaceState, requestId: string, text: string) =>
