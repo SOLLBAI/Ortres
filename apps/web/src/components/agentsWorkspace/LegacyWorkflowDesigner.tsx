@@ -2,6 +2,8 @@
 import {
   Link2Icon,
   MaximizeIcon,
+  PanelRightCloseIcon,
+  PanelRightOpenIcon,
   UnlinkIcon,
   WaypointsIcon,
   XIcon,
@@ -9,7 +11,7 @@ import {
   ZoomOutIcon,
 } from "lucide-react";
 import { T, useGT } from "gt-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -54,6 +56,7 @@ function ToolButton({
 export function LegacyWorkflowDesigner() {
   const gt = useGT();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
+  const [promptOpen, setPromptOpen] = useState(true);
   const { workspace } = useAgentsWorkspaceContext();
   const visibleState = visibleWorkspaceState(workspace.state);
   const hasSelection = visibleState.agents.some((agent) => workspace.selectedIds.has(agent.id));
@@ -101,7 +104,7 @@ export function LegacyWorkflowDesigner() {
   }, [workspace, unlinkSelected]);
 
   return (
-    <div className="flex size-full min-h-0 overflow-hidden bg-background text-foreground">
+    <div className="relative flex size-full min-h-0 overflow-hidden bg-background text-foreground">
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-1 border-b border-border px-2 py-1">
           <ToolButton
@@ -121,6 +124,19 @@ export function LegacyWorkflowDesigner() {
           >
             <WaypointsIcon className="size-3.5" />
           </ToolButton>
+          {workspace.activeAgent === null ? null : (
+            <ToolButton
+              active={promptOpen}
+              label={promptOpen ? gt("Hide agent panel") : gt("Show agent panel")}
+              onClick={() => setPromptOpen(!promptOpen)}
+            >
+              {promptOpen ? (
+                <PanelRightCloseIcon className="size-3.5" />
+              ) : (
+                <PanelRightOpenIcon className="size-3.5" />
+              )}
+            </ToolButton>
+          )}
           <span className="ms-2 truncate text-3xs text-muted-foreground">
             {workspace.connectMode
               ? gt("Drag from one agent to another to link them.")
@@ -171,7 +187,7 @@ export function LegacyWorkflowDesigner() {
           }}
         />
       </main>
-      {workspace.activeAgent === null ? null : (
+      {workspace.activeAgent === null || !promptOpen ? null : (
         <AgentPromptPanel
           key={workspace.activeAgent.id}
           name={workspace.activeAgent.name}
@@ -208,7 +224,7 @@ function AgentPromptPanel({
 }) {
   const gt = useGT();
   return (
-    <aside className="flex w-72 shrink-0 flex-col gap-3 border-s border-border bg-background p-3">
+    <aside className="flex w-72 shrink-0 flex-col gap-3 border-s border-border bg-background p-3 max-sm:absolute max-sm:top-10 max-sm:bottom-0 max-sm:end-0 max-sm:z-10 max-sm:shadow-xl">
       <div className="flex items-center justify-between gap-2">
         <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
           <T>Agent instructions</T>

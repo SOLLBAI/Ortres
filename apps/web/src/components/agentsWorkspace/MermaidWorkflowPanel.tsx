@@ -41,7 +41,7 @@ export function MermaidWorkflowPanel({
   const empty = plan.matched.size === 0 && plan.newNodes.length === 0;
 
   return (
-    <div className="grid min-h-0 flex-1 gap-0 md:grid-cols-2">
+    <div className="grid min-h-0 flex-1 grid-rows-2 gap-0 md:grid-cols-2 md:grid-rows-1">
       <div className="flex min-h-0 flex-col border-b border-border md:border-e md:border-b-0">
         <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
           <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
