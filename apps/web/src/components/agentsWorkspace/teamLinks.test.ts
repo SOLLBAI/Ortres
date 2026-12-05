@@ -559,6 +559,37 @@ describe("talking along workflow links", () => {
       'You are @3, Tester, in the team "Team". Your part: Writes and runs the integration tests.',
     );
     expect(own).toContain("- @3 (Tester) (you)\n");
+
+    // Only a session started in its own worktree hears how to share and remove it.
+    expect(own).not.toContain("git worktree remove");
+    const inWorktree = sessionTurnText({
+      agent: three,
+      group: team,
+      members: agents.filter((agent) => agent.id !== "three"),
+      edges: state.edges,
+      text: "hi",
+      firstTurn: true,
+      worktreeOf: "/repo",
+    }).text;
+    expect(inWorktree).toContain("Commit your work before you hand it on");
+    expect(inWorktree).toContain("from the project folder (/repo) run `git worktree remove");
+    const later = sessionTurnText({
+      agent: three,
+      group: team,
+      members: agents.filter((agent) => agent.id !== "three"),
+      edges: state.edges,
+      text: "next",
+      firstTurn: false,
+      previousRosterKey: sessionTurnText({
+        agent: three,
+        group: team,
+        members: agents.filter((agent) => agent.id !== "three"),
+        edges: state.edges,
+        text: "hi",
+        firstTurn: true,
+      }).rosterKey,
+    }).text;
+    expect(later).toBe("next");
     // A description that only repeats the role adds nothing.
     expect(turn).toContain("- @1 (Lead) (team manager)\n");
   });

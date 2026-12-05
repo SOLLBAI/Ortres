@@ -176,6 +176,25 @@ export function ManagerSettingsPanel({
           onCheckedChange={(takeOverStopped) => onChange({ takeOverStopped })}
         />
       </label>
+
+      <label className="flex items-start justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block text-xs font-medium">
+            <T>Each member works in its own git worktree</T>
+          </span>
+          <span className="block text-3xs leading-relaxed text-muted-foreground">
+            <T>
+              Members don't edit the same files at once. Each commits on its own branch, says which
+              branch the next member should merge, and removes its worktree when its part is done.
+              Applies to sessions started from now on, in Git projects.
+            </T>
+          </span>
+        </span>
+        <Switch
+          checked={value.memberWorktrees}
+          onCheckedChange={(memberWorktrees) => onChange({ memberWorktrees })}
+        />
+      </label>
     </div>
   );
 }

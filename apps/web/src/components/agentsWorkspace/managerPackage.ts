@@ -25,6 +25,8 @@ export interface ManagerSettings {
   readonly handoffLimit: number;
   /** When a member stops before finishing, its work so far goes to the manager to hand on. */
   readonly takeOverStopped: boolean;
+  /** New member sessions start in their own git worktree (Git projects only). */
+  readonly memberWorktrees: boolean;
   /** How many times a member that stopped is told to continue in its own session first. */
   readonly retryStopped: number;
   /** Models to switch a member to, in order, when continuing does not get it going again. */
@@ -36,6 +38,7 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   replyDelaySeconds: DEFAULT_REPLY_DELAY_SECONDS,
   handoffLimit: 6,
   takeOverStopped: true,
+  memberWorktrees: true,
   retryStopped: 1,
   backupModels: [],
 };
@@ -61,6 +64,7 @@ export function managerSettings(
     | "replyDelaySeconds"
     | "handoffLimit"
     | "takeOverStopped"
+    | "memberWorktrees"
     | "retryStopped"
     | "backupModels"
   >,
@@ -75,6 +79,7 @@ export function managerSettings(
         ? MANAGER_DEFAULTS.handoffLimit
         : limit,
     takeOverStopped: group.takeOverStopped ?? MANAGER_DEFAULTS.takeOverStopped,
+    memberWorktrees: group.memberWorktrees ?? MANAGER_DEFAULTS.memberWorktrees,
     retryStopped:
       retries === undefined || !Number.isInteger(retries) || retries < 0
         ? MANAGER_DEFAULTS.retryStopped
