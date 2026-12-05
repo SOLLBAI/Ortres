@@ -26,11 +26,14 @@ export function TeamMemberPicker({
   providerOptions,
   members,
   onChange,
+  embedded = false,
 }: {
   agents: ReadonlyArray<WorkspaceAgent>;
   providerOptions: ReadonlyArray<ProviderOption>;
   members: ReadonlyArray<TeamMemberEntry>;
   onChange: (members: ReadonlyArray<TeamMemberEntry>) => void;
+  /** Renders without its own section wrapper so it can sit inside an existing section. */
+  embedded?: boolean;
 }) {
   const gt = useGT();
   const defaultProvider = providerOptions[0];
@@ -89,8 +92,9 @@ export function TeamMemberPicker({
     setHarnessName("");
   };
 
+  const Container = embedded ? "div" : "section";
   return (
-    <section className="grid gap-2">
+    <Container className="grid gap-2">
       <div className="flex items-center gap-1 rounded-lg bg-muted/70 p-0.5">
         {(
           [
@@ -235,6 +239,6 @@ export function TeamMemberPicker({
           </div>
         </div>
       )}
-    </section>
+    </Container>
   );
 }
