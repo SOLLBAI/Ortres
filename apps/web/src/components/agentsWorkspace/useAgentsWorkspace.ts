@@ -1170,7 +1170,14 @@ export function useAgentsWorkspace(input: {
         hidden: true,
       });
     },
-    [dispatchQueue, inboxOptions, refreshFromServer, resumeGroupRequest, sendGroupRequest, wakeAsker],
+    [
+      dispatchQueue,
+      inboxOptions,
+      refreshFromServer,
+      resumeGroupRequest,
+      sendGroupRequest,
+      wakeAsker,
+    ],
   );
 
   /**

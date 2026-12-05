@@ -161,10 +161,7 @@ export function parseWorkflowMermaid(source: string): ParsedWorkflow {
 }
 
 /** A readable node id from the agent's name: "Kilo Code 3" -> kilo_code_3, "Quản lý" -> quan_ly. */
-export function mermaidId(
-  agent: { readonly id: string; readonly name: string },
-  used: Set<string>,
-) {
+function mermaidId(agent: { readonly id: string; readonly name: string }, used: Set<string>) {
   const slug = agent.name
     .normalize("NFD")
     .replace(/\p{M}/gu, "")

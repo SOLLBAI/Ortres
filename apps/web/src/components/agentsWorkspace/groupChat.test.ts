@@ -576,6 +576,8 @@ describe("sessionTurnOutcome", () => {
         turnItems: [
           tool("t3-code.team_handoff", { to: "Kilo Code 3", task: "Write it\n\n1. Schema" }),
           tool("mcp__t3-code__team_handoff", { to: "@4", task: "Review it" }),
+          // Kilo joins the server and tool names with one underscore.
+          tool("t3-code_team_handoff", { to: "Kilo Code 8", task: "Fix it" }),
           // Another run's call, a refused call, a malformed one and another tool are skipped.
           tool("t3-code.team_handoff", { to: "5", task: "old" }, "run-0"),
           tool("t3-code.team_handoff", { to: "5", task: "bad" }, "run-1", "failed"),
@@ -591,6 +593,7 @@ describe("sessionTurnOutcome", () => {
       handoffs: [
         { to: "Kilo Code 3", task: "Write it\n\n1. Schema" },
         { to: "@4", task: "Review it" },
+        { to: "Kilo Code 8", task: "Fix it" },
       ],
       silent: false,
       queueOps: [],
@@ -602,7 +605,7 @@ describe("sessionTurnOutcome", () => {
       runId,
       type: "dynamic_tool",
       status,
-      toolName: "mcp__t3-code__team_silent",
+      toolName: "t3-code_team_silent",
       input: {},
     });
     const outcome = (turnItems: NonNullable<SessionTurnView["turnItems"]>) =>

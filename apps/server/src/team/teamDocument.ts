@@ -148,24 +148,16 @@ export function parseTeamDocument(raw: string | null): TeamDocument | null {
   }
 }
 
-export function withUpdatedAt(doc: TeamDocument, at: string): TeamDocument {
-  return { ...doc, updatedAt: at };
-}
-
-export function membersOf(doc: TeamDocument, groupId: string): ReadonlyArray<TeamDocumentAgent> {
+function membersOf(doc: TeamDocument, groupId: string): ReadonlyArray<TeamDocumentAgent> {
   return doc.agents.filter((agent) => agent.groupId === groupId);
 }
 
-export function groupOf(doc: TeamDocument, groupId: string): TeamDocumentGroup | null {
+function groupOf(doc: TeamDocument, groupId: string): TeamDocumentGroup | null {
   return doc.groups.find((group) => group.id === groupId) ?? null;
 }
 
 export function managerIdOf(group: TeamDocumentGroup): string | null {
   return group.deputyId ?? group.leaderId ?? null;
-}
-
-export function isManager(group: TeamDocumentGroup, memberId: string): boolean {
-  return managerIdOf(group) === memberId;
 }
 
 /** The workspace agent whose harness session is this thread, if it belongs to a team. */
@@ -179,7 +171,7 @@ export function memberForThread(
   return group === null ? null : { agent, group };
 }
 
-export function allowedContactsOf(
+function allowedContactsOf(
   doc: TeamDocument,
   group: TeamDocumentGroup,
   memberId: string,
@@ -340,11 +332,7 @@ function stableId(prefix: string, parts: ReadonlyArray<string>): string {
   return `${prefix}:${hash.toString(36)}`;
 }
 
-export function taskSignature(
-  teamId: string,
-  goal: string,
-  plan: ReadonlyArray<TaskPlanItem>,
-): string {
+function taskSignature(teamId: string, goal: string, plan: ReadonlyArray<TaskPlanItem>): string {
   return stableId("plan", [
     teamId,
     goal.trim(),
@@ -352,7 +340,7 @@ export function taskSignature(
   ]);
 }
 
-export function workflowSignature(teamId: string, source: string): string {
+function workflowSignature(teamId: string, source: string): string {
   return stableId("workflow", [teamId, source.replace(/\s+/g, " ").trim()]);
 }
 

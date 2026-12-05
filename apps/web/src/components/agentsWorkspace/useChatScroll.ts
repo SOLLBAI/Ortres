@@ -22,13 +22,13 @@ export function chatScrollEdges(element: {
 }
 
 /** How many messages the log renders at first, and how many more each scroll to the top adds. */
-export const CHAT_PAGE = 40;
+const CHAT_PAGE = 40;
 
 /**
  * The first message the log renders: the latest `shown` of `count`, so a long chat mounts only
  * what the reader can reach without scrolling up.
  */
-export function chatWindowStart(count: number, shown: number): number {
+function chatWindowStart(count: number, shown: number): number {
   return Math.max(0, count - shown);
 }
 
