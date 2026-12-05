@@ -1,6 +1,39 @@
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 
 /**
+ * Whether a team manager's turn is running. Only its MCP tools (task plans, workflow apply)
+ * write the server's copy during a turn, so a browser save must merge with that copy first.
+ */
+export function managerTurnRunning(
+  state: Pick<AgentsWorkspaceState, "groups" | "groupRequests">,
+): boolean {
+  return (state.groupRequests ?? []).some(
+    (request) =>
+      request.status === "running" &&
+      state.groups.some(
+        (group) =>
+          group.id === request.groupId &&
+          (group.deputyId === request.agentId || group.leaderId === request.agentId),
+      ),
+  );
+}
+
+/**
+ * The copy to open with: the server's, unless this browser saved a newer one that never reached
+ * it (the app closed mid-save, or the server was unreachable), so reopening never rolls back.
+ */
+export function newerWorkspace(
+  local: AgentsWorkspaceState,
+  remote: AgentsWorkspaceState,
+): AgentsWorkspaceState {
+  const localAt = Date.parse(local.updatedAt);
+  const remoteAt = Date.parse(remote.updatedAt);
+  return Number.isFinite(localAt) && Number.isFinite(remoteAt) && localAt > remoteAt
+    ? local
+    : remote;
+}
+
+/**
  * Applies a manager's server writes to the open workspace after its turn ends. The manager owns
  * the graph, task plans and approvals, while the browser owns live statuses and messages, so the
  * merge takes each field from whoever owns it instead of replacing the whole document.
