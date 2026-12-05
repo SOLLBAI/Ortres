@@ -45,6 +45,7 @@ import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
 import { startAgents } from "./orchestration";
 import { TeamSessionPane } from "./TeamSessionPane";
+import { useSessionOpening } from "./useSessionOpening";
 import {
   restoreWorkflow,
   workflowChanged,
@@ -183,7 +184,9 @@ function AgentsWorkspaceLayout() {
   };
 
   const [mobilePane, setMobilePane] = useState<MobilePane>("list");
+  const sessionOpening = useSessionOpening();
   const openAgentChat = (id: string) => {
+    sessionOpening.clear();
     setViewedSessionAgentId(null);
     selectConversation({ kind: "agent", id });
     setMiddleTab("chat");
@@ -353,6 +356,13 @@ function AgentsWorkspaceLayout() {
   const openSession = (agentId: string) => {
     const member = state.agents.find((candidate) => candidate.id === agentId);
     if (member?.threadId === undefined || member.groupId === null) return;
+    // A session-to-session switch clears the old content for one short beat; opening the first
+    // session (or clicking the open one) does not.
+    if (viewedSessionAgentId !== null && viewedSessionAgentId !== agentId) {
+      sessionOpening.begin();
+    } else {
+      sessionOpening.clear();
+    }
     selectConversation({ kind: "group", id: member.groupId });
     setViewedSessionAgentId(member.id);
     setMobilePane("chat");
@@ -379,6 +389,7 @@ function AgentsWorkspaceLayout() {
   };
 
   const selectRow = (row: ConversationRow) => {
+    sessionOpening.clear();
     setViewedSessionAgentId(null);
     selectConversation({ kind: row.kind, id: row.id });
     setMiddleTab("chat");
@@ -665,15 +676,18 @@ function AgentsWorkspaceLayout() {
 
               {viewedSession !== null ? (
                 <TeamSessionPane
+                  key={viewedSession.id}
                   agent={viewedSession}
                   environmentId={project.environmentId}
                   cwd={project.workspaceRoot}
+                  opening={sessionOpening.opening}
                   running={sessionRun(
                     activeGroup === null ? [] : workingMembers(state, activeGroup),
                     viewedSession.id,
                     (requestId) => void workspace.stopGroupRequest(requestId),
                   )}
                   onBack={() => {
+                    sessionOpening.clear();
                     setViewedSessionAgentId(null);
                     setMiddleTab("chat");
                   }}
@@ -697,6 +711,7 @@ function AgentsWorkspaceLayout() {
               {viewedSession === null && middleTab === "chat" ? (
                 <>
                   <TeamChat
+                    key={selectedKey ?? "chat"}
                     members={chatMembers}
                     leader={chatLeader}
                     messages={conversationMessages}
@@ -905,7 +920,7 @@ function AgentsWorkspaceLayout() {
             open={addMembersOpen}
             onOpenChange={setAddMembersOpen}
             teamName={activeGroup.name}
-            agents={visibleState.agents.filter((candidate) => candidate.groupId !== activeGroup.id)}
+            agents={visibleState.agents}
             providerOptions={providerOptions}
             onAdd={(entries) => {
               const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;

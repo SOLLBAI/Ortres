@@ -101,7 +101,8 @@ function buildTeamMemberAgent(
 ): WorkspaceAgent | null {
   if (entry.kind === "existing") {
     const source = existingAgents.find((agent) => agent.id === entry.agentId);
-    if (source === undefined) return null;
+    // An agent already in a team is copied nowhere: moving it would empty its original team.
+    if (source === undefined || source.groupId !== null) return null;
     return {
       ...source,
       id: newId(),

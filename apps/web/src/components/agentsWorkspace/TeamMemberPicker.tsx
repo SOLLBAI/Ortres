@@ -34,7 +34,12 @@ export function TeamMemberPicker({
 }) {
   const gt = useGT();
   const defaultProvider = providerOptions[0];
-  const [source, setSource] = useState<MemberSource>(agents.length > 0 ? "existing" : "harness");
+  // A team member picker only offers agents that are not already in a team; an agent belongs to
+  // one team at a time, so moving a grouped agent into another team would break its original team.
+  const standaloneAgents = agents.filter((agent) => agent.groupId === null);
+  const [source, setSource] = useState<MemberSource>(
+    standaloneAgents.length > 0 ? "existing" : "harness",
+  );
   const [query, setQuery] = useState("");
   const [harnessId, setHarnessId] = useState(defaultProvider?.id ?? "");
   const harness = providerOptions.find((option) => option.id === harnessId) ?? defaultProvider;
@@ -46,7 +51,7 @@ export function TeamMemberPicker({
     members.flatMap((member) => (member.kind === "existing" ? [member.agentId] : [])),
   );
   const normalizedQuery = query.trim().toLowerCase();
-  const visibleAgents = agents.filter(
+  const visibleAgents = standaloneAgents.filter(
     (agent) =>
       normalizedQuery.length === 0 ||
       [agent.name, agent.role, agent.harness, agent.providerLabel]
@@ -56,6 +61,8 @@ export function TeamMemberPicker({
   );
 
   const toggleExisting = (agent: WorkspaceAgent, checked: boolean) => {
+    // Grouped agents are never offered; this keeps a stale draft from moving one.
+    if (agent.groupId !== null) return;
     if (checked) {
       setMemberList([
         ...members,
@@ -122,6 +129,10 @@ export function TeamMemberPicker({
             {agents.length === 0 ? (
               <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
                 <T>You have no agents yet. Add a harness instead.</T>
+              </p>
+            ) : standaloneAgents.length === 0 ? (
+              <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
+                <T>All your agents are already in a team. Add a harness instead.</T>
               </p>
             ) : visibleAgents.length === 0 ? (
               <p className="px-3 py-4 text-center text-2xs text-muted-foreground">

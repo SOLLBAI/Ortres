@@ -26,6 +26,7 @@ export function TeamSessionPane({
   cwd,
   onBack,
   running,
+  opening = false,
 }: {
   agent: {
     readonly name: string;
@@ -37,6 +38,8 @@ export function TeamSessionPane({
   environmentId: string;
   cwd: string | undefined;
   onBack: () => void;
+  /** Set while the main pane switches from another session: a short, deliberate blank. */
+  opening?: boolean | undefined;
   /** Set while the member is working; `stopping` once Stop was pressed. */
   running?: { readonly stopping: boolean; readonly onStop: () => void } | undefined;
 }) {
@@ -64,7 +67,18 @@ export function TeamSessionPane({
           <T>Read-only</T>
         </span>
       </div>
-      {thread === null ? (
+      {opening ? (
+        // The old session unmounts with its key; this keeps the pane's height and marks it busy.
+        <div
+          aria-busy="true"
+          role="status"
+          className="flex min-h-0 flex-1 items-center justify-center bg-background"
+        >
+          <p className="text-xs text-muted-foreground">
+            <T>Opening session…</T>
+          </p>
+        </div>
+      ) : thread === null ? (
         <p className="py-6 text-center text-xs text-muted-foreground">
           <T>Loading the session…</T>
         </p>

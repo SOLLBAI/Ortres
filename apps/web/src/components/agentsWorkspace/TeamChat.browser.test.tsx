@@ -510,3 +510,39 @@ it("shows who is working above the composer, each with Stop", async () => {
   await expect.element(page.getByRole("button", { name: "Send message" })).toBeVisible();
   expect(page.getByRole("button", { name: "Stop all 2 running sessions" }).query()).toBeNull();
 });
+
+it("starts a switched conversation with an empty draft", async () => {
+  const first = createAgent({ name: "First Agent" });
+  const second = createAgent({ name: "Second Agent" });
+  const onSendMessage = vi.fn();
+
+  await using screen = await render(
+    <TeamChat
+      key={`agent:${first.id}`}
+      members={[first]}
+      leader={first}
+      messages={[]}
+      onSendMessage={onSendMessage}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+    />,
+  );
+
+  await userEvent.type(screen.getByRole("textbox"), "draft for the first agent");
+
+  // The workspace keys TeamChat by the selected conversation, so this is what a switch mounts.
+  await screen.rerender(
+    <TeamChat
+      key={`agent:${second.id}`}
+      members={[second]}
+      leader={second}
+      messages={[]}
+      onSendMessage={onSendMessage}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+    />,
+  );
+
+  const composer = screen.getByRole("textbox").element() as HTMLTextAreaElement;
+  expect(composer.value).toBe("");
+});
