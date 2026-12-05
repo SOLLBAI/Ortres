@@ -25,6 +25,7 @@ import { useId, useRef, useState } from "react";
 import ChatMarkdown from "../ChatMarkdown";
 
 import { detectComposerTrigger, type ComposerTrigger } from "../../composer-logic";
+import { clampComposerHeight, COMPOSER_MAX_HEIGHT_PX } from "./composerAutoSize";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -151,6 +152,16 @@ export function TeamChat({
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  // Grow the draft box with its content up to the four-line cap, then scroll inside it.
+  const resizeComposer = () => {
+    const input = inputRef.current;
+    if (input === null) return;
+    input.style.height = "auto";
+    const contentHeight = input.scrollHeight;
+    input.style.height = `${clampComposerHeight(contentHeight)}px`;
+    input.style.overflowY = contentHeight > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
+  };
+
   const mentionTarget = routeMention(draft, members, leader?.id ?? null);
   const byId = new Map(members.map((member) => [member.id, member]));
   // Work stays in the agent session: the group only shows the request and its one final answer.
@@ -253,6 +264,8 @@ export function TeamChat({
     setTypedMention(null);
     setMentionConflict(null);
     setCommandHighlightId(null);
+    // Re-measure after the cleared draft renders so the box snaps back to one line.
+    requestAnimationFrame(resizeComposer);
   };
 
   const candidates =
@@ -316,6 +329,7 @@ export function TeamChat({
       if (input === null) return;
       input.focus();
       input.setSelectionRange(result.caret, result.caret);
+      resizeComposer();
     });
   };
 
@@ -340,6 +354,7 @@ export function TeamChat({
       if (input === null) return;
       input.focus();
       input.setSelectionRange(nextCaret, nextCaret);
+      resizeComposer();
     });
   };
 
@@ -715,6 +730,7 @@ export function TeamChat({
               setDraft(value);
               setCommandMenuDismissed(false);
               syncMention(value, event.target.selectionStart);
+              resizeComposer();
               if (
                 detectComposerTrigger(value, event.target.selectionStart)?.kind === "slash-command"
               ) {
@@ -789,7 +805,10 @@ export function TeamChat({
             disabled={readOnly}
             size="icon-sm"
             variant="ghost"
-            onClick={() => setDraft((current) => `${current}🙂`)}
+            onClick={() => {
+              setDraft((current) => `${current}🙂`);
+              requestAnimationFrame(resizeComposer);
+            }}
           >
             <SmileIcon className="size-4" />
           </Button>
