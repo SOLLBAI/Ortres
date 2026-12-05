@@ -15,6 +15,7 @@ type Settle = (
     status?: string;
     turnMessageId?: string;
     handoffs?: ReadonlyArray<TeamHandoff>;
+    silent?: boolean;
   },
 ) => void;
 
@@ -47,6 +48,7 @@ function GroupSessionWatcher({
         succeeded: true,
         turnMessageId: request.turnMessageId,
         handoffs: outcome.handoffs,
+        silent: outcome.silent,
         text:
           outcome.text ||
           (outcome.handoffs.length > 0

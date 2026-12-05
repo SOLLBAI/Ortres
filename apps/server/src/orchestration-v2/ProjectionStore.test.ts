@@ -4950,6 +4950,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         { toolName: "mcp__t3-code__send_to_user" },
         // The team chat reads hand-offs from the thread when the turn ends.
         { toolName: "t3-code.team_handoff" },
+        { toolName: "mcp__t3-code__team_silent" },
         // OpenCode Code Mode reports a nested send_to_user call as one `execute` item.
         { toolName: "execute", output: JSON.stringify({ sentMessage: "Draft" }) },
       ]) {

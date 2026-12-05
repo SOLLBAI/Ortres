@@ -9,6 +9,7 @@ import {
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  type SessionTurnView,
   workspaceMessageText,
 } from "./groupChat";
 import { deputyInstructions } from "./deputyPolicy";
@@ -488,7 +489,12 @@ describe("sessionTurnOutcome", () => {
       },
       "turn-msg-1",
     );
-    expect(outcome).toEqual({ kind: "answered", text: "How can I help?", handoffs: [] });
+    expect(outcome).toEqual({
+      kind: "answered",
+      text: "How can I help?",
+      handoffs: [],
+      silent: false,
+    });
   });
 
   it("answers with the last message, as the session shows it, not the progress notes", () => {
@@ -513,6 +519,7 @@ describe("sessionTurnOutcome", () => {
         "```mermaid\nflowchart LR\n  a -->|delegates| b\n```",
       ].join("\n\n"),
       handoffs: [],
+      silent: false,
     });
   });
 
@@ -563,7 +570,26 @@ describe("sessionTurnOutcome", () => {
         { to: "Kilo Code 3", task: "Write it\n\n1. Schema" },
         { to: "@4", task: "Review it" },
       ],
+      silent: false,
     });
+  });
+
+  it("notes a run that called team_silent, unless the server refused the call", () => {
+    const silentCall = (status: string, runId = "run-1") => ({
+      runId,
+      type: "dynamic_tool",
+      status,
+      toolName: "mcp__t3-code__team_silent",
+      input: {},
+    });
+    const outcome = (turnItems: NonNullable<SessionTurnView["turnItems"]>) =>
+      sessionTurnOutcome(
+        { runs: [run("completed")], messages: [reply("Waiting on @2.")], turnItems },
+        "turn-msg-1",
+      );
+    expect(outcome([silentCall("completed")])).toMatchObject({ silent: true });
+    expect(outcome([silentCall("failed")])).toMatchObject({ silent: false });
+    expect(outcome([silentCall("completed", "run-0")])).toMatchObject({ silent: false });
   });
 
   it("reports a failed run", () => {

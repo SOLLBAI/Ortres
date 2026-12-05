@@ -340,6 +340,30 @@ describe("talking along workflow links", () => {
     expect(wake).toMatchObject({ agentId: "lead", depth: 1 });
     expect(wake?.continuesTaskId).toBeUndefined();
     expect(wake?.text).toContain("still working: @2");
+    // While others still work, the wake can wait for more replies, and may stay out of the chat.
+    expect(wake?.stillWorking).toBe(true);
+    expect(wake?.text).toContain("call the team_silent tool");
+
+    // Woken, the manager only hands out more work: its note stays in its session.
+    const leadNoting = startGroupRequest(threeDone, {
+      groupId: "team",
+      agentId: "lead",
+      text: wake!.text,
+      requestId: "req-wake",
+      at: AT,
+      threadId: "t",
+      depth: 1,
+    });
+    const silent = settleGroupRequest(leadNoting, {
+      requestId: "req-wake",
+      succeeded: true,
+      text: "Waiting on @2.",
+      silent: true,
+      at: AT,
+      newId,
+    });
+    const note = silent.messages.team!.find((message) => message.text === "Waiting on @2.");
+    expect(note?.visibility).toBe("session");
 
     // A busy agent hears its replies when its run ends instead.
     const leadBusy = startGroupRequest(threeDone, {
@@ -368,6 +392,48 @@ describe("talking along workflow links", () => {
     });
     const missed = inboxTurn(leadDone, "lead", "team");
     expect(missed?.text).toContain("Tell the user how it went");
+    // The last reply wakes it right away, to report.
+    expect(missed?.stillWorking).toBe(false);
+  });
+
+  it("keeps a silent member's answer from whoever asked, but not a stopped one's", () => {
+    const newId = ids();
+    const handed = settleGroupRequest(running("lead"), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@2: write it\n```",
+      at: AT,
+      newId,
+    });
+    const working = startGroupRequest(handed, {
+      groupId: "team",
+      agentId: "two",
+      text: "write it",
+      requestId: "req-2",
+      at: AT,
+      threadId: "t-two",
+      handoff: { fromAgentId: "lead", taskId: handed.tasks.find((t) => t.agentId === "two")!.id },
+      depth: 1,
+    });
+    const quiet = settleGroupRequest(working, {
+      requestId: "req-2",
+      succeeded: true,
+      text: "thinking out loud",
+      silent: true,
+      at: AT,
+      newId,
+    });
+    expect(quiet.agents.find((agent) => agent.id === "lead")?.pendingReplies).toBeUndefined();
+    const failed = settleGroupRequest(working, {
+      requestId: "req-2",
+      succeeded: false,
+      text: "half done",
+      silent: true,
+      at: AT,
+      newId,
+    });
+    const shown = failed.messages.team!.find((message) => message.text === "half done");
+    expect(shown?.visibility).toBe("group");
   });
 
   it("stops a member the user stopped, and tells whoever asked it, without a take-over", () => {
