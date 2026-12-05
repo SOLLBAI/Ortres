@@ -2257,6 +2257,122 @@ describe("deleted thread worktrees", () => {
   );
 });
 
+describe("deleted thread harness session cleanup", () => {
+  it.live("removes unshared provider sessions but keeps a session another thread still uses", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, addThread, setSessionLive } = yield* checkpointCleanupFixture();
+        yield* addThread("deleted-thread", { deleted: true });
+        yield* addThread("live-thread");
+        setSessionLive(false);
+        const timestamp = DateTime.formatIso(at(0));
+        for (const [session, thread, provider] of [
+          ["deleted-codex", "deleted-thread", "codex"],
+          ["deleted-claude", "deleted-thread", "claudeAgent"],
+          ["shared", "deleted-thread", "codex"],
+          ["live-only", "live-thread", "codex"],
+        ] as const) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_provider_sessions (
+              provider_session_id, thread_id, provider, status, model, updated_at, payload_json
+            ) VALUES (${session}, ${thread}, ${provider}, 'stopped', NULL, ${timestamp}, '{}')
+          `;
+        }
+        for (const [session, thread] of [
+          ["deleted-codex", "deleted-thread"],
+          ["deleted-claude", "deleted-thread"],
+          ["shared", "deleted-thread"],
+          ["shared", "live-thread"],
+          ["live-only", "live-thread"],
+        ] as const) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_provider_session_bindings (
+              provider_session_id, thread_id
+            ) VALUES (${session}, ${thread})
+          `;
+        }
+        yield* sql`
+          INSERT INTO provider_session_runtime (
+            thread_id, provider_name, adapter_key, runtime_mode, status,
+            last_seen_at, resume_cursor_json, runtime_payload_json
+          ) VALUES (
+            'deleted-thread', 'codex', 'codex', 'full-access', 'stopped',
+            ${timestamp}, NULL, '{"importedTranscripts":[{"filePath":"/tmp/session.jsonl"}]}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO projection_thread_sessions (
+            thread_id, status, provider_name, provider_session_id, updated_at
+          ) VALUES ('deleted-thread', 'stopped', 'codex', 'deleted-codex', ${timestamp})
+        `;
+
+        yield* service.runNow;
+
+        expect(
+          yield* sql<{ readonly provider_session_id: string }>`
+            SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions
+            ORDER BY provider_session_id
+          `,
+        ).toEqual([{ provider_session_id: "live-only" }, { provider_session_id: "shared" }]);
+        expect(
+          yield* sql<{ readonly count: number }>`
+            SELECT count(*) AS count FROM provider_session_runtime
+            WHERE thread_id = 'deleted-thread'
+          `,
+        ).toEqual([{ count: 0 }]);
+        expect(
+          yield* sql<{ readonly count: number }>`
+            SELECT count(*) AS count FROM projection_thread_sessions
+            WHERE thread_id = 'deleted-thread'
+          `,
+        ).toEqual([{ count: 0 }]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("reports a failed harness cleanup and retries it on the next sweep", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, addThread } = yield* checkpointCleanupFixture();
+        yield* addThread("deleted-thread", { deleted: true });
+        const timestamp = DateTime.formatIso(at(0));
+        yield* sql`
+          INSERT INTO provider_session_runtime (
+            thread_id, provider_name, adapter_key, runtime_mode, status,
+            last_seen_at, resume_cursor_json, runtime_payload_json
+          ) VALUES (
+            'deleted-thread', 'codex', 'codex', 'full-access', 'stopped',
+            ${timestamp}, NULL, NULL
+          )
+        `;
+        yield* sql`
+          CREATE TRIGGER fail_runtime_delete
+          BEFORE DELETE ON provider_session_runtime
+          BEGIN SELECT RAISE(ABORT, 'runtime busy'); END
+        `;
+
+        // A harness failure must not fail the deletion's cleanup pass.
+        yield* service.runNow;
+        expect(
+          yield* sql<{ readonly count: number }>`
+            SELECT count(*) AS count FROM provider_session_runtime
+            WHERE thread_id = 'deleted-thread'
+          `,
+        ).toEqual([{ count: 1 }]);
+
+        yield* sql`DROP TRIGGER fail_runtime_delete`;
+        yield* service.runNow;
+        expect(
+          yield* sql<{ readonly count: number }>`
+            SELECT count(*) AS count FROM provider_session_runtime
+            WHERE thread_id = 'deleted-thread'
+          `,
+        ).toEqual([{ count: 0 }]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+});
+
 describe("orphan worktree reports", () => {
   it.live("keeps orphan results visible when thread results fill the report", () =>
     runCleanupTest(

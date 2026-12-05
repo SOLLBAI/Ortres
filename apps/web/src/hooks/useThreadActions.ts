@@ -1044,7 +1044,11 @@ export function useThreadActions() {
             title === null
               ? m(msg('Delete thread "this thread"?'))
               : m(msg('Delete thread "{title}"?', { title })),
-            m(msg("This permanently clears conversation history for this thread.")),
+            m(
+              msg(
+                "This permanently clears conversation history, removes its harness session state, and deletes its worktree when worktree cleanup allows.",
+              ),
+            ),
           ].join("\n"),
           { variant: "destructive" },
         ),
