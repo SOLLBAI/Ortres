@@ -488,10 +488,47 @@ describe("sessionTurnOutcome", () => {
       },
       "turn-msg-1",
     );
+    expect(outcome).toEqual({ kind: "answered", text: "How can I help?", handoffs: [] });
+  });
+
+  it("answers with the last message, as the session shows it, not the progress notes", () => {
+    const outcome = sessionTurnOutcome(
+      {
+        runs: [run("completed")],
+        messages: [
+          reply("Em sẽ kiểm tra trạng thái working tree trước."),
+          reply("Hai worktree tạm đã sẵn sàng.\n\n```tasks\n@QA: test branch #168\n```"),
+          reply("```mermaid\nflowchart LR\n  a -->|delegates| b\n```"),
+          reply("Đã tách thành 2 branch riêng."),
+        ],
+      },
+      "turn-msg-1",
+    );
+    // The blocks the team acts on are kept, wherever they were written.
     expect(outcome).toEqual({
       kind: "answered",
-      text: ["Hello!", "How can I help?"].join("\n\n"),
+      text: [
+        "Đã tách thành 2 branch riêng.",
+        "```tasks\n@QA: test branch #168\n```",
+        "```mermaid\nflowchart LR\n  a -->|delegates| b\n```",
+      ].join("\n\n"),
       handoffs: [],
+    });
+  });
+
+  it("keeps everything a stopped run wrote, as its work so far", () => {
+    expect(
+      sessionTurnOutcome(
+        {
+          runs: [run("interrupted")],
+          messages: [reply("Checked the tree."), reply("Moved #168.")],
+        },
+        "turn-msg-1",
+      ),
+    ).toEqual({
+      kind: "failed",
+      status: "interrupted",
+      text: "Checked the tree.\n\nMoved #168.",
     });
   });
 

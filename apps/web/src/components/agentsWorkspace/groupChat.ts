@@ -636,9 +636,28 @@ function runHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHa
   });
 }
 
+// A fenced block the team acts on: hand-offs (tasks) and workflows (mermaid).
+const ACTION_BLOCK = /```(?:tasks?|mermaid)[^\n`]*\n[\s\S]*?```/gi;
+
+/**
+ * What a run answered: its last assistant message, as the session view shows it. Messages
+ * before it are progress notes between tool calls ("I'll check the tree first…"), so they stay
+ * in the session; a tasks or mermaid block written in one of them is kept.
+ */
+export function finalReply(texts: ReadonlyArray<string>): string {
+  const parts = texts.map((text) => text.trim()).filter((part) => part.length > 0);
+  const last = parts.at(-1) ?? "";
+  const earlierBlocks = parts
+    .slice(0, -1)
+    .flatMap((part) => part.match(ACTION_BLOCK) ?? [])
+    .filter((block) => !last.includes(block));
+  return [last, ...earlierBlocks].filter((part) => part.length > 0).join("\n\n");
+}
+
 /**
  * Whether the session finished the turn started by `turnMessageId`, and with what answer: the
- * run's assistant messages, joined in order. A run that is still going is pending.
+ * run's last assistant message (finalReply). A run that is still going is pending; a run that
+ * stopped keeps all it wrote, as the work so far.
  */
 export function sessionTurnOutcome(
   view: SessionTurnView,
@@ -651,10 +670,7 @@ export function sessionTurnOutcome(
   );
   if (run.status === "completed") {
     if (replies.some((message) => message.streaming)) return { kind: "pending" };
-    const text = replies
-      .map((message) => message.text.trim())
-      .filter((part) => part.length > 0)
-      .join("\n\n");
+    const text = finalReply(replies.map((message) => message.text));
     return { kind: "answered", text, handoffs: runHandoffs(view, run.id) };
   }
   if (SESSION_RUN_FAILED.has(run.status)) {
