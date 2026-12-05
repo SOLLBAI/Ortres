@@ -101,7 +101,7 @@ export function ModelPicker({
           {(model: AgentModelOption) => {
             const label = modelOptionLabel(model);
             return (
-              <ComboboxItem key={model.slug} value={model.slug}>
+              <ComboboxItem key={model.slug} value={model}>
                 <span
                   className="min-w-0 flex-1 line-clamp-2 wrap-anywhere"
                   onPointerEnter={(event) => {
