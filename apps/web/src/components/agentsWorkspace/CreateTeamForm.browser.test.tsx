@@ -8,7 +8,9 @@ import { Dialog, DialogPopup } from "../ui/dialog";
 import { CreateTeamForm } from "./CreateTeamForm";
 import { createAgent } from "./workspaceData";
 
-const providerOptions = [{ id: "codex-local", label: "Codex", models: ["gpt-5"] }];
+const providerOptions = [
+  { id: "codex-local", label: "Codex", models: [{ slug: "gpt-5", name: "GPT-5" }] },
+];
 
 function renderForm(agents: ReadonlyArray<ReturnType<typeof createAgent>>) {
   return render(

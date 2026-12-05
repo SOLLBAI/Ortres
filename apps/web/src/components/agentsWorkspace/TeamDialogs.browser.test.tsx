@@ -158,7 +158,9 @@ it("only offers standalone agents when adding members to a team that already exi
           groupId: "team-elsewhere",
         }),
       ]}
-      providerOptions={[{ id: "codex", label: "Codex", models: ["gpt-5"] }]}
+      providerOptions={[
+        { id: "codex", label: "Codex", models: [{ slug: "gpt-5", name: "GPT-5" }] },
+      ]}
       onAdd={onAdd}
     />,
   );

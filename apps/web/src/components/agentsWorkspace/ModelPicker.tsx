@@ -12,6 +12,8 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "../ui/combobox";
+import { modelOptionLabel, modelOptionTriggerLabel } from "./agentModelLabels";
+import type { AgentModelOption } from "./agentForm";
 
 /**
  * Model dropdown with search. A plain Select aligns its list to the trigger and keeps growing as
@@ -28,11 +30,11 @@ export function ModelPicker({
   disabled = false,
   ariaLabel,
 }: {
-  models: ReadonlyArray<string>;
+  models: ReadonlyArray<AgentModelOption | string>;
   value: string;
   onChange: (model: string) => void;
   placeholder?: string;
-  /** Friendly label for a model slug; defaults to the slug itself. */
+  /** Friendly label for a model slug; defaults to the model's own label. */
   formatLabel?: (model: string) => string;
   disabled?: boolean;
   /** Accessible name for the trigger; it has no visible input of its own. */
@@ -41,14 +43,18 @@ export function ModelPicker({
   const gt = useGT();
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-  const items = [...models];
-  const label = (model: string) => (formatLabel === undefined ? model : formatLabel(model));
+  const items: ReadonlyArray<AgentModelOption> = models.map((model) =>
+    typeof model === "string" ? { slug: model, name: model } : model,
+  );
+  const label = (model: AgentModelOption) =>
+    formatLabel === undefined ? modelOptionTriggerLabel(model) : formatLabel(model.slug);
   const filteredItems = needle
-    ? items.filter(
-        (model) =>
-          model.toLowerCase().includes(needle) || label(model).toLowerCase().includes(needle),
-      )
+    ? items.filter((model) => {
+        const text = `${model.slug} ${model.name} ${modelOptionLabel(model)} ${label(model)}`;
+        return text.toLowerCase().includes(needle);
+      })
     : items;
+  const selected = items.find((model) => model.slug === value) ?? null;
 
   return (
     <Combobox
@@ -56,12 +62,12 @@ export function ModelPicker({
       filteredItems={filteredItems}
       autoHighlight
       itemToStringLabel={label}
-      value={value || null}
+      value={selected}
       onOpenChange={(open) => {
         if (!open) setQuery("");
       }}
       onValueChange={(model) => {
-        if (model && !disabled) onChange(model);
+        if (model && !disabled) onChange(model.slug);
       }}
     >
       <ComboboxTrigger
@@ -77,7 +83,7 @@ export function ModelPicker({
         }
       >
         <span className="min-w-0 truncate">
-          {value ? label(value) : (placeholder ?? gt("Default model"))}
+          {selected ? label(selected) : (placeholder ?? gt("Default model"))}
         </span>
         <ChevronsUpDownIcon className="opacity-60" />
       </ComboboxTrigger>
@@ -92,8 +98,8 @@ export function ModelPicker({
           <T>No matching models.</T>
         </ComboboxEmpty>
         <ComboboxList>
-          {(model: string) => (
-            <ComboboxItem key={model} value={model}>
+          {(model: AgentModelOption) => (
+            <ComboboxItem key={model.slug} value={model}>
               <span
                 className="min-w-0 flex-1 line-clamp-2 wrap-anywhere"
                 onPointerEnter={(event) => {
@@ -101,13 +107,13 @@ export function ModelPicker({
                   display.title =
                     display.scrollWidth > display.clientWidth ||
                     display.scrollHeight > display.clientHeight
-                      ? model
+                      ? model.slug
                       : "";
                 }}
               >
                 {label(model)}
               </span>
-              {model === value ? <CheckIcon className="ml-auto" /> : null}
+              {model.slug === value ? <CheckIcon className="ml-auto" /> : null}
             </ComboboxItem>
           )}
         </ComboboxList>

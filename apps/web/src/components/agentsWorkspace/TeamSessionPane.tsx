@@ -10,6 +10,7 @@ import { useThreadProjection } from "~/state/entities";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 import { Button } from "../ui/button";
 import type { AgentModelChange } from "./agentModelLock";
+import type { AgentModelOption } from "./agentForm";
 import { MemberRequests } from "./MemberRequests";
 import { ModelPicker } from "./ModelPicker";
 import type { AgentStatus } from "./types";
@@ -45,11 +46,13 @@ export function TeamSessionPane({
   };
   environmentId: string;
   cwd: string | undefined;
+  /** True while the session is being opened. */
+  opening?: boolean | undefined;
   onBack: () => void;
   /** Set while the member is working; `stopping` once Stop was pressed. */
   running?: { readonly stopping: boolean; readonly onStop: () => void } | undefined;
   /** The models of the member's current provider; the provider itself is read-only here. */
-  models: ReadonlyArray<string>;
+  models: ReadonlyArray<AgentModelOption | string>;
   /** Set while the member works or has a queued/running task, so its model cannot change. */
   modelLocked: boolean;
   onModelChange: (model: string) => AgentModelChange;

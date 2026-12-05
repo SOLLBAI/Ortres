@@ -12,7 +12,7 @@ import type { WorkspaceAgent } from "./types";
 import { createAgent } from "./workspaceData";
 
 const providerOptions: ReadonlyArray<ProviderOption> = [
-  { id: "codex", label: "Codex", models: ["gpt-5"] },
+  { id: "codex", label: "Codex", models: [{ slug: "gpt-5", name: "GPT-5" }] },
 ];
 
 const agent = (name: string, groupId: string | null): WorkspaceAgent =>
