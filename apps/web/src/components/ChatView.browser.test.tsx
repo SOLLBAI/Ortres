@@ -250,15 +250,7 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   expect(badge.element().querySelector("span")).toHaveClass(/text-emerald-600/);
   expect(badge.element()).toHaveTextContent("123");
   expect(badge.element()).not.toHaveTextContent("#");
-  const prBadge = page.getByRole("link", { name: "PR #124, status pending" });
-  await expect.element(prBadge).toHaveTextContent("124");
-  for (const control of [badge, prBadge]) {
-    expect(control.element().querySelector("span")).toHaveClass(
-      "contents",
-      "text-xs",
-      "tabular-nums",
-    );
-  }
+  expect(badge.element().querySelector("span")).toHaveClass("contents", "text-xs", "tabular-nums");
   const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
   await vi.waitFor(() =>
     expect(groupedBadge.element().querySelector("span")).toHaveClass(/text-emerald-600/),

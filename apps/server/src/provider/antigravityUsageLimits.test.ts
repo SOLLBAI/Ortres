@@ -31,7 +31,7 @@ const makeMockSpawner = (
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(result.exitCode ?? 0)),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
-        unref: Effect.void,
+        unref: Effect.succeed(Effect.void),
         stdin: Stream.drain as never,
         stdout: encode(result.stdout),
         stderr: encode(result.stderr),

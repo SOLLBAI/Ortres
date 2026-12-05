@@ -26,6 +26,13 @@ describe("localModelAgentChoices", () => {
     expect(choices).toEqual([
       { driver: pi, label: "Pi", unchecked: false, experimental: false, recommended: true },
       {
+        driver: ProviderDriverKind.make("omp"),
+        label: "OMP",
+        unchecked: true,
+        experimental: false,
+        recommended: false,
+      },
+      {
         driver: ProviderDriverKind.make("opencode"),
         label: "OpenCode",
         unchecked: true,
@@ -57,6 +64,7 @@ describe("localModelAgentChoices", () => {
     expect(
       recommended([
         { driver: pi, installed: false, enabled: true },
+        { driver: ProviderDriverKind.make("omp"), installed: false, enabled: true },
         { driver: ProviderDriverKind.make("opencode"), installed: false, enabled: true },
         { driver: codex, installed: true, enabled: true },
       ]),

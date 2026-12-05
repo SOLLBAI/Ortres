@@ -195,7 +195,7 @@ function buildCliUsageEnvironment(input: {
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
-  readonly resolveExecutable?: Effect.Effect<string | undefined, unknown>;
+  readonly resolveExecutable?: Effect.Effect<string | undefined, never>;
   readonly baseEnv?: NodeJS.ProcessEnv;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -228,9 +228,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         });
       }
     }
-    const executablePath = input.resolveExecutable
-      ? yield* input.resolveExecutable.pipe(Effect.orElseSucceed(() => undefined))
-      : undefined;
+    const executablePath = input.resolveExecutable ? yield* input.resolveExecutable : undefined;
     if (!executablePath) {
       return makeUnavailableUsageLimits({
         checkedAt,

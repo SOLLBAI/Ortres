@@ -10,7 +10,7 @@ const layer = it.layer(NodeSqliteClient.layer({ filename: ":memory:" }));
 layer("143_TeamWorkspaces", (it) => {
   it.effect("creates one document table per project", () =>
     Effect.gen(function* () {
-      yield* runMigrations({ toMigrationInclusive: 141 });
+      yield* runMigrations({ toMigrationInclusive: 142 });
       const sql = yield* SqlClient.SqlClient;
 
       const before = yield* sql<{ name: string }>`
