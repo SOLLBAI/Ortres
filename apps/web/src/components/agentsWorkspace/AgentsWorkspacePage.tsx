@@ -85,6 +85,18 @@ const TASK_COLUMNS = [
   ["failed", msg("Failed")],
 ] as const;
 
+/** Stop for a watched member's session, while that member is working. */
+function sessionRun(
+  working: ReturnType<typeof workingMembers>,
+  agentId: string,
+  stop: (requestId: string) => void,
+): { readonly stopping: boolean; readonly onStop: () => void } | undefined {
+  const run = working.find((member) => member.agent.id === agentId);
+  return run === undefined
+    ? undefined
+    : { stopping: run.stopping, onStop: () => stop(run.requestId) };
+}
+
 export function AgentsWorkspacePage({
   requestedConversation = null,
 }: {
@@ -656,6 +668,11 @@ function AgentsWorkspaceLayout() {
                   agent={viewedSession}
                   environmentId={project.environmentId}
                   cwd={project.workspaceRoot}
+                  running={sessionRun(
+                    activeGroup === null ? [] : workingMembers(state, activeGroup),
+                    viewedSession.id,
+                    (requestId) => void workspace.stopGroupRequest(requestId),
+                  )}
                   onBack={() => {
                     setViewedSessionAgentId(null);
                     setMiddleTab("chat");

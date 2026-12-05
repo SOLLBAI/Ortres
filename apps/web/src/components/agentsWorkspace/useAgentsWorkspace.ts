@@ -36,12 +36,14 @@ import { enforceTeamManagers } from "./teamManager";
 import {
   DELETED_TEAM_TTL_MS,
   isAgentInDeletedGroup,
+  isGroupDeleted,
   purgeDeletedGroups,
   restoreGroup,
   softDeleteGroup,
 } from "./teamDeletion";
 import {
   finalizeGroupRequests,
+  chainAbove,
   handoffTurnText,
   markStopRequested,
   repliesTurnText,
@@ -53,10 +55,20 @@ import {
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  type InboxOptions,
+  type InboxTurn,
+  type TeamHandoff,
 } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { managerSettings } from "./managerPackage";
+import {
+  managerWakes,
+  queueDispatch,
+  queuedTaskText,
+  takeQueuedTask,
+  type QueueOp,
+} from "./taskQueue";
 import {
   continueTurnText,
   recoveryStep,
@@ -98,6 +110,8 @@ export function useAgentsWorkspace(input: {
   environmentId: string;
   projectId: string;
   workspaceRoot: string;
+  /** The project folder is a Git repository, so members can work in worktrees. */
+  isGitRepo?: boolean;
 }) {
   const hookInput = input;
   const [state, setState] = useState<AgentsWorkspaceState>(() =>
@@ -594,6 +608,9 @@ export function useAgentsWorkspace(input: {
         (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
       );
       const teamIds = new Set([agent.id, ...members.map((member) => member.id)]);
+      // A new session gets its own worktree, branched from what the project folder has checked out.
+      const inWorktree =
+        firstTurn && hookInput.isGitRepo === true && managerSettings(group).memberWorktrees;
       const turn = sessionTurnText({
         agent,
         group,
@@ -604,6 +621,7 @@ export function useAgentsWorkspace(input: {
         firstTurn,
         previousRosterKey: agent.sessionRosterKey,
         heading: input.heading,
+        worktreeOf: inWorktree ? hookInput.workspaceRoot : undefined,
       });
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
@@ -635,6 +653,16 @@ export function useAgentsWorkspace(input: {
                       ? {}
                       : { agentProfileId: agent.profileId as never }),
                   },
+                  ...(inWorktree
+                    ? {
+                        prepareWorktree: {
+                          projectCwd: hookInput.workspaceRoot,
+                          baseBranch: "HEAD",
+                          requireWorktree: true,
+                        },
+                        runSetupScript: true,
+                      }
+                    : {}),
                 },
               }
             : {}),
@@ -669,7 +697,7 @@ export function useAgentsWorkspace(input: {
         );
       }
     },
-    [hookInput.environmentId, hookInput.projectId],
+    [hookInput.environmentId, hookInput.projectId, hookInput.workspaceRoot, hookInput.isGitRepo],
   );
 
   /** Sends one group request to one member's harness session (see deliverGroupTurn). */
@@ -717,7 +745,14 @@ export function useAgentsWorkspace(input: {
           agent.pendingReplies,
           handedOutBy === undefined
             ? input.text
-            : handoffTurnText(handedOutBy.name, input.text, handedOutBy.id === group.deputyId),
+            : handoffTurnText(
+                handedOutBy.name,
+                input.text,
+                handedOutBy.id === group.deputyId,
+                chainAbove(next, input.handoff?.taskId)
+                  .filter((member) => member.id !== handedOutBy.id)
+                  .map((member) => member.name),
+              ),
         ),
         // Say who is talking: a member's session must not take a hand-off for the user's words.
         heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
@@ -884,6 +919,104 @@ export function useAgentsWorkspace(input: {
     };
   }, [scheduleGroupBatch]);
 
+  /** What changes an asker's turn: whether members work in worktrees, so it merges their branches. */
+  const inboxOptions = useCallback(
+    (groupId: string): InboxOptions => {
+      const group = stateRef.current.groups.find((candidate) => candidate.id === groupId);
+      return {
+        worktrees:
+          hookInput.isGitRepo === true &&
+          group !== undefined &&
+          managerSettings(group).memberWorktrees,
+      };
+    },
+    [hookInput.isGitRepo],
+  );
+
+  /** One timer per team and asker: replies that come in within the team's reply delay wake it once. */
+  const wakeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  /**
+   * Wakes whoever asked, to act on the replies waiting for it. While others it asked are still
+   * working, it waits for the team's reply delay so replies that come in close together are read
+   * in one turn; the wait runs from the first reply, so a steady stream cannot hold it back. The
+   * last reply wakes it right away.
+   */
+  const wakeAsker = useCallback(
+    (turn: InboxTurn) => {
+      const key = batchKey(turn.groupId, turn.agentId);
+      const group = stateRef.current.groups.find((candidate) => candidate.id === turn.groupId);
+      const delayMs = group === undefined ? 0 : replyDelaySeconds(group) * 1000;
+      const send = ({ stillWorking: _stillWorking, ...due }: InboxTurn) =>
+        void sendGroupRequest({ ...due, hidden: true });
+      if (!turn.stillWorking || delayMs <= 0) {
+        clearTimeout(wakeTimers.current.get(key));
+        wakeTimers.current.delete(key);
+        send(turn);
+        return;
+      }
+      if (wakeTimers.current.has(key)) return;
+      wakeTimers.current.set(
+        key,
+        setTimeout(() => {
+          wakeTimers.current.delete(key);
+          // Read again: the replies may have been heard meanwhile, or the asker got busy.
+          const due = inboxTurn(
+            stateRef.current,
+            turn.agentId,
+            turn.groupId,
+            inboxOptions(turn.groupId),
+          );
+          if (due !== null) send(due);
+        }, delayMs),
+      );
+    },
+    [inboxOptions, sendGroupRequest],
+  );
+
+  useEffect(() => {
+    const timers = wakeTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  /**
+   * Gives every free member of the team the next queued task it may take (see taskQueue), so a
+   * member that finishes early starts on more work without waiting for the manager.
+   */
+  const dispatchQueue = useCallback(
+    (groupId: string) => {
+      const current = stateRef.current;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
+      const managerId = group?.deputyId;
+      if (group === undefined || managerId == null || isGroupDeleted(group)) return;
+      const picks = queueDispatch(current, { groupId, managerId });
+      if (picks.length === 0) return;
+      let tasks = current.tasks;
+      for (const { agent, task } of picks) tasks = takeQueuedTask(tasks, task.id, agent.id);
+      const next = { ...current, tasks };
+      stateRef.current = next;
+      setState(next);
+      for (const { agent, task } of picks) {
+        void sendGroupRequest({
+          groupId,
+          agentId: agent.id,
+          text: queuedTaskText(task, next.tasks),
+          handoff: { fromAgentId: managerId, taskId: task.id },
+          depth: task.depth ?? 1,
+        });
+      }
+    },
+    [sendGroupRequest],
+  );
+
+  // Tasks left in a queue by a reload go out to whoever is free.
+  useEffect(() => {
+    for (const group of stateRef.current.groups) dispatchQueue(group.id);
+  }, [dispatchQueue]);
+
   /**
    * Posts a harness session's answer to its group request. Tasks the deputy hands out in that
    * answer are then sent to each member's session, so the members actually do them.
@@ -898,6 +1031,12 @@ export function useAgentsWorkspace(input: {
         status?: string;
         /** The turn this outcome is for; an outcome for an earlier turn is ignored. */
         turnMessageId?: string;
+        /** The team_handoff tool calls of the run. */
+        handoffs?: ReadonlyArray<TeamHandoff>;
+        /** The run called team_silent. */
+        silent?: boolean;
+        /** The run's team_queue_* calls. */
+        queueOps?: ReadonlyArray<QueueOp>;
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
@@ -941,6 +1080,9 @@ export function useAgentsWorkspace(input: {
         requestId,
         succeeded: outcome.succeeded,
         text: outcome.text,
+        ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
+        ...(outcome.silent === true ? { silent: true } : {}),
+        ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
         at: nowIso(),
         newId,
         harness: harness ?? null,
@@ -960,7 +1102,10 @@ export function useAgentsWorkspace(input: {
       }
       const known = new Set(current.tasks.map((task) => task.id));
       for (const task of next.tasks) {
-        if (known.has(task.id) || task.assignedBy !== request.agentId) continue;
+        // Queued tasks wait for a free member instead (dispatchQueue below).
+        if (known.has(task.id) || task.assignedBy !== request.agentId || task.queue !== undefined) {
+          continue;
+        }
         void sendGroupRequest({
           groupId: request.groupId,
           agentId: task.agentId,
@@ -969,17 +1114,39 @@ export function useAgentsWorkspace(input: {
           depth: task.depth ?? 1,
         });
       }
-      // A reply wakes whoever asked, like a message in a group chat; it acts on it right away.
-      const report = reportBackTurn(next, requestId);
-      if (report !== null) void sendGroupRequest({ ...report, hidden: true });
+      // A member that just finished, and any the manager just queued for, take the next tasks;
+      // before waking the asker, so it hears who is working on what.
+      dispatchQueue(request.groupId);
+      // A reply wakes whoever asked, like a message in a group chat (see wakeAsker).
+      const report = reportBackTurn(stateRef.current, requestId, inboxOptions(request.groupId));
+      if (
+        report !== null &&
+        managerWakes(stateRef.current, {
+          requestId,
+          managerId: report.agentId,
+          involvement: managerSettings(
+            next.groups.find((candidate) => candidate.id === request.groupId) ?? {},
+          ).managerInvolvement,
+        })
+      ) {
+        wakeAsker(report);
+      }
       // Replies that came in while this agent was busy are read once its run ends, unless the
       // user stopped it or it just handed out work (those replies will wake it anyway).
       const handedOutNow = next.tasks.some(
         (task) => !known.has(task.id) && task.assignedBy === request.agentId,
       );
       if (request.stopRequested !== true && !handedOutNow) {
-        const missed = inboxTurn(next, request.agentId, request.groupId);
-        if (missed !== null) void sendGroupRequest({ ...missed, hidden: true });
+        const missed = inboxTurn(
+          stateRef.current,
+          request.agentId,
+          request.groupId,
+          inboxOptions(request.groupId),
+        );
+        if (missed !== null) {
+          const { stillWorking: _stillWorking, ...turn } = missed;
+          void sendGroupRequest({ ...turn, hidden: true });
+        }
       }
       // A member that stopped before finishing (out of quota, cancelled) hands what it did so
       // far to whoever asked for the work, or the manager, to pass on to someone else.
@@ -1003,7 +1170,7 @@ export function useAgentsWorkspace(input: {
         hidden: true,
       });
     },
-    [refreshFromServer, resumeGroupRequest, sendGroupRequest],
+    [dispatchQueue, inboxOptions, refreshFromServer, resumeGroupRequest, sendGroupRequest, wakeAsker],
   );
 
   /**

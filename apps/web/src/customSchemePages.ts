@@ -55,9 +55,27 @@ export function normalizeRouteScope(pathname: string): string {
   return NON_CHAT_SEGMENTS.has(segment) ? `/${segment}` : "/";
 }
 
+/** Fixed first segments of the chat surface; a two-segment route is also chat (environment/thread). */
+const CHAT_ROUTE_PREFIXES = ["/threads", "/draft", "/linked", "/projects"];
+
+function isChatPathname(pathname: string): boolean {
+  const clean = pathname.replace(/\/$/, "") || "/";
+  if (clean === "/" || clean === "/new") return true;
+  if (CHAT_ROUTE_PREFIXES.some((prefix) => clean === prefix || clean.startsWith(`${prefix}/`))) {
+    return true;
+  }
+  const segments = clean.split("/").filter(Boolean);
+  return segments.length === 2 && !NON_CHAT_SEGMENTS.has(segments[0]!);
+}
+
 /** The tile matching a pathname, for marking the page currently being edited. */
 export function customSchemePageFor(pathname: string): CustomSchemePage | null {
+  if (isChatPathname(pathname)) {
+    return CUSTOM_SCHEME_PAGES.find((page) => page.id === "chat") ?? null;
+  }
   const scope = normalizeRouteScope(pathname);
+  // An unknown single-segment route normalizes to the chat scope but has no tile of its own.
+  if (scope === "/") return null;
   return CUSTOM_SCHEME_PAGES.find((page) => page.scope === scope) ?? null;
 }
 

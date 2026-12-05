@@ -5,6 +5,13 @@ import { m } from "~/i18n/messages";
 import { deputyInstructions } from "./deputyPolicy";
 import { managerSettings } from "./managerPackage";
 import { startAgents } from "./orchestration";
+import {
+  applyQueueOps,
+  isWaitingInQueue,
+  queueSummary,
+  runQueueOps,
+  type QueueOp,
+} from "./taskQueue";
 import { isGroupDeleted } from "./teamDeletion";
 import { applyMermaidWorkflow, extractMermaidBlock, workflowToMermaid } from "./workflowMermaid";
 import type {
@@ -236,6 +243,27 @@ function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonl
   });
 }
 
+/** A task an agent handed out by calling the team_handoff tool of the app's MCP server. */
+export interface TeamHandoff {
+  readonly to: string;
+  readonly task: string;
+}
+
+/** The tool calls first, then any lines of a hand-off block (for harnesses without the tool). */
+function handoffLines(
+  text: string,
+  handoffs: ReadonlyArray<TeamHandoff>,
+): ReadonlyArray<{ readonly name: string; readonly title: string }> {
+  return [
+    ...handoffs.flatMap((handoff) => {
+      const name = handoff.to.trim().replace(/^@/, "").trim();
+      const title = handoff.task.trim();
+      return name.length === 0 || title.length === 0 ? [] : [{ name, title }];
+    }),
+    ...taskLines(text),
+  ];
+}
+
 /**
  * The tasks a deputy hands out: one `@name: what to do` line each in a hand-off block (see
  * taskLines). Lines for someone outside the team are skipped (unknownTaskNames lists them). Each
@@ -244,10 +272,11 @@ function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonl
 export function taskAssignments(
   text: string,
   members: ReadonlyArray<Pick<WorkspaceAgent, "id" | "name">>,
+  handoffs: ReadonlyArray<TeamHandoff> = [],
 ): ReadonlyArray<{ readonly agentId: string; readonly title: string }> {
   const byName = new Map(members.map((member) => [member.name.trim().toLowerCase(), member.id]));
   const out: Array<{ agentId: string; title: string }> = [];
-  for (const line of taskLines(text)) {
+  for (const line of handoffLines(text, handoffs)) {
     const agentId = byName.get(line.name.toLowerCase());
     if (agentId !== undefined) out.push({ agentId, title: line.title });
   }
@@ -258,15 +287,57 @@ export function taskAssignments(
 export function unknownTaskNames(
   text: string,
   members: ReadonlyArray<Pick<WorkspaceAgent, "name">>,
+  handoffs: ReadonlyArray<TeamHandoff> = [],
 ): ReadonlyArray<string> {
   const names = new Set(members.map((member) => member.name.trim().toLowerCase()));
   return [
     ...new Set(
-      taskLines(text)
+      handoffLines(text, handoffs)
         .map((line) => line.name)
         .filter((name) => !names.has(name.toLowerCase())),
     ),
   ];
+}
+
+/**
+ * Whether `fromId` may hand work to `toId` along the workflow: the manager reaches anyone (it can
+ * go straight to whoever raised a problem); other members follow the workflow's links. A member
+ * may also go up its task's chain (chainAbove) to raise a problem; settleGroupRequest adds that.
+ */
+function mayHandTo(
+  group: Pick<WorkspaceGroup, "deputyId">,
+  fromId: string,
+  toId: string,
+  edges: ReadonlyArray<Pick<WorkspaceEdge, "source" | "target">>,
+): boolean {
+  if (fromId === toId) return false;
+  if (group.deputyId === fromId) return true;
+  return linkedInWorkflow(fromId, toId, edges);
+}
+
+/**
+ * Who is above a hand-off, nearest first: whoever handed the task, whoever handed them theirs,
+ * and so on up to the start (usually the manager). A member that finds a problem in earlier work
+ * may go straight to any of them instead of passing it back node by node.
+ */
+export function chainAbove(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
+  taskId: string | undefined,
+): ReadonlyArray<WorkspaceAgent> {
+  const out: WorkspaceAgent[] = [];
+  const seen = new Set<string>();
+  let task = state.tasks.find((candidate) => candidate.id === taskId);
+  while (task !== undefined && !seen.has(task.id)) {
+    seen.add(task.id);
+    const asker = state.agents.find((agent) => agent.id === task?.assignedBy);
+    if (asker !== undefined && !out.some((agent) => agent.id === asker.id)) out.push(asker);
+    const parentId = task.parentTaskId;
+    task =
+      parentId === undefined
+        ? undefined
+        : state.tasks.find((candidate) => candidate.id === parentId);
+  }
+  return out;
 }
 
 /** Two agents may talk only when the team workflow draws a link between them, either way. */
@@ -312,6 +383,8 @@ export interface InboxTurn {
   readonly text: string;
   readonly depth: number;
   readonly continuesTaskId?: string;
+  /** Members it asked are still working, so the turn can wait for more replies to join it. */
+  readonly stillWorking: boolean;
 }
 
 /**
@@ -324,6 +397,7 @@ export function inboxTurn(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
   agentId: string,
   groupId: string,
+  options: InboxOptions = {},
 ): InboxTurn | null {
   const agent = state.agents.find(
     (candidate) => candidate.id === agentId && candidate.groupId === groupId,
@@ -342,7 +416,8 @@ export function inboxTurn(
   const waitingOn = [
     ...new Set(
       handedOut
-        .filter(open)
+        // A task still in the queue is held by the asker itself, not worked on yet.
+        .filter((task) => !isWaitingInQueue(task) && open(task))
         .map((task) => state.agents.find((member) => member.id === task.agentId)?.name)
         .filter((name): name is string => name !== undefined),
     ),
@@ -356,38 +431,95 @@ export function inboxTurn(
   const target = above == null ? "the user" : `@${above.name}`;
   // Counted on from the hand-offs, so acting on replies never resets the team's hand-off limit.
   const depth = latest?.depth ?? 1;
+  const queue = queueSummary(state, { groupId, managerId: agentId });
   if (waitingOn.length > 0) {
     return {
       groupId,
       agentId,
       text: [
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
-        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. If nothing needs you yet, reply in one short line. Report to ${target} once everyone has replied.`,
-      ].join("\n"),
+        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. If nothing here needs ${target}, call the team_silent tool, so this turn stays out of the chat. Report to ${target} once everyone has replied.`,
+        queue,
+      ]
+        .filter((line) => line.length > 0)
+        .join("\n"),
       depth,
+      stillWorking: true,
     };
   }
+  // Nobody is working, yet tasks wait in the queue: none can be given out as they stand.
+  if (queue !== "") {
+    return {
+      groupId,
+      agentId,
+      text: [
+        "[New replies to you; nobody is working, but the queue is stuck]",
+        queue,
+        "No free member may take what is left. Change those tasks with team_queue_edit (`to`, `after`) or take them out with team_queue_remove, or tell the user what is blocking them.",
+      ].join("\n"),
+      depth,
+      stillWorking: false,
+    };
+  }
+  const results = roundResults(
+    handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId),
+    state.agents,
+  );
   return {
     groupId,
     agentId,
     text: [
       "[Everyone you asked has replied]",
-      `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them. If something is still missing, hand it out instead.`,
-    ].join("\n"),
+      results,
+      options.worktrees === true
+        ? `Members worked in their own git worktrees, each on its own branch, and named it in its reply. Before you report, merge those branches into the branch you work on (\`git merge <branch>\`), fix any conflicts, run the project's checks and commit. Then tell ${target} in one short message which branch holds the combined work, how it went, and what is left.`
+        : `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them.`,
+      "If something is still missing, hand it out or queue it instead.",
+    ]
+      .filter((line) => line.length > 0)
+      .join("\n"),
     depth,
+    stillWorking: false,
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
+}
+
+/** What the team chat knows about the team that changes an asker's turn. */
+export interface InboxOptions {
+  /** Members work in their own git worktrees, so the final report merges their branches. */
+  readonly worktrees?: boolean;
+}
+
+/** The results of the tasks an asker handed out, one line each, for its report. */
+function roundResults(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  agents: ReadonlyArray<WorkspaceAgent>,
+): string {
+  const finished = tasks.filter((task) => task.status === "completed" || task.status === "failed");
+  if (finished.length < 2) return "";
+  const line = (task: WorkspaceTask) => {
+    const who = agents.find((agent) => agent.id === task.agentId)?.name ?? "";
+    const name = task.queue?.key ?? task.title.split("\n")[0]!.slice(0, 60);
+    const result = task.result.trim().split("\n")[0]!.slice(0, 200);
+    return `- ${task.status === "failed" ? "failed" : "done"} ${name} (@${who}): ${result}`;
+  };
+  const failed = finished.filter((task) => task.status === "failed").length;
+  return [
+    `Tasks: ${finished.length - failed} done${failed === 0 ? "" : `, ${failed} failed`}.`,
+    ...finished.map(line),
+  ].join("\n");
 }
 
 /** After a member answers a hand-off, the turn that has whoever asked act on the reply. */
 export function reportBackTurn(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
   requestId: string,
+  options: InboxOptions = {},
 ): InboxTurn | null {
   const request = (state.groupRequests ?? []).find((candidate) => candidate.id === requestId);
   if (request === undefined || request.status !== "done") return null;
   const askerId = state.tasks.find((task) => task.id === request.handoffTaskId)?.assignedBy;
-  return askerId === undefined ? null : inboxTurn(state, askerId, request.groupId);
+  return askerId === undefined ? null : inboxTurn(state, askerId, request.groupId, options);
 }
 
 /** The turn that hands a stopped member's work, with what it did so far, to whoever takes over. */
@@ -400,7 +532,7 @@ export function takeoverTurnText(input: {
     `[@${input.stoppedName} stopped before finishing: it may be out of quota or was cancelled]`,
     `Its task:\n${input.task}`,
     `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
-    "Hand the rest to another member you may hand work to, with a ```tasks block that says what is already done so they continue from there. If no one can take it, tell the user in one short message.",
+    "Hand the rest to another member you may hand work to, with the team_handoff tool (or a ```tasks block), saying what is already done so they continue from there. If no one can take it, tell the user in one short message.",
   ].join("\n\n");
 }
 
@@ -470,11 +602,24 @@ export function turnHeading(input: {
 }
 
 /** What a member's session is told when another agent asks it something in the team chat. */
-export function handoffTurnText(fromName: string, task: string, isManager = false): string {
+export function handoffTurnText(
+  fromName: string,
+  task: string,
+  isManager = false,
+  /** Who is further up this task's chain, above `fromName` (chainAbove). */
+  furtherUp: ReadonlyArray<string> = [],
+): string {
   return [
     `[@${fromName}${isManager ? ", the team manager," : ""} asked you in the team chat]`,
     task,
     `Reply to @${fromName} with the result only.`,
+    ...(furtherUp.length === 0
+      ? []
+      : [
+          `If the problem is in earlier work, you may go straight to someone further up this task: ${furtherUp
+            .map((name) => `@${name}`)
+            .join(", ")}.`,
+        ]),
   ].join("\n");
 }
 
@@ -523,18 +668,80 @@ export interface SessionTurnView {
     readonly text: string;
     readonly streaming: boolean;
   }>;
+  /** Tool calls are read for the team_handoff calls of the run. */
+  readonly turnItems?: ReadonlyArray<{
+    readonly runId: string | null;
+    readonly type: string;
+    readonly status?: string;
+    readonly toolName?: string | null;
+    readonly input?: unknown;
+  }>;
 }
 
 export type SessionTurnOutcome =
   | { readonly kind: "pending" }
-  | { readonly kind: "answered"; readonly text: string }
+  | {
+      readonly kind: "answered";
+      readonly text: string;
+      readonly handoffs: ReadonlyArray<TeamHandoff>;
+      /** It called team_silent: what it wrote stays in its session. */
+      readonly silent: boolean;
+      /** Its team_queue_* calls, in order. */
+      readonly queueOps: ReadonlyArray<QueueOp>;
+    }
   | { readonly kind: "failed"; readonly status: string; readonly text: string };
 
 const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
 
+// Harnesses name MCP tools differently: "t3-code.team_handoff", "mcp__t3-code__team_handoff".
+const HANDOFF_TOOL = /(?:^|\.|__)team_handoff$/i;
+const SILENT_TOOL = /(?:^|\.|__)team_silent$/i;
+
+/** Whether the run made a team_silent call the server accepted. */
+function runIsSilent(view: SessionTurnView, runId: string): boolean {
+  return (view.turnItems ?? []).some(
+    (item) =>
+      item.runId === runId &&
+      item.type === "dynamic_tool" &&
+      item.status !== "failed" &&
+      SILENT_TOOL.test(item.toolName ?? ""),
+  );
+}
+
+/** The team_handoff calls a run made, in order; a call the server refused is skipped. */
+function runHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
+  return (view.turnItems ?? []).flatMap((item) => {
+    if (item.runId !== runId || item.type !== "dynamic_tool" || item.status === "failed") return [];
+    if (!HANDOFF_TOOL.test(item.toolName ?? "")) return [];
+    const input = item.input as { readonly to?: unknown; readonly task?: unknown } | null;
+    return typeof input?.to === "string" && typeof input.task === "string"
+      ? [{ to: input.to, task: input.task }]
+      : [];
+  });
+}
+
+// A fenced block the team acts on: hand-offs (tasks) and workflows (mermaid).
+const ACTION_BLOCK = /```(?:tasks?|mermaid)[^\n`]*\n[\s\S]*?```/gi;
+
+/**
+ * What a run answered: its last assistant message, as the session view shows it. Messages
+ * before it are progress notes between tool calls ("I'll check the tree first…"), so they stay
+ * in the session; a tasks or mermaid block written in one of them is kept.
+ */
+function finalReply(texts: ReadonlyArray<string>): string {
+  const parts = texts.map((text) => text.trim()).filter((part) => part.length > 0);
+  const last = parts.at(-1) ?? "";
+  const earlierBlocks = parts
+    .slice(0, -1)
+    .flatMap((part) => part.match(ACTION_BLOCK) ?? [])
+    .filter((block) => !last.includes(block));
+  return [last, ...earlierBlocks].filter((part) => part.length > 0).join("\n\n");
+}
+
 /**
  * Whether the session finished the turn started by `turnMessageId`, and with what answer: the
- * run's assistant messages, joined in order. A run that is still going is pending.
+ * run's last assistant message (finalReply). A run that is still going is pending; a run that
+ * stopped keeps all it wrote, as the work so far.
  */
 export function sessionTurnOutcome(
   view: SessionTurnView,
@@ -547,11 +754,14 @@ export function sessionTurnOutcome(
   );
   if (run.status === "completed") {
     if (replies.some((message) => message.streaming)) return { kind: "pending" };
-    const text = replies
-      .map((message) => message.text.trim())
-      .filter((part) => part.length > 0)
-      .join("\n\n");
-    return { kind: "answered", text };
+    const text = finalReply(replies.map((message) => message.text));
+    return {
+      kind: "answered",
+      text,
+      handoffs: runHandoffs(view, run.id),
+      silent: runIsSilent(view, run.id),
+      queueOps: runQueueOps(view, run.id),
+    };
   }
   if (SESSION_RUN_FAILED.has(run.status)) {
     const text = replies
@@ -575,6 +785,12 @@ export function settleGroupRequest(
     readonly text: string;
     readonly at: string;
     readonly newId: () => string;
+    /** The team_handoff tool calls of the run, handed out like the lines of a tasks block. */
+    readonly handoffs?: ReadonlyArray<TeamHandoff>;
+    /** The run called team_silent: its answer stays in its session and goes to no one. */
+    readonly silent?: boolean;
+    /** The manager's team_queue_* calls; anyone else's are refused with a note. */
+    readonly queueOps?: ReadonlyArray<QueueOp>;
     /** The harness new members get when an applied workflow adds them. */
     readonly harness?: {
       readonly id: string;
@@ -596,27 +812,36 @@ export function settleGroupRequest(
     group !== undefined &&
     !isGroupDeleted(group) &&
     deputyAppliesWorkflows(request.agentId, group);
-  // Work is handed out with a ```tasks block. The deputy coordinates the whole team; any other
-  // member hands work only to the members it is linked to in the team workflow.
-  const isDeputy = group !== undefined && group.deputyId === request.agentId;
+  // Work is handed out with the team_handoff tool or a ```tasks block, along the workflow
+  // (mayHandTo) or up the chain of the task being worked on, to raise a problem (chainAbove).
   const others =
     group === undefined
       ? []
       : state.agents.filter(
           (member) => member.groupId === group.id && member.id !== request.agentId,
         );
-  const reachable = isDeputy
-    ? others
-    : others.filter((member) => linkedInWorkflow(request.agentId, member.id, state.edges));
+  const above = new Set(chainAbove(state, request.handoffTaskId).map((member) => member.id));
+  const reachable =
+    group === undefined
+      ? []
+      : others.filter(
+          (member) =>
+            above.has(member.id) || mayHandTo(group, request.agentId, member.id, state.edges),
+        );
   const depth = (request.depth ?? 0) + 1;
-  const wanted = input.succeeded && group !== undefined ? taskAssignments(input.text, others) : [];
+  const wanted =
+    input.succeeded && group !== undefined
+      ? taskAssignments(input.text, others, input.handoffs)
+      : [];
   // How many hand-offs one user message may set off is a team setting (managerPackage).
   const limit = group === undefined ? 0 : managerSettings(group).handoffLimit;
   const tooDeep = wanted.length > 0 && depth > limit;
   const reachableIds = new Set(reachable.map((member) => member.id));
   // A hand-off line that cannot be sent sends nothing; say so instead of letting a claim stand.
   const unknown =
-    input.succeeded && group !== undefined ? unknownTaskNames(input.text, others) : [];
+    input.succeeded && group !== undefined
+      ? unknownTaskNames(input.text, others, input.handoffs)
+      : [];
   const unlinked = [
     ...new Set(
       wanted
@@ -725,6 +950,8 @@ export function settleGroupRequest(
           visibility: "group",
         },
       ];
+  // Only an answered run can be silent; a stopped one always shows what it did.
+  const silent = input.silent === true && input.succeeded;
   const final: WorkspaceMessage = {
     id: input.newId(),
     role: "agent",
@@ -734,7 +961,7 @@ export function settleGroupRequest(
     recipientId: askedBy,
     requestId: request.messageId,
     replyToId: request.messageId,
-    visibility: "group",
+    visibility: silent ? "session" : "group",
     final: true,
     ...(autoApply ? { workflowApplied: true } : {}),
   };
@@ -748,6 +975,43 @@ export function settleGroupRequest(
           harness: input.harness ?? null,
         })
       : state;
+  const settledTasks = [
+    ...base.tasks.map((task) =>
+      // A deputy's task waiting to be sent stays queued; a sent one is running.
+      task.agentId === request.agentId &&
+      (task.status === "running" || (task.status === "queued" && task.assignedBy === undefined))
+        ? {
+            ...task,
+            status,
+            progress: input.succeeded ? 100 : task.progress,
+            finishedAt: input.at,
+            result: input.text,
+          }
+        : task,
+    ),
+    ...assigned,
+  ];
+  // The manager's queue changes apply when its turn ends, like its hand-offs (see taskQueue).
+  const queueOps = input.succeeded ? (input.queueOps ?? []) : [];
+  const queued =
+    queueOps.length === 0
+      ? { tasks: settledTasks, notes: [] as ReadonlyArray<string> }
+      : group === undefined || group.deputyId !== request.agentId
+        ? { tasks: settledTasks, notes: [msg("Only the team manager can queue tasks.")] }
+        : applyQueueOps(
+            { agents: base.agents, tasks: settledTasks },
+            {
+              groupId: request.groupId,
+              managerId: request.agentId,
+              ops: queueOps,
+              at: input.at,
+              newId: input.newId,
+              depth: (request.depth ?? 0) + 1,
+              ...(request.handoffTaskId === undefined
+                ? {}
+                : { parentTaskId: request.handoffTaskId }),
+            },
+          );
   return {
     ...base,
     agents: base.agents.map((candidate) => {
@@ -761,7 +1025,7 @@ export function settleGroupRequest(
           ],
         };
       }
-      if (candidate.id === askedBy && input.succeeded && assigned.length === 0) {
+      if (candidate.id === askedBy && input.succeeded && assigned.length === 0 && !silent) {
         // The asker hears the reply with its next turn, not with a turn of its own.
         return {
           ...candidate,
@@ -777,40 +1041,14 @@ export function settleGroupRequest(
         status,
         progress: input.succeeded ? 100 : candidate.progress,
       };
-      // The deputy drew the workflow it just applied, so its session must not be told it back.
-      if (!autoApply || group === undefined || candidate.sessionRosterKey === undefined) {
-        return settled;
-      }
-      return {
-        ...settled,
-        sessionRosterKey: teamContextKey({
-          agent: candidate,
-          group,
-          members: base.agents.filter((member) => member.groupId === group.id),
-          edges: base.edges,
-          tasks: base.tasks,
-        }),
-      };
+      // Even a workflow the deputy drew itself is told back on its next turn: what was applied
+      // can differ from what it wrote (a node for the user dropped, labels and new prompts).
+      return settled;
     }),
-    tasks: [
-      ...base.tasks.map((task) =>
-        // A deputy's task waiting to be sent stays queued; a sent one is running.
-        task.agentId === request.agentId &&
-        (task.status === "running" || (task.status === "queued" && task.assignedBy === undefined))
-          ? {
-              ...task,
-              status,
-              progress: input.succeeded ? 100 : task.progress,
-              finishedAt: input.at,
-              result: input.text,
-            }
-          : task,
-      ),
-      ...assigned,
-    ],
+    tasks: queued.tasks,
     messages: {
       ...base.messages,
-      [request.groupId]: [...log, final, ...stopNote, ...notSent],
+      [request.groupId]: [...log, final, ...stopNote, ...notSent, ...queued.notes.map(note)],
     },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
@@ -848,15 +1086,32 @@ function ownInstructions(agent: WorkspaceAgent): string {
   return text.trim();
 }
 
+/**
+ * What a member does, in one line for its teammates' rosters, so a vague name or role still says
+ * when to ask it. Empty when it only repeats the role.
+ */
+function memberDescription(member: Pick<WorkspaceAgent, "role" | "description">): string {
+  const text = (member.description ?? "").replace(/\s+/g, " ").trim();
+  if (text.toLowerCase() === (member.role ?? "").trim().toLowerCase()) return "";
+  return text.length > 300 ? `${text.slice(0, 299).trimEnd()}…` : text;
+}
+
 /** What a session knows about its team; compared part by part to send only what changed. */
 interface TeamSnapshot {
   readonly roster: string;
   readonly workflow: string;
   readonly tasks: string;
   readonly mode: string;
+  /** The agent's own instructions; a workflow's `%% prompt` line can change them. */
+  readonly instructions: string;
 }
 
-/** The team as the agent should know it: who is in it, how the workflow links them, its work. */
+/**
+ * The team as the agent should know it. The manager sees everyone and the whole workflow; any
+ * other member sees only who it can talk to (the manager and its linked members, with their
+ * roles), so a worker is not told about parts of the team it never deals with. Each turn sends
+ * what changed (sessionTurnText), so a redrawn workflow reaches every member on its next turn.
+ */
 function teamSnapshot(input: {
   readonly agent: WorkspaceAgent;
   readonly group: WorkspaceGroup;
@@ -866,31 +1121,37 @@ function teamSnapshot(input: {
 }): TeamSnapshot {
   const everyone = [input.agent, ...input.members.filter((member) => member.id !== input.agent.id)];
   const manager = everyone.find((member) => member.id === input.group.deputyId) ?? null;
+  const isDeputy = manager?.id === input.agent.id;
+  // Without a manager in the team there is no one coordinating, so everyone sees all of it.
+  const seesWholeTeam = isDeputy || manager === null;
+  const ids = new Set(everyone.map((member) => member.id));
+  const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
+  const contacts = everyone.filter((member) =>
+    mayHandTo(input.group, input.agent.id, member.id, teamEdges),
+  );
+  const line = (member: WorkspaceAgent) => {
+    const about = memberDescription(member);
+    return `- @${member.name}${member.role ? ` (${member.role})` : ""}${
+      member.id === manager?.id ? " (team manager)" : ""
+    }${member.id === input.agent.id ? " (you)" : about === "" ? "" : `: ${about}`}`;
+  };
   const roster = [
     ...(input.group.ownerIsUser === true
       ? ["- the user (team leader, writes in the team chat)"]
       : []),
-    ...everyone.map(
-      (member) =>
-        `- @${member.name}${member.role ? ` (${member.role})` : ""}${
-          member.id === manager?.id ? " (team manager)" : ""
-        }${member.id === input.agent.id ? " (you)" : ""}`,
-    ),
+    ...(seesWholeTeam ? everyone : [input.agent, ...contacts]).map(line),
   ].join("\n");
-  const ids = new Set(everyone.map((member) => member.id));
-  const teamEdges = input.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
   // Members' prompts stay out: they are long, each agent has its own, and they would make every
   // prompt edit resend the whole workflow.
-  const workflow = workflowToMermaid(
-    everyone.map((member) => ({ ...member, instructions: "" })),
-    teamEdges,
-  );
+  const workflow = seesWholeTeam
+    ? workflowToMermaid(
+        everyone.map((member) => ({ ...member, instructions: "" })),
+        teamEdges,
+      )
+    : "";
   const rule = deputyRule(input.agent, input.group);
-  const linked = input.members.filter((member) =>
-    linkedInWorkflow(input.agent.id, member.id, teamEdges),
-  );
-  const isDeputy = input.group.deputyId === input.agent.id;
-  const teamTasks = (input.tasks ?? []).filter(
+  // Only the manager sees the team's open tasks, as it alone sees the whole team.
+  const teamTasks = (seesWholeTeam ? (input.tasks ?? []) : []).filter(
     (task) => task.status === "queued" || task.status === "running",
   );
   const tasks =
@@ -907,19 +1168,24 @@ function teamSnapshot(input: {
     teamRules({
       isDeputy,
       managerName: manager?.name ?? null,
-      linkedNames: linked.map((member) => member.name),
+      contactNames: contacts.map((member) => member.name),
     }),
-    deputyAppliesWorkflows(input.agent.id, input.group)
-      ? "A ```mermaid workflow in your reply is applied to the team canvas as soon as you answer."
-      : "A ```mermaid workflow in your reply is only proposed: the user applies it with a button, so do not say it is applied.",
-    ...(input.group.requireApproval === true
+    ...(seesWholeTeam
       ? [
-          "The user requires approval: your task plans and workflows wait for them before they are applied.",
+          deputyAppliesWorkflows(input.agent.id, input.group)
+            ? "A ```mermaid workflow in your reply is applied to the team canvas as soon as you answer."
+            : "A ```mermaid workflow in your reply is only proposed: the user applies it with a button, so do not say it is applied.",
+          ...(input.group.requireApproval === true && isDeputy
+            ? [
+                "The user requires approval: your task plans and workflows wait for them before they are applied.",
+              ]
+            : []),
         ]
       : []),
     ...(rule === null ? [] : [`How you decide (the user set this for the team): ${rule}`]),
   ].join("\n");
-  return { roster, workflow, tasks, mode };
+  const instructions = input.agent.profileId === undefined ? ownInstructions(input.agent) : "";
+  return { roster, workflow, tasks, mode, instructions };
 }
 
 /**
@@ -929,32 +1195,36 @@ function teamSnapshot(input: {
 function teamRules(input: {
   readonly isDeputy: boolean;
   readonly managerName: string | null;
-  readonly linkedNames: ReadonlyArray<string>;
+  /** Who this agent may hand work to (mayHandTo). */
+  readonly contactNames: ReadonlyArray<string>;
 }): string {
-  // Who is above this agent, so a member knows whom it works for and reports to.
+  // Whom this agent answers to, so a member knows where its replies go.
   const chain = input.isDeputy
-    ? "- You are the team manager: the user leads the team and you report to them. You hand work to members and hear their replies."
-    : input.managerName === null
-      ? "- The user leads the team. Whoever hands you work is who you report to."
-      : `- The user leads the team and @${input.managerName} is its manager. Whoever hands you work (usually @${input.managerName}) is who you report to.`;
+    ? "- You are the team manager: the user leads the team and you report to them. You hand work to members and hear their replies; you may go straight to any member, such as the one who raised a problem."
+    : "- Whoever hands you work is who you report to. Hand work on along the workflow; only to raise a problem in earlier work may you go straight to someone further up the task (they are named when you are asked).";
   const reach = input.isDeputy
-    ? "As the deputy you may hand work to any member."
-    : input.linkedNames.length === 0
-      ? "No one is linked to you in the workflow, so do the work yourself; do not hand it off."
-      : `You may hand work only to the members linked to you in the workflow: ${input.linkedNames
-          .map((name) => `@${name}`)
-          .join(", ")}.`;
+    ? "You may hand work to any member."
+    : input.contactNames.length === 0
+      ? "There is no one you can hand work to, so do the work yourself."
+      : `You may hand work only to: ${input.contactNames.map((name) => `@${name}`).join(", ")}.`;
   return [
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
-    `- ${reach} Hand off with a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    `- ${reach} Hand off by calling the team_handoff tool, once per member: \`to\` is their name as in the roster, \`task\` is everything they need. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    ...(input.isDeputy
+      ? [
+          "- For several tasks, queue them with the team_queue_add tool instead: whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+        ]
+      : []),
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
     "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
   ].join("\n");
 }
 
-function parseSnapshot(key: string | undefined): TeamSnapshot | null {
+function parseSnapshot(
+  key: string | undefined,
+): (Omit<TeamSnapshot, "instructions"> & { readonly instructions: string | null }) | null {
   if (key === undefined) return null;
   try {
     const value = JSON.parse(key) as Partial<TeamSnapshot>;
@@ -966,6 +1236,8 @@ function parseSnapshot(key: string | undefined): TeamSnapshot | null {
           workflow: value.workflow,
           tasks: typeof value.tasks === "string" ? value.tasks : "",
           mode: value.mode,
+          // A key saved before instructions were part of it: assume the session has them.
+          instructions: typeof value.instructions === "string" ? value.instructions : null,
         }
       : null;
   } catch {
@@ -974,24 +1246,13 @@ function parseSnapshot(key: string | undefined): TeamSnapshot | null {
   }
 }
 
-/** The key a session's team snapshot is stored under (`WorkspaceAgent.sessionRosterKey`). */
-function teamContextKey(input: {
-  readonly agent: WorkspaceAgent;
-  readonly group: WorkspaceGroup;
-  readonly members: ReadonlyArray<WorkspaceAgent>;
-  readonly edges: ReadonlyArray<WorkspaceEdge>;
-  readonly tasks?: ReadonlyArray<WorkspaceTask>;
-}): string {
-  return JSON.stringify(teamSnapshot(input));
-}
-
 const WORKFLOW_FORMAT = [
   "To design or change the team workflow, answer with one ```mermaid flowchart the team page can apply:",
   '- start with `flowchart LR`; give every member a node whose label is exactly its name, e.g. `kilo_code_3["Kilo Code 3"]`',
   "- draw each link as an arrow with what it means on its label: `a -->|delegates| b`, `b -->|reports to| a`, `a -->|then| b` (b waits for a), `a <-->|talks| b`",
   "- add `on failure`, `on success` or `on approval` to a label for conditional paths, and `max N` to cap a loop, e.g. `qa -->|delegates on failure, max 3| dev`",
   "- add `%% prompt <node id>: <instruction>` comment lines for each member's role instructions",
-  "Use only the members listed; a node with a new name adds a new member.",
+  "Use only the members listed; a node with a new name adds a new member. The user leads from the team chat and is not a node.",
 ].join("\n");
 
 const mermaidBlock = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
@@ -1001,6 +1262,16 @@ const mermaidBlock = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
  * team (and how to draw a workflow) is sent once, on the first turn; later turns carry only the
  * parts that changed since, as a short note, and otherwise just the user's message.
  */
+/** How a member in its own git worktree shares its work, and cleans up when its part is done. */
+function worktreeRules(projectRoot: string): string {
+  return [
+    "Your workspace:",
+    "- You work in your own git worktree, on your own branch, so teammates' edits never collide with yours. `git branch --show-current` names your branch; `git rev-parse --show-toplevel` gives your worktree's path.",
+    "- Teammates do not see your files. Commit your work before you hand it on or report back, and say which branch it is on, so the next member can `git merge` it.",
+    `- When your part is finished and committed, remove your worktree: from the project folder (${projectRoot}) run \`git worktree remove <your worktree path>\`. Your branch and its commits stay. Never remove it while you still have uncommitted work, and do not use --force.`,
+  ].join("\n");
+}
+
 export function sessionTurnText(input: {
   readonly agent: WorkspaceAgent;
   readonly group: WorkspaceGroup;
@@ -1009,39 +1280,53 @@ export function sessionTurnText(input: {
   readonly tasks?: ReadonlyArray<WorkspaceTask>;
   readonly text: string;
   readonly firstTurn: boolean;
-  /** The team snapshot the session last received (`teamContextKey`). */
+  /** The team snapshot the session last received (`WorkspaceAgent.sessionRosterKey`). */
   readonly previousRosterKey?: string | undefined;
   /** What the message is, when it is not the user's: another member asking, or the app reporting. */
   readonly heading?: string | undefined;
+  /** The session was started in its own git worktree of this project folder. */
+  readonly worktreeOf?: string | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
   const { agent, group } = input;
   const snapshot = teamSnapshot(input);
   const rosterKey = JSON.stringify(snapshot);
+  // A member under a manager only hears who it can talk to, not the whole team (teamSnapshot).
+  const wholeTeam = snapshot.workflow !== "";
   if (input.firstTurn) {
     const lines = [
-      `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".`,
+      `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".${
+        memberDescription(agent) === "" ? "" : ` Your part: ${memberDescription(agent)}`
+      }`,
       "The user writes to you from the team chat. Reply with the answer they should see there.",
-      `Team members:\n${snapshot.roster}`,
+      wholeTeam ? `Team members:\n${snapshot.roster}` : `Who you can talk to:\n${snapshot.roster}`,
       snapshot.tasks,
-      `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
-      WORKFLOW_FORMAT,
+      snapshot.workflow === "" ? "" : `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
+      snapshot.workflow === "" ? "" : WORKFLOW_FORMAT,
       snapshot.mode,
-      agent.profileId === undefined && ownInstructions(agent)
-        ? `Your instructions:\n${ownInstructions(agent)}`
-        : "",
+      input.worktreeOf === undefined ? "" : worktreeRules(input.worktreeOf),
+      snapshot.instructions === "" ? "" : `Your instructions:\n${snapshot.instructions}`,
       `${heading}:\n${input.text}`,
     ];
     return { text: lines.filter((line) => line.length > 0).join("\n\n"), rosterKey };
   }
   const previous = parseSnapshot(input.previousRosterKey);
   const changed = [
-    previous?.roster === snapshot.roster ? "" : `Members now:\n${snapshot.roster}`,
-    previous?.workflow === snapshot.workflow
+    previous?.roster === snapshot.roster
+      ? ""
+      : wholeTeam
+        ? `Members now:\n${snapshot.roster}`
+        : `Who you can talk to now:\n${snapshot.roster}`,
+    previous?.workflow === snapshot.workflow || snapshot.workflow === ""
       ? ""
       : `Workflow now:\n${mermaidBlock(snapshot.workflow)}`,
     previous?.tasks === snapshot.tasks ? "" : snapshot.tasks,
     previous?.mode === snapshot.mode ? "" : snapshot.mode,
+    previous === null ||
+    previous.instructions === null ||
+    previous.instructions === snapshot.instructions
+      ? ""
+      : `Your instructions now:\n${snapshot.instructions === "" ? "(none)" : snapshot.instructions}`,
   ].filter((part) => part.length > 0);
   if (changed.length === 0) return { text: input.text, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.

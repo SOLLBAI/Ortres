@@ -13,6 +13,7 @@ import { useState, type ComponentType } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { AgentAvatar, SegmentedTabs } from "./WorkspaceChrome";
+import { isWaitingInQueue } from "./taskQueue";
 import type { WorkspaceAgent, WorkspaceTask } from "./types";
 
 type Status = WorkspaceTask["status"];
@@ -197,12 +198,19 @@ export function TeamTasksPanel({
                     <TaskCard
                       key={task.id}
                       task={task}
-                      owner={byId.get(task.agentId) ?? null}
+                      // A queued task is held by the manager until a member takes it.
+                      owner={isWaitingInQueue(task) ? null : (byId.get(task.agentId) ?? null)}
+                      poolNames={(task.queue?.pool ?? []).flatMap((id) => {
+                        const name = byId.get(id)?.name;
+                        return name === undefined ? [] : [name];
+                      })}
                       from={
                         task.assignedBy === undefined ? null : (byId.get(task.assignedBy) ?? null)
                       }
                       dependsOnTitles={(task.dependsOn ?? []).map((id) => titleById.get(id) ?? id)}
-                      onSend={readOnly ? undefined : () => onSendTask(task)}
+                      onSend={
+                        readOnly || isWaitingInQueue(task) ? undefined : () => onSendTask(task)
+                      }
                     />
                   ))}
                 </ul>
@@ -218,12 +226,15 @@ export function TeamTasksPanel({
 function TaskCard({
   task,
   owner,
+  poolNames,
   from,
   dependsOnTitles,
   onSend,
 }: {
   task: WorkspaceTask;
   owner: WorkspaceAgent | null;
+  /** Who may take a queued task; empty means any member. */
+  poolNames: ReadonlyArray<string>;
   from: WorkspaceAgent | null;
   dependsOnTitles: ReadonlyArray<string>;
   onSend: (() => void) | undefined;
@@ -257,6 +268,26 @@ function TaskCard({
                 />
                 @{owner.name}
               </span>
+            )}
+            {task.queue === undefined || !isWaitingInQueue(task) ? null : (
+              <>
+                <span className="rounded bg-muted px-1 font-mono text-foreground">
+                  {task.queue.key}
+                </span>
+                {task.queue.urgent === true ? (
+                  <span className="font-medium text-warning-foreground">
+                    <T>Urgent</T>
+                  </span>
+                ) : null}
+                <span>
+                  {poolNames.length === 0
+                    ? gt("Any member")
+                    : gt("For {names}", { names: poolNames.map((name) => `@${name}`).join(", ") })}
+                </span>
+                {(task.queue.after ?? []).length === 0 ? null : (
+                  <span>{gt("After {keys}", { keys: (task.queue.after ?? []).join(", ") })}</span>
+                )}
+              </>
             )}
             {from === null ? null : <span>{gt("from @{name}", { name: from.name })}</span>}
             {time === "" ? null : <span className="tabular-nums">{time}</span>}

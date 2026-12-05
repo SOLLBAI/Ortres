@@ -1169,6 +1169,7 @@ export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandl
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
+export const layerTeamToolkit = toolkitRegistration(TeamToolkit, TeamHandlers.layer);
 
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
@@ -1204,8 +1205,6 @@ export const layerPullRequestsToolkit = toolkitRegistration(
 const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.layer);
 
 const layerTasksToolkit = toolkitRegistration(TasksToolkit, TasksHandlers.layer);
-
-const layerTeamToolkit = toolkitRegistration(TeamToolkit, TeamHandlers.layer);
 
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceStandardToolkit,
@@ -1266,10 +1265,10 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerTasksToolkit,
-  layerTeamToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerTeamToolkit,
 );
 
 const layerToolExposure = Layer.effect(

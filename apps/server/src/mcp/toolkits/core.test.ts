@@ -55,6 +55,8 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as TaskService from "../../tasks/TaskService.ts";
+import * as TeamWorkspaceService from "../../team/TeamWorkspaceService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
@@ -409,6 +411,48 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
               } as OrchestrationV2ThreadShell),
           }),
         ),
+      ),
+    ),
+  ),
+);
+
+it.effect("records a team hand-off for the team chat to send", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({ name: "team_handoff", arguments: { to: "Kilo Code 2", task: "Write it" } })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ to: "Kilo Code 2", task: "Write it" });
+
+    const invalid = yield* server
+      .callTool({ name: "team_handoff", arguments: { to: "Kilo Code 2", task: "" } })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.flip,
+      );
+    expect(invalid).toMatchObject({ _tag: "InvalidParams" });
+
+    const silent = yield* server
+      .callTool({ name: "team_silent", arguments: {} })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(silent.isError).not.toBe(true);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerTeamToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        // The team brief and plan tools need these; the hand-off and silent tools do not.
+        Layer.provide(Layer.mock(TaskService.TaskService)({})),
+        Layer.provide(Layer.mock(TeamWorkspaceService.TeamWorkspaceService)({})),
       ),
     ),
   ),
