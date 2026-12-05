@@ -414,6 +414,43 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
   ),
 );
 
+it.effect("records a team hand-off for the team chat to send", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({ name: "team_handoff", arguments: { to: "Kilo Code 2", task: "Write it" } })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ to: "Kilo Code 2", task: "Write it" });
+
+    const invalid = yield* server
+      .callTool({ name: "team_handoff", arguments: { to: "Kilo Code 2", task: "" } })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.flip,
+      );
+    expect(invalid).toMatchObject({ _tag: "InvalidParams" });
+
+    const silent = yield* server.callTool({ name: "team_silent", arguments: {} }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpServerClient, client),
+    );
+    expect(silent.isError).not.toBe(true);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerTeamToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+      ),
+    ),
+  ),
+);
+
 it.effect("captures send_to_user results for providers that drop MCP outputs", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;

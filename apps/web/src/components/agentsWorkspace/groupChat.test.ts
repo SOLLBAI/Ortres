@@ -9,6 +9,7 @@ import {
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  type SessionTurnView,
   workspaceMessageText,
 } from "./groupChat";
 import { deputyInstructions } from "./deputyPolicy";
@@ -415,10 +416,15 @@ describe("team context cost", () => {
     expect(later.text.endsWith("next")).toBe(true);
   });
 
-  it("does not tell the deputy about the workflow it applied itself", () => {
-    const reply = ["```mermaid", "flowchart LR", '  n1["Backend"] --> n2["Worker"]', "```"].join(
-      "\n",
-    );
+  it("tells the deputy the workflow as applied, even one it drew itself", () => {
+    const reply = [
+      "```mermaid",
+      "flowchart LR",
+      '  user["User (Team Leader)"] --> n1["Backend (Deputy)"]',
+      '  n1["Backend"] --> n2["Worker"]',
+      "  %% prompt n1: Split the work.",
+      "```",
+    ].join("\n");
     const started = sessionState();
     const deputy = { ...started.agents[0]!, instructions: "" };
     const worker = { ...deputy, id: "worker", name: "Worker" };
@@ -440,18 +446,33 @@ describe("team context cost", () => {
       { requestId: "req-1", succeeded: true, text: reply, at: LATER, newId: () => "final-1" },
     );
     const after = settled.agents.find((candidate) => candidate.id === deputy.id)!;
+    // The user's node is not a new member, and its link is dropped.
+    expect(settled.agents.map((agent) => agent.name)).toEqual([deputy.name, "Worker"]);
     expect(settled.edges).toHaveLength(1);
+    const next = sessionTurnText({
+      agent: after,
+      group: leadGroup,
+      members: settled.agents.filter((candidate) => candidate.id !== deputy.id),
+      edges: settled.edges,
+      text: "thanks",
+      firstTurn: false,
+      previousRosterKey: after.sessionRosterKey,
+    });
+    expect(next.text).toContain("Workflow now:");
+    expect(next.text).toContain("Your instructions now:\nSplit the work.");
+    expect(next.text).not.toContain("User");
+    // Told once: the turn after that carries only the message.
     expect(
       sessionTurnText({
         agent: after,
         group: leadGroup,
         members: settled.agents.filter((candidate) => candidate.id !== deputy.id),
         edges: settled.edges,
-        text: "thanks",
+        text: "next",
         firstTurn: false,
-        previousRosterKey: after.sessionRosterKey,
+        previousRosterKey: next.rosterKey,
       }).text,
-    ).toBe("thanks");
+    ).toBe("next");
   });
 });
 
@@ -488,7 +509,110 @@ describe("sessionTurnOutcome", () => {
       },
       "turn-msg-1",
     );
-    expect(outcome).toEqual({ kind: "answered", text: ["Hello!", "How can I help?"].join("\n\n") });
+    expect(outcome).toEqual({
+      kind: "answered",
+      text: "How can I help?",
+      handoffs: [],
+      silent: false,
+      queueOps: [],
+    });
+  });
+
+  it("answers with the last message, as the session shows it, not the progress notes", () => {
+    const outcome = sessionTurnOutcome(
+      {
+        runs: [run("completed")],
+        messages: [
+          reply("Em sẽ kiểm tra trạng thái working tree trước."),
+          reply("Hai worktree tạm đã sẵn sàng.\n\n```tasks\n@QA: test branch #168\n```"),
+          reply("```mermaid\nflowchart LR\n  a -->|delegates| b\n```"),
+          reply("Đã tách thành 2 branch riêng."),
+        ],
+      },
+      "turn-msg-1",
+    );
+    // The blocks the team acts on are kept, wherever they were written.
+    expect(outcome).toEqual({
+      kind: "answered",
+      text: [
+        "Đã tách thành 2 branch riêng.",
+        "```tasks\n@QA: test branch #168\n```",
+        "```mermaid\nflowchart LR\n  a -->|delegates| b\n```",
+      ].join("\n\n"),
+      handoffs: [],
+      silent: false,
+      queueOps: [],
+    });
+  });
+
+  it("keeps everything a stopped run wrote, as its work so far", () => {
+    expect(
+      sessionTurnOutcome(
+        {
+          runs: [run("interrupted")],
+          messages: [reply("Checked the tree."), reply("Moved #168.")],
+        },
+        "turn-msg-1",
+      ),
+    ).toEqual({
+      kind: "failed",
+      status: "interrupted",
+      text: "Checked the tree.\n\nMoved #168.",
+    });
+  });
+
+  it("reads the run's team_handoff tool calls, whatever the harness calls the tool", () => {
+    const tool = (toolName: string, input: unknown, runId = "run-1", status = "completed") => ({
+      runId,
+      type: "dynamic_tool",
+      status,
+      toolName,
+      input,
+    });
+    const outcome = sessionTurnOutcome(
+      {
+        runs: [run("completed")],
+        messages: [reply("Asked both.")],
+        turnItems: [
+          tool("t3-code.team_handoff", { to: "Kilo Code 3", task: "Write it\n\n1. Schema" }),
+          tool("mcp__t3-code__team_handoff", { to: "@4", task: "Review it" }),
+          // Another run's call, a refused call, a malformed one and another tool are skipped.
+          tool("t3-code.team_handoff", { to: "5", task: "old" }, "run-0"),
+          tool("t3-code.team_handoff", { to: "5", task: "bad" }, "run-1", "failed"),
+          tool("t3-code.team_handoff", { to: 5 }),
+          tool("t3-code.not_team_handoff", { to: "5", task: "no" }),
+        ],
+      },
+      "turn-msg-1",
+    );
+    expect(outcome).toEqual({
+      kind: "answered",
+      text: "Asked both.",
+      handoffs: [
+        { to: "Kilo Code 3", task: "Write it\n\n1. Schema" },
+        { to: "@4", task: "Review it" },
+      ],
+      silent: false,
+      queueOps: [],
+    });
+  });
+
+  it("notes a run that called team_silent, unless the server refused the call", () => {
+    const silentCall = (status: string, runId = "run-1") => ({
+      runId,
+      type: "dynamic_tool",
+      status,
+      toolName: "mcp__t3-code__team_silent",
+      input: {},
+    });
+    const outcome = (turnItems: NonNullable<SessionTurnView["turnItems"]>) =>
+      sessionTurnOutcome(
+        { runs: [run("completed")], messages: [reply("Waiting on @2.")], turnItems },
+        "turn-msg-1",
+      );
+    expect(outcome([silentCall("completed")])).toMatchObject({ silent: true });
+    expect(outcome([silentCall("failed")])).toMatchObject({ silent: false });
+    expect(outcome([silentCall("completed", "run-0")])).toMatchObject({ silent: false });
   });
 
   it("reports a failed run", () => {

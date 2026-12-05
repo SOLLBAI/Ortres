@@ -4,12 +4,21 @@ import { useGT } from "gt-react";
 import { useEffect } from "react";
 
 import { useThreadProjection } from "~/state/entities";
-import { sessionTurnOutcome } from "./groupChat";
+import { sessionTurnOutcome, type TeamHandoff } from "./groupChat";
+import type { QueueOp } from "./taskQueue";
 import type { WorkspaceGroupRequest } from "./types";
 
 type Settle = (
   requestId: string,
-  outcome: { succeeded: boolean; text: string; status?: string; turnMessageId?: string },
+  outcome: {
+    succeeded: boolean;
+    text: string;
+    status?: string;
+    turnMessageId?: string;
+    handoffs?: ReadonlyArray<TeamHandoff>;
+    silent?: boolean;
+    queueOps?: ReadonlyArray<QueueOp>;
+  },
 ) => void;
 
 /**
@@ -40,7 +49,14 @@ function GroupSessionWatcher({
       onSettle(request.id, {
         succeeded: true,
         turnMessageId: request.turnMessageId,
-        text: outcome.text || gt("{name} finished without a written answer.", { name: agentName }),
+        handoffs: outcome.handoffs,
+        silent: outcome.silent,
+        queueOps: outcome.queueOps,
+        text:
+          outcome.text ||
+          (outcome.handoffs.length > 0
+            ? gt("{name} handed out work.", { name: agentName })
+            : gt("{name} finished without a written answer.", { name: agentName })),
       });
       return;
     }

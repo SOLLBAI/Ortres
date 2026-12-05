@@ -9,6 +9,7 @@ import type { ProviderOption } from "./agentForm";
 import {
   HANDOFF_LIMIT_CHOICES,
   MANAGER_BUILT_INS,
+  MANAGER_INVOLVEMENT_CHOICES,
   RETRY_STOPPED_CHOICES,
   type ManagerSettings,
 } from "./managerPackage";
@@ -16,7 +17,7 @@ import { REPLY_DELAY_CHOICES } from "./replyBatching";
 
 const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
 
-function Choices<V extends number>({
+function Choices<V extends number | string>({
   label,
   value,
   options,
@@ -131,6 +132,31 @@ export function ManagerSettingsPanel({
 
       <section className="grid gap-1.5">
         <span className={LABEL_CLASS}>
+          <T>Wake the manager for queued tasks</T>
+        </span>
+        <span className="text-3xs leading-relaxed text-muted-foreground">
+          <T>
+            Free members take queued tasks on their own. Waking the manager more often lets it check
+            results and add work sooner, and costs more tokens.
+          </T>
+        </span>
+        <Choices
+          label={gt("Wake the manager for queued tasks")}
+          value={value.managerInvolvement}
+          options={MANAGER_INVOLVEMENT_CHOICES}
+          onChange={(managerInvolvement) => onChange({ managerInvolvement })}
+          format={(level) =>
+            level === "low"
+              ? gt("Only for problems and the end")
+              : level === "balanced"
+                ? gt("Also for reviews and a low queue")
+                : gt("For every reply")
+          }
+        />
+      </section>
+
+      <section className="grid gap-1.5">
+        <span className={LABEL_CLASS}>
           <T>When a member stops mid-run</T>
         </span>
         <span className="text-3xs leading-relaxed text-muted-foreground">
@@ -174,6 +200,25 @@ export function ManagerSettingsPanel({
         <Switch
           checked={value.takeOverStopped}
           onCheckedChange={(takeOverStopped) => onChange({ takeOverStopped })}
+        />
+      </label>
+
+      <label className="flex items-start justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block text-xs font-medium">
+            <T>Each member works in its own git worktree</T>
+          </span>
+          <span className="block text-3xs leading-relaxed text-muted-foreground">
+            <T>
+              Members don't edit the same files at once. Each commits on its own branch, says which
+              branch the next member should merge, and removes its worktree when its part is done.
+              Applies to sessions started from now on, in Git projects.
+            </T>
+          </span>
+        </span>
+        <Switch
+          checked={value.memberWorktrees}
+          onCheckedChange={(memberWorktrees) => onChange({ memberWorktrees })}
         />
       </label>
     </div>

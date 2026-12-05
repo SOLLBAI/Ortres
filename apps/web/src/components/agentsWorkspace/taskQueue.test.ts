@@ -1,0 +1,398 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  inboxTurn,
+  settleGroupRequest,
+  startGroupRequest,
+  workspaceMessageText,
+} from "./groupChat";
+import {
+  applyQueueOps,
+  managerWakes,
+  queueDispatch,
+  queuedTasks,
+  queuedTaskText,
+  runQueueOps,
+  takeQueuedTask,
+  type QueueOp,
+} from "./taskQueue";
+import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+
+const AT = "2026-01-01T10:00:00.000Z";
+const member = (id: string, name: string) =>
+  ({
+    id,
+    name,
+    role: "",
+    groupId: "team",
+    status: "idle",
+    progress: 0,
+    currentTask: "",
+    parentId: null,
+    instructions: "",
+  }) as unknown as WorkspaceAgent;
+const team: WorkspaceGroup = {
+  id: "team",
+  name: "Team",
+  color: "#5b8cff",
+  leaderId: "lead",
+  deputyId: "lead",
+  ownerIsUser: true,
+  collapsed: false,
+};
+
+function ids() {
+  let id = 0;
+  return () => `id-${(id += 1)}`;
+}
+
+function base(): AgentsWorkspaceState {
+  return {
+    version: 1,
+    projectId: "p",
+    agents: [member("lead", "Manager"), member("fast", "Fast"), member("slow", "Slow")],
+    groups: [team],
+    edges: [],
+    tasks: [],
+    messages: { team: [] },
+    events: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    updatedAt: AT,
+  };
+}
+
+function queue(
+  state: AgentsWorkspaceState,
+  ops: ReadonlyArray<QueueOp>,
+  newId = ids(),
+): { readonly state: AgentsWorkspaceState; readonly notes: ReadonlyArray<string> } {
+  const result = applyQueueOps(state, {
+    groupId: "team",
+    managerId: "lead",
+    ops,
+    at: AT,
+    newId,
+    depth: 1,
+  });
+  return { state: { ...state, tasks: [...result.tasks] }, notes: result.notes };
+}
+
+const add = (key: string, extra: Partial<Extract<QueueOp, { kind: "add" }>> = {}): QueueOp => ({
+  kind: "add",
+  key,
+  task: `do ${key}`,
+  ...extra,
+});
+
+/** Runs a member's request for the task it took, then settles it as done. */
+function work(state: AgentsWorkspaceState, agentId: string, taskId: string, newId = ids()) {
+  const started = startGroupRequest(state, {
+    groupId: "team",
+    agentId,
+    text: "task",
+    requestId: `req-${taskId}`,
+    at: AT,
+    threadId: `t-${agentId}`,
+    handoff: { fromAgentId: "lead", taskId },
+    depth: 1,
+  });
+  return {
+    started,
+    done: (text = `${taskId} done`) =>
+      settleGroupRequest(started, {
+        requestId: `req-${taskId}`,
+        succeeded: true,
+        text,
+        at: AT,
+        newId,
+      }),
+  };
+}
+
+describe("the team's task queue", () => {
+  it("reads the manager's queue tool calls, whatever the harness calls them", () => {
+    const tool = (toolName: string, input: unknown, status = "completed") => ({
+      runId: "run-1",
+      type: "dynamic_tool",
+      status,
+      toolName,
+      input,
+    });
+    const ops = runQueueOps(
+      {
+        runs: [],
+        messages: [],
+        turnItems: [
+          tool("t3-code.team_queue_add", {
+            tasks: [
+              { key: "a", task: "Write A", to: ["@Fast"], urgent: true },
+              { key: "b", task: "Write B", after: ["a"] },
+              { key: "", task: "no key" },
+            ],
+          }),
+          tool("mcp__t3-code__team_queue_edit", { key: "b", to: [] }),
+          tool("t3-code.team_queue_remove", { keys: ["c"] }),
+          tool("t3-code.team_queue_send", { key: "b", to: "Slow" }),
+          tool("t3-code.team_queue_add", { tasks: [{ key: "x", task: "refused" }] }, "failed"),
+        ],
+      },
+      "run-1",
+    );
+    expect(ops).toEqual([
+      { kind: "add", key: "a", task: "Write A", to: ["Fast"], urgent: true },
+      { kind: "add", key: "b", task: "Write B", after: ["a"] },
+      { kind: "edit", key: "b", to: [] },
+      { kind: "remove", key: "c" },
+      { kind: "send", key: "b", to: "Slow" },
+    ]);
+  });
+
+  it("gives the next task to whichever member is free, so a fast member takes more", () => {
+    const newId = ids();
+    let { state } = queue(base(), [add("t1"), add("t2"), add("t3"), add("t4")], newId);
+    // Both start: Fast takes t1, Slow takes t2.
+    let picks = queueDispatch(state, { groupId: "team", managerId: "lead" });
+    expect(picks.map(({ agent, task }) => [agent.id, task.queue?.key])).toEqual([
+      ["fast", "t1"],
+      ["slow", "t2"],
+    ]);
+    let tasks = state.tasks;
+    for (const { agent, task } of picks) tasks = takeQueuedTask(tasks, task.id, agent.id);
+    state = { ...state, tasks: [...tasks] };
+    const fastRun = work(state, "fast", picks[0]!.task.id, newId);
+    state = work(fastRun.started, "slow", picks[1]!.task.id, newId).started;
+    // Fast finishes while Slow is still on t2: Fast takes t3, then t4.
+    state = settleGroupRequest(state, {
+      requestId: `req-${picks[0]!.task.id}`,
+      succeeded: true,
+      text: "t1 done",
+      at: AT,
+      newId,
+    });
+    picks = queueDispatch(state, { groupId: "team", managerId: "lead" });
+    expect(picks.map(({ agent, task }) => [agent.id, task.queue?.key])).toEqual([["fast", "t3"]]);
+    // The manager hears Fast while Slow still works; t4 still waits for whoever is free.
+    const wake = inboxTurn(state, "lead", "team");
+    expect(wake?.text).toContain("still working: @Slow");
+    expect(wake?.text).toContain("Queue: 2 task(s) waiting (t3, t4).");
+  });
+
+  it("follows `to`, `after` and urgent, and the manager's changes", () => {
+    const newId = ids();
+    const first = queue(
+      base(),
+      [
+        add("later", { after: ["build"] }),
+        add("build", { to: ["Slow"] }),
+        add("hotfix", { urgent: true }),
+        add("bad", { to: ["Nobody"] }),
+        add("build"),
+      ],
+      newId,
+    );
+    expect(first.notes.map((note) => workspaceMessageText(note))).toEqual([
+      "The queue has no member named @Nobody.",
+      "The queue already has a task called build.",
+    ]);
+    let state = first.state;
+    expect(queuedTasks(state.tasks, "team").map((task) => task.queue?.key)).toEqual([
+      "hotfix",
+      "later",
+      "build",
+      "bad",
+    ]);
+    // "later" waits for "build"; "build" is for Slow only. Urgent goes first.
+    expect(
+      queueDispatch(state, { groupId: "team", managerId: "lead" }).map(({ agent, task }) => [
+        agent.id,
+        task.queue?.key,
+      ]),
+    ).toEqual([
+      ["fast", "hotfix"],
+      ["slow", "build"],
+    ]);
+    // The manager edits, sends one to a member next, and removes one.
+    const changed = queue(
+      state,
+      [
+        { kind: "edit", key: "build", to: [], task: "build it all" },
+        { kind: "send", key: "bad", to: "Fast" },
+        { kind: "remove", key: "hotfix" },
+        { kind: "remove", key: "gone" },
+      ],
+      newId,
+    );
+    expect(changed.notes.map((note) => workspaceMessageText(note))).toEqual([
+      "No task called gone is waiting in the queue.",
+    ]);
+    state = changed.state;
+    const waiting = queuedTasks(state.tasks, "team");
+    expect(waiting.map((task) => task.queue?.key)).toEqual(["bad", "later", "build"]);
+    expect(waiting.find((task) => task.queue?.key === "build")?.title).toBe("build it all");
+    expect(
+      queueDispatch(state, { groupId: "team", managerId: "lead" }).map(({ agent, task }) => [
+        agent.id,
+        task.queue?.key,
+      ]),
+    ).toEqual([
+      ["fast", "bad"],
+      ["slow", "build"],
+    ]);
+  });
+
+  it("sends a task the results of the tasks it waited for", () => {
+    const newId = ids();
+    let { state } = queue(base(), [add("schema"), add("api", { after: ["schema"] })], newId);
+    const schema = queuedTasks(state.tasks, "team")[0]!;
+    state = { ...state, tasks: [...takeQueuedTask(state.tasks, schema.id, "fast")] };
+    state = work(state, "fast", schema.id, newId).done("Tables: users, posts.");
+    const api = queuedTasks(state.tasks, "team")[0]!;
+    expect(queuedTaskText(api, state.tasks)).toBe(
+      'do api\n\nResult of "schema":\nTables: users, posts.',
+    );
+  });
+
+  it("applies queue calls from the manager only, and wakes it when the queue is stuck", () => {
+    const newId = ids();
+    const managerRun = startGroupRequest(base(), {
+      groupId: "team",
+      agentId: "lead",
+      text: "plan",
+      requestId: "req-lead",
+      at: AT,
+      threadId: "t-lead",
+      depth: 0,
+    });
+    const planned = settleGroupRequest(managerRun, {
+      requestId: "req-lead",
+      succeeded: true,
+      text: "Queued.",
+      queueOps: [add("a", { to: ["Slow"] }), add("b", { after: ["a"] })],
+      at: AT,
+      newId,
+    });
+    expect(queuedTasks(planned.tasks, "team").map((task) => task.queue?.key)).toEqual(["a", "b"]);
+
+    const memberRun = startGroupRequest(base(), {
+      groupId: "team",
+      agentId: "fast",
+      text: "go",
+      requestId: "req-fast",
+      at: AT,
+      threadId: "t-fast",
+      depth: 0,
+    });
+    const refused = settleGroupRequest(memberRun, {
+      requestId: "req-fast",
+      succeeded: true,
+      text: "Queued.",
+      queueOps: [add("x")],
+      at: AT,
+      newId,
+    });
+    expect(queuedTasks(refused.tasks, "team")).toEqual([]);
+    expect(
+      (refused.messages.team ?? []).map((message) => workspaceMessageText(message.text)),
+    ).toContain("Only the team manager can queue tasks.");
+
+    // "a" fails, so "b" can never start: once the reply is in, the manager hears the queue is stuck.
+    const a = queuedTasks(planned.tasks, "team")[0]!;
+    const taken = { ...planned, tasks: [...takeQueuedTask(planned.tasks, a.id, "slow")] };
+    const started = work(taken, "slow", a.id, newId).started;
+    const failed = settleGroupRequest(started, {
+      requestId: `req-${a.id}`,
+      succeeded: true,
+      text: "Could not do it.",
+      at: AT,
+      newId,
+    });
+    const marked = {
+      ...failed,
+      tasks: failed.tasks.map((task) =>
+        task.id === a.id ? { ...task, status: "failed" as const } : task,
+      ),
+    };
+    expect(queueDispatch(marked, { groupId: "team", managerId: "lead" })).toEqual([]);
+    const wake = inboxTurn(marked, "lead", "team");
+    expect(wake?.stillWorking).toBe(false);
+    expect(wake?.text).toContain("the queue is stuck");
+    expect(wake?.text).toContain("Waiting on tasks that are not done: b.");
+  });
+});
+
+describe("when replies to queued tasks wake the manager", () => {
+  /** Fast finished a queued task while Slow is still on another, with `left` tasks still waiting. */
+  function fastFinished(review: boolean, left: number, failed = false) {
+    const newId = ids();
+    const keys = ["a", "b", ...Array.from({ length: left }, (_, index) => `rest-${index}`)];
+    let { state } = queue(
+      base(),
+      keys.map((key) => add(key, key === "a" && review ? { review: true } : {})),
+      newId,
+    );
+    const [a, b] = queuedTasks(state.tasks, "team");
+    let tasks = takeQueuedTask(state.tasks, a!.id, "fast");
+    tasks = takeQueuedTask(tasks, b!.id, "slow");
+    state = { ...state, tasks: [...tasks] };
+    state = work(work(state, "fast", a!.id, newId).started, "slow", b!.id, newId).started;
+    state = settleGroupRequest(state, {
+      requestId: `req-${a!.id}`,
+      succeeded: !failed,
+      text: "a done",
+      at: AT,
+      newId,
+    });
+    return (involvement: "low" | "balanced" | "high") =>
+      managerWakes(state, { requestId: `req-${a!.id}`, managerId: "lead", involvement });
+  }
+
+  it("wakes for every reply only when set to high", () => {
+    const wakes = fastFinished(false, 3);
+    expect(wakes("high")).toBe(true);
+    expect(wakes("balanced")).toBe(false);
+    expect(wakes("low")).toBe(false);
+  });
+
+  it("wakes for a task it asked to review, and a queue about to run dry, when balanced", () => {
+    expect(fastFinished(true, 3)("balanced")).toBe(true);
+    expect(fastFinished(true, 3)("low")).toBe(false);
+    expect(fastFinished(false, 1)("balanced")).toBe(true);
+  });
+
+  it("always wakes for a failed task", () => {
+    expect(fastFinished(false, 3, true)("low")).toBe(true);
+  });
+});
+
+describe("the manager's final report", () => {
+  it("lists every task's result, and merges the members' branches when they used worktrees", () => {
+    const newId = ids();
+    let { state } = queue(base(), [add("a"), add("b")], newId);
+    const [a, b] = queuedTasks(state.tasks, "team");
+    let tasks = takeQueuedTask(state.tasks, a!.id, "fast");
+    tasks = takeQueuedTask(tasks, b!.id, "slow");
+    state = { ...state, tasks: [...tasks] };
+    state = work(work(state, "fast", a!.id, newId).started, "slow", b!.id, newId).started;
+    for (const [id, text] of [
+      [a!.id, "Login works.\nDetails below."],
+      [b!.id, "Tests pass on branch qa."],
+    ] as const) {
+      state = settleGroupRequest(state, {
+        requestId: `req-${id}`,
+        succeeded: true,
+        text,
+        at: AT,
+        newId,
+      });
+    }
+    const report = inboxTurn(state, "lead", "team", { worktrees: true });
+    expect(report?.stillWorking).toBe(false);
+    expect(report?.text).toContain(
+      "Tasks: 2 done.\n- done a (@Fast): Login works.\n- done b (@Slow): Tests pass on branch qa.",
+    );
+    expect(report?.text).toContain("merge those branches into the branch you work on");
+    const plain = inboxTurn(state, "lead", "team");
+    expect(plain?.text).not.toContain("git merge");
+    expect(plain?.text).toContain("sum up instead of copying them");
+  });
+});

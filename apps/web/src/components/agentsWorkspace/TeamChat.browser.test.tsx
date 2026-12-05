@@ -178,6 +178,55 @@ it("opens at the latest message and jumps up and down with the arrows", async ()
   await expect.element(screen.getByText("Message number 29")).toBeInViewport();
 });
 
+it("renders only the latest messages and loads earlier ones on scrolling up", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const messages = Array.from({ length: 100 }, (_, index) => ({
+    id: `m-${index}`,
+    role: index % 2 === 0 ? ("user" as const) : ("agent" as const),
+    senderId: index % 2 === 0 ? null : lead.id,
+    recipientId: index % 2 === 0 ? lead.id : null,
+    at: "2026-01-01T10:00:00.000Z",
+    visibility: "group" as const,
+    text: `Message number ${index}`,
+  }));
+  const text = (index: number) => screen.getByText(`Message number ${index}`, { exact: true });
+
+  await using screen = await render(
+    <div style={{ height: 320, display: "flex", flexDirection: "column" }}>
+      <TeamChat
+        members={[lead]}
+        leader={lead}
+        messages={messages}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+        environmentId={environmentId}
+        gitCwd="/workspace"
+      />
+    </div>,
+  );
+
+  await expect.element(text(99)).toBeInViewport();
+  await expect.element(text(60)).toBeInTheDocument();
+  await expect.element(text(59)).not.toBeInTheDocument();
+
+  // Reaching the top renders the page before, and the reader stays on the same message.
+  const log = text(60).element().closest(".overflow-y-auto") as HTMLElement;
+  log.scrollTo({ top: 0, behavior: "instant" });
+  await expect.element(text(20)).toBeInTheDocument();
+  await expect.element(text(19)).not.toBeInTheDocument();
+  await expect.element(text(60)).toBeInViewport();
+  await expect.element(text(20)).not.toBeInViewport();
+
+  // The first-message arrow renders everything and goes to the very first one.
+  await userEvent.click(screen.getByRole("button", { name: "Scroll to the first message" }));
+  await expect.element(text(0)).toBeInViewport();
+  // Back at the latest, the log drops what it loaded above.
+  await userEvent.click(screen.getByRole("button", { name: "Scroll to the latest message" }));
+  await expect.element(text(99)).toBeInViewport();
+  await expect.element(text(0)).not.toBeInTheDocument();
+});
+
 it("switches the deputy's mode from under the composer", async () => {
   const deputy = createAgent({ name: "Lead", role: "Deputy" });
   const onChange = vi.fn();
@@ -368,6 +417,44 @@ it("shows hand-offs and replies as messages between members", async () => {
   expect(screen.getByText("@Kilo Code 3 Giải phương trình x + 2 = 0").all()).toHaveLength(1);
 });
 
+it("folds a long list of working members, and opens it again", async () => {
+  const members = Array.from({ length: 5 }, (_, index) =>
+    createAgent({ name: `Kilo Code ${index + 1}` }),
+  );
+  await using _screen = await render(
+    <div className="flex h-[520px] w-[720px] flex-col">
+      <TeamChat
+        members={members}
+        leader={members[0]!}
+        messages={[]}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+        environmentId={environmentId}
+        gitCwd="/workspace"
+        working={{
+          members: members.map((agent, index) => ({
+            requestId: `r${index}`,
+            agent,
+            isManager: index === 0,
+            stopping: false,
+          })),
+          onStop: () => {},
+          onStopAll: () => {},
+        }}
+      />
+    </div>,
+  );
+
+  const list = page.getByRole("list", { name: "Working now" });
+  await expect.element(list.getByText("@Kilo Code 2")).toBeVisible();
+  expect(list.getByText("@Kilo Code 3").query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Show 3 more" }));
+  await expect.element(list.getByText("@Kilo Code 5")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Show less" }));
+  expect(list.getByText("@Kilo Code 5").query()).toBeNull();
+});
+
 it("shows who is working above the composer, each with Stop", async () => {
   const manager = createAgent({ name: "Kilo Code 1" });
   const worker = createAgent({ name: "Kilo Code 3" });
@@ -410,8 +497,14 @@ it("shows who is working above the composer, each with Stop", async () => {
   await userEvent.click(page.getByRole("button", { name: "Stop Kilo Code 1" }));
   expect(onStop).toHaveBeenLastCalledWith("r1");
 
-  // With nothing typed, Send is Stop for the whole team; typing brings Send back.
+  // With nothing typed, Send is Stop for the whole team. It asks first; one member's Stop did not.
   await userEvent.click(page.getByRole("button", { name: "Stop all 2 running sessions" }));
+  const confirm = page.getByRole("alertdialog");
+  await expect.element(confirm.getByText("Stop all 2 running sessions?")).toBeVisible();
+  await userEvent.click(confirm.getByRole("button", { name: "Keep working" }));
+  expect(onStopAll).not.toHaveBeenCalled();
+  await userEvent.click(page.getByRole("button", { name: "Stop all 2 running sessions" }));
+  await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Stop all" }));
   expect(onStopAll).toHaveBeenCalledOnce();
   await userEvent.type(page.getByRole("textbox"), "one more thing");
   await expect.element(page.getByRole("button", { name: "Send message" })).toBeVisible();

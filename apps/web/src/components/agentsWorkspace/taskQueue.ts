@@ -1,0 +1,383 @@
+/**
+ * The team's task queue. The manager queues tasks with its team_queue_* tools; whenever a member
+ * is free, the team chat gives it the next task it may take: urgent ones first, then in the order
+ * they were queued, once the tasks they wait for are done. A fast member so takes more tasks
+ * than a slow one, instead of the team waiting on the slowest.
+ */
+
+import { msg } from "gt-react";
+
+import type { SessionTurnView } from "./groupChat";
+import type {
+  AgentsWorkspaceState,
+  ManagerInvolvement,
+  WorkspaceAgent,
+  WorkspaceTask,
+} from "./types";
+
+/** One change the manager made to the queue with a team_queue_* tool, in the order it made them. */
+export type QueueOp =
+  | {
+      readonly kind: "add";
+      readonly key: string;
+      readonly task: string;
+      readonly to?: ReadonlyArray<string>;
+      readonly after?: ReadonlyArray<string>;
+      readonly urgent?: boolean;
+      readonly review?: boolean;
+    }
+  | {
+      readonly kind: "edit";
+      readonly key: string;
+      readonly task?: string;
+      readonly to?: ReadonlyArray<string>;
+      readonly after?: ReadonlyArray<string>;
+      readonly urgent?: boolean;
+      readonly review?: boolean;
+    }
+  | { readonly kind: "remove"; readonly key: string }
+  | { readonly kind: "send"; readonly key: string; readonly to: string };
+
+// Harnesses name MCP tools differently: "t3-code.team_queue_add", "mcp__t3-code__team_queue_add".
+const QUEUE_TOOL = /(?:^|\.|__)team_queue_(add|edit|remove|send)$/i;
+
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+
+const names = (value: unknown): ReadonlyArray<string> | undefined =>
+  Array.isArray(value)
+    ? value.flatMap((name) => {
+        const clean = text(name)?.replace(/^@/, "").trim();
+        return clean === undefined || clean === "" ? [] : [clean];
+      })
+    : undefined;
+
+const flag = (value: unknown): boolean | undefined =>
+  typeof value === "boolean" ? value : undefined;
+
+/** Leaves out the fields a call did not give, so an edit changes only what it names. */
+function given<T extends Record<string, unknown>>(
+  fields: T,
+): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as {
+    [K in keyof T]?: Exclude<T[K], undefined>;
+  };
+}
+
+/** The queue changes a run made, in order; a call the server refused is skipped. */
+export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray<QueueOp> {
+  return (view.turnItems ?? []).flatMap((item): ReadonlyArray<QueueOp> => {
+    if (item.runId !== runId || item.type !== "dynamic_tool" || item.status === "failed") return [];
+    const kind = QUEUE_TOOL.exec(item.toolName ?? "")?.[1]?.toLowerCase();
+    const input = (item.input ?? {}) as Record<string, unknown>;
+    if (kind === "add") {
+      const tasks = Array.isArray(input.tasks)
+        ? (input.tasks as Array<Record<string, unknown>>)
+        : [];
+      return tasks.flatMap((entry): ReadonlyArray<QueueOp> => {
+        const key = text(entry.key);
+        const task = text(entry.task);
+        if (key === undefined || task === undefined) return [];
+        return [
+          {
+            kind: "add",
+            key,
+            task,
+            ...given({
+              to: names(entry.to),
+              after: names(entry.after),
+              urgent: flag(entry.urgent),
+              review: flag(entry.review),
+            }),
+          },
+        ];
+      });
+    }
+    const key = text(input.key);
+    if (kind === "edit" && key !== undefined) {
+      return [
+        {
+          kind: "edit",
+          key,
+          ...given({
+            task: text(input.task),
+            to: names(input.to),
+            after: names(input.after),
+            urgent: flag(input.urgent),
+            review: flag(input.review),
+          }),
+        },
+      ];
+    }
+    if (kind === "remove") {
+      return (names(input.keys) ?? []).map((one) => ({ kind: "remove", key: one }) as const);
+    }
+    const to = text(input.to)?.replace(/^@/, "").trim();
+    if (kind === "send" && key !== undefined && to !== undefined && to !== "") {
+      return [{ kind: "send", key, to }];
+    }
+    return [];
+  });
+}
+
+/** A task still waiting in the queue: queued and not yet taken by a member. */
+export const isWaitingInQueue = (task: WorkspaceTask): boolean =>
+  task.queue !== undefined && task.status === "queued";
+
+const sameKey = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Applies the manager's queue changes to the team's tasks. Names that match no member and keys
+ * that match no waiting task are reported back as notes for the chat, not guessed at.
+ */
+export function applyQueueOps(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
+  input: {
+    readonly groupId: string;
+    readonly managerId: string;
+    readonly ops: ReadonlyArray<QueueOp>;
+    readonly at: string;
+    readonly newId: () => string;
+    /** The task the manager was working on, so replies to queued tasks go up its chain. */
+    readonly parentTaskId?: string;
+    readonly depth: number;
+  },
+): { readonly tasks: ReadonlyArray<WorkspaceTask>; readonly notes: ReadonlyArray<string> } {
+  const members = state.agents.filter(
+    (agent) => agent.groupId === input.groupId && agent.id !== input.managerId,
+  );
+  const notes: Array<string> = [];
+  const idsOf = (wanted: ReadonlyArray<string> | undefined): ReadonlyArray<string> | undefined => {
+    if (wanted === undefined) return undefined;
+    return wanted.flatMap((name) => {
+      const member = members.find((candidate) => sameKey(candidate.name, name));
+      if (member === undefined) {
+        notes.push(msg("The queue has no member named @{name}.", { name }));
+        return [];
+      }
+      return [member.id];
+    });
+  };
+  let tasks = [...state.tasks];
+  const waiting = (key: string) =>
+    tasks.findIndex(
+      (task) =>
+        isWaitingInQueue(task) &&
+        task.queue?.groupId === input.groupId &&
+        sameKey(task.queue.key, key),
+    );
+  for (const op of input.ops) {
+    if (op.kind === "add") {
+      if (waiting(op.key) !== -1) {
+        notes.push(msg("The queue already has a task called {key}.", { key: op.key }));
+        continue;
+      }
+      const pool = idsOf(op.to) ?? [];
+      tasks.push({
+        id: input.newId(),
+        // The manager holds it until a member takes it, so it counts as the team's work.
+        agentId: input.managerId,
+        title: op.task,
+        status: "queued",
+        progress: 0,
+        startedAt: input.at,
+        finishedAt: null,
+        result: "",
+        assignedBy: input.managerId,
+        depth: input.depth,
+        ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
+        queue: {
+          groupId: input.groupId,
+          key: op.key,
+          ...(pool.length === 0 ? {} : { pool }),
+          ...(op.after === undefined || op.after.length === 0 ? {} : { after: op.after }),
+          ...(op.urgent === true ? { urgent: true } : {}),
+          ...(op.review === true ? { review: true } : {}),
+        },
+      });
+      continue;
+    }
+    const index = waiting(op.key);
+    const current = tasks[index];
+    if (current?.queue === undefined) {
+      notes.push(msg("No task called {key} is waiting in the queue.", { key: op.key }));
+      continue;
+    }
+    if (op.kind === "remove") {
+      tasks = tasks.filter((_, at) => at !== index);
+      continue;
+    }
+    if (op.kind === "send") {
+      const [memberId] = idsOf([op.to]) ?? [];
+      if (memberId === undefined) continue;
+      tasks[index] = {
+        ...current,
+        queue: { ...current.queue, pool: [memberId], urgent: true, next: true },
+      };
+      continue;
+    }
+    const pool = idsOf(op.to);
+    const { pool: _pool, after: _after, urgent: _urgent, review: _review, ...rest } = current.queue;
+    const nextPool = pool ?? current.queue.pool ?? [];
+    const nextAfter = op.after ?? current.queue.after ?? [];
+    const nextUrgent = op.urgent ?? current.queue.urgent ?? false;
+    const nextReview = op.review ?? current.queue.review ?? false;
+    tasks[index] = {
+      ...current,
+      ...(op.task === undefined ? {} : { title: op.task }),
+      queue: {
+        ...rest,
+        ...(nextPool.length === 0 ? {} : { pool: nextPool }),
+        ...(nextAfter.length === 0 ? {} : { after: nextAfter }),
+        ...(nextUrgent ? { urgent: true } : {}),
+        ...(nextReview ? { review: true } : {}),
+      },
+    };
+  }
+  return { tasks, notes };
+}
+
+/** Whether the tasks this one waits for are all done. */
+function unblocked(task: WorkspaceTask, tasks: ReadonlyArray<WorkspaceTask>): boolean {
+  const after = task.queue?.after ?? [];
+  return after.every((key) =>
+    tasks.some(
+      (other) =>
+        other.queue?.groupId === task.queue?.groupId &&
+        other.queue !== undefined &&
+        sameKey(other.queue.key, key) &&
+        other.status === "completed",
+    ),
+  );
+}
+
+/** Queue order: a task sent to a member next, then urgent ones, then the order they were queued. */
+function rank(task: WorkspaceTask): number {
+  if (task.queue?.next === true) return 0;
+  return task.queue?.urgent === true ? 1 : 2;
+}
+
+/** The waiting tasks of a team, in the order they are given out. */
+export function queuedTasks(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  groupId: string,
+): ReadonlyArray<WorkspaceTask> {
+  return tasks
+    .map((task, index) => ({ task, index }))
+    .filter(({ task }) => isWaitingInQueue(task) && task.queue?.groupId === groupId)
+    .sort((a, b) => rank(a.task) - rank(b.task) || a.index - b.index)
+    .map(({ task }) => task);
+}
+
+/**
+ * Which free member takes which waiting task now. A member is free when it is not the manager
+ * and has no request running. Each takes the first task it may: one named for it or for anyone.
+ */
+export function queueDispatch(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
+  input: { readonly groupId: string; readonly managerId: string },
+): ReadonlyArray<{ readonly agent: WorkspaceAgent; readonly task: WorkspaceTask }> {
+  const busy = new Set(
+    (state.groupRequests ?? [])
+      .filter((request) => request.status === "running")
+      .map((request) => request.agentId),
+  );
+  const free = state.agents.filter(
+    (agent) =>
+      agent.groupId === input.groupId && agent.id !== input.managerId && !busy.has(agent.id),
+  );
+  const taken = new Set<string>();
+  const out: Array<{ agent: WorkspaceAgent; task: WorkspaceTask }> = [];
+  const waiting = queuedTasks(state.tasks, input.groupId).filter((task) =>
+    unblocked(task, state.tasks),
+  );
+  for (const task of waiting) {
+    const pool = task.queue?.pool ?? [];
+    const agent = free.find(
+      (candidate) => !taken.has(candidate.id) && (pool.length === 0 || pool.includes(candidate.id)),
+    );
+    if (agent === undefined) continue;
+    taken.add(agent.id);
+    out.push({ agent, task });
+  }
+  return out;
+}
+
+/**
+ * What a member is sent for a queued task: the task, and the results of the tasks it waited
+ * for, since the member may not have seen them.
+ */
+export function queuedTaskText(task: WorkspaceTask, tasks: ReadonlyArray<WorkspaceTask>): string {
+  const before = (task.queue?.after ?? []).flatMap((key) => {
+    const done = tasks.find(
+      (other) =>
+        other.queue?.groupId === task.queue?.groupId &&
+        other.queue !== undefined &&
+        sameKey(other.queue.key, key) &&
+        other.status === "completed",
+    );
+    return done === undefined || done.result.trim() === ""
+      ? []
+      : [`Result of "${done.queue?.key}":\n${done.result.trim()}`];
+  });
+  return before.length === 0 ? task.title : [task.title, ...before].join("\n\n");
+}
+
+/** Marks a waiting task as given to a member, so it leaves the queue. */
+export function takeQueuedTask(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  taskId: string,
+  agentId: string,
+): ReadonlyArray<WorkspaceTask> {
+  return tasks.map((task) =>
+    task.id === taskId && isWaitingInQueue(task) ? { ...task, agentId, status: "running" } : task,
+  );
+}
+
+/**
+ * Whether a member's reply should wake whoever asked. A reply to a hand-off always does; a reply
+ * to a queued task depends on the team's setting (see ManagerInvolvement). Trouble and the end,
+ * when nobody is working any more, always wake it. A reply that does not wake it waits with the
+ * others and is read on its next turn.
+ */
+export function managerWakes(
+  state: Pick<AgentsWorkspaceState, "tasks" | "groupRequests">,
+  input: {
+    readonly requestId: string;
+    readonly managerId: string;
+    readonly involvement: ManagerInvolvement;
+  },
+): boolean {
+  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
+  const task = state.tasks.find((candidate) => candidate.id === request?.handoffTaskId);
+  if (request === undefined || task?.queue === undefined) return true;
+  if (input.involvement === "high" || task.status === "failed") return true;
+  const working = (state.groupRequests ?? []).some(
+    (candidate) =>
+      candidate.groupId === request.groupId &&
+      candidate.status === "running" &&
+      candidate.agentId !== input.managerId,
+  );
+  if (!working) return true;
+  if (input.involvement === "low") return false;
+  // Balanced: results it asked to check, and a queue about to run dry so it can add more.
+  return task.queue.review === true || queuedTasks(state.tasks, request.groupId).length <= 1;
+}
+
+/** How the queue stands, for the manager's wake turn: how many wait and which are stuck. */
+export function queueSummary(
+  state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
+  input: { readonly groupId: string; readonly managerId: string },
+): string {
+  const waiting = queuedTasks(state.tasks, input.groupId);
+  if (waiting.length === 0) return "";
+  const stuck = waiting.filter((task) => !unblocked(task, state.tasks));
+  return [
+    `Queue: ${waiting.length} task(s) waiting (${waiting.map((task) => task.queue?.key).join(", ")}).`,
+    stuck.length === 0
+      ? ""
+      : `Waiting on tasks that are not done: ${stuck.map((task) => task.queue?.key).join(", ")}.`,
+  ]
+    .filter((line) => line.length > 0)
+    .join(" ");
+}
