@@ -5,6 +5,7 @@ import { useEffect } from "react";
 
 import { useThreadProjection } from "~/state/entities";
 import { sessionTurnOutcome, type TeamHandoff } from "./groupChat";
+import type { QueueOp } from "./taskQueue";
 import type { WorkspaceGroupRequest } from "./types";
 
 type Settle = (
@@ -16,6 +17,7 @@ type Settle = (
     turnMessageId?: string;
     handoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
+    queueOps?: ReadonlyArray<QueueOp>;
   },
 ) => void;
 
@@ -49,6 +51,7 @@ function GroupSessionWatcher({
         turnMessageId: request.turnMessageId,
         handoffs: outcome.handoffs,
         silent: outcome.silent,
+        queueOps: outcome.queueOps,
         text:
           outcome.text ||
           (outcome.handoffs.length > 0

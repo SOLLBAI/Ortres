@@ -120,6 +120,19 @@ export interface WorkspaceTask {
   readonly depth?: number;
   /** The task the assigner was itself working on when it handed this out; replies go up it. */
   readonly parentTaskId?: string;
+  /** Set on a task the manager queued (taskQueue); `agentId` is the manager until it is taken. */
+  readonly queue?: {
+    readonly groupId: string;
+    /** The manager's name for it, unique among the waiting tasks. */
+    readonly key: string;
+    /** Members who may take it; absent means any member. */
+    readonly pool?: ReadonlyArray<string>;
+    /** Keys of queued tasks that must be done first. */
+    readonly after?: ReadonlyArray<string>;
+    readonly urgent?: boolean;
+    /** The manager sent it to a member next (team_queue_send). */
+    readonly next?: boolean;
+  };
 }
 
 export interface WorkspaceMessage {
