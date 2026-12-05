@@ -788,6 +788,7 @@ export function settleGroupRequest(
           group,
           members: base.agents.filter((member) => member.groupId === group.id),
           edges: base.edges,
+          tasks: base.tasks,
         }),
       };
     }),
@@ -851,15 +852,17 @@ function ownInstructions(agent: WorkspaceAgent): string {
 interface TeamSnapshot {
   readonly roster: string;
   readonly workflow: string;
+  readonly tasks: string;
   readonly mode: string;
 }
 
-/** The team as the agent should know it: who is in it, how the workflow links them, its mode. */
+/** The team as the agent should know it: who is in it, how the workflow links them, its work. */
 function teamSnapshot(input: {
   readonly agent: WorkspaceAgent;
   readonly group: WorkspaceGroup;
   readonly members: ReadonlyArray<WorkspaceAgent>;
   readonly edges: ReadonlyArray<WorkspaceEdge>;
+  readonly tasks?: ReadonlyArray<WorkspaceTask>;
 }): TeamSnapshot {
   const everyone = [input.agent, ...input.members.filter((member) => member.id !== input.agent.id)];
   const manager = everyone.find((member) => member.id === input.group.deputyId) ?? null;
@@ -887,6 +890,19 @@ function teamSnapshot(input: {
     linkedInWorkflow(input.agent.id, member.id, teamEdges),
   );
   const isDeputy = input.group.deputyId === input.agent.id;
+  const teamTasks = (input.tasks ?? []).filter(
+    (task) => task.status === "queued" || task.status === "running",
+  );
+  const tasks =
+    teamTasks.length === 0
+      ? ""
+      : [
+          "Open team tasks:",
+          ...teamTasks.slice(0, 20).map((task) => {
+            const assignee = everyone.find((member) => member.id === task.agentId);
+            return `- ${task.title} -> @${assignee?.name ?? task.agentId} (${task.status})`;
+          }),
+        ].join("\n");
   const mode = [
     teamRules({
       isDeputy,
@@ -896,9 +912,14 @@ function teamSnapshot(input: {
     deputyAppliesWorkflows(input.agent.id, input.group)
       ? "A ```mermaid workflow in your reply is applied to the team canvas as soon as you answer."
       : "A ```mermaid workflow in your reply is only proposed: the user applies it with a button, so do not say it is applied.",
+    ...(input.group.requireApproval === true
+      ? [
+          "The user requires approval: your task plans and workflows wait for them before they are applied.",
+        ]
+      : []),
     ...(rule === null ? [] : [`How you decide (the user set this for the team): ${rule}`]),
   ].join("\n");
-  return { roster, workflow, mode };
+  return { roster, workflow, tasks, mode };
 }
 
 /**
@@ -940,7 +961,12 @@ function parseSnapshot(key: string | undefined): TeamSnapshot | null {
     return typeof value.roster === "string" &&
       typeof value.workflow === "string" &&
       typeof value.mode === "string"
-      ? { roster: value.roster, workflow: value.workflow, mode: value.mode }
+      ? {
+          roster: value.roster,
+          workflow: value.workflow,
+          tasks: typeof value.tasks === "string" ? value.tasks : "",
+          mode: value.mode,
+        }
       : null;
   } catch {
     // A key saved before snapshots were stored part by part.
@@ -954,6 +980,7 @@ function teamContextKey(input: {
   readonly group: WorkspaceGroup;
   readonly members: ReadonlyArray<WorkspaceAgent>;
   readonly edges: ReadonlyArray<WorkspaceEdge>;
+  readonly tasks?: ReadonlyArray<WorkspaceTask>;
 }): string {
   return JSON.stringify(teamSnapshot(input));
 }
@@ -979,6 +1006,7 @@ export function sessionTurnText(input: {
   readonly group: WorkspaceGroup;
   readonly members: ReadonlyArray<WorkspaceAgent>;
   readonly edges: ReadonlyArray<WorkspaceEdge>;
+  readonly tasks?: ReadonlyArray<WorkspaceTask>;
   readonly text: string;
   readonly firstTurn: boolean;
   /** The team snapshot the session last received (`teamContextKey`). */
@@ -995,6 +1023,7 @@ export function sessionTurnText(input: {
       `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".`,
       "The user writes to you from the team chat. Reply with the answer they should see there.",
       `Team members:\n${snapshot.roster}`,
+      snapshot.tasks,
       `Current team workflow:\n${mermaidBlock(snapshot.workflow)}`,
       WORKFLOW_FORMAT,
       snapshot.mode,
@@ -1011,6 +1040,7 @@ export function sessionTurnText(input: {
     previous?.workflow === snapshot.workflow
       ? ""
       : `Workflow now:\n${mermaidBlock(snapshot.workflow)}`,
+    previous?.tasks === snapshot.tasks ? "" : snapshot.tasks,
     previous?.mode === snapshot.mode ? "" : snapshot.mode,
   ].filter((part) => part.length > 0);
   if (changed.length === 0) return { text: input.text, rosterKey };

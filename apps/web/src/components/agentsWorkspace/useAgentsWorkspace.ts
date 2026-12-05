@@ -70,6 +70,11 @@ import {
   unsendWaitingMessage,
   replyDelaySeconds,
 } from "./replyBatching";
+import {
+  applyTaskPlanProposal,
+  applyWorkflowProposal,
+  mergeTeamWorkspaceFromServer,
+} from "./teamWorkspaceSync";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
 import {
   addAgentToWorkspace,
@@ -170,6 +175,21 @@ export function useAgentsWorkspace(input: {
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  /**
+   * Pulls what a manager's MCP tools wrote during a turn: task plans, proposals and the workflow
+   * graph. Live statuses and chat stay this browser's, so the merge keeps each side's fields.
+   */
+  const refreshFromServer = useCallback(async () => {
+    const result = await getTeamWorkspaceRef.current({
+      environmentId: input.environmentId as never,
+      input: { projectId: input.projectId as never },
+    });
+    if (result._tag !== "Success" || result.value.state === null) return;
+    const remote = parseWorkspaceState(result.value.state, input.projectId);
+    if (remote === null) return;
+    setState((current) => mergeTeamWorkspaceFromServer(current, remote));
+  }, [input.environmentId, input.projectId]);
+
   // The server is the source of truth; this browser seeds it once when empty.
   useEffect(() => {
     let cancelled = false;
@@ -202,16 +222,28 @@ export function useAgentsWorkspace(input: {
     };
   }, [input.environmentId, input.projectId]);
 
-  // Persist after edits settle so progress ticks do not write on every frame.
+  // Persist after edits settle so progress ticks do not write on every frame. While a team turn
+  // runs, its MCP tools write the same document; skipping saves keeps those writes from being
+  // overwritten by a stale browser snapshot. The turn's end refreshes and then saves.
   useEffect(() => {
     if (!serverReady) return;
+    if ((state.groupRequests ?? []).some((request) => request.status === "running")) return;
     if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       saveWorkspace(state);
-      void saveTeamWorkspaceRef.current({
-        environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: JSON.stringify(state) },
-      });
+      const sent = JSON.stringify(state);
+      void saveTeamWorkspaceRef
+        .current({
+          environmentId: input.environmentId as never,
+          input: { projectId: input.projectId as never, state: sent },
+        })
+        .then((result) => {
+          if (result._tag !== "Success" || result.value.state === null) return;
+          if (result.value.state === sent) return;
+          const remote = parseWorkspaceState(result.value.state, input.projectId);
+          if (remote === null) return;
+          setState((current) => mergeTeamWorkspaceFromServer(current, remote));
+        });
     }, 1_500);
     return () => {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
@@ -561,11 +593,13 @@ export function useAgentsWorkspace(input: {
       const members = current.agents.filter(
         (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
       );
+      const teamIds = new Set([agent.id, ...members.map((member) => member.id)]);
       const turn = sessionTurnText({
         agent,
         group,
         members,
         edges: current.edges,
+        tasks: current.tasks.filter((task) => teamIds.has(task.agentId)),
         text: input.text,
         firstTurn,
         previousRosterKey: agent.sessionRosterKey,
@@ -916,6 +950,14 @@ export function useAgentsWorkspace(input: {
       setState(next);
       const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
       if (request === undefined) return;
+      const requestGroup = next.groups.find((candidate) => candidate.id === request.groupId);
+      if (
+        requestGroup !== undefined &&
+        (request.agentId === requestGroup.deputyId || request.agentId === requestGroup.leaderId)
+      ) {
+        // A manager's turn may have written a task plan, proposal or workflow through MCP tools.
+        void refreshFromServer();
+      }
       const known = new Set(current.tasks.map((task) => task.id));
       for (const task of next.tasks) {
         if (known.has(task.id) || task.assignedBy !== request.agentId) continue;
@@ -961,7 +1003,7 @@ export function useAgentsWorkspace(input: {
         hidden: true,
       });
     },
-    [resumeGroupRequest, sendGroupRequest],
+    [refreshFromServer, resumeGroupRequest, sendGroupRequest],
   );
 
   /**
@@ -1008,6 +1050,35 @@ export function useAgentsWorkspace(input: {
     [],
   );
 
+  /** Applies a manager's pending plan or workflow; the team's graph and tasks update at once. */
+  const approveProposal = useCallback((proposalId: string) => {
+    setState((current) => {
+      const proposal = (current.proposals ?? []).find((candidate) => candidate.id === proposalId);
+      if (proposal === undefined) return current;
+      const applied =
+        proposal.kind === "tasks"
+          ? applyTaskPlanProposal(current, proposal.tasks)
+          : applyWorkflowProposal(current, proposal);
+      return {
+        ...applied,
+        proposals: (applied.proposals ?? []).filter((candidate) => candidate.id !== proposalId),
+        updatedAt: nowIso(),
+      };
+    });
+  }, []);
+
+  const rejectProposal = useCallback((proposalId: string) => {
+    setState((current) =>
+      (current.proposals ?? []).some((proposal) => proposal.id === proposalId)
+        ? {
+            ...current,
+            proposals: (current.proposals ?? []).filter((proposal) => proposal.id !== proposalId),
+            updatedAt: nowIso(),
+          }
+        : current,
+    );
+  }, []);
+
   return {
     state,
     stats,
@@ -1050,6 +1121,8 @@ export function useAgentsWorkspace(input: {
     unsendGroupMessage,
     settleGroupSessionRequest,
     stopGroupRequest,
+    approveProposal,
+    rejectProposal,
     addTeam,
     pause: () => setState((current) => pauseAgents(current)),
     resume: () => setState((current) => resumeAgents(current)),

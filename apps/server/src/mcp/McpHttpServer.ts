@@ -87,6 +87,8 @@ import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
 import * as TasksHandlers from "./toolkits/tasks/handlers.ts";
 import { TasksToolkit } from "./toolkits/tasks/tools.ts";
+import * as TeamHandlers from "./toolkits/team/handlers.ts";
+import { TeamToolkit } from "./toolkits/team/tools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -1203,6 +1205,8 @@ const layerIssuesToolkit = toolkitRegistration(IssuesToolkit, IssuesHandlers.lay
 
 const layerTasksToolkit = toolkitRegistration(TasksToolkit, TasksHandlers.layer);
 
+const layerTeamToolkit = toolkitRegistration(TeamToolkit, TeamHandlers.layer);
+
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
@@ -1262,6 +1266,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerTasksToolkit,
+  layerTeamToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,

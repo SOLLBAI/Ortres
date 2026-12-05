@@ -3594,6 +3594,8 @@
   "62e8d2c1c504ea12": "First tell it to continue in its own session, then move it to a backup model, in order. Only then does the manager take over.",
   "1ecb7be95f06a927": "Take over when a member stops",
   "f5cf9a80bc97e91b": "If a member still cannot finish, the manager gets what it did so far and hands the rest to someone else.",
+  "b7b5034ec86a8e73": "Require my approval",
+  "1e242351334fa4e4": "The manager's task plans and workflows wait for you on the Tasks tab before they are applied.",
   "2cea2087d3e1e8ef": "Reset to the current workflow",
   "9670d255adb94ae6": "Copy Mermaid code",
   "fefd1b9f5d8601c5": "Mermaid code",
@@ -3702,6 +3704,12 @@
   "dc828161fb5bae3d": "Nenhuma atividade ainda.",
   "c76fca1d7c353718": "Dissolve team",
   "eccd4c6ff864466c": "Pick an emoji or upload an image for this team.",
+  "0c45ad7439c036c7": "from @{name}",
+  "703b05c595a6ff1e": "Waiting for your approval",
+  "5d1d588012e70b8d": "Workflow",
+  "17c8fd32d6940b58": "Task plan",
+  "f1e5c1be1ac92361": "Aprovar",
+  "b8cdfff5c128f754": "Reject",
   "c4212e634e0ebfb5": "Back to team chat",
   "c151759706a524a4": "{name}'s session",
   "f7000fe5a374b07e": "Read-only. Message @{name} from the team chat.",
@@ -3718,12 +3726,14 @@
   "8adc4baad5021979": "{done} of {count} tasks done",
   "370aa80e162adbf6": "Active",
   "4364e40e7a3081eb": "Finished",
-  "0c45ad7439c036c7": "from @{name}",
   "55fcf9c7f4de5cd3": "Send this task to {name}",
   "da7d2d5def438189": "Mostrar menos",
   "2e3e0f6f5672c43f": "Show answer",
   "06aaf430d5675efa": "No tasks handed out yet",
   "8ae1780425d88c8d": "No tasks match this filter.",
+  "2e17b58cd5d1a3c0": "After",
+  "6c61c984988dc823": "Expected",
+  "55dc3ce4d11070d0": "Project to-do",
   "653405e4ed498d9f": "Enviar",
   "64af93f58805fd5d": "Stopped. The session did not answer the stop: {reason}",
   "75f3c6ce546a01a1": "Loop with no limit: {who}. Add a cap on one link, e.g. |failure max 3|, or it could repeat forever.",
@@ -3734,10 +3744,12 @@
   "a820f95be7e8af8f": "No harness set: {who}.",
   "a58d477549e41a30": "Workflow checks passed.",
   "de2ea6565006e299": "Working now",
+  "a10039237ac2a8a0": "Watch {name}'s session",
   "49633d63420ea0ff": "is stopping…",
   "d10d61aac62a8020": "(manager) is working…",
   "41af884831789118": "is working…",
   "381ceed77cb8b2b3": "Stop {name}",
+  "550e1e91212c98f2": "Watch",
   "0be6b2546df12f66": "Parar",
   "3390ccb5fd19771c": "Could not save the agent profile",
   "db1ef6d7a82a48e2": "Agent profile updated",
@@ -3838,7 +3850,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "no computador que abriu esta página"],
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -3850,7 +3865,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quem executar recebe este acesso"],
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -10188,7 +10206,6 @@
   "8e73b883d41d4102": "Desativado",
   "f6a91589456cca50": "Aprovado",
   "c92657bb7f2293ff": "Precisa de aprovação",
-  "f1e5c1be1ac92361": "Aprovar",
   "fcb5f3c4d4753326": "Esta conexão não pode aprovar comandos. Use um cliente que possa usar o terminal.",
   "1bf6da50131340d4": "Matiz da cor de destaque",
   "21b0794e20eb46c4": "Cor de destaque hexadecimal personalizada",

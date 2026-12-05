@@ -1,0 +1,280 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  addTasksToDocument,
+  applyWorkflowPreview,
+  buildBrief,
+  buildMemberBrief,
+  planTasks,
+  previewWorkflow,
+  taskPlanProposal,
+  upsertProposal,
+  type TeamDocument,
+  type TeamDocumentAgent,
+  type TeamDocumentGroup,
+} from "./teamDocument.ts";
+
+const at = "2026-12-05T00:00:00.000Z";
+
+const agent = (
+  id: string,
+  name: string,
+  overrides: Partial<TeamDocumentAgent> = {},
+): TeamDocumentAgent => ({
+  id,
+  name,
+  role: "Member",
+  providerInstanceId: "codex",
+  providerLabel: "Codex",
+  harness: "Codex",
+  model: "gpt-5",
+  skills: [],
+  status: "idle",
+  currentTask: "",
+  progress: 0,
+  parentId: null,
+  groupId: "team-1",
+  instructions: "",
+  maxDelegationDepth: 3,
+  executionMode: "manual",
+  x: 0,
+  y: 0,
+  ...overrides,
+});
+
+const group: TeamDocumentGroup = {
+  id: "team-1",
+  name: "Delivery",
+  description: "Builds the thing",
+  leaderId: "m",
+  deputyId: "m",
+  ownerIsUser: false,
+};
+
+const worker = agent("w", "Worker", { parentId: "m" });
+const other = agent("o", "Other", { parentId: "m" });
+
+const baseDoc = (overrides: Partial<TeamDocument> = {}): TeamDocument => ({
+  version: 1,
+  projectId: "project-1",
+  agents: [agent("m", "Manager", { role: "Manager", parentId: null }), worker, other],
+  edges: [
+    { id: "e1", source: "m", target: "w", kind: "delegation", condition: "always" },
+    { id: "e2", source: "m", target: "o", kind: "delegation", condition: "always" },
+  ],
+  groups: [group],
+  tasks: [
+    {
+      id: "task-1",
+      agentId: "w",
+      title: "Existing",
+      status: "queued",
+      progress: 0,
+      startedAt: at,
+      finishedAt: null,
+      result: "",
+      assignedBy: "m",
+    },
+  ],
+  proposals: [],
+  updatedAt: at,
+  ...overrides,
+});
+
+describe("team brief", () => {
+  it("includes only the team's members, their links and their tasks", () => {
+    const doc = baseDoc({
+      agents: [...baseDoc().agents, agent("x", "Elsewhere", { groupId: "team-2" })],
+      edges: [
+        ...baseDoc().edges,
+        { id: "e3", source: "m", target: "x", kind: "delegation", condition: "always" },
+      ],
+      tasks: [
+        ...baseDoc().tasks,
+        {
+          id: "task-2",
+          agentId: "x",
+          title: "Other team",
+          status: "queued",
+          progress: 0,
+          startedAt: at,
+          finishedAt: null,
+          result: "",
+        },
+      ],
+    });
+    const brief = buildBrief({ doc, group, todos: [] });
+
+    expect(brief.members.map((member) => member.id)).toEqual(["m", "w", "o"]);
+    expect(brief.edges.map((edge) => edge.id)).toEqual(["e1", "e2"]);
+    expect(brief.tasks.map((task) => task.id)).toEqual(["task-1"]);
+    expect(brief.allowedContacts.m).toEqual(["w", "o"]);
+    expect(brief.allowedContacts.w).toEqual([]);
+    expect(brief.workflowMermaid).toContain("Manager");
+  });
+
+  it("gives a member only itself, its tasks and the contacts it may reach", () => {
+    const brief = buildMemberBrief({ doc: baseDoc(), group, memberId: "w" });
+    expect(brief?.member.id).toBe("w");
+    expect(brief?.tasks.map((task) => task.id)).toEqual(["task-1"]);
+    expect(brief?.allowedContacts).toEqual({ w: [] });
+    expect(brief?.contacts).toEqual([]);
+  });
+});
+
+describe("task plans", () => {
+  it("creates queued tasks with dependencies and links to a project todo", () => {
+    const planned = planTasks({
+      doc: baseDoc(),
+      group,
+      callerMemberId: "m",
+      goal: "Ship it",
+      plan: [
+        {
+          key: "api",
+          title: "Build the API",
+          assigneeId: "w",
+          priority: "high",
+          parentTodoId: "task-1",
+        },
+        {
+          key: "ui",
+          title: "Build the UI",
+          assigneeId: "o",
+          priority: "medium",
+          dependsOn: ["api"],
+        },
+      ],
+      at,
+    });
+
+    expect(planned.ok).toBe(true);
+    expect(planned.tasks).toHaveLength(2);
+    expect(planned.tasks[0]).toMatchObject({
+      agentId: "w",
+      status: "queued",
+      assignedBy: "m",
+      parentTodoId: "task-1",
+    });
+    expect(planned.tasks[1]?.dependsOn).toEqual([planned.tasks[0]?.id]);
+    const next = addTasksToDocument(baseDoc(), planned.tasks, at);
+    expect(next.tasks).toHaveLength(3);
+  });
+
+  it("rejects an unknown member, a cycle and an unauthorized assignee", () => {
+    const unknown = planTasks({
+      doc: baseDoc(),
+      group,
+      callerMemberId: "m",
+      goal: "Ship it",
+      plan: [{ key: "a", title: "A", assigneeId: "nobody", priority: "low" }],
+      at,
+    });
+    expect(unknown.ok).toBe(false);
+    expect(unknown.issues.map((issue) => issue.code)).toContain("unknown-member");
+
+    const cycle = planTasks({
+      doc: baseDoc(),
+      group,
+      callerMemberId: "m",
+      goal: "Ship it",
+      plan: [
+        { key: "a", title: "A", assigneeId: "w", priority: "low", dependsOn: ["b"] },
+        { key: "b", title: "B", assigneeId: "w", priority: "low", dependsOn: ["a"] },
+      ],
+      at,
+    });
+    expect(cycle.ok).toBe(false);
+    expect(cycle.issues.map((issue) => issue.code)).toContain("cycle");
+
+    const memberPlan = planTasks({
+      doc: baseDoc(),
+      group,
+      callerMemberId: "w",
+      goal: "Ship it",
+      plan: [{ key: "a", title: "A", assigneeId: "m", priority: "low" }],
+      at,
+    });
+    expect(memberPlan.ok).toBe(false);
+    expect(memberPlan.issues.map((issue) => issue.code)).toContain("unauthorized-assignee");
+  });
+
+  it("retrying the same plan creates nothing twice", () => {
+    const input = {
+      doc: baseDoc(),
+      group,
+      callerMemberId: "m",
+      goal: "Ship it",
+      plan: [{ key: "a", title: "A", assigneeId: "w", priority: "medium" as const }],
+      at,
+    };
+    const first = planTasks(input);
+    const withTasks = addTasksToDocument(input.doc, first.tasks, at);
+    const retry = planTasks({ ...input, doc: withTasks });
+    expect(retry.tasks).toEqual([]);
+    expect(retry.signature).toBe(first.signature);
+    expect(addTasksToDocument(withTasks, retry.tasks, at).tasks).toHaveLength(2);
+  });
+
+  it("stores a plan as a proposal when the team requires approval", () => {
+    const planned = planTasks({
+      doc: baseDoc(),
+      group,
+      callerMemberId: "m",
+      goal: "Ship it",
+      plan: [{ key: "a", title: "A", assigneeId: "w", priority: "medium" }],
+      at,
+    });
+    const proposal = taskPlanProposal({
+      group: { ...group, requireApproval: true },
+      managerId: "m",
+      goal: "Ship it",
+      tasks: planned.tasks,
+      signature: planned.signature,
+      at,
+    });
+    const first = upsertProposal(baseDoc(), proposal, at);
+    const again = upsertProposal(first.doc, proposal, at);
+    expect(first.existing).toBe(false);
+    expect(again.existing).toBe(true);
+    expect(again.doc.proposals).toHaveLength(1);
+  });
+});
+
+describe("workflow", () => {
+  it("validates against existing members and reports unknown nodes", () => {
+    const preview = previewWorkflow({
+      doc: baseDoc(),
+      group,
+      source: `flowchart LR
+        m["Manager"] -->|delegates| w["Worker"]
+        m -->|delegates| ghost["Ghost"]`,
+    });
+    expect(preview.ok).toBe(false);
+    expect(preview.issues.some((issue) => issue.includes("Unknown members: Ghost"))).toBe(true);
+  });
+
+  it("applies valid links and retrying replaces them instead of duplicating", () => {
+    const source = `flowchart LR
+      m["Manager"] -->|delegates| w["Worker"]
+      m -->|delegates| o["Other"]`;
+    const preview = previewWorkflow({ doc: baseDoc(), group, source });
+    expect(preview.ok).toBe(true);
+    const applied = applyWorkflowPreview(baseDoc(), group, preview, at);
+    expect(applied.edges.map((edge) => `${edge.source}>${edge.target}`)).toEqual(["m>w", "m>o"]);
+    const retried = applyWorkflowPreview(applied, group, preview, at);
+    expect(retried.edges.map((edge) => `${edge.source}>${edge.target}`)).toEqual(["m>w", "m>o"]);
+  });
+
+  it("refuses an uncapped loop", () => {
+    const preview = previewWorkflow({
+      doc: baseDoc(),
+      group,
+      source: `flowchart LR
+        m["Manager"] -->|delegates| w["Worker"]
+        w -->|delegates| m`,
+    });
+    expect(preview.ok).toBe(false);
+    expect(preview.issues.some((issue) => issue.startsWith("unbounded-loop:"))).toBe(true);
+  });
+});
