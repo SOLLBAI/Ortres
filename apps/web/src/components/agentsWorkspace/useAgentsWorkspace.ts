@@ -3,11 +3,13 @@ import { msg } from "gt-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 
 import { m } from "~/i18n/messages";
 import { newMessageId, newThreadId } from "~/lib/utils";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
+import { vcsEnvironment } from "~/state/vcs";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
@@ -29,6 +31,7 @@ import {
   type WorkspaceAgent,
   type WorkspaceEdge,
   type WorkspaceGroup,
+  type WorkspaceGroupRequest,
   type WorkspaceMessage,
   type WorkspaceViewport,
 } from "./types";
@@ -63,6 +66,7 @@ import {
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { managerSettings } from "./managerPackage";
+import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
 import {
   managerWakes,
   queueDispatch,
@@ -100,8 +104,18 @@ import {
 } from "./workspaceState";
 /** The agent with its session link removed, so its next request starts a fresh session. */
 function withoutThread(agent: WorkspaceAgent): WorkspaceAgent {
-  const { threadId: _threadId, sessionTagged: _sessionTagged, ...rest } = agent;
+  const {
+    threadId: _threadId,
+    sessionTagged: _sessionTagged,
+    worktreeRemoved: _worktreeRemoved,
+    ...rest
+  } = agent;
   return rest;
+}
+
+function randomHex(byteLength: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteLength));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" | "settings";
@@ -148,6 +162,16 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const deleteThreadRef = useRef(deleteThread);
+  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
+  const updateThreadMetadataRef = useRef(updateThreadMetadata);
+  const createWorktree = useAtomCommand(vcsEnvironment.createWorktree, { reportFailure: false });
+  const createWorktreeRef = useRef(createWorktree);
+  const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, { reportFailure: false });
+  const removeWorktreeRef = useRef(removeWorktree);
+  /** Worktree removals in flight per agent; the agent's next turn waits for its own. */
+  const worktreeReleasesRef = useRef(new Map<string, Promise<void>>());
   // `useAtomCommand` returns a fresh function per render; keep the commands out
   // of effect dependencies so a render cannot restart a load or a save timer.
   const getTeamWorkspaceRef = useRef(getTeamWorkspace);
@@ -159,7 +183,50 @@ export function useAgentsWorkspace(input: {
     setThreadTagRef.current = setThreadTag;
     interruptThreadTurnRef.current = interruptThreadTurn;
     deleteThreadRef.current = deleteThread;
+    updateThreadMetadataRef.current = updateThreadMetadata;
+    createWorktreeRef.current = createWorktree;
+    removeWorktreeRef.current = removeWorktree;
   });
+
+  const markWorktreeRemoved = useCallback((agentId: string, removed: boolean) => {
+    stateRef.current = withWorktreeRemoved(stateRef.current, agentId, removed);
+    setState((current) => withWorktreeRemoved(current, agentId, removed));
+  }, []);
+
+  /**
+   * Removes the worktree a member's session finished its task in, so finished work does not pile
+   * up worktrees; its branch and commits stay. Git refuses while anything is uncommitted (or the
+   * folder is in use), and then the worktree is kept. The thread is pointed back at the project
+   * folder until its next turn makes a fresh worktree.
+   */
+  const releaseMemberWorktree = useCallback(
+    (request: WorkspaceGroupRequest, worktreePath: string | null | undefined) => {
+      if (hookInput.isGitRepo !== true || request.threadId === undefined) return;
+      if (
+        worktreePath === null ||
+        worktreePath === undefined ||
+        !releasableMemberWorktree(stateRef.current, request, worktreePath, hookInput.workspaceRoot)
+      ) {
+        return;
+      }
+      const { agentId, threadId } = request;
+      const environmentId = hookInput.environmentId as never;
+      const release = (async () => {
+        const removed = await removeWorktreeRef.current({
+          environmentId,
+          input: { cwd: hookInput.workspaceRoot, path: worktreePath, force: false },
+        });
+        if (removed._tag !== "Success") return;
+        markWorktreeRemoved(agentId, true);
+        await updateThreadMetadataRef.current({
+          environmentId,
+          input: { threadId: threadId as never, worktreePath: null, branch: null },
+        });
+      })().finally(() => worktreeReleasesRef.current.delete(agentId));
+      worktreeReleasesRef.current.set(agentId, release);
+    },
+    [hookInput.environmentId, hookInput.isGitRepo, hookInput.workspaceRoot, markWorktreeRemoved],
+  );
 
   // A team deleted with its sessions takes its members' threads along when it is purged.
   // Read before the purge, which drops the agents that name the threads.
@@ -644,6 +711,45 @@ export function useAgentsWorkspace(input: {
         return;
       }
       const modelSelection = { instanceId: agent.providerInstanceId, model } as never;
+      // A member whose worktree was removed after its last task works in a fresh one.
+      await worktreeReleasesRef.current.get(agent.id);
+      let newWorktree: { path: string; branch: string } | undefined;
+      if (
+        !firstTurn &&
+        hookInput.isGitRepo === true &&
+        managerSettings(group).memberWorktrees &&
+        stateRef.current.agents.find((candidate) => candidate.id === agent.id)?.worktreeRemoved ===
+          true
+      ) {
+        const created = await createWorktreeRef.current({
+          environmentId: hookInput.environmentId as never,
+          input: {
+            cwd: hookInput.workspaceRoot,
+            refName: "HEAD",
+            newRefName: buildTemporaryWorktreeBranchName(randomHex),
+            path: null,
+          },
+        });
+        const bound =
+          created._tag === "Success"
+            ? await updateThreadMetadataRef.current({
+                environmentId: hookInput.environmentId as never,
+                input: {
+                  threadId: threadId as never,
+                  worktreePath: created.value.worktree.path,
+                  branch: created.value.worktree.refName,
+                },
+              })
+            : null;
+        if (created._tag !== "Success" || bound?._tag !== "Success") {
+          fail(
+            `${agent.name} needs a fresh git worktree for this request, but it could not be made.`,
+          );
+          return;
+        }
+        newWorktree = { path: created.value.worktree.path, branch: created.value.worktree.refName };
+        markWorktreeRemoved(agent.id, false);
+      }
       const current = stateRef.current;
       const members = current.agents.filter(
         (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
@@ -663,6 +769,7 @@ export function useAgentsWorkspace(input: {
         previousRosterKey: agent.sessionRosterKey,
         heading: input.heading,
         worktreeOf: inWorktree ? hookInput.workspaceRoot : undefined,
+        newWorktree,
       });
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
@@ -738,7 +845,13 @@ export function useAgentsWorkspace(input: {
         );
       }
     },
-    [hookInput.environmentId, hookInput.projectId, hookInput.workspaceRoot, hookInput.isGitRepo],
+    [
+      hookInput.environmentId,
+      hookInput.projectId,
+      hookInput.workspaceRoot,
+      hookInput.isGitRepo,
+      markWorktreeRemoved,
+    ],
   );
 
   /** Sends one group request to one member's harness session (see deliverGroupTurn). */
@@ -1080,6 +1193,8 @@ export function useAgentsWorkspace(input: {
         queueOps?: ReadonlyArray<QueueOp>;
         /** The run is looping: settle it, then stop it in its session. */
         stopRun?: boolean;
+        /** The worktree the session ran in, removed once a member's task is done. */
+        worktreePath?: string | null;
       },
       harness?: { readonly id: string; readonly label: string; readonly model: string } | null,
     ) => {
@@ -1150,6 +1265,7 @@ export function useAgentsWorkspace(input: {
       setState(next);
       const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
       if (request === undefined) return;
+      if (outcome.succeeded) releaseMemberWorktree(request, outcome.worktreePath);
       const requestGroup = next.groups.find((candidate) => candidate.id === request.groupId);
       if (
         requestGroup !== undefined &&
@@ -1233,6 +1349,7 @@ export function useAgentsWorkspace(input: {
       hookInput.environmentId,
       inboxOptions,
       refreshFromServer,
+      releaseMemberWorktree,
       resumeGroupRequest,
       sendGroupRequest,
       wakeAsker,

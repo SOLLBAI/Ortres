@@ -29,6 +29,8 @@ export interface WorkspaceAgent {
   readonly threadId?: string;
   /** The team roster and workflow its session last received, to resend them when they change. */
   readonly sessionRosterKey?: string;
+  /** The app removed its session's worktree after a task; the next turn makes a fresh one. */
+  readonly worktreeRemoved?: boolean;
   /** Its session thread carries the team tag, so the chat page's sidebar leaves it out. */
   readonly sessionTagged?: boolean;
   /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */

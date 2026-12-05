@@ -19,6 +19,7 @@ type Settle = (
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
     stopRun?: boolean;
+    worktreePath?: string | null;
   },
 ) => void;
 
@@ -42,6 +43,7 @@ function GroupSessionWatcher({
   const thread = useThreadProjection(ref);
   const outcome =
     thread === null ? null : sessionTurnOutcome(thread.projection, request.turnMessageId);
+  const worktreePath = thread?.projection.thread.worktreePath ?? null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the session lives on the server; its end is copied into the team chat once
   useEffect(() => {
@@ -54,6 +56,7 @@ function GroupSessionWatcher({
         silent: outcome.silent,
         queueOps: outcome.queueOps,
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
+        worktreePath,
         text:
           outcome.text ||
           (outcome.handoffs.length > 0
@@ -73,7 +76,7 @@ function GroupSessionWatcher({
           status: outcome.status,
         }),
     });
-  }, [agentName, gt, onSettle, outcome, request.id, request.turnMessageId]);
+  }, [agentName, gt, onSettle, outcome, request.id, request.turnMessageId, worktreePath]);
 
   return null;
 }
