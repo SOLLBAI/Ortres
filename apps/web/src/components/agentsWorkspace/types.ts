@@ -97,6 +97,8 @@ export interface WorkspaceGroup {
   readonly takeOverStopped?: boolean;
   /** Which replies to queued tasks wake the manager (see managerWakes). */
   readonly managerInvolvement?: ManagerInvolvement;
+  /** Each member's session works in its own git worktree, removed when its part is done. */
+  readonly memberWorktrees?: boolean;
   /** Times a stopped member is told to continue in its own session first (see managerPackage). */
   readonly retryStopped?: number;
   /** Models a stopped member is switched to, in order, when continuing does not help. */

@@ -3,6 +3,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 
 import { useProjects } from "~/state/entities";
+import { useEnvironmentQuery } from "~/state/query";
+import { vcsEnvironment } from "~/state/vcs";
 import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
 import { GroupSessionWatchers } from "./GroupSessionWatchers";
 import type { ProviderOption } from "./agentForm";
@@ -56,10 +58,18 @@ export function AgentsWorkspaceProvider({
   requestedConversation?: WorkspaceConversation | null;
   children: ReactNode;
 }) {
+  // Team sessions start in their own worktree only where Git can make one.
+  const gitStatus = useEnvironmentQuery(
+    vcsEnvironment.status({
+      environmentId: project.environmentId as never,
+      input: { cwd: project.workspaceRoot },
+    }),
+  );
   const workspace = useAgentsWorkspace({
     environmentId: project.environmentId,
     projectId: project.id,
     workspaceRoot: project.workspaceRoot,
+    isGitRepo: gitStatus.data?.isRepo === true,
   });
   const marketplace = useMarketplaceCatalog(project.environmentId);
 
