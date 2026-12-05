@@ -1041,19 +1041,9 @@ export function settleGroupRequest(
         status,
         progress: input.succeeded ? 100 : candidate.progress,
       };
-      // The deputy drew the workflow it just applied, so its session must not be told it back.
-      if (!autoApply || group === undefined || candidate.sessionRosterKey === undefined) {
-        return settled;
-      }
-      return {
-        ...settled,
-        sessionRosterKey: teamContextKey({
-          agent: candidate,
-          group,
-          members: base.agents.filter((member) => member.groupId === group.id),
-          edges: base.edges,
-        }),
-      };
+      // Even a workflow the deputy drew itself is told back on its next turn: what was applied
+      // can differ from what it wrote (a node for the user dropped, labels and new prompts).
+      return settled;
     }),
     tasks: queued.tasks,
     messages: {
@@ -1111,6 +1101,8 @@ interface TeamSnapshot {
   readonly roster: string;
   readonly workflow: string;
   readonly mode: string;
+  /** The agent's own instructions; a workflow's `%% prompt` line can change them. */
+  readonly instructions: string;
 }
 
 /**
@@ -1171,7 +1163,8 @@ function teamSnapshot(input: {
       : []),
     ...(rule === null ? [] : [`How you decide (the user set this for the team): ${rule}`]),
   ].join("\n");
-  return { roster, workflow, mode };
+  const instructions = input.agent.profileId === undefined ? ownInstructions(input.agent) : "";
+  return { roster, workflow, mode, instructions };
 }
 
 /**
@@ -1208,29 +1201,27 @@ function teamRules(input: {
   ].join("\n");
 }
 
-function parseSnapshot(key: string | undefined): TeamSnapshot | null {
+function parseSnapshot(
+  key: string | undefined,
+): (Omit<TeamSnapshot, "instructions"> & { readonly instructions: string | null }) | null {
   if (key === undefined) return null;
   try {
     const value = JSON.parse(key) as Partial<TeamSnapshot>;
     return typeof value.roster === "string" &&
       typeof value.workflow === "string" &&
       typeof value.mode === "string"
-      ? { roster: value.roster, workflow: value.workflow, mode: value.mode }
+      ? {
+          roster: value.roster,
+          workflow: value.workflow,
+          mode: value.mode,
+          // A key saved before instructions were part of it: assume the session has them.
+          instructions: typeof value.instructions === "string" ? value.instructions : null,
+        }
       : null;
   } catch {
     // A key saved before snapshots were stored part by part.
     return null;
   }
-}
-
-/** The key a session's team snapshot is stored under (`WorkspaceAgent.sessionRosterKey`). */
-function teamContextKey(input: {
-  readonly agent: WorkspaceAgent;
-  readonly group: WorkspaceGroup;
-  readonly members: ReadonlyArray<WorkspaceAgent>;
-  readonly edges: ReadonlyArray<WorkspaceEdge>;
-}): string {
-  return JSON.stringify(teamSnapshot(input));
 }
 
 const WORKFLOW_FORMAT = [
@@ -1239,7 +1230,7 @@ const WORKFLOW_FORMAT = [
   "- draw each link as an arrow with what it means on its label: `a -->|delegates| b`, `b -->|reports to| a`, `a -->|then| b` (b waits for a), `a <-->|talks| b`",
   "- add `on failure`, `on success` or `on approval` to a label for conditional paths, and `max N` to cap a loop, e.g. `qa -->|delegates on failure, max 3| dev`",
   "- add `%% prompt <node id>: <instruction>` comment lines for each member's role instructions",
-  "Use only the members listed; a node with a new name adds a new member.",
+  "Use only the members listed; a node with a new name adds a new member. The user leads from the team chat and is not a node.",
 ].join("\n");
 
 const mermaidBlock = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
@@ -1266,7 +1257,7 @@ export function sessionTurnText(input: {
   readonly edges: ReadonlyArray<WorkspaceEdge>;
   readonly text: string;
   readonly firstTurn: boolean;
-  /** The team snapshot the session last received (`teamContextKey`). */
+  /** The team snapshot the session last received (`WorkspaceAgent.sessionRosterKey`). */
   readonly previousRosterKey?: string | undefined;
   /** What the message is, when it is not the user's: another member asking, or the app reporting. */
   readonly heading?: string | undefined;
@@ -1290,9 +1281,7 @@ export function sessionTurnText(input: {
       snapshot.workflow === "" ? "" : WORKFLOW_FORMAT,
       snapshot.mode,
       input.worktreeOf === undefined ? "" : worktreeRules(input.worktreeOf),
-      agent.profileId === undefined && ownInstructions(agent)
-        ? `Your instructions:\n${ownInstructions(agent)}`
-        : "",
+      snapshot.instructions === "" ? "" : `Your instructions:\n${snapshot.instructions}`,
       `${heading}:\n${input.text}`,
     ];
     return { text: lines.filter((line) => line.length > 0).join("\n\n"), rosterKey };
@@ -1308,6 +1297,11 @@ export function sessionTurnText(input: {
       ? ""
       : `Workflow now:\n${mermaidBlock(snapshot.workflow)}`,
     previous?.mode === snapshot.mode ? "" : snapshot.mode,
+    previous === null ||
+    previous.instructions === null ||
+    previous.instructions === snapshot.instructions
+      ? ""
+      : `Your instructions now:\n${snapshot.instructions === "" ? "(none)" : snapshot.instructions}`,
   ].filter((part) => part.length > 0);
   if (changed.length === 0) return { text: input.text, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.

@@ -223,7 +223,20 @@ export interface MermaidWorkflowPlan {
   readonly errors: ReadonlyArray<string>;
 }
 
-/** Matches parsed nodes to the team's agents: by id first, then by name, ignoring case. */
+/** "kilo code 4 (deputy)" -> "kilo code 4": a role note after the name. */
+const withoutNote = (label: string) => label.replace(/\s*\([^)]*\)\s*$/, "").trim();
+
+const USER_NAMES = new Set(["user", "the user", "team leader", "leader", "người dùng"]);
+
+function isUserNode(node: MermaidNode): boolean {
+  const label = withoutNote(node.label.trim().toLowerCase());
+  return USER_NAMES.has(label) || USER_NAMES.has(node.id.trim().toLowerCase().replace(/_/g, " "));
+}
+
+/**
+ * Matches parsed nodes to the team's agents: by id first, then by name, ignoring case. A node for
+ * the user (`User`, `User (Team Leader)`) is dropped with its links when no member has that name.
+ */
 export function planMermaidWorkflow(
   source: string,
   agents: ReadonlyArray<WorkspaceAgent>,
@@ -235,19 +248,24 @@ export function planMermaidWorkflow(
   const exportIds = new Map(agents.map((agent) => [mermaidId(agent, used), agent.id]));
   const matched = new Map<string, string>();
   const newNodes: MermaidNode[] = [];
+  const userNodes = new Set<string>();
   for (const node of parsed.nodes) {
+    const label = node.label.trim().toLowerCase();
     const agentId = byId.has(node.id)
       ? node.id
-      : (byName.get(node.label.trim().toLowerCase()) ??
+      : (byName.get(label) ??
+        byName.get(withoutNote(label)) ??
         byName.get(node.id.trim().toLowerCase()) ??
         exportIds.get(node.id));
-    if (agentId === undefined) newNodes.push(node);
-    else matched.set(node.id, agentId);
+    if (agentId !== undefined) matched.set(node.id, agentId);
+    // The user leads the team from the chat; a node for them is not a member to create.
+    else if (isUserNode(node)) userNodes.add(node.id);
+    else newNodes.push(node);
   }
   return {
     matched,
     newNodes,
-    links: parsed.links,
+    links: parsed.links.filter((link) => !userNodes.has(link.from) && !userNodes.has(link.to)),
     prompts: parsed.prompts,
     errors: parsed.errors,
   };
