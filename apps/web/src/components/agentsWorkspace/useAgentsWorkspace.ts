@@ -1333,10 +1333,11 @@ export function useAgentsWorkspace(input: {
       if (
         outcome.succeeded &&
         running !== undefined &&
+        stoppedGroup !== undefined &&
         outcome.stopRun !== true &&
         outcome.silent !== true &&
         (outcome.handoffs ?? []).length === 0 &&
-        shouldNudgeUnfinished(running)
+        shouldNudgeUnfinished(stoppedGroup, running)
       ) {
         const reason = unfinishedReason({ task: running.text, reply: outcome.text });
         if (reason !== null) {
