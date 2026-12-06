@@ -13784,6 +13784,7 @@
   "400e883fd0e1a9b6": "Öppna i Kod",
   "18c886b0a5da0706": "{count, plural, one {{count} anteckning} other {{count} anteckningar}}",
   "00e01016036ec853": "Anteckningar för det här stoppet",
+  "06b6bb85f2e34802": "Vad ska vi bygga i {project}?",
   "201f880a01df62fd": "Granskningsrundtur",
   "227d836a09e8da9e": "{total, plural, one {{reviewed} av {total} läst} other {{reviewed} av {total} lästa}}",
   "2ddcdfac8cc6a631": "Stopp {number}, läst",

@@ -15,12 +15,38 @@ export interface WorkflowSnapshot {
 function teamPart(state: Pick<AgentsWorkspaceState, "agents" | "edges">, groupId: string) {
   const agents = state.agents.filter((agent) => agent.groupId === groupId);
   const ids = new Set(agents.map((agent) => agent.id));
-  const edges = state.edges.filter((edge) => ids.has(edge.source) || ids.has(edge.target));
+  // The designer owns the team's internal workflow; a link that crosses into another team is
+  // that team's edge too, so it is neither shown, snapshotted, changed nor restored here.
+  const edges = state.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
   return { agents, edges };
 }
 
 export function workflowSnapshot(state: AgentsWorkspaceState, groupId: string): WorkflowSnapshot {
   return { groupId, ...teamPart(state, groupId) };
+}
+
+/**
+ * Removes the open team's links that touch a selected member. Links to another team, and the
+ * other team's own links, are outside this designer's scope and stay.
+ */
+export function unlinkWorkflowSelection(
+  state: AgentsWorkspaceState,
+  groupId: string,
+  selectedIds: ReadonlySet<string>,
+): AgentsWorkspaceState {
+  const teamIds = new Set(
+    state.agents.filter((agent) => agent.groupId === groupId).map((agent) => agent.id),
+  );
+  if (![...selectedIds].some((id) => teamIds.has(id))) return state;
+  return {
+    ...state,
+    edges: state.edges.filter((edge) => {
+      const internal = teamIds.has(edge.source) && teamIds.has(edge.target);
+      const touchesSelection = selectedIds.has(edge.source) || selectedIds.has(edge.target);
+      return !(internal && touchesSelection);
+    }),
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 /** What the designer can change: who is in the team, where they sit, how they are linked. */

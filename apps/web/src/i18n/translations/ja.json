@@ -13724,6 +13724,7 @@
   "400e883fd0e1a9b6": "コードで開く",
   "18c886b0a5da0706": "{count, plural, other {{count} 件のメモ}}",
   "00e01016036ec853": "このストップのメモ",
+  "06b6bb85f2e34802": "{project} で何を作りますか？",
   "201f880a01df62fd": "レビューツアー",
   "227d836a09e8da9e": "{total, plural, other {{total} 件中 {reviewed} 件を確認済み}}",
   "2ddcdfac8cc6a631": "ストップ {number}、既読",

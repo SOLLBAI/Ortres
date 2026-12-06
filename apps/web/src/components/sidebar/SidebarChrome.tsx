@@ -1,10 +1,15 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BotIcon,
   ChartNoAxesColumnIcon,
   FolderPlusIcon,
+  ListTodoIcon,
+  MessageSquareIcon,
   SettingsIcon,
   SquarePenIcon,
+  StoreIcon,
+  type LucideIcon,
 } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -299,6 +304,134 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     </SidebarMenu>
   );
 });
+
+/**
+ * Full navigation menu for the mobile sheet on full-width pages (agents, marketplace,
+ * pull-requests, tasks) where the thread sidebar is hidden. Mirrors the desktop rail so
+ * narrow-screen users can reach every top-level page, not just the utility links.
+ */
+export function MobileNavigationMenu() {
+  const navigate = useNavigate();
+  const gt = useGT();
+  const { isMobile, setOpenMobile } = useSidebar();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const pullRequestsSupported = usePullRequestsSupported();
+  const issuesSupported = useIssuesSupported();
+
+  const closeMobileSidebar = () => {
+    if (isMobile) {
+      setOpenMobile(false);
+    }
+  };
+
+  const navigateTo = (href: string) => {
+    closeMobileSidebar();
+    void navigate({ to: href });
+  };
+
+  const threadsActive =
+    pathname === "/" ||
+    pathname === "/new" ||
+    pathname === "/threads" ||
+    pathname.startsWith("/threads/") ||
+    pathname.startsWith("/draft/") ||
+    pathname.startsWith("/linked/") ||
+    pathname.startsWith("/projects/");
+
+  type NavItem = {
+    readonly id: string;
+    readonly label: string;
+    readonly icon: LucideIcon;
+    readonly active: boolean;
+    readonly onClick: () => void;
+  };
+
+  const items: NavItem[] = [
+    {
+      id: "threads",
+      label: gt("Threads"),
+      icon: MessageSquareIcon,
+      active: threadsActive,
+      onClick: () => navigateTo("/"),
+    },
+    {
+      id: "agents",
+      label: gt("Agents"),
+      icon: BotIcon,
+      active: pathname === "/agents",
+      onClick: () => navigateTo("/agents"),
+    },
+    {
+      id: "marketplace",
+      label: gt("Marketplace"),
+      icon: StoreIcon,
+      active: pathname === "/marketplace",
+      onClick: () => navigateTo("/marketplace"),
+    },
+    ...(pullRequestsSupported
+      ? [
+          {
+            id: "pull-requests",
+            label: gt("Pull requests"),
+            icon: PullRequestGlyph.pullRequest as LucideIcon,
+            active: pathname === "/pull-requests",
+            onClick: () => {
+              closeMobileSidebar();
+              void navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
+            },
+          } satisfies NavItem,
+        ]
+      : []),
+    ...(issuesSupported
+      ? [
+          {
+            id: "issues",
+            label: gt("Issues", { $context: "sidebar link to the list of issues" }),
+            icon: IssueGlyph.issue as LucideIcon,
+            active: pathname === "/issues",
+            onClick: () => {
+              closeMobileSidebar();
+              void navigate({ to: "/issues", search: readIssueListPreferences() });
+            },
+          } satisfies NavItem,
+        ]
+      : []),
+    {
+      id: "todo",
+      label: gt("To-do list"),
+      icon: ListTodoIcon,
+      active: pathname === "/tasks",
+      onClick: () => navigateTo("/tasks"),
+    },
+    {
+      id: "usage",
+      label: gt("Usage"),
+      icon: ChartNoAxesColumnIcon,
+      active: pathname === "/usage",
+      onClick: () => navigateTo("/usage"),
+    },
+    {
+      id: "settings",
+      label: gt("Settings"),
+      icon: SettingsIcon,
+      active: pathname === "/settings" || pathname.startsWith("/settings/"),
+      onClick: () => navigateTo("/settings"),
+    },
+  ];
+
+  return (
+    <SidebarMenu>
+      {items.map(({ id, label, icon: Icon, active, onClick }) => (
+        <SidebarMenuItem key={id}>
+          <SidebarMenuButton isActive={active} onClick={onClick}>
+            <Icon className="size-4" />
+            <span>{label}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ))}
+    </SidebarMenu>
+  );
+}
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (

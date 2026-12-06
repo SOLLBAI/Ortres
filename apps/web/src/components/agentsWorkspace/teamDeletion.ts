@@ -4,6 +4,7 @@ import type {
   WorkspaceGroup,
   WorkspaceMessage,
 } from "./types";
+import { addTombstones } from "./teamWorkspaceSync";
 
 /** A deleted team stays undoable for an hour, then it is purged with its agents. */
 export const DELETED_TEAM_TTL_MS = 60 * 60 * 1000;
@@ -133,7 +134,7 @@ export function purgeDeletedGroups(
     messages[key] = log;
   }
 
-  return {
+  const purged: AgentsWorkspaceState = {
     ...state,
     groups: state.groups.filter((group) => !expiredGroups.has(group.id)),
     agents: state.agents.filter((agent) => !purgedAgentIds.has(agent.id)),
@@ -160,6 +161,12 @@ export function purgeDeletedGroups(
     ),
     updatedAt: timestamp(nowMs),
   };
+  // The server may still hold the team (saves lag a manager's turn): remember the purge so a
+  // merge cannot restore it or its members.
+  return addTombstones(purged, {
+    ...(expiredGroups.size === 0 ? {} : { groups: [...expiredGroups] }),
+    ...(purgedAgentIds.size === 0 ? {} : { agents: [...purgedAgentIds] }),
+  });
 }
 
 /** How long a deleted team can be restored before permanent cleanup (Part 2) may remove it. */
