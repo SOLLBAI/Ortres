@@ -513,7 +513,7 @@ function CleanupSection() {
           description={
             <span>
               {!hasRules
-                ? gt("Turn on a cleanup rule to use this.")
+                ? gt("Delete now removes worktrees that no session owns and have no local changes.")
                 : summaries.map(({ environment, label, description }) => (
                     <span key={environment.environmentId} className="block">
                       {supported.length > 1 ? `${label}: ` : ""}
@@ -526,7 +526,7 @@ function CleanupSection() {
             <Button
               variant="outline"
               size="sm"
-              disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
+              disabled={pending || !state.some((entry) => entry.allowed)}
               onClick={() => void deleteNow()}
             >
               {pending ? gt("Deleting…") : gt("Delete now")}

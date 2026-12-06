@@ -2338,7 +2338,7 @@
   "8523f86d3c21edf3": "O servidor deste ambiente ainda não permite concluir threads. Atualize o servidor para usar Concluir.",
   "0828126ed7f9d3f5": "Esta thread está trabalhando. Interrompa-a primeiro e tente novamente.",
   "3e36eba09bae8803": "Excluir thread?",
-  "f648c00c1c86f594": "“{title}” será excluída permanentemente, incluindo o histórico do terminal.",
+  "6ec22cba9ce29f12": "“{title}” will be permanently deleted, including its terminal history and harness session state. Its worktree is deleted when worktree cleanup allows.",
   "7089864a172bd9e3": "Excluir",
   "4ef62b5dbba907d2": "Não foi possível desfazer o desafixar",
   "f8b89d159e44c512": "Não foi possível desfazer a conclusão",

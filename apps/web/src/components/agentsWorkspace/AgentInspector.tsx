@@ -20,13 +20,8 @@ import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import { ModelPicker } from "./ModelPicker";
 import { MultiSelectPicker, type MultiSelectOption } from "./MultiSelectPicker";
 import type { InspectorTab } from "./useAgentsWorkspace";
+import { providerSwitchPatch, type ProviderOption } from "./agentForm";
 import { roleTemplates } from "./workspaceData";
-
-interface ProviderOption {
-  readonly id: string;
-  readonly label: string;
-  readonly models: ReadonlyArray<string>;
-}
 
 interface AgentInspectorProps {
   agent: WorkspaceAgent | null;
@@ -108,7 +103,7 @@ export function AgentInspector(props: AgentInspectorProps) {
 
   if (props.agent === null) {
     return (
-      <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-background">
+      <aside className="flex h-full min-h-0 w-full min-w-0 flex-col border-l border-border bg-background">
         <div className="grid flex-1 place-items-center p-8 text-center">
           <div>
             <span className="mx-auto grid size-10 place-items-center rounded-xl border border-border bg-muted/60">
@@ -127,6 +122,7 @@ export function AgentInspector(props: AgentInspectorProps) {
   }
 
   const agent = props.agent;
+  const provider = props.providerOptions.find((option) => option.id === agent.providerInstanceId);
   // Older saved tabs (chat, worktree, files) are gone; they open on the instructions.
   const activeTab = TABS.some((candidate) => candidate.id === props.tab) ? props.tab : "context";
   const marketplaceSkills = installedMarketplaceItems(props.marketplaceItems, "skill");
@@ -165,7 +161,7 @@ export function AgentInspector(props: AgentInspectorProps) {
   };
 
   return (
-    <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-background">
+    <aside className="flex h-full min-h-0 w-full min-w-0 flex-col border-l border-border bg-background">
       <header className="border-b border-border px-4 py-3">
         <div className="flex items-start gap-2.5">
           <Popover
@@ -376,12 +372,8 @@ export function AgentInspector(props: AgentInspectorProps) {
                     value={agent.providerInstanceId}
                     onValueChange={(value) => {
                       if (value === null) return;
-                      const next = props.providerOptions.find((option) => option.id === value);
-                      props.onUpdate({
-                        providerInstanceId: value,
-                        providerLabel: next?.label ?? agent.providerLabel,
-                        model: next?.models[0] ?? agent.model,
-                      });
+                      const patch = providerSwitchPatch(agent, value, props.providerOptions);
+                      if (patch !== null) props.onUpdate(patch);
                     }}
                   >
                     <SelectTrigger size="sm">
@@ -398,11 +390,9 @@ export function AgentInspector(props: AgentInspectorProps) {
                 </Field>
                 <Field label={gt("Model")}>
                   <ModelPicker
-                    models={
-                      props.providerOptions.find((option) => option.id === agent.providerInstanceId)
-                        ?.models ?? []
-                    }
+                    models={provider?.models ?? []}
                     value={agent.model}
+                    placeholder={gt("Choose a model.")}
                     onChange={(model) => props.onUpdate({ model })}
                     ariaLabel={gt("Model")}
                   />

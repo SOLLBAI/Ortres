@@ -13,7 +13,7 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, useId } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
@@ -34,6 +34,7 @@ import { AgentInspector } from "./AgentInspector";
 import { AvatarPicker } from "./AvatarPicker";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
+import { modelLabelForSlug } from "./agentModelLabels";
 import { AGENT_STATUS_TONES } from "./types";
 import type {
   WorkspaceAgent,
@@ -57,7 +58,7 @@ const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
 
 function removalBlockMessage(block: RemoveAgentFromTeamBlock, gt: (text: string) => string) {
   if (block === "is-manager") {
-    return gt("Assign the team leader or deputy role to another member first.");
+    return gt("Assign the team leader or manager role to another member first.");
   }
   if (block === "team-has-tasks" || block === "team-active") {
     return gt("The team is working. Stop it before removing members.");
@@ -104,7 +105,7 @@ function MemberRow({
             ) : isDeputy ? (
               <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
                 <ShieldIcon className="size-2.5" />
-                <T>Deputy</T>
+                <T>Manager</T>
               </span>
             ) : null}
           </span>
@@ -158,6 +159,7 @@ export function TeamOverview({
   onUpdateGroup,
   onAddMembers,
   onDesignWorkflow,
+  workflowLockReason = null,
   onDissolveTeam,
   onRemoveFromTeam,
   onDelete,
@@ -185,6 +187,8 @@ export function TeamOverview({
   onAddMembers?: (() => void) | undefined;
   /** Opens the drag-and-drop workflow designer for this team. */
   onDesignWorkflow?: (() => void) | undefined;
+  /** Why the workflow cannot be edited while the team works; null when it can. */
+  workflowLockReason?: string | null;
   /** Disbands this team; its agents stay in the workspace as specialists. */
   onDissolveTeam?: (() => void) | undefined;
   /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
@@ -196,6 +200,7 @@ export function TeamOverview({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const workflowLockId = useId();
   const confirmRemoveFromTeam = (member: WorkspaceAgent) => {
     const confirmation = requestConfirmDialog(
       gt(
@@ -354,7 +359,12 @@ export function TeamOverview({
               <>
                 <span className="truncate">{agent?.providerLabel}</span>
                 <span aria-hidden>•</span>
-                <span className="truncate">{agent?.model || agent?.harness}</span>
+                <span className="truncate">
+                  {agent
+                    ? modelLabelForSlug(providerOptions, agent.providerInstanceId, agent.model) ||
+                      agent.harness
+                    : null}
+                </span>
               </>
             )}
           </div>
@@ -465,10 +475,28 @@ export function TeamOverview({
             ) : (
               <div className="space-y-3 px-2 pb-3">
                 {readOnly || onDesignWorkflow === undefined ? null : (
-                  <Button size="sm" variant="outline" className="w-full" onClick={onDesignWorkflow}>
-                    <WorkflowIcon className="size-3.5" />
-                    <T>Design workflow</T>
-                  </Button>
+                  <div className="space-y-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full"
+                      disabled={workflowLockReason !== null}
+                      aria-describedby={workflowLockReason === null ? undefined : workflowLockId}
+                      title={workflowLockReason === null ? undefined : messages(workflowLockReason)}
+                      onClick={onDesignWorkflow}
+                    >
+                      <WorkflowIcon className="size-3.5" />
+                      <T>Design workflow</T>
+                    </Button>
+                    {workflowLockReason === null ? null : (
+                      <p
+                        id={workflowLockId}
+                        className="px-1 text-3xs leading-relaxed text-muted-foreground"
+                      >
+                        {messages(workflowLockReason)}
+                      </p>
+                    )}
+                  </div>
                 )}
                 <div className="space-y-1">
                   {edges.map((edge) => {

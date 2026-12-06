@@ -162,6 +162,12 @@ export function continueTurnText(input: {
   readonly workSoFar: string;
   readonly newSession: boolean;
 }): string {
+  if (!input.newSession && input.status === UNFINISHED_STATUS.notPushed) {
+    return [
+      "[Your task asks you to add, commit and push, and your last reply does not say you pushed]",
+      "Finish that now: stage your changes, commit them and push the branch the task names. Reply with the branch and commit.",
+    ].join("\n");
+  }
   if (!input.newSession) {
     return [
       `[Your last run stopped before finishing (${input.status})]`,
@@ -174,4 +180,64 @@ export function continueTurnText(input: {
     `What was done so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
     "Continue from there and finish it. Reply with the result only.",
   ].join("\n\n");
+}
+
+/**
+ * Statuses for a run that ended normally but left the task unfinished. They are not the harness's
+ * own statuses; the team uses them to tell the member to continue.
+ */
+export const UNFINISHED_STATUS = {
+  cutOff: "cut off",
+  notPushed: "not pushed",
+} as const;
+
+// Tool-call markup a model wrote as text. The harness never ran it, and the turn ended there.
+const RAW_TOOL_CALL = /<\/?tool_call>|<parameter=|<function=|<\/?invoke\b|<\|tool_call|<tool_use>/i;
+// A reply that only says what comes next ("I'll explore the relevant source files first.").
+const NEXT_STEP_ONLY =
+  /^(?:i'll|i will|i'm going to|let me|let's|now(?:,)? (?:i'll|let me)|next(?:,)? i'll|first(?:,)? i'll|running|checking|tôi sẽ|để tôi)\b/i;
+const NEXT_STEP_MAX_LENGTH = 400;
+const ASKS_TO_PUSH = /\bpush\b|đẩy lên/i;
+const SAYS_PUSHED = /\bpush(?:ed|ing)?\b|đã đẩy/i;
+
+/**
+ * Why a member's answer to its task looks unfinished, or null when it looks done:
+ * - `cut off`: the reply is empty, ends inside tool-call markup the harness never ran, or only says
+ *   what the member will do next. Unstable providers end turns like this.
+ * - `not pushed`: the task asks for a push and the reply never mentions pushing.
+ */
+export function unfinishedReason(input: {
+  readonly task: string;
+  readonly reply: string;
+}): (typeof UNFINISHED_STATUS)[keyof typeof UNFINISHED_STATUS] | null {
+  const reply = input.reply.trim();
+  if (
+    reply.length === 0 ||
+    RAW_TOOL_CALL.test(reply) ||
+    (reply.length <= NEXT_STEP_MAX_LENGTH && NEXT_STEP_ONLY.test(reply))
+  ) {
+    return UNFINISHED_STATUS.cutOff;
+  }
+  if (ASKS_TO_PUSH.test(input.task) && !SAYS_PUSHED.test(reply)) return UNFINISHED_STATUS.notPushed;
+  return null;
+}
+
+/**
+ * Whether a member that finished its turn with the task unfinished is told to continue: only for
+ * a handed-out task, as many times as the team's "Tell it to continue" setting allows (shared with
+ * stopped runs), and not after it was moved to a backup model.
+ */
+export function shouldNudgeUnfinished(
+  group: WorkspaceGroup,
+  request: Pick<
+    WorkspaceGroupRequest,
+    "handoffTaskId" | "attempt" | "triedModels" | "stopRequested"
+  >,
+): boolean {
+  return (
+    request.handoffTaskId !== undefined &&
+    request.stopRequested !== true &&
+    request.triedModels === undefined &&
+    (request.attempt ?? 0) < managerSettings(group).retryStopped
+  );
 }

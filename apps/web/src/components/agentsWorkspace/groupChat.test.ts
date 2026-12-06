@@ -4,7 +4,9 @@ import { msg } from "gt-react";
 
 import {
   finalizeGroupRequests,
+  inboxTurn,
   isGroupVisibleMessage,
+  latestSessionStep,
   sessionTurnOutcome,
   sessionTurnText,
   settleGroupRequest,
@@ -309,6 +311,78 @@ describe("session-backed group requests", () => {
       }),
     ).toBe(settled);
   });
+
+  it("posts one take-over note and no agent message for a stopped hand-off", () => {
+    const worker = { ...agent(), id: "worker", name: "Worker" } as WorkspaceAgent;
+    const base: AgentsWorkspaceState = {
+      ...state(),
+      agents: [agent(), worker],
+      tasks: [
+        {
+          id: "task-1",
+          agentId: "worker",
+          title: "Do the work",
+          status: "running" as const,
+          progress: 0,
+          startedAt: AT,
+          finishedAt: null,
+          result: "",
+          assignedBy: "backend",
+        },
+      ],
+    };
+    const started = startGroupRequest(base, {
+      groupId: "team",
+      agentId: "worker",
+      text: "Do the work",
+      requestId: "req-2",
+      at: AT,
+      handoff: { fromAgentId: "backend", taskId: "task-1" },
+    });
+    let nextId = 0;
+    const settled = settleGroupRequest(started, {
+      requestId: "req-2",
+      succeeded: false,
+      status: "out_of_quota",
+      text: "",
+      workSoFar: "Half done.",
+      at: LATER,
+      newId: () => `settle-2-${nextId++}`,
+    });
+    const log = settled.messages.team ?? [];
+    expect(log.filter((message) => message.final === true)).toEqual([]);
+    const systems = log.filter((message) => message.role === "system");
+    expect(systems).toHaveLength(1);
+    expect(systems[0]?.text).toContain("takes over its work");
+    expect(settled.tasks.find((task) => task.id === "task-1")).toMatchObject({
+      status: "stopped",
+      result: "",
+      workSoFar: "Half done.",
+    });
+  });
+  it("posts one stopped note and keeps partial work out of the answer and task result", () => {
+    let nextId = 0;
+    const settled = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "cancelled",
+      text: "",
+      workSoFar: "I'll explore the relevant source files first.",
+      at: LATER,
+      newId: () => `settle-${nextId++}`,
+    });
+    const log = settled.messages.team ?? [];
+    expect(log.filter((message) => message.final === true)).toEqual([]);
+    const systems = log.filter((message) => message.role === "system");
+    expect(systems).toHaveLength(1);
+    expect(systems[0]?.text).toContain("stopped before finishing (cancelled)");
+    expect(settled.tasks[0]).toMatchObject({
+      status: "stopped",
+      result: "",
+      workSoFar: "I'll explore the relevant source files first.",
+    });
+    expect(settled.groupRequests?.[0]?.status).toBe("failed");
+  });
 });
 
 describe("deputy workflows", () => {
@@ -378,6 +452,30 @@ describe("team context cost", () => {
     target,
     kind: "delegation" as const,
     condition: "always" as const,
+  });
+
+  it("lists the members' open tasks to the manager, but not the message it is answering", () => {
+    const task = (id: string, agentId: string, title: string) => ({
+      id,
+      agentId,
+      title,
+      status: "running" as const,
+      progress: 0,
+      startedAt: "2026-12-05T00:00:00.000Z",
+      finishedAt: null,
+      result: "",
+    });
+    const turn = sessionTurnText({
+      agent: lead,
+      group: { ...group(), deputyId: "lead" },
+      members: [two],
+      edges: [edge("lead", "two")],
+      tasks: [task("t1", "lead", "update every system prompt"), task("t2", "two", "fix the login")],
+      text: "update every system prompt",
+      firstTurn: true,
+    });
+    expect(turn.text).toContain("- fix the login -> @2 (running)");
+    expect(turn.text).not.toContain("-> @1");
   });
 
   it("leaves members' prompts out of the workflow it sends", () => {
@@ -627,28 +725,34 @@ describe("sessionTurnOutcome", () => {
     expect(outcome([silentCall("completed", "run-0")])).toMatchObject({ silent: false });
   });
 
-  it("ends a run that keeps calling team_silent, as a silent answer", () => {
-    const silentCall = () => ({
+  it("ends a run at its first team_silent call, while the server still holds the answer", () => {
+    const silentCall = (status: string) => ({
       runId: "run-1",
       type: "dynamic_tool",
-      status: "completed",
+      status,
       toolName: "t3-code_team_silent",
       input: {},
     });
-    const view = (calls: number) => ({
+    const view = (calls: ReadonlyArray<ReturnType<typeof silentCall>>) => ({
       runs: [run("running")],
       messages: [reply("Nothing needs the user yet.")],
-      turnItems: Array.from({ length: calls }, silentCall),
+      turnItems: calls,
     });
-    // One call: the run may still be finishing its turn.
-    expect(sessionTurnOutcome(view(1), "turn-msg-1")).toEqual({ kind: "pending" });
-    expect(sessionTurnOutcome(view(2), "turn-msg-1")).toEqual({
+    const ended = {
       kind: "answered",
       text: "Nothing needs the user yet.",
       handoffs: [],
       silent: true,
       queueOps: [],
       stopRun: true,
+    };
+    // From a real run: the harness asked the model again after each call, and it wrote the same
+    // note and called team_silent again 1-5 minutes later, on every wake.
+    expect(sessionTurnOutcome(view([silentCall("inProgress")]), "turn-msg-1")).toEqual(ended);
+    expect(sessionTurnOutcome(view([silentCall("completed")]), "turn-msg-1")).toEqual(ended);
+    // A call the server refused does not end the turn.
+    expect(sessionTurnOutcome(view([silentCall("failed")]), "turn-msg-1")).toEqual({
+      kind: "pending",
     });
   });
 
@@ -685,6 +789,48 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       stopRun: true,
+    });
+  });
+
+  it("follows the run a server restart continued in place of the cancelled one", () => {
+    const view = {
+      runs: [
+        { id: "run-1", userMessageId: "turn-msg-1", status: "cancelled" },
+        {
+          id: "run-2",
+          userMessageId: "message:restart-continuation:run-1",
+          status: "completed",
+        },
+      ],
+      messages: [{ runId: "run-2", role: "assistant", text: "Pushed #210.", streaming: false }],
+    };
+    expect(sessionTurnOutcome(view, "turn-msg-1")).toMatchObject({
+      kind: "answered",
+      text: "Pushed #210.",
+    });
+    const stillGoing = { ...view, runs: [view.runs[0]!, { ...view.runs[1]!, status: "running" }] };
+    expect(sessionTurnOutcome(stillGoing, "turn-msg-1")).toEqual({ kind: "pending" });
+  });
+
+  it("reports a message waiting in the queue, held or behind another run", () => {
+    const queued = (queueHeld: boolean, other: string) => ({
+      runs: [
+        { id: "run-0", userMessageId: "earlier", status: other },
+        { id: "run-1", userMessageId: "turn-msg-1", status: "queued", queueHeld },
+      ],
+      messages: [],
+    });
+    expect(sessionTurnOutcome(queued(true, "completed"), "turn-msg-1")).toEqual({
+      kind: "queued",
+      runId: "run-1",
+      held: true,
+      busy: false,
+    });
+    expect(sessionTurnOutcome(queued(false, "running"), "turn-msg-1")).toEqual({
+      kind: "queued",
+      runId: "run-1",
+      held: false,
+      busy: true,
     });
   });
 
@@ -851,5 +997,134 @@ describe("sessionTurnText", () => {
     });
     expect(turn.text).toContain("Your instructions:\nOwn the plan.");
     expect(turn.text).not.toContain("Decide almost everything yourself");
+  });
+});
+
+describe("latestSessionStep", () => {
+  it("shows the newest run's latest tool step and how many it took", () => {
+    const step = latestSessionStep({
+      turnItems: [
+        { runId: "run-1", type: "command_execution", title: "pnpm test" },
+        { runId: "run-2", type: "reasoning", title: null },
+        { runId: "run-2", type: "command_execution", title: "git merge  fix/a" },
+        { runId: "run-2", type: "dynamic_tool", title: null, toolName: "t3-code_t3_task_update" },
+      ],
+    });
+    expect(step).toEqual({ label: "t3_task_update", count: 2 });
+  });
+
+  it("uses a step's title, and shows nothing before the first tool step", () => {
+    expect(
+      latestSessionStep({
+        turnItems: [{ runId: "run-1", type: "command_execution", title: "git merge  fix/a" }],
+      }),
+    ).toEqual({ label: "git merge fix/a", count: 1 });
+    expect(latestSessionStep({ turnItems: [{ runId: "run-1", type: "reasoning" }] })).toBe(null);
+  });
+});
+
+describe("handing the same task out twice", () => {
+  it("refuses a hand-off to a member that is already working", () => {
+    const worker = { ...agent(), id: "worker", name: "Worker", groupId: "team" };
+    const managerRoom = startedState();
+    const team: AgentsWorkspaceState = {
+      ...managerRoom,
+      agents: [managerRoom.agents[0]!, worker],
+    };
+    const busy = startGroupRequest(team, {
+      groupId: "team",
+      agentId: "worker",
+      text: "Fix the login form",
+      requestId: "req-worker",
+      at: AT,
+    });
+    const settled = settleGroupRequest(busy, {
+      requestId: "req-1",
+      succeeded: true,
+      text: ["Handing this out.", "```tasks", "@Worker: Do it again", "```"].join("\n"),
+      at: LATER,
+      newId: () => "final-1",
+    });
+    // Its session does not get a second request: the member's one is still the only one running.
+    expect(settled.groupRequests?.filter((request) => request.agentId === "worker")).toHaveLength(
+      1,
+    );
+    expect(settled.tasks.some((task) => task.assignedBy === "backend")).toBe(false);
+    // The reply it already owes is what the note points at instead.
+    const notes = (settled.messages.team ?? []).filter((message) => message.role === "system");
+    expect(workspaceMessageText(notes.at(-1)!.text)).toContain("still working on");
+    expect(workspaceMessageText(notes.at(-1)!.text)).toContain("Fix the login form");
+  });
+
+  it("sends the final summary once, not again for a late reply", () => {
+    const worker = { ...agent(), id: "worker", name: "Worker", groupId: "team" };
+    const handOut = settleGroupRequest(
+      { ...startedState(), agents: [agent(), worker] },
+      {
+        requestId: "req-1",
+        succeeded: true,
+        text: ["Handing this out.", "```tasks", "@Worker: Fix the login form", "```"].join("\n"),
+        at: LATER,
+        newId: () => "final-1",
+      },
+    );
+    const handedTask = handOut.tasks.find((task) => task.assignedBy === "backend")!;
+    const working = startGroupRequest(handOut, {
+      groupId: "team",
+      agentId: "worker",
+      text: handedTask.title,
+      requestId: "req-worker",
+      at: LATER,
+      handoff: { fromAgentId: "backend", taskId: handedTask.id },
+    });
+    const answered = settleGroupRequest(working, {
+      requestId: "req-worker",
+      succeeded: true,
+      text: "Fixed the login form.",
+      at: LATER,
+      newId: () => "final-2",
+    });
+
+    // The one final summary, naming the tasks it reports.
+    const summary = inboxTurn(answered, "backend", "team");
+    expect(summary?.text).toContain("[Everyone you asked has replied]");
+    expect(summary?.reportsTaskIds).toEqual([handedTask.id]);
+
+    // That summary is the manager's turn; when its run ends a late reply is already waiting.
+    const running = startGroupRequest(answered, {
+      groupId: "team",
+      agentId: "backend",
+      text: summary!.text,
+      requestId: "req-summary",
+      at: LATER,
+      hidden: true,
+      reportsTaskIds: summary!.reportsTaskIds,
+    });
+    expect(running.agents.find((candidate) => candidate.id === "backend")?.reportedTaskIds).toEqual(
+      [handedTask.id],
+    );
+    const turnEnded = settleGroupRequest(running, {
+      requestId: "req-summary",
+      succeeded: true,
+      text: "All done.",
+      at: LATER,
+      newId: () => "final-3",
+    });
+    const lateReply = {
+      ...turnEnded,
+      agents: turnEnded.agents.map((candidate) =>
+        candidate.id === "backend"
+          ? {
+              ...candidate,
+              pendingReplies: [
+                ...(candidate.pendingReplies ?? []),
+                { fromName: "Worker", text: "The tests pass too." },
+              ],
+            }
+          : candidate,
+      ),
+    };
+    // The late reply is posted, but it does not wake the manager with the same summary again.
+    expect(inboxTurn(lateReply, "backend", "team")).toBeNull();
   });
 });

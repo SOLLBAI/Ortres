@@ -2,14 +2,16 @@
 import {
   Link2Icon,
   MaximizeIcon,
+  PanelRightCloseIcon,
+  PanelRightOpenIcon,
   UnlinkIcon,
   WaypointsIcon,
   XIcon,
   ZoomInIcon,
   ZoomOutIcon,
 } from "lucide-react";
-import { T, useGT } from "gt-react";
-import { useEffect, useRef } from "react";
+import { T, useGT, useMessages } from "gt-react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -17,6 +19,7 @@ import { Textarea } from "../ui/textarea";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
 import { visibleWorkspaceState } from "./teamDeletion";
+import { teamWorkflowLockReason } from "./workflowLock";
 
 function ToolButton({
   active,
@@ -52,14 +55,27 @@ function ToolButton({
  */
 export function LegacyWorkflowDesigner() {
   const gt = useGT();
+  const messages = useMessages();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
-  const { workspace } = useAgentsWorkspaceContext();
+  const [promptOpen, setPromptOpen] = useState(true);
+  const { workspace, activeGroup, members, providerOptions } = useAgentsWorkspaceContext();
   const visibleState = visibleWorkspaceState(workspace.state);
   const hasSelection = visibleState.agents.some((agent) => workspace.selectedIds.has(agent.id));
+  const memberIds = new Set(members.map((member) => member.id));
+  const lockReason =
+    activeGroup === null
+      ? null
+      : teamWorkflowLockReason(
+          members,
+          visibleState.tasks.filter((task) => memberIds.has(task.agentId)),
+        );
+  const locked = lockReason !== null;
+  const lockText = lockReason === null ? null : messages(lockReason);
 
   // The designer edits the workflow, not the team: removing an agent here only drops its links.
   // Deleting a member stays an explicit action in its inspector or in Team Overview.
   const unlinkSelected = () => {
+    if (locked) return;
     const ids = new Set(workspace.selectedIds);
     if (ids.size === 0) return;
     workspace.setState((current) => ({
@@ -100,17 +116,22 @@ export function LegacyWorkflowDesigner() {
   }, [workspace, unlinkSelected]);
 
   return (
-    <div className="flex size-full min-h-0 overflow-hidden bg-background text-foreground">
+    <div className="relative flex size-full min-h-0 overflow-hidden bg-background text-foreground">
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex items-center gap-1 border-b border-border px-2 py-1">
           <ToolButton
-            active={workspace.connectMode}
+            active={workspace.connectMode && !locked}
+            disabled={locked}
             label={gt("Connect")}
             onClick={() => workspace.setConnectMode(!workspace.connectMode)}
           >
             <Link2Icon className="size-3.5" />
           </ToolButton>
-          <ToolButton label={gt("Unlink")} disabled={!hasSelection} onClick={unlinkSelected}>
+          <ToolButton
+            label={gt("Unlink")}
+            disabled={locked || !hasSelection}
+            onClick={unlinkSelected}
+          >
             <UnlinkIcon className="size-3.5" />
           </ToolButton>
           <ToolButton
@@ -120,10 +141,24 @@ export function LegacyWorkflowDesigner() {
           >
             <WaypointsIcon className="size-3.5" />
           </ToolButton>
+          {workspace.activeAgent === null ? null : (
+            <ToolButton
+              active={promptOpen}
+              label={promptOpen ? gt("Hide agent panel") : gt("Show agent panel")}
+              onClick={() => setPromptOpen(!promptOpen)}
+            >
+              {promptOpen ? (
+                <PanelRightCloseIcon className="size-3.5" />
+              ) : (
+                <PanelRightOpenIcon className="size-3.5" />
+              )}
+            </ToolButton>
+          )}
           <span className="ms-2 truncate text-3xs text-muted-foreground">
-            {workspace.connectMode
-              ? gt("Drag from one agent to another to link them.")
-              : gt("Drag to move · click a link to remove it")}
+            {lockText ??
+              (workspace.connectMode
+                ? gt("Drag from one agent to another to link them.")
+                : gt("Drag to move · click a link to remove it"))}
           </span>
           <span className="ms-auto flex items-center gap-0.5">
             <ToolButton label={gt("Fit")} onClick={() => canvasRef.current?.fit()}>
@@ -144,17 +179,19 @@ export function LegacyWorkflowDesigner() {
         <AgentCanvas
           ref={canvasRef}
           state={visibleState}
+          providerOptions={providerOptions}
           selectedIds={workspace.selectedIds}
           activeAgentId={workspace.activeAgentId}
-          connectMode={workspace.connectMode}
+          connectMode={locked ? false : workspace.connectMode}
           dependenciesOnly={workspace.showDependenciesOnly}
           onClearSelection={() => workspace.selectOnly(null)}
           onConnect={(source, target) => {
+            if (locked) return;
             if (source.length > 0 && target.length > 0) {
               workspace.addEdge(source, target, "delegation");
             }
           }}
-          onDeleteEdge={workspace.removeEdge}
+          onDeleteEdge={locked ? () => {} : workspace.removeEdge}
           onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
           onOpenAgent={(id) => {
             workspace.selectOnly(id);
@@ -168,7 +205,7 @@ export function LegacyWorkflowDesigner() {
           }}
         />
       </main>
-      {workspace.activeAgent === null ? null : (
+      {workspace.activeAgent === null || !promptOpen ? null : (
         <AgentPromptPanel
           key={workspace.activeAgent.id}
           name={workspace.activeAgent.name}
@@ -205,7 +242,7 @@ function AgentPromptPanel({
 }) {
   const gt = useGT();
   return (
-    <aside className="flex w-72 shrink-0 flex-col gap-3 border-s border-border bg-background p-3">
+    <aside className="flex w-72 shrink-0 flex-col gap-3 border-s border-border bg-background p-3 max-sm:absolute max-sm:top-10 max-sm:bottom-0 max-sm:end-0 max-sm:z-10 max-sm:shadow-xl">
       <div className="flex items-center justify-between gap-2">
         <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
           <T>Agent instructions</T>
@@ -239,7 +276,7 @@ function AgentPromptPanel({
           className="min-h-40 flex-1 text-xs leading-relaxed"
           value={instructions}
           placeholder={gt(
-            "What this agent owns, how it works, and what it hands back. The deputy can also write this for you.",
+            "What this agent owns, how it works, and what it hands back. The manager can also write this for you.",
           )}
           onChange={(event) => onChange({ instructions: event.currentTarget.value })}
         />

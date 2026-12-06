@@ -73,12 +73,15 @@ export function useNavigateToMainApp() {
   return () => navigate({ href: mainAppHref ?? "/" });
 }
 
-/** Leaves Settings or Usage for the page that opened it. */
-export function useCloseAppModal() {
+/**
+ * Leaves Settings or Usage for the page that opened it. `fallbackHref` is where a modal whose
+ * opening page was never recorded lands, like `/agents` for a create frame opened by direct URL.
+ */
+export function useCloseAppModal(fallbackHref?: string) {
   const navigate = useNavigate();
   const router = useRouter();
   return () => {
-    const href = appModalReturnHref ?? mainAppHref ?? "/";
+    const href = appModalReturnHref ?? mainAppHref ?? fallbackHref ?? "/";
     const returnIndex = appModalReturnHistoryIndex ?? 0;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Stepping back past this document's first entry reloads the page. Written as a negated

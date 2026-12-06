@@ -3,10 +3,83 @@ import { msg } from "gt-react";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { createAgent, roleTemplates } from "./workspaceData";
 
+/** A model the picker shows by a friendly label while the agent stores its slug. */
+export interface AgentModelOption {
+  readonly slug: string;
+  readonly name: string;
+  readonly shortName?: string | undefined;
+  readonly subProvider?: string | undefined;
+  readonly aliases?: ReadonlyArray<string> | undefined;
+  readonly isCustom?: boolean | undefined;
+  readonly isUnavailable?: boolean | undefined;
+}
+
 export interface ProviderOption {
   readonly id: string;
   readonly label: string;
-  readonly models: ReadonlyArray<string>;
+  readonly models: ReadonlyArray<AgentModelOption>;
+}
+
+function defaultModelSlug(provider: ProviderOption | undefined): string {
+  return provider?.models[0]?.slug ?? "";
+}
+
+function providerHasModel(provider: ProviderOption, slug: string): boolean {
+  return provider.models.some((model) => model.slug === slug);
+}
+
+/**
+ * Keeps the model across a provider switch only when the new provider offers the same model,
+ * by slug or by the label the old provider showed. Never falls back to list order.
+ */
+export function modelAfterProviderSwitch(
+  previousProvider: ProviderOption | undefined,
+  nextProvider: ProviderOption | undefined,
+  currentModel: string,
+): string {
+  if (nextProvider === undefined || currentModel.trim().length === 0) return "";
+  const previousModel = previousProvider?.models.find((model) => model.slug === currentModel);
+  const names = new Set(
+    [currentModel, previousModel?.name, previousModel?.shortName].filter(
+      (name): name is string => name !== undefined && name.length > 0,
+    ),
+  );
+  const match = nextProvider.models.find(
+    (model) =>
+      names.has(model.slug) ||
+      names.has(model.name) ||
+      (model.shortName !== undefined && names.has(model.shortName)) ||
+      model.aliases?.some((alias) => names.has(alias)) === true,
+  );
+  return match?.slug ?? "";
+}
+
+/** The fields a provider switch changes: never the first model, and the harness follows. */
+export function providerSwitchPatch(
+  current: {
+    readonly providerInstanceId: string;
+    readonly providerLabel: string;
+    readonly model: string;
+    readonly harness: string;
+  },
+  nextProviderId: string,
+  providerOptions: ReadonlyArray<ProviderOption>,
+): {
+  providerInstanceId: string;
+  providerLabel: string;
+  model: string;
+  harness: string;
+} | null {
+  if (nextProviderId === current.providerInstanceId) return null;
+  const next = providerOptions.find((option) => option.id === nextProviderId);
+  if (next === undefined) return null;
+  const previous = providerOptions.find((option) => option.id === current.providerInstanceId);
+  return {
+    providerInstanceId: next.id,
+    providerLabel: next.label,
+    model: modelAfterProviderSwitch(previous, next, current.model),
+    harness: next.label,
+  };
 }
 
 export interface AgentDraft {
@@ -52,7 +125,7 @@ export function agentDraftIssues(
   const provider = providerOptions.find((option) => option.id === draft.providerInstanceId);
   if (provider === undefined) {
     issues.push("provider", "model");
-  } else if (!provider.models.includes(draft.model)) {
+  } else if (!providerHasModel(provider, draft.model)) {
     issues.push("model");
   }
   return issues;
@@ -69,7 +142,7 @@ export function adoptDefaultProvider(
     ...draft,
     providerInstanceId: first.id,
     providerLabel: first.label,
-    model: draft.model || first.models[0] || "",
+    model: draft.model || defaultModelSlug(first),
   };
 }
 
@@ -87,7 +160,7 @@ export function initialAgentDraft(
     color: ROLE_COLORS[0]!,
     providerInstanceId: defaultProvider?.id ?? "",
     providerLabel: defaultProvider?.label ?? msg("Default provider"),
-    model: defaultProvider?.models[0] ?? "",
+    model: defaultModelSlug(defaultProvider),
     harness: "ACP",
     tools: roleTemplates[0]!.tools.join(", "),
     skills: "",

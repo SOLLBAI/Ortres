@@ -39,7 +39,7 @@ export function AddTeamMembersDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   teamName: string;
-  /** Agents that are not in this team yet. */
+  /** Agents that can still join a team: standalone ones, not in any team. */
   agents: ReadonlyArray<WorkspaceAgent>;
   providerOptions: ReadonlyArray<ProviderOption>;
   onAdd: (members: ReadonlyArray<TeamMemberEntry>) => void;
@@ -70,7 +70,7 @@ export function AddTeamMembersDialog({
         <DialogHeader>
           <DialogTitle>{gt("Add agents to {team}", { team: teamName })}</DialogTitle>
           <DialogDescription>
-            <T>New members report to the team's deputy. Roles, skills and MCP can be set later.</T>
+            <T>New members report to the team's manager. Roles, skills and MCP can be set later.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -181,7 +181,7 @@ export function WorkflowDesignerDialog({
     <>
       <Dialog open={open} onOpenChange={requestOpenChange}>
         <DialogPopup
-          variant="work-window-compact"
+          variant="work-window-large"
           bottomStickOnMobile={false}
           className="flex flex-col"
         >

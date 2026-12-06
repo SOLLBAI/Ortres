@@ -229,9 +229,12 @@ function confirmThreadDeletion(
   if (!checkThreadOperationPermission(thread, actionFailureTitle("delete"))) return;
   const title = m(msg("Delete thread?"));
   const message = m(
-    msg("“{title}” will be permanently deleted, including its terminal history.", {
-      title: thread.title,
-    }),
+    msg(
+      "“{title}” will be permanently deleted, including its terminal history and harness session state. Its worktree is deleted when worktree cleanup allows.",
+      {
+        title: thread.title,
+      },
+    ),
   );
   Dialog.confirm({
     title,

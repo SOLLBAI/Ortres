@@ -7,8 +7,30 @@ import { IsoDateTime, ProjectId } from "./baseSchemas.ts";
  * browser can hand the whole team graph to the server atomically; future team
  * tools can normalize rows out of it without changing the client contract.
  */
+/**
+ * A bounded page of one conversation's messages, read from the same workspace document. The
+ * Agents workspace sends only the latest messages on open; older pages are fetched when read.
+ */
+export const TeamWorkspaceMessagesWindow = Schema.Struct({
+  conversationId: Schema.String,
+  /** Return the messages just before this message id; omit for the latest page. */
+  before: Schema.optional(Schema.String),
+  limit: Schema.Number.check(Schema.isBetween({ minimum: 1, maximum: 500 })),
+});
+export type TeamWorkspaceMessagesWindow = typeof TeamWorkspaceMessagesWindow.Type;
+
 export const TeamWorkspaceGetInput = Schema.Struct({
   projectId: ProjectId,
+  /**
+   * Keep at most this many messages per conversation in the returned snapshot, so opening the
+   * workspace does not download a long conversation's whole history. Omit for the full document
+   * (the server's own team tools read it that way).
+   */
+  messagesPerConversation: Schema.optional(
+    Schema.Number.check(Schema.isBetween({ minimum: 1, maximum: 500 })),
+  ),
+  /** Return only one conversation's page of messages in the snapshot (older-history paging). */
+  messagesWindow: Schema.optional(TeamWorkspaceMessagesWindow),
 });
 export type TeamWorkspaceGetInput = typeof TeamWorkspaceGetInput.Type;
 
@@ -22,6 +44,11 @@ export type TeamWorkspaceSaveInput = typeof TeamWorkspaceSaveInput.Type;
 export const TeamWorkspaceResult = Schema.Struct({
   state: Schema.NullOr(Schema.String),
   updatedAt: Schema.NullOr(IsoDateTime),
+  /**
+   * Conversations whose returned messages are a bounded tail: older messages exist on the server
+   * and can be read with a `messagesWindow` request.
+   */
+  olderMessages: Schema.optional(Schema.Array(Schema.String)),
 });
 export type TeamWorkspaceResult = typeof TeamWorkspaceResult.Type;
 

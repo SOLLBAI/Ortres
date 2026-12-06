@@ -57,7 +57,17 @@ describe("normalizeDeputy", () => {
 
 describe("buildTeamFromDraft", () => {
   it("makes the user the leader and routes the team through the AI deputy", () => {
-    const existing = createAgent({ name: "Reviewer", role: "QA Engineer", harness: "Claude Code" });
+    const existing = {
+      ...createAgent({ name: "Reviewer", role: "QA Engineer", harness: "Claude Code" }),
+      threadId: "thread-1",
+      sessionRosterKey: "roster-1",
+      sessionTagged: true,
+      worktreeRemoved: true,
+      pendingReplies: [{ fromName: "Deputy", text: "Old request" }],
+      profileId: "reviewer",
+      worktree: "/tmp/reviewer",
+      artifacts: ["report.md"],
+    };
     const deputy = harness("Coordinator", 0);
     const team = buildTeamFromDraft(
       draft({
@@ -76,6 +86,15 @@ describe("buildTeamFromDraft", () => {
     // Existing agents join as copies so their own conversation stays intact.
     expect(copied.id).not.toBe(existing.id);
     expect(copied.parentId).toBe(deputyId);
+    // A copy must not share the standalone agent's session, saved profile or worktree.
+    expect(copied.threadId).toBeUndefined();
+    expect(copied.sessionRosterKey).toBeUndefined();
+    expect(copied.sessionTagged).toBeUndefined();
+    expect(copied.worktreeRemoved).toBeUndefined();
+    expect(copied.pendingReplies).toBeUndefined();
+    expect(copied.profileId).toBeUndefined();
+    expect(copied.worktree).toBe("");
+    expect(copied.artifacts).toEqual([]);
     const created = agents.find((agent) => agent.id === deputyId)!;
     expect(created.role).toBe("Deputy");
     expect(copied.role).toBe("QA Engineer");

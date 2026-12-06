@@ -81,3 +81,71 @@ it("groups the deputy's tasks by status, filters them and folds answers", async 
   await expect.element(page.getByText("Review the landing page code")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: /@2/ }));
 });
+
+it("has a Queue tab that lists waiting work in dispatch order and lets the user edit it", async () => {
+  const deputy = createAgent({ name: "1" });
+  const two = createAgent({ name: "2" });
+  const three = createAgent({ name: "3" });
+  const base = {
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: deputy.id,
+  } as const;
+  const onQueueOps = vi.fn();
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[
+          {
+            ...base,
+            id: "q1",
+            agentId: deputy.id,
+            title: "Write the API",
+            status: "queued",
+            queue: { groupId: "team-a", key: "api" },
+          },
+          {
+            ...base,
+            id: "q2",
+            agentId: deputy.id,
+            title: "Fix the login bug",
+            status: "queued",
+            queue: { groupId: "team-a", key: "hot", urgent: true },
+          },
+          {
+            ...base,
+            id: "r1",
+            agentId: two.id,
+            title: "Working now",
+            status: "running",
+          },
+        ]}
+        members={[deputy, two, three]}
+        deputyName="1"
+        managerId={deputy.id}
+        onSendTask={vi.fn()}
+        onQueueOps={onQueueOps}
+      />
+    </div>,
+  );
+
+  await userEvent.click(screen.getByRole("tab", { name: /Queue/ }));
+  await expect.element(screen.getByText("Fix the login bug")).toBeVisible();
+  await expect.element(screen.getByText("Write the API")).toBeVisible();
+  await expect.element(screen.getByText("Working now")).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Make hot urgent" }));
+  expect(onQueueOps).toHaveBeenCalledWith([{ kind: "edit", key: "hot", urgent: false }]);
+
+  await userEvent.type(screen.getByLabelText("Queue task"), "Ship the release notes");
+  await userEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(onQueueOps).toHaveBeenCalledWith([
+    expect.objectContaining({
+      kind: "add",
+      key: "ship-the-release-notes",
+      task: "Ship the release notes",
+    }),
+  ]);
+});

@@ -10,8 +10,15 @@ import { createAgent } from "./workspaceData";
 // The panel is 340px; the marketplace contract is large, so fixtures carry only what is read.
 const LONG_MODEL = "tokenrouter/deepseek/deepseek-v4.1-flash-reasoning-experimental";
 const PROVIDER_OPTIONS = [
-  { id: "p1", label: "Kilo", models: [LONG_MODEL, "sonnet/haiku"] },
-] as const;
+  {
+    id: "p1",
+    label: "Kilo",
+    models: [
+      { slug: LONG_MODEL, name: LONG_MODEL, isCustom: false },
+      { slug: "sonnet/haiku", name: "sonnet/haiku", isCustom: false },
+    ],
+  },
+];
 
 function marketplaceItem(
   input: Pick<MarketplaceItem, "id" | "name" | "category"> & {
@@ -188,4 +195,45 @@ it("offers the harness's tools, so a legacy tool still shows as a chip", async (
   await expect.element(page.getByRole("option", { name: "legacy-tool" })).toBeVisible();
   await userEvent.click(page.getByRole("option", { name: "terminal" }));
   await expect.element(page.getByRole("option", { name: "terminal" })).toBeVisible();
+});
+
+it("scrolls the settings body inside the details pane", async () => {
+  const container = document.createElement("div");
+  container.style.height = "320px";
+  container.style.width = "340px";
+
+  await using screen = await render(
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <AgentInspector
+          agent={createAgent({
+            name: "Backend",
+            role: "Specialist",
+            instructions: "Ship the API.",
+          })}
+          tab="settings"
+          providerOptions={[]}
+          marketplaceItems={[]}
+          tasks={[]}
+          onDelete={() => {}}
+          onTabChange={() => {}}
+          onUpdate={vi.fn()}
+        />
+      </div>
+    </div>,
+    { container },
+  );
+
+  const aside = screen.container.querySelector("aside");
+  expect(aside).not.toBeNull();
+  const scroller = aside!.querySelector<HTMLElement>(".overflow-y-auto");
+  expect(scroller).not.toBeNull();
+
+  // The aside has to take the pane's height instead of growing with its content,
+  // otherwise the settings body has nothing to scroll against.
+  expect(aside!.clientHeight).toBe(320);
+  expect(scroller!.clientHeight).toBeLessThan(scroller!.scrollHeight);
+
+  scroller!.scrollTop = scroller!.scrollHeight;
+  expect(scroller!.scrollTop).toBeGreaterThan(0);
 });

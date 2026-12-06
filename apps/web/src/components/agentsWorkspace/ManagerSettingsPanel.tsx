@@ -1,11 +1,13 @@
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, LockIcon, XIcon } from "lucide-react";
+import { CheckIcon, XIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { DeputyPolicyPicker } from "./DeputyPolicyPicker";
 import type { ProviderOption } from "./agentForm";
+import { modelLabelForSlug } from "./agentModelLabels";
 import {
   HANDOFF_LIMIT_CHOICES,
   MANAGER_BUILT_INS,
@@ -16,6 +18,8 @@ import {
 import { REPLY_DELAY_CHOICES } from "./replyBatching";
 
 const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
+const GROUP_LABEL_CLASS = "text-2xs font-semibold text-foreground";
+const HINT_CLASS = "text-xs leading-relaxed text-muted-foreground";
 
 function Choices<V extends number | string>({
   label,
@@ -53,9 +57,62 @@ function Choices<V extends number | string>({
   );
 }
 
+function ToggleRow({
+  title,
+  hint,
+  checked,
+  onChange,
+}: {
+  title: string;
+  hint: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="flex items-start justify-between gap-3">
+      <span className="min-w-0">
+        <span className="block text-xs font-medium">{title}</span>
+        <span className="block text-xs leading-relaxed text-muted-foreground">{hint}</span>
+      </span>
+      <Switch checked={checked} onCheckedChange={onChange} />
+    </label>
+  );
+}
+
+/** One box of related settings, with a heading, so the groups read apart. */
+function SettingsGroup({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="grid gap-3 rounded-xl border border-border bg-card/40 p-3">
+      <header className="grid gap-0.5">
+        <h4 className={GROUP_LABEL_CLASS}>{title}</h4>
+        {hint === undefined ? null : <p className={HINT_CLASS}>{hint}</p>}
+      </header>
+      <div className="grid gap-4 border-t border-border/60 pt-3">{children}</div>
+    </section>
+  );
+}
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-1.5">
+      <span className={LABEL_CLASS}>{label}</span>
+      {hint === undefined ? null : <p className={HINT_CLASS}>{hint}</p>}
+      {children}
+    </div>
+  );
+}
+
 /**
- * The manager's package: what it always does (read-only), and the settings this team can change.
- * Used when creating a team and from the team overview.
+ * The manager's package: what it always does (in a disclosure), and the settings this team can
+ * change, grouped by what they control. Used when creating a team and from the team overview.
  */
 export function ManagerSettingsPanel({
   value,
@@ -78,167 +135,125 @@ export function ManagerSettingsPanel({
         ? gt("{count} sec", { count: seconds })
         : gt("{count} min", { count: seconds / 60 });
   return (
-    <div className={cn("grid gap-4", disabled && "pointer-events-none opacity-60")}>
-      <section className="grid gap-1.5">
-        <span className={cn(LABEL_CLASS, "flex items-center gap-1")}>
-          <LockIcon className="size-3" />
-          <T>Built in</T>
-        </span>
-        <ul className="grid gap-1 rounded-lg border border-border bg-muted/30 p-2.5">
+    <div className={cn("grid gap-3", disabled && "pointer-events-none opacity-60")}>
+      <details className="rounded-lg border border-border bg-muted/30">
+        <summary className="cursor-pointer px-2.5 py-2 text-xs font-medium text-muted-foreground">
+          <T>What the manager always does</T>
+        </summary>
+        <ul className="grid gap-1 border-t border-border/60 p-2.5">
           {MANAGER_BUILT_INS.map((rule) => (
-            <li key={rule} className="flex items-start gap-1.5 text-3xs leading-relaxed">
+            <li key={rule} className="flex items-start gap-1.5 text-xs leading-relaxed">
               <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-foreground" />
               {messages(rule)}
             </li>
           ))}
         </ul>
-      </section>
+      </details>
 
-      <section className="grid gap-1.5">
-        <span className={LABEL_CLASS}>
-          <T>How much it decides before asking you</T>
-        </span>
-        <DeputyPolicyPicker
-          value={value.decidePolicy}
-          onChange={(decidePolicy) => onChange({ decidePolicy })}
-        />
-      </section>
-
-      <section className="grid gap-1.5">
-        <span className={LABEL_CLASS}>
-          <T>Reply after your last message</T>
-        </span>
-        <Choices
-          label={gt("Reply after your last message")}
-          value={value.replyDelaySeconds}
-          options={REPLY_DELAY_CHOICES}
-          onChange={(replyDelaySeconds) => onChange({ replyDelaySeconds })}
-          format={delayLabel}
-        />
-      </section>
-
-      <section className="grid gap-1.5">
-        <span className={LABEL_CLASS}>
-          <T>Hand-offs per message</T>
-        </span>
-        <Choices
-          label={gt("Hand-offs per message")}
-          value={value.handoffLimit}
-          options={HANDOFF_LIMIT_CHOICES}
-          onChange={(handoffLimit) => onChange({ handoffLimit })}
-          format={(count) => gt("Up to {count}", { count })}
-        />
-      </section>
-
-      <section className="grid gap-1.5">
-        <span className={LABEL_CLASS}>
-          <T>Wake the manager for queued tasks</T>
-        </span>
-        <span className="text-3xs leading-relaxed text-muted-foreground">
-          <T>
-            Free members take queued tasks on their own. Waking the manager more often lets it check
-            results and add work sooner, and costs more tokens.
-          </T>
-        </span>
-        <Choices
-          label={gt("Wake the manager for queued tasks")}
-          value={value.managerInvolvement}
-          options={MANAGER_INVOLVEMENT_CHOICES}
-          onChange={(managerInvolvement) => onChange({ managerInvolvement })}
-          format={(level) =>
-            level === "low"
-              ? gt("Only for problems and the end")
-              : level === "balanced"
-                ? gt("Also for reviews and a low queue")
-                : gt("For every reply")
-          }
-        />
-      </section>
-
-      <section className="grid gap-1.5">
-        <span className={LABEL_CLASS}>
-          <T>When a member stops mid-run</T>
-        </span>
-        <span className="text-3xs leading-relaxed text-muted-foreground">
-          <T>
-            First tell it to continue in its own session, then move it to a backup model, in order.
-            Only then does the manager take over.
-          </T>
-        </span>
-        <Choices
-          label={gt("Tell it to continue")}
-          value={value.retryStopped}
-          options={RETRY_STOPPED_CHOICES}
-          onChange={(retryStopped) => onChange({ retryStopped })}
-          format={(count) =>
-            count === 0
-              ? gt("Don't continue")
-              : gt("{count, plural, one {Continue once} other {Continue {count} times}}", {
-                  count,
-                })
-          }
-        />
-        <BackupModels
-          value={value.backupModels}
-          providers={providers}
-          onChange={(backupModels) => onChange({ backupModels })}
-        />
-      </section>
-
-      <label className="flex items-start justify-between gap-3">
-        <span className="min-w-0">
-          <span className="block text-xs font-medium">
-            <T>Take over when a member stops</T>
-          </span>
-          <span className="block text-3xs leading-relaxed text-muted-foreground">
-            <T>
-              If a member still cannot finish, the manager gets what it did so far and hands the
-              rest to someone else.
-            </T>
-          </span>
-        </span>
-        <Switch
-          checked={value.takeOverStopped}
-          onCheckedChange={(takeOverStopped) => onChange({ takeOverStopped })}
-        />
-      </label>
-
-      <label className="flex items-start justify-between gap-3">
-        <span className="min-w-0">
-          <span className="block text-xs font-medium">
-            <T>Require my approval</T>
-          </span>
-          <span className="block text-3xs leading-relaxed text-muted-foreground">
-            <T>
-              The manager's task plans and workflows wait for you on the Tasks tab before they are
-              applied.
-            </T>
-          </span>
-        </span>
-        <Switch
+      <SettingsGroup title={gt("Decisions")} hint={gt("How far the manager goes on its own.")}>
+        <Field label={gt("How much the manager decides before asking you")}>
+          <DeputyPolicyPicker
+            value={value.decidePolicy}
+            onChange={(decidePolicy) => onChange({ decidePolicy })}
+          />
+        </Field>
+        <ToggleRow
+          title={gt("Require my approval")}
+          hint={gt("Plans and workflows wait for you before they are applied.")}
           checked={value.requireApproval}
-          onCheckedChange={(requireApproval) => onChange({ requireApproval })}
+          onChange={(requireApproval) => onChange({ requireApproval })}
         />
-      </label>
+      </SettingsGroup>
 
-      <label className="flex items-start justify-between gap-3">
-        <span className="min-w-0">
-          <span className="block text-xs font-medium">
-            <T>Each member works in its own git worktree</T>
-          </span>
-          <span className="block text-3xs leading-relaxed text-muted-foreground">
-            <T>
-              Members don't edit the same files at once. Each commits on its own branch, says which
-              branch the next member should merge, and removes its worktree when its part is done.
-              Applies to sessions started from now on, in Git projects.
-            </T>
-          </span>
-        </span>
-        <Switch
-          checked={value.memberWorktrees}
-          onCheckedChange={(memberWorktrees) => onChange({ memberWorktrees })}
+      <SettingsGroup
+        title={gt("Pace")}
+        hint={gt("How fast the team answers and how much it does per message.")}
+      >
+        <Field
+          label={gt("Reply after your last message")}
+          hint={gt(
+            "Waiting lets you send several messages in a row; the team gets them together as one. Right away answers each message as it arrives.",
+          )}
+        >
+          <Choices
+            label={gt("Reply after your last message")}
+            value={value.replyDelaySeconds}
+            options={REPLY_DELAY_CHOICES}
+            onChange={(replyDelaySeconds) => onChange({ replyDelaySeconds })}
+            format={delayLabel}
+          />
+        </Field>
+        <Field label={gt("Hand-offs per message")}>
+          <Choices
+            label={gt("Hand-offs per message")}
+            value={value.handoffLimit}
+            options={HANDOFF_LIMIT_CHOICES}
+            onChange={(handoffLimit) => onChange({ handoffLimit })}
+            format={(count) => gt("Up to {count}", { count })}
+          />
+        </Field>
+        <Field
+          label={gt("Wake the manager for queued tasks")}
+          hint={gt("Waking it more often checks results sooner and costs more tokens.")}
+        >
+          <Choices
+            label={gt("Wake the manager for queued tasks")}
+            value={value.managerInvolvement}
+            options={MANAGER_INVOLVEMENT_CHOICES}
+            onChange={(managerInvolvement) => onChange({ managerInvolvement })}
+            format={(level) =>
+              level === "low"
+                ? gt("Only for problems and the end")
+                : level === "balanced"
+                  ? gt("Also for reviews and a low queue")
+                  : gt("For every reply")
+            }
+          />
+        </Field>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={gt("When a member stops")}
+        hint={gt(
+          "In order: tell it to continue, move it to a backup model, then let the manager take over.",
+        )}
+      >
+        <Field label={gt("Tell it to continue")}>
+          <Choices
+            label={gt("Tell it to continue")}
+            value={value.retryStopped}
+            options={RETRY_STOPPED_CHOICES}
+            onChange={(retryStopped) => onChange({ retryStopped })}
+            format={(count) =>
+              count === 0
+                ? gt("Off")
+                : gt("{count, plural, one {Once} other {{count} times}}", { count })
+            }
+          />
+        </Field>
+        <Field label={gt("Backup models")}>
+          <BackupModels
+            value={value.backupModels}
+            providers={providers}
+            onChange={(backupModels) => onChange({ backupModels })}
+          />
+        </Field>
+        <ToggleRow
+          title={gt("Take over when a member stops")}
+          hint={gt("The manager finishes the work with someone else.")}
+          checked={value.takeOverStopped}
+          onChange={(takeOverStopped) => onChange({ takeOverStopped })}
         />
-      </label>
+      </SettingsGroup>
+
+      <SettingsGroup title={gt("Code")} hint={gt("How members share the project's files.")}>
+        <ToggleRow
+          title={gt("Each member works in its own git worktree")}
+          hint={gt("Members never edit the same files at once. Git projects only.")}
+          checked={value.memberWorktrees}
+          onChange={(memberWorktrees) => onChange({ memberWorktrees })}
+        />
+      </SettingsGroup>
     </div>
   );
 }
@@ -258,9 +273,13 @@ function BackupModels({
     provider.models
       .filter(
         (model) =>
-          !value.some((backup) => backup.instanceId === provider.id && backup.model === model),
+          !value.some((backup) => backup.instanceId === provider.id && backup.model === model.slug),
       )
-      .map((model) => ({ instanceId: provider.id, label: provider.label, model })),
+      .map((model) => ({
+        instanceId: provider.id,
+        label: provider.label,
+        model: model.slug,
+      })),
   );
   return (
     <div className="grid gap-1">
@@ -273,7 +292,8 @@ function BackupModels({
             >
               <span className="tabular-nums text-muted-foreground">{index + 1}.</span>
               <span className="min-w-0 flex-1 truncate">
-                {backup.label ?? backup.instanceId} · {backup.model}
+                {backup.label ?? backup.instanceId} ·{" "}
+                {modelLabelForSlug(providers, backup.instanceId, backup.model)}
               </span>
               <button
                 type="button"
@@ -301,7 +321,7 @@ function BackupModels({
           <SelectPopup>
             {choices.map((choice, index) => (
               <SelectItem key={`${choice.instanceId}/${choice.model}`} value={String(index)}>
-                {choice.label} · {choice.model}
+                {choice.label} · {modelLabelForSlug(providers, choice.instanceId, choice.model)}
               </SelectItem>
             ))}
           </SelectPopup>

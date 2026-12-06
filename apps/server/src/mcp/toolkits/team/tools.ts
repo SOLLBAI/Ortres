@@ -11,7 +11,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 // turn ends and sends each task to that member's session. The call itself only records the task.
 const TeamHandoffTool = Tool.make("team_handoff", {
   description:
-    "In an agent team chat, hand tasks to other members, one task per member, all in one call: they are sent together when your turn ends and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Outside a team chat it does nothing.",
+    "In an agent team chat, hand tasks to other members, one task per member at a time, all in one call. Never name a member twice, or one still working on a task; such a call is refused: they are sent together when your turn ends and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
@@ -31,6 +31,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
+    TeamWorkspaceService.TeamWorkspaceService,
   ],
 })
   .annotate(Tool.Title, "Hand a task to a team member")
@@ -43,7 +44,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
 
 const TeamSilentTool = Tool.make("team_silent", {
   description:
-    "In an agent team chat, keep this turn out of the chat: call it when nothing you write now needs the user, such as when you only read replies or handed out more work. What you write stays in your session; your team_handoff calls are still sent. Outside a team chat it does nothing.",
+    "In an agent team chat, keep this turn out of the chat: call it when nothing you write now needs the user, such as when you only read replies or handed out more work. Call it last: your turn ends when you call it. What you write stays in your session; your team_handoff calls are still sent. Outside a team chat it does nothing.",
   // No `parameters`: Tool.EmptyParams serializes to the `type: "object"` schema MCP clients expect.
   success: Schema.Struct({ message: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -51,6 +52,7 @@ const TeamSilentTool = Tool.make("team_silent", {
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
+    TeamWorkspaceService.TeamWorkspaceService,
   ],
 })
   .annotate(Tool.Title, "Keep this turn out of the team chat")
@@ -232,6 +234,17 @@ const TeamTaskSummary = Schema.Struct({
   dependsOn: Schema.optional(Schema.Array(Schema.String)),
   expectedOutput: Schema.optional(Schema.String),
   parentTodoId: Schema.optional(Schema.String),
+  queue: Schema.optional(
+    Schema.Struct({
+      groupId: Schema.String,
+      key: Schema.String,
+      pool: Schema.optional(Schema.Array(Schema.String)),
+      after: Schema.optional(Schema.Array(Schema.String)),
+      urgent: Schema.optional(Schema.Boolean),
+      review: Schema.optional(Schema.Boolean),
+      next: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 
 const TeamTodoSummary = Schema.Struct({

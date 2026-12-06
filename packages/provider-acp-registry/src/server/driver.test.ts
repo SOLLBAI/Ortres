@@ -28,6 +28,7 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
   AcpRegistryDriver,
+  acpRegistryProbeExpiresAt,
   applyAcpRegistryAvailableCommands,
   applyAcpRegistryLiveConfiguration,
   buildCheckedAcpRegistrySnapshot,
@@ -825,6 +826,12 @@ describe("acpRegistrySnapshotReadiness", () => {
 });
 
 describe("acpRegistryEnrichmentCache", () => {
+  it("never re-probes an agent that cannot delete its probe sessions", () => {
+    const provider = providerWithModels([], null);
+    expect(provider.nativeSessions?.canDelete).toBe(false);
+    expect(acpRegistryProbeExpiresAt(provider, 1_000)).toBe(Number.POSITIVE_INFINITY);
+  });
+
   it("reuses a local probe until expiry even when inspection has no version", () => {
     const entry = { provider: providerWithModels([], null), expiresAt: 1_000 };
     expect(isAcpRegistryCacheValid(entry, null, true, 999)).toBe(true);

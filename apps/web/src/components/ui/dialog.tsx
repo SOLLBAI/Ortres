@@ -119,7 +119,7 @@ function DialogPopup({
   showCloseButton?: boolean;
   bottomStickOnMobile?: boolean;
   /** `framed` is the default dialog with a stronger edge, for large work windows. */
-  variant?: "default" | "framed" | "media" | "work-window" | "work-window-compact";
+  variant?: "default" | "framed" | "media" | "work-window" | "work-window-large";
   mediaControlsPlacement?: "inside" | "outside";
 }) {
   const gt = useGT();
@@ -136,9 +136,9 @@ function DialogPopup({
           // A near-full-screen working surface that becomes the whole screen on phones.
           variant === "work-window" &&
             "h-[calc(100dvh_-_2rem)] max-h-[1200px] w-[calc(100vw_-_2rem)] max-w-[1600px] border-foreground/25 ring-1 ring-foreground/10 max-sm:fixed max-sm:inset-0 max-sm:h-dvh max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0",
-          // A working surface that leaves the page visible around it; whole screen on phones.
-          variant === "work-window-compact" &&
-            "h-[min(78dvh,760px)] w-[min(86vw,1180px)] max-w-none border-foreground/25 ring-1 ring-foreground/10 max-sm:fixed max-sm:inset-0 max-sm:h-dvh max-sm:w-full max-sm:rounded-none max-sm:border-0",
+          // The large working surface for the workflow designer; whole screen on phones.
+          variant === "work-window-large" &&
+            "h-[92dvh] max-h-[1200px] w-[95vw] max-w-[1800px] border-foreground/25 ring-1 ring-foreground/10 max-sm:fixed max-sm:inset-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:max-w-none max-sm:rounded-none max-sm:border-0",
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}

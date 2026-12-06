@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { useThreadProjection } from "~/state/entities";
 import { sessionTurnOutcome, type TeamHandoff } from "./groupChat";
@@ -13,15 +13,21 @@ type Settle = (
   outcome: {
     succeeded: boolean;
     text: string;
+    /** A stopped run's partial work, kept apart from a final answer. */
+    workSoFar?: string;
     status?: string;
     turnMessageId?: string;
     handoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
+    overstepped?: boolean;
     stopRun?: boolean;
     worktreePath?: string | null;
   },
 ) => void;
+
+/** Starts (or drops) a message waiting in a session's queue. */
+type QueuedRunAction = (threadId: string, runId: string) => void;
 
 /**
  * Follows one group request in its harness session and settles it once the session's run for
@@ -32,22 +38,53 @@ function GroupSessionWatcher({
   request,
   agentName,
   onSettle,
+  onStartQueued,
+  onCancelQueued,
 }: {
   environmentId: string;
   request: WorkspaceGroupRequest & { readonly threadId: string; readonly turnMessageId: string };
   agentName: string;
   onSettle: Settle;
+  onStartQueued: QueuedRunAction;
+  onCancelQueued: QueuedRunAction;
 }) {
   const gt = useGT();
+  const startedQueued = useRef<string | null>(null);
   const ref = scopeThreadRef(environmentId as EnvironmentId, request.threadId as ThreadId);
   const thread = useThreadProjection(ref);
   const outcome =
-    thread === null ? null : sessionTurnOutcome(thread.projection, request.turnMessageId);
+    thread === null
+      ? null
+      : sessionTurnOutcome(thread.projection, request.turnMessageId, {
+          takeover: request.takeover === true,
+        });
   const worktreePath = thread?.projection.thread.worktreePath ?? null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the session lives on the server; its end is copied into the team chat once
   useEffect(() => {
-    if (outcome === null || outcome.kind === "pending") return;
+    if (outcome === null) return;
+    if (outcome.kind === "queued") {
+      if (request.stopRequested === true) {
+        // Stop on a message that never started: it leaves the queue, and nothing else will end it.
+        onCancelQueued(request.threadId, outcome.runId);
+        onSettle(request.id, {
+          succeeded: false,
+          status: "interrupted",
+          turnMessageId: request.turnMessageId,
+          text: "",
+          workSoFar: "",
+        });
+        return;
+      }
+      // After a restart the server holds the queue until a client starts it; this message is the
+      // team's, so the team starts it once the session is free.
+      if (outcome.held && !outcome.busy && startedQueued.current !== outcome.runId) {
+        startedQueued.current = outcome.runId;
+        onStartQueued(request.threadId, outcome.runId);
+      }
+      return;
+    }
+    if (outcome.kind === "pending") return;
     if (outcome.kind === "answered") {
       onSettle(request.id, {
         succeeded: true,
@@ -55,6 +92,7 @@ function GroupSessionWatcher({
         handoffs: outcome.handoffs,
         silent: outcome.silent,
         queueOps: outcome.queueOps,
+        ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
         worktreePath,
         text:
@@ -69,14 +107,22 @@ function GroupSessionWatcher({
       succeeded: false,
       status: outcome.status,
       turnMessageId: request.turnMessageId,
-      text:
-        outcome.text ||
-        gt("{name}'s session ended ({status}) without an answer.", {
-          name: agentName,
-          status: outcome.status,
-        }),
+      text: "",
+      workSoFar: outcome.text,
     });
-  }, [agentName, gt, onSettle, outcome, request.id, request.turnMessageId, worktreePath]);
+  }, [
+    agentName,
+    gt,
+    onCancelQueued,
+    onSettle,
+    onStartQueued,
+    outcome,
+    request.id,
+    request.stopRequested,
+    request.threadId,
+    request.turnMessageId,
+    worktreePath,
+  ]);
 
   return null;
 }
@@ -87,14 +133,20 @@ export function GroupSessionWatchers({
   requests,
   agentNames,
   onSettle,
+  onStartQueued,
+  onCancelQueued,
 }: {
   environmentId: string;
   requests: ReadonlyArray<WorkspaceGroupRequest>;
   agentNames: ReadonlyMap<string, string>;
   onSettle: Settle;
+  onStartQueued: QueuedRunAction;
+  onCancelQueued: QueuedRunAction;
 }) {
   return requests.map((request) =>
-    request.status === "running" &&
+    // A failed request keeps its watcher: the same run can still answer late (a restart
+    // continuation or a run that only looked finished), and that answer must move it to done.
+    (request.status === "running" || request.status === "failed") &&
     request.threadId !== undefined &&
     request.turnMessageId !== undefined ? (
       <GroupSessionWatcher
@@ -103,6 +155,8 @@ export function GroupSessionWatchers({
         request={{ ...request, threadId: request.threadId, turnMessageId: request.turnMessageId }}
         agentName={agentNames.get(request.agentId) ?? "The agent"}
         onSettle={onSettle}
+        onStartQueued={onStartQueued}
+        onCancelQueued={onCancelQueued}
       />
     ) : null,
   );

@@ -12,19 +12,42 @@ import { createAgent, newId } from "./workspaceData";
 
 /** Role label for members that have no role yet. */
 const MEMBER_ROLE = "Member";
-const DEPUTY_ROLE = "Deputy";
+const MANAGER_ROLE = "Manager";
+
+/** The agent fields a member can set before the team exists; applied to the copied agent. */
+export interface TeamMemberSettings {
+  readonly name?: string | undefined;
+  readonly role?: string | undefined;
+  readonly specialization?: string | undefined;
+  readonly description?: string | undefined;
+  readonly avatar?: string | undefined;
+  readonly color?: string | undefined;
+  readonly providerInstanceId?: string | undefined;
+  readonly providerLabel?: string | undefined;
+  readonly model?: string | undefined;
+  readonly harness?: string | undefined;
+  readonly instructions?: string | undefined;
+  readonly tools?: ReadonlyArray<string> | undefined;
+  readonly skills?: ReadonlyArray<string> | undefined;
+  readonly mcpServers?: ReadonlyArray<string> | undefined;
+  readonly mcpTools?: ReadonlyArray<string> | undefined;
+  readonly integrations?: ReadonlyArray<string> | undefined;
+  readonly memory?: WorkspaceAgent["memory"] | undefined;
+  readonly executionMode?: WorkspaceAgent["executionMode"] | undefined;
+}
 
 /** A member picked from the agents the user already has, like adding a contact to a chat group. */
 export interface ExistingMemberDraft {
   readonly key: string;
   readonly kind: "existing";
   readonly agentId: string;
+  /** Changes applied when the agent is copied into the team. */
+  readonly settings?: TeamMemberSettings;
 }
 
 /**
- * A new member made from a harness: only a name (how the team addresses it), harness and model.
- * It has no role yet; the deputy is the only role a new team sets. Skills, MCP servers and roles
- * are added later from the agent's settings.
+ * A new member made from a harness: a name (how the team addresses it), harness and model, plus
+ * any of the agent fields set in the member editor. Skills, MCP servers and roles are optional.
  */
 export interface HarnessMemberDraft {
   readonly key: string;
@@ -34,16 +57,30 @@ export interface HarnessMemberDraft {
   readonly providerLabel: string;
   readonly model: string;
   readonly color: string;
+  readonly settings?: TeamMemberSettings;
 }
 
 export type TeamMemberEntry = ExistingMemberDraft | HarnessMemberDraft;
+
+type AppliedMemberSettings = {
+  readonly [K in keyof TeamMemberSettings]?: NonNullable<TeamMemberSettings[K]>;
+};
+
+/** Drops unset settings so spreading them never erases a required field with undefined. */
+function definedSettings(settings: TeamMemberSettings | undefined): AppliedMemberSettings {
+  const defined: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(settings ?? {})) {
+    if (value !== undefined) defined[key] = value;
+  }
+  return defined as AppliedMemberSettings;
+}
 
 export interface TeamDraft {
   readonly name: string;
   readonly description: string;
   readonly color: string;
   readonly members: ReadonlyArray<TeamMemberEntry>;
-  /** The member who acts as the AI deputy. The user is always the team leader. */
+  /** The member who acts as the AI manager. The user is always the team leader. */
   readonly deputyKey: string | null;
   /** Defaults to `balanced` when the form does not set one. */
   readonly decidePolicy?: DeputyDecisionPolicy;
@@ -78,6 +115,7 @@ export function newHarnessMember(input: {
   providerLabel: string;
   model: string;
   index: number;
+  settings?: TeamMemberSettings;
 }): HarnessMemberDraft {
   return {
     key: newId(),
@@ -87,6 +125,7 @@ export function newHarnessMember(input: {
     providerLabel: input.providerLabel,
     model: input.model,
     color: ROLE_COLORS[input.index % ROLE_COLORS.length] ?? ROLE_COLORS[0]!,
+    ...(input.settings === undefined ? {} : { settings: input.settings }),
   };
 }
 
@@ -102,8 +141,30 @@ function buildTeamMemberAgent(
   if (entry.kind === "existing") {
     const source = existingAgents.find((agent) => agent.id === entry.agentId);
     if (source === undefined) return null;
+    const {
+      threadId: _threadId,
+      sessionRosterKey: _sessionRosterKey,
+      sessionTagged: _sessionTagged,
+      worktreeRemoved: _worktreeRemoved,
+      pendingReplies: _pendingReplies,
+      profileId: _profileId,
+      worktree: _worktree,
+      artifacts: _artifacts,
+      ...configuration
+    } = source;
+    // A copy keeps the standalone agent's configuration and skills, never its live session,
+    // saved profile, worktree or queued messages.
+    void _threadId;
+    void _sessionRosterKey;
+    void _sessionTagged;
+    void _worktreeRemoved;
+    void _pendingReplies;
+    void _profileId;
+    void _worktree;
+    void _artifacts;
     return {
-      ...source,
+      ...configuration,
+      ...definedSettings(entry.settings),
       id: newId(),
       parentId: parent,
       groupId: null,
@@ -111,12 +172,15 @@ function buildTeamMemberAgent(
       progress: 0,
       currentTask: "No active task",
       createdAt: new Date().toISOString(),
+      worktree: "",
+      artifacts: [],
     };
   }
+  const settings = definedSettings(entry.settings);
   return createAgent({
-    name: entry.name.trim() || entry.providerLabel,
-    // No role yet: members are addressed by name until a role is set later.
-    role: MEMBER_ROLE,
+    name: settings.name?.trim() || entry.name.trim() || entry.providerLabel,
+    // Members are addressed by name until a role is set.
+    role: settings.role?.trim() || MEMBER_ROLE,
     providerInstanceId: entry.providerInstanceId,
     providerLabel: entry.providerLabel,
     model: entry.model,
@@ -128,11 +192,12 @@ function buildTeamMemberAgent(
     integrations: [],
     parentId: parent,
     color: entry.color,
+    ...settings,
   });
 }
 
 /**
- * Builds the team. The user leads it; the deputy is the AI coordinator that receives team messages
+ * Builds the team. The user leads it; the manager is the AI coordinator that receives team messages
  * and delegates to everyone else. Existing agents are copied into the team so they keep their own
  * standalone conversation too (an agent belongs to one group at a time).
  */
@@ -149,13 +214,13 @@ export function buildTeamFromDraft(
 
   const deputy = build(deputyEntry, parentId);
   if (deputy === null) return null;
-  // The deputy is the one role a new team sets; an existing agent keeps its own role beside it.
+  // The manager may keep a role set in the member editor; otherwise it is named as the manager.
+  const configuredRole = deputyEntry.settings?.role?.trim();
   const deputyAgent: WorkspaceAgent = {
     ...deputy,
     role:
-      deputyEntry.kind === "harness" || deputy.role === MEMBER_ROLE
-        ? DEPUTY_ROLE
-        : `${DEPUTY_ROLE} · ${deputy.role}`,
+      configuredRole ||
+      (deputy.role === MEMBER_ROLE ? MANAGER_ROLE : `${MANAGER_ROLE} · ${deputy.role}`),
     // The decision policy stays out of the instructions: the team context sends the team's
     // current policy to the deputy's session, so changing it later reaches a running session.
   };
@@ -168,7 +233,7 @@ export function buildTeamFromDraft(
     id: newId(),
     name: draft.name.trim(),
     description:
-      draft.description.trim() || m(msg("A team led by you, coordinated by an AI deputy.")),
+      draft.description.trim() || m(msg("A team led by you, coordinated by an AI manager.")),
     color: draft.color,
     // The deputy receives team messages and delegates, so it stays the routing leader.
     leaderId: deputyAgent.id,

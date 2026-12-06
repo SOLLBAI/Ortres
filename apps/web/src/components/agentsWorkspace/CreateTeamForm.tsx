@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react";
-import { CheckIcon, CrownIcon, ShieldIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CrownIcon, PencilIcon, ShieldIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -7,30 +7,53 @@ import { AppRouteModalClose } from "../AppRouteModal";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
+import type { MarketplaceItem } from "@t3tools/contracts";
 import type { ProviderOption } from "./agentForm";
 import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
 import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
+import { MemberConfigDialog } from "./MemberConfigDialog";
 import { TeamMemberPicker } from "./TeamMemberPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
+import { modelTriggerLabelForSlug } from "./agentModelLabels";
 import {
   buildTeamFromDraft,
   newHarnessMember,
   normalizeDeputy,
   teamDraftProblems,
   type TeamMemberEntry,
+  type TeamMemberSettings,
 } from "./teamDraft";
 import { ROLE_COLORS, type WorkspaceAgent, type WorkspaceGroup } from "./types";
 
+const harnessDetail = (harness: string, model: string) =>
+  model.length > 0 ? `${harness} · ${model}` : harness;
+
 const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
 
+/** The defaults paragraph under Advanced settings, in the form's voice. */
+function managerSummary(manager: ManagerSettings, gt: ReturnType<typeof useGT>) {
+  const policy =
+    manager.decidePolicy === "decide"
+      ? gt("asks first")
+      : manager.decidePolicy === "ask"
+        ? gt("works independently")
+        : gt("asks when unsure");
+  return gt("{policy} · up to {count} hand-offs · {worktrees}", {
+    policy,
+    count: manager.handoffLimit,
+    worktrees: manager.memberWorktrees ? gt("own git worktrees") : gt("shared working tree"),
+  });
+}
+
 /**
- * Create a group the way a chat app does: you are the leader, you pick members from the agents
- * you already have (or add a harness with just a name), and one AI member is the required deputy.
- * Skills and MCP servers are left for later.
+ * Create a team the way a chat app does: you are the leader, you pick members from the agents
+ * you already have (or add a harness), and one AI member is the required manager. Only the team
+ * name and members are on the page; the manager's tuning starts collapsed.
  */
 export function CreateTeamForm({
   agents,
   providerOptions,
+  marketplaceItems,
   parentId,
   initialName,
   initialDescription,
@@ -41,6 +64,7 @@ export function CreateTeamForm({
 }: {
   agents: ReadonlyArray<WorkspaceAgent>;
   providerOptions: ReadonlyArray<ProviderOption>;
+  marketplaceItems: ReadonlyArray<MarketplaceItem>;
   parentId: string | null;
   initialName: string;
   initialDescription: string;
@@ -61,7 +85,7 @@ export function CreateTeamForm({
         name: role.replace(/\s*Agent$/, "") || role,
         providerInstanceId: defaultProvider?.id ?? "",
         providerLabel: defaultProvider?.label ?? "ACP",
-        model: defaultProvider?.models[0] ?? "",
+        model: defaultProvider?.models[0]?.slug ?? "",
         index,
       }),
     ),
@@ -69,6 +93,8 @@ export function CreateTeamForm({
   const [deputyKey, setDeputyKey] = useState<string | null>(() => members[0]?.key ?? null);
   // The manager comes packaged with defaults; the form lets the user change the editable part.
   const [manager, setManager] = useState<ManagerSettings>(MANAGER_DEFAULTS);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -83,6 +109,7 @@ export function CreateTeamForm({
     manager,
   };
   const problems = teamDraftProblems(draft);
+  const editingMember = members.find((member) => member.key === editingKey) ?? null;
 
   const setMemberList = (next: ReadonlyArray<TeamMemberEntry>) => {
     setMembers(next);
@@ -90,19 +117,59 @@ export function CreateTeamForm({
   };
 
   const describe = (member: TeamMemberEntry) => {
+    const settings = member.settings ?? {};
     if (member.kind === "harness") {
       return {
-        name: member.name,
-        detail: `${member.providerLabel}${member.model ? ` · ${member.model}` : ""}`,
-        color: member.color,
+        name: settings.name?.trim() || member.name,
+        detail: harnessDetail(
+          settings.providerLabel ?? member.providerLabel,
+          // The picker's own label, not the stored slug ("11/deepseek/…").
+          modelTriggerLabelForSlug(
+            providerOptions,
+            settings.providerInstanceId ?? member.providerInstanceId,
+            settings.model ?? member.model,
+          ),
+        ),
+        color: settings.color ?? member.color,
+        avatar: settings.avatar,
+        role: settings.role?.trim() || gt("No role yet"),
+        skills: settings.skills?.length ?? 0,
+        mcp: settings.mcpServers?.length ?? 0,
       };
     }
     const agent = agents.find((candidate) => candidate.id === member.agentId);
+    const name = settings.name?.trim() || agent?.name || gt("Missing agent");
     return {
-      name: agent?.name ?? gt("Missing agent"),
-      detail: agent ? `${agent.role} · ${agent.harness || agent.providerLabel}` : "",
-      color: agent?.color ?? ROLE_COLORS[0]!,
+      name,
+      detail: agent
+        ? `${settings.role?.trim() || agent.role} · ${settings.harness ?? (agent.harness || agent.providerLabel)}`
+        : "",
+      color: settings.color ?? agent?.color ?? ROLE_COLORS[0]!,
+      avatar: settings.avatar ?? agent?.avatar,
+      role: settings.role?.trim() || agent?.role || gt("No role yet"),
+      skills: settings.skills?.length ?? agent?.skills.length ?? 0,
+      mcp: settings.mcpServers?.length ?? agent?.mcpServers?.length ?? 0,
     };
+  };
+
+  const updateMemberSettings = (key: string, settings: TeamMemberSettings) => {
+    setMembers((current) =>
+      current.map((member) => {
+        if (member.key !== key) return member;
+        if (member.kind === "harness") {
+          return {
+            ...member,
+            name: settings.name?.trim() || member.name,
+            providerInstanceId: settings.providerInstanceId ?? member.providerInstanceId,
+            providerLabel: settings.providerLabel ?? member.providerLabel,
+            model: settings.model ?? member.model,
+            color: settings.color ?? member.color,
+            settings: { ...member.settings, ...settings },
+          };
+        }
+        return { ...member, settings: { ...member.settings, ...settings } };
+      }),
+    );
   };
 
   const create = () => {
@@ -128,7 +195,7 @@ export function CreateTeamForm({
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold">{gt("Create a team")}</p>
           <p className="truncate text-3xs text-muted-foreground">
-            {gt("You lead the team. Pick members and choose one AI deputy.")}
+            {gt("You lead the team. Pick members and choose one AI manager.")}
           </p>
         </div>
         <AppRouteModalClose />
@@ -177,9 +244,14 @@ export function CreateTeamForm({
           </section>
 
           <section className="grid gap-2">
-            <span className={LABEL_CLASS}>
-              <T>Members</T>
-            </span>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className={LABEL_CLASS}>
+                <T>Members</T>
+              </span>
+              <span className="text-3xs text-muted-foreground">
+                <T>Name the team and add one AI member to start</T>
+              </span>
+            </div>
             <div className="rounded-xl border border-border bg-card/50">
               <div className="flex items-center gap-2.5 border-b border-border/60 px-3 py-2.5">
                 <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
@@ -196,25 +268,45 @@ export function CreateTeamForm({
               </div>
               {members.length === 0 ? (
                 <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
-                  <T>Add at least one AI member below; one of them becomes your deputy.</T>
+                  <T>Add an existing agent or a harness below; one of them becomes your manager.</T>
                 </p>
               ) : (
                 members.map((member) => {
                   const info = describe(member);
-                  const isDeputy = member.key === effectiveDeputy;
+                  const isManager = member.key === effectiveDeputy;
                   return (
                     <div
                       key={member.key}
                       className="flex items-center gap-2.5 border-b border-border/60 px-3 py-2 last:border-b-0"
                     >
-                      <AgentAvatar name={info.name} color={info.color} size="sm" />
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={isManager}
+                        aria-label={gt("Make {name} the manager", { name: info.name })}
+                        className={cn(
+                          "grid size-4 shrink-0 place-items-center rounded-full border transition-colors",
+                          isManager
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border text-transparent hover:border-primary/60",
+                        )}
+                        onClick={() => setDeputyKey(member.key)}
+                      >
+                        <CheckIcon className="size-2.5" />
+                      </button>
+                      <AgentAvatar
+                        name={info.name}
+                        color={info.color}
+                        avatar={info.avatar}
+                        size="sm"
+                      />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1">
                           <span className="truncate text-xs font-medium">{info.name}</span>
-                          {isDeputy ? (
+                          {isManager ? (
                             <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
                               <ShieldIcon className="size-2.5" />
-                              <T>Deputy</T>
+                              <T>Manager</T>
                             </span>
                           ) : null}
                           {member.kind === "harness" ? (
@@ -225,17 +317,20 @@ export function CreateTeamForm({
                         </span>
                         <span className="block truncate text-3xs text-muted-foreground">
                           {info.detail}
+                          {info.skills > 0
+                            ? ` · ${gt("{count} skills", { count: info.skills })}`
+                            : ""}
+                          {info.mcp > 0 ? ` · ${gt("{count} MCP", { count: info.mcp })}` : ""}
                         </span>
                       </span>
-                      {isDeputy ? null : (
-                        <Button
-                          size="micro"
-                          variant="ghost"
-                          onClick={() => setDeputyKey(member.key)}
-                        >
-                          <T>Make deputy</T>
-                        </Button>
-                      )}
+                      <Button
+                        aria-label={gt("Edit {name}", { name: info.name })}
+                        size="icon-sm"
+                        variant="ghost"
+                        onClick={() => setEditingKey(member.key)}
+                      >
+                        <PencilIcon className="size-3.5" />
+                      </Button>
                       <Button
                         aria-label={gt("Remove {name}", { name: info.name })}
                         size="icon-sm"
@@ -251,36 +346,53 @@ export function CreateTeamForm({
                 })
               )}
             </div>
+            <TeamMemberPicker
+              agents={agents}
+              providerOptions={providerOptions}
+              members={members}
+              onChange={setMemberList}
+              embedded
+            />
             <p className="text-3xs text-muted-foreground">
               <T>
-                The deputy is required: it receives team messages and hands work to the other
-                members for you.
+                The manager is required: it receives team messages and hands work to the other
+                members for you. Use Edit to set a member's role, skills and MCP servers now.
               </T>
             </p>
           </section>
 
-          <section className="grid gap-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className={LABEL_CLASS}>
-                <T>Manager</T>
+          <section className="rounded-xl border border-border bg-card/40">
+            <button
+              type="button"
+              aria-expanded={advancedOpen}
+              className="flex w-full items-center gap-3 px-3 py-2.5 text-left"
+              onClick={() => setAdvancedOpen((current) => !current)}
+            >
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-medium">
+                  <T>Advanced settings</T>
+                </span>
+                <span className="block truncate text-3xs text-muted-foreground">
+                  {managerSummary(manager, gt)}
+                </span>
               </span>
-              <span className="text-3xs text-muted-foreground">
-                <T>Ready to go; change what you like</T>
-              </span>
-            </div>
-            <ManagerSettingsPanel
-              value={manager}
-              onChange={(patch) => setManager((current) => ({ ...current, ...patch }))}
-              providers={providerOptions}
-            />
+              <ChevronDownIcon
+                className={cn(
+                  "size-4 shrink-0 text-muted-foreground transition-transform",
+                  advancedOpen && "rotate-180",
+                )}
+              />
+            </button>
+            {advancedOpen ? (
+              <div className="border-t border-border/60 p-3">
+                <ManagerSettingsPanel
+                  value={manager}
+                  onChange={(patch) => setManager((current) => ({ ...current, ...patch }))}
+                  providers={providerOptions}
+                />
+              </div>
+            ) : null}
           </section>
-
-          <TeamMemberPicker
-            agents={agents}
-            providerOptions={providerOptions}
-            members={members}
-            onChange={setMemberList}
-          />
         </div>
       </div>
 
@@ -294,11 +406,11 @@ export function CreateTeamForm({
           ) : problems.includes("missing-name") ? (
             gt("Name the team to continue.")
           ) : problems.includes("missing-deputy") ? (
-            gt("Add an AI member to be your deputy.")
+            gt("Add an AI member to be your manager.")
           ) : (
-            gt("{count} AI members · you lead, {deputy} is deputy.", {
+            gt("{count} AI members · you lead, {manager} is the manager.", {
               count: members.length,
-              deputy: members.find((member) => member.key === effectiveDeputy)
+              manager: members.find((member) => member.key === effectiveDeputy)
                 ? describe(members.find((member) => member.key === effectiveDeputy)!).name
                 : "",
             })
@@ -309,6 +421,20 @@ export function CreateTeamForm({
           <T>Create team</T>
         </Button>
       </footer>
+
+      <MemberConfigDialog
+        open={editingMember !== null}
+        onOpenChange={(next) => {
+          if (!next) setEditingKey(null);
+        }}
+        entry={editingMember}
+        agents={agents}
+        providerOptions={providerOptions}
+        marketplaceItems={marketplaceItems}
+        onSave={(settings) => {
+          if (editingKey !== null) updateMemberSettings(editingKey, settings);
+        }}
+      />
     </div>
   );
 }

@@ -33,7 +33,7 @@ export function DeputyModeMenu({
   return (
     <Menu>
       <MenuTrigger
-        aria-label={gt("Deputy mode: {mode}", { mode: current.label })}
+        aria-label={gt("Manager mode: {mode}", { mode: current.label })}
         disabled={disabled}
         render={<Button size="xs" variant="ghost" />}
       >
@@ -43,7 +43,7 @@ export function DeputyModeMenu({
       </MenuTrigger>
       <MenuPopup align="start" side="top" className="w-72">
         <MenuGroup>
-          <MenuGroupLabel>{gt("Deputy mode")}</MenuGroupLabel>
+          <MenuGroupLabel>{gt("Manager mode")}</MenuGroupLabel>
           <MenuRadioGroup
             value={value}
             onValueChange={(next) => onChange(next as DeputyDecisionPolicy)}

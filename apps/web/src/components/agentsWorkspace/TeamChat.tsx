@@ -25,6 +25,7 @@ import { useId, useRef, useState } from "react";
 import ChatMarkdown from "../ChatMarkdown";
 
 import { detectComposerTrigger, type ComposerTrigger } from "../../composer-logic";
+import { clampComposerHeight, COMPOSER_MAX_HEIGHT_PX } from "./composerAutoSize";
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -58,6 +59,12 @@ function formatTime(value: string): string {
 const PLACEHOLDER_ENVIRONMENT_ID = "00000000-0000-0000-0000-000000000000" as EnvironmentId;
 const EMPTY_LINKED_ENVIRONMENTS = new Map<EnvironmentId, string>();
 
+/**
+ * The one conversation log for the Agents workspace: an individual agent's private chat and a
+ * team's group chat both render here. It mounts a bounded window (`useChatScroll`) and fetches
+ * earlier server pages on demand, so a long conversation neither renders nor downloads all of
+ * its history at once.
+ */
 export function TeamChat({
   members,
   leader,
@@ -75,6 +82,9 @@ export function TeamChat({
   deputyMode,
   replyDelay,
   working,
+  queue,
+  hasOlder = false,
+  onLoadOlder,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -86,6 +96,10 @@ export function TeamChat({
   onApplyMermaid?: ((code: string) => void) | undefined;
   /** Keeps the workspace inspector on the agent this draft is tagged for. */
   onTaggedAgentChange?: ((agentId: string | null) => void) | undefined;
+  /** Older history exists on the server, before the first loaded message. */
+  hasOlder?: boolean;
+  /** Fetches the next older page when the reader reaches the start. */
+  onLoadOlder?: (() => void | Promise<void>) | undefined;
   readOnly?: boolean;
   /** The environment's providers, so a tagged agent's own commands can be offered. */
   providers?: ReadonlyArray<ServerProvider>;
@@ -122,6 +136,13 @@ export function TeamChat({
         readonly onOpen?: ((agentId: string) => void) | undefined;
       }
     | undefined;
+  /** Tasks still waiting in the team's queue, with a shortcut to the Tasks tab. */
+  queue?:
+    | {
+        readonly count: number;
+        readonly onOpen: () => void;
+      }
+    | undefined;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState("");
@@ -139,6 +160,16 @@ export function TeamChat({
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  // Grow the draft box with its content up to the four-line cap, then scroll inside it.
+  const resizeComposer = () => {
+    const input = inputRef.current;
+    if (input === null) return;
+    input.style.height = "auto";
+    const contentHeight = input.scrollHeight;
+    input.style.height = `${clampComposerHeight(contentHeight)}px`;
+    input.style.overflowY = contentHeight > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
+  };
+
   const mentionTarget = routeMention(draft, members, leader?.id ?? null);
   const byId = new Map(members.map((member) => [member.id, member]));
   // Work stays in the agent session: the group only shows the request and its one final answer.
@@ -153,6 +184,8 @@ export function TeamChat({
   const { attach: attachChatLog, ...chatScroll } = useChatScroll({
     count: visibleMessages.length,
     lastIsOwn: visibleMessages[visibleMessages.length - 1]?.role === "user",
+    hasOlder,
+    onLoadOlder,
   });
   // Only messages the chat shows can be quoted: a hidden turn's prompt never surfaces in a reply.
   const messageById = new Map(visibleMessages.map((message) => [message.id, message]));
@@ -239,6 +272,8 @@ export function TeamChat({
     setTypedMention(null);
     setMentionConflict(null);
     setCommandHighlightId(null);
+    // Re-measure after the cleared draft renders so the box snaps back to one line.
+    requestAnimationFrame(resizeComposer);
   };
 
   const candidates =
@@ -302,6 +337,7 @@ export function TeamChat({
       if (input === null) return;
       input.focus();
       input.setSelectionRange(result.caret, result.caret);
+      resizeComposer();
     });
   };
 
@@ -326,6 +362,7 @@ export function TeamChat({
       if (input === null) return;
       input.focus();
       input.setSelectionRange(nextCaret, nextCaret);
+      resizeComposer();
     });
   };
 
@@ -352,7 +389,15 @@ export function TeamChat({
             </div>
           ) : (
             <>
-              {chatScroll.start === 0 ? null : (
+              {chatScroll.start === 0 ? (
+                hasOlder ? (
+                  <div className="flex justify-center">
+                    <Button size="xs" variant="ghost" onClick={chatScroll.loadOlder}>
+                      <T>Load earlier messages</T>
+                    </Button>
+                  </div>
+                ) : null
+              ) : (
                 <div className="flex justify-center">
                   <Button size="xs" variant="ghost" onClick={chatScroll.showEarlier}>
                     {gt(
@@ -570,9 +615,23 @@ export function TeamChat({
                 />
               ),
             )}
+        {queue === undefined || queue.count === 0 ? null : (
+          <button
+            type="button"
+            onClick={queue.onOpen}
+            className="mb-2 flex w-full items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-3xs text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+          >
+            <ListChecksIcon className="size-3" />
+            {gt("{count} waiting in the queue", { count: queue.count })}
+            <span className="ml-auto font-medium">
+              <T>Open</T>
+            </span>
+          </button>
+        )}
         {working === undefined ? null : (
           <WorkingMembersBar
             working={working.members}
+            environmentId={environmentId}
             onStop={working.onStop}
             onOpen={working.onOpen}
           />
@@ -693,6 +752,7 @@ export function TeamChat({
               setDraft(value);
               setCommandMenuDismissed(false);
               syncMention(value, event.target.selectionStart);
+              resizeComposer();
               if (
                 detectComposerTrigger(value, event.target.selectionStart)?.kind === "slash-command"
               ) {
@@ -767,7 +827,10 @@ export function TeamChat({
             disabled={readOnly}
             size="icon-sm"
             variant="ghost"
-            onClick={() => setDraft((current) => `${current}🙂`)}
+            onClick={() => {
+              setDraft((current) => `${current}🙂`);
+              requestAnimationFrame(resizeComposer);
+            }}
           >
             <SmileIcon className="size-4" />
           </Button>

@@ -113,4 +113,16 @@ describe("T3 device instructions", () => {
     );
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## M3 Code devices");
   });
+  it("puts an agent's user request before instructions when it titles sessions from the prompt", () => {
+    const state = { interactionMode: "default", hasT3Mcp: true, hasDeviceTools: false } as const;
+    const prompt = t3AcpPromptWithInstructions({
+      prompt: "Fix the login redirect.",
+      state,
+      userRequestFirst: true,
+    });
+    assert.isTrue(prompt.startsWith("<user_request>\nFix the login redirect.\n</user_request>"));
+    assert.isTrue(prompt.indexOf("<t3_code_instructions>") > prompt.indexOf("<user_request>"));
+    const normal = t3AcpPromptWithInstructions({ prompt: "Fix the login redirect.", state });
+    assert.isTrue(normal.startsWith("<t3_code_instructions>"));
+  });
 });

@@ -20,6 +20,8 @@ import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as AgentProfiles from "../../../agentProfiles/AgentProfileService.ts";
+import { agentProfileLaunchProblem } from "../../../agentProfiles/agentProfileLaunch.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -289,6 +291,27 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const launchedModel =
           launched === null || launched.deletedAt !== null ? undefined : launched.modelSelection;
         const replaying = launchedModel !== undefined;
+        // A launch that names a profile must not silently start without one: an unknown,
+        // archived or unreadable profile is refused before any thread is created. A retry
+        // replays the accepted launch, which already carries its profile.
+        if (!replaying && input.agentProfile !== undefined) {
+          const agentProfiles = yield* AgentProfiles.AgentProfileService;
+          const snapshot = yield* agentProfiles.list.pipe(Effect.mapError(unavailable));
+          const problem = agentProfileLaunchProblem(
+            snapshot.profiles.map((profile) => ({
+              id: profile.id,
+              name: profile.file.name,
+              archivedAt: profile.file.archivedAt,
+            })),
+            snapshot.issues.map((issue) => issue.id),
+            input.agentProfile,
+          );
+          if (problem !== null)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: problem,
+            });
+        }
         if (launched !== null && replaying && launched.projectId !== projectId)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -466,6 +489,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           runtimeMode: startedRuntimeMode,
           interactionMode,
           workspaceStrategy: strategy ?? { type: "root" },
+          ...(input.agentProfile === undefined ? {} : { agentProfileId: input.agentProfile }),
           ...(input.message === undefined && attachments.length === 0
             ? {}
             : {
@@ -523,6 +547,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       }),
     // The launched thread carries the caller's link, if it has one.
     "stamped",
+  ),
+  t3_agent_profiles: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const agentProfiles = yield* AgentProfiles.AgentProfileService;
+      const snapshot = yield* agentProfiles.list.pipe(Effect.mapError(unavailable));
+      return {
+        profiles: snapshot.profiles
+          .filter((profile) => input.includeArchived === true || profile.file.archivedAt === null)
+          .map((profile) => ({
+            id: profile.id,
+            name: profile.file.name,
+            archived: profile.file.archivedAt !== null,
+          })),
+      };
+    }),
   ),
   t3_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

@@ -2338,7 +2338,7 @@
   "8523f86d3c21edf3": "El servidor de este entorno aún no permite resolver hilos. Actualiza el servidor para usar Resolver.",
   "0828126ed7f9d3f5": "Este hilo está trabajando. Interrúmpelo primero y vuelve a intentarlo.",
   "3e36eba09bae8803": "¿Eliminar el hilo?",
-  "f648c00c1c86f594": "«{title}» se eliminará de forma permanente, incluido su historial de terminal.",
+  "6ec22cba9ce29f12": "“{title}” will be permanently deleted, including its terminal history and harness session state. Its worktree is deleted when worktree cleanup allows.",
   "7089864a172bd9e3": "Eliminar",
   "4ef62b5dbba907d2": "No se pudo deshacer el desfijado",
   "f8b89d159e44c512": "No se pudo deshacer la resolución",

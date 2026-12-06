@@ -1,24 +1,28 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, EyeIcon, MessagesSquareIcon, SquareIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useThreadProjection } from "~/state/entities";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 import { Button } from "../ui/button";
+import type { AgentModelChange } from "./agentModelLock";
+import type { AgentModelOption } from "./agentForm";
 import { MemberRequests } from "./MemberRequests";
-import { AgentAvatar } from "./WorkspaceChrome";
+import { ModelPicker } from "./ModelPicker";
+import type { AgentStatus } from "./types";
+import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
 
 const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
 const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
 const ignore = () => {};
 
 /**
- * A team member's session in the page's main pane, drawn like a chat with an agent (the chat
- * page's own timeline) but read-only: where the composer would be there is a bar that sends you
- * back to the team chat, since messages to team members go through it. While the member works,
- * the bar has Stop, like a chat's, which stops it the way Stop in the team chat does.
+ * A team member's session in the page's main pane, drawn like a chat with an agent but
+ * read-only; the one thing that can change here is the member's model, and only while idle.
  */
 export function TeamSessionPane({
   agent,
@@ -26,6 +30,9 @@ export function TeamSessionPane({
   cwd,
   onBack,
   running,
+  models,
+  modelLocked,
+  onModelChange,
 }: {
   agent: {
     readonly name: string;
@@ -33,16 +40,31 @@ export function TeamSessionPane({
     readonly color: string;
     readonly avatar?: string | undefined;
     readonly threadId: string;
+    readonly status: AgentStatus;
+    readonly providerLabel: string;
+    readonly model: string;
   };
   environmentId: string;
   cwd: string | undefined;
+  /** True while the session is being opened. */
+  opening?: boolean | undefined;
   onBack: () => void;
   /** Set while the member is working; `stopping` once Stop was pressed. */
   running?: { readonly stopping: boolean; readonly onStop: () => void } | undefined;
+  /** The models of the member's current provider; the provider itself is read-only here. */
+  models: ReadonlyArray<AgentModelOption | string>;
+  /** Set while the member works or has a queued/running task, so its model cannot change. */
+  modelLocked: boolean;
+  onModelChange: (model: string) => AgentModelChange;
 }) {
   const gt = useGT();
+  const [refused, setRefused] = useState(false);
   const ref = scopeThreadRef(environmentId as EnvironmentId, agent.threadId as ThreadId);
   const thread = useThreadProjection(ref);
+  const changeModel = (model: string) => {
+    if (modelLocked) return;
+    setRefused(!onModelChange(model).changed);
+  };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-2">
@@ -63,6 +85,32 @@ export function TeamSessionPane({
           <EyeIcon className="size-3" />
           <T>Read-only</T>
         </span>
+      </div>
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
+        <StatusPill status={agent.status} />
+        {agent.providerLabel === "" ? null : (
+          <span className="max-w-32 truncate text-4xs text-muted-foreground">
+            {agent.providerLabel}
+          </span>
+        )}
+        <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+          <T>Model</T>
+        </span>
+        <div className="w-56 max-w-full">
+          <ModelPicker
+            models={models}
+            value={agent.model}
+            disabled={modelLocked}
+            formatLabel={formatModelSlugName}
+            onChange={changeModel}
+            ariaLabel={gt("Model")}
+          />
+        </div>
+        {modelLocked || refused ? (
+          <span className="min-w-0 flex-1 truncate text-4xs text-muted-foreground">
+            <T>Model can only be changed while this agent is idle.</T>
+          </span>
+        ) : null}
       </div>
       {thread === null ? (
         <p className="py-6 text-center text-xs text-muted-foreground">

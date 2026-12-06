@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import type { AgentModelChange } from "./agentModelLock";
 import { TeamSessionPane } from "./TeamSessionPane";
 
 // The pane's own bar is under test; the session's timeline just shows where the composer goes.
@@ -15,17 +16,28 @@ vi.mock("../chat/ReadOnlyThreadTimeline", () => ({
   ReadOnlyThreadTimeline: ({ children }: { children: () => ReactNode }) => children(),
 }));
 
-const agent = { name: "Kilo Code 3", role: "Builder", color: "#5b8cff", threadId: "t3" };
+const agent = {
+  name: "Kilo Code 3",
+  role: "Builder",
+  color: "#5b8cff",
+  threadId: "t3",
+  status: "idle" as const,
+  providerLabel: "Kilo",
+  model: "sonnet/opus",
+};
 
 it("stops a working member from its own session, like Stop in a chat", async () => {
   const onStop = vi.fn();
-  const screen = await render(
+  await using screen = await render(
     <TeamSessionPane
       agent={agent}
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
       running={{ stopping: false, onStop }}
+      models={["sonnet/opus"]}
+      modelLocked
+      onModelChange={() => ({ changed: true })}
     />,
   );
   await userEvent.click(page.getByRole("button", { name: "Stop Kilo Code 3" }));
@@ -38,15 +50,99 @@ it("stops a working member from its own session, like Stop in a chat", async () 
       cwd={undefined}
       onBack={() => {}}
       running={{ stopping: true, onStop }}
+      models={["sonnet/opus"]}
+      modelLocked
+      onModelChange={() => ({ changed: true })}
     />,
   );
   await expect.element(page.getByRole("button", { name: "Stop Kilo Code 3" })).toBeDisabled();
-  await expect.element(page.getByText("Stopping…")).toBeVisible();
+  await expect.element(page.getByText("Stopping", { exact: false })).toBeVisible();
 
   await screen.rerender(
-    <TeamSessionPane agent={agent} environmentId="env" cwd={undefined} onBack={() => {}} />,
+    <TeamSessionPane
+      agent={agent}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus"]}
+      modelLocked
+      onModelChange={() => ({ changed: true })}
+    />,
   );
   await expect
     .element(page.getByRole("button", { name: "Stop Kilo Code 3" }))
     .not.toBeInTheDocument();
+});
+
+it("locks the model while the member works and says why", async () => {
+  await using screen = await render(
+    <TeamSessionPane
+      agent={{ ...agent, status: "running" }}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus", "sonnet/haiku"]}
+      modelLocked
+      onModelChange={() => ({ changed: false, reason: "busy" }) as AgentModelChange}
+    />,
+  );
+  await expect
+    .element(page.getByText("Model can only be changed while this agent is idle."))
+    .toBeVisible();
+  await expect.element(page.getByRole("combobox", { name: "Model" })).toBeDisabled();
+
+  // The same member idle again: the control is enabled without a reload.
+  await screen.rerender(
+    <TeamSessionPane
+      agent={agent}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus", "sonnet/haiku"]}
+      modelLocked={false}
+      onModelChange={() => ({ changed: true })}
+    />,
+  );
+  await expect
+    .element(page.getByText("Model can only be changed while this agent is idle."))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByRole("combobox", { name: "Model" })).toBeEnabled();
+});
+
+it("saves the chosen model slug to that agent only", async () => {
+  const onModelChange = vi.fn((): AgentModelChange => ({ changed: true }));
+  await using _screen = await render(
+    <TeamSessionPane
+      agent={agent}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus", "sonnet/haiku"]}
+      modelLocked={false}
+      onModelChange={onModelChange}
+    />,
+  );
+  await userEvent.click(page.getByRole("combobox", { name: "Model" }));
+  await userEvent.click(page.getByRole("option", { name: "sonnet/haiku" }));
+  expect(onModelChange).toHaveBeenCalledWith("sonnet/haiku");
+});
+
+it("keeps the previous model when the agent starts working mid-pick", async () => {
+  await using _screen = await render(
+    <TeamSessionPane
+      agent={agent}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus", "sonnet/haiku"]}
+      modelLocked={false}
+      onModelChange={() => ({ changed: false, reason: "busy" }) as AgentModelChange}
+    />,
+  );
+  // The mutation refuses the stale picker's save; the pane then shows the lock reason.
+  await userEvent.click(page.getByRole("combobox", { name: "Model" }));
+  await userEvent.click(page.getByRole("option", { name: "sonnet/haiku" }));
+  await expect
+    .element(page.getByText("Model can only be changed while this agent is idle."))
+    .toBeVisible();
 });

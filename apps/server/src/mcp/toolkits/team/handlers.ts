@@ -9,6 +9,8 @@ import {
   applyWorkflowPreview,
   buildBrief,
   buildMemberBrief,
+  handoffRefusal,
+  handoffTargetRefusal,
   managerIdOf,
   memberForThread,
   parseTeamDocument,
@@ -293,17 +295,63 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
 const queued = (what: string) =>
   `${what} when your turn ends. The team chat gives queued tasks to free members and brings their replies back to you.`;
 
+/**
+ * Hand-offs are sent by the team chat when the turn ends; past the team's hand-off limit it sends
+ * none, so the caller is told now instead of reporting work that never went out.
+ */
+const handoff = Effect.fn("team.handoff")(function* (input: {
+  readonly tasks: ReadonlyArray<{ readonly to: string }>;
+}) {
+  const refusal = yield* Effect.gen(function* () {
+    const caller = yield* readCaller();
+    if (caller.caller === undefined) return null;
+    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+    const result = yield* store.get({ projectId: caller.caller.projectId });
+    const doc = parseTeamDocument(result.state);
+    if (doc === null) return null;
+    const member = memberForThread(doc, caller.caller.id);
+    if (member === null) return null;
+    return (
+      handoffRefusal(doc, member.group, member.agent.id, caller.caller.id) ??
+      handoffTargetRefusal(
+        doc,
+        member.group,
+        member.agent.id,
+        input.tasks.map((entry) => entry.to),
+      )
+    );
+  }).pipe(Effect.orElseSucceed(() => null));
+  if (refusal !== null) return yield* invalid(refusal);
+  return {
+    message: `Queued for ${input.tasks.map((entry) => entry.to).join(", ")}; sent together when your turn ends, so end it now: at most one short line, no more tool calls. Don't read, check or hand out again; each reply comes back to you when that task is done.`,
+  };
+});
+
+/**
+ * How long team_silent holds its answer in a team member's session: the team chat ends the turn
+ * on the call, so the harness has no result to give the model for another step. Under MCP client
+ * timeouts, so a session nobody watches still goes on.
+ */
+const SILENT_HOLD = "30 seconds";
+
+const silent = Effect.fn("team.silent")(function* () {
+  const inTeam = yield* Effect.gen(function* () {
+    const caller = yield* readCaller();
+    if (caller.caller === undefined) return false;
+    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+    const result = yield* store.get({ projectId: caller.caller.projectId });
+    const doc = parseTeamDocument(result.state);
+    return doc !== null && memberForThread(doc, caller.caller.id) !== null;
+  }).pipe(Effect.orElseSucceed(() => false));
+  if (inTeam) yield* Effect.sleep(SILENT_HOLD);
+  return {
+    message: "This turn stays out of the team chat. End your turn now: no more text or tool calls.",
+  };
+});
+
 const handlers = {
-  team_handoff: McpToolAccess.actsAsCaller((input) =>
-    Effect.succeed({
-      message: `Queued for ${input.tasks.map((entry) => entry.to).join(", ")}; sent together when your turn ends, so end it now: at most one short line, no more tool calls. Don't read, check or hand out again; each reply comes back to you when that task is done.`,
-    }),
-  ),
-  team_silent: McpToolAccess.actsAsCaller(() =>
-    Effect.succeed({
-      message: "This turn stays out of the team chat. End your turn without repeating anything.",
-    }),
-  ),
+  team_handoff: McpToolAccess.actsAsCaller(handoff),
+  team_silent: McpToolAccess.actsAsCaller(silent),
   team_queue_add: McpToolAccess.actsAsCaller((input) =>
     Effect.succeed({ message: queued(`${input.tasks.length} task(s) go in the queue`) }),
   ),
