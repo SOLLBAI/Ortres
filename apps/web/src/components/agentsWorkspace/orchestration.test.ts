@@ -62,4 +62,29 @@ describe("agent orchestration", () => {
     expect(after.progress).toBe(running.agents.find((agent) => agent.id === member.id)!.progress);
     expect(after.status).toBe("running");
   });
+
+  it("returns the same state while a session-driven member works", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const member = state.agents.find((agent) => agent.groupId !== null)!;
+    const started = startAgents(state, [member.id]);
+    const running = {
+      ...started,
+      groupRequests: [
+        {
+          id: "request-1",
+          groupId: member.groupId!,
+          agentId: member.id,
+          messageId: "message-1",
+          text: "Do the work.",
+          status: "running" as const,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          threadId: "thread-1",
+        },
+      ],
+    };
+    expect(hasActiveAgents(running)).toBe(true);
+    // The server's session settles this member, so the tick must not fabricate a new state object
+    // every 550 ms: that re-rendered the workspace and reset the save timer until the run ended.
+    expect(orchestrationTick(running)).toBe(running);
+  });
 });
