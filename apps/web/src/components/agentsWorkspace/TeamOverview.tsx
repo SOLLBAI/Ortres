@@ -58,7 +58,7 @@ const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
 
 function removalBlockMessage(block: RemoveAgentFromTeamBlock, gt: (text: string) => string) {
   if (block === "is-manager") {
-    return gt("Assign the team leader or deputy role to another member first.");
+    return gt("Assign the team leader or manager role to another member first.");
   }
   if (block === "team-has-tasks" || block === "team-active") {
     return gt("The team is working. Stop it before removing members.");
@@ -105,7 +105,7 @@ function MemberRow({
             ) : isDeputy ? (
               <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
                 <ShieldIcon className="size-2.5" />
-                <T>Deputy</T>
+                <T>Manager</T>
               </span>
             ) : null}
           </span>

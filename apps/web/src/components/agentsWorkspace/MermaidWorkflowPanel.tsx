@@ -64,7 +64,7 @@ export function MermaidWorkflowPanel({
                 onClick={onAskDeputy}
               >
                 <BotIcon className="size-3.5" />
-                <T>Ask deputy to design</T>
+                <T>Ask manager to design</T>
               </Button>
             )}
             <Button

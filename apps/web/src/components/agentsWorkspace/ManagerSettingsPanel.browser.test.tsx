@@ -15,7 +15,11 @@ it("shows the manager's built-in rules and lets the team change its settings", a
       <ManagerSettingsPanel value={MANAGER_DEFAULTS} onChange={onChange} />
     </div>,
   );
-  await expect.element(page.getByText("Built in")).toBeVisible();
+  await expect.element(page.getByText("What the manager always does")).toBeVisible();
+  await expect
+    .element(page.getByText("Never claims to have handed out work it did not send."))
+    .not.toBeVisible();
+  await userEvent.click(page.getByText("What the manager always does"));
   await expect
     .element(page.getByText("Never claims to have handed out work it did not send."))
     .toBeVisible();
