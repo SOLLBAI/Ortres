@@ -7,7 +7,7 @@
 import type { AgentsWorkspaceState, WorkspaceGroup, WorkspaceMessage } from "./types";
 
 /** How long a team waits after your last message when it has not chosen. */
-export const DEFAULT_REPLY_DELAY_SECONDS = 60;
+export const DEFAULT_REPLY_DELAY_SECONDS = 0;
 
 /** The waits offered in the team chat; 0 sends each message right away. */
 export const REPLY_DELAY_CHOICES: ReadonlyArray<number> = [0, 15, 60, 120];
