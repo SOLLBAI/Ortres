@@ -146,3 +146,22 @@ it("keeps the previous model when the agent starts working mid-pick", async () =
     .element(page.getByText("Model can only be changed while this agent is idle."))
     .toBeVisible();
 });
+
+it("puts the model picker under the Team chat button, not in the header", async () => {
+  await using _screen = await render(
+    <TeamSessionPane
+      agent={agent}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus"]}
+      modelLocked={false}
+      onModelChange={() => ({ changed: true })}
+    />,
+  );
+  const teamChat = page.getByRole("button", { name: "Team chat" });
+  const picker = page.getByRole("combobox", { name: "Model" });
+  await expect.element(picker).toBeVisible();
+  const teamChatBottom = teamChat.element().getBoundingClientRect().bottom;
+  expect(picker.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(teamChatBottom);
+});

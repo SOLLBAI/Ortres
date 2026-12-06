@@ -13776,6 +13776,7 @@
   "400e883fd0e1a9b6": "Abrir em Código",
   "18c886b0a5da0706": "{count, plural, one {{count} nota} other {{count} notas}}",
   "00e01016036ec853": "Notas desta parada",
+  "06b6bb85f2e34802": "O que vamos construir em {project}?",
   "201f880a01df62fd": "Tour de revisão",
   "227d836a09e8da9e": "{total, plural, one {{reviewed} de {total} lido} other {{reviewed} de {total} lidos}}",
   "2ddcdfac8cc6a631": "Parada {number}, lida",

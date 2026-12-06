@@ -268,6 +268,34 @@ describe("workflow", () => {
     expect(retried.edges.map((edge) => `${edge.source}>${edge.target}`)).toEqual(["m>w", "m>o"]);
   });
 
+  it("accepts a delegate and reports-to pair without a cap", () => {
+    const preview = previewWorkflow({
+      doc: baseDoc(),
+      group,
+      source: `flowchart LR
+        m["Manager"] -->|delegates| w["Worker"]
+        w -->|reports to| m`,
+    });
+    expect(preview.ok).toBe(true);
+  });
+
+  it("still refuses an uncapped loop when another loop in the group is capped", () => {
+    const preview = previewWorkflow({
+      doc: baseDoc(),
+      group,
+      source: `flowchart LR
+        m["Manager"] -->|delegates max 3| w["Worker"]
+        w -->|delegates| m
+        m -->|delegates| o["Other"]
+        o -->|delegates| m`,
+    });
+    expect(preview.ok).toBe(false);
+    const issue = preview.issues.find((candidate) => candidate.startsWith("unbounded-loop:"));
+    expect(issue).toBeDefined();
+    expect(issue).toContain("Manager");
+    expect(issue).toContain("Other");
+  });
+
   it("refuses an uncapped loop", () => {
     const preview = previewWorkflow({
       doc: baseDoc(),

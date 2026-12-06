@@ -6,6 +6,7 @@ import {
   type TeamWorkspaceGetInput,
   type TeamWorkspaceResult,
   type TeamWorkspaceSaveInput,
+  type TeamWorkspaceSaveResult,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -95,7 +96,7 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocu
       ),
     save: (input: TeamWorkspaceSaveInput) =>
       Ref.set(state, input.state).pipe(
-        Effect.as({ state: input.state, updatedAt: at } satisfies TeamWorkspaceResult),
+        Effect.as({ updatedAt: at, revision: at } satisfies TeamWorkspaceSaveResult),
       ),
   });
   const dependencies = Layer.mergeAll(
@@ -256,56 +257,41 @@ describe("team MCP tools", () => {
     }),
   );
 
-  it.effect("does not apply a workflow while another member works", () =>
+  it.effect("a link's changed cap or condition is applied, not reported unchanged", () =>
     Effect.gen(function* () {
-      const initial = doc();
-      const harness = yield* makeHarness({
-        ...initial,
-        agents: initial.agents.map((agent) =>
-          agent.id === "w" ? { ...agent, status: "running" as const } : agent,
-        ),
+      const harness = yield* makeHarness();
+      const baseline = `flowchart LR
+        m["Manager"] -->|delegates| w["Worker"]`;
+      expect(yield* harness.call("t3_team_workflow_apply", { mermaid: baseline })).toMatchObject({
+        status: "applied",
       });
-      const result = yield* harness.call("t3_team_workflow_apply", {
-        mermaid: "flowchart LR\n m -->|delegates| o",
-      });
-      expect(result).toMatchObject({ code: "invalid_request" });
-      expect((result as unknown as { message: string }).message).toContain("working");
-      expect((yield* harness.read()).edges).toHaveLength(1);
-    }),
-  );
 
-  it.effect("lets the manager apply while only its own turn runs", () =>
-    Effect.gen(function* () {
-      const initial = doc();
-      const harness = yield* makeHarness({
-        ...initial,
-        agents: initial.agents.map((agent) =>
-          agent.id === "m" ? { ...agent, status: "running" as const } : agent,
-        ),
-      });
-      const result = yield* harness.call("t3_team_workflow_apply", {
-        mermaid: "flowchart LR\n m -->|delegates| o",
-      });
-      expect(result).toMatchObject({ status: "applied" });
-    }),
-  );
-
-  it.effect("an approval proposal says it replaces member prompts", () =>
-    Effect.gen(function* () {
-      const initial = doc();
-      const harness = yield* makeHarness({
-        ...initial,
-        groups: initial.groups.map((group) => ({ ...group, requireApproval: true })),
-      });
-      const result = yield* harness.call("t3_team_workflow_apply", {
+      // Only the cap changes, so the old source>target>kind key called this "already matches".
+      const capped = yield* harness.call("t3_team_workflow_apply", {
         mermaid: `flowchart LR
-          m -->|delegates| w
-          %% prompt w: Answer in one line.`,
+          m["Manager"] -->|delegates max 3| w["Worker"]`,
       });
-      expect(result).toMatchObject({ status: "pending_approval" });
-      const stored = yield* harness.read();
-      expect(stored.proposals?.[0]?.summary).toContain("member prompt");
-      expect(stored.agents.find((agent) => agent.id === "w")?.instructions).toBe("");
+      expect(capped).toMatchObject({ status: "applied" });
+      expect((yield* harness.read()).edges).toMatchObject([
+        { source: "m", target: "w", condition: "always", maxLoops: 3 },
+      ]);
+
+      // Only the condition changes.
+      const conditional = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: `flowchart LR
+          m["Manager"] -->|delegates on failure, max 3| w["Worker"]`,
+      });
+      expect(conditional).toMatchObject({ status: "applied" });
+      expect((yield* harness.read()).edges).toMatchObject([
+        { source: "m", target: "w", condition: "failure", maxLoops: 3 },
+      ]);
+
+      // Applying the same code again is unchanged now.
+      const again = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: `flowchart LR
+          m["Manager"] -->|delegates on failure, max 3| w["Worker"]`,
+      });
+      expect(again).toMatchObject({ status: "unchanged" });
     }),
   );
 

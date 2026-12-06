@@ -13776,6 +13776,7 @@
   "400e883fd0e1a9b6": "In Code öffnen",
   "18c886b0a5da0706": "{count, plural, one {{count} Notiz} other {{count} Notizen}}",
   "00e01016036ec853": "Notizen zu diesem Halt",
+  "06b6bb85f2e34802": "Was sollen wir in {project} bauen?",
   "201f880a01df62fd": "Review-Tour",
   "227d836a09e8da9e": "{total, plural, one {{reviewed} von {total} gelesen} other {{reviewed} von {total} gelesen}}",
   "2ddcdfac8cc6a631": "Halt {number}, gelesen",

@@ -18,7 +18,8 @@ import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
-import { visibleWorkspaceState } from "./teamDeletion";
+import type { AgentsWorkspaceState } from "./types";
+import { unlinkWorkflowSelection } from "./workflowDraft";
 import { teamWorkflowLockReason } from "./workflowLock";
 
 function ToolButton({
@@ -53,15 +54,21 @@ function ToolButton({
  * The workflow designer inside the Design workflow window: the canvas gets the room, with only
  * the tools used while drawing (connect, unlink, view) and the selected agent's prompt.
  */
-export function LegacyWorkflowDesigner() {
+export function LegacyWorkflowDesigner({ scope }: { scope: AgentsWorkspaceState }) {
   const gt = useGT();
   const messages = useMessages();
   const canvasRef = useRef<AgentCanvasHandle | null>(null);
   const [promptOpen, setPromptOpen] = useState(true);
   const { workspace, activeGroup, members, providerOptions } = useAgentsWorkspaceContext();
-  const visibleState = visibleWorkspaceState(workspace.state);
+  // Only the open team's graph is shown and edited here; every other team stays out of reach.
+  const visibleState = scope;
+  const memberIds = new Set(visibleState.agents.map((agent) => agent.id));
   const hasSelection = visibleState.agents.some((agent) => workspace.selectedIds.has(agent.id));
-  const memberIds = new Set(members.map((member) => member.id));
+  // The prompt panel may only edit a member of the open team.
+  const activeAgent =
+    workspace.activeAgent !== null && memberIds.has(workspace.activeAgent.id)
+      ? workspace.activeAgent
+      : null;
   const lockReason =
     activeGroup === null
       ? null
@@ -72,17 +79,13 @@ export function LegacyWorkflowDesigner() {
   const locked = lockReason !== null;
   const lockText = lockReason === null ? null : messages(lockReason);
 
-  // The designer edits the workflow, not the team: removing an agent here only drops its links.
-  // Deleting a member stays an explicit action in its inspector or in Team Overview.
+  // The designer edits the workflow, not the team: removing an agent here only drops the team's
+  // links. Links to another team, and deleting members, stay explicit actions elsewhere.
   const unlinkSelected = () => {
-    if (locked) return;
-    const ids = new Set(workspace.selectedIds);
-    if (ids.size === 0) return;
-    workspace.setState((current) => ({
-      ...current,
-      edges: current.edges.filter((edge) => !ids.has(edge.source) && !ids.has(edge.target)),
-      updatedAt: new Date().toISOString(),
-    }));
+    if (locked || activeGroup === null) return;
+    workspace.setState((current) =>
+      unlinkWorkflowSelection(current, activeGroup.id, workspace.selectedIds),
+    );
   };
 
   // The saved viewport can leave most of a large team off screen; fit it on open instead.
@@ -108,12 +111,12 @@ export function LegacyWorkflowDesigner() {
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
         event.preventDefault();
-        workspace.selectAll();
+        workspace.selectAll([...memberIds]);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [workspace, unlinkSelected]);
+  }, [memberIds, workspace, unlinkSelected]);
 
   return (
     <div className="relative flex size-full min-h-0 overflow-hidden bg-background text-foreground">
@@ -141,7 +144,7 @@ export function LegacyWorkflowDesigner() {
           >
             <WaypointsIcon className="size-3.5" />
           </ToolButton>
-          {workspace.activeAgent === null ? null : (
+          {activeAgent === null ? null : (
             <ToolButton
               active={promptOpen}
               label={promptOpen ? gt("Hide agent panel") : gt("Show agent panel")}
@@ -181,7 +184,7 @@ export function LegacyWorkflowDesigner() {
           state={visibleState}
           providerOptions={providerOptions}
           selectedIds={workspace.selectedIds}
-          activeAgentId={workspace.activeAgentId}
+          activeAgentId={activeAgent?.id ?? null}
           connectMode={locked ? false : workspace.connectMode}
           dependenciesOnly={workspace.showDependenciesOnly}
           onClearSelection={() => workspace.selectOnly(null)}
@@ -205,17 +208,13 @@ export function LegacyWorkflowDesigner() {
           }}
         />
       </main>
-      {workspace.activeAgent === null || !promptOpen ? null : (
+      {activeAgent === null || !promptOpen ? null : (
         <AgentPromptPanel
-          key={workspace.activeAgent.id}
-          name={workspace.activeAgent.name}
-          role={workspace.activeAgent.role}
-          instructions={workspace.activeAgent.instructions}
-          onChange={(patch) => {
-            if (workspace.activeAgentId) {
-              workspace.updateAgent(workspace.activeAgentId, patch);
-            }
-          }}
+          key={activeAgent.id}
+          name={activeAgent.name}
+          role={activeAgent.role}
+          instructions={activeAgent.instructions}
+          onChange={(patch) => workspace.updateAgent(activeAgent.id, patch)}
           onClose={() => workspace.selectOnly(null)}
         />
       )}

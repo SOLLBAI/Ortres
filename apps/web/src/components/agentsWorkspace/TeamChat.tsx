@@ -14,13 +14,12 @@ import {
   CheckIcon,
   ChevronRightIcon,
   ListChecksIcon,
-  PaperclipIcon,
   SendIcon,
   Undo2Icon,
   SmileIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import ChatMarkdown from "../ChatMarkdown";
 
@@ -39,6 +38,7 @@ import { useComposerMenuItems } from "../chat/useComposerMenuItems";
 import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
 import { extractMermaidBlock } from "./workflowMermaid";
 import { insertTeamCommand } from "./teamCommandInsertion";
+import { composerDraft, rememberComposerDraft } from "./composerDrafts";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
@@ -83,13 +83,14 @@ export function TeamChat({
   replyDelay,
   working,
   queue,
+  draftKey = "chat",
   hasOlder = false,
   onLoadOlder,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
   messages: ReadonlyArray<WorkspaceMessage>;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, preferredAgentId?: string) => void;
   onOpenTasks: () => void;
   onOpenAgent: (agentId: string) => void;
   /** A team member replied with a ```mermaid workflow; apply it to the team's canvas. */
@@ -136,6 +137,8 @@ export function TeamChat({
         readonly onOpen?: ((agentId: string) => void) | undefined;
       }
     | undefined;
+  /** Keeps each conversation's unsent draft across tab switches and sessions. */
+  draftKey?: string;
   /** Tasks still waiting in the team's queue, with a shortcut to the Tasks tab. */
   queue?:
     | {
@@ -145,7 +148,9 @@ export function TeamChat({
     | undefined;
 }) {
   const gt = useGT();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => composerDraft(draftKey));
+  /** The member the mention picker chose, so two members with the same name still route apart. */
+  const [pickedMentionId, setPickedMentionId] = useState<string | null>(null);
   const stoppable = (working?.members ?? []).filter((member) => !member.stopping);
   // The "@…" typed at the caret; the member list follows it like a chat app's mention picker.
   const [typedMention, setTypedMention] = useState<{ start: number; query: string } | null>(null);
@@ -157,7 +162,6 @@ export function TeamChat({
   const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
   const commandListId = useId();
   const resolvedTheme = useRenderedAppearance();
-  const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Grow the draft box with its content up to the four-line cap, then scroll inside it.
@@ -170,7 +174,12 @@ export function TeamChat({
     input.style.overflowY = contentHeight > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
   };
 
-  const mentionTarget = routeMention(draft, members, leader?.id ?? null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft lives in a store so an unmount keeps it
+  useEffect(() => {
+    rememberComposerDraft(draftKey, draft);
+  }, [draft, draftKey]);
+
+  const mentionTarget = routeMention(draft, members, leader?.id ?? null, pickedMentionId);
   const byId = new Map(members.map((member) => [member.id, member]));
   // Work stays in the agent session: the group only shows the request and its one final answer.
   // An agent's reply that only handed work out shows as its hand-off messages, not as a bubble.
@@ -266,11 +275,12 @@ export function TeamChat({
     if (readOnly) return;
     const text = draft.trim();
     if (text.length === 0) return;
-    onSendMessage(text);
+    onSendMessage(text, pickedMentionId ?? undefined);
     setDraft("");
     setCaret(0);
     setTypedMention(null);
     setMentionConflict(null);
+    setPickedMentionId(null);
     setCommandHighlightId(null);
     // Re-measure after the cleared draft renders so the box snaps back to one line.
     requestAnimationFrame(resizeComposer);
@@ -299,16 +309,19 @@ export function TeamChat({
     setTypedMention(next);
     if (next !== null) setHighlight(0);
     setMentionConflict(null);
-    const nextRoute = routeMention(text, members, null);
+    const nextRoute = routeMention(text, members, null, pickedMentionId);
     if (nextRoute.mention === null) {
+      setPickedMentionId(null);
       if (mentionTarget.mention !== null) onTaggedAgentChange?.(null);
     } else if (nextRoute.targetAgentId !== mentionTarget.targetAgentId) {
       onTaggedAgentChange?.(nextRoute.targetAgentId);
     }
+    // Editing away from the picked duplicate forgets the pick.
+    if (nextRoute.targetAgentId !== pickedMentionId) setPickedMentionId(null);
   };
 
   const insertMention = (member: WorkspaceAgent) => {
-    const active = routeMention(draft, members, null);
+    const active = routeMention(draft, members, null, pickedMentionId);
     if (active.mention !== null) {
       setMentionConflict(
         active.targetAgentId === member.id
@@ -331,6 +344,7 @@ export function TeamChat({
     setCaret(result.caret);
     setTypedMention(null);
     setMentionConflict(null);
+    setPickedMentionId(member.id);
     onTaggedAgentChange?.(member.id);
     requestAnimationFrame(() => {
       const input = inputRef.current;
@@ -430,7 +444,7 @@ export function TeamChat({
                   return (
                     <div key={message.id} className="flex justify-end">
                       <div className="max-w-[78%]">
-                        <div className="rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
+                        <div className="whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
                           {message.kind === "task" ? (
                             <button
                               type="button"
@@ -713,25 +727,6 @@ export function TeamChat({
           <p className="mb-1 text-3xs text-destructive">{mentionConflict}</p>
         )}
         <div className="flex items-end gap-1 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
-          <Button
-            aria-label={gt("Attach a file")}
-            disabled={readOnly}
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => fileRef.current?.click()}
-          >
-            <PaperclipIcon className="size-4" />
-          </Button>
-          <input
-            ref={fileRef}
-            type="file"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file !== undefined) onSendMessage(gt("Attached {name}", { name: file.name }));
-              event.target.value = "";
-            }}
-          />
           <textarea
             ref={inputRef}
             rows={1}
@@ -745,6 +740,7 @@ export function TeamChat({
                 ? composerSuggestionOptionId(commandListId, activeCommandItemId)
                 : undefined
             }
+            aria-label={gt("Message team or @ one agent")}
             placeholder={readOnly ? gt("Read-only") : gt("Message team or @ one agent")}
             className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
             onChange={(event) => {
@@ -767,6 +763,13 @@ export function TeamChat({
               setCommandMenuDismissed(true);
             }}
             onKeyDown={(event) => {
+              // Enter commits an IME word (Vietnamese/CJK); it must not send or pick a mention.
+              if (
+                (event.key === "Enter" || event.key === "Tab") &&
+                (event.nativeEvent.isComposing || event.keyCode === 229)
+              ) {
+                return;
+              }
               if (pickerOpen) {
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                   event.preventDefault();

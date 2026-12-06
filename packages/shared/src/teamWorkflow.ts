@@ -370,6 +370,7 @@ export interface WorkflowValidationAgent {
 export interface WorkflowValidationEdge {
   readonly source: string;
   readonly target: string;
+  readonly kind?: WorkflowEdgeKind;
   readonly maxLoops?: number;
 }
 
@@ -431,13 +432,14 @@ export function validateWorkflow(
   const teamEdges = edges.filter((edge) => inTeam.has(edge.source) && inTeam.has(edge.target));
   const issues: WorkflowIssue[] = [];
 
-  // A loop (rework, back-and-forth) is fine only when one of its links caps the repeats.
-  for (const group of loops(ids, teamEdges)) {
-    const members = new Set(group);
-    const capped = teamEdges.some(
-      (edge) => members.has(edge.source) && members.has(edge.target) && (edge.maxLoops ?? 0) > 0,
-    );
-    if (!capped) issues.push({ code: "unbounded-loop", agentIds: group });
+  // A loop (rework, back-and-forth) is fine only when each of its cycles has a link that caps
+  // the repeats. Result edges ("reports to", "==>") close the common delegate-and-report-back
+  // pattern, which is not a loop. Removing every capped edge leaves a graph whose cycles are
+  // exactly the unbounded ones, so one capped link cannot hide another uncapped cycle.
+  const loopEdges = teamEdges.filter((edge) => edge.kind !== "result");
+  const uncappedEdges = loopEdges.filter((edge) => (edge.maxLoops ?? 0) <= 0);
+  for (const group of loops(ids, uncappedEdges)) {
+    issues.push({ code: "unbounded-loop", agentIds: group });
   }
 
   // Depth and span of control follow the management tree (parentId) below the deputy.

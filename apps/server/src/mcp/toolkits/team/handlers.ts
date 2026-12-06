@@ -255,13 +255,19 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
   const memberIds = new Set(
     loaded.doc.agents.filter((agent) => agent.groupId === loaded.group.id).map((agent) => agent.id),
   );
+  /** Everything a link carries, so a changed condition or loop cap counts as a change. */
+  const edgeKey = (edge: {
+    readonly source: string;
+    readonly target: string;
+    readonly kind: string;
+    readonly condition: string;
+    readonly maxLoops?: number;
+  }) => `${edge.source}>${edge.target}>${edge.kind}>${edge.condition}>${edge.maxLoops ?? ""}`;
   const currentEdges = loaded.doc.edges
     .filter((edge) => memberIds.has(edge.source) && memberIds.has(edge.target))
-    .map((edge) => `${edge.source}>${edge.target}>${edge.kind}`)
+    .map(edgeKey)
     .sort();
-  const nextEdges = preview.edges
-    .map((edge) => `${edge.source}>${edge.target}>${edge.kind}`)
-    .sort();
+  const nextEdges = preview.edges.map(edgeKey).sort();
   const edgesMatch =
     currentEdges.length === nextEdges.length &&
     currentEdges.every((key, index) => key === nextEdges[index]);

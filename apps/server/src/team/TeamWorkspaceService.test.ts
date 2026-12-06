@@ -24,14 +24,15 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
 
       const first = yield* teams.save({ projectId, state: '{"agents":[],"edges":[]}' });
       assert.isString(first.updatedAt);
-      assert.strictEqual(first.state, '{"agents":[],"edges":[]}');
+      assert.strictEqual(first.revision, first.updatedAt);
+      assert.notProperty(first, "state");
 
       const read = yield* teams.get({ projectId });
       assert.strictEqual(read.state, '{"agents":[],"edges":[]}');
       assert.strictEqual(read.updatedAt, first.updatedAt);
 
       const second = yield* teams.save({ projectId, state: '{"agents":[{"id":"a"}]}' });
-      assert.strictEqual(second.state, '{"agents":[{"id":"a"}]}');
+      assert.isString(second.revision);
 
       const reread = yield* teams.get({ projectId });
       assert.strictEqual(reread.state, '{"agents":[{"id":"a"}]}');
@@ -66,9 +67,8 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
         projectId: project,
         messagesWindow: { conversationId: "agent-1", before: "m61", limit: 30 },
       });
-      const pageMessages = JSON.parse(page.state ?? "{}").messages["agent-1"] as ReadonlyArray<{
-        id: string;
-      }>;
+      assert.isNull(page.state);
+      const pageMessages = page.messages?.["agent-1"] as ReadonlyArray<{ id: string }>;
       assert.strictEqual(pageMessages.length, 30);
       assert.strictEqual(pageMessages[0]?.id, "m31");
       assert.strictEqual(pageMessages[29]?.id, "m60");
@@ -81,6 +81,37 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
       }>;
       assert.strictEqual(fullMessages.length, 100);
       assert.strictEqual(fullMessages[0]?.id, "m1");
+    }),
+  );
+
+  it.effect("retains only recent messages, tasks, requests and events", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const teams = yield* TeamWorkspace.TeamWorkspaceService;
+      const project = ProjectId.make("project-3");
+      const messages = Array.from({ length: 2_105 }, (_, index) => ({
+        id: `m${index + 1}`,
+        role: "user",
+        text: "x",
+        at: "2026-01-01T00:00:00.000Z",
+      }));
+      const tasks = Array.from({ length: 1_105 }, (_, index) => ({ id: `t${index + 1}` }));
+      const groupRequests = Array.from({ length: 605 }, (_, index) => ({ id: `r${index + 1}` }));
+      const events = Array.from({ length: 255 }, (_, index) => ({ id: `e${index + 1}` }));
+      const state = JSON.stringify({ version: 1, messages: { "agent-1": messages }, tasks, groupRequests, events });
+
+      yield* teams.save({ projectId: project, state });
+      const stored = JSON.parse((yield* teams.get({ projectId: project })).state ?? "{}") as {
+        messages: Record<string, ReadonlyArray<{ id: string }>>;
+        tasks: ReadonlyArray<{ id: string }>;
+        groupRequests: ReadonlyArray<{ id: string }>;
+        events: ReadonlyArray<{ id: string }>;
+      };
+      assert.strictEqual(stored.messages["agent-1"]?.length, 2_000);
+      assert.strictEqual(stored.messages["agent-1"]?.[0]?.id, "m106");
+      assert.strictEqual(stored.tasks.length, 1_000);
+      assert.strictEqual(stored.groupRequests.length, 500);
+      assert.strictEqual(stored.events.length, 200);
     }),
   );
 });

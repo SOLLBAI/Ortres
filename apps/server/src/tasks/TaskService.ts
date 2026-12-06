@@ -97,6 +97,18 @@ const UserActor: TaskActor = { type: "user" };
  */
 const MANUAL_STATUSES: ReadonlySet<TaskStatus> = new Set(["todo", "blocked", "cancelled"]);
 
+/**
+ * Database failures are defects; a refusal stays a `TaskError` so its message
+ * reaches the caller instead of a generic internal error.
+ */
+const isTaskError = Schema.is(TaskError);
+const dieUnlessRefused = <A, E, R>(self: Effect.Effect<A, E, R>) =>
+  Effect.catchIf(
+    self,
+    (error): error is Exclude<E, TaskError> => !isTaskError(error),
+    (error) => Effect.die(error),
+  );
+
 const TaskActorSchema = Schema.Struct({
   type: Schema.Literals(["user", "agent", "system"]),
   id: Schema.optional(Schema.String),
@@ -373,7 +385,7 @@ export const layer = Layer.effect(
       const task = decodeRow(row, dependencies, updates.slice(-TASK_LIST_UPDATE_LIMIT));
       const rollup = yield* readRollupOf(row);
       return rollup === undefined ? task : { ...task, rollup };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const recordUpdate = Effect.fn("TaskService.recordUpdate")(function* (
       id: TaskId,
@@ -470,7 +482,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const setStatus = Effect.fn("TaskService.setStatus")(function* (input: TaskStatusInput) {
       const hasBlockedReason = input.blockedReason !== undefined;
@@ -486,7 +498,7 @@ export const layer = Layer.effect(
             }
           : {},
       );
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     /** One team takes a backlog item; a second team cannot start on the same work. */
     const claim = Effect.fn("TaskService.claim")(function* (input: TaskClaimInput) {
@@ -517,7 +529,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     /** The user closes a backlog item whose parts are all done. */
     const confirm = Effect.fn("TaskService.confirm")(function* (input: TaskConfirmInput) {
@@ -556,7 +568,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const list = Effect.fn("TaskService.list")(function* (input: TaskListInput) {
       let tasks = yield* readProject(input.projectId);
@@ -609,7 +621,7 @@ export const layer = Layer.effect(
       }
 
       return { task, children, dependencies };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const create = Effect.fn("TaskService.create")(function* (input: TaskCreateInput) {
       const parentTaskId = input.parentTaskId;
@@ -662,7 +674,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const update = Effect.fn("TaskService.update")(function* (input: TaskUpdateInput) {
       const row = yield* findRow(input.id);
@@ -747,7 +759,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const assign = Effect.fn("TaskService.assign")(function* (input: TaskAssignmentInput) {
       const row = yield* findRow(input.id);
@@ -770,7 +782,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const addUpdate = Effect.fn("TaskService.addUpdate")(function* (input: TaskUpdateActionInput) {
       const row = yield* findRow(input.id);
@@ -823,7 +835,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const remove = Effect.fn("TaskService.delete")(function* (input: TaskDeleteInput) {
       const row = yield* findRow(input.id);
@@ -859,7 +871,7 @@ export const layer = Layer.effect(
       yield* sql`DELETE FROM agent_task_dependencies WHERE depends_on_task_id = ${input.id}`;
       yield* notifyChanged;
       return { id: input.id, removed };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     return {
       list,

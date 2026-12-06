@@ -13,6 +13,7 @@ import { vcsEnvironment } from "~/state/vcs";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
+import { toastManager } from "../ui/toast";
 
 import {
   hasActiveAgents,
@@ -20,7 +21,6 @@ import {
   pauseAgents,
   resetAgents,
   resumeAgents,
-  startAgents,
   workspaceStats,
 } from "./orchestration";
 import {
@@ -28,6 +28,7 @@ import {
   updateAgentModelInWorkspace,
   type AgentModelChange,
 } from "./agentModelLock";
+import { duplicateAgent } from "./agentCopy";
 import { canAgentMessage } from "./workspaceChat";
 import {
   type AgentsWorkspaceState,
@@ -57,13 +58,18 @@ import {
   markStopRequested,
   repliesTurnText,
   inboxTurn,
+  isAgentBusy,
+  mergeDeferredTurns,
   reportBackTurn,
+  resumableTask,
   stoppedWorkTakenBy,
   takeoverTurnText,
   turnHeading,
   sessionTurnText,
   settleGroupRequest,
+  standaloneTurnText,
   startGroupRequest,
+  type DeferredTurn,
   type InboxOptions,
   type InboxTurn,
   type TeamHandoff,
@@ -78,6 +84,10 @@ import {
   withWorktreeRemoved,
 } from "./memberWorktrees";
 import { applyMermaidWorkflow, extractMermaidBlock } from "./workflowMermaid";
+import {
+  publishWorkspaceCompletion,
+  workspaceCompletionForSettledRequest,
+} from "./workspaceCompletionNotifications";
 import {
   addWorkflowEdgeToState,
   removeWorkflowEdgeFromState,
@@ -108,14 +118,16 @@ import {
   replyDelaySeconds,
 } from "./replyBatching";
 import {
+  addTombstones,
   applyTaskPlanProposal,
   applyWorkflowProposal,
-  managerTurnRunning,
+  managerTurnGroupIds,
   mergeTeamWorkspaceFromServer,
   newerWorkspace,
 } from "./teamWorkspaceSync";
 import { INITIAL_MESSAGE_PAGE, OLDER_MESSAGE_PAGE } from "./messagePaging";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
+import { retainWorkspaceState, workspaceSaveJson } from "./workspaceRetention";
 import {
   addAgentToWorkspace,
   removeAgentsFromWorkspace,
@@ -164,6 +176,27 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+  // A save only needs to tell the user once per failure streak; a successful save re-arms it.
+  const saveFailureReported = useRef(false);
+  const reportBackgroundSave = useCallback((saved: WorkspaceSaveResult) => {
+    if (saved.ok) {
+      saveFailureReported.current = false;
+      return;
+    }
+    if (saveFailureReported.current) return;
+    saveFailureReported.current = true;
+    toastManager.add({
+      type: "error",
+      title: m("The save failed. Try reconnecting and saving again."),
+      ...(saved.message === null ? {} : { description: saved.message }),
+    });
+  }, []);
+  // A long-lived team keeps its recent history, not every task and message it ever made.
+  // oxlint-disable react/set-state-in-effect, react/exhaustive-effect-dependencies -- retention trims over-cap state, then the next run is a no-op
+  useEffect(() => {
+    setState((current) => retainWorkspaceState(current));
+  }, [state]);
+  // oxlint-enable react/set-state-in-effect, react/exhaustive-effect-dependencies
   useEffect(() => {
     olderConversationsRef.current = olderConversations;
   }, [olderConversations]);
@@ -364,7 +397,10 @@ export function useAgentsWorkspace(input: {
    * state, for changes made here since that the server copy does not have yet.
    */
   const refreshFromServer = useCallback(
-    async (reapply?: (state: AgentsWorkspaceState) => AgentsWorkspaceState) => {
+    async (
+      reapply?: (state: AgentsWorkspaceState) => AgentsWorkspaceState,
+      scopeGroupIds?: ReadonlySet<string>,
+    ) => {
       const result = await getTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
         input: {
@@ -378,7 +414,7 @@ export function useAgentsWorkspace(input: {
       const older = result.value.olderMessages ?? [];
       if (older.length > 0) setOlderConversations((current) => new Set([...current, ...older]));
       setState((current) => {
-        const merged = mergeTeamWorkspaceFromServer(current, remote);
+        const merged = mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds);
         return reapply === undefined ? merged : reapply(merged);
       });
     },
@@ -414,16 +450,16 @@ export function useAgentsWorkspace(input: {
           environmentId: input.environmentId as never,
           input: {
             projectId: input.projectId as never,
-            state: JSON.stringify(stateRef.current),
+            state: workspaceSaveJson(stateRef.current),
           },
-        });
+        }).then((saved) => reportBackgroundSave(workspaceSaveResult(saved)));
       }
       setServerReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [deleteExpiredSessions, input.environmentId, input.projectId]);
+  }, [deleteExpiredSessions, input.environmentId, input.projectId, reportBackgroundSave]);
 
   // Persist after edits settle so progress ticks do not write on every frame. Every save goes
   // through, even while members work for an hour: skipping them lost a whole run when the app
@@ -436,7 +472,8 @@ export function useAgentsWorkspace(input: {
       saveWorkspace(state);
       void (async () => {
         let toSave = state;
-        if (managerTurnRunning(state)) {
+        const runningTeams = managerTurnGroupIds(state);
+        if (runningTeams.size > 0) {
           const result = await getTeamWorkspaceRef.current({
             environmentId: input.environmentId as never,
             input: {
@@ -449,20 +486,21 @@ export function useAgentsWorkspace(input: {
               ? parseWorkspaceState(result.value.state, input.projectId)
               : null;
           if (remote !== null) {
-            toSave = mergeTeamWorkspaceFromServer(state, remote);
-            setState((current) => mergeTeamWorkspaceFromServer(current, remote));
+            toSave = mergeTeamWorkspaceFromServer(state, remote, runningTeams);
+            setState((current) => mergeTeamWorkspaceFromServer(current, remote, runningTeams));
           }
         }
-        await saveTeamWorkspaceRef.current({
+        const result = await saveTeamWorkspaceRef.current({
           environmentId: input.environmentId as never,
-          input: { projectId: input.projectId as never, state: JSON.stringify(toSave) },
+          input: { projectId: input.projectId as never, state: workspaceSaveJson(toSave) },
         });
+        reportBackgroundSave(workspaceSaveResult(result));
       })();
     }, 1_500);
     return () => {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     };
-  }, [input.environmentId, input.projectId, serverReady, state]);
+  }, [input.environmentId, input.projectId, reportBackgroundSave, serverReady, state]);
 
   // A pending save must not be lost when the page unmounts before the debounce fires.
   const latestState = useRef(state);
@@ -477,7 +515,7 @@ export function useAgentsWorkspace(input: {
       saveWorkspace(latestState.current);
       void saveTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: JSON.stringify(latestState.current) },
+        input: { projectId: input.projectId as never, state: workspaceSaveJson(latestState.current) },
       });
     };
   }, [input.environmentId, input.projectId]);
@@ -515,7 +553,7 @@ export function useAgentsWorkspace(input: {
     saveWorkspace(current);
     const result = await saveTeamWorkspaceRef.current({
       environmentId: input.environmentId as never,
-      input: { projectId: input.projectId as never, state: JSON.stringify(current) },
+      input: { projectId: input.projectId as never, state: workspaceSaveJson(current) },
     });
     return workspaceSaveResult(result);
   }, [input.environmentId, input.projectId]);
@@ -567,7 +605,7 @@ export function useAgentsWorkspace(input: {
       }
       const result = await saveTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: JSON.stringify(next) },
+        input: { projectId: input.projectId as never, state: workspaceSaveJson(next) },
       });
       return workspaceSaveResult(result);
     },
@@ -580,7 +618,9 @@ export function useAgentsWorkspace(input: {
     );
     if (removable.length === 0) return;
     const removed = new Set(removable);
-    const next = removeAgentsFromWorkspace(stateRef.current, removable);
+    const next = addTombstones(removeAgentsFromWorkspace(stateRef.current, removable), {
+      agents: removable,
+    });
     stateRef.current = next;
     setState(next);
     setSelectedIds(new Set());
@@ -605,17 +645,7 @@ export function useAgentsWorkspace(input: {
   const duplicateAgents = useCallback((ids: ReadonlyArray<string>) => {
     setState((current) => {
       const source = current.agents.filter((agent) => ids.includes(agent.id));
-      const copies = source.map((agent) => ({
-        ...agent,
-        id: newId(),
-        name: `${agent.name} copy`,
-        parentId: null,
-        status: "idle" as const,
-        progress: 0,
-        x: agent.x + 40,
-        y: agent.y + 40,
-        createdAt: nowIso(),
-      }));
+      const copies = source.map((agent) => duplicateAgent(agent));
       return { ...current, agents: [...current.agents, ...copies], updatedAt: nowIso() };
     });
   }, []);
@@ -637,7 +667,10 @@ export function useAgentsWorkspace(input: {
   }, []);
 
   const removeEdge = useCallback((id: string) => {
-    setState((current) => removeWorkflowEdgeFromState(current, id));
+    setState((current) => {
+      const next = removeWorkflowEdgeFromState(current, id);
+      return next === current ? current : addTombstones(next, { edges: [id] });
+    });
   }, []);
 
   const groupAgents = useCallback((ids: ReadonlyArray<string>, name: string, color: string) => {
@@ -703,11 +736,6 @@ export function useAgentsWorkspace(input: {
     setState((current) => ({ ...current, viewport }));
   }, []);
 
-  const runSelected = useCallback(() => {
-    const ids = selectedIds.size > 0 ? [...selectedIds] : state.agents.map((agent) => agent.id);
-    setState((current) => startAgents(current, ids));
-  }, [selectedIds, state.agents]);
-
   const toggleSelected = useCallback((id: string, additive: boolean) => {
     setSelectedIds((current) => {
       if (!additive) return new Set([id]);
@@ -724,15 +752,23 @@ export function useAgentsWorkspace(input: {
     setActiveAgentId(id);
   }, []);
 
-  const selectAll = useCallback(() => {
-    setSelectedIds(
-      new Set(
-        state.agents
-          .filter((agent) => !isAgentInDeletedGroup(state, agent))
-          .map((agent) => agent.id),
-      ),
-    );
-  }, [state]);
+  /** Selects every live agent, or only the given ids (a workflow scoped to one team). */
+  const selectAll = useCallback(
+    (ids?: ReadonlyArray<string>) => {
+      const allowed = ids === undefined ? null : new Set(ids);
+      setSelectedIds(
+        new Set(
+          state.agents
+            .filter(
+              (agent) =>
+                !isAgentInDeletedGroup(state, agent) && (allowed === null || allowed.has(agent.id)),
+            )
+            .map((agent) => agent.id),
+        ),
+      );
+    },
+    [state],
+  );
 
   const addMessage = useCallback(
     (agentId: string, text: string, role: "user" | "agent" | "system") => {
@@ -788,7 +824,8 @@ export function useAgentsWorkspace(input: {
     async (input: {
       requestId: string;
       agent: WorkspaceAgent;
-      group: WorkspaceGroup;
+      /** The team this turn belongs to; null for a standalone agent's own chat. */
+      group: WorkspaceGroup | null;
       threadId: string;
       firstTurn: boolean;
       turnMessageId: string;
@@ -819,6 +856,7 @@ export function useAgentsWorkspace(input: {
       let newWorktree: { path: string; branch: string } | undefined;
       if (
         !firstTurn &&
+        group !== null &&
         hookInput.isGitRepo === true &&
         managerSettings(group).memberWorktrees &&
         stateRef.current.agents.find((candidate) => candidate.id === agent.id)?.worktreeRemoved ===
@@ -854,26 +892,46 @@ export function useAgentsWorkspace(input: {
         markWorktreeRemoved(agent.id, false);
       }
       const current = stateRef.current;
-      const members = current.agents.filter(
-        (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
-      );
+      const members =
+        group === null
+          ? []
+          : current.agents.filter(
+              (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
+            );
       const teamIds = new Set([agent.id, ...members.map((member) => member.id)]);
       // A new session gets its own worktree, branched from what the project folder has checked out.
       const inWorktree =
-        firstTurn && hookInput.isGitRepo === true && managerSettings(group).memberWorktrees;
-      const turn = sessionTurnText({
-        agent,
-        group,
-        members,
-        edges: current.edges,
-        tasks: current.tasks.filter((task) => teamIds.has(task.agentId)),
-        text: input.text,
-        firstTurn,
-        previousRosterKey: agent.sessionRosterKey,
-        heading: input.heading,
-        worktreeOf: inWorktree ? hookInput.workspaceRoot : undefined,
-        newWorktree,
-      });
+        group !== null &&
+        firstTurn &&
+        hookInput.isGitRepo === true &&
+        managerSettings(group).memberWorktrees;
+      const title = group === null ? agent.name : `${group.name} · ${agent.name}`;
+      let turnText: string;
+      let rosterKey: string | undefined;
+      if (group === null) {
+        turnText = standaloneTurnText({
+          agent,
+          text: input.text,
+          firstTurn,
+          heading: input.heading,
+        });
+      } else {
+        const turn = sessionTurnText({
+          agent,
+          group,
+          members,
+          edges: current.edges,
+          tasks: current.tasks.filter((task) => teamIds.has(task.agentId)),
+          text: input.text,
+          firstTurn,
+          previousRosterKey: agent.sessionRosterKey,
+          heading: input.heading,
+          worktreeOf: inWorktree ? hookInput.workspaceRoot : undefined,
+          newWorktree,
+        });
+        turnText = turn.text;
+        rosterKey = turn.rosterKey;
+      }
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
         input: {
@@ -881,7 +939,7 @@ export function useAgentsWorkspace(input: {
           message: {
             messageId: turnMessageId as never,
             role: "user",
-            text: turn.text,
+            text: turnText,
             attachments: [],
           },
           modelSelection,
@@ -889,11 +947,11 @@ export function useAgentsWorkspace(input: {
           interactionMode: DEFAULT_INTERACTION_MODE,
           ...(firstTurn
             ? {
-                titleSeed: `${group.name} · ${agent.name}`,
+                titleSeed: title,
                 bootstrap: {
                   createThread: {
                     projectId: hookInput.projectId as never,
-                    title: `${group.name} · ${agent.name}`,
+                    title,
                     modelSelection,
                     runtimeMode: DEFAULT_RUNTIME_MODE,
                     interactionMode: DEFAULT_INTERACTION_MODE,
@@ -920,14 +978,12 @@ export function useAgentsWorkspace(input: {
           createdAt: at,
         },
       });
-      if (result._tag === "Success") {
+      if (result._tag === "Success" && rosterKey !== undefined) {
         // The session now knows this team; later turns resend it only when it changes.
         setState((latest) => ({
           ...latest,
           agents: latest.agents.map((candidate) =>
-            candidate.id === agent.id
-              ? { ...candidate, sessionRosterKey: turn.rosterKey }
-              : candidate,
+            candidate.id === agent.id ? { ...candidate, sessionRosterKey: rosterKey } : candidate,
           ),
         }));
       }
@@ -957,6 +1013,9 @@ export function useAgentsWorkspace(input: {
     ],
   );
 
+  /** Take-over turns for an agent that was busy, per team and agent (see mergeDeferredTurns). */
+  const deferredTurns = useRef(new Map<string, ReadonlyArray<DeferredTurn>>());
+
   /** Sends one group request to one member's harness session (see deliverGroupTurn). */
   const sendGroupRequest = useCallback(
     async (input: {
@@ -982,13 +1041,39 @@ export function useAgentsWorkspace(input: {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       const at = nowIso();
       const current = stateRef.current;
+      // The user writing to a member whose hand-off failed puts it back on that task.
+      const automated =
+        input.hidden === true ||
+        input.handoff !== undefined ||
+        input.continuesTaskId !== undefined ||
+        input.supersedesTaskId !== undefined;
+      const resumes = automated ? null : resumableTask(current, input.agentId);
+      if (resumes?.assignedBy !== undefined) {
+        // A take-over still held for the assigner would give the same work to someone else.
+        const key = batchKey(input.groupId, resumes.assignedBy);
+        const held = (deferredTurns.current.get(key) ?? []).filter(
+          (turn) => turn.supersedesTaskId !== resumes.id,
+        );
+        if (held.length === 0) deferredTurns.current.delete(key);
+        else deferredTurns.current.set(key, held);
+      }
       const agent = current.agents.find((candidate) => candidate.id === input.agentId);
-      const group = current.groups.find((candidate) => candidate.id === input.groupId);
-      if (agent === undefined || group === undefined) return;
+      const group = current.groups.find((candidate) => candidate.id === input.groupId) ?? null;
+      // A standalone agent's conversation is keyed by its own id and has no team.
+      const standalone =
+        agent !== undefined && agent.groupId === null && input.groupId === agent.id;
+      if (agent === undefined || (!standalone && group === null)) return;
       const firstTurn = agent.threadId === undefined;
       const threadId = agent.threadId ?? newThreadId();
       const turnMessageId = newMessageId();
-      const next = startGroupRequest(current, { ...input, requestId, at, threadId, turnMessageId });
+      const next = startGroupRequest(current, {
+        ...input,
+        ...(resumes === null ? {} : { resumesTaskId: resumes.id }),
+        requestId,
+        at,
+        threadId,
+        turnMessageId,
+      });
       if (next === current) return;
       stateRef.current = next;
       setState(next);
@@ -1011,7 +1096,7 @@ export function useAgentsWorkspace(input: {
             : handoffTurnText(
                 handedOutBy.name,
                 input.text,
-                handedOutBy.id === group.deputyId,
+                handedOutBy.id === group?.deputyId,
                 chainAbove(next, input.handoff?.taskId)
                   .filter((member) => member.id !== handedOutBy.id)
                   .map((member) => member.name),
@@ -1023,6 +1108,14 @@ export function useAgentsWorkspace(input: {
       });
     },
     [deliverGroupTurn],
+  );
+
+  /** Sends a standalone agent's chat message to its own harness session. */
+  const sendAgentMessage = useCallback(
+    async (input: { agentId: string; text: string }) => {
+      await sendGroupRequest({ groupId: input.agentId, agentId: input.agentId, text: input.text });
+    },
+    [sendGroupRequest],
   );
 
   /**
@@ -1432,6 +1525,13 @@ export function useAgentsWorkspace(input: {
       if (request === undefined) return;
       if (outcome.succeeded) releaseMemberWorktree(request, outcome.worktreePath);
       const requestGroup = next.groups.find((candidate) => candidate.id === request.groupId);
+      const completion = workspaceCompletionForSettledRequest({
+        environmentId: hookInput.environmentId as never,
+        request,
+        agent: next.agents.find((candidate) => candidate.id === request.agentId),
+        group: requestGroup,
+      });
+      if (completion !== null) publishWorkspaceCompletion(completion);
       if (
         requestGroup !== undefined &&
         (request.agentId === requestGroup.deputyId || request.agentId === requestGroup.leaderId)
@@ -1456,6 +1556,7 @@ export function useAgentsWorkspace(input: {
                       harness: harness ?? null,
                     })
                   : merged,
+          new Set([request.groupId]),
         );
       }
       const known = new Set(current.tasks.map((task) => task.id));
@@ -1489,12 +1590,19 @@ export function useAgentsWorkspace(input: {
       ) {
         wakeAsker(report);
       }
-      // Replies that came in while this agent was busy are read once its run ends, unless the
-      // user stopped it or it just handed out work (those replies will wake it anyway).
-      const handedOutNow = next.tasks.some(
-        (task) => !known.has(task.id) && task.assignedBy === request.agentId,
-      );
-      if (request.stopRequested !== true && !handedOutNow) {
+      // Whatever reached this agent while it was busy is read once its run ends, in one turn: a
+      // take-over held for it, with the replies waiting for it (see repliesTurnText). Not when
+      // the user stopped it; the next run that ends sends them.
+      const heldKey = batchKey(request.groupId, request.agentId);
+      const held = mergeDeferredTurns(deferredTurns.current.get(heldKey) ?? []);
+      if (
+        held !== null &&
+        request.stopRequested !== true &&
+        !isAgentBusy(stateRef.current, request.agentId)
+      ) {
+        deferredTurns.current.delete(heldKey);
+        void sendGroupRequest({ ...held, hidden: true, takeover: true });
+      } else if (request.stopRequested !== true) {
         const missed = inboxTurn(
           stateRef.current,
           request.agentId,
@@ -1533,7 +1641,7 @@ export function useAgentsWorkspace(input: {
             (candidate) => candidate.agentId === request.agentId && candidate.status === "failed",
           )
           .at(-1);
-      void sendGroupRequest({
+      const takeover: DeferredTurn = {
         groupId: request.groupId,
         agentId: taker.id,
         text: takeoverTurnText({
@@ -1544,9 +1652,15 @@ export function useAgentsWorkspace(input: {
         }),
         ...(failedTask === undefined ? {} : { supersedesTaskId: failedTask.id }),
         depth,
-        hidden: true,
-        takeover: true,
-      });
+      };
+      // A busy taker reads it when its run ends, with the replies that come in meanwhile; sent
+      // now, its text would be fixed before those replies arrive.
+      if (isAgentBusy(stateRef.current, taker.id)) {
+        const key = batchKey(request.groupId, taker.id);
+        deferredTurns.current.set(key, [...(deferredTurns.current.get(key) ?? []), takeover]);
+        return;
+      }
+      void sendGroupRequest({ ...takeover, hidden: true, takeover: true });
     },
     [
       dispatchQueue,
@@ -1606,11 +1720,15 @@ export function useAgentsWorkspace(input: {
     [],
   );
 
-  /** Applies a manager's pending plan or workflow; the team's graph and tasks update at once. */
-  const approveProposal = useCallback((proposalId: string) => {
-    setState((current) => {
+  /**
+   * Applies a manager's pending plan or workflow; the team's graph and tasks update at once, and
+   * the decision is written to the server now so a later merge cannot show it as pending again.
+   */
+  const approveProposal = useCallback(
+    (proposalId: string) => {
+      const current = stateRef.current;
       const proposal = (current.proposals ?? []).find((candidate) => candidate.id === proposalId);
-      if (proposal === undefined) return current;
+      if (proposal === undefined) return;
       if (proposal.kind === "workflow") {
         const groupId =
           current.agents.find((agent) => agent.id === proposal.createdBy)?.groupId ??
@@ -1619,32 +1737,46 @@ export function useAgentsWorkspace(input: {
             .find((id) => id != null) ??
           null;
         if (groupId !== null && teamWorkflowLockReasonForGroup(current, groupId) !== null) {
-          return current;
+          return;
         }
       }
       const applied =
         proposal.kind === "tasks"
           ? applyTaskPlanProposal(current, proposal.tasks)
           : applyWorkflowProposal(current, proposal);
-      return {
-        ...applied,
-        proposals: (applied.proposals ?? []).filter((candidate) => candidate.id !== proposalId),
-        updatedAt: nowIso(),
-      };
-    });
-  }, []);
+      const next = addTombstones(
+        {
+          ...applied,
+          proposals: (applied.proposals ?? []).filter((candidate) => candidate.id !== proposalId),
+          updatedAt: nowIso(),
+        },
+        { proposals: [proposalId] },
+      );
+      stateRef.current = next;
+      setState(next);
+      void saveNow();
+    },
+    [saveNow],
+  );
 
-  const rejectProposal = useCallback((proposalId: string) => {
-    setState((current) =>
-      (current.proposals ?? []).some((proposal) => proposal.id === proposalId)
-        ? {
-            ...current,
-            proposals: (current.proposals ?? []).filter((proposal) => proposal.id !== proposalId),
-            updatedAt: nowIso(),
-          }
-        : current,
-    );
-  }, []);
+  const rejectProposal = useCallback(
+    (proposalId: string) => {
+      const current = stateRef.current;
+      if (!(current.proposals ?? []).some((proposal) => proposal.id === proposalId)) return;
+      const next = addTombstones(
+        {
+          ...current,
+          proposals: (current.proposals ?? []).filter((proposal) => proposal.id !== proposalId),
+          updatedAt: nowIso(),
+        },
+        { proposals: [proposalId] },
+      );
+      stateRef.current = next;
+      setState(next);
+      void saveNow();
+    },
+    [saveNow],
+  );
 
   const hasOlderMessages = useCallback(
     (conversationId: string) => olderConversations.has(conversationId),
@@ -1668,9 +1800,8 @@ export function useAgentsWorkspace(input: {
           messagesWindow: { conversationId, before, limit: OLDER_MESSAGE_PAGE },
         },
       });
-      if (result._tag !== "Success" || result.value.state === null) return;
-      const parsed = parseWorkspaceState(result.value.state, input.projectId);
-      const page = parsed?.messages[conversationId] ?? [];
+      if (result._tag !== "Success") return;
+      const page = (result.value.messages?.[conversationId] ?? []) as ReadonlyArray<WorkspaceMessage>;
       if (page.length === 0) {
         setOlderConversations((current) => {
           const next = new Set(current);
@@ -1735,13 +1866,13 @@ export function useAgentsWorkspace(input: {
     undoDeleteGroup,
     undoRemoveGroup,
     setViewport,
-    runSelected,
     toggleSelected,
     selectOnly,
     selectAll,
     addMessage,
     addConversationMessage,
     sendGroupRequest,
+    sendAgentMessage,
     queueGroupMessage,
     editTaskQueue,
     flushGroupBatches,
