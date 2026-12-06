@@ -191,9 +191,6 @@ export const UNFINISHED_STATUS = {
   notPushed: "not pushed",
 } as const;
 
-/** How many times a member is told to continue a run that ended with the task unfinished. */
-const UNFINISHED_NUDGES = 2;
-
 // Tool-call markup a model wrote as text. The harness never ran it, and the turn ended there.
 const RAW_TOOL_CALL = /<\/?tool_call>|<parameter=|<function=|<\/?invoke\b|<\|tool_call|<tool_use>/i;
 // A reply that only says what comes next ("I'll explore the relevant source files first.").
@@ -227,9 +224,11 @@ export function unfinishedReason(input: {
 
 /**
  * Whether a member that finished its turn with the task unfinished is told to continue: only for
- * a handed-out task, at most UNFINISHED_NUDGES times, and not after it was moved to a backup model.
+ * a handed-out task, as many times as the team's "Tell it to continue" setting allows (shared with
+ * stopped runs), and not after it was moved to a backup model.
  */
 export function shouldNudgeUnfinished(
+  group: WorkspaceGroup,
   request: Pick<
     WorkspaceGroupRequest,
     "handoffTaskId" | "attempt" | "triedModels" | "stopRequested"
@@ -239,6 +238,6 @@ export function shouldNudgeUnfinished(
     request.handoffTaskId !== undefined &&
     request.stopRequested !== true &&
     request.triedModels === undefined &&
-    (request.attempt ?? 0) < UNFINISHED_NUDGES
+    (request.attempt ?? 0) < managerSettings(group).retryStopped
   );
 }

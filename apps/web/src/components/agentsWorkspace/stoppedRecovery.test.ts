@@ -202,13 +202,19 @@ describe("a member that finished its turn with the task unfinished", () => {
     expect(unfinishedReason({ task: "Review PR #12.", reply: "Looks good, two nits." })).toBeNull();
   });
 
-  it("nudges only handed-out tasks, at most twice, and not after a model switch or a stop", () => {
-    expect(shouldNudgeUnfinished({ handoffTaskId: "t1" })).toBe(true);
-    expect(shouldNudgeUnfinished({ handoffTaskId: "t1", attempt: 1 })).toBe(true);
-    expect(shouldNudgeUnfinished({ handoffTaskId: "t1", attempt: 2 })).toBe(false);
-    expect(shouldNudgeUnfinished({})).toBe(false);
-    expect(shouldNudgeUnfinished({ handoffTaskId: "t1", stopRequested: true })).toBe(false);
-    expect(shouldNudgeUnfinished({ handoffTaskId: "t1", triedModels: ["a"] })).toBe(false);
+  it("nudges handed-out tasks as often as the team's continue setting, not after a switch or a stop", () => {
+    // The default team continues once.
+    expect(shouldNudgeUnfinished(team, { handoffTaskId: "t1" })).toBe(true);
+    expect(shouldNudgeUnfinished(team, { handoffTaskId: "t1", attempt: 1 })).toBe(false);
+    const twice = { ...team, retryStopped: 2 };
+    expect(shouldNudgeUnfinished(twice, { handoffTaskId: "t1", attempt: 1 })).toBe(true);
+    expect(shouldNudgeUnfinished(twice, { handoffTaskId: "t1", attempt: 2 })).toBe(false);
+    expect(shouldNudgeUnfinished({ ...team, retryStopped: 0 }, { handoffTaskId: "t1" })).toBe(
+      false,
+    );
+    expect(shouldNudgeUnfinished(team, {})).toBe(false);
+    expect(shouldNudgeUnfinished(team, { handoffTaskId: "t1", stopRequested: true })).toBe(false);
+    expect(shouldNudgeUnfinished(team, { handoffTaskId: "t1", triedModels: ["a"] })).toBe(false);
   });
 
   it("tells a member that did not push to commit and push", () => {
