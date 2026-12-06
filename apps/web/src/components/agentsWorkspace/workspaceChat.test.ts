@@ -73,7 +73,7 @@ describe("workspace chat logic", () => {
     expect(stages.map((stage) => stage.agent.id)).toEqual(["a", "b"]);
   });
 
-  it("routes mentions by longest matching name and falls back to the leader", () => {
+  it("routes the first mention, using the longest name at that @", () => {
     const lead = agent("lead", "Lead", "Project Manager", "idle");
     const backend = agent("backend", "Backend Agent", "Backend Agent", "idle");
     const backendOps = agent("ops", "Backend Agent Ops", "DevOps Agent", "idle");
@@ -93,6 +93,49 @@ describe("workspace chat logic", () => {
     expect(routeMention("How is it going?", [lead, backend, backendOps], lead.id)).toEqual({
       targetAgentId: "lead",
       mention: null,
+    });
+  });
+
+  it("routes the first mention even when a later name is longer", () => {
+    const dev = agent("dev", "Dev", "Backend Agent", "idle");
+    const devLead = agent("dev-lead", "Dev Lead", "Backend Agent", "idle");
+    expect(routeMention("@Dev then @Dev Lead", [devLead, dev], null)).toEqual({
+      targetAgentId: "dev",
+      mention: "Dev",
+    });
+  });
+
+  it("needs a non-word character before @ and after the name", () => {
+    const qa = agent("qa", "QA", "QA Agent", "idle");
+    const dev = agent("dev", "Dev", "Backend Agent", "idle");
+    expect(routeMention("mail bob@qa.io", [qa], null)).toEqual({
+      targetAgentId: null,
+      mention: null,
+    });
+    expect(routeMention("x@Dev", [dev], null)).toEqual({ targetAgentId: null, mention: null });
+    expect(routeMention("@DevOps", [dev], null)).toEqual({ targetAgentId: null, mention: null });
+  });
+
+  it("treats accented letters as word characters when checking the boundary", () => {
+    const short = agent("t", "T", "QA Agent", "idle");
+    const tuan = agent("tuan", "Tuấn", "QA Agent", "idle");
+    expect(routeMention("@Tấn", [short], null)).toEqual({ targetAgentId: null, mention: null });
+    expect(routeMention("@Tuấn please", [short, tuan], null)).toEqual({
+      targetAgentId: "tuan",
+      mention: "Tuấn",
+    });
+  });
+
+  it("resolves duplicate names by the member picked in the mention picker", () => {
+    const first = agent("dev-1", "Dev", "Backend Agent", "idle");
+    const second = agent("dev-2", "Dev", "Backend Agent", "idle");
+    expect(routeMention("@Dev hi", [first, second], null)).toEqual({
+      targetAgentId: "dev-1",
+      mention: "Dev",
+    });
+    expect(routeMention("@Dev hi", [first, second], null, "dev-2")).toEqual({
+      targetAgentId: "dev-2",
+      mention: "Dev",
     });
   });
 
