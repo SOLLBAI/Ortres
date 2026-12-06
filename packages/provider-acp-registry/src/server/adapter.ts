@@ -306,6 +306,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     compactViaAdvertisedCommand: true,
     ...(isCline
       ? {
+          // Cline titles a task from the start of the first prompt, so its user request
+          // must come before the injected instruction block.
+          userRequestBeforeInstructions: true,
           // `--thinking` is a launch flag, so picking a level restarts the runtime and the
           // generic ACP option loop must not try to send this synthetic id.
           ownedModelOptionIds: [CLINE_THINKING_OPTION_ID],

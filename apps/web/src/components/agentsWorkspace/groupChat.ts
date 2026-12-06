@@ -61,6 +61,11 @@ export function startGroupRequest(
      * reporting back on work it was asked for replies to whoever asked it.
      */
     readonly continuesTaskId?: string;
+    /**
+     * The tasks whose results this turn reports (an inboxTurn's final summary); recorded on the
+     * agent so a late reply does not build the same summary again.
+     */
+    readonly reportsTaskIds?: ReadonlyArray<string> | undefined;
   },
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
@@ -82,6 +87,14 @@ export function startGroupRequest(
         progress: 0,
         currentTask: input.text,
         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+        // A final summary reports a round once; the ids are kept for late replies (see inboxTurn).
+        ...(input.reportsTaskIds === undefined || input.reportsTaskIds.length === 0
+          ? {}
+          : {
+              reportedTaskIds: [
+                ...new Set([...(candidate.reportedTaskIds ?? []), ...input.reportsTaskIds]),
+              ],
+            }),
       };
     }),
     // startAgents adds a task unless one is running, so the handed-out task starts running here.
@@ -385,6 +398,11 @@ export interface InboxTurn {
   readonly continuesTaskId?: string;
   /** Members it asked are still working, so the turn can wait for more replies to join it. */
   readonly stillWorking: boolean;
+  /**
+   * The tasks whose results this turn reports, for the final summary only: they are recorded on
+   * the agent (reportedTaskIds) so a late reply does not build the same summary again.
+   */
+  readonly reportsTaskIds?: ReadonlyArray<string>;
 }
 
 /**
@@ -461,10 +479,12 @@ export function inboxTurn(
       stillWorking: false,
     };
   }
-  const results = roundResults(
-    handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId),
-    state.agents,
-  );
+  // The round this report covers: the tasks handed out in the asker's latest batch.
+  const round = handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId);
+  const reported = new Set(agent.reportedTaskIds ?? []);
+  // The final summary goes out once per round: a late reply after it must not repeat it.
+  if (round.length > 0 && round.every((task) => reported.has(task.id))) return null;
+  const results = roundResults(round, state.agents);
   return {
     groupId,
     agentId,
@@ -472,7 +492,7 @@ export function inboxTurn(
       "[Everyone you asked has replied]",
       results,
       options.worktrees === true
-        ? `Members worked in their own git worktrees, each on its own branch, and named it in its reply. Before you report, merge those branches into the branch you work on (\`git merge <branch>\`), fix any conflicts, run the project's checks and commit. Then tell ${target} in one short message which branch holds the combined work, how it went, and what is left.`
+        ? `Members worked in their own git worktrees, each on its own branch, and named it in its reply. Do not merge those branches unless the user asked you to; tell ${target} in one short message how it went, which branch holds each task, and what is left. If you do merge, never settle a conflict by taking one side's whole file (\`git checkout --theirs\` or \`--ours\`): keep both sides' changes, or leave that branch out and say so.`
         : `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them.`,
       "If something is still missing, hand it out or queue it instead.",
     ]
@@ -480,13 +500,14 @@ export function inboxTurn(
       .join("\n"),
     depth,
     stillWorking: false,
+    reportsTaskIds: round.map((task) => task.id),
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
 }
 
 /** What the team chat knows about the team that changes an asker's turn. */
 export interface InboxOptions {
-  /** Members work in their own git worktrees, so the final report merges their branches. */
+  /** Members work in their own git worktrees, so the final report names each one's branch. */
   readonly worktrees?: boolean;
 }
 
@@ -813,10 +834,10 @@ function runIsSilent(view: SessionTurnView, runId: string): boolean {
   return silentCalls(view, runId) > 0;
 }
 
-// From a real run: a manager called team_silent, wrote the same line, and called it again, 42
-// times in 30 minutes, because its harness gives the model another step after every tool call.
-// A second call means the turn is over, so the team chat ends it.
-const SILENT_LOOP = 2;
+// Harnesses give the model another step after each tool call: managers repeated their note and
+// called team_silent again, 42 times in one run and 1-5 minutes per wake in others. The first
+// call ends the turn; the server holds its answer meanwhile.
+const SILENT_LOOP = 1;
 // From another run: a manager handed out five issues, then read all six again and handed them
 // out again, four times in 16 minutes; nothing went out, since hand-offs wait for the turn's end.
 
@@ -930,6 +951,36 @@ export function sessionTurnOutcome(
   return { kind: "pending" };
 }
 
+/** Whether a member already has work out: a running request, or a task waiting for it. */
+function isWorkingMember(
+  state: Pick<AgentsWorkspaceState, "groupRequests" | "tasks">,
+  agentId: string,
+): boolean {
+  return (
+    (state.groupRequests ?? []).some(
+      (request) => request.agentId === agentId && request.status === "running",
+    ) ||
+    state.tasks.some(
+      (task) => task.agentId === agentId && (task.status === "queued" || task.status === "running"),
+    )
+  );
+}
+
+/** What a member is working on now, for the note that refuses more work for it. */
+function currentWorkText(
+  state: Pick<AgentsWorkspaceState, "groupRequests" | "tasks">,
+  agentId: string,
+): string {
+  const running = (state.groupRequests ?? []).find(
+    (request) => request.agentId === agentId && request.status === "running",
+  );
+  const title =
+    running?.text ??
+    state.tasks.find((task) => task.agentId === agentId && task.status !== "failed")?.title ??
+    "";
+  return `"${taskHeadline(title)}"`;
+}
+
 /**
  * Posts the session's answer as the request's one final group message and settles the agent.
  * Idempotent: a request that is no longer running is left as it is.
@@ -940,6 +991,10 @@ export function settleGroupRequest(
     readonly requestId: string;
     readonly succeeded: boolean;
     readonly text: string;
+    /** A stopped run's partial work, kept apart from its final answer. */
+    readonly workSoFar?: string;
+    /** The run's own end status, shown in the one stopped note. */
+    readonly status?: string;
     readonly at: string;
     readonly newId: () => string;
     /** The team_handoff tool calls of the run, handed out like the lines of a tasks block. */
@@ -958,6 +1013,10 @@ export function settleGroupRequest(
 ): AgentsWorkspaceState {
   const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
   if (request === undefined || request.status !== "running") return state;
+  // A run that stopped before finishing shows its partial text only as work left for a taker;
+  // it is never the member's answer. A request that failed before it ran keeps its reason.
+  const stoppedRun = !input.succeeded && input.workSoFar !== undefined;
+  const workSoFar = input.workSoFar ?? "";
   const log = state.messages[request.groupId] ?? [];
   const group = state.groups.find((candidate) => candidate.id === request.groupId);
   const workflow = extractMermaidBlock(input.text);
@@ -1021,6 +1080,18 @@ export function settleGroupRequest(
         .map((assignment) => others.find((member) => member.id === assignment.agentId)!.name),
     ),
   ];
+  // A member that is already working, or has a task waiting in the queue for it, would run this
+  // work a second time in its session: it is refused instead, like an unknown or unlinked name.
+  const busy = [
+    ...new Set(
+      wanted
+        .filter(
+          (assignment) =>
+            reachableIds.has(assignment.agentId) && isWorkingMember(state, assignment.agentId),
+        )
+        .map((assignment) => assignment.agentId),
+    ),
+  ];
   const sender = state.agents.find((candidate) => candidate.id === request.agentId);
   const takeOver =
     group === undefined ? null : stoppedWorkTakenBy(state, group, request, input.succeeded);
@@ -1064,6 +1135,15 @@ export function settleGroupRequest(
             ),
           ),
         ]),
+    ...busy.map((agentId) => {
+      const member = others.find((candidate) => candidate.id === agentId)!;
+      return note(
+        msg(
+          "Not handed out: @{name} is still working on {task}. Wait for its answer, then hand it out again, or queue the work with team_queue_add.",
+          { name: member.name, task: currentWorkText(state, agentId) },
+        ),
+      );
+    }),
     ...(takeOver === null
       ? []
       : [
@@ -1088,7 +1168,10 @@ export function settleGroupRequest(
   const assigned = tooDeep
     ? []
     : wanted
-        .filter((assignment) => reachableIds.has(assignment.agentId))
+        .filter(
+          (assignment) =>
+            reachableIds.has(assignment.agentId) && !busy.includes(assignment.agentId),
+        )
         .map((assignment): WorkspaceTask => ({
           id: input.newId(),
           agentId: assignment.agentId,
@@ -1132,21 +1215,39 @@ export function settleGroupRequest(
           visibility: "group",
         },
       ];
+  // One stopped note for one stopped run: the user's stop, a take-over, or neither.
+  const stoppedNote: ReadonlyArray<WorkspaceMessage> =
+    !stoppedRun || stoppedByUser || takeOver !== null
+      ? []
+      : [
+          {
+            id: input.newId(),
+            role: "system",
+            text: msg("@{name} stopped before finishing ({status}).", {
+              name: replier?.name ?? "",
+              status: input.status ?? "failed",
+            }),
+            at: input.at,
+            visibility: "group",
+          },
+        ];
   // Only an answered run can be silent; a stopped one always shows what it did.
   const silent = input.silent === true && input.succeeded;
-  const final: WorkspaceMessage = {
-    id: input.newId(),
-    role: "agent",
-    text: input.text,
-    at: input.at,
-    senderId: request.agentId,
-    recipientId: askedBy,
-    requestId: request.messageId,
-    replyToId: request.messageId,
-    visibility: silent ? "session" : "group",
-    final: true,
-    ...(autoApply ? { workflowApplied: true } : {}),
-  };
+  const final: WorkspaceMessage | null = stoppedRun
+    ? null
+    : {
+        id: input.newId(),
+        role: "agent",
+        text: input.text,
+        at: input.at,
+        senderId: request.agentId,
+        recipientId: askedBy,
+        requestId: request.messageId,
+        replyToId: request.messageId,
+        visibility: silent ? "session" : "group",
+        final: true,
+        ...(autoApply ? { workflowApplied: true } : {}),
+      };
   const status = input.succeeded ? ("completed" as const) : ("failed" as const);
   const base =
     autoApply && workflow !== null
@@ -1164,10 +1265,12 @@ export function settleGroupRequest(
       (task.status === "running" || (task.status === "queued" && task.assignedBy === undefined))
         ? {
             ...task,
-            status,
+            status: stoppedRun ? ("stopped" as const) : status,
             progress: input.succeeded ? 100 : task.progress,
             finishedAt: input.at,
-            result: input.text,
+            // The partial text is work left for a taker, not this task's answer.
+            result: stoppedRun ? "" : input.text,
+            ...(stoppedRun && workSoFar.trim() !== "" ? { workSoFar } : {}),
           }
         : task,
     ),
@@ -1203,7 +1306,10 @@ export function settleGroupRequest(
           ...candidate,
           pendingReplies: [
             ...(candidate.pendingReplies ?? []),
-            { fromName: replier?.name ?? "", text: stoppedReplyText(input.text) },
+            {
+              fromName: replier?.name ?? "",
+              text: stoppedReplyText(input.workSoFar ?? input.text),
+            },
           ],
         };
       }
@@ -1230,7 +1336,14 @@ export function settleGroupRequest(
     tasks: queued.tasks,
     messages: {
       ...base.messages,
-      [request.groupId]: [...log, final, ...stopNote, ...notSent, ...queued.notes.map(note)],
+      [request.groupId]: [
+        ...log,
+        ...(final === null ? [] : [final]),
+        ...stopNote,
+        ...stoppedNote,
+        ...notSent,
+        ...queued.notes.map(note),
+      ],
     },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
@@ -1332,9 +1445,11 @@ function teamSnapshot(input: {
       )
     : "";
   const rule = deputyRule(input.agent, input.group);
-  // Only the manager sees the team's open tasks, as it alone sees the whole team.
+  // Only the manager sees the team's open tasks, as it alone sees the whole team. Its own are left
+  // out: the message it is answering is one, and listing it reads as work already handed out.
   const teamTasks = (seesWholeTeam ? (input.tasks ?? []) : []).filter(
-    (task) => task.status === "queued" || task.status === "running",
+    (task) =>
+      (task.status === "queued" || task.status === "running") && task.agentId !== input.agent.id,
   );
   const tasks =
     teamTasks.length === 0
@@ -1393,10 +1508,10 @@ function teamRules(input: {
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
-    `- ${reach} Hand off with one team_handoff call listing everything you hand out now in \`tasks\`, so the members start at the same time: \`to\` is their name as in the roster, \`task\` is everything they need. One task per member: each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    `- ${reach} Hand off with one team_handoff call listing everything you hand out now in \`tasks\`, so the members start at the same time: \`to\` is their name as in the roster, \`task\` is everything they need. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
-          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_handoff when a member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_handoff, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
         ]
       : []),
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

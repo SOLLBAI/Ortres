@@ -390,9 +390,13 @@ describe("the manager's final report", () => {
     expect(report?.text).toContain(
       "Tasks: 2 done.\n- done a (@Fast): Login works.\n- done b (@Slow): Tests pass on branch qa.",
     );
-    expect(report?.text).toContain("merge those branches into the branch you work on");
+    // The manager merged 13 branches nobody asked it to merge, settling each conflict with
+    // `git checkout --theirs`, which dropped earlier branches' changes.
+    expect(report?.text).toContain("Do not merge those branches unless the user asked you to");
+    expect(report?.text).toContain("which branch holds each task");
+    expect(report?.text).toContain("never settle a conflict by taking one side's whole file");
     const plain = inboxTurn(state, "lead", "team");
-    expect(plain?.text).not.toContain("git merge");
+    expect(plain?.text).not.toContain("merge");
     expect(plain?.text).toContain("sum up instead of copying them");
   });
 });

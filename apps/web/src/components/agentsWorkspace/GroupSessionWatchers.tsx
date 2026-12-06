@@ -13,6 +13,8 @@ type Settle = (
   outcome: {
     succeeded: boolean;
     text: string;
+    /** A stopped run's partial work, kept apart from a final answer. */
+    workSoFar?: string;
     status?: string;
     turnMessageId?: string;
     handoffs?: ReadonlyArray<TeamHandoff>;
@@ -65,6 +67,7 @@ function GroupSessionWatcher({
           status: "interrupted",
           turnMessageId: request.turnMessageId,
           text: "",
+          workSoFar: "",
         });
         return;
       }
@@ -98,12 +101,8 @@ function GroupSessionWatcher({
       succeeded: false,
       status: outcome.status,
       turnMessageId: request.turnMessageId,
-      text:
-        outcome.text ||
-        gt("{name}'s session ended ({status}) without an answer.", {
-          name: agentName,
-          status: outcome.status,
-        }),
+      text: "",
+      workSoFar: outcome.text,
     });
   }, [
     agentName,

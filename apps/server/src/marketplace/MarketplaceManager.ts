@@ -622,7 +622,9 @@ const make = (options: ManagerOptions = {}) =>
 
     const readMcpConfig = async (): Promise<Record<string, unknown>> => {
       const parsed = await readJson(mcpConfigPath);
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { mcpServers: {} };
+      }
       const record = parsed as Record<string, unknown>;
       const servers =
         record.mcpServers !== null &&
@@ -1177,4 +1179,7 @@ const make = (options: ManagerOptions = {}) =>
     } satisfies MarketplaceManager["Service"];
   });
 
-export const layer = Layer.effect(MarketplaceManager, make());
+export const layerWithOptions = (options: ManagerOptions = {}) =>
+  Layer.effect(MarketplaceManager, make(options));
+
+export const layer = layerWithOptions();

@@ -71,7 +71,12 @@ import {
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { managerSettings } from "./managerPackage";
-import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
+import {
+  memberIsBusy,
+  releasableMemberWorktree,
+  WORKTREE_RELEASE_RETRY_MS,
+  withWorktreeRemoved,
+} from "./memberWorktrees";
 import { applyMermaidWorkflow, extractMermaidBlock } from "./workflowMermaid";
 import {
   addWorkflowEdgeToState,
@@ -264,18 +269,36 @@ export function useAgentsWorkspace(input: {
       }
       const { agentId, threadId } = request;
       const environmentId = hookInput.environmentId as never;
-      const release = (async () => {
+      const attempt = async (): Promise<boolean> => {
         const removed = await removeWorktreeRef.current({
           environmentId,
           input: { cwd: hookInput.workspaceRoot, path: worktreePath, force: false },
         });
-        if (removed._tag !== "Success") return;
+        if (removed._tag !== "Success") return false;
         markWorktreeRemoved(agentId, true);
         await updateThreadMetadataRef.current({
           environmentId,
           input: { threadId: threadId as never, worktreePath: null, branch: null },
         });
-      })().finally(() => worktreeReleasesRef.current.delete(agentId));
+        return true;
+      };
+      // A failed removal is tried again later while the member is idle, without holding up its
+      // next turn, which then simply keeps working in the old worktree.
+      const retry = (index: number) => {
+        const delay = WORKTREE_RELEASE_RETRY_MS[index];
+        if (delay === undefined) return;
+        setTimeout(() => {
+          if (memberIsBusy(stateRef.current, agentId)) return;
+          void attempt().then((removed) => {
+            if (!removed) retry(index + 1);
+          });
+        }, delay);
+      };
+      const release = attempt()
+        .then((removed) => {
+          if (!removed) retry(0);
+        })
+        .finally(() => worktreeReleasesRef.current.delete(agentId));
       worktreeReleasesRef.current.set(agentId, release);
     },
     [hookInput.environmentId, hookInput.isGitRepo, hookInput.workspaceRoot, markWorktreeRemoved],
@@ -948,6 +971,8 @@ export function useAgentsWorkspace(input: {
       batchedMessageIds?: ReadonlyArray<string>;
       /** The hand-off a report-back turn answers (see reportBackTurn). */
       continuesTaskId?: string;
+      /** Tasks whose results this turn reports, so a final summary is not repeated. */
+      reportsTaskIds?: ReadonlyArray<string> | undefined;
     }) => {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       const at = nowIso();
@@ -1260,6 +1285,8 @@ export function useAgentsWorkspace(input: {
       outcome: {
         succeeded: boolean;
         text: string;
+        /** A stopped run's partial work, kept apart from a final answer. */
+        workSoFar?: string;
         /** How the session's run ended, when it did not answer. */
         status?: string;
         /** The turn this outcome is for; an outcome for an earlier turn is ignored. */
@@ -1323,7 +1350,7 @@ export function useAgentsWorkspace(input: {
         if (step !== null) {
           void resumeGroupRequest(requestId, step, {
             status: outcome.status,
-            text: outcome.text,
+            text: outcome.workSoFar ?? outcome.text,
           });
           return;
         }
@@ -1353,6 +1380,8 @@ export function useAgentsWorkspace(input: {
         requestId,
         succeeded: outcome.succeeded,
         text: outcome.text,
+        ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
+        ...(outcome.status === undefined ? {} : { status: outcome.status }),
         ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
         ...(outcome.silent === true ? { silent: true } : {}),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
@@ -1457,7 +1486,7 @@ export function useAgentsWorkspace(input: {
         text: takeoverTurnText({
           stoppedName: stopped?.name ?? "",
           task: task?.title ?? request.text,
-          workSoFar: outcome.text,
+          workSoFar: outcome.workSoFar ?? outcome.text,
         }),
         depth,
         hidden: true,

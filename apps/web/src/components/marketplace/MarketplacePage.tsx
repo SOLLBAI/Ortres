@@ -147,6 +147,7 @@ export function MarketplacePage() {
   const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState<string | null>(null);
 
   const load = async () => {
     if (environmentId === null) {
@@ -213,6 +214,7 @@ export function MarketplacePage() {
     setSelectedProjects([...(item.installation?.projectIds ?? [])]);
     setSelectedAgents([...(item.installation?.agentIds ?? [])]);
     setCredentials({});
+    setInstallError(null);
     setInstallOpen(true);
   };
 
@@ -224,8 +226,14 @@ export function MarketplacePage() {
     });
   };
 
+  const reportInstallFailure = (cause: unknown) => {
+    reportActionFailure(cause);
+    setInstallError(cause instanceof Error ? cause.message : gt("The operation did not complete."));
+  };
+
   const submitInstall = async () => {
     if (environmentId === null || installTarget === null || !canOperate) return;
+    setInstallError(null);
     setInstalling(true);
     const credentialEntries = Object.entries(credentials)
       .filter(([, value]) => value.trim() !== "")
@@ -252,7 +260,7 @@ export function MarketplacePage() {
         });
         if (configured._tag !== "Success") {
           setInstalling(false);
-          reportActionFailure(squashAtomCommandFailure(configured));
+          reportInstallFailure(squashAtomCommandFailure(configured));
           return;
         }
         setSnapshot(configured.value as MarketplaceSnapshot);
@@ -269,7 +277,7 @@ export function MarketplacePage() {
       });
       setInstalling(false);
       if (result._tag !== "Success") {
-        reportActionFailure(squashAtomCommandFailure(result));
+        reportInstallFailure(squashAtomCommandFailure(result));
         return;
       }
       setSnapshot(result.value as MarketplaceSnapshot);
@@ -282,7 +290,7 @@ export function MarketplacePage() {
       const result = await installCommand({ environmentId, input });
       setInstalling(false);
       if (result._tag !== "Success") {
-        reportActionFailure(squashAtomCommandFailure(result));
+        reportInstallFailure(squashAtomCommandFailure(result));
         return;
       }
       setSnapshot(result.value as MarketplaceSnapshot);
@@ -1108,7 +1116,13 @@ export function MarketplacePage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={installOpen} onOpenChange={setInstallOpen}>
+      <Dialog
+        open={installOpen}
+        onOpenChange={(open) => {
+          setInstallOpen(open);
+          if (!open) setInstallError(null);
+        }}
+      >
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>
@@ -1122,6 +1136,15 @@ export function MarketplacePage() {
               {installTarget === null ? null : installTarget.summary}
             </DialogDescription>
           </DialogHeader>
+          {installError === null ? null : (
+            <div
+              className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+              role="alert"
+            >
+              <p className="font-medium">{gt("Marketplace action failed")}</p>
+              <p className="mt-0.5 break-words">{installError}</p>
+            </div>
+          )}
           <ScrollArea className="max-h-[70vh]">
             <div className="space-y-4">
               {credentialFields.map((field) => (
