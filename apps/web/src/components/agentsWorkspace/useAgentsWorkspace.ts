@@ -80,6 +80,10 @@ import {
 } from "./memberWorktrees";
 import { applyMermaidWorkflow, extractMermaidBlock } from "./workflowMermaid";
 import {
+  publishWorkspaceCompletion,
+  workspaceCompletionForSettledRequest,
+} from "./workspaceCompletionNotifications";
+import {
   addWorkflowEdgeToState,
   removeWorkflowEdgeFromState,
   updateWorkflowEdgeInState,
@@ -1456,6 +1460,13 @@ export function useAgentsWorkspace(input: {
       if (request === undefined) return;
       if (outcome.succeeded) releaseMemberWorktree(request, outcome.worktreePath);
       const requestGroup = next.groups.find((candidate) => candidate.id === request.groupId);
+      const completion = workspaceCompletionForSettledRequest({
+        environmentId: hookInput.environmentId as never,
+        request,
+        agent: next.agents.find((candidate) => candidate.id === request.agentId),
+        group: requestGroup,
+      });
+      if (completion !== null) publishWorkspaceCompletion(completion);
       if (
         requestGroup !== undefined &&
         (request.agentId === requestGroup.deputyId || request.agentId === requestGroup.leaderId)
