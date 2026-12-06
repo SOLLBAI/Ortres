@@ -191,6 +191,8 @@ export function AgentsWorkspaceProvider({
               : { id: harness.id, label: harness.label, model: harness.models[0]?.slug ?? "" },
           );
         }}
+        onStartQueued={workspace.startQueuedTurn}
+        onCancelQueued={workspace.cancelQueuedTurn}
       />
       {children}
     </AgentsWorkspaceContext.Provider>

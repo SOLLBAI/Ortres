@@ -689,6 +689,48 @@ describe("sessionTurnOutcome", () => {
     });
   });
 
+  it("follows the run a server restart continued in place of the cancelled one", () => {
+    const view = {
+      runs: [
+        { id: "run-1", userMessageId: "turn-msg-1", status: "cancelled" },
+        {
+          id: "run-2",
+          userMessageId: "message:restart-continuation:run-1",
+          status: "completed",
+        },
+      ],
+      messages: [{ runId: "run-2", role: "assistant", text: "Pushed #210.", streaming: false }],
+    };
+    expect(sessionTurnOutcome(view, "turn-msg-1")).toMatchObject({
+      kind: "answered",
+      text: "Pushed #210.",
+    });
+    const stillGoing = { ...view, runs: [view.runs[0]!, { ...view.runs[1]!, status: "running" }] };
+    expect(sessionTurnOutcome(stillGoing, "turn-msg-1")).toEqual({ kind: "pending" });
+  });
+
+  it("reports a message waiting in the queue, held or behind another run", () => {
+    const queued = (queueHeld: boolean, other: string) => ({
+      runs: [
+        { id: "run-0", userMessageId: "earlier", status: other },
+        { id: "run-1", userMessageId: "turn-msg-1", status: "queued", queueHeld },
+      ],
+      messages: [],
+    });
+    expect(sessionTurnOutcome(queued(true, "completed"), "turn-msg-1")).toEqual({
+      kind: "queued",
+      runId: "run-1",
+      held: true,
+      busy: false,
+    });
+    expect(sessionTurnOutcome(queued(false, "running"), "turn-msg-1")).toEqual({
+      kind: "queued",
+      runId: "run-1",
+      held: false,
+      busy: true,
+    });
+  });
+
   it("reports a failed run", () => {
     expect(sessionTurnOutcome({ runs: [run("failed")], messages: [] }, "turn-msg-1")).toEqual({
       kind: "failed",
