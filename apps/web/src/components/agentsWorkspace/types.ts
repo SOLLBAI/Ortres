@@ -35,6 +35,11 @@ export interface WorkspaceAgent {
   readonly sessionTagged?: boolean;
   /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */
   readonly pendingReplies?: ReadonlyArray<{ readonly fromName: string; readonly text: string }>;
+  /**
+   * Tasks whose results it already heard in a final-summary turn, so a late reply to the same
+   * round does not build that summary again (see inboxTurn).
+   */
+  readonly reportedTaskIds?: ReadonlyArray<string>;
   readonly instructions: string;
   readonly status: AgentStatus;
   readonly progress: number;
@@ -126,11 +131,13 @@ export interface WorkspaceTask {
   readonly agentId: string;
   readonly title: string;
   readonly description?: string;
-  readonly status: "queued" | "running" | "completed" | "failed";
+  readonly status: "queued" | "running" | "completed" | "failed" | "stopped";
   readonly progress: number;
   readonly startedAt: string;
   readonly finishedAt: string | null;
   readonly result: string;
+  /** A stopped task's partial text, kept apart from `result` (which only holds an answer). */
+  readonly workSoFar?: string;
   /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
   readonly assignedBy?: string;
   /** How many hand-offs deep this task is from the user's message (the team's hand-off limit). */

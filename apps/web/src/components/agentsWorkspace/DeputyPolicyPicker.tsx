@@ -10,17 +10,17 @@ export function useDeputyPolicyOptions() {
     {
       value: "decide",
       label: gt("Decide and report"),
-      hint: gt("The deputy answers work questions and tells you what it chose."),
+      hint: gt("The manager answers work questions and tells you what it chose."),
     },
     {
       value: "balanced",
       label: gt("Ask when unsure"),
-      hint: gt("The deputy decides when it can and asks you otherwise."),
+      hint: gt("The manager decides when it can and asks you otherwise."),
     },
     {
       value: "ask",
       label: gt("Ask me first"),
-      hint: gt("The deputy asks you before answering questions that change the plan."),
+      hint: gt("The manager asks you before answering questions that change the plan."),
     },
   ] as const satisfies ReadonlyArray<{
     value: DeputyDecisionPolicy;

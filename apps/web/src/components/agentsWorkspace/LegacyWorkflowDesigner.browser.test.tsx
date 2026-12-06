@@ -37,7 +37,12 @@ vi.mock("./AgentsWorkspaceContext", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./AgentsWorkspaceContext")>();
   return {
     ...actual,
-    useAgentsWorkspaceContext: () => ({ workspace }),
+    useAgentsWorkspaceContext: () => ({
+      workspace,
+      activeGroup: null,
+      members: [],
+      providerOptions: [],
+    }),
   };
 });
 

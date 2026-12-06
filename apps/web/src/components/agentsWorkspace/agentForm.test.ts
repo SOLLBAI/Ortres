@@ -7,6 +7,8 @@ import {
   agentPatchFromDraft,
   buildAgentFromDraft,
   initialAgentDraft,
+  modelAfterProviderSwitch,
+  providerSwitchPatch,
   type ProviderOption,
 } from "./agentForm";
 
@@ -18,6 +20,71 @@ const provider: ProviderOption = {
     { slug: "gpt-5-mini", name: "GPT-5 mini", isCustom: false },
   ],
 };
+
+const cline: ProviderOption = {
+  id: "cline",
+  label: "Cline",
+  models: [{ slug: "cline/claude-sonnet", name: "Claude Sonnet" }],
+};
+
+const kilo: ProviderOption = {
+  id: "kilo-code",
+  label: "Kilo Code",
+  models: [
+    { slug: "unorouter/deepseek-v4.1", name: "DeepSeek V4.1" },
+    { slug: "tokenrouter/deepseek-v4.1-free", name: "DeepSeek V4.1 Free" },
+  ],
+};
+
+describe("switching an agent's provider", () => {
+  it("never picks the new provider's first model by list order", () => {
+    expect(modelAfterProviderSwitch(cline, kilo, "cline/claude-sonnet")).toBe("");
+    expect(
+      providerSwitchPatch(
+        {
+          providerInstanceId: "cline",
+          providerLabel: "Cline",
+          model: "cline/claude-sonnet",
+          harness: "ACP",
+        },
+        "kilo-code",
+        [cline, kilo],
+      ),
+    ).toEqual({
+      providerInstanceId: "kilo-code",
+      providerLabel: "Kilo Code",
+      model: "",
+      harness: "Kilo Code",
+    });
+  });
+
+  it("keeps a model the new provider offers under the same name", () => {
+    const kiloWithSonnet: ProviderOption = {
+      ...kilo,
+      models: [{ slug: "kilo/claude-sonnet", name: "Claude Sonnet" }, ...kilo.models],
+    };
+    expect(modelAfterProviderSwitch(cline, kiloWithSonnet, "cline/claude-sonnet")).toBe(
+      "kilo/claude-sonnet",
+    );
+  });
+
+  it("leaves the same or an unknown provider alone", () => {
+    expect(
+      providerSwitchPatch(
+        { providerInstanceId: "cline", providerLabel: "Cline", model: "m", harness: "Cline" },
+        "cline",
+        [cline, kilo],
+      ),
+    ).toBeNull();
+    expect(
+      providerSwitchPatch(
+        { providerInstanceId: "cline", providerLabel: "Cline", model: "m", harness: "Cline" },
+        "gone",
+        [cline, kilo],
+      ),
+    ).toBeNull();
+  });
+});
 
 describe("agent draft validation", () => {
   it("requires a name", () => {

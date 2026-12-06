@@ -526,6 +526,18 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
     const pty = yield* Effect.serviceOption(PtyAdapter.PtyAdapter);
 
     const openSession = Effect.gen(function* () {
+      // Probe sessions are temporary; keep them out of the user's real project directory.
+      const fs = yield* FileSystem.FileSystem;
+      const probeCwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-probe-" }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new AcpRegistryOperationError({
+              reason: "probe_failed",
+              message: "Could not prepare a temporary directory for the ACP probe.",
+              cause,
+            }),
+        ),
+      );
       // Resolution may install packages; bound it by the probe deadline.
       const resolved = yield* catalog
         .resolve(input.settings, input.cwd, input.environment)
@@ -551,7 +563,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const runtimeContext = yield* Layer.build(
         AcpSessionRuntime.layer({
           spawn,
-          cwd: input.cwd,
+          cwd: probeCwd,
           clientCapabilities: {
             auth: { terminal: Option.isSome(pty) },
             elicitation: { url: {} },

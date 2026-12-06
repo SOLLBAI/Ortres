@@ -15,7 +15,11 @@ it("shows the manager's built-in rules and lets the team change its settings", a
       <ManagerSettingsPanel value={MANAGER_DEFAULTS} onChange={onChange} />
     </div>,
   );
-  await expect.element(page.getByText("Built in")).toBeVisible();
+  await expect.element(page.getByText("What the manager always does")).toBeVisible();
+  await expect
+    .element(page.getByText("Never claims to have handed out work it did not send."))
+    .not.toBeVisible();
+  await userEvent.click(page.getByText("What the manager always does"));
   await expect
     .element(page.getByText("Never claims to have handed out work it did not send."))
     .toBeVisible();
@@ -61,11 +65,11 @@ it("lets the team choose how a stopped member is got going again", async () => {
     </div>,
   );
   await expect
-    .element(page.getByRole("radio", { name: "Continue once" }))
+    .element(page.getByRole("radio", { name: "Off", exact: true }))
     .toHaveAttribute("aria-checked", "true");
   await expect.element(page.getByText("Codex · gpt-5", { exact: true })).toBeVisible();
 
-  await userEvent.click(page.getByRole("radio", { name: "Continue 2 times" }));
+  await userEvent.click(page.getByRole("radio", { name: "2 times", exact: true }));
   expect(onChange).toHaveBeenLastCalledWith({ retryStopped: 2 });
   await userEvent.click(page.getByRole("combobox", { name: "Add a backup model" }));
   await userEvent.click(page.getByRole("option", { name: "Kilo · sonnet" }));

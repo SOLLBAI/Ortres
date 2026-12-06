@@ -60,3 +60,14 @@ export function modelLabelForSlug(
   const model = findModelOption(providerOptions, providerInstanceId, slug);
   return model === undefined ? formatModelSlugName(slug) : modelOptionLabel(model);
 }
+
+/** The label the model picker's trigger shows for a stored slug, so a summary line matches it. */
+export function modelTriggerLabelForSlug(
+  providerOptions: ReadonlyArray<ProviderOption>,
+  providerInstanceId: string | null | undefined,
+  slug: string | null | undefined,
+): string {
+  if (slug === null || slug === undefined || slug.length === 0) return "";
+  const model = findModelOption(providerOptions, providerInstanceId, slug);
+  return model === undefined ? formatModelSlugName(slug) : modelOptionTriggerLabel(model);
+}
