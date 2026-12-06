@@ -241,6 +241,9 @@ function AgentsWorkspaceLayout() {
   );
   const isDeleted = activeGroup !== null && isGroupDeleted(activeGroup);
   const deletedExpired = isDeleted && activeGroup !== null && isGroupDeletionExpired(activeGroup);
+  // Phones hide the list while a chat is open. With nothing left to show (deleted agent, deleted
+  // team), the list takes over instead of a landing view that has no way back on a phone.
+  const shownMobilePane = conversation === null ? "list" : mobilePane;
   const visibleState = visibleWorkspaceState(state);
   // New members created from Mermaid code use the first available harness.
   const firstHarness = providerOptions[0];
@@ -572,7 +575,12 @@ function AgentsWorkspaceLayout() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden bg-background text-foreground">
       <div className="relative flex h-full min-h-0">
-        <div className={cn("flex min-h-0 shrink-0", mobilePane === "chat" && "max-md:hidden")}>
+        <div
+          className={cn(
+            "flex min-h-0 shrink-0 max-md:flex-1",
+            shownMobilePane === "chat" && "max-md:hidden",
+          )}
+        >
           <AgentsConversationList
             rows={rows}
             selectedKey={selectedKey}
@@ -596,7 +604,7 @@ function AgentsWorkspaceLayout() {
         <main
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col bg-background",
-            mobilePane === "list" && "max-md:hidden",
+            shownMobilePane === "list" && "max-md:hidden",
           )}
         >
           {conversation === null ? (
