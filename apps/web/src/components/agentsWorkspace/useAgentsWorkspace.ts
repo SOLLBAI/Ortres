@@ -71,7 +71,12 @@ import {
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { managerSettings } from "./managerPackage";
-import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
+import {
+  memberIsBusy,
+  releasableMemberWorktree,
+  WORKTREE_RELEASE_RETRY_MS,
+  withWorktreeRemoved,
+} from "./memberWorktrees";
 import { applyMermaidWorkflow, extractMermaidBlock } from "./workflowMermaid";
 import {
   addWorkflowEdgeToState,
@@ -264,18 +269,36 @@ export function useAgentsWorkspace(input: {
       }
       const { agentId, threadId } = request;
       const environmentId = hookInput.environmentId as never;
-      const release = (async () => {
+      const attempt = async (): Promise<boolean> => {
         const removed = await removeWorktreeRef.current({
           environmentId,
           input: { cwd: hookInput.workspaceRoot, path: worktreePath, force: false },
         });
-        if (removed._tag !== "Success") return;
+        if (removed._tag !== "Success") return false;
         markWorktreeRemoved(agentId, true);
         await updateThreadMetadataRef.current({
           environmentId,
           input: { threadId: threadId as never, worktreePath: null, branch: null },
         });
-      })().finally(() => worktreeReleasesRef.current.delete(agentId));
+        return true;
+      };
+      // A failed removal is tried again later while the member is idle, without holding up its
+      // next turn, which then simply keeps working in the old worktree.
+      const retry = (index: number) => {
+        const delay = WORKTREE_RELEASE_RETRY_MS[index];
+        if (delay === undefined) return;
+        setTimeout(() => {
+          if (memberIsBusy(stateRef.current, agentId)) return;
+          void attempt().then((removed) => {
+            if (!removed) retry(index + 1);
+          });
+        }, delay);
+      };
+      const release = attempt()
+        .then((removed) => {
+          if (!removed) retry(0);
+        })
+        .finally(() => worktreeReleasesRef.current.delete(agentId));
       worktreeReleasesRef.current.set(agentId, release);
     },
     [hookInput.environmentId, hookInput.isGitRepo, hookInput.workspaceRoot, markWorktreeRemoved],
