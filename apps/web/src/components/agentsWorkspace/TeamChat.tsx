@@ -90,7 +90,7 @@ export function TeamChat({
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
   messages: ReadonlyArray<WorkspaceMessage>;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, preferredAgentId?: string) => void;
   onOpenTasks: () => void;
   onOpenAgent: (agentId: string) => void;
   /** A team member replied with a ```mermaid workflow; apply it to the team's canvas. */
@@ -149,6 +149,8 @@ export function TeamChat({
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState(() => composerDraft(draftKey));
+  /** The member the mention picker chose, so two members with the same name still route apart. */
+  const [pickedMentionId, setPickedMentionId] = useState<string | null>(null);
   const stoppable = (working?.members ?? []).filter((member) => !member.stopping);
   // The "@…" typed at the caret; the member list follows it like a chat app's mention picker.
   const [typedMention, setTypedMention] = useState<{ start: number; query: string } | null>(null);
@@ -177,7 +179,7 @@ export function TeamChat({
     rememberComposerDraft(draftKey, draft);
   }, [draft, draftKey]);
 
-  const mentionTarget = routeMention(draft, members, leader?.id ?? null);
+  const mentionTarget = routeMention(draft, members, leader?.id ?? null, pickedMentionId);
   const byId = new Map(members.map((member) => [member.id, member]));
   // Work stays in the agent session: the group only shows the request and its one final answer.
   // An agent's reply that only handed work out shows as its hand-off messages, not as a bubble.
@@ -273,11 +275,12 @@ export function TeamChat({
     if (readOnly) return;
     const text = draft.trim();
     if (text.length === 0) return;
-    onSendMessage(text);
+    onSendMessage(text, pickedMentionId ?? undefined);
     setDraft("");
     setCaret(0);
     setTypedMention(null);
     setMentionConflict(null);
+    setPickedMentionId(null);
     setCommandHighlightId(null);
     // Re-measure after the cleared draft renders so the box snaps back to one line.
     requestAnimationFrame(resizeComposer);
@@ -306,16 +309,19 @@ export function TeamChat({
     setTypedMention(next);
     if (next !== null) setHighlight(0);
     setMentionConflict(null);
-    const nextRoute = routeMention(text, members, null);
+    const nextRoute = routeMention(text, members, null, pickedMentionId);
     if (nextRoute.mention === null) {
+      setPickedMentionId(null);
       if (mentionTarget.mention !== null) onTaggedAgentChange?.(null);
     } else if (nextRoute.targetAgentId !== mentionTarget.targetAgentId) {
       onTaggedAgentChange?.(nextRoute.targetAgentId);
     }
+    // Editing away from the picked duplicate forgets the pick.
+    if (nextRoute.targetAgentId !== pickedMentionId) setPickedMentionId(null);
   };
 
   const insertMention = (member: WorkspaceAgent) => {
-    const active = routeMention(draft, members, null);
+    const active = routeMention(draft, members, null, pickedMentionId);
     if (active.mention !== null) {
       setMentionConflict(
         active.targetAgentId === member.id
@@ -338,6 +344,7 @@ export function TeamChat({
     setCaret(result.caret);
     setTypedMention(null);
     setMentionConflict(null);
+    setPickedMentionId(member.id);
     onTaggedAgentChange?.(member.id);
     requestAnimationFrame(() => {
       const input = inputRef.current;

@@ -529,11 +529,11 @@ function AgentsWorkspaceLayout() {
     }));
   };
 
-  const sendMessage = (text: string) => {
+  const sendMessage = (text: string, preferredAgentId?: string) => {
     if (isDeleted) return;
     if (conversation === null) return;
     if (isGroup && activeGroup !== null) {
-      const route = routeMention(text, members, leader?.id ?? null);
+      const route = routeMention(text, members, leader?.id ?? null, preferredAgentId ?? null);
       if (route.targetAgentId !== null) {
         // Waits the team's reply delay so several short messages go out as one request.
         workspace.queueGroupMessage({
