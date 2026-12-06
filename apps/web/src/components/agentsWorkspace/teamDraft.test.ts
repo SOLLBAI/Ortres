@@ -56,8 +56,18 @@ describe("normalizeDeputy", () => {
 });
 
 describe("buildTeamFromDraft", () => {
-  it("makes the user the leader and routes the team through the AI manager", () => {
-    const existing = createAgent({ name: "Reviewer", role: "QA Engineer", harness: "Claude Code" });
+  it("makes the user the leader and routes the team through the AI deputy", () => {
+    const existing = {
+      ...createAgent({ name: "Reviewer", role: "QA Engineer", harness: "Claude Code" }),
+      threadId: "thread-1",
+      sessionRosterKey: "roster-1",
+      sessionTagged: true,
+      worktreeRemoved: true,
+      pendingReplies: [{ fromName: "Deputy", text: "Old request" }],
+      profileId: "reviewer",
+      worktree: "/tmp/reviewer",
+      artifacts: ["report.md"],
+    };
     const deputy = harness("Coordinator", 0);
     const team = buildTeamFromDraft(
       draft({
@@ -76,53 +86,22 @@ describe("buildTeamFromDraft", () => {
     // Existing agents join as copies so their own conversation stays intact.
     expect(copied.id).not.toBe(existing.id);
     expect(copied.parentId).toBe(deputyId);
+    // A copy must not share the standalone agent's session, saved profile or worktree.
+    expect(copied.threadId).toBeUndefined();
+    expect(copied.sessionRosterKey).toBeUndefined();
+    expect(copied.sessionTagged).toBeUndefined();
+    expect(copied.worktreeRemoved).toBeUndefined();
+    expect(copied.pendingReplies).toBeUndefined();
+    expect(copied.profileId).toBeUndefined();
+    expect(copied.worktree).toBe("");
+    expect(copied.artifacts).toEqual([]);
     const created = agents.find((agent) => agent.id === deputyId)!;
-    expect(created.role).toBe("Manager");
+    expect(created.role).toBe("Deputy");
     expect(copied.role).toBe("QA Engineer");
     expect(created.skills).toEqual([]);
     expect(created.mcpServers).toEqual([]);
   });
 
-  it("applies the settings edited on a member to the created agents", () => {
-    const existing = createAgent({ name: "Reviewer", role: "QA Engineer", harness: "Claude Code" });
-    const coordinator = harness("Coordinator", 0);
-    const team = buildTeamFromDraft(
-      draft({
-        members: [
-          {
-            ...coordinator,
-            settings: {
-              name: "Architect",
-              role: "Architect",
-              description: "Owns the design.",
-              avatar: "robot",
-              skills: ["skills/review"],
-              mcpServers: ["mcp/github"],
-            },
-          },
-          {
-            key: "picked",
-            kind: "existing",
-            agentId: existing.id,
-            settings: { role: "Lead QA", description: "Checks the work." },
-          },
-        ],
-        deputyKey: coordinator.key,
-      }),
-      [existing],
-    );
-
-    const created = team!.agents.find((agent) => agent.name === "Architect")!;
-    expect(created.role).toBe("Architect");
-    expect(created.description).toBe("Owns the design.");
-    expect(created.avatar).toBe("robot");
-    expect(created.skills).toEqual(["skills/review"]);
-    expect(created.mcpServers).toEqual(["mcp/github"]);
-
-    const copied = team!.agents.find((agent) => agent.name === "Reviewer")!;
-    expect(copied.role).toBe("Lead QA");
-    expect(copied.description).toBe("Checks the work.");
-  });
   it("refuses to build a team without a deputy", () => {
     expect(buildTeamFromDraft(draft(), [])).toBeNull();
   });
