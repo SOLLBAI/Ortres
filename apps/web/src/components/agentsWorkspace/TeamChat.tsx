@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import ChatMarkdown from "../ChatMarkdown";
+import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 
 import { detectComposerTrigger, type ComposerTrigger } from "../../composer-logic";
 import { clampComposerHeight, COMPOSER_MAX_HEIGHT_PX } from "./composerAutoSize";
@@ -49,6 +49,12 @@ import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
+import {
+  handoffsBeforeAnswer,
+  linkMemberMentions,
+  memberMentionId,
+  splitMemberMentions,
+} from "./teamChatMentions";
 
 function formatTime(value: string): string {
   const date = new Date(value);
@@ -183,13 +189,33 @@ export function TeamChat({
   const byId = new Map(members.map((member) => [member.id, member]));
   // Work stays in the agent session: the group only shows the request and its one final answer.
   // An agent's reply that only handed work out shows as its hand-off messages, not as a bubble.
-  const visibleMessages = messages.filter(
+  // A manager's answer shows after the hand-offs it made, so the chat ends with what it says.
+  const shownMessages = messages.filter(
     (message) =>
       isGroupVisibleMessage(message) &&
       (message.role !== "agent" ||
         message.kind === "task" ||
         withoutTaskBlocks(workspaceMessageText(message.text)).length > 0),
   );
+  const visibleMessages = handoffsBeforeAnswer(shownMessages);
+  // What came right before each message as it was sent, for quoting replies.
+  const sentAfter = new Map(
+    shownMessages.map((message, index) => [message.id, shownMessages[index - 1]?.id]),
+  );
+  // A member's @name shows as a tag, which opens that member.
+  const renderMention = (reference: ChatMarkdownContextReference) => {
+    const member = byId.get(memberMentionId(reference) ?? "");
+    if (member === undefined) return reference.label;
+    return (
+      <button
+        type="button"
+        className="font-medium text-info-foreground hover:underline"
+        onClick={() => onOpenAgent(member.id)}
+      >
+        {`@${member.name}`}
+      </button>
+    );
+  };
   const { attach: attachChatLog, ...chatScroll } = useChatScroll({
     count: visibleMessages.length,
     lastIsOwn: visibleMessages[visibleMessages.length - 1]?.role === "user",
@@ -421,16 +447,14 @@ export function TeamChat({
                   </Button>
                 </div>
               )}
-              {visibleMessages.slice(chatScroll.start).map((message, offset) => {
-                const index = chatScroll.start + offset;
+              {visibleMessages.slice(chatScroll.start).map((message) => {
                 const sender = message.senderId ? (byId.get(message.senderId) ?? null) : null;
                 const recipient = message.recipientId
                   ? (byId.get(message.recipientId) ?? null)
                   : null;
                 // Like a messenger, a reply quotes its message only when others came in between.
                 const repliedTo =
-                  message.replyToId === undefined ||
-                  visibleMessages[index - 1]?.id === message.replyToId
+                  message.replyToId === undefined || sentAfter.get(message.id) === message.replyToId
                     ? undefined
                     : messageById.get(message.replyToId);
                 if (message.role === "system") {
@@ -458,7 +482,21 @@ export function TeamChat({
                               <ChevronRightIcon className="mt-0.5 size-3 shrink-0 opacity-70" />
                             </button>
                           ) : (
-                            workspaceMessageText(message.text)
+                            splitMemberMentions(workspaceMessageText(message.text), members).map(
+                              (part, partIndex) =>
+                                part.memberId === undefined ? (
+                                  part.text
+                                ) : (
+                                  <span
+                                    // Parts of one message never reorder.
+                                    // oxlint-disable-next-line react/no-array-index-key
+                                    key={partIndex}
+                                    className="rounded bg-primary-foreground/20 px-1 font-semibold"
+                                  >
+                                    {part.text}
+                                  </span>
+                                ),
+                            )
                           )}
                         </div>
                         <p className="mt-0.5 flex items-center justify-end gap-1.5 text-end text-4xs text-muted-foreground">
@@ -530,7 +568,7 @@ export function TeamChat({
                         {sender?.name ?? gt("Agent")}
                         {recipient === null ? null : (
                           // Who it is talking to, like a reply in a group chat.
-                          <span className="font-normal text-muted-foreground">
+                          <span className="font-normal text-info-foreground">
                             {" "}
                             {gt("→ @{name}", { name: recipient.name })}
                           </span>
@@ -544,7 +582,11 @@ export function TeamChat({
                       <div className="mt-0.5 min-w-0 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
                         {/* Answers come from real sessions in markdown; render them like the chat page. */}
                         <ChatMarkdown
-                          text={withoutTaskBlocks(workspaceMessageText(message.text))}
+                          text={linkMemberMentions(
+                            withoutTaskBlocks(workspaceMessageText(message.text)),
+                            members,
+                          )}
+                          renderContextReference={renderMention}
                           cwd={gitCwd}
                           environmentId={environmentId}
                           isStreaming={false}

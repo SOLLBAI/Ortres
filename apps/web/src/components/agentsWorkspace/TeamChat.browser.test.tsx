@@ -576,6 +576,71 @@ it("offers a Load earlier messages control while older history remains", async (
   await expect.element(screen.getByRole("button", { name: "Load earlier messages" })).toBeVisible();
 });
 
+it("shows a manager's answer after its hand-offs, with members' @names as tags", async () => {
+  const manager = createAgent({ name: "Kilo Code 8" });
+  const worker = createAgent({ name: "Kilo Code 5" });
+  const onOpenAgent = vi.fn();
+  const at = "2026-12-06T15:09:43.000Z";
+
+  await using screen = await render(
+    <div className="flex h-[560px] w-[720px] flex-col">
+      <TeamChat
+        members={[manager, worker]}
+        leader={manager}
+        messages={[
+          {
+            id: "u",
+            role: "user",
+            text: "continue",
+            at,
+            recipientId: manager.id,
+            requestId: "u",
+            visibility: "group",
+          },
+          {
+            id: "answer",
+            role: "agent",
+            text: "Handed issue 280 to @Kilo Code 5.",
+            at,
+            senderId: manager.id,
+            recipientId: null,
+            requestId: "u",
+            replyToId: "u",
+            final: true,
+            visibility: "group",
+          },
+          {
+            id: "h",
+            role: "agent",
+            text: "@Kilo Code 5 Fix issue 280",
+            at,
+            senderId: manager.id,
+            recipientId: worker.id,
+            requestId: "h",
+            visibility: "group",
+          },
+        ]}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={onOpenAgent}
+        environmentId={environmentId}
+        gitCwd="/workspace"
+      />
+    </div>,
+  );
+
+  const handoff = page.getByText("@Kilo Code 5 Fix issue 280");
+  const answer = page.getByText("Handed issue 280 to @Kilo Code 5.");
+  await expect.element(handoff).toBeVisible();
+  await expect.element(answer).toBeVisible();
+  const handoffTop = handoff.element().getBoundingClientRect().top;
+  expect(answer.element().getBoundingClientRect().top).toBeGreaterThan(handoffTop);
+  const tags = screen.getByRole("button", { name: "@Kilo Code 5" }).all();
+  expect(tags.length).toBeGreaterThanOrEqual(2);
+  await tags[0]!.click();
+  expect(onOpenAgent).toHaveBeenCalledWith(worker.id);
+});
+
 it("keeps a draft per conversation when the composer unmounts", async () => {
   const lead = createAgent({ name: "Lead" });
   const key = "draft-test-conversation";

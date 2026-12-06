@@ -77,6 +77,7 @@ import {
   type WorkspaceAgent,
 } from "./types";
 import type { WorkspaceTask } from "./types";
+import { withoutLeadingMention } from "./teamChatMentions";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
 type MiddleTab = "chat" | "workflow" | "tasks" | "activity";
@@ -535,11 +536,12 @@ function AgentsWorkspaceLayout() {
     if (isGroup && activeGroup !== null) {
       const route = routeMention(text, members, leader?.id ?? null, preferredAgentId ?? null);
       if (route.targetAgentId !== null) {
-        // Waits the team's reply delay so several short messages go out as one request.
+        // Waits the team's reply delay so several short messages go out as one request. The tag
+        // that routed it is dropped: the chat shows who it went to.
         workspace.queueGroupMessage({
           groupId: activeGroup.id,
           agentId: route.targetAgentId,
-          text,
+          text: route.mention === null ? text : withoutLeadingMention(text, route.mention),
         });
       } else {
         // No member to run the request: keep the message in the channel without a recipient.
