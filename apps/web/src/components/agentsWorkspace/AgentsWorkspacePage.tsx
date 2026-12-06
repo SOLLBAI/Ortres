@@ -909,6 +909,7 @@ function AgentsWorkspaceLayout() {
                     <TeamProposalsPanel
                       proposals={visibleState.proposals ?? []}
                       members={members}
+                      edges={visibleState.edges}
                       onApprove={workspace.approveProposal}
                       onReject={workspace.rejectProposal}
                     />
