@@ -575,3 +575,91 @@ it("offers a Load earlier messages control while older history remains", async (
 
   await expect.element(screen.getByRole("button", { name: "Load earlier messages" })).toBeVisible();
 });
+
+it("keeps a draft per conversation when the composer unmounts", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const key = "draft-test-conversation";
+  {
+    await using screen = await render(
+      <div className="flex h-96 min-h-0 flex-col">
+        <TeamChat
+          draftKey={key}
+          members={[lead]}
+          leader={lead}
+          messages={[]}
+          onSendMessage={() => {}}
+          onOpenTasks={() => {}}
+          onOpenAgent={() => {}}
+        />
+      </div>,
+    );
+    await userEvent.type(screen.getByRole("textbox"), "half a message");
+  }
+  {
+    await using screen = await render(
+      <div className="flex h-96 min-h-0 flex-col">
+        <TeamChat
+          draftKey={key}
+          members={[lead]}
+          leader={lead}
+          messages={[]}
+          onSendMessage={() => {}}
+          onOpenTasks={() => {}}
+          onOpenAgent={() => {}}
+        />
+      </div>,
+    );
+    expect((screen.getByRole("textbox").element() as HTMLTextAreaElement).value).toBe(
+      "half a message",
+    );
+  }
+});
+
+it("does not send while an IME is composing", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const onSendMessage = vi.fn();
+  await using screen = await render(
+    <div className="flex h-96 min-h-0 flex-col">
+      <TeamChat
+        draftKey="ime-test"
+        members={[lead]}
+        leader={lead}
+        messages={[]}
+        onSendMessage={onSendMessage}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+      />
+    </div>,
+  );
+  const composer = screen.getByRole("textbox").element() as HTMLTextAreaElement;
+  await userEvent.type(composer, "xin chao");
+  composer.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }),
+  );
+  expect(onSendMessage).not.toHaveBeenCalled();
+
+  composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await vi.waitFor(() => expect(onSendMessage).toHaveBeenCalledWith("xin chao"));
+});
+
+it("keeps line breaks in a user bubble", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const messages = [
+    { id: "m1", role: "user", text: "first line\nsecond line", at: new Date(0).toISOString() },
+  ] as unknown as Parameters<typeof TeamChat>[0]["messages"];
+  await using screen = await render(
+    <div className="flex h-96 min-h-0 flex-col">
+      <TeamChat
+        members={[lead]}
+        leader={lead}
+        messages={messages}
+        onSendMessage={() => {}}
+        onOpenTasks={() => {}}
+        onOpenAgent={() => {}}
+      />
+    </div>,
+  );
+  const bubble = screen.getByText(/first line/).element() as HTMLElement;
+  expect(bubble.className).toContain("whitespace-pre-wrap");
+  expect(bubble.textContent).toBe("first line\nsecond line");
+});

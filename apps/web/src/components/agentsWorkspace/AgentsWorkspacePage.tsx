@@ -558,7 +558,17 @@ function AgentsWorkspaceLayout() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target;
+      // A composer or dialog handles its own Escape (closing a mention picker); the page must
+      // not also close the overview or jump back to the list underneath it.
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest("input, textarea, select, [role='dialog'], [aria-modal='true']") !== null)
+      ) {
+        return;
+      }
       if (overviewOpen) {
         setOverviewPreference(false);
       } else if (mobilePane === "chat") {
@@ -779,6 +789,7 @@ function AgentsWorkspaceLayout() {
                 <>
                   <TeamChat
                     key={selectedKey ?? "chat"}
+                    draftKey={selectedKey ?? "chat"}
                     members={chatMembers}
                     leader={chatLeader}
                     messages={conversationMessages}
