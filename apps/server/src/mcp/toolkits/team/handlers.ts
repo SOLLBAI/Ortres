@@ -10,6 +10,7 @@ import {
   buildBrief,
   buildMemberBrief,
   handoffRefusal,
+  handoffTargetRefusal,
   managerIdOf,
   memberForThread,
   parseTeamDocument,
@@ -310,7 +311,15 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
     if (doc === null) return null;
     const member = memberForThread(doc, caller.caller.id);
     if (member === null) return null;
-    return handoffRefusal(doc, member.group, member.agent.id, caller.caller.id);
+    return (
+      handoffRefusal(doc, member.group, member.agent.id, caller.caller.id) ??
+      handoffTargetRefusal(
+        doc,
+        member.group,
+        member.agent.id,
+        input.tasks.map((entry) => entry.to),
+      )
+    );
   }).pipe(Effect.orElseSucceed(() => null));
   if (refusal !== null) return yield* invalid(refusal);
   return {
