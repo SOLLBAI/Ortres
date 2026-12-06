@@ -317,7 +317,7 @@ export function CreateWorkspaceFrame({
                 {editingAgent !== null ? (
                   <T>Update this specialist's settings.</T>
                 ) : kind === "team" ? (
-                  <T>You lead the team; one AI deputy coordinates the members.</T>
+                  <T>You lead the team; one AI manager coordinates the members.</T>
                 ) : (
                   <T>One specialist, set up step by step.</T>
                 )}
@@ -330,7 +330,7 @@ export function CreateWorkspaceFrame({
                 <T>Pick agents you already have, or add a harness with just a name.</T>
               </li>
               <li>
-                <T>One AI member is your deputy: it receives team messages and delegates.</T>
+                <T>One AI member is your manager: it receives team messages and delegates.</T>
               </li>
               <li>
                 <T>Roles, skills and MCP servers can be set later.</T>
@@ -380,6 +380,7 @@ export function CreateWorkspaceFrame({
           <CreateTeamForm
             agents={visibleState.agents}
             providerOptions={providerOptions}
+            marketplaceItems={marketplace.items}
             parentId={parentId ?? null}
             initialName={template?.kind === "team" ? messages(template.name) : ""}
             initialDescription={template?.kind === "team" ? messages(template.description) : ""}

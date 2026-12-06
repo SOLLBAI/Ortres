@@ -242,7 +242,7 @@ it("switches the deputy's mode from under the composer", async () => {
     />,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "Deputy mode: Decide and report" }));
+  await userEvent.click(screen.getByRole("button", { name: "Manager mode: Decide and report" }));
   await userEvent.click(page.getByRole("menuitemradio", { name: /Ask me first/ }));
   expect(onChange).toHaveBeenCalledWith("ask");
 });
