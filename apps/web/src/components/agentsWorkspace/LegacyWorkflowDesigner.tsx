@@ -276,7 +276,7 @@ function AgentPromptPanel({
           className="min-h-40 flex-1 text-xs leading-relaxed"
           value={instructions}
           placeholder={gt(
-            "What this agent owns, how it works, and what it hands back. The deputy can also write this for you.",
+            "What this agent owns, how it works, and what it hands back. The manager can also write this for you.",
           )}
           onChange={(event) => onChange({ instructions: event.currentTarget.value })}
         />

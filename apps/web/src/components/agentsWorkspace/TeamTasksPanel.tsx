@@ -2,6 +2,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
   CircleCheckIcon,
+  CircleSlashIcon,
   CircleXIcon,
   ClockIcon,
   ListChecksIcon,
@@ -20,11 +21,12 @@ type Status = WorkspaceTask["status"];
 type Filter = "all" | "active" | "finished";
 
 /** Sections top to bottom: what is moving first, finished work last. */
-const STATUS_ORDER: ReadonlyArray<Status> = ["running", "queued", "failed", "completed"];
+const STATUS_ORDER: ReadonlyArray<Status> = ["running", "queued", "stopped", "failed", "completed"];
 
 const STATUS_LABEL: Readonly<Record<Status, string>> = {
   running: msg("In progress"),
   queued: msg("Waiting"),
+  stopped: msg("Stopped"),
   failed: msg("Failed"),
   completed: msg("Done"),
 };
@@ -32,6 +34,7 @@ const STATUS_LABEL: Readonly<Record<Status, string>> = {
 const STATUS_ICON: Readonly<Record<Status, ComponentType<{ className?: string }>>> = {
   running: LoaderCircleIcon,
   queued: ClockIcon,
+  stopped: CircleSlashIcon,
   failed: CircleXIcon,
   completed: CircleCheckIcon,
 };
@@ -39,6 +42,7 @@ const STATUS_ICON: Readonly<Record<Status, ComponentType<{ className?: string }>
 const STATUS_TONE: Readonly<Record<Status, string>> = {
   running: "text-primary",
   queued: "text-muted-foreground",
+  stopped: "text-muted-foreground",
   failed: "text-destructive-foreground",
   completed: "text-success-foreground",
 };
@@ -243,6 +247,7 @@ function TaskCard({
   const [open, setOpen] = useState(false);
   const Icon = STATUS_ICON[task.status];
   const result = task.result.trim();
+  const workSoFar = (task.workSoFar ?? "").trim();
   const finished = !isActive(task);
   const time = formatTime(finished ? task.finishedAt : task.startedAt);
   return (
@@ -338,6 +343,30 @@ function TaskCard({
             onClick={() => setOpen((value) => !value)}
           >
             {open ? gt("Show less") : gt("Show answer")}
+            <ChevronDownIcon className={cn("size-3 transition-transform", open && "rotate-180")} />
+          </button>
+        </div>
+      ) : null}
+      {task.status === "stopped" && workSoFar.length > 0 ? (
+        <div className="mt-2 ps-6.5">
+          <p className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+            <T>Work so far</T>
+          </p>
+          <p
+            className={cn(
+              "mt-1 whitespace-pre-wrap rounded-lg bg-muted/50 px-2.5 py-2 text-3xs leading-relaxed text-muted-foreground",
+              !open && "line-clamp-3",
+            )}
+          >
+            {workSoFar}
+          </p>
+          <button
+            type="button"
+            aria-expanded={open}
+            className="mt-1 flex items-center gap-0.5 text-4xs font-medium text-muted-foreground hover:text-foreground"
+            onClick={() => setOpen((value) => !value)}
+          >
+            {open ? gt("Show less") : gt("Show work so far")}
             <ChevronDownIcon className={cn("size-3 transition-transform", open && "rotate-180")} />
           </button>
         </div>

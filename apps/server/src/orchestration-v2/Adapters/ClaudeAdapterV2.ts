@@ -14706,7 +14706,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const appContextOffered =
               userMessage === steerMessage
                 ? undefined
-                : new Map(appContext.map((entry) => [entry.key, entry.text]));
+                : // A steer carries only the notes it adds. Keep the entries the turn already
+                  // delivered (the agent profile among them) so completion does not forget them.
+                  new Map<string, string>([
+                    ...(seenAppContext ?? []),
+                    ...appContext.map((entry) => [entry.key, entry.text] as const),
+                  ]);
             const commitOffer = () => {
               if (offerCommitted) return;
               offerCommitted = true;

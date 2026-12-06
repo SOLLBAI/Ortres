@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  inboxTurn,
   settleGroupRequest,
   startGroupRequest,
   taskAssignments,
@@ -154,5 +155,131 @@ describe("deputy task assignments", () => {
       newId: () => `id-${(id += 1)}`,
     });
     expect(done.tasks.find((task) => task.title === "Write the spec")?.status).toBe("queued");
+  });
+});
+
+describe("replaced and late tasks", () => {
+  /** The manager's two handed-out tasks, each running on the member it named. */
+  function handedOut() {
+    let id = 0;
+    const newId = () => `id-${(id += 1)}`;
+    const planned = settleGroupRequest(state(), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@2: Task A\n@3: Task B\n```",
+      at: AT,
+      newId,
+    });
+    const [a, b] = planned.tasks.filter((task) => task.assignedBy === "lead");
+    return { newId, planned, a: a!, b: b! };
+  }
+
+  function running(
+    planned: AgentsWorkspaceState,
+    agentId: string,
+    taskId: string,
+    requestId: string,
+    threadId: string,
+  ) {
+    return startGroupRequest(planned, {
+      groupId: "team",
+      agentId,
+      text: "do it",
+      requestId,
+      at: AT,
+      threadId,
+      handoff: { fromAgentId: "lead", taskId },
+    });
+  }
+
+  it("counts a taken-over task as done once the taker finishes", () => {
+    const { newId, planned, a, b } = handedOut();
+    let state = running(planned, "two", a.id, "req-a", "t-two");
+    state = running(state, "three", b.id, "req-b", "t-three");
+    state = settleGroupRequest(state, {
+      requestId: "req-b",
+      succeeded: true,
+      text: "Task B done.",
+      at: AT,
+      newId,
+    });
+    state = settleGroupRequest(state, {
+      requestId: "req-a",
+      succeeded: false,
+      text: "Task A failed.",
+      at: AT,
+      newId,
+    });
+    expect(state.tasks.find((task) => task.id === a.id)?.status).toBe("failed");
+
+    // The manager hands the failed work to the other member, linked to the failed task.
+    state = startGroupRequest(state, {
+      groupId: "team",
+      agentId: "three",
+      text: "Continue Task A.",
+      requestId: "req-takeover",
+      at: AT,
+      threadId: "t-takeover",
+      supersedesTaskId: a.id,
+    });
+    state = settleGroupRequest(state, {
+      requestId: "req-takeover",
+      succeeded: true,
+      text: "Task A done on take-over.",
+      at: AT,
+      newId,
+    });
+
+    // The Tasks tab reads task status: the replaced task is done.
+    expect(state.tasks.find((task) => task.id === a.id)?.status).toBe("completed");
+
+    state = {
+      ...state,
+      agents: state.agents.map((agent) =>
+        agent.id === "lead"
+          ? { ...agent, pendingReplies: [{ fromName: "2", text: "Task B done." }] }
+          : agent,
+      ),
+    };
+    const report = inboxTurn(state, "lead", "team");
+    expect(report?.stillWorking).toBe(false);
+    expect(report?.text).toContain("Tasks: 2 done.");
+    expect(report?.text).toContain("- done Task A (@2, by @3): Task A done on take-over.");
+  });
+
+  it("moves a failed task to done when its run answers late", () => {
+    const { newId, planned, a, b } = handedOut();
+    let state = running(planned, "two", a.id, "req-a", "t-two");
+    state = running(state, "three", b.id, "req-b", "t-three");
+    state = settleGroupRequest(state, {
+      requestId: "req-a",
+      succeeded: false,
+      text: "Session ended early.",
+      at: AT,
+      newId,
+    });
+    expect(state.tasks.find((task) => task.id === a.id)?.status).toBe("failed");
+
+    // The same run reports after it was marked failed: the task and request move to done.
+    state = settleGroupRequest(state, {
+      requestId: "req-a",
+      succeeded: true,
+      text: "Task A finished after all.",
+      at: AT,
+      newId,
+    });
+    expect(state.tasks.find((task) => task.id === a.id)?.status).toBe("completed");
+    expect(state.groupRequests?.find((request) => request.id === "req-a")?.status).toBe("done");
+
+    state = settleGroupRequest(state, {
+      requestId: "req-b",
+      succeeded: true,
+      text: "Task B done.",
+      at: AT,
+      newId,
+    });
+    const report = inboxTurn(state, "lead", "team");
+    expect(report?.text).toContain("Tasks: 2 done.");
+    expect(report?.text).not.toContain("failed");
   });
 });
