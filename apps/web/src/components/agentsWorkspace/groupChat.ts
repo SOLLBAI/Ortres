@@ -1361,11 +1361,10 @@ export function settleGroupRequest(
       // A deputy's task waiting to be sent stays queued; a sent one is running.
       const settles =
         task.id === request.handoffTaskId
-          ? task.status === "running" || (lateAnswer && task.status === "failed")
+          ? task.status === "running"
           : task.agentId === request.agentId &&
             (task.status === "running" ||
-              (task.status === "queued" && task.assignedBy === undefined) ||
-              (lateAnswer && task.status === "failed"));
+              (task.status === "queued" && task.assignedBy === undefined));
       return settles
         ? {
             ...task,
