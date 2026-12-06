@@ -670,6 +670,8 @@ export interface SessionTurnView {
     readonly id: string;
     readonly userMessageId: string;
     readonly status: string;
+    /** A queued run the server holds (after a restart) until a client message resumes it. */
+    readonly queueHeld?: boolean | undefined;
   }>;
   readonly messages: ReadonlyArray<{
     readonly runId: string | null;
@@ -700,7 +702,39 @@ export type SessionTurnOutcome =
       /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
       readonly stopRun?: true;
     }
-  | { readonly kind: "failed"; readonly status: string; readonly text: string };
+  | { readonly kind: "failed"; readonly status: string; readonly text: string }
+  /**
+   * The message waits in the session's queue. `held`: the server holds the queue (it does after
+   * a restart) and only a client action starts it; `busy`: another run is still going.
+   */
+  | {
+      readonly kind: "queued";
+      readonly runId: string;
+      readonly held: boolean;
+      readonly busy: boolean;
+    };
+
+const SESSION_RUN_ACTIVE = new Set(["preparing", "starting", "running", "waiting"]);
+
+/**
+ * The run that answers a message: after a server restart cancels a run, the server goes on with
+ * it in a continuation run of its own, which answers the message in its place.
+ */
+function answeringRun(
+  view: SessionTurnView,
+  turnMessageId: string,
+): SessionTurnView["runs"][number] | undefined {
+  let run = view.runs.find((candidate) => candidate.userMessageId === turnMessageId);
+  const seen = new Set<string>();
+  while (run !== undefined && SESSION_RUN_FAILED.has(run.status) && !seen.has(run.id)) {
+    seen.add(run.id);
+    const continuationOf = `message:restart-continuation:${run.id}`;
+    const next = view.runs.find((candidate) => candidate.userMessageId === continuationOf);
+    if (next === undefined) break;
+    run = next;
+  }
+  return run;
+}
 
 const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
 
@@ -804,8 +838,16 @@ export function sessionTurnOutcome(
   view: SessionTurnView,
   turnMessageId: string,
 ): SessionTurnOutcome {
-  const run = view.runs.find((candidate) => candidate.userMessageId === turnMessageId);
+  const run = answeringRun(view, turnMessageId);
   if (run === undefined) return { kind: "pending" };
+  if (run.status === "queued") {
+    return {
+      kind: "queued",
+      runId: run.id,
+      held: run.queueHeld === true,
+      busy: view.runs.some((candidate) => SESSION_RUN_ACTIVE.has(candidate.status)),
+    };
+  }
   const replies = view.messages.filter(
     (message) => message.runId === run.id && message.role === "assistant",
   );

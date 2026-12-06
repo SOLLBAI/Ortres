@@ -181,6 +181,14 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const deleteThreadRef = useRef(deleteThread);
+  const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue, {
+    reportFailure: false,
+  });
+  const resumeThreadQueueRef = useRef(resumeThreadQueue);
+  const cancelQueuedRun = useOrchestrationCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
+  const cancelQueuedRunRef = useRef(cancelQueuedRun);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -202,10 +210,34 @@ export function useAgentsWorkspace(input: {
     setThreadTagRef.current = setThreadTag;
     interruptThreadTurnRef.current = interruptThreadTurn;
     deleteThreadRef.current = deleteThread;
+    resumeThreadQueueRef.current = resumeThreadQueue;
+    cancelQueuedRunRef.current = cancelQueuedRun;
     updateThreadMetadataRef.current = updateThreadMetadata;
     createWorktreeRef.current = createWorktree;
     removeWorktreeRef.current = removeWorktree;
   });
+
+  /** Starts a team message the server holds in a member's queue (it holds them after a restart). */
+  const startQueuedTurn = useCallback(
+    (threadId: string, runId: string) => {
+      void resumeThreadQueueRef.current({
+        environmentId: hookInput.environmentId as never,
+        input: { threadId: threadId as never, runId: runId as never },
+      });
+    },
+    [hookInput.environmentId],
+  );
+
+  /** Takes a team message that never started out of a member's queue (Stop before it ran). */
+  const cancelQueuedTurn = useCallback(
+    (threadId: string, runId: string) => {
+      void cancelQueuedRunRef.current({
+        environmentId: hookInput.environmentId as never,
+        input: { threadId: threadId as never, runId: runId as never },
+      });
+    },
+    [hookInput.environmentId],
+  );
 
   const markWorktreeRemoved = useCallback((agentId: string, removed: boolean) => {
     stateRef.current = withWorktreeRemoved(stateRef.current, agentId, removed);
@@ -1606,6 +1638,8 @@ export function useAgentsWorkspace(input: {
     flushGroupBatches,
     unsendGroupMessage,
     settleGroupSessionRequest,
+    startQueuedTurn,
+    cancelQueuedTurn,
     stopGroupRequest,
     approveProposal,
     rejectProposal,
