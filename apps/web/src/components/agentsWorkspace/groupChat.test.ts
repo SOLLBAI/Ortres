@@ -10,6 +10,7 @@ import {
   sessionTurnOutcome,
   sessionTurnText,
   settleGroupRequest,
+  standaloneTurnText,
   startGroupRequest,
   taskHeadline,
   type SessionTurnView,
@@ -1126,5 +1127,84 @@ describe("handing the same task out twice", () => {
     };
     // The late reply is posted, but it does not wake the manager with the same summary again.
     expect(inboxTurn(lateReply, "backend", "team")).toBeNull();
+  });
+});
+
+describe("standalone agent requests", () => {
+  const solo = (): WorkspaceAgent =>
+    ({
+      ...agent(),
+      id: "solo",
+      name: "Solo",
+      groupId: null,
+    }) as unknown as WorkspaceAgent;
+
+  const soloState = (): AgentsWorkspaceState => ({
+    version: 1,
+    projectId: "project",
+    agents: [solo()],
+    groups: [],
+    edges: [],
+    tasks: [],
+    messages: { solo: [] },
+    events: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    updatedAt: AT,
+  });
+
+  it("starts a real session for a standalone agent from its own conversation", () => {
+    const started = startGroupRequest(soloState(), {
+      groupId: "solo",
+      agentId: "solo",
+      text: "Hello",
+      requestId: "req-solo",
+      at: AT,
+      threadId: "thread-solo",
+      turnMessageId: "turn-solo",
+    });
+
+    expect(started.messages.solo).toHaveLength(1);
+    expect(started.groupRequests?.[0]).toMatchObject({
+      groupId: "solo",
+      agentId: "solo",
+      threadId: "thread-solo",
+      turnMessageId: "turn-solo",
+      status: "running",
+    });
+    expect(started.agents[0]?.status).toBe("running");
+  });
+
+  it("posts the session's answer back to the standalone chat", () => {
+    const started = startGroupRequest(soloState(), {
+      groupId: "solo",
+      agentId: "solo",
+      text: "Hello",
+      requestId: "req-solo",
+      at: AT,
+      threadId: "thread-solo",
+      turnMessageId: "turn-solo",
+    });
+    const settled = settleGroupRequest(started, {
+      requestId: "req-solo",
+      succeeded: true,
+      text: "Hi, how can I help?",
+      at: LATER,
+      newId: () => "final-solo",
+    });
+
+    expect(settled.messages.solo?.at(-1)).toMatchObject({
+      role: "agent",
+      text: "Hi, how can I help?",
+      senderId: "solo",
+      final: true,
+    });
+    expect(settled.agents[0]?.status).toBe("completed");
+  });
+
+  it("tells the standalone session it is a direct chat, not a team", () => {
+    const text = standaloneTurnText({ agent: solo(), text: "Hello", firstTurn: true });
+    expect(text).toContain("@Solo");
+    expect(text).toContain("The user writes to you from your chat.");
+    expect(text).not.toContain("team chat");
   });
 });
