@@ -13,6 +13,7 @@ import { vcsEnvironment } from "~/state/vcs";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
+import { toastManager } from "../ui/toast";
 
 import {
   hasActiveAgents,
@@ -116,6 +117,7 @@ import {
 } from "./teamWorkspaceSync";
 import { INITIAL_MESSAGE_PAGE, OLDER_MESSAGE_PAGE } from "./messagePaging";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
+import { retainWorkspaceState, workspaceSaveJson } from "./workspaceRetention";
 import {
   addAgentToWorkspace,
   removeAgentsFromWorkspace,
@@ -164,6 +166,27 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+  // A save only needs to tell the user once per failure streak; a successful save re-arms it.
+  const saveFailureReported = useRef(false);
+  const reportBackgroundSave = useCallback((saved: WorkspaceSaveResult) => {
+    if (saved.ok) {
+      saveFailureReported.current = false;
+      return;
+    }
+    if (saveFailureReported.current) return;
+    saveFailureReported.current = true;
+    toastManager.add({
+      type: "error",
+      title: m("The save failed. Try reconnecting and saving again."),
+      ...(saved.message === null ? {} : { description: saved.message }),
+    });
+  }, []);
+  // A long-lived team keeps its recent history, not every task and message it ever made.
+  // oxlint-disable react/set-state-in-effect, react/exhaustive-effect-dependencies -- retention trims over-cap state, then the next run is a no-op
+  useEffect(() => {
+    setState((current) => retainWorkspaceState(current));
+  }, [state]);
+  // oxlint-enable react/set-state-in-effect, react/exhaustive-effect-dependencies
   useEffect(() => {
     olderConversationsRef.current = olderConversations;
   }, [olderConversations]);
@@ -414,16 +437,16 @@ export function useAgentsWorkspace(input: {
           environmentId: input.environmentId as never,
           input: {
             projectId: input.projectId as never,
-            state: JSON.stringify(stateRef.current),
+            state: workspaceSaveJson(stateRef.current),
           },
-        });
+        }).then((saved) => reportBackgroundSave(workspaceSaveResult(saved)));
       }
       setServerReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [deleteExpiredSessions, input.environmentId, input.projectId]);
+  }, [deleteExpiredSessions, input.environmentId, input.projectId, reportBackgroundSave]);
 
   // Persist after edits settle so progress ticks do not write on every frame. Every save goes
   // through, even while members work for an hour: skipping them lost a whole run when the app
@@ -453,16 +476,17 @@ export function useAgentsWorkspace(input: {
             setState((current) => mergeTeamWorkspaceFromServer(current, remote));
           }
         }
-        await saveTeamWorkspaceRef.current({
+        const result = await saveTeamWorkspaceRef.current({
           environmentId: input.environmentId as never,
-          input: { projectId: input.projectId as never, state: JSON.stringify(toSave) },
+          input: { projectId: input.projectId as never, state: workspaceSaveJson(toSave) },
         });
+        reportBackgroundSave(workspaceSaveResult(result));
       })();
     }, 1_500);
     return () => {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     };
-  }, [input.environmentId, input.projectId, serverReady, state]);
+  }, [input.environmentId, input.projectId, reportBackgroundSave, serverReady, state]);
 
   // A pending save must not be lost when the page unmounts before the debounce fires.
   const latestState = useRef(state);
@@ -477,7 +501,7 @@ export function useAgentsWorkspace(input: {
       saveWorkspace(latestState.current);
       void saveTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: JSON.stringify(latestState.current) },
+        input: { projectId: input.projectId as never, state: workspaceSaveJson(latestState.current) },
       });
     };
   }, [input.environmentId, input.projectId]);
@@ -515,7 +539,7 @@ export function useAgentsWorkspace(input: {
     saveWorkspace(current);
     const result = await saveTeamWorkspaceRef.current({
       environmentId: input.environmentId as never,
-      input: { projectId: input.projectId as never, state: JSON.stringify(current) },
+      input: { projectId: input.projectId as never, state: workspaceSaveJson(current) },
     });
     return workspaceSaveResult(result);
   }, [input.environmentId, input.projectId]);
@@ -567,7 +591,7 @@ export function useAgentsWorkspace(input: {
       }
       const result = await saveTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: JSON.stringify(next) },
+        input: { projectId: input.projectId as never, state: workspaceSaveJson(next) },
       });
       return workspaceSaveResult(result);
     },
@@ -1668,9 +1692,8 @@ export function useAgentsWorkspace(input: {
           messagesWindow: { conversationId, before, limit: OLDER_MESSAGE_PAGE },
         },
       });
-      if (result._tag !== "Success" || result.value.state === null) return;
-      const parsed = parseWorkspaceState(result.value.state, input.projectId);
-      const page = parsed?.messages[conversationId] ?? [];
+      if (result._tag !== "Success") return;
+      const page = (result.value.messages?.[conversationId] ?? []) as ReadonlyArray<WorkspaceMessage>;
       if (page.length === 0) {
         setOlderConversations((current) => {
           const next = new Set(current);

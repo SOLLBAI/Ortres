@@ -529,6 +529,7 @@ import {
   TeamWorkspaceGetInput,
   TeamWorkspaceResult,
   TeamWorkspaceSaveInput,
+  TeamWorkspaceSaveResult,
 } from "./teamWorkspace.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
@@ -2798,7 +2799,7 @@ const WsTeamWorkspaceGetRpc = Rpc.make(WS_METHODS.teamWorkspaceGet, {
 
 const WsTeamWorkspaceSaveRpc = Rpc.make(WS_METHODS.teamWorkspaceSave, {
   payload: TeamWorkspaceSaveInput,
-  success: TeamWorkspaceResult,
+  success: TeamWorkspaceSaveResult,
   error: Schema.Union([TeamWorkspaceError, EnvironmentAuthorizationError]),
 });
 
