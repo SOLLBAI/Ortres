@@ -12,7 +12,7 @@ import { threadEnvironment } from "~/state/threads";
 import { vcsEnvironment } from "~/state/vcs";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "~/types";
+import { DEFAULT_INTERACTION_MODE } from "~/types";
 
 import {
   hasActiveAgents,
@@ -41,6 +41,7 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
+import { runtimeModeForExecutionMode } from "./executionMode";
 import {
   DELETED_TEAM_TTL_MS,
   isAgentInDeletedGroup,
@@ -885,7 +886,7 @@ export function useAgentsWorkspace(input: {
             attachments: [],
           },
           modelSelection,
-          runtimeMode: DEFAULT_RUNTIME_MODE,
+          runtimeMode: runtimeModeForExecutionMode(agent.executionMode),
           interactionMode: DEFAULT_INTERACTION_MODE,
           ...(firstTurn
             ? {
@@ -895,7 +896,7 @@ export function useAgentsWorkspace(input: {
                     projectId: hookInput.projectId as never,
                     title: `${group.name} · ${agent.name}`,
                     modelSelection,
-                    runtimeMode: DEFAULT_RUNTIME_MODE,
+                    runtimeMode: runtimeModeForExecutionMode(agent.executionMode),
                     interactionMode: DEFAULT_INTERACTION_MODE,
                     branch: null,
                     worktreePath: null,
