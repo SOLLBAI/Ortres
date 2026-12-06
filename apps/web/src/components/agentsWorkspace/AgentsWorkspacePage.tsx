@@ -735,8 +735,15 @@ function AgentsWorkspaceLayout() {
                       <>
                         <MenuItem
                           onClick={() => {
-                            if (agent !== null) openCreate(`parent=${agent.id}`);
-                            else openCreate("type=agent");
+                            if (activeGroup !== null) {
+                              const parent =
+                                agent?.id ?? activeGroup.deputyId ?? activeGroup.leaderId;
+                              openCreate(
+                                `type=agent&groupId=${activeGroup.id}${parent ? `&parent=${parent}` : ""}`,
+                              );
+                            } else {
+                              openCreate("type=agent");
+                            }
                           }}
                         >
                           <BotIcon className="size-3.5" />
