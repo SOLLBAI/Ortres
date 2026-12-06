@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
+import {
+  memberIsBusy,
+  releasableMemberWorktree,
+  WORKTREE_RELEASE_RETRY_MS,
+  withWorktreeRemoved,
+} from "./memberWorktrees";
 import { seedWorkspace } from "./workspaceData";
 
 describe("member worktrees", () => {
@@ -30,6 +35,28 @@ describe("member worktrees", () => {
     expect(marked.agents[0]?.worktreeRemoved).toBe(true);
     expect("worktreeRemoved" in withWorktreeRemoved(marked, agent.id, false).agents[0]!).toBe(
       false,
+    );
+  });
+});
+
+describe("retrying a member worktree removal", () => {
+  it("retries only while the member is idle, a few times over ten minutes", () => {
+    const request = (status: "running" | "done") => ({
+      id: "r",
+      groupId: "team",
+      agentId: "kc8",
+      messageId: "m",
+      text: "Fix #258",
+      status,
+      createdAt: "2026-12-06T08:00:00.000Z",
+    });
+    expect(memberIsBusy({ groupRequests: [request("running")] }, "kc8")).toBe(true);
+    expect(memberIsBusy({ groupRequests: [request("done")] }, "kc8")).toBe(false);
+    expect(memberIsBusy({ groupRequests: [request("running")] }, "kc9")).toBe(false);
+    expect(memberIsBusy({}, "kc8")).toBe(false);
+    expect(WORKTREE_RELEASE_RETRY_MS.length).toBeGreaterThan(0);
+    expect(WORKTREE_RELEASE_RETRY_MS.reduce((sum, wait) => sum + wait, 0)).toBeLessThanOrEqual(
+      15 * 60_000,
     );
   });
 });

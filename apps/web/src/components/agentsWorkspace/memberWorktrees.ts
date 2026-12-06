@@ -42,3 +42,20 @@ export function withWorktreeRemoved(
     }),
   };
 }
+
+/**
+ * When removing a finished member's worktree fails, the wait before each next try. On Windows the
+ * member's harness process can still be standing in the folder right after its turn, which keeps
+ * the folder from being deleted until the process lets go.
+ */
+export const WORKTREE_RELEASE_RETRY_MS: ReadonlyArray<number> = [30_000, 120_000, 600_000];
+
+/** Whether a member is running a team request now; its worktree is in use, so it is kept. */
+export function memberIsBusy(
+  state: Pick<AgentsWorkspaceState, "groupRequests">,
+  agentId: string,
+): boolean {
+  return (state.groupRequests ?? []).some(
+    (request) => request.agentId === agentId && request.status === "running",
+  );
+}

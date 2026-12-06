@@ -472,7 +472,7 @@ export function inboxTurn(
       "[Everyone you asked has replied]",
       results,
       options.worktrees === true
-        ? `Members worked in their own git worktrees, each on its own branch, and named it in its reply. Before you report, merge those branches into the branch you work on (\`git merge <branch>\`), fix any conflicts, run the project's checks and commit. Then tell ${target} in one short message which branch holds the combined work, how it went, and what is left.`
+        ? `Members worked in their own git worktrees, each on its own branch, and named it in its reply. Do not merge those branches unless the user asked you to; tell ${target} in one short message how it went, which branch holds each task, and what is left. If you do merge, never settle a conflict by taking one side's whole file (\`git checkout --theirs\` or \`--ours\`): keep both sides' changes, or leave that branch out and say so.`
         : `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them.`,
       "If something is still missing, hand it out or queue it instead.",
     ]
@@ -486,7 +486,7 @@ export function inboxTurn(
 
 /** What the team chat knows about the team that changes an asker's turn. */
 export interface InboxOptions {
-  /** Members work in their own git worktrees, so the final report merges their branches. */
+  /** Members work in their own git worktrees, so the final report names each one's branch. */
   readonly worktrees?: boolean;
 }
 
