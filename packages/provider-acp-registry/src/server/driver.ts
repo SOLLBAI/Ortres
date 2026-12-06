@@ -87,6 +87,16 @@ function acpRegistryProbeTtlMs(provider: ServerProvider): number {
   return discoveredModels.length <= 1 ? PROBE_PROVISIONAL_TTL_MS : PROBE_SUCCESS_TTL_MS;
 }
 
+/**
+ * An agent that keeps session/new in its own history and offers no session/delete must not be
+ * probed again until its version changes; each probe would leave another empty session behind.
+ */
+export function acpRegistryProbeExpiresAt(provider: ServerProvider, completedAt: number): number {
+  return provider.nativeSessions?.canDelete === false
+    ? Number.POSITIVE_INFINITY
+    : completedAt + acpRegistryProbeTtlMs(provider);
+}
+
 interface AcpRegistryEnrichmentCache {
   readonly generation: number;
   readonly entry: {
@@ -953,7 +963,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                   ...current,
                   entry: {
                     provider: enriched,
-                    expiresAt: completedAt + acpRegistryProbeTtlMs(enriched),
+                    expiresAt: acpRegistryProbeExpiresAt(enriched, completedAt),
                   },
                 }
               : current,
