@@ -139,6 +139,20 @@ it.layer(layer)("TaskService parent links", (it) => {
     }),
   );
 
+  it.effect("a refusal fails with its TaskError instead of a defect", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const part = yield* tasks.create({ projectId, title: "Blocked without a reason" });
+
+      const error = yield* Effect.flip(
+        tasks.setStatus({ id: part.task.id, status: "blocked", actor: { type: "agent" } }),
+      );
+      assert.instanceOf(error, TaskError);
+      assert.strictEqual(error.message, "A blocked task needs a reason.");
+    }),
+  );
+
   it.effect("a part with a user decision flags its parent until it finishes", () =>
     Effect.gen(function* () {
       yield* runMigrations();
