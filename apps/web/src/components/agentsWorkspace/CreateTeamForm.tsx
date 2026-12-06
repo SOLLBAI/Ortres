@@ -14,6 +14,7 @@ import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { MemberConfigDialog } from "./MemberConfigDialog";
 import { TeamMemberPicker } from "./TeamMemberPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
+import { modelTriggerLabelForSlug } from "./agentModelLabels";
 import {
   buildTeamFromDraft,
   newHarnessMember,
@@ -23,6 +24,9 @@ import {
   type TeamMemberSettings,
 } from "./teamDraft";
 import { ROLE_COLORS, type WorkspaceAgent, type WorkspaceGroup } from "./types";
+
+const harnessDetail = (harness: string, model: string) =>
+  model.length > 0 ? `${harness} · ${model}` : harness;
 
 const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
 
@@ -117,7 +121,15 @@ export function CreateTeamForm({
     if (member.kind === "harness") {
       return {
         name: settings.name?.trim() || member.name,
-        detail: `${settings.providerLabel ?? member.providerLabel}${(settings.model ?? member.model) ? ` · ${settings.model ?? member.model}` : ""}`,
+        detail: harnessDetail(
+          settings.providerLabel ?? member.providerLabel,
+          // The picker's own label, not the stored slug ("11/deepseek/…").
+          modelTriggerLabelForSlug(
+            providerOptions,
+            settings.providerInstanceId ?? member.providerInstanceId,
+            settings.model ?? member.model,
+          ),
+        ),
         color: settings.color ?? member.color,
         avatar: settings.avatar,
         role: settings.role?.trim() || gt("No role yet"),
