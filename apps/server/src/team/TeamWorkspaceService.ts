@@ -147,11 +147,13 @@ function mergeMessages(
 }
 
 /** Merges the incoming document's messages with the stored history, keeping every conversation. */
-function mergedState(existingState: string, incomingState: string): string {
+export function mergedState(existingState: string, incomingState: string): string {
   const existing = parseDocument(existingState);
   const incoming = parseDocument(incomingState);
   if (existing?.messages === undefined || incoming?.messages === undefined) return incomingState;
-  const messages: Record<string, ReadonlyArray<WorkspaceMessage>> = {};
+  const messages: Record<string, ReadonlyArray<WorkspaceMessage>> = {
+    ...existing.messages,
+  };
   for (const [conversationId, value] of Object.entries(incoming.messages)) {
     const stored = messageArray(existing.messages[conversationId]);
     const saved = messageArray(value);

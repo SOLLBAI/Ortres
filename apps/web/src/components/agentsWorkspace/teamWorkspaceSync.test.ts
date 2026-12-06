@@ -7,7 +7,7 @@ import {
   applyWorkflowProposal,
   managerTurnRunning,
   mergeTeamWorkspaceFromServer,
-  newerWorkspace,
+  resolveWorkspaceOnLoad,
 } from "./teamWorkspaceSync";
 
 const group: WorkspaceGroup = {
@@ -152,12 +152,47 @@ describe("saving while the team works", () => {
       managerTurnRunning(state({ groupRequests: [{ ...request("m"), status: "done" }] })),
     ).toBe(false);
   });
+});
 
-  it("opens this browser's copy when it is newer than the server's", () => {
-    const older = state({ updatedAt: "2026-12-05T06:44:00.000Z" });
-    const newer = state({ updatedAt: "2026-12-05T07:30:00.000Z" });
-    expect(newerWorkspace(newer, older)).toBe(newer);
-    expect(newerWorkspace(older, newer)).toBe(newer);
-    expect(newerWorkspace(state({ updatedAt: "not a date" }), older)).toBe(older);
+describe("resolveWorkspaceOnLoad", () => {
+  it("opens the server's workspace when this browser has no local copy", () => {
+    const local = state({ agents: [] });
+    const server = state({ agents: [createAgent({ name: "Real Manager" })] });
+    const resolved = resolveWorkspaceOnLoad(
+      { state: local, pendingLocalEdits: false },
+      { status: "ok", state: server },
+    );
+    expect(resolved.state).toBe(server);
+    expect(resolved.savingEnabled).toBe(true);
+  });
+
+  it("does not enable saving when the server read fails", () => {
+    const local = state();
+    const resolved = resolveWorkspaceOnLoad(
+      { state: local, pendingLocalEdits: false },
+      { status: "failed" },
+    );
+    expect(resolved.state).toBe(local);
+    expect(resolved.savingEnabled).toBe(false);
+  });
+
+  it("keeps a local copy with unconfirmed edits instead of the server copy", () => {
+    const local = state({ agents: [] });
+    const server = state();
+    const resolved = resolveWorkspaceOnLoad(
+      { state: local, pendingLocalEdits: true },
+      { status: "ok", state: server },
+    );
+    expect(resolved.state).toBe(local);
+  });
+
+  it("opens the local starter team only while the server has no copy", () => {
+    const local = state({ agents: [] });
+    const resolved = resolveWorkspaceOnLoad(
+      { state: local, pendingLocalEdits: false },
+      { status: "empty" },
+    );
+    expect(resolved.state).toBe(local);
+    expect(resolved.savingEnabled).toBe(true);
   });
 });

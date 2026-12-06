@@ -19,18 +19,29 @@ export function managerTurnRunning(
 }
 
 /**
- * The copy to open with: the server's, unless this browser saved a newer one that never reached
- * it (the app closed mid-save, or the server was unreachable), so reopening never rolls back.
+ * The server's reply to the first read. "failed" covers both a rejected read and a document this
+ * client cannot parse; neither may be replaced by a browser copy.
  */
-export function newerWorkspace(
-  local: AgentsWorkspaceState,
-  remote: AgentsWorkspaceState,
-): AgentsWorkspaceState {
-  const localAt = Date.parse(local.updatedAt);
-  const remoteAt = Date.parse(remote.updatedAt);
-  return Number.isFinite(localAt) && Number.isFinite(remoteAt) && localAt > remoteAt
-    ? local
-    : remote;
+export type FirstServerRead =
+  | { readonly status: "failed" }
+  | { readonly status: "empty" }
+  | { readonly status: "ok"; readonly state: AgentsWorkspaceState };
+
+/**
+ * Picks the workspace to open with on the first load. The server copy is the source of truth, so
+ * a browser with no local copy, a stale copy or an old-format document never overwrites it; only
+ * a local copy holding unconfirmed edits may win, and then it is uploaded rather than replaced.
+ */
+export function resolveWorkspaceOnLoad(
+  local: { readonly state: AgentsWorkspaceState; readonly pendingLocalEdits: boolean },
+  server: FirstServerRead,
+): { readonly state: AgentsWorkspaceState; readonly savingEnabled: boolean } {
+  if (server.status === "failed") return { state: local.state, savingEnabled: false };
+  if (server.status === "empty") return { state: local.state, savingEnabled: true };
+  return {
+    state: local.pendingLocalEdits ? local.state : server.state,
+    savingEnabled: true,
+  };
 }
 
 /**

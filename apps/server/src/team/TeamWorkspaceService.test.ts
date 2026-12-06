@@ -83,4 +83,49 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
       assert.strictEqual(fullMessages[0]?.id, "m1");
     }),
   );
+
+  it.effect("keeps conversations a save does not include and merges the ones it does", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const teams = yield* TeamWorkspace.TeamWorkspaceService;
+      const project = ProjectId.make("project-3");
+      const at = "2026-01-01T00:00:00.000Z";
+
+      yield* teams.save({
+        projectId: project,
+        state: JSON.stringify({
+          agents: [{ id: "a" }],
+          edges: [],
+          messages: {
+            "agent-1": [{ id: "old-1", at }],
+            "agent-2": [{ id: "keep-me", at }],
+          },
+        }),
+      });
+
+      // A browser that only knows one conversation saves only that one.
+      yield* teams.save({
+        projectId: project,
+        state: JSON.stringify({
+          agents: [{ id: "a" }],
+          edges: [],
+          messages: { "agent-1": [{ id: "new-2", at: "2026-01-01T00:00:01.000Z" }] },
+        }),
+      });
+
+      const read = yield* teams.get({ projectId: project });
+      const messages = JSON.parse(read.state ?? "{}").messages as Record<
+        string,
+        ReadonlyArray<{ id: string }>
+      >;
+      assert.deepStrictEqual(
+        messages["agent-1"]?.map((message) => message.id),
+        ["old-1", "new-2"],
+      );
+      assert.deepStrictEqual(
+        messages["agent-2"]?.map((message) => message.id),
+        ["keep-me"],
+      );
+    }),
+  );
 });
