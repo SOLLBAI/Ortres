@@ -84,6 +84,8 @@ export function t3AcpPromptWithInstructions(input: {
   readonly prompt: string;
   readonly state: T3AcpInstructionState;
   readonly previousState?: T3AcpInstructionState;
+  /** The agent names a session from the first prompt text, so keep the user's words first. */
+  readonly userRequestFirst?: boolean;
 }): string {
   // Native slash commands must remain at the start of the prompt.
   if (input.prompt.trimStart().startsWith("/")) return input.prompt;
@@ -107,7 +109,11 @@ export function t3AcpPromptWithInstructions(input: {
         ]
       : []),
   ];
-  return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
+  const instructionsBlock = `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>`;
+  const userRequestBlock = `<user_request>\n${input.prompt}\n</user_request>`;
+  return input.userRequestFirst === true
+    ? `${userRequestBlock}\n\n${instructionsBlock}`
+    : `${instructionsBlock}\n\n${userRequestBlock}`;
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean) =>

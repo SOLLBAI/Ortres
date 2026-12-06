@@ -124,16 +124,19 @@ function SessionRow({
         />
         <AgentAvatar name={session.name} color={session.color} avatar={session.avatar} size="sm" />
         <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-1">
+          <span className="flex min-w-0 items-baseline gap-1">
+            {/* The name keeps its room; the long harness · model line is what gets cut. */}
             <span
               className={cn(
-                "truncate text-3xs font-medium",
+                "max-w-[65%] shrink-0 truncate text-3xs font-medium",
                 activity === "running" && "text-success-foreground",
               )}
             >
               {session.name}
             </span>
-            <span className="truncate text-4xs text-muted-foreground">{session.runtime}</span>
+            <span className="min-w-0 truncate text-4xs text-muted-foreground">
+              {session.runtime}
+            </span>
           </span>
           <span
             className={cn(

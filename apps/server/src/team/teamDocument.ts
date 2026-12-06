@@ -6,6 +6,7 @@ import {
   type TaskPlanItem,
   type TeamBrief,
   type TeamBriefTask,
+  type TeamBriefTaskQueue,
   type TeamBriefTodo,
   type TeamEdgeKind,
   type TeamMemberStatus,
@@ -80,6 +81,7 @@ export interface TeamDocumentTask {
   readonly dependsOn?: ReadonlyArray<string>;
   readonly expectedOutput?: string;
   readonly parentTodoId?: string;
+  readonly queue?: TeamBriefTaskQueue;
 }
 
 export interface TeamTaskPlanProposal {
@@ -199,6 +201,7 @@ function tasksOfTeam(doc: TeamDocument, groupId: string): ReadonlyArray<TeamBrie
       status: task.status,
       assigneeId: task.agentId,
       ...(task.parentTodoId === undefined ? {} : { parentTodoId: task.parentTodoId }),
+      ...(task.queue === undefined ? {} : { queue: task.queue }),
     }));
 }
 
@@ -693,4 +696,46 @@ export function handoffRefusal(
   const depth = (typeof request.depth === "number" ? request.depth : 0) + 1;
   if (depth <= limit) return null;
   return `Not sent: this request already went through ${limit} hand-offs, the team's limit, so nothing was handed out and no member will get this task. Don't hand out again this turn. Tell the user in one or two lines what is done and what is left; they can reply in the team chat to carry on.`;
+}
+
+const handoffName = (name: string) => name.trim().replace(/^@/, "").trim().toLowerCase();
+
+/**
+ * Why these hand-off targets break "one task at a time per member", or null when none do: a call
+ * names a member twice, or names a member still running a team-chat task.
+ */
+export function handoffTargetRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  memberId: string,
+  targets: ReadonlyArray<string>,
+): string | null {
+  const counts = new Map<string, number>();
+  for (const target of targets) {
+    counts.set(handoffName(target), (counts.get(handoffName(target)) ?? 0) + 1);
+  }
+  const twice = targets.filter(
+    (target, index) =>
+      (counts.get(handoffName(target)) ?? 0) > 1 &&
+      targets.findIndex((other) => handoffName(other) === handoffName(target)) === index,
+  );
+  if (twice.length > 0) {
+    return `Not sent: one task per member at a time, but this call gives ${twice.join(", ")} more than one. Nothing was handed out. Call team_handoff again with a single task for each member, and hand out the next one when it reports back (or queue the rest with team_queue_add).`;
+  }
+  const requests = Array.isArray(doc.groupRequests)
+    ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
+    : [];
+  const busy = targets.filter((target) => {
+    const agent = doc.agents.find(
+      (candidate) =>
+        candidate.groupId === group.id && handoffName(candidate.name) === handoffName(target),
+    );
+    return (
+      agent !== undefined &&
+      agent.id !== memberId &&
+      requests.some((request) => request.status === "running" && request.agentId === agent.id)
+    );
+  });
+  if (busy.length === 0) return null;
+  return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. Hand ${busy.length === 1 ? "it" : "them"} the next task when the reply comes back, queue it with team_queue_add, or hand out again leaving ${busy.length === 1 ? "that member" : "those members"} out.`;
 }

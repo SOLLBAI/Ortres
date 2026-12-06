@@ -36,6 +36,12 @@ export type QueueOp =
       readonly review?: boolean;
     }
   | { readonly kind: "remove"; readonly key: string }
+  | {
+      readonly kind: "reorder";
+      readonly key: string;
+      /** Put it before this waiting task; left out places it at the end of the queue. */
+      readonly before?: string;
+    }
   | { readonly kind: "send"; readonly key: string; readonly to: string };
 
 // Harnesses name MCP tools differently: "t3-code.team_queue_add", "mcp__t3-code__team_queue_add",
@@ -208,6 +214,25 @@ export function applyQueueOps(
       tasks = tasks.filter((_, at) => at !== index);
       continue;
     }
+    if (op.kind === "reorder") {
+      const [moved] = tasks.splice(index, 1);
+      if (moved === undefined) continue;
+      const insertAt =
+        op.before === undefined
+          ? tasks.reduce(
+              (last, task, at) =>
+                isWaitingInQueue(task) && task.queue?.groupId === input.groupId ? at + 1 : last,
+              0,
+            )
+          : waiting(op.before);
+      if (insertAt === -1) {
+        tasks.splice(index, 0, moved);
+        notes.push(msg("No task called {key} is waiting in the queue.", { key: op.before ?? "" }));
+        continue;
+      }
+      tasks.splice(insertAt, 0, moved);
+      continue;
+    }
     if (op.kind === "send") {
       const [memberId] = idsOf([op.to]) ?? [];
       if (memberId === undefined) continue;
@@ -258,16 +283,21 @@ function rank(task: WorkspaceTask): number {
   return task.queue?.urgent === true ? 1 : 2;
 }
 
+/** Every waiting task across teams, in the order they are given out. */
+export function orderWaiting(tasks: ReadonlyArray<WorkspaceTask>): ReadonlyArray<WorkspaceTask> {
+  return tasks
+    .map((task, index) => ({ task, index }))
+    .filter(({ task }) => isWaitingInQueue(task))
+    .sort((a, b) => rank(a.task) - rank(b.task) || a.index - b.index)
+    .map(({ task }) => task);
+}
+
 /** The waiting tasks of a team, in the order they are given out. */
 export function queuedTasks(
   tasks: ReadonlyArray<WorkspaceTask>,
   groupId: string,
 ): ReadonlyArray<WorkspaceTask> {
-  return tasks
-    .map((task, index) => ({ task, index }))
-    .filter(({ task }) => isWaitingInQueue(task) && task.queue?.groupId === groupId)
-    .sort((a, b) => rank(a.task) - rank(b.task) || a.index - b.index)
-    .map(({ task }) => task);
+  return orderWaiting(tasks).filter((task) => task.queue?.groupId === groupId);
 }
 
 /**

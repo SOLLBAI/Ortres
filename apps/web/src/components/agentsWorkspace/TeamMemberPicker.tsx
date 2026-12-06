@@ -7,7 +7,7 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import type { ProviderOption } from "./agentForm";
+import { modelAfterProviderSwitch, type ProviderOption } from "./agentForm";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { newHarnessMember, type TeamMemberEntry } from "./teamDraft";
@@ -85,7 +85,7 @@ export function TeamMemberPicker({
         name: harnessName.trim() || `${harness.label} ${members.length + 1}`,
         providerInstanceId: harness.id,
         providerLabel: harness.label,
-        model: harnessModel || harness.models[0]?.slug || "",
+        model: harnessModel,
         index: members.length,
       }),
     ]);
@@ -182,9 +182,9 @@ export function TeamMemberPicker({
               value={harness?.id ?? ""}
               onValueChange={(value) => {
                 if (value === null) return;
-                setHarnessId(value);
                 const option = providerOptions.find((candidate) => candidate.id === value);
-                setHarnessModel(option?.models[0]?.slug ?? "");
+                setHarnessModel(modelAfterProviderSwitch(harness, option, harnessModel));
+                setHarnessId(value);
               }}
             >
               <SelectTrigger size="sm">
@@ -230,7 +230,7 @@ export function TeamMemberPicker({
             <Button
               size="sm"
               variant="outline"
-              disabled={harness === undefined}
+              disabled={harness === undefined || harnessModel.trim().length === 0}
               onClick={addHarnessMember}
             >
               <PlusIcon className="size-3.5" />

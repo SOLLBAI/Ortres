@@ -12,20 +12,21 @@ const providerOptions = [
   { id: "codex-local", label: "Codex", models: [{ slug: "gpt-5", name: "GPT-5" }] },
 ];
 
-function renderForm(agents: ReadonlyArray<ReturnType<typeof createAgent>>) {
+function renderForm(agents: ReadonlyArray<ReturnType<typeof createAgent>>, onCreate = vi.fn()) {
   return render(
     <Dialog open>
       <DialogPopup>
         <CreateTeamForm
           agents={agents}
           providerOptions={providerOptions}
+          marketplaceItems={[]}
           parentId={null}
           initialName="Development Team"
           initialDescription=""
           initialColor="#6366f1"
           initialRoles={[]}
           onCancel={() => {}}
-          onCreate={vi.fn()}
+          onCreate={onCreate}
         />
       </DialogPopup>
     </Dialog>,
@@ -36,7 +37,7 @@ function isAfter(reference: Element, candidate: Element) {
   return (reference.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 }
 
-it("keeps the add-member controls inside the Members section, after the list and before the deputy note", async () => {
+it("keeps the add-member controls inside the Members section, after the list and before the manager note", async () => {
   await page.viewport(720, 1100);
   const agents = [
     createAgent({ name: "Alice", role: "Engineer" }),
@@ -45,27 +46,27 @@ it("keeps the add-member controls inside the Members section, after the list and
   await using _screen = await renderForm(agents);
 
   const emptyState = page
-    .getByText("Add an existing agent or a harness below; one of them becomes your deputy.")
+    .getByText("Add an existing agent or a harness below; one of them becomes your manager.")
     .element();
   const membersSection = emptyState.closest("section");
   expect(membersSection).not.toBeNull();
 
   const addExisting = page.getByRole("button", { name: "Add existing agents" }).element();
   const addHarness = page.getByRole("button", { name: "Add a harness" }).element();
-  const deputyNote = page.getByText(/The deputy is required:/).element();
+  const managerNote = page.getByText(/The manager is required:/).element();
 
-  // The controls live inside Members, right after the list and before the deputy helper text.
+  // The controls live inside Members, right after the list and before the manager helper text.
   expect(membersSection!.contains(addExisting)).toBe(true);
   expect(membersSection!.contains(addHarness)).toBe(true);
   expect(isAfter(emptyState, addExisting)).toBe(true);
-  expect(isAfter(addExisting, deputyNote)).toBe(true);
+  expect(isAfter(addExisting, managerNote)).toBe(true);
 
   // Ticking an agent adds its row above the controls without leaving the section.
   await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
   const aliceRemove = page.getByRole("button", { name: "Remove Alice" }).element();
   expect(membersSection!.contains(aliceRemove)).toBe(true);
   expect(isAfter(aliceRemove, addExisting)).toBe(true);
-  await expect.element(page.getByText("Deputy")).toBeVisible();
+  await expect.element(page.getByText("Manager")).toBeVisible();
   expect(document.body.textContent).not.toContain("Add an existing agent or a harness below");
 });
 
@@ -80,7 +81,102 @@ it("adds a harness with Enter and lists it above the add controls", async () => 
   const alexRow = page.getByText("Alex", { exact: true }).element();
   const addToTeam = page.getByRole("button", { name: "Add to team" }).element();
   expect(isAfter(alexRow, addToTeam)).toBe(true);
-  await expect.element(page.getByText("Deputy")).toBeVisible();
+  await expect.element(page.getByText("Manager")).toBeVisible();
   // The harness name clears so another member can be added.
   await expect.element(page.getByPlaceholder("What the team calls it, e.g. Alex")).toHaveValue("");
+});
+
+it("keeps advanced manager settings collapsed with a one-line summary", async () => {
+  await page.viewport(720, 1100);
+  await using _screen = await renderForm([]);
+
+  await expect.element(page.getByText("Advanced settings")).toBeVisible();
+  await expect.element(page.getByText(/asks when unsure/)).toBeVisible();
+  await expect.element(page.getByText("Decisions")).not.toBeInTheDocument();
+  await expect.element(page.getByText("What the manager always does")).not.toBeInTheDocument();
+
+  await userEvent.click(page.getByRole("button", { name: /Advanced settings/ }));
+  await expect.element(page.getByText("Decisions")).toBeVisible();
+  await expect.element(page.getByText("What the manager always does")).toBeVisible();
+  await expect.element(page.getByText("Each member works in its own git worktree")).toBeVisible();
+});
+
+it("edits a member's role, description and instructions before creating the team", async () => {
+  await page.viewport(720, 1100);
+  const alice = createAgent({ name: "Alice", role: "Engineer" });
+  const onCreate = vi.fn();
+  await using _screen = await renderForm([alice], onCreate);
+
+  await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
+  await userEvent.click(page.getByRole("button", { name: "Edit Alice" }));
+
+  await userEvent.fill(page.getByPlaceholder("e.g. Engineer"), "Architect");
+  await userEvent.fill(
+    page.getByPlaceholder("What this member handles, so teammates know when to ask it."),
+    "Owns the data model.",
+  );
+  await userEvent.type(
+    page.getByPlaceholder("How this member should do its work."),
+    "Prefer small migrations.",
+  );
+  await userEvent.click(page.getByRole("button", { name: "Save member" }));
+
+  await expect.element(page.getByText(/Architect/)).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Create team" }));
+  const team = onCreate.mock.calls[0]?.[0] as {
+    agents: ReadonlyArray<{
+      name: string;
+      role: string;
+      description?: string;
+      instructions: string;
+    }>;
+  };
+  const member = team.agents.find((agent) => agent.name === "Alice");
+  expect(member?.role).toBe("Architect");
+  expect(member?.description).toBe("Owns the data model.");
+  expect(member?.instructions).toBe("Prefer small migrations.");
+});
+
+it("shows a member's model as the picker does and keeps a long model name inside its column", async () => {
+  await page.viewport(720, 1100);
+  // From the app: Kilo's free model is stored as "11/deepseek/…" and the picker names it
+  // "Tokenrouter1/deepseek/…"; the member line showed the slug and the name ran out of its box.
+  const longName = "Tokenrouter1/deepseek/deepseek-v4.1-flash-1017-free-with-a-very-long-suffix";
+  const kilo = [
+    {
+      id: "kilo-code",
+      label: "Kilo Code",
+      models: [{ slug: "11/deepseek/deepseek-v4.1-flash-1017-free", name: longName }],
+    },
+  ];
+  await using _screen = await render(
+    <Dialog open>
+      <DialogPopup>
+        <CreateTeamForm
+          agents={[]}
+          providerOptions={kilo}
+          marketplaceItems={[]}
+          parentId={null}
+          initialName="Development Team"
+          initialDescription=""
+          initialColor="#6366f1"
+          initialRoles={[]}
+          onCancel={() => {}}
+          onCreate={vi.fn()}
+        />
+      </DialogPopup>
+    </Dialog>,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  const trigger = page.getByText(longName).element().closest("button") as HTMLElement;
+  // The harness and model columns share the box evenly; a long name must not widen its own.
+  const box = trigger.closest("label")!.parentElement!.getBoundingClientRect();
+  const width = trigger.getBoundingClientRect().width;
+  expect(width).toBeLessThan(box.width * 0.6);
+
+  await userEvent.fill(page.getByPlaceholder("What the team calls it, e.g. Alex"), "Alex");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(`Kilo Code · ${longName}`)).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain("11/deepseek");
 });

@@ -71,7 +71,12 @@ import {
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { managerSettings } from "./managerPackage";
-import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
+import {
+  memberIsBusy,
+  releasableMemberWorktree,
+  WORKTREE_RELEASE_RETRY_MS,
+  withWorktreeRemoved,
+} from "./memberWorktrees";
 import { applyMermaidWorkflow, extractMermaidBlock } from "./workflowMermaid";
 import {
   addWorkflowEdgeToState,
@@ -80,6 +85,7 @@ import {
 } from "./workflowEdits";
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import {
+  applyQueueOps,
   managerWakes,
   queueDispatch,
   queuedTaskText,
@@ -264,18 +270,36 @@ export function useAgentsWorkspace(input: {
       }
       const { agentId, threadId } = request;
       const environmentId = hookInput.environmentId as never;
-      const release = (async () => {
+      const attempt = async (): Promise<boolean> => {
         const removed = await removeWorktreeRef.current({
           environmentId,
           input: { cwd: hookInput.workspaceRoot, path: worktreePath, force: false },
         });
-        if (removed._tag !== "Success") return;
+        if (removed._tag !== "Success") return false;
         markWorktreeRemoved(agentId, true);
         await updateThreadMetadataRef.current({
           environmentId,
           input: { threadId: threadId as never, worktreePath: null, branch: null },
         });
-      })().finally(() => worktreeReleasesRef.current.delete(agentId));
+        return true;
+      };
+      // A failed removal is tried again later while the member is idle, without holding up its
+      // next turn, which then simply keeps working in the old worktree.
+      const retry = (index: number) => {
+        const delay = WORKTREE_RELEASE_RETRY_MS[index];
+        if (delay === undefined) return;
+        setTimeout(() => {
+          if (memberIsBusy(stateRef.current, agentId)) return;
+          void attempt().then((removed) => {
+            if (!removed) retry(index + 1);
+          });
+        }, delay);
+      };
+      const release = attempt()
+        .then((removed) => {
+          if (!removed) retry(0);
+        })
+        .finally(() => worktreeReleasesRef.current.delete(agentId));
       worktreeReleasesRef.current.set(agentId, release);
     },
     [hookInput.environmentId, hookInput.isGitRepo, hookInput.workspaceRoot, markWorktreeRemoved],
@@ -948,6 +972,12 @@ export function useAgentsWorkspace(input: {
       batchedMessageIds?: ReadonlyArray<string>;
       /** The hand-off a report-back turn answers (see reportBackTurn). */
       continuesTaskId?: string;
+      /** A take-over turn: it must hand the stopped work on, not finish it itself. */
+      takeover?: boolean;
+      /** The failed task this request takes over, so its completion counts for the original. */
+      supersedesTaskId?: string;
+      /** Tasks whose results this turn reports, so a final summary is not repeated. */
+      reportsTaskIds?: ReadonlyArray<string> | undefined;
     }) => {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       const at = nowIso();
@@ -1245,6 +1275,34 @@ export function useAgentsWorkspace(input: {
     [sendGroupRequest],
   );
 
+  /**
+   * The user's own queue edits, through the same QueueOps the manager's tools apply: add, edit,
+   * reorder, remove and send now. A task a member already took is left alone.
+   */
+  const editTaskQueue = useCallback(
+    (groupId: string, ops: ReadonlyArray<QueueOp>): ReadonlyArray<string> => {
+      const current = stateRef.current;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
+      if (group === undefined || group.deputyId == null || isGroupDeleted(group)) return [];
+      const result = applyQueueOps(current, {
+        groupId,
+        managerId: group.deputyId,
+        ops,
+        at: nowIso(),
+        newId,
+        depth: 1,
+      });
+      if (result.tasks !== current.tasks) {
+        const next = { ...current, tasks: result.tasks, updatedAt: nowIso() };
+        stateRef.current = next;
+        setState(next);
+        dispatchQueue(groupId);
+      }
+      return result.notes;
+    },
+    [dispatchQueue],
+  );
+
   // Tasks left in a queue by a reload go out to whoever is free.
   useEffect(() => {
     for (const group of stateRef.current.groups) dispatchQueue(group.id);
@@ -1260,6 +1318,8 @@ export function useAgentsWorkspace(input: {
       outcome: {
         succeeded: boolean;
         text: string;
+        /** A stopped run's partial work, kept apart from a final answer. */
+        workSoFar?: string;
         /** How the session's run ended, when it did not answer. */
         status?: string;
         /** The turn this outcome is for; an outcome for an earlier turn is ignored. */
@@ -1270,6 +1330,8 @@ export function useAgentsWorkspace(input: {
         silent?: boolean;
         /** The run's team_queue_* calls. */
         queueOps?: ReadonlyArray<QueueOp>;
+        /** A take-over turn edited files or committed instead of handing the work on. */
+        overstepped?: boolean;
         /** The run is looping: settle it, then stop it in its session. */
         stopRun?: boolean;
         /** The worktree the session ran in, removed once a member's task is done. */
@@ -1323,7 +1385,7 @@ export function useAgentsWorkspace(input: {
         if (step !== null) {
           void resumeGroupRequest(requestId, step, {
             status: outcome.status,
-            text: outcome.text,
+            text: outcome.workSoFar ?? outcome.text,
           });
           return;
         }
@@ -1353,9 +1415,12 @@ export function useAgentsWorkspace(input: {
         requestId,
         succeeded: outcome.succeeded,
         text: outcome.text,
+        ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
+        ...(outcome.status === undefined ? {} : { status: outcome.status }),
         ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
         ...(outcome.silent === true ? { silent: true } : {}),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
+        ...(outcome.overstepped === true ? { overstepped: true } : {}),
         at: nowIso(),
         newId,
         harness: harness ?? null,
@@ -1451,16 +1516,36 @@ export function useAgentsWorkspace(input: {
       if (depth > managerSettings(group).handoffLimit) return;
       const stopped = current.agents.find((agent) => agent.id === request.agentId);
       const task = current.tasks.find((candidate) => candidate.id === request.handoffTaskId);
+      const freeNames = current.agents
+        .filter(
+          (agent) =>
+            agent.groupId === request.groupId &&
+            agent.id !== taker.id &&
+            agent.id !== stopped?.id &&
+            agent.status === "idle",
+        )
+        .map((agent) => agent.name);
+      // Link the taker's task to the one that stopped, so finishing it marks the original done.
+      const failedTask =
+        next.tasks.find((candidate) => candidate.id === request.handoffTaskId) ??
+        next.tasks
+          .filter(
+            (candidate) => candidate.agentId === request.agentId && candidate.status === "failed",
+          )
+          .at(-1);
       void sendGroupRequest({
         groupId: request.groupId,
         agentId: taker.id,
         text: takeoverTurnText({
           stoppedName: stopped?.name ?? "",
           task: task?.title ?? request.text,
-          workSoFar: outcome.text,
+          workSoFar: outcome.workSoFar ?? outcome.text,
+          freeNames,
         }),
+        ...(failedTask === undefined ? {} : { supersedesTaskId: failedTask.id }),
         depth,
         hidden: true,
+        takeover: true,
       });
     },
     [
@@ -1658,6 +1743,7 @@ export function useAgentsWorkspace(input: {
     addConversationMessage,
     sendGroupRequest,
     queueGroupMessage,
+    editTaskQueue,
     flushGroupBatches,
     unsendGroupMessage,
     settleGroupSessionRequest,

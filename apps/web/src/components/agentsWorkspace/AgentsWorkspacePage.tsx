@@ -68,6 +68,7 @@ import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
+import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import {
@@ -194,7 +195,7 @@ function AgentsWorkspaceLayout() {
       text: gt(
         '@{deputy} Please design this team\'s workflow and write each member\'s system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; draw each link as an arrow with what it means on its label: -->|delegates|, -->|reports to|, -->|then| (waits for), <-->|talks|; add "on success", "on failure" or "on approval" for conditions and "max N" on any loop. For each member add lines like "%% prompt Node: what it owns, how it works, what it hands back". You may add members the work needs.',
         {
-          deputy: deputy?.name ?? gt("Deputy"),
+          deputy: deputy?.name ?? gt("Manager"),
           members: members.map((member) => member.name).join(", "),
         },
       ),
@@ -838,6 +839,14 @@ function AgentsWorkspaceLayout() {
                           }
                         : undefined
                     }
+                    queue={
+                      isGroup && activeGroup !== null
+                        ? {
+                            count: queuedTasks(visibleState.tasks, activeGroup.id).length,
+                            onOpen: () => setMiddleTab("tasks"),
+                          }
+                        : undefined
+                    }
                     deputyMode={
                       isGroup && activeGroup?.ownerIsUser === true && !isDeleted
                         ? {
@@ -876,6 +885,12 @@ function AgentsWorkspaceLayout() {
                       members={members}
                       deputyName={leader?.name ?? null}
                       onSendTask={sendTeamTask}
+                      managerId={leader?.id ?? null}
+                      onQueueOps={
+                        isDeleted || activeGroup === null
+                          ? undefined
+                          : (ops) => void workspace.editTaskQueue(activeGroup.id, ops)
+                      }
                       readOnly={isDeleted}
                     />
                   </>
