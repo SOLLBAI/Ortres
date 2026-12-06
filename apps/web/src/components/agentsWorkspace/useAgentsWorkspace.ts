@@ -57,13 +57,17 @@ import {
   markStopRequested,
   repliesTurnText,
   inboxTurn,
+  isAgentBusy,
+  mergeDeferredTurns,
   reportBackTurn,
+  resumableTask,
   stoppedWorkTakenBy,
   takeoverTurnText,
   turnHeading,
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  type DeferredTurn,
   type InboxOptions,
   type InboxTurn,
   type TeamHandoff,
@@ -957,6 +961,9 @@ export function useAgentsWorkspace(input: {
     ],
   );
 
+  /** Take-over turns for an agent that was busy, per team and agent (see mergeDeferredTurns). */
+  const deferredTurns = useRef(new Map<string, ReadonlyArray<DeferredTurn>>());
+
   /** Sends one group request to one member's harness session (see deliverGroupTurn). */
   const sendGroupRequest = useCallback(
     async (input: {
@@ -982,13 +989,36 @@ export function useAgentsWorkspace(input: {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       const at = nowIso();
       const current = stateRef.current;
+      // The user writing to a member whose hand-off failed puts it back on that task.
+      const automated =
+        input.hidden === true ||
+        input.handoff !== undefined ||
+        input.continuesTaskId !== undefined ||
+        input.supersedesTaskId !== undefined;
+      const resumes = automated ? null : resumableTask(current, input.agentId);
+      if (resumes?.assignedBy !== undefined) {
+        // A take-over still held for the assigner would give the same work to someone else.
+        const key = batchKey(input.groupId, resumes.assignedBy);
+        const held = (deferredTurns.current.get(key) ?? []).filter(
+          (turn) => turn.supersedesTaskId !== resumes.id,
+        );
+        if (held.length === 0) deferredTurns.current.delete(key);
+        else deferredTurns.current.set(key, held);
+      }
       const agent = current.agents.find((candidate) => candidate.id === input.agentId);
       const group = current.groups.find((candidate) => candidate.id === input.groupId);
       if (agent === undefined || group === undefined) return;
       const firstTurn = agent.threadId === undefined;
       const threadId = agent.threadId ?? newThreadId();
       const turnMessageId = newMessageId();
-      const next = startGroupRequest(current, { ...input, requestId, at, threadId, turnMessageId });
+      const next = startGroupRequest(current, {
+        ...input,
+        ...(resumes === null ? {} : { resumesTaskId: resumes.id }),
+        requestId,
+        at,
+        threadId,
+        turnMessageId,
+      });
       if (next === current) return;
       stateRef.current = next;
       setState(next);
@@ -1489,12 +1519,19 @@ export function useAgentsWorkspace(input: {
       ) {
         wakeAsker(report);
       }
-      // Replies that came in while this agent was busy are read once its run ends, unless the
-      // user stopped it or it just handed out work (those replies will wake it anyway).
-      const handedOutNow = next.tasks.some(
-        (task) => !known.has(task.id) && task.assignedBy === request.agentId,
-      );
-      if (request.stopRequested !== true && !handedOutNow) {
+      // Whatever reached this agent while it was busy is read once its run ends, in one turn: a
+      // take-over held for it, with the replies waiting for it (see repliesTurnText). Not when
+      // the user stopped it; the next run that ends sends them.
+      const heldKey = batchKey(request.groupId, request.agentId);
+      const held = mergeDeferredTurns(deferredTurns.current.get(heldKey) ?? []);
+      if (
+        held !== null &&
+        request.stopRequested !== true &&
+        !isAgentBusy(stateRef.current, request.agentId)
+      ) {
+        deferredTurns.current.delete(heldKey);
+        void sendGroupRequest({ ...held, hidden: true, takeover: true });
+      } else if (request.stopRequested !== true) {
         const missed = inboxTurn(
           stateRef.current,
           request.agentId,
@@ -1533,7 +1570,7 @@ export function useAgentsWorkspace(input: {
             (candidate) => candidate.agentId === request.agentId && candidate.status === "failed",
           )
           .at(-1);
-      void sendGroupRequest({
+      const takeover: DeferredTurn = {
         groupId: request.groupId,
         agentId: taker.id,
         text: takeoverTurnText({
@@ -1544,9 +1581,15 @@ export function useAgentsWorkspace(input: {
         }),
         ...(failedTask === undefined ? {} : { supersedesTaskId: failedTask.id }),
         depth,
-        hidden: true,
-        takeover: true,
-      });
+      };
+      // A busy taker reads it when its run ends, with the replies that come in meanwhile; sent
+      // now, its text would be fixed before those replies arrive.
+      if (isAgentBusy(stateRef.current, taker.id)) {
+        const key = batchKey(request.groupId, taker.id);
+        deferredTurns.current.set(key, [...(deferredTurns.current.get(key) ?? []), takeover]);
+        return;
+      }
+      void sendGroupRequest({ ...takeover, hidden: true, takeover: true });
     },
     [
       dispatchQueue,

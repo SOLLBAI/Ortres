@@ -68,6 +68,11 @@ export function startGroupRequest(
      * original shows done when this work finishes.
      */
     readonly supersedesTaskId?: string;
+    /**
+     * A failed hand-off the user told this member to carry on with: the task runs again, so the
+     * reply goes back to whoever handed it out and finishing it completes it.
+     */
+    readonly resumesTaskId?: string;
     /** Tasks whose results this turn reports, so a final summary is not repeated. */
     readonly reportsTaskIds?: ReadonlyArray<string> | undefined;
   },
@@ -103,11 +108,14 @@ export function startGroupRequest(
     }),
     // startAgents adds a task unless one is running, so the handed-out task starts running here.
     tasks: state.tasks.map((task) =>
-      task.id === input.handoff?.taskId ? { ...task, status: "running" as const } : task,
+      task.id === (input.handoff?.taskId ?? input.resumesTaskId)
+        ? { ...task, status: "running" as const, finishedAt: null }
+        : task,
     ),
   };
-  const knownTaskIds = new Set(claimed.tasks.map((task) => task.id));
-  const started = startAgents(claimed, [agent.id]);
+  const resumed = withResumeNote(claimed, agent, input.resumesTaskId);
+  const knownTaskIds = new Set(resumed.tasks.map((task) => task.id));
+  const started = startAgents(resumed, [agent.id]);
   // A take-over request works under a task that points back at the one it replaces.
   const replaces = input.supersedesTaskId;
   const linked =
@@ -155,9 +163,9 @@ export function startGroupRequest(
     ...(input.turnMessageId === undefined ? {} : { turnMessageId: input.turnMessageId }),
     ...(input.handoff !== undefined
       ? { handoffTaskId: input.handoff.taskId }
-      : input.continuesTaskId === undefined
+      : (input.continuesTaskId ?? input.resumesTaskId) === undefined
         ? {}
-        : { handoffTaskId: input.continuesTaskId }),
+        : { handoffTaskId: input.continuesTaskId ?? input.resumesTaskId }),
     ...(input.depth === undefined ? {} : { depth: input.depth }),
     ...(input.takeover === true ? { takeover: true } : {}),
   };
@@ -178,6 +186,95 @@ export function startGroupRequest(
     },
     groupRequests: [...(linked.groupRequests ?? []), request],
     updatedAt: input.at,
+  };
+}
+
+/**
+ * Tells whoever handed out a task that the user put its member back on it, so the take-over
+ * it was sent does not give the same work to someone else.
+ */
+function withResumeNote(
+  state: AgentsWorkspaceState,
+  member: WorkspaceAgent,
+  taskId: string | undefined,
+): AgentsWorkspaceState {
+  const task = taskId === undefined ? undefined : state.tasks.find((t) => t.id === taskId);
+  if (task?.assignedBy === undefined) return state;
+  const note = {
+    fromName: member.name,
+    text: resumedTaskText(task.title),
+  };
+  return {
+    ...state,
+    agents: state.agents.map((candidate) =>
+      candidate.id === task.assignedBy
+        ? { ...candidate, pendingReplies: [...(candidate.pendingReplies ?? []), note] }
+        : candidate,
+    ),
+  };
+}
+
+function resumedTaskText(title: string): string {
+  return [
+    "[The user told me to carry on with this task myself, so do not hand it to anyone else; I will reply when it is done]",
+    title,
+  ].join("\n");
+}
+
+/** Whether the agent has a turn running in its session right now. */
+export function isAgentBusy(
+  state: Pick<AgentsWorkspaceState, "groupRequests">,
+  agentId: string,
+): boolean {
+  return (state.groupRequests ?? []).some(
+    (candidate) => candidate.agentId === agentId && candidate.status === "running",
+  );
+}
+
+/**
+ * The hand-off a user's message to a member carries on with: the member's latest task, when
+ * someone handed it out and it failed or stopped without being finished by anyone else.
+ */
+export function resumableTask(
+  state: Pick<AgentsWorkspaceState, "tasks">,
+  agentId: string,
+): WorkspaceTask | null {
+  const latest = state.tasks.filter((task) => task.agentId === agentId).at(-1);
+  if (latest === undefined || latest.assignedBy === undefined || latest.assignedBy === agentId) {
+    return null;
+  }
+  if (latest.status !== "failed" && latest.status !== "stopped") return null;
+  const finishedElsewhere = state.tasks.some(
+    (task) => task.supersedes === latest.id && task.status === "completed",
+  );
+  return finishedElsewhere ? null : latest;
+}
+
+/** A turn held back because its agent was busy, sent once that agent's run ends. */
+export interface DeferredTurn {
+  readonly groupId: string;
+  readonly agentId: string;
+  readonly text: string;
+  readonly depth: number;
+  readonly supersedesTaskId?: string;
+}
+
+/**
+ * Turns held for a busy agent, as one take-over turn: the agent reads everything that happened
+ * meanwhile together (its waiting replies are added when it is sent, see repliesTurnText).
+ */
+export function mergeDeferredTurns(turns: ReadonlyArray<DeferredTurn>): DeferredTurn | null {
+  const first = turns[0];
+  if (first === undefined) return null;
+  const supersedesTaskId = turns.find(
+    (turn) => turn.supersedesTaskId !== undefined,
+  )?.supersedesTaskId;
+  return {
+    groupId: first.groupId,
+    agentId: first.agentId,
+    text: turns.map((turn) => turn.text).join("\n\n"),
+    depth: Math.max(...turns.map((turn) => turn.depth)),
+    ...(supersedesTaskId === undefined ? {} : { supersedesTaskId }),
   };
 }
 
@@ -440,10 +537,7 @@ export function inboxTurn(
     (candidate) => candidate.id === agentId && candidate.groupId === groupId,
   );
   if (agent === undefined || (agent.pendingReplies ?? []).length === 0) return null;
-  const busy = (state.groupRequests ?? []).some(
-    (candidate) => candidate.agentId === agentId && candidate.status === "running",
-  );
-  if (busy) return null;
+  if (isAgentBusy(state, agentId)) return null;
   // Work is still out while a task, anything handed on from it, or its take-over has not been
   // answered at the end of the chain.
   const openTask = (task: WorkspaceTask, seen: Set<string>): WorkspaceTask | null => {
