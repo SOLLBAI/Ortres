@@ -1255,7 +1255,11 @@ export function useAgentsWorkspace(input: {
       const group = current.groups.find((candidate) => candidate.id === groupId);
       const managerId = group?.deputyId;
       if (group === undefined || managerId == null || isGroupDeleted(group)) return;
-      const picks = queueDispatch(current, { groupId, managerId });
+      const picks = queueDispatch(current, {
+        groupId,
+        managerId,
+        handoffLimit: managerSettings(group).handoffLimit,
+      });
       if (picks.length === 0) return;
       let tasks = current.tasks;
       for (const { agent, task } of picks) tasks = takeQueuedTask(tasks, task.id, agent.id);
@@ -1513,7 +1517,6 @@ export function useAgentsWorkspace(input: {
         group === undefined ? null : stoppedWorkTakenBy(current, group, request, outcome.succeeded);
       if (taker === null || group === undefined) return;
       const depth = (request.depth ?? 0) + 1;
-      if (depth > managerSettings(group).handoffLimit) return;
       const stopped = current.agents.find((agent) => agent.id === request.agentId);
       const task = current.tasks.find((candidate) => candidate.id === request.handoffTaskId);
       const freeNames = current.agents

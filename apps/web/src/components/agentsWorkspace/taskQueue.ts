@@ -148,12 +148,26 @@ export function applyQueueOps(
     /** The task the manager was working on, so replies to queued tasks go up its chain. */
     readonly parentTaskId?: string;
     readonly depth: number;
+    /** The team's hand-off limit; new work past it is refused like a deep hand-off. */
+    readonly handoffLimit?: number;
   },
 ): { readonly tasks: ReadonlyArray<WorkspaceTask>; readonly notes: ReadonlyArray<string> } {
   const members = state.agents.filter(
     (agent) => agent.groupId === input.groupId && agent.id !== input.managerId,
   );
   const notes: Array<string> = [];
+  const tooDeep =
+    input.handoffLimit !== undefined &&
+    input.depth > input.handoffLimit &&
+    input.ops.some((op) => op.kind === "add");
+  if (tooDeep) {
+    notes.push(
+      msg(
+        "Stopped handing out: this request already went through {count} hand-offs. Reply in the chat to continue.",
+        { count: input.handoffLimit ?? 0 },
+      ),
+    );
+  }
   const idsOf = (wanted: ReadonlyArray<string> | undefined): ReadonlyArray<string> | undefined => {
     if (wanted === undefined) return undefined;
     return wanted.flatMap((name) => {
@@ -175,6 +189,7 @@ export function applyQueueOps(
     );
   for (const op of input.ops) {
     if (op.kind === "add") {
+      if (tooDeep) continue;
       if (waiting(op.key) !== -1) {
         notes.push(msg("The queue already has a task called {key}.", { key: op.key }));
         continue;
@@ -306,7 +321,12 @@ export function queuedTasks(
  */
 export function queueDispatch(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
-  input: { readonly groupId: string; readonly managerId: string },
+  input: {
+    readonly groupId: string;
+    readonly managerId: string;
+    /** The team's hand-off limit; work queued deeper than this is not sent. */
+    readonly handoffLimit?: number;
+  },
 ): ReadonlyArray<{ readonly agent: WorkspaceAgent; readonly task: WorkspaceTask }> {
   const busy = new Set(
     (state.groupRequests ?? [])
@@ -319,8 +339,10 @@ export function queueDispatch(
   );
   const taken = new Set<string>();
   const out: Array<{ agent: WorkspaceAgent; task: WorkspaceTask }> = [];
-  const waiting = queuedTasks(state.tasks, input.groupId).filter((task) =>
-    unblocked(task, state.tasks),
+  const waiting = queuedTasks(state.tasks, input.groupId).filter(
+    (task) =>
+      unblocked(task, state.tasks) &&
+      (input.handoffLimit === undefined || (task.depth ?? 1) <= input.handoffLimit),
   );
   for (const task of waiting) {
     const pool = task.queue?.pool ?? [];
