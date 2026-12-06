@@ -102,8 +102,29 @@ function buildTeamMemberAgent(
   if (entry.kind === "existing") {
     const source = existingAgents.find((agent) => agent.id === entry.agentId);
     if (source === undefined) return null;
+    const {
+      threadId: _threadId,
+      sessionRosterKey: _sessionRosterKey,
+      sessionTagged: _sessionTagged,
+      worktreeRemoved: _worktreeRemoved,
+      pendingReplies: _pendingReplies,
+      profileId: _profileId,
+      worktree: _worktree,
+      artifacts: _artifacts,
+      ...configuration
+    } = source;
+    // A copy keeps the standalone agent's configuration and skills, never its live session,
+    // saved profile, worktree or queued messages.
+    void _threadId;
+    void _sessionRosterKey;
+    void _sessionTagged;
+    void _worktreeRemoved;
+    void _pendingReplies;
+    void _profileId;
+    void _worktree;
+    void _artifacts;
     return {
-      ...source,
+      ...configuration,
       id: newId(),
       parentId: parent,
       groupId: null,
@@ -111,6 +132,8 @@ function buildTeamMemberAgent(
       progress: 0,
       currentTask: "No active task",
       createdAt: new Date().toISOString(),
+      worktree: "",
+      artifacts: [],
     };
   }
   return createAgent({
