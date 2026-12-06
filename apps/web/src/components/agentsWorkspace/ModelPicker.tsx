@@ -76,7 +76,8 @@ export function ModelPicker({
             type="button"
             variant="outline"
             size="sm"
-            className="w-full justify-between"
+            // A long model name truncates instead of widening the form column it sits in.
+            className="w-full min-w-0 justify-between [contain:inline-size]"
             disabled={disabled || models.length === 0}
             aria-label={ariaLabel}
           />

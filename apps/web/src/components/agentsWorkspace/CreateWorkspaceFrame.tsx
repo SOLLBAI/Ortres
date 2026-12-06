@@ -30,6 +30,7 @@ import {
   agentPatchFromDraft,
   buildAgentFromDraft,
   initialAgentDraft,
+  providerSwitchPatch,
   type AgentDraft,
 } from "./agentForm";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
@@ -317,7 +318,7 @@ export function CreateWorkspaceFrame({
                 {editingAgent !== null ? (
                   <T>Update this specialist's settings.</T>
                 ) : kind === "team" ? (
-                  <T>You lead the team; one AI deputy coordinates the members.</T>
+                  <T>You lead the team; one AI manager coordinates the members.</T>
                 ) : (
                   <T>One specialist, set up step by step.</T>
                 )}
@@ -330,7 +331,7 @@ export function CreateWorkspaceFrame({
                 <T>Pick agents you already have, or add a harness with just a name.</T>
               </li>
               <li>
-                <T>One AI member is your deputy: it receives team messages and delegates.</T>
+                <T>One AI member is your manager: it receives team messages and delegates.</T>
               </li>
               <li>
                 <T>Roles, skills and MCP servers can be set later.</T>
@@ -380,6 +381,7 @@ export function CreateWorkspaceFrame({
           <CreateTeamForm
             agents={visibleState.agents}
             providerOptions={providerOptions}
+            marketplaceItems={marketplace.items}
             parentId={parentId ?? null}
             initialName={template?.kind === "team" ? messages(template.name) : ""}
             initialDescription={template?.kind === "team" ? messages(template.description) : ""}
@@ -531,12 +533,8 @@ export function CreateWorkspaceFrame({
                       value={draft.providerInstanceId}
                       onValueChange={(value) => {
                         if (value === null) return;
-                        const option = providerOptions.find((candidate) => candidate.id === value);
-                        update({
-                          providerInstanceId: value,
-                          providerLabel: option?.label ?? value,
-                          model: option?.models[0]?.slug ?? "",
-                        });
+                        const patch = providerSwitchPatch(draft, value, providerOptions);
+                        if (patch !== null) update(patch);
                       }}
                     >
                       <SelectTrigger size="sm">
@@ -568,7 +566,7 @@ export function CreateWorkspaceFrame({
                           ?.models ?? []
                       }
                       value={draft.model}
-                      placeholder={gt("Model ID")}
+                      placeholder={gt("Choose a model.")}
                       onChange={(model) => update({ model })}
                     />
                     {issues.includes("model") ? (

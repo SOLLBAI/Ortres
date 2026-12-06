@@ -13,11 +13,14 @@ type Settle = (
   outcome: {
     succeeded: boolean;
     text: string;
+    /** A stopped run's partial work, kept apart from a final answer. */
+    workSoFar?: string;
     status?: string;
     turnMessageId?: string;
     handoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
+    overstepped?: boolean;
     stopRun?: boolean;
     worktreePath?: string | null;
   },
@@ -50,7 +53,11 @@ function GroupSessionWatcher({
   const ref = scopeThreadRef(environmentId as EnvironmentId, request.threadId as ThreadId);
   const thread = useThreadProjection(ref);
   const outcome =
-    thread === null ? null : sessionTurnOutcome(thread.projection, request.turnMessageId);
+    thread === null
+      ? null
+      : sessionTurnOutcome(thread.projection, request.turnMessageId, {
+          takeover: request.takeover === true,
+        });
   const worktreePath = thread?.projection.thread.worktreePath ?? null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the session lives on the server; its end is copied into the team chat once
@@ -65,6 +72,7 @@ function GroupSessionWatcher({
           status: "interrupted",
           turnMessageId: request.turnMessageId,
           text: "",
+          workSoFar: "",
         });
         return;
       }
@@ -84,6 +92,7 @@ function GroupSessionWatcher({
         handoffs: outcome.handoffs,
         silent: outcome.silent,
         queueOps: outcome.queueOps,
+        ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
         worktreePath,
         text:
@@ -98,12 +107,8 @@ function GroupSessionWatcher({
       succeeded: false,
       status: outcome.status,
       turnMessageId: request.turnMessageId,
-      text:
-        outcome.text ||
-        gt("{name}'s session ended ({status}) without an answer.", {
-          name: agentName,
-          status: outcome.status,
-        }),
+      text: "",
+      workSoFar: outcome.text,
     });
   }, [
     agentName,
@@ -139,7 +144,9 @@ export function GroupSessionWatchers({
   onCancelQueued: QueuedRunAction;
 }) {
   return requests.map((request) =>
-    request.status === "running" &&
+    // A failed request keeps its watcher: the same run can still answer late (a restart
+    // continuation or a run that only looked finished), and that answer must move it to done.
+    (request.status === "running" || request.status === "failed") &&
     request.threadId !== undefined &&
     request.turnMessageId !== undefined ? (
       <GroupSessionWatcher

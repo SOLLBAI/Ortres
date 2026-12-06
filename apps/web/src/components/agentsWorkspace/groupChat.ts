@@ -61,6 +61,15 @@ export function startGroupRequest(
      * reporting back on work it was asked for replies to whoever asked it.
      */
     readonly continuesTaskId?: string;
+    /** A take-over turn: it must hand the stopped work on, not finish it itself. */
+    readonly takeover?: boolean;
+    /**
+     * The failed task this request takes over: the task it creates is linked to it, so the
+     * original shows done when this work finishes.
+     */
+    readonly supersedesTaskId?: string;
+    /** Tasks whose results this turn reports, so a final summary is not repeated. */
+    readonly reportsTaskIds?: ReadonlyArray<string> | undefined;
   },
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
@@ -82,6 +91,14 @@ export function startGroupRequest(
         progress: 0,
         currentTask: input.text,
         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+        // A final summary reports a round once; the ids are kept for late replies (see inboxTurn).
+        ...(input.reportsTaskIds === undefined || input.reportsTaskIds.length === 0
+          ? {}
+          : {
+              reportedTaskIds: [
+                ...new Set([...(candidate.reportedTaskIds ?? []), ...input.reportsTaskIds]),
+              ],
+            }),
       };
     }),
     // startAgents adds a task unless one is running, so the handed-out task starts running here.
@@ -89,7 +106,21 @@ export function startGroupRequest(
       task.id === input.handoff?.taskId ? { ...task, status: "running" as const } : task,
     ),
   };
+  const knownTaskIds = new Set(claimed.tasks.map((task) => task.id));
   const started = startAgents(claimed, [agent.id]);
+  // A take-over request works under a task that points back at the one it replaces.
+  const replaces = input.supersedesTaskId;
+  const linked =
+    replaces === undefined
+      ? started
+      : {
+          ...started,
+          tasks: started.tasks.map((task) =>
+            !knownTaskIds.has(task.id) && task.agentId === agent.id
+              ? { ...task, supersedes: replaces }
+              : task,
+          ),
+        };
   const message: WorkspaceMessage =
     input.handoff === undefined
       ? {
@@ -128,13 +159,14 @@ export function startGroupRequest(
         ? {}
         : { handoffTaskId: input.continuesTaskId }),
     ...(input.depth === undefined ? {} : { depth: input.depth }),
+    ...(input.takeover === true ? { takeover: true } : {}),
   };
   const batched = new Set(input.batchedMessageIds ?? []);
-  const log = started.messages[input.groupId] ?? [];
+  const log = linked.messages[input.groupId] ?? [];
   return {
-    ...started,
+    ...linked,
     messages: {
-      ...started.messages,
+      ...linked.messages,
       [input.groupId]:
         batched.size === 0
           ? [...log, message]
@@ -144,7 +176,7 @@ export function startGroupRequest(
               return { ...sent, recipientId: agent.id, requestId: input.requestId };
             }),
     },
-    groupRequests: [...(started.groupRequests ?? []), request],
+    groupRequests: [...(linked.groupRequests ?? []), request],
     updatedAt: input.at,
   };
 }
@@ -385,6 +417,11 @@ export interface InboxTurn {
   readonly continuesTaskId?: string;
   /** Members it asked are still working, so the turn can wait for more replies to join it. */
   readonly stillWorking: boolean;
+  /**
+   * The tasks whose results this turn reports, for the final summary only: they are recorded on
+   * the agent (reportedTaskIds) so a late reply does not build the same summary again.
+   */
+  readonly reportsTaskIds?: ReadonlyArray<string>;
 }
 
 /**
@@ -407,19 +444,34 @@ export function inboxTurn(
     (candidate) => candidate.agentId === agentId && candidate.status === "running",
   );
   if (busy) return null;
-  // Work is still out while a task, or anything handed on from it, has not been answered.
-  const open = (task: WorkspaceTask): boolean =>
-    task.status === "queued" ||
-    task.status === "running" ||
-    state.tasks.some((child) => child.parentTaskId === task.id && open(child));
+  // Work is still out while a task, anything handed on from it, or its take-over has not been
+  // answered at the end of the chain.
+  const openTask = (task: WorkspaceTask, seen: Set<string>): WorkspaceTask | null => {
+    if (seen.has(task.id)) return null;
+    seen.add(task.id);
+    if (task.status === "queued" || task.status === "running") return task;
+    const successor = state.tasks.find((candidate) => candidate.supersedes === task.id);
+    const takenOver = successor === undefined ? null : openTask(successor, seen);
+    if (takenOver !== null) return takenOver;
+    for (const child of state.tasks) {
+      if (child.parentTaskId !== task.id) continue;
+      const next = openTask(child, seen);
+      if (next !== null) return next;
+    }
+    return null;
+  };
   const handedOut = state.tasks.filter((task) => task.assignedBy === agentId);
   const waitingOn = [
     ...new Set(
       handedOut
         // A task still in the queue is held by the asker itself, not worked on yet.
-        .filter((task) => !isWaitingInQueue(task) && open(task))
-        .map((task) => state.agents.find((member) => member.id === task.agentId)?.name)
-        .filter((name): name is string => name !== undefined),
+        .filter((task) => !isWaitingInQueue(task))
+        .flatMap((task) => {
+          const open = openTask(task, new Set());
+          if (open === null) return [];
+          const name = state.agents.find((member) => member.id === open.agentId)?.name;
+          return name === undefined ? [] : [name];
+        }),
     ),
   ];
   const latest = handedOut.at(-1);
@@ -461,10 +513,12 @@ export function inboxTurn(
       stillWorking: false,
     };
   }
-  const results = roundResults(
-    handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId),
-    state.agents,
-  );
+  // The round this report covers: the tasks handed out in the asker's latest batch.
+  const round = handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId);
+  const reported = new Set(agent.reportedTaskIds ?? []);
+  // The final summary goes out once per round: a late reply after it must not repeat it.
+  if (round.length > 0 && round.every((task) => reported.has(task.id))) return null;
+  const results = roundResults(round, state.agents);
   return {
     groupId,
     agentId,
@@ -472,7 +526,7 @@ export function inboxTurn(
       "[Everyone you asked has replied]",
       results,
       options.worktrees === true
-        ? `Members worked in their own git worktrees, each on its own branch, and named it in its reply. Before you report, merge those branches into the branch you work on (\`git merge <branch>\`), fix any conflicts, run the project's checks and commit. Then tell ${target} in one short message which branch holds the combined work, how it went, and what is left.`
+        ? `Members worked in their own git worktrees, each on its own branch, and named it in its reply. Do not merge those branches unless the user asked you to; tell ${target} in one short message how it went, which branch holds each task, and what is left. If you do merge, never settle a conflict by taking one side's whole file (\`git checkout --theirs\` or \`--ours\`): keep both sides' changes, or leave that branch out and say so.`
         : `Tell ${target} how it went in one short message. The replies are in the chat for everyone, so sum up instead of copying them.`,
       "If something is still missing, hand it out or queue it instead.",
     ]
@@ -480,30 +534,98 @@ export function inboxTurn(
       .join("\n"),
     depth,
     stillWorking: false,
+    reportsTaskIds: round.map((task) => task.id),
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
 }
 
 /** What the team chat knows about the team that changes an asker's turn. */
 export interface InboxOptions {
-  /** Members work in their own git worktrees, so the final report merges their branches. */
+  /** Members work in their own git worktrees, so the final report names each one's branch. */
   readonly worktrees?: boolean;
+}
+
+/**
+ * The task whose status decides `task`'s fate: a task taken over by another follows the chain of
+ * take-overs to the run that actually finished (or is still going).
+ */
+function taskOutcome(task: WorkspaceTask, tasks: ReadonlyArray<WorkspaceTask>): WorkspaceTask {
+  const seen = new Set<string>();
+  let current = task;
+  while (!seen.has(current.id)) {
+    seen.add(current.id);
+    const successor = tasks.find((candidate) => candidate.supersedes === current.id);
+    if (successor === undefined) return current;
+    current = successor;
+  }
+  return current;
+}
+
+/** Finishes every failed task whose take-over chain now ends in a completed task. */
+function completeSuperseded(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  at: string,
+): ReadonlyArray<WorkspaceTask> {
+  const completed = new Set(
+    tasks.filter((task) => task.status === "completed").map((task) => task.id),
+  );
+  if (completed.size === 0) return tasks;
+  let next = tasks;
+  let added = true;
+  while (added) {
+    added = false;
+    const finishedSuccessor = new Map<string, string>();
+    for (const task of next) {
+      if (task.supersedes !== undefined && completed.has(task.id)) {
+        finishedSuccessor.set(task.supersedes, task.id);
+      }
+    }
+    next = next.map((task) => {
+      if (completed.has(task.id)) return task;
+      const successorId = finishedSuccessor.get(task.id);
+      if (successorId === undefined) return task;
+      const successor = next.find((candidate) => candidate.id === successorId);
+      completed.add(task.id);
+      added = true;
+      return {
+        ...task,
+        status: "completed" as const,
+        progress: 100,
+        finishedAt: at,
+        result: successor?.result ?? task.result,
+      };
+    });
+  }
+  return next;
 }
 
 /** The results of the tasks an asker handed out, one line each, for its report. */
 function roundResults(
   tasks: ReadonlyArray<WorkspaceTask>,
   agents: ReadonlyArray<WorkspaceAgent>,
+  allTasks: ReadonlyArray<WorkspaceTask> = tasks,
 ): string {
-  const finished = tasks.filter((task) => task.status === "completed" || task.status === "failed");
+  // A task that was taken over stands for its chain; the take-over would double the count.
+  const batch = new Set(tasks.map((task) => task.id));
+  const rows = tasks
+    .filter((task) => task.supersedes === undefined || !batch.has(task.supersedes))
+    .map((task) => ({ task, outcome: taskOutcome(task, allTasks) }));
+  const finished = rows.filter(
+    ({ outcome }) => outcome.status === "completed" || outcome.status === "failed",
+  );
   if (finished.length < 2) return "";
-  const line = (task: WorkspaceTask) => {
+  const line = ({ task, outcome }: (typeof rows)[number]) => {
     const who = agents.find((agent) => agent.id === task.agentId)?.name ?? "";
+    const by = agents.find((agent) => agent.id === outcome.agentId)?.name ?? "";
     const name = task.queue?.key ?? task.title.split("\n")[0]!.slice(0, 60);
-    const result = task.result.trim().split("\n")[0]!.slice(0, 200);
-    return `- ${task.status === "failed" ? "failed" : "done"} ${name} (@${who}): ${result}`;
+    const result = outcome.result.trim().split("\n")[0]!.slice(0, 200);
+    const label = outcome.status === "failed" ? "failed" : "done";
+    // Say who finished the work when it was taken over from the member it was handed to.
+    const handedTo =
+      outcome.status === "completed" && outcome.agentId !== task.agentId && by !== "";
+    return `- ${label} ${name} (@${who}${handedTo ? `, by @${by}` : ""}): ${result}`;
   };
-  const failed = finished.filter((task) => task.status === "failed").length;
+  const failed = finished.filter(({ outcome }) => outcome.status === "failed").length;
   return [
     `Tasks: ${finished.length - failed} done${failed === 0 ? "" : `, ${failed} failed`}.`,
     ...finished.map(line),
@@ -527,12 +649,19 @@ export function takeoverTurnText(input: {
   readonly stoppedName: string;
   readonly task: string;
   readonly workSoFar: string;
+  /** Members idle right now, the ones this turn may hand the work to by name. */
+  readonly freeNames?: ReadonlyArray<string>;
 }): string {
+  const free =
+    input.freeNames === undefined || input.freeNames.length === 0
+      ? "No other member is free right now."
+      : `Free members you can hand it to: ${input.freeNames.map((name) => `@${name}`).join(", ")}.`;
   return [
     `[@${input.stoppedName} stopped before finishing: it may be out of quota or was cancelled]`,
     `Its task:\n${input.task}`,
     `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
-    "Hand the rest to another member you may hand work to, with the team_handoff tool (or a ```tasks block), saying what is already done so they continue from there. If no one can take it, tell the user in one short message.",
+    free,
+    "Hand the rest to a free member with the team_handoff tool (or a ```tasks block), or queue it with team_queue_add, saying what is already done so they continue from there. Do not edit files, run commands, commit or push yourself on this turn. If no one can take it, tell the user in one short message.",
   ].join("\n\n");
 }
 
@@ -686,6 +815,8 @@ export interface SessionTurnView {
     readonly status?: string;
     readonly toolName?: string | null;
     readonly input?: unknown;
+    /** A command's text, for a command_execution item. */
+    readonly title?: string | null;
   }>;
 }
 
@@ -699,6 +830,8 @@ export type SessionTurnOutcome =
       readonly silent: boolean;
       /** Its team_queue_* calls, in order. */
       readonly queueOps: ReadonlyArray<QueueOp>;
+      /** A take-over turn edited files or ran a write command instead of handing the work on. */
+      readonly overstepped?: true;
       /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
       readonly stopRun?: true;
     }
@@ -779,6 +912,19 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
   return false;
 }
 
+/** Git commands that change a branch or the remote; a take-over turn must not run these. */
+const WRITE_COMMAND =
+  /\bgit\s+(?:add|commit|push|checkout|switch|merge|rebase|reset|restore|cherry-pick|apply)\b/i;
+
+/** Whether a take-over turn edited files or wrote to git instead of handing the work on. */
+function takeoverWorkedItself(view: SessionTurnView, runId: string): boolean {
+  return (view.turnItems ?? []).some((item) => {
+    if (item.runId !== runId || item.status === "failed") return false;
+    if (item.type === "file_change") return true;
+    return item.type === "command_execution" && WRITE_COMMAND.test(item.title ?? "");
+  });
+}
+
 /** A session's latest step while it runs, for the team chat's working rows. */
 export interface SessionStep {
   /** The step's title (a command, a file, a tool), or the tool's short name. */
@@ -813,10 +959,10 @@ function runIsSilent(view: SessionTurnView, runId: string): boolean {
   return silentCalls(view, runId) > 0;
 }
 
-// From a real run: a manager called team_silent, wrote the same line, and called it again, 42
-// times in 30 minutes, because its harness gives the model another step after every tool call.
-// A second call means the turn is over, so the team chat ends it.
-const SILENT_LOOP = 2;
+// Harnesses give the model another step after each tool call: managers repeated their note and
+// called team_silent again, 42 times in one run and 1-5 minutes per wake in others. The first
+// call ends the turn; the server holds its answer meanwhile.
+const SILENT_LOOP = 1;
 // From another run: a manager handed out five issues, then read all six again and handed them
 // out again, four times in 16 minutes; nothing went out, since hand-offs wait for the turn's end.
 
@@ -866,6 +1012,7 @@ function finalReply(texts: ReadonlyArray<string>): string {
 export function sessionTurnOutcome(
   view: SessionTurnView,
   turnMessageId: string,
+  options: { readonly takeover?: boolean } = {},
 ): SessionTurnOutcome {
   const run = answeringRun(view, turnMessageId);
   if (run === undefined) return { kind: "pending" };
@@ -880,6 +1027,16 @@ export function sessionTurnOutcome(
   const replies = view.messages.filter(
     (message) => message.runId === run.id && message.role === "assistant",
   );
+  const handoffs = runHandoffs(view, run.id);
+  const queueOps = runQueueOps(view, run.id);
+  // A take-over turn that hands nothing on and edits or commits is doing the work itself.
+  const overstepped =
+    options.takeover === true &&
+    handoffs.length === 0 &&
+    queueOps.length === 0 &&
+    takeoverWorkedItself(view, run.id)
+      ? ({ overstepped: true } as const)
+      : {};
   if (
     run.status !== "completed" &&
     !SESSION_RUN_FAILED.has(run.status) &&
@@ -888,10 +1045,11 @@ export function sessionTurnOutcome(
     return {
       kind: "answered",
       text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
-      handoffs: runHandoffs(view, run.id),
+      handoffs,
       silent: true,
-      queueOps: runQueueOps(view, run.id),
+      queueOps,
       stopRun: true,
+      ...overstepped,
     };
   }
   if (
@@ -903,10 +1061,11 @@ export function sessionTurnOutcome(
     return {
       kind: "answered",
       text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
-      handoffs: runHandoffs(view, run.id),
+      handoffs,
       silent: runIsSilent(view, run.id),
-      queueOps: runQueueOps(view, run.id),
+      queueOps,
       stopRun: true,
+      ...overstepped,
     };
   }
   if (run.status === "completed") {
@@ -915,9 +1074,10 @@ export function sessionTurnOutcome(
     return {
       kind: "answered",
       text,
-      handoffs: runHandoffs(view, run.id),
+      handoffs,
       silent: runIsSilent(view, run.id),
-      queueOps: runQueueOps(view, run.id),
+      queueOps,
+      ...overstepped,
     };
   }
   if (SESSION_RUN_FAILED.has(run.status)) {
@@ -930,6 +1090,36 @@ export function sessionTurnOutcome(
   return { kind: "pending" };
 }
 
+/** Whether a member already has work out: a running request, or a task waiting for it. */
+function isWorkingMember(
+  state: Pick<AgentsWorkspaceState, "groupRequests" | "tasks">,
+  agentId: string,
+): boolean {
+  return (
+    (state.groupRequests ?? []).some(
+      (request) => request.agentId === agentId && request.status === "running",
+    ) ||
+    state.tasks.some(
+      (task) => task.agentId === agentId && (task.status === "queued" || task.status === "running"),
+    )
+  );
+}
+
+/** What a member is working on now, for the note that refuses more work for it. */
+function currentWorkText(
+  state: Pick<AgentsWorkspaceState, "groupRequests" | "tasks">,
+  agentId: string,
+): string {
+  const running = (state.groupRequests ?? []).find(
+    (request) => request.agentId === agentId && request.status === "running",
+  );
+  const title =
+    running?.text ??
+    state.tasks.find((task) => task.agentId === agentId && task.status !== "failed")?.title ??
+    "";
+  return `"${taskHeadline(title)}"`;
+}
+
 /**
  * Posts the session's answer as the request's one final group message and settles the agent.
  * Idempotent: a request that is no longer running is left as it is.
@@ -940,6 +1130,10 @@ export function settleGroupRequest(
     readonly requestId: string;
     readonly succeeded: boolean;
     readonly text: string;
+    /** A stopped run's partial work, kept apart from its final answer. */
+    readonly workSoFar?: string;
+    /** The run's own end status, shown in the one stopped note. */
+    readonly status?: string;
     readonly at: string;
     readonly newId: () => string;
     /** The team_handoff tool calls of the run, handed out like the lines of a tasks block. */
@@ -948,6 +1142,8 @@ export function settleGroupRequest(
     readonly silent?: boolean;
     /** The manager's team_queue_* calls; anyone else's are refused with a note. */
     readonly queueOps?: ReadonlyArray<QueueOp>;
+    /** A take-over turn edited files or committed instead of handing the work on. */
+    readonly overstepped?: boolean;
     /** The harness new members get when an applied workflow adds them. */
     readonly harness?: {
       readonly id: string;
@@ -958,6 +1154,10 @@ export function settleGroupRequest(
 ): AgentsWorkspaceState {
   const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
   if (request === undefined || request.status !== "running") return state;
+  // A run that stopped before finishing shows its partial text only as work left for a taker;
+  // it is never the member's answer. A request that failed before it ran keeps its reason.
+  const stoppedRun = !input.succeeded && input.workSoFar !== undefined;
+  const workSoFar = input.workSoFar ?? "";
   const log = state.messages[request.groupId] ?? [];
   const group = state.groups.find((candidate) => candidate.id === request.groupId);
   const workflow = extractMermaidBlock(input.text);
@@ -1021,6 +1221,18 @@ export function settleGroupRequest(
         .map((assignment) => others.find((member) => member.id === assignment.agentId)!.name),
     ),
   ];
+  // A member that is already working, or has a task waiting in the queue for it, would run this
+  // work a second time in its session: it is refused instead, like an unknown or unlinked name.
+  const busy = [
+    ...new Set(
+      wanted
+        .filter(
+          (assignment) =>
+            reachableIds.has(assignment.agentId) && isWorkingMember(state, assignment.agentId),
+        )
+        .map((assignment) => assignment.agentId),
+    ),
+  ];
   const sender = state.agents.find((candidate) => candidate.id === request.agentId);
   const takeOver =
     group === undefined ? null : stoppedWorkTakenBy(state, group, request, input.succeeded);
@@ -1064,6 +1276,15 @@ export function settleGroupRequest(
             ),
           ),
         ]),
+    ...busy.map((agentId) => {
+      const member = others.find((candidate) => candidate.id === agentId)!;
+      return note(
+        msg(
+          "Not handed out: @{name} is still working on {task}. Wait for its answer, then hand it out again, or queue the work with team_queue_add.",
+          { name: member.name, task: currentWorkText(state, agentId) },
+        ),
+      );
+    }),
     ...(takeOver === null
       ? []
       : [
@@ -1074,6 +1295,16 @@ export function settleGroupRequest(
             }),
           ),
         ]),
+    ...(input.overstepped === true
+      ? [
+          note(
+            msg(
+              "@{manager} took over a stopped member's work and did it itself instead of handing it on.",
+              { manager: sender?.name ?? "" },
+            ),
+          ),
+        ]
+      : []),
     ...(tooDeep
       ? [
           note(
@@ -1088,7 +1319,10 @@ export function settleGroupRequest(
   const assigned = tooDeep
     ? []
     : wanted
-        .filter((assignment) => reachableIds.has(assignment.agentId))
+        .filter(
+          (assignment) =>
+            reachableIds.has(assignment.agentId) && !busy.includes(assignment.agentId),
+        )
         .map((assignment): WorkspaceTask => ({
           id: input.newId(),
           agentId: assignment.agentId,
@@ -1132,21 +1366,39 @@ export function settleGroupRequest(
           visibility: "group",
         },
       ];
+  // One stopped note for one stopped run: the user's stop, a take-over, or neither.
+  const stoppedNote: ReadonlyArray<WorkspaceMessage> =
+    !stoppedRun || stoppedByUser || takeOver !== null
+      ? []
+      : [
+          {
+            id: input.newId(),
+            role: "system",
+            text: msg("@{name} stopped before finishing ({status}).", {
+              name: replier?.name ?? "",
+              status: input.status ?? "failed",
+            }),
+            at: input.at,
+            visibility: "group",
+          },
+        ];
   // Only an answered run can be silent; a stopped one always shows what it did.
   const silent = input.silent === true && input.succeeded;
-  const final: WorkspaceMessage = {
-    id: input.newId(),
-    role: "agent",
-    text: input.text,
-    at: input.at,
-    senderId: request.agentId,
-    recipientId: askedBy,
-    requestId: request.messageId,
-    replyToId: request.messageId,
-    visibility: silent ? "session" : "group",
-    final: true,
-    ...(autoApply ? { workflowApplied: true } : {}),
-  };
+  const final: WorkspaceMessage | null = stoppedRun
+    ? null
+    : {
+        id: input.newId(),
+        role: "agent",
+        text: input.text,
+        at: input.at,
+        senderId: request.agentId,
+        recipientId: askedBy,
+        requestId: request.messageId,
+        replyToId: request.messageId,
+        visibility: silent ? "session" : "group",
+        final: true,
+        ...(autoApply ? { workflowApplied: true } : {}),
+      };
   const status = input.succeeded ? ("completed" as const) : ("failed" as const);
   const base =
     autoApply && workflow !== null
@@ -1158,30 +1410,39 @@ export function settleGroupRequest(
         })
       : state;
   const settledTasks = [
-    ...base.tasks.map((task) =>
+    ...base.tasks.map((task) => {
       // A deputy's task waiting to be sent stays queued; a sent one is running.
-      task.agentId === request.agentId &&
-      (task.status === "running" || (task.status === "queued" && task.assignedBy === undefined))
+      const settles =
+        task.id === request.handoffTaskId
+          ? task.status === "running"
+          : task.agentId === request.agentId &&
+            (task.status === "running" ||
+              (task.status === "queued" && task.assignedBy === undefined));
+      return settles
         ? {
             ...task,
-            status,
+            status: stoppedRun ? ("stopped" as const) : status,
             progress: input.succeeded ? 100 : task.progress,
             finishedAt: input.at,
-            result: input.text,
+            // The partial text is work left for a taker, not this task's answer.
+            result: stoppedRun ? "" : input.text,
+            ...(stoppedRun && workSoFar.trim() !== "" ? { workSoFar } : {}),
           }
-        : task,
-    ),
+        : task;
+    }),
     ...assigned,
   ];
+  // A take-over's task finishes the failed task it replaced, so the original counts as done.
+  const tasks = input.succeeded ? completeSuperseded(settledTasks, input.at) : settledTasks;
   // The manager's queue changes apply when its turn ends, like its hand-offs (see taskQueue).
   const queueOps = input.succeeded ? (input.queueOps ?? []) : [];
   const queued =
     queueOps.length === 0
-      ? { tasks: settledTasks, notes: [] as ReadonlyArray<string> }
+      ? { tasks, notes: [] as ReadonlyArray<string> }
       : group === undefined || group.deputyId !== request.agentId
-        ? { tasks: settledTasks, notes: [msg("Only the team manager can queue tasks.")] }
+        ? { tasks, notes: [msg("Only the team manager can queue tasks.")] }
         : applyQueueOps(
-            { agents: base.agents, tasks: settledTasks },
+            { agents: base.agents, tasks },
             {
               groupId: request.groupId,
               managerId: request.agentId,
@@ -1203,7 +1464,10 @@ export function settleGroupRequest(
           ...candidate,
           pendingReplies: [
             ...(candidate.pendingReplies ?? []),
-            { fromName: replier?.name ?? "", text: stoppedReplyText(input.text) },
+            {
+              fromName: replier?.name ?? "",
+              text: stoppedReplyText(input.workSoFar ?? input.text),
+            },
           ],
         };
       }
@@ -1230,7 +1494,14 @@ export function settleGroupRequest(
     tasks: queued.tasks,
     messages: {
       ...base.messages,
-      [request.groupId]: [...log, final, ...stopNote, ...notSent, ...queued.notes.map(note)],
+      [request.groupId]: [
+        ...log,
+        ...(final === null ? [] : [final]),
+        ...stopNote,
+        ...stoppedNote,
+        ...notSent,
+        ...queued.notes.map(note),
+      ],
     },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
@@ -1332,9 +1603,11 @@ function teamSnapshot(input: {
       )
     : "";
   const rule = deputyRule(input.agent, input.group);
-  // Only the manager sees the team's open tasks, as it alone sees the whole team.
+  // Only the manager sees the team's open tasks, as it alone sees the whole team. Its own are left
+  // out: the message it is answering is one, and listing it reads as work already handed out.
   const teamTasks = (seesWholeTeam ? (input.tasks ?? []) : []).filter(
-    (task) => task.status === "queued" || task.status === "running",
+    (task) =>
+      (task.status === "queued" || task.status === "running") && task.agentId !== input.agent.id,
   );
   const tasks =
     teamTasks.length === 0
@@ -1393,10 +1666,10 @@ function teamRules(input: {
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
-    `- ${reach} Hand off with one team_handoff call listing everything you hand out now in \`tasks\`, so the members start at the same time: \`to\` is their name as in the roster, \`task\` is everything they need. One task per member: each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    `- ${reach} Hand off with one team_handoff call listing everything you hand out now in \`tasks\`, so the members start at the same time: \`to\` is their name as in the roster, \`task\` is everything they need. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
-          "- When there are more tasks than free members, hand one task to each free member now and queue the rest with team_queue_add instead of keeping a private list. Keep the rest yourself only when the next task truly depends on reviewing a reply before you can write it. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more and you do not wake for every reply. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_handoff, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
         ]
       : []),
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

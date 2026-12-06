@@ -12,6 +12,7 @@ import {
   takeoverTurnText,
   turnHeading,
   sessionTurnText,
+  sessionTurnOutcome,
   settleGroupRequest,
   startGroupRequest,
   withoutTaskBlocks,
@@ -210,9 +211,16 @@ describe("talking along workflow links", () => {
     });
     expect(notes(stopped).some((note) => note.includes("@3 stopped before finishing"))).toBe(true);
 
-    const turn = takeoverTurnText({ stoppedName: "3", task: task.title, workSoFar: "  " });
+    const turn = takeoverTurnText({
+      stoppedName: "3",
+      task: task.title,
+      workSoFar: "  ",
+      freeNames: ["2", "4"],
+    });
     expect(turn).toContain("Its task:\nwrite the tests");
     expect(turn).toContain("(nothing yet)");
+    expect(turn).toContain("Free members you can hand it to: @2, @4.");
+    expect(turn).toContain("Do not edit files, run commands, commit or push yourself");
   });
 
   it("fills in the manager's defaults for older teams", () => {
@@ -765,5 +773,116 @@ describe("talking along workflow links", () => {
     expect(first).not.toContain("Message from the user:");
     expect(first).toContain("[@1, the team manager, asked you in the team chat]");
     expect(turnHeading({ fromName: undefined, hidden: false })).toBeUndefined();
+  });
+});
+
+describe("take-over turns", () => {
+  it("marks a scripted take-over request so its turn can be checked", () => {
+    const state = startGroupRequest(
+      {
+        version: 1,
+        projectId: "p",
+        agents: [member("lead", "1"), member("two", "2")],
+        groups: [team],
+        edges: [],
+        tasks: [],
+        messages: { team: [] },
+        events: [],
+        viewport: { x: 0, y: 0, zoom: 1 },
+        updatedAt: AT,
+      },
+      {
+        groupId: "team",
+        agentId: "lead",
+        text: "take over",
+        requestId: "req-takeover",
+        at: AT,
+        threadId: "t",
+        takeover: true,
+      },
+    );
+    expect(state.groupRequests?.[0]?.takeover).toBe(true);
+  });
+
+  const view = (
+    items: ReadonlyArray<{
+      readonly type: string;
+      readonly status?: string;
+      readonly toolName?: string | null;
+      readonly input?: unknown;
+      readonly title?: string | null;
+    }>,
+  ) => ({
+    runs: [{ id: "run-1", userMessageId: "msg-1", status: "completed" }],
+    messages: [{ runId: "run-1", role: "assistant", text: "Done.", streaming: false }],
+    turnItems: items.map((item) => ({ runId: "run-1", ...item })),
+  });
+
+  it("counts a scripted hand-off as handing the work on", () => {
+    const outcome = sessionTurnOutcome(
+      view([
+        {
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__team_handoff",
+          status: "completed",
+          input: { tasks: [{ to: "3", task: "finish it" }] },
+        },
+      ]),
+      "msg-1",
+      { takeover: true },
+    );
+    expect(outcome.kind).toBe("answered");
+    if (outcome.kind !== "answered") return;
+    expect(outcome.handoffs).toHaveLength(1);
+    expect(outcome.overstepped).toBeUndefined();
+  });
+
+  it("counts a scripted queue insertion as handing the work on", () => {
+    const outcome = sessionTurnOutcome(
+      view([
+        {
+          type: "dynamic_tool",
+          toolName: "t3-code_team_queue_add",
+          status: "completed",
+          input: { tasks: [{ key: "next", task: "finish it" }] },
+        },
+      ]),
+      "msg-1",
+      { takeover: true },
+    );
+    expect(outcome.kind).toBe("answered");
+    if (outcome.kind !== "answered") return;
+    expect(outcome.queueOps).toHaveLength(1);
+    expect(outcome.overstepped).toBeUndefined();
+  });
+
+  it("catches a take-over turn that edits files or commits instead", () => {
+    for (const item of [
+      { type: "file_change", status: "completed", title: "src/feature.ts" },
+      { type: "command_execution", status: "completed", title: "git commit -m fix" },
+      { type: "command_execution", status: "completed", title: "git push origin branch" },
+    ]) {
+      const outcome = sessionTurnOutcome(view([item]), "msg-1", { takeover: true });
+      expect(outcome.kind).toBe("answered");
+      if (outcome.kind !== "answered") continue;
+      expect(outcome.overstepped).toBe(true);
+    }
+  });
+
+  it("notes a take-over turn that did the work itself", () => {
+    const working = running("lead");
+    const settled = settleGroupRequest(working, {
+      requestId: "req",
+      succeeded: true,
+      text: "I fixed it myself.",
+      at: AT,
+      newId: ids(),
+      overstepped: true,
+    });
+    expect(
+      notes(settled).some((note) =>
+        note.includes("took over a stopped member's work and did it itself"),
+      ),
+    ).toBe(true);
   });
 });

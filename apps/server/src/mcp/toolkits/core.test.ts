@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { McpAttachmentInput } from "./attachment/input.ts";
@@ -475,9 +476,24 @@ it.effect("records a team hand-off for the team chat to send", () =>
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
-    teamState = null;
     expect(refused.isError).toBe(true);
     expect(JSON.stringify(refused.content)).toContain("Not sent");
+
+    // In a team member's session team_silent holds its answer, so the harness gives the model no
+    // next step before the team chat ends the turn; a session nobody watches gets it later.
+    const held = yield* server
+      .callTool({ name: "team_silent", arguments: {} })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.forkChild,
+      );
+    yield* TestClock.adjust("29 seconds");
+    expect(held.pollUnsafe()).toBeUndefined();
+    yield* TestClock.adjust("1 second");
+    const answered = yield* Fiber.join(held);
+    teamState = null;
+    expect(answered.isError).not.toBe(true);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerTeamToolkit.pipe(

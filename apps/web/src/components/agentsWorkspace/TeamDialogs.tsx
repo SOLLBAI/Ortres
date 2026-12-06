@@ -70,7 +70,7 @@ export function AddTeamMembersDialog({
         <DialogHeader>
           <DialogTitle>{gt("Add agents to {team}", { team: teamName })}</DialogTitle>
           <DialogDescription>
-            <T>New members report to the team's deputy. Roles, skills and MCP can be set later.</T>
+            <T>New members report to the team's manager. Roles, skills and MCP can be set later.</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>

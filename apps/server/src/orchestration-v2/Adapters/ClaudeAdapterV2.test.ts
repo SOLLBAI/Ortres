@@ -86,6 +86,7 @@ import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as AgentProfiles from "../../agentProfiles/AgentProfileService.ts";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ServerConfig from "../../config.ts";
@@ -7674,6 +7675,115 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  // regression: #142 a steer must not forget the profile the turn already delivered
+  it.effect("does not resend the agent profile after a steer carries a new note", () =>
+    Effect.gen(function* () {
+      type AppContextEntry = {
+        readonly key: string;
+        readonly text: string;
+        readonly trusted: boolean;
+      };
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        freshQueueOnReopen: true,
+      });
+      const profile: AppContextEntry = {
+        key: AgentProfiles.AGENT_PROFILE_CONTEXT_KEY,
+        trusted: true,
+        text: "Always audit authentication changes.",
+      };
+      const noteA: AppContextEntry = {
+        key: "mcp_app_item-1",
+        trusted: false,
+        text: "Created Jira issue PROJ-42",
+      };
+      const noteB: AppContextEntry = {
+        key: "mcp_app_item-1",
+        trusted: false,
+        text: "Created Jira issue PROJ-44",
+      };
+      const offeredText = () => {
+        const content = harness.offeredMessages.at(-1)?.message.content;
+        return typeof content === "string"
+          ? content
+          : (content ?? []).map((block) => (block.type === "text" ? block.text : "")).join("\n");
+      };
+      const runTurn = Effect.fnUntraced(function* (
+        ordinal: number,
+        appContext: ReadonlyArray<AppContextEntry>,
+      ) {
+        const attemptId = `agent-profile-${ordinal}`;
+        yield* harness.runtime.startTurn({
+          ...makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(attemptId),
+            providerTurnOrdinal: ordinal,
+            text: "Audit the auth change.",
+            attachments: [],
+          }),
+          appContext,
+        });
+        return offeredText();
+      });
+      const steer = Effect.fnUntraced(function* (
+        ordinal: number,
+        appContext: ReadonlyArray<AppContextEntry>,
+      ) {
+        const attemptId = `agent-profile-${ordinal}`;
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: RunId.make(`run-${attemptId}`),
+          providerThread: harness.providerThread,
+          providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${attemptId}`,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(
+              `agent-profile-steer-${ordinal}-${harness.offeredMessages.length}`,
+            ),
+            text: "What changed?",
+            attachments: [],
+          },
+          appContext,
+        });
+        return offeredText();
+      });
+      const finishTurn = Effect.fnUntraced(function* (ordinal: number) {
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: `agent-profile-result-${ordinal}`, result: "Done." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+      });
+
+      assert.include(yield* runTurn(0, [profile, noteA]), "Always audit authentication changes.");
+      yield* finishTurn(0);
+      // Delivered once: the second turn's prompt does not carry it.
+      assert.notInclude(
+        yield* runTurn(1, [profile, noteA]),
+        "Always audit authentication changes.",
+      );
+      assert.include(yield* steer(1, [noteB]), "PROJ-44");
+      yield* finishTurn(1);
+      const third = yield* runTurn(2, [profile, noteA, noteB]);
+      // The steer delivered noteB, but must not drop the profile (or noteA) from the trusted set.
+      assert.notInclude(third, "Always audit authentication changes.");
+      assert.notInclude(third, "PROJ-44");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
   it.effect("sends the model id Claude Code reported for the selected catalog model", () =>
     Effect.scoped(
       Effect.gen(function* () {
