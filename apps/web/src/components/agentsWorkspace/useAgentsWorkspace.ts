@@ -1260,6 +1260,8 @@ export function useAgentsWorkspace(input: {
       outcome: {
         succeeded: boolean;
         text: string;
+        /** A stopped run's partial work, kept apart from a final answer. */
+        workSoFar?: string;
         /** How the session's run ended, when it did not answer. */
         status?: string;
         /** The turn this outcome is for; an outcome for an earlier turn is ignored. */
@@ -1323,7 +1325,7 @@ export function useAgentsWorkspace(input: {
         if (step !== null) {
           void resumeGroupRequest(requestId, step, {
             status: outcome.status,
-            text: outcome.text,
+            text: outcome.workSoFar ?? outcome.text,
           });
           return;
         }
@@ -1353,6 +1355,8 @@ export function useAgentsWorkspace(input: {
         requestId,
         succeeded: outcome.succeeded,
         text: outcome.text,
+        ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
+        ...(outcome.status === undefined ? {} : { status: outcome.status }),
         ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
         ...(outcome.silent === true ? { silent: true } : {}),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
@@ -1457,7 +1461,7 @@ export function useAgentsWorkspace(input: {
         text: takeoverTurnText({
           stoppedName: stopped?.name ?? "",
           task: task?.title ?? request.text,
-          workSoFar: outcome.text,
+          workSoFar: outcome.workSoFar ?? outcome.text,
         }),
         depth,
         hidden: true,
