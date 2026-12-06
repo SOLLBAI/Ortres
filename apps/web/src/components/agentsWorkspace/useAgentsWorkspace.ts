@@ -752,15 +752,23 @@ export function useAgentsWorkspace(input: {
     setActiveAgentId(id);
   }, []);
 
-  const selectAll = useCallback(() => {
-    setSelectedIds(
-      new Set(
-        state.agents
-          .filter((agent) => !isAgentInDeletedGroup(state, agent))
-          .map((agent) => agent.id),
-      ),
-    );
-  }, [state]);
+  /** Selects every live agent, or only the given ids (a workflow scoped to one team). */
+  const selectAll = useCallback(
+    (ids?: ReadonlyArray<string>) => {
+      const allowed = ids === undefined ? null : new Set(ids);
+      setSelectedIds(
+        new Set(
+          state.agents
+            .filter(
+              (agent) =>
+                !isAgentInDeletedGroup(state, agent) && (allowed === null || allowed.has(agent.id)),
+            )
+            .map((agent) => agent.id),
+        ),
+      );
+    },
+    [state],
+  );
 
   const addMessage = useCallback(
     (agentId: string, text: string, role: "user" | "agent" | "system") => {

@@ -1051,7 +1051,7 @@ function AgentsWorkspaceLayout() {
               />
             }
           >
-            <LegacyWorkflowDesigner />
+            <LegacyWorkflowDesigner scope={workflowScope} />
           </WorkflowDesignerDialog>
           <AddTeamMembersDialog
             open={addMembersOpen}
