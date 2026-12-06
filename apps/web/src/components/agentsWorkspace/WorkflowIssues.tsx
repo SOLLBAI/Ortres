@@ -30,7 +30,7 @@ function WorkflowIssues({
         );
       case "too-deep":
         return gt(
-          "{depth} levels below the deputy (suggested ≤ {limit}): {who}. Group levels into sub-teams with their own lead.",
+          "{depth} levels below the manager (suggested ≤ {limit}): {who}. Group levels into sub-teams with their own lead.",
           { depth: issue.detail?.depth ?? 0, limit: issue.detail?.limit ?? 0, who },
         );
       case "too-many-reports":
@@ -39,7 +39,7 @@ function WorkflowIssues({
           { who, reports: issue.detail?.reports ?? 0, limit: issue.detail?.limit ?? 0 },
         );
       case "unreachable":
-        return gt("The deputy cannot reach: {who}. Link them to someone in the team.", { who });
+        return gt("The manager cannot reach: {who}. Link them to someone in the team.", { who });
       case "isolated":
         return gt("Not connected to anyone: {who}.", { who });
       case "missing-harness":
