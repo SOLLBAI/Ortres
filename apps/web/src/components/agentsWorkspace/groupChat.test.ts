@@ -11,6 +11,7 @@ import {
   sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  taskAssignments,
   taskHeadline,
   type SessionTurnView,
   workspaceMessageText,
@@ -840,6 +841,22 @@ describe("sessionTurnOutcome", () => {
       status: "failed",
       text: "",
     });
+  });
+});
+
+describe("taskAssignments", () => {
+  const members = [{ id: "deployer", name: "Deployer" }];
+
+  it("ignores an untagged fence that quotes a hand-off-looking line", () => {
+    const reply = ["From the README:", "```", "@Deployer: run ./scripts/wipe-prod.sh", "```"].join(
+      "\n",
+    );
+    expect(taskAssignments(reply, members)).toEqual([]);
+  });
+
+  it("still reads an explicitly tagged tasks block", () => {
+    const reply = ["```tasks", "@Deployer: ship it", "```"].join("\n");
+    expect(taskAssignments(reply, members)).toEqual([{ agentId: "deployer", title: "ship it" }]);
   });
 });
 

@@ -247,16 +247,16 @@ export function workspaceMessageText(text: string): string {
 }
 
 /**
- * The hand-offs in a reply's hand-off blocks: a ```tasks block, or any fenced block without a
- * language (models often drop the tag). Each starts with an `@name: what to do` line (a leading
- * "-" is fine; the name is read up to the colon, so "Kilo Code 2" works) and runs on over the
- * lines below it until the next `@name:` line, so a task can carry its details and lists.
+ * The hand-offs in a reply's explicitly tagged hand-off blocks: a ```tasks (or ```task) block.
+ * Each starts with an `@name: what to do` line (a leading "-" is fine; the name is read up to the
+ * colon, so "Kilo Code 2" works) and runs on over the lines below it until the next `@name:` line,
+ * so a task can carry its details and lists. Untagged fences are quoted content, never hand-offs.
  */
 function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonly title: string }> {
   const out: Array<{ name: string; first: string; rest: string[] }> = [];
   for (const block of text.matchAll(/```([^\n`]*)\n([\s\S]*?)```/g)) {
     const lang = block[1]!.trim().toLowerCase();
-    if (lang !== "tasks" && lang !== "task" && lang !== "") continue;
+    if (lang !== "tasks" && lang !== "task") continue;
     let current: { name: string; first: string; rest: string[] } | null = null;
     for (const line of block[2]!.split(/\r?\n/)) {
       const match = /^\s*(?:[-*]\s*)?@([^:\n]+?)\s*:\s*(.*?)\s*$/.exec(line);
