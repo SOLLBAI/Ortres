@@ -6,10 +6,14 @@ import {
   LoaderCircleIcon,
   SquareIcon,
 } from "lucide-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useQuietThreadProjection } from "~/state/entities";
 import { Button } from "../ui/button";
+import { latestSessionStep } from "./groupChat";
 import { AgentAvatar } from "./WorkspaceChrome";
 import type { WorkspaceAgent } from "./types";
 
@@ -26,15 +30,40 @@ export interface WorkingMember {
 }
 
 /**
+ * The member's latest step, from its live session: a long run shows what it is doing and that it
+ * is still going (the step count grows), not only "is working…".
+ */
+function LatestStep({
+  environmentId,
+  threadId,
+}: {
+  environmentId: EnvironmentId;
+  threadId: string;
+}) {
+  const gt = useGT();
+  const thread = useQuietThreadProjection(scopeThreadRef(environmentId, threadId as ThreadId));
+  const step = thread === null ? null : latestSessionStep(thread.projection);
+  if (step === null) return null;
+  return (
+    <span className="block truncate text-4xs text-muted-foreground">
+      {gt("Step {count}: {step}", { count: step.count, step: step.label })}
+    </span>
+  );
+}
+
+/**
  * Who in the team is working right now, above the composer, each with Stop: like Stop in a chat,
  * it ends that member's run (the manager's too) without stopping anyone else.
  */
 export function WorkingMembersBar({
   working,
+  environmentId,
   onStop,
   onOpen,
 }: {
   working: ReadonlyArray<WorkingMember>;
+  /** Where the members' sessions run, to show each one's latest step. */
+  environmentId?: EnvironmentId | undefined;
   onStop: (requestId: string) => void;
   /** Opens the member's live session, drawn like the chat page with its thinking and tools. */
   onOpen?: ((agentId: string) => void) | undefined;
@@ -79,6 +108,9 @@ export function WorkingMembersBar({
                         ? gt("(manager) is working…")
                         : gt("is working…")}
                   </span>
+                  {environmentId === undefined || agent.threadId === undefined ? null : (
+                    <LatestStep environmentId={environmentId} threadId={agent.threadId} />
+                  )}
                 </span>
                 {onOpen === undefined ? null : (
                   <span className="flex shrink-0 items-center gap-0.5 text-4xs text-muted-foreground">

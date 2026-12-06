@@ -9,6 +9,7 @@ import {
   applyWorkflowPreview,
   buildBrief,
   buildMemberBrief,
+  handoffRefusal,
   managerIdOf,
   memberForThread,
   parseTeamDocument,
@@ -293,12 +294,32 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
 const queued = (what: string) =>
   `${what} when your turn ends. The team chat gives queued tasks to free members and brings their replies back to you.`;
 
+/**
+ * Hand-offs are sent by the team chat when the turn ends; past the team's hand-off limit it sends
+ * none, so the caller is told now instead of reporting work that never went out.
+ */
+const handoff = Effect.fn("team.handoff")(function* (input: {
+  readonly tasks: ReadonlyArray<{ readonly to: string }>;
+}) {
+  const refusal = yield* Effect.gen(function* () {
+    const caller = yield* readCaller();
+    if (caller.caller === undefined) return null;
+    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+    const result = yield* store.get({ projectId: caller.caller.projectId });
+    const doc = parseTeamDocument(result.state);
+    if (doc === null) return null;
+    const member = memberForThread(doc, caller.caller.id);
+    if (member === null) return null;
+    return handoffRefusal(doc, member.group, member.agent.id, caller.caller.id);
+  }).pipe(Effect.orElseSucceed(() => null));
+  if (refusal !== null) return yield* invalid(refusal);
+  return {
+    message: `Queued for ${input.tasks.map((entry) => entry.to).join(", ")}; sent together when your turn ends, so end it now: at most one short line, no more tool calls. Don't read, check or hand out again; each reply comes back to you when that task is done.`,
+  };
+});
+
 const handlers = {
-  team_handoff: McpToolAccess.actsAsCaller((input) =>
-    Effect.succeed({
-      message: `Queued for ${input.tasks.map((entry) => entry.to).join(", ")}; sent together when your turn ends, so end it now: at most one short line, no more tool calls. Don't read, check or hand out again; each reply comes back to you when that task is done.`,
-    }),
-  ),
+  team_handoff: McpToolAccess.actsAsCaller(handoff),
   team_silent: McpToolAccess.actsAsCaller(() =>
     Effect.succeed({
       message: "This turn stays out of the team chat. End your turn without repeating anything.",

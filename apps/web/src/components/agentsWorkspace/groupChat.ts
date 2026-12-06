@@ -745,6 +745,35 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
   return false;
 }
 
+/** A session's latest step while it runs, for the team chat's working rows. */
+export interface SessionStep {
+  /** The step's title (a command, a file, a tool), or the tool's short name. */
+  readonly label: string;
+  /** Steps the run has taken so far. */
+  readonly count: number;
+}
+
+/**
+ * The latest tool step of the session's newest run: a long run (a two-hour merge) shows in the
+ * team chat that it is still going and what it is doing, not only "is working…".
+ */
+export function latestSessionStep(view: {
+  readonly turnItems?: ReadonlyArray<{
+    readonly runId: string | null;
+    readonly type: string;
+    readonly title?: string | null;
+    readonly toolName?: string | null;
+  }>;
+}): SessionStep | null {
+  const steps = (view.turnItems ?? []).filter((item) => TOOL_ITEMS.has(item.type));
+  const last = steps.at(-1);
+  if (last === undefined) return null;
+  const tool = (last.toolName ?? "").replace(/^.*(?:\.|__|t3-code_)/, "");
+  const label = (last.title ?? "").trim() || tool || last.type.replace(/_/g, " ");
+  const count = steps.filter((item) => item.runId === last.runId).length;
+  return { label: label.replace(/\s+/g, " "), count };
+}
+
 /** Whether the run made a team_silent call the server accepted. */
 function runIsSilent(view: SessionTurnView, runId: string): boolean {
   return silentCalls(view, runId) > 0;

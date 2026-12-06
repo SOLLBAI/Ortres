@@ -656,3 +656,41 @@ export function workflowFailureMessage(preview: WorkflowPreview): string {
 
 export type { TaskPlanItem, TeamBrief, TeamBriefTodo, TaskPlanIssue };
 export type { WorkflowEdgeKind };
+
+/** The team chat's default for how many hand-offs one user message may set off (managerPackage). */
+const DEFAULT_HANDOFF_LIMIT = 6;
+
+interface RunningRequest {
+  readonly agentId?: unknown;
+  readonly threadId?: unknown;
+  readonly status?: unknown;
+  readonly depth?: unknown;
+}
+
+/**
+ * Why a hand-off from this member's running team-chat turn would not be sent, or null when it
+ * would. The team chat refuses hand-offs past the team's hand-off limit when the turn ends; saying
+ * so here keeps the manager from telling the user work was handed out when none was.
+ */
+export function handoffRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  memberId: string,
+  threadId: string,
+): string | null {
+  const requests = Array.isArray(doc.groupRequests)
+    ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
+    : [];
+  const running = requests.filter(
+    (request) => request.status === "running" && request.agentId === memberId,
+  );
+  const request =
+    running.find((candidate) => candidate.threadId === threadId) ?? running.at(-1) ?? null;
+  if (request === null) return null;
+  const raw = (group as { readonly handoffLimit?: unknown }).handoffLimit;
+  const limit =
+    typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : DEFAULT_HANDOFF_LIMIT;
+  const depth = (typeof request.depth === "number" ? request.depth : 0) + 1;
+  if (depth <= limit) return null;
+  return `Not sent: this request already went through ${limit} hand-offs, the team's limit, so nothing was handed out and no member will get this task. Don't hand out again this turn. Tell the user in one or two lines what is done and what is left; they can reply in the team chat to carry on.`;
+}
