@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { continueTurnText, recoveryStep, resumeStoppedRequest } from "./stoppedRecovery";
+import {
+  continueTurnText,
+  recoveryStep,
+  resumeStoppedRequest,
+  shouldNudgeUnfinished,
+  unfinishedReason,
+} from "./stoppedRecovery";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -161,5 +167,52 @@ describe("getting a stopped member going again", () => {
     });
     expect(fresh).toContain("The task:\nsolve x^2 = 4");
     expect(fresh).toContain("What was done so far:\nx = 2 so far");
+  });
+});
+
+describe("a member that finished its turn with the task unfinished", () => {
+  const task =
+    "Implement GitHub issue #210 using git worktree. After completion, add, commit and push to remote branch named 'fix/issue-210'.";
+
+  it("sees a turn an unstable provider cut off", () => {
+    // From real runs: the whole answer was the first progress note, or tool-call text never run.
+    expect(unfinishedReason({ task, reply: "I'll explore the relevant source files first." })).toBe(
+      "cut off",
+    );
+    expect(
+      unfinishedReason({
+        task,
+        reply:
+          "Fix restored. Running the repo's changed-files check before committing. <parameter=think>",
+      }),
+    ).toBe("cut off");
+    expect(unfinishedReason({ task, reply: "   " })).toBe("cut off");
+  });
+
+  it("sees a task that asked for a push the reply never mentions", () => {
+    expect(unfinishedReason({ task, reply: "Implemented issue #210; the tests pass." })).toBe(
+      "not pushed",
+    );
+    expect(
+      unfinishedReason({
+        task,
+        reply: "Implemented issue #210 and pushed `fix/issue-210` at `bd0d162b`.",
+      }),
+    ).toBeNull();
+    expect(unfinishedReason({ task: "Review PR #12.", reply: "Looks good, two nits." })).toBeNull();
+  });
+
+  it("nudges only handed-out tasks, at most twice, and not after a model switch or a stop", () => {
+    expect(shouldNudgeUnfinished({ handoffTaskId: "t1" })).toBe(true);
+    expect(shouldNudgeUnfinished({ handoffTaskId: "t1", attempt: 1 })).toBe(true);
+    expect(shouldNudgeUnfinished({ handoffTaskId: "t1", attempt: 2 })).toBe(false);
+    expect(shouldNudgeUnfinished({})).toBe(false);
+    expect(shouldNudgeUnfinished({ handoffTaskId: "t1", stopRequested: true })).toBe(false);
+    expect(shouldNudgeUnfinished({ handoffTaskId: "t1", triedModels: ["a"] })).toBe(false);
+  });
+
+  it("tells a member that did not push to commit and push", () => {
+    const text = continueTurnText({ status: "not pushed", task, workSoFar: "", newSession: false });
+    expect(text).toContain("commit them and push");
   });
 });
