@@ -6,6 +6,7 @@ import {
   type TaskPlanItem,
   type TeamBrief,
   type TeamBriefTask,
+  type TeamBriefTaskQueue,
   type TeamBriefTodo,
   type TeamEdgeKind,
   type TeamMemberStatus,
@@ -80,6 +81,7 @@ export interface TeamDocumentTask {
   readonly dependsOn?: ReadonlyArray<string>;
   readonly expectedOutput?: string;
   readonly parentTodoId?: string;
+  readonly queue?: TeamBriefTaskQueue;
 }
 
 export interface TeamTaskPlanProposal {
@@ -199,6 +201,7 @@ function tasksOfTeam(doc: TeamDocument, groupId: string): ReadonlyArray<TeamBrie
       status: task.status,
       assigneeId: task.agentId,
       ...(task.parentTodoId === undefined ? {} : { parentTodoId: task.parentTodoId }),
+      ...(task.queue === undefined ? {} : { queue: task.queue }),
     }));
 }
 

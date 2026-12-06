@@ -364,6 +364,62 @@ describe("when replies to queued tasks wake the manager", () => {
   });
 });
 
+describe("the user's queue edits", () => {
+  it("reorders waiting tasks through the same ops the manager uses", () => {
+    const { state } = queue(base(), [add("a"), add("b"), add("c")]);
+    const first = applyQueueOps(state, {
+      groupId: "team",
+      managerId: "lead",
+      ops: [{ kind: "reorder", key: "c", before: "a" }],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    expect(queuedTasks(first.tasks, "team").map((task) => task.queue?.key)).toEqual([
+      "c",
+      "a",
+      "b",
+    ]);
+
+    const last = applyQueueOps(
+      { ...state, tasks: first.tasks },
+      {
+        groupId: "team",
+        managerId: "lead",
+        ops: [{ kind: "reorder", key: "c" }],
+        at: AT,
+        newId: ids(),
+        depth: 1,
+      },
+    );
+    expect(queuedTasks(last.tasks, "team").map((task) => task.queue?.key)).toEqual(["a", "b", "c"]);
+  });
+
+  it("adds, edits, sends and removes with the manager's QueueOps", () => {
+    let { state } = queue(base(), [add("a"), add("b")]);
+    state = queue(state, [
+      { kind: "edit", key: "b", task: "changed b", urgent: true, to: ["Slow"] },
+    ]).state;
+    const [urgent, second] = queuedTasks(state.tasks, "team");
+    expect(urgent?.queue?.key).toBe("b");
+    expect(urgent?.title).toBe("changed b");
+    expect(urgent?.queue?.urgent).toBe(true);
+    expect(urgent?.queue?.pool).toEqual(["slow"]);
+    expect(second?.queue?.key).toBe("a");
+
+    state = queue(state, [{ kind: "send", key: "a", to: "Fast" }]).state;
+    expect(queuedTasks(state.tasks, "team").map((task) => task.queue?.key)).toEqual(["a", "b"]);
+    expect(queuedTasks(state.tasks, "team")[0]?.queue).toMatchObject({
+      next: true,
+      urgent: true,
+      pool: ["fast"],
+    });
+
+    state = queue(state, [{ kind: "remove", key: "b" }]).state;
+    expect(queuedTasks(state.tasks, "team").map((task) => task.queue?.key)).toEqual(["a"]);
+  });
+});
+
 describe("the manager's final report", () => {
   it("lists every task's result, and merges the members' branches when they used worktrees", () => {
     const newId = ids();

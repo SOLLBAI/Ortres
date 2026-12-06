@@ -82,6 +82,7 @@ export function TeamChat({
   deputyMode,
   replyDelay,
   working,
+  queue,
   hasOlder = false,
   onLoadOlder,
 }: {
@@ -133,6 +134,13 @@ export function TeamChat({
         readonly onStopAll: () => void;
         /** Opens a member's live session to watch it think and work. */
         readonly onOpen?: ((agentId: string) => void) | undefined;
+      }
+    | undefined;
+  /** Tasks still waiting in the team's queue, with a shortcut to the Tasks tab. */
+  queue?:
+    | {
+        readonly count: number;
+        readonly onOpen: () => void;
       }
     | undefined;
 }) {
@@ -607,6 +615,19 @@ export function TeamChat({
                 />
               ),
             )}
+        {queue === undefined || queue.count === 0 ? null : (
+          <button
+            type="button"
+            onClick={queue.onOpen}
+            className="mb-2 flex w-full items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-1 text-3xs text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+          >
+            <ListChecksIcon className="size-3" />
+            {gt("{count} waiting in the queue", { count: queue.count })}
+            <span className="ml-auto font-medium">
+              <T>Open</T>
+            </span>
+          </button>
+        )}
         {working === undefined ? null : (
           <WorkingMembersBar
             working={working.members}

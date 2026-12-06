@@ -233,6 +233,17 @@ const TeamTaskSummary = Schema.Struct({
   dependsOn: Schema.optional(Schema.Array(Schema.String)),
   expectedOutput: Schema.optional(Schema.String),
   parentTodoId: Schema.optional(Schema.String),
+  queue: Schema.optional(
+    Schema.Struct({
+      groupId: Schema.String,
+      key: Schema.String,
+      pool: Schema.optional(Schema.Array(Schema.String)),
+      after: Schema.optional(Schema.Array(Schema.String)),
+      urgent: Schema.optional(Schema.Boolean),
+      review: Schema.optional(Schema.Boolean),
+      next: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 
 const TeamTodoSummary = Schema.Struct({
