@@ -28,6 +28,7 @@ import {
   updateAgentModelInWorkspace,
   type AgentModelChange,
 } from "./agentModelLock";
+import { duplicateAgent } from "./agentCopy";
 import { canAgentMessage } from "./workspaceChat";
 import {
   type AgentsWorkspaceState,
@@ -605,17 +606,7 @@ export function useAgentsWorkspace(input: {
   const duplicateAgents = useCallback((ids: ReadonlyArray<string>) => {
     setState((current) => {
       const source = current.agents.filter((agent) => ids.includes(agent.id));
-      const copies = source.map((agent) => ({
-        ...agent,
-        id: newId(),
-        name: `${agent.name} copy`,
-        parentId: null,
-        status: "idle" as const,
-        progress: 0,
-        x: agent.x + 40,
-        y: agent.y + 40,
-        createdAt: nowIso(),
-      }));
+      const copies = source.map((agent) => duplicateAgent(agent));
       return { ...current, agents: [...current.agents, ...copies], updatedAt: nowIso() };
     });
   }, []);
