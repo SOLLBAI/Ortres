@@ -39,9 +39,10 @@ const CONDITIONS: ReadonlyArray<WorkflowEdgeCondition> = [
   "approval",
 ];
 const HEADER = /^(flowchart|graph)\b/i;
-// id, optional shape with label: A, A[Label], A(Label), A{Label}, A([Label]), A[[Label]], A((Label))
+// id, optional shape with label: A, A[Label], A(Label), A{Label}, A([Label]), A[[Label]], A((Label)).
+// A quoted label may hold any character except a quote, including ()[]{}.
 const NODE =
-  /^([A-Za-z0-9_][\w-]*)\s*(?:(\[\[|\(\(|\(\[|\[|\(|\{)\s*"?([^\])}"]*?)"?\s*(?:\]\]|\)\)|\]\)|\]|\)|\}))?$/;
+  /^([A-Za-z0-9_][\w-]*)\s*(?:(?:\[\[|\(\(|\(\[|\[|\(|\{)\s*(?:"([^"]*)"|([^\])}"]*?))\s*(?:\]\]|\)\)|\]\)|\]|\)|\}))?$/;
 // arrows, optionally with an inline label: -->, <-->, ---, -- label -->, -->|label|, and the
 // older -.-> and ==> styles
 const ARROW =
@@ -82,7 +83,7 @@ function parseNode(raw: string, nodes: Map<string, WorkflowNode>): string | null
   const match = NODE.exec(raw.trim());
   if (match === null) return null;
   const id = match[1]!;
-  const label = match[3]?.trim();
+  const label = (match[2] ?? match[3])?.trim();
   const existing = nodes.get(id);
   if (existing === undefined || (label && existing.label === existing.id)) {
     nodes.set(id, { id, label: label || existing?.label || id });
@@ -260,13 +261,22 @@ function isUserNode(node: WorkflowNode): boolean {
   return USER_NAMES.has(label) || USER_NAMES.has(node.id.trim().toLowerCase().replace(/_/g, " "));
 }
 
-/** Matches parsed nodes to the team's agents: by id first, then by name, ignoring case. */
+/** Matches parsed nodes to the team's agents: by exported id first, then by a unique name. */
 export function planMermaidWorkflow(
   source: string,
   agents: ReadonlyArray<{ readonly id: string; readonly name: string }>,
 ): MermaidWorkflowPlan {
   const parsed = parseWorkflowMermaid(source);
-  const byName = new Map(agents.map((agent) => [agent.name.trim().toLowerCase(), agent.id]));
+  const byName = new Map<string, string>();
+  const duplicateNames = new Set<string>();
+  for (const agent of agents) {
+    const key = agent.name.trim().toLowerCase();
+    if (byName.has(key)) duplicateNames.add(key);
+    else byName.set(key, agent.id);
+  }
+  /** A name maps to an agent only while it is unique in the team. */
+  const uniqueByName = (name: string): string | undefined =>
+    duplicateNames.has(name) ? undefined : byName.get(name);
   const byId = new Set(agents.map((agent) => agent.id));
   const used = new Set<string>();
   const exportIds = new Map(agents.map((agent) => [mermaidId(agent, used), agent.id]));
@@ -275,12 +285,13 @@ export function planMermaidWorkflow(
   const userNodes = new Set<string>();
   for (const node of parsed.nodes) {
     const label = node.label.trim().toLowerCase();
-    const agentId = byId.has(node.id)
-      ? node.id
-      : (byName.get(label) ??
-        byName.get(withoutNote(label)) ??
-        byName.get(node.id.trim().toLowerCase()) ??
-        exportIds.get(node.id));
+    const agentId =
+      exportIds.get(node.id) ??
+      (byId.has(node.id)
+        ? node.id
+        : (uniqueByName(label) ??
+          uniqueByName(withoutNote(label)) ??
+          uniqueByName(node.id.trim().toLowerCase())));
     if (agentId !== undefined) matched.set(node.id, agentId);
     // The user leads the team from the chat; a node for them is not a member to create.
     else if (isUserNode(node)) userNodes.add(node.id);
