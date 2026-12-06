@@ -68,6 +68,7 @@ import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
+import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import {
@@ -838,6 +839,14 @@ function AgentsWorkspaceLayout() {
                           }
                         : undefined
                     }
+                    queue={
+                      isGroup && activeGroup !== null
+                        ? {
+                            count: queuedTasks(visibleState.tasks, activeGroup.id).length,
+                            onOpen: () => setMiddleTab("tasks"),
+                          }
+                        : undefined
+                    }
                     deputyMode={
                       isGroup && activeGroup?.ownerIsUser === true && !isDeleted
                         ? {
@@ -876,6 +885,12 @@ function AgentsWorkspaceLayout() {
                       members={members}
                       deputyName={leader?.name ?? null}
                       onSendTask={sendTeamTask}
+                      managerId={leader?.id ?? null}
+                      onQueueOps={
+                        isDeleted || activeGroup === null
+                          ? undefined
+                          : (ops) => void workspace.editTaskQueue(activeGroup.id, ops)
+                      }
                       readOnly={isDeleted}
                     />
                   </>

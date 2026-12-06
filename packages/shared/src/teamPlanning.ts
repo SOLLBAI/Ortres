@@ -33,6 +33,16 @@ export interface TeamBriefEdge {
   readonly maxLoops?: number;
 }
 
+export interface TeamBriefTaskQueue {
+  readonly groupId: string;
+  readonly key: string;
+  readonly pool?: ReadonlyArray<string>;
+  readonly after?: ReadonlyArray<string>;
+  readonly urgent?: boolean;
+  readonly review?: boolean;
+  readonly next?: boolean;
+}
+
 export interface TeamBriefTask {
   readonly id: string;
   readonly title: string;
@@ -40,6 +50,8 @@ export interface TeamBriefTask {
   readonly assigneeId: string;
   /** Links the team task to a project backlog/todo item. */
   readonly parentTodoId?: string;
+  /** Set while the task waits in the team's shared queue. */
+  readonly queue?: TeamBriefTaskQueue;
 }
 
 export interface TeamBriefTodo {

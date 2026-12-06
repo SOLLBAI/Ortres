@@ -1,5 +1,7 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronDownIcon,
   CircleCheckIcon,
   CircleSlashIcon,
@@ -7,18 +9,21 @@ import {
   ClockIcon,
   ListChecksIcon,
   LoaderCircleIcon,
+  PlusIcon,
   SendIcon,
+  StarIcon,
+  Trash2Icon,
 } from "lucide-react";
-import { useState, type ComponentType } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { AgentAvatar, SegmentedTabs } from "./WorkspaceChrome";
-import { isWaitingInQueue } from "./taskQueue";
+import { isWaitingInQueue, orderWaiting, type QueueOp } from "./taskQueue";
 import type { WorkspaceAgent, WorkspaceTask } from "./types";
 
 type Status = WorkspaceTask["status"];
-type Filter = "all" | "active" | "finished";
+type Filter = "all" | "queue" | "active" | "finished";
 
 /** Sections top to bottom: what is moving first, finished work last. */
 const STATUS_ORDER: ReadonlyArray<Status> = ["running", "queued", "stopped", "failed", "completed"];
@@ -47,7 +52,9 @@ const STATUS_TONE: Readonly<Record<Status, string>> = {
   completed: "text-success-foreground",
 };
 
-const isActive = (task: WorkspaceTask) => task.status === "running" || task.status === "queued";
+const isWaiting = (task: WorkspaceTask) => task.status === "queued";
+const isActive = (task: WorkspaceTask) => task.status === "running";
+const isFinished = (task: WorkspaceTask) => task.status === "completed" || task.status === "failed";
 
 function formatTime(value: string | null): string {
   if (value === null) return "";
@@ -66,6 +73,8 @@ export function TeamTasksPanel({
   members,
   deputyName,
   onSendTask,
+  onQueueOps,
+  managerId = null,
   readOnly = false,
 }: {
   tasks: ReadonlyArray<WorkspaceTask>;
@@ -73,6 +82,10 @@ export function TeamTasksPanel({
   deputyName: string | null;
   /** Sends a waiting task to its member's session. */
   onSendTask: (task: WorkspaceTask) => void;
+  /** The user's queue edits; the same QueueOps the manager's tools apply. */
+  onQueueOps?: ((ops: ReadonlyArray<QueueOp>) => void) | undefined;
+  /** The team's manager; it does not take queue tasks. */
+  managerId?: string | null;
   readOnly?: boolean;
 }) {
   const gt = useGT();
@@ -105,11 +118,26 @@ export function TeamTasksPanel({
   const owners = members.filter((member) => assigned.some((task) => task.agentId === member.id));
   const done = assigned.filter((task) => task.status === "completed").length;
   const active = assigned.filter(isActive).length;
-  const shown = assigned.filter(
+  const waiting = assigned.filter(isWaiting).length;
+  const finished = assigned.filter(isFinished).length;
+  const filtered = assigned.filter(
     (task) =>
       (memberId === null || task.agentId === memberId) &&
-      (filter === "all" || (filter === "active") === isActive(task)),
+      (filter === "all" ||
+        (filter === "queue" && isWaiting(task)) ||
+        (filter === "active" && isActive(task)) ||
+        (filter === "finished" && isFinished(task))),
   );
+  // The Queue tab lists tasks in the order they will be given out; the Tasks tab keeps its
+  // status sections. A queued task from before queues existed goes after the managed ones.
+  const shown =
+    filter === "queue"
+      ? [
+          ...orderWaiting(filtered),
+          ...filtered.filter((task) => isWaiting(task) && !isWaitingInQueue(task)),
+        ]
+      : filtered;
+  const waitingForTeam = orderWaiting(assigned);
 
   return (
     <div
@@ -140,11 +168,18 @@ export function TeamTasksPanel({
             onChange={setFilter}
             tabs={[
               { id: "all", label: gt("All"), badge: assigned.length },
+              { id: "queue", label: gt("Queue"), badge: waiting },
               { id: "active", label: gt("Active"), badge: active },
-              { id: "finished", label: gt("Finished"), badge: assigned.length - active },
+              { id: "finished", label: gt("Finished"), badge: finished },
             ]}
           />
         </div>
+        {filter === "queue" && !readOnly && onQueueOps !== undefined ? (
+          <QueueAddForm
+            members={members.filter((member) => member.id !== managerId)}
+            onSubmit={onQueueOps}
+          />
+        ) : null}
         {owners.length > 1 ? (
           // Pick a member to see only their tasks; pick them again to see everyone's.
           <div className="flex flex-wrap items-center gap-1">
@@ -183,7 +218,11 @@ export function TeamTasksPanel({
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
         {shown.length === 0 ? (
           <p className="py-8 text-center text-3xs text-muted-foreground">
-            <T>No tasks match this filter.</T>
+            {filter === "queue" ? (
+              <T>Nothing is waiting in the queue.</T>
+            ) : (
+              <T>No tasks match this filter.</T>
+            )}
           </p>
         ) : (
           STATUS_ORDER.map((status) => {
@@ -215,6 +254,18 @@ export function TeamTasksPanel({
                       onSend={
                         readOnly || isWaitingInQueue(task) ? undefined : () => onSendTask(task)
                       }
+                      queueControls={
+                        onQueueOps === undefined ||
+                        readOnly ||
+                        !isWaitingInQueue(task) ? undefined : (
+                          <QueueControls
+                            task={task}
+                            queue={waitingForTeam}
+                            members={members.filter((member) => member.id !== managerId)}
+                            onOps={onQueueOps}
+                          />
+                        )
+                      }
                     />
                   ))}
                 </ul>
@@ -234,6 +285,7 @@ function TaskCard({
   from,
   dependsOnTitles,
   onSend,
+  queueControls,
 }: {
   task: WorkspaceTask;
   owner: WorkspaceAgent | null;
@@ -242,6 +294,8 @@ function TaskCard({
   from: WorkspaceAgent | null;
   dependsOnTitles: ReadonlyArray<string>;
   onSend: (() => void) | undefined;
+  /** The user's edit buttons for a task still waiting in the queue. */
+  queueControls?: ReactNode;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -325,6 +379,7 @@ function TaskCard({
           </Button>
         ) : null}
       </div>
+      {queueControls}
       {finished && result.length > 0 ? (
         // What the member answered, folded to a few lines until opened.
         <div className="mt-2 ps-6.5">
@@ -372,5 +427,225 @@ function TaskCard({
         </div>
       ) : null}
     </li>
+  );
+}
+
+const queueKeyFromTitle = (title: string) => {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+  return slug === "" ? "task" : slug;
+};
+
+/** Adds one task to the team's queue, with the manager's key/after semantics. */
+function QueueAddForm({
+  members,
+  onSubmit,
+}: {
+  members: ReadonlyArray<WorkspaceAgent>;
+  onSubmit: (ops: ReadonlyArray<QueueOp>) => void;
+}) {
+  const gt = useGT();
+  const [key, setKey] = useState("");
+  const [title, setTitle] = useState("");
+  const [memberId, setMemberId] = useState("");
+  const [urgent, setUrgent] = useState(false);
+  const [after, setAfter] = useState("");
+  const member = members.find((candidate) => candidate.id === memberId);
+  const afterKeys = after
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value !== "");
+  return (
+    <form
+      className="flex flex-wrap items-center gap-1.5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const task = title.trim();
+        if (task === "") return;
+        onSubmit([
+          {
+            kind: "add",
+            key: key.trim() === "" ? queueKeyFromTitle(task) : key.trim(),
+            task,
+            ...(member === undefined ? {} : { to: [member.name] }),
+            ...(urgent ? { urgent: true } : {}),
+            ...(afterKeys.length === 0 ? {} : { after: afterKeys }),
+          },
+        ]);
+        setKey("");
+        setTitle("");
+        setAfter("");
+        setUrgent(false);
+      }}
+    >
+      <input
+        aria-label={gt("Queue key")}
+        className="h-6 w-24 rounded-md border border-border bg-background px-1.5 text-3xs"
+        placeholder={gt("key")}
+        value={key}
+        onChange={(event) => setKey(event.target.value)}
+      />
+      <input
+        aria-label={gt("Queue task")}
+        className="h-6 min-w-40 flex-1 rounded-md border border-border bg-background px-1.5 text-3xs"
+        placeholder={gt("What should a member do?")}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+      />
+      <select
+        aria-label={gt("Queue member pool")}
+        className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
+        value={memberId}
+        onChange={(event) => setMemberId(event.target.value)}
+      >
+        <option value="">{gt("Any member")}</option>
+        {members.map((option) => (
+          <option key={option.id} value={option.id}>
+            @{option.name}
+          </option>
+        ))}
+      </select>
+      <input
+        aria-label={gt("Queue after keys")}
+        className="h-6 w-28 rounded-md border border-border bg-background px-1.5 text-3xs"
+        placeholder={gt("after keys")}
+        value={after}
+        onChange={(event) => setAfter(event.target.value)}
+      />
+      <label className="flex items-center gap-1 text-3xs text-muted-foreground">
+        <input
+          type="checkbox"
+          checked={urgent}
+          onChange={(event) => setUrgent(event.target.checked)}
+        />
+        <T>Urgent</T>
+      </label>
+      <Button type="submit" size="xs" variant="outline" disabled={title.trim() === ""}>
+        <PlusIcon className="size-3" />
+        <T>Add</T>
+      </Button>
+    </form>
+  );
+}
+
+/** Move, mark, restrict, send or remove a task still waiting in the queue. */
+function QueueControls({
+  task,
+  queue,
+  members,
+  onOps,
+}: {
+  task: WorkspaceTask;
+  queue: ReadonlyArray<WorkspaceTask>;
+  members: ReadonlyArray<WorkspaceAgent>;
+  onOps: (ops: ReadonlyArray<QueueOp>) => void;
+}) {
+  const gt = useGT();
+  const key = task.queue?.key ?? "";
+  const rankKey = (candidate: WorkspaceTask) =>
+    `${candidate.queue?.next === true ? 0 : 1}:${candidate.queue?.urgent === true ? 0 : 1}`;
+  // Urgent (and "next") tasks always sort first, so moving happens among peers of that rank.
+  const peers = queue.filter((candidate) => rankKey(candidate) === rankKey(task));
+  const index = peers.findIndex((candidate) => candidate.id === task.id);
+  const before = index > 0 ? peers[index - 1]?.queue?.key : undefined;
+  const afterNext = index >= 0 ? peers[index + 2]?.queue?.key : undefined;
+  const pool = task.queue?.pool?.[0];
+  const [sendTo, setSendTo] = useState(members[0]?.id ?? "");
+  const sendMember = members.find((candidate) => candidate.id === sendTo);
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1 ps-6.5 text-4xs">
+      <Button
+        size="xs"
+        variant="ghost"
+        aria-label={gt("Move {key} up", { key })}
+        disabled={before === undefined}
+        onClick={() => onOps([{ kind: "reorder", key, before: before! }])}
+      >
+        <ArrowUpIcon className="size-3" />
+      </Button>
+      <Button
+        size="xs"
+        variant="ghost"
+        aria-label={gt("Move {key} down", { key })}
+        disabled={index < 0 || index === peers.length - 1}
+        onClick={() =>
+          onOps([
+            afterNext === undefined
+              ? { kind: "reorder", key }
+              : { kind: "reorder", key, before: afterNext },
+          ])
+        }
+      >
+        <ArrowDownIcon className="size-3" />
+      </Button>
+      <Button
+        size="xs"
+        variant="ghost"
+        aria-pressed={task.queue?.urgent === true}
+        aria-label={gt("Make {key} urgent", { key })}
+        onClick={() => onOps([{ kind: "edit", key, urgent: task.queue?.urgent !== true }])}
+      >
+        <StarIcon className={cn("size-3", task.queue?.urgent === true && "fill-current")} />
+      </Button>
+      <select
+        aria-label={gt("Who may take {key}", { key })}
+        className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
+        value={pool ?? ""}
+        onChange={(event) => {
+          const member = members.find((candidate) => candidate.id === event.target.value);
+          onOps([
+            {
+              kind: "edit",
+              key,
+              to: member === undefined ? [] : [member.name],
+            },
+          ]);
+        }}
+      >
+        <option value="">{gt("Any member")}</option>
+        {members.map((member) => (
+          <option key={member.id} value={member.id}>
+            @{member.name}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label={gt("Send {key} now to", { key })}
+        className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
+        value={sendTo}
+        onChange={(event) => setSendTo(event.target.value)}
+      >
+        {members.map((member) => (
+          <option key={member.id} value={member.id}>
+            @{member.name}
+          </option>
+        ))}
+      </select>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={sendMember === undefined}
+        aria-label={gt("Send {key} now", { key })}
+        onClick={() => {
+          if (sendMember !== undefined) {
+            onOps([{ kind: "send", key, to: sendMember.name }]);
+          }
+        }}
+      >
+        <SendIcon className="size-3" />
+        <T>Send now</T>
+      </Button>
+      <Button
+        size="xs"
+        variant="ghost"
+        aria-label={gt("Remove {key} from the queue", { key })}
+        onClick={() => onOps([{ kind: "remove", key }])}
+      >
+        <Trash2Icon className="size-3" />
+      </Button>
+    </div>
   );
 }

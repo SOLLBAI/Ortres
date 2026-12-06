@@ -85,6 +85,7 @@ import {
 } from "./workflowEdits";
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import {
+  applyQueueOps,
   managerWakes,
   queueDispatch,
   queuedTaskText,
@@ -1274,6 +1275,34 @@ export function useAgentsWorkspace(input: {
     [sendGroupRequest],
   );
 
+  /**
+   * The user's own queue edits, through the same QueueOps the manager's tools apply: add, edit,
+   * reorder, remove and send now. A task a member already took is left alone.
+   */
+  const editTaskQueue = useCallback(
+    (groupId: string, ops: ReadonlyArray<QueueOp>): ReadonlyArray<string> => {
+      const current = stateRef.current;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
+      if (group === undefined || group.deputyId == null || isGroupDeleted(group)) return [];
+      const result = applyQueueOps(current, {
+        groupId,
+        managerId: group.deputyId,
+        ops,
+        at: nowIso(),
+        newId,
+        depth: 1,
+      });
+      if (result.tasks !== current.tasks) {
+        const next = { ...current, tasks: result.tasks, updatedAt: nowIso() };
+        stateRef.current = next;
+        setState(next);
+        dispatchQueue(groupId);
+      }
+      return result.notes;
+    },
+    [dispatchQueue],
+  );
+
   // Tasks left in a queue by a reload go out to whoever is free.
   useEffect(() => {
     for (const group of stateRef.current.groups) dispatchQueue(group.id);
@@ -1714,6 +1743,7 @@ export function useAgentsWorkspace(input: {
     addConversationMessage,
     sendGroupRequest,
     queueGroupMessage,
+    editTaskQueue,
     flushGroupBatches,
     unsendGroupMessage,
     settleGroupSessionRequest,
