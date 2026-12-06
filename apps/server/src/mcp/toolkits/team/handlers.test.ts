@@ -256,6 +256,59 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("does not apply a workflow while another member works", () =>
+    Effect.gen(function* () {
+      const initial = doc();
+      const harness = yield* makeHarness({
+        ...initial,
+        agents: initial.agents.map((agent) =>
+          agent.id === "w" ? { ...agent, status: "running" as const } : agent,
+        ),
+      });
+      const result = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: "flowchart LR\n m -->|delegates| o",
+      });
+      expect(result).toMatchObject({ code: "invalid_request" });
+      expect((result as unknown as { message: string }).message).toContain("working");
+      expect((yield* harness.read()).edges).toHaveLength(1);
+    }),
+  );
+
+  it.effect("lets the manager apply while only its own turn runs", () =>
+    Effect.gen(function* () {
+      const initial = doc();
+      const harness = yield* makeHarness({
+        ...initial,
+        agents: initial.agents.map((agent) =>
+          agent.id === "m" ? { ...agent, status: "running" as const } : agent,
+        ),
+      });
+      const result = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: "flowchart LR\n m -->|delegates| o",
+      });
+      expect(result).toMatchObject({ status: "applied" });
+    }),
+  );
+
+  it.effect("an approval proposal says it replaces member prompts", () =>
+    Effect.gen(function* () {
+      const initial = doc();
+      const harness = yield* makeHarness({
+        ...initial,
+        groups: initial.groups.map((group) => ({ ...group, requireApproval: true })),
+      });
+      const result = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: `flowchart LR
+          m -->|delegates| w
+          %% prompt w: Answer in one line.`,
+      });
+      expect(result).toMatchObject({ status: "pending_approval" });
+      const stored = yield* harness.read();
+      expect(stored.proposals?.[0]?.summary).toContain("member prompt");
+      expect(stored.agents.find((agent) => agent.id === "w")?.instructions).toBe("");
+    }),
+  );
+
   it.effect("a non-member thread cannot read a team", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

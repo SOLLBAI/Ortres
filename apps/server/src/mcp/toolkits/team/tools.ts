@@ -378,10 +378,10 @@ const TeamWorkflowDesignTool = Tool.make("t3_team_workflow_design", {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
+export const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
   ...shared,
   description:
-    "Manager only: validate and apply a Mermaid workflow to the team in one step. Invalid code returns its issues and changes nothing. Valid code replaces the team's links atomically; a retry does not duplicate edges. When the team requires approval, the workflow is stored as a proposal for the user instead.",
+    "Manager only: validate and apply a Mermaid workflow to the team in one step. This replaces the team's links, and also sets each listed member's parent (who they report to), canvas position, and system prompt when the code carries a `%% prompt <member>: <text>` line; prompt changes replace what that member is told. Invalid code returns its issues and changes nothing. Valid code applies atomically; a retry does not duplicate edges. When the team requires approval, the workflow is stored as a proposal that shows the prompt and link changes for the user to approve. Applying waits while another team member works.",
   parameters: Schema.Struct({
     ...teamTarget,
     mermaid: TrimmedNonEmptyString,
