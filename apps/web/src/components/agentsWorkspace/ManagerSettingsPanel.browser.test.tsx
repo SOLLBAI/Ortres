@@ -26,6 +26,7 @@ it("shows the manager's built-in rules and lets the team change its settings", a
   await expect
     .element(page.getByRole("radio", { name: "Up to 6" }))
     .toHaveAttribute("aria-checked", "true");
+  await expect.element(page.getByRole("radiogroup", { name: "Rounds" })).toBeVisible();
 
   await userEvent.click(page.getByRole("radio", { name: "Up to 3" }));
   expect(onChange).toHaveBeenLastCalledWith({ handoffLimit: 3 });

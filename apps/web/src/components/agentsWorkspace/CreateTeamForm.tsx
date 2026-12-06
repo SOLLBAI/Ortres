@@ -38,7 +38,7 @@ function managerSummary(manager: ManagerSettings, gt: ReturnType<typeof useGT>) 
       : manager.decidePolicy === "ask"
         ? gt("works independently")
         : gt("asks when unsure");
-  return gt("{policy} · up to {count} hand-offs · {worktrees}", {
+  return gt("{policy} · up to {count} rounds · {worktrees}", {
     policy,
     count: manager.handoffLimit,
     worktrees: manager.memberWorktrees ? gt("own git worktrees") : gt("shared working tree"),

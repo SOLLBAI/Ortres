@@ -21,7 +21,7 @@ export interface ManagerSettings {
   readonly decidePolicy: DeputyDecisionPolicy;
   /** Seconds the team waits after the user's last message before answering. */
   readonly replyDelaySeconds: number;
-  /** How many hand-offs one user message may set off before the team stops. */
+  /** How many rounds of hand-offs one user message may start before the team stops. */
   readonly handoffLimit: number;
   /** When a member stops before finishing, its work so far goes to the manager to hand on. */
   readonly takeOverStopped: boolean;

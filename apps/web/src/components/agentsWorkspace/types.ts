@@ -98,7 +98,7 @@ export interface WorkspaceGroup {
   readonly decidePolicy?: DeputyDecisionPolicy;
   /** Seconds the team waits after your last message before sending; 0 sends right away. */
   readonly replyDelaySeconds?: number;
-  /** How many hand-offs one user message may set off (see managerPackage). */
+  /** How many rounds of hand-offs one user message may start (the team's round limit). */
   readonly handoffLimit?: number;
   /** A member that stops before finishing hands its work so far to the manager. */
   readonly takeOverStopped?: boolean;
@@ -140,7 +140,7 @@ export interface WorkspaceTask {
   readonly workSoFar?: string;
   /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
   readonly assignedBy?: string;
-  /** How many hand-offs deep this task is from the user's message (the team's hand-off limit). */
+  /** How many rounds deep this task is from the user's message (the team's round limit). */
   readonly depth?: number;
   /** The task the assigner was itself working on when it handed this out; replies go up it. */
   readonly parentTaskId?: string;
