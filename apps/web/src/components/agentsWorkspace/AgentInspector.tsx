@@ -13,7 +13,7 @@ import { AvatarPicker } from "./AvatarPicker";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import type { InspectorTab } from "./useAgentsWorkspace";
-import type { ProviderOption } from "./agentForm";
+import { providerSwitchPatch, type ProviderOption } from "./agentForm";
 import { ModelPicker } from "./ModelPicker";
 
 interface AgentInspectorProps {
@@ -320,12 +320,8 @@ export function AgentInspector(props: AgentInspectorProps) {
                   value={agent.providerInstanceId}
                   onValueChange={(value) => {
                     if (value === null) return;
-                    const next = props.providerOptions.find((option) => option.id === value);
-                    props.onUpdate({
-                      providerInstanceId: value,
-                      providerLabel: next?.label ?? agent.providerLabel,
-                      model: next?.models[0]?.slug ?? agent.model,
-                    });
+                    const patch = providerSwitchPatch(agent, value, props.providerOptions);
+                    if (patch !== null) props.onUpdate(patch);
                   }}
                 >
                   <SelectTrigger size="sm">
@@ -344,7 +340,7 @@ export function AgentInspector(props: AgentInspectorProps) {
                 <ModelPicker
                   models={provider?.models ?? []}
                   value={agent.model}
-                  placeholder={gt("Model ID")}
+                  placeholder={gt("Choose a model.")}
                   onChange={(model) => props.onUpdate({ model })}
                 />
               </Field>

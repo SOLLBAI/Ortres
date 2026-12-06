@@ -30,6 +30,7 @@ import {
   agentPatchFromDraft,
   buildAgentFromDraft,
   initialAgentDraft,
+  providerSwitchPatch,
   type AgentDraft,
 } from "./agentForm";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
@@ -531,12 +532,8 @@ export function CreateWorkspaceFrame({
                       value={draft.providerInstanceId}
                       onValueChange={(value) => {
                         if (value === null) return;
-                        const option = providerOptions.find((candidate) => candidate.id === value);
-                        update({
-                          providerInstanceId: value,
-                          providerLabel: option?.label ?? value,
-                          model: option?.models[0]?.slug ?? "",
-                        });
+                        const patch = providerSwitchPatch(draft, value, providerOptions);
+                        if (patch !== null) update(patch);
                       }}
                     >
                       <SelectTrigger size="sm">
@@ -568,7 +565,7 @@ export function CreateWorkspaceFrame({
                           ?.models ?? []
                       }
                       value={draft.model}
-                      placeholder={gt("Model ID")}
+                      placeholder={gt("Choose a model.")}
                       onChange={(model) => update({ model })}
                     />
                     {issues.includes("model") ? (
