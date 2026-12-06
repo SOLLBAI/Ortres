@@ -68,6 +68,7 @@ import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
+import { restoreRemovedAgent } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
@@ -82,6 +83,8 @@ import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspa
 
 type MiddleTab = "chat" | "workflow" | "tasks" | "activity";
 type MobilePane = "list" | "chat";
+
+const AGENT_UNDO_TTL_MS = 60 * 60 * 1000;
 
 const TASK_COLUMNS = [
   ["queued", msg("Queued")],
@@ -164,6 +167,12 @@ function AgentsWorkspaceLayout() {
   /** The team's workflow as it was when the designer opened, for Save / Cancel. */
   const [designerSnapshot, setDesignerSnapshot] = useState<WorkflowSnapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  /** The standalone agent just deleted, with the workspace it was in, for the undo window. */
+  const [agentUndo, setAgentUndo] = useState<{
+    agent: WorkspaceAgent;
+    before: AgentsWorkspaceState;
+    expiresAt: number;
+  } | null>(null);
   /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
   const applyTeamMermaid = (code: string) => {
     if (activeGroup === null || isGroupDeleted(activeGroup)) return;
@@ -474,11 +483,29 @@ function AgentsWorkspaceLayout() {
       },
     ) ?? false);
     if (!confirmed) return;
+    const before = state;
     workspace.removeAgents([candidate.id]);
+    setAgentUndo({ agent: candidate, before, expiresAt: Date.now() + AGENT_UNDO_TTL_MS });
     if (conversation?.kind === "agent" && conversation.id === candidate.id) {
       selectConversation(null);
     }
   };
+
+  const undoDeleteAgent = () => {
+    if (agentUndo === null) return;
+    const { agent, before } = agentUndo;
+    workspace.setState((current) => restoreRemovedAgent(current, before, agent.id));
+    setAgentUndo(null);
+  };
+
+  useEffect(() => {
+    if (agentUndo === null) return;
+    const timer = setTimeout(
+      () => setAgentUndo(null),
+      Math.max(0, agentUndo.expiresAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [agentUndo]);
 
   /** Sends a task the deputy handed out to its member's session, as a team-chat request. */
   const sendTeamTask = (task: WorkspaceTask) => {
@@ -724,8 +751,7 @@ function AgentsWorkspaceLayout() {
                             if (activeGroup !== null) {
                               setDeleteTarget({ id: activeGroup.id, name: activeGroup.name });
                             } else if (agent !== null) {
-                              workspace.removeAgents([agent.id]);
-                              selectConversation(null);
+                              void deleteAgent(agent);
                             }
                           }}
                         >
@@ -959,8 +985,8 @@ function AgentsWorkspaceLayout() {
                 onRemoveFromTeam={isGroup ? (id) => workspace.removeAgentFromTeam(id) : undefined}
                 onDelete={(id) => {
                   if (isDeleted) return;
-                  workspace.removeAgents([id]);
-                  selectConversation(null);
+                  const candidate = state.agents.find((member) => member.id === id);
+                  if (candidate !== undefined) void deleteAgent(candidate);
                 }}
               />
             </div>
@@ -1022,6 +1048,18 @@ function AgentsWorkspaceLayout() {
             }}
           />
         </>
+      ) : null}
+      {agentUndo !== null ? (
+        <div
+          role="status"
+          className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-lg"
+        >
+          <span className="font-medium">{agentUndo.agent.name}</span>
+          <Button size="sm" variant="secondary" onClick={undoDeleteAgent}>
+            <Undo2Icon className="size-3.5" />
+            <T>Undo deletion</T>
+          </Button>
+        </div>
       ) : null}
       <DeleteTeamDialog
         open={deleteTarget !== null}
