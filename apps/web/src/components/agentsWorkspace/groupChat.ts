@@ -813,10 +813,10 @@ function runIsSilent(view: SessionTurnView, runId: string): boolean {
   return silentCalls(view, runId) > 0;
 }
 
-// From a real run: a manager called team_silent, wrote the same line, and called it again, 42
-// times in 30 minutes, because its harness gives the model another step after every tool call.
-// A second call means the turn is over, so the team chat ends it.
-const SILENT_LOOP = 2;
+// Harnesses give the model another step after each tool call: managers repeated their note and
+// called team_silent again, 42 times in one run and 1-5 minutes per wake in others. The first
+// call ends the turn; the server holds its answer meanwhile.
+const SILENT_LOOP = 1;
 // From another run: a manager handed out five issues, then read all six again and handed them
 // out again, four times in 16 minutes; nothing went out, since hand-offs wait for the turn's end.
 
