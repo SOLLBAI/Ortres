@@ -48,6 +48,7 @@ import { agentRemovalBlock, type RemoveAgentFromTeamBlock } from "./teamWorkspac
 import { teamStatus } from "./workspaceChat";
 
 type OverviewTab = "members" | "workflow" | "manager";
+export type { OverviewTab };
 
 const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
   delegation: msg("Delegation"),
@@ -165,6 +166,8 @@ export function TeamOverview({
   onDelete,
   readOnly = false,
   onUndoDelete,
+  tab: controlledTab,
+  onTabChange,
 }: {
   group: WorkspaceGroup | null;
   agent: WorkspaceAgent | null;
@@ -178,6 +181,9 @@ export function TeamOverview({
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
   inspectorTab: InspectorTab;
   inspectorAgent: WorkspaceAgent | null;
+  /** Which team section is open; the page controls it so Settings can open the manager tab. */
+  tab?: OverviewTab | undefined;
+  onTabChange?: ((tab: OverviewTab) => void) | undefined;
   onClose: () => void;
   onSetInspectorTab: (tab: InspectorTab) => void;
   onUpdateAgent: (id: string, patch: Partial<WorkspaceAgent>) => void;
@@ -214,7 +220,9 @@ export function TeamOverview({
       if (confirmed) onRemoveFromTeam?.(member.id);
     });
   };
-  const [tab, setTab] = useState<OverviewTab>("members");
+  const [localTab, setLocalTab] = useState<OverviewTab>("members");
+  const tab = controlledTab ?? localTab;
+  const setTab = onTabChange ?? setLocalTab;
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailAgentId, setDetailAgentId] = useState<string | null>(null);

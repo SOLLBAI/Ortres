@@ -55,7 +55,7 @@ import {
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
 import { workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
-import { TeamOverview } from "./TeamOverview";
+import { TeamOverview, type OverviewTab } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
 import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
 import { TeamProposalsPanel } from "./TeamProposalsPanel";
@@ -267,6 +267,7 @@ function AgentsWorkspaceLayout() {
         };
   const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
   const [overviewPreference, setOverviewPreference] = useState<boolean | null>(null);
+  const [overviewTab, setOverviewTab] = useState<OverviewTab>("members");
   const overviewOpen = overviewPreference ?? isWide;
 
   const agent =
@@ -694,7 +695,10 @@ function AgentsWorkspaceLayout() {
                   aria-pressed={overviewOpen}
                   size="icon-sm"
                   variant="ghost"
-                  onClick={() => setOverviewPreference(!overviewOpen)}
+                  onClick={() => {
+                    setOverviewPreference(!overviewOpen);
+                    if (isGroup) setOverviewTab("members");
+                  }}
                 >
                   <UsersIcon className="size-4" />
                 </Button>
@@ -702,7 +706,13 @@ function AgentsWorkspaceLayout() {
                   aria-label={gt("Settings")}
                   size="icon-sm"
                   variant="ghost"
-                  onClick={() => setOverviewPreference(true)}
+                  onClick={() => {
+                    setOverviewPreference(true);
+                    // A team you lead has its AI manager to set up; another team sets its workflow.
+                    if (isGroup) {
+                      setOverviewTab(activeGroup?.ownerIsUser === true ? "manager" : "workflow");
+                    }
+                  }}
                 >
                   <Settings2Icon className="size-4" />
                 </Button>
@@ -968,6 +978,8 @@ function AgentsWorkspaceLayout() {
                 marketplaceItems={marketplace.items}
                 inspectorTab={workspace.inspectorTab}
                 inspectorAgent={isGroup ? leader : agent}
+                tab={overviewTab}
+                onTabChange={setOverviewTab}
                 readOnly={isDeleted}
                 onUndoDelete={
                   isDeleted && activeGroup !== null && !deletedExpired
