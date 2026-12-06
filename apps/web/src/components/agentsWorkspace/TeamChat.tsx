@@ -20,7 +20,7 @@ import {
   SmileIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import ChatMarkdown from "../ChatMarkdown";
 
@@ -39,6 +39,7 @@ import { useComposerMenuItems } from "../chat/useComposerMenuItems";
 import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
 import { extractMermaidBlock } from "./workflowMermaid";
 import { insertTeamCommand } from "./teamCommandInsertion";
+import { composerDraft, rememberComposerDraft } from "./composerDrafts";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
@@ -83,6 +84,7 @@ export function TeamChat({
   replyDelay,
   working,
   queue,
+  draftKey = "chat",
   hasOlder = false,
   onLoadOlder,
 }: {
@@ -136,6 +138,8 @@ export function TeamChat({
         readonly onOpen?: ((agentId: string) => void) | undefined;
       }
     | undefined;
+  /** Keeps each conversation's unsent draft across tab switches and sessions. */
+  draftKey?: string;
   /** Tasks still waiting in the team's queue, with a shortcut to the Tasks tab. */
   queue?:
     | {
@@ -145,7 +149,7 @@ export function TeamChat({
     | undefined;
 }) {
   const gt = useGT();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => composerDraft(draftKey));
   const stoppable = (working?.members ?? []).filter((member) => !member.stopping);
   // The "@…" typed at the caret; the member list follows it like a chat app's mention picker.
   const [typedMention, setTypedMention] = useState<{ start: number; query: string } | null>(null);
@@ -169,6 +173,11 @@ export function TeamChat({
     input.style.height = `${clampComposerHeight(contentHeight)}px`;
     input.style.overflowY = contentHeight > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft lives in a store so an unmount keeps it
+  useEffect(() => {
+    rememberComposerDraft(draftKey, draft);
+  }, [draft, draftKey]);
 
   const mentionTarget = routeMention(draft, members, leader?.id ?? null);
   const byId = new Map(members.map((member) => [member.id, member]));
@@ -430,7 +439,7 @@ export function TeamChat({
                   return (
                     <div key={message.id} className="flex justify-end">
                       <div className="max-w-[78%]">
-                        <div className="rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
+                        <div className="whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
                           {message.kind === "task" ? (
                             <button
                               type="button"
@@ -745,6 +754,7 @@ export function TeamChat({
                 ? composerSuggestionOptionId(commandListId, activeCommandItemId)
                 : undefined
             }
+            aria-label={gt("Message team or @ one agent")}
             placeholder={readOnly ? gt("Read-only") : gt("Message team or @ one agent")}
             className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
             onChange={(event) => {
@@ -767,6 +777,13 @@ export function TeamChat({
               setCommandMenuDismissed(true);
             }}
             onKeyDown={(event) => {
+              // Enter commits an IME word (Vietnamese/CJK); it must not send or pick a mention.
+              if (
+                (event.key === "Enter" || event.key === "Tab") &&
+                (event.nativeEvent.isComposing || event.keyCode === 229)
+              ) {
+                return;
+              }
               if (pickerOpen) {
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                   event.preventDefault();
