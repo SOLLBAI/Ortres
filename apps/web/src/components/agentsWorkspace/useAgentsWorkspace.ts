@@ -108,9 +108,10 @@ import {
   replyDelaySeconds,
 } from "./replyBatching";
 import {
+  addTombstones,
   applyTaskPlanProposal,
   applyWorkflowProposal,
-  managerTurnRunning,
+  managerTurnGroupIds,
   mergeTeamWorkspaceFromServer,
   newerWorkspace,
 } from "./teamWorkspaceSync";
@@ -364,7 +365,10 @@ export function useAgentsWorkspace(input: {
    * state, for changes made here since that the server copy does not have yet.
    */
   const refreshFromServer = useCallback(
-    async (reapply?: (state: AgentsWorkspaceState) => AgentsWorkspaceState) => {
+    async (
+      reapply?: (state: AgentsWorkspaceState) => AgentsWorkspaceState,
+      scopeGroupIds?: ReadonlySet<string>,
+    ) => {
       const result = await getTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
         input: {
@@ -378,7 +382,7 @@ export function useAgentsWorkspace(input: {
       const older = result.value.olderMessages ?? [];
       if (older.length > 0) setOlderConversations((current) => new Set([...current, ...older]));
       setState((current) => {
-        const merged = mergeTeamWorkspaceFromServer(current, remote);
+        const merged = mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds);
         return reapply === undefined ? merged : reapply(merged);
       });
     },
@@ -436,7 +440,8 @@ export function useAgentsWorkspace(input: {
       saveWorkspace(state);
       void (async () => {
         let toSave = state;
-        if (managerTurnRunning(state)) {
+        const runningTeams = managerTurnGroupIds(state);
+        if (runningTeams.size > 0) {
           const result = await getTeamWorkspaceRef.current({
             environmentId: input.environmentId as never,
             input: {
@@ -449,8 +454,8 @@ export function useAgentsWorkspace(input: {
               ? parseWorkspaceState(result.value.state, input.projectId)
               : null;
           if (remote !== null) {
-            toSave = mergeTeamWorkspaceFromServer(state, remote);
-            setState((current) => mergeTeamWorkspaceFromServer(current, remote));
+            toSave = mergeTeamWorkspaceFromServer(state, remote, runningTeams);
+            setState((current) => mergeTeamWorkspaceFromServer(current, remote, runningTeams));
           }
         }
         await saveTeamWorkspaceRef.current({
@@ -580,7 +585,9 @@ export function useAgentsWorkspace(input: {
     );
     if (removable.length === 0) return;
     const removed = new Set(removable);
-    const next = removeAgentsFromWorkspace(stateRef.current, removable);
+    const next = addTombstones(removeAgentsFromWorkspace(stateRef.current, removable), {
+      agents: removable,
+    });
     stateRef.current = next;
     setState(next);
     setSelectedIds(new Set());
@@ -637,7 +644,10 @@ export function useAgentsWorkspace(input: {
   }, []);
 
   const removeEdge = useCallback((id: string) => {
-    setState((current) => removeWorkflowEdgeFromState(current, id));
+    setState((current) => {
+      const next = removeWorkflowEdgeFromState(current, id);
+      return next === current ? current : addTombstones(next, { edges: [id] });
+    });
   }, []);
 
   const groupAgents = useCallback((ids: ReadonlyArray<string>, name: string, color: string) => {
@@ -1456,6 +1466,7 @@ export function useAgentsWorkspace(input: {
                       harness: harness ?? null,
                     })
                   : merged,
+          new Set([request.groupId]),
         );
       }
       const known = new Set(current.tasks.map((task) => task.id));
@@ -1606,11 +1617,15 @@ export function useAgentsWorkspace(input: {
     [],
   );
 
-  /** Applies a manager's pending plan or workflow; the team's graph and tasks update at once. */
-  const approveProposal = useCallback((proposalId: string) => {
-    setState((current) => {
+  /**
+   * Applies a manager's pending plan or workflow; the team's graph and tasks update at once, and
+   * the decision is written to the server now so a later merge cannot show it as pending again.
+   */
+  const approveProposal = useCallback(
+    (proposalId: string) => {
+      const current = stateRef.current;
       const proposal = (current.proposals ?? []).find((candidate) => candidate.id === proposalId);
-      if (proposal === undefined) return current;
+      if (proposal === undefined) return;
       if (proposal.kind === "workflow") {
         const groupId =
           current.agents.find((agent) => agent.id === proposal.createdBy)?.groupId ??
@@ -1619,32 +1634,46 @@ export function useAgentsWorkspace(input: {
             .find((id) => id != null) ??
           null;
         if (groupId !== null && teamWorkflowLockReasonForGroup(current, groupId) !== null) {
-          return current;
+          return;
         }
       }
       const applied =
         proposal.kind === "tasks"
           ? applyTaskPlanProposal(current, proposal.tasks)
           : applyWorkflowProposal(current, proposal);
-      return {
-        ...applied,
-        proposals: (applied.proposals ?? []).filter((candidate) => candidate.id !== proposalId),
-        updatedAt: nowIso(),
-      };
-    });
-  }, []);
+      const next = addTombstones(
+        {
+          ...applied,
+          proposals: (applied.proposals ?? []).filter((candidate) => candidate.id !== proposalId),
+          updatedAt: nowIso(),
+        },
+        { proposals: [proposalId] },
+      );
+      stateRef.current = next;
+      setState(next);
+      void saveNow();
+    },
+    [saveNow],
+  );
 
-  const rejectProposal = useCallback((proposalId: string) => {
-    setState((current) =>
-      (current.proposals ?? []).some((proposal) => proposal.id === proposalId)
-        ? {
-            ...current,
-            proposals: (current.proposals ?? []).filter((proposal) => proposal.id !== proposalId),
-            updatedAt: nowIso(),
-          }
-        : current,
-    );
-  }, []);
+  const rejectProposal = useCallback(
+    (proposalId: string) => {
+      const current = stateRef.current;
+      if (!(current.proposals ?? []).some((proposal) => proposal.id === proposalId)) return;
+      const next = addTombstones(
+        {
+          ...current,
+          proposals: (current.proposals ?? []).filter((proposal) => proposal.id !== proposalId),
+          updatedAt: nowIso(),
+        },
+        { proposals: [proposalId] },
+      );
+      stateRef.current = next;
+      setState(next);
+      void saveNow();
+    },
+    [saveNow],
+  );
 
   const hasOlderMessages = useCallback(
     (conversationId: string) => olderConversations.has(conversationId),

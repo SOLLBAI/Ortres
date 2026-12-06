@@ -268,6 +268,17 @@ export interface WorkspaceViewport {
   readonly zoom: number;
 }
 
+/**
+ * Ids the user deleted or decided locally. A manager's turn writes an older server copy, so its
+ * merge must not bring these back (see mergeTeamWorkspaceFromServer).
+ */
+export interface WorkspaceTombstones {
+  readonly agents?: ReadonlyArray<string>;
+  readonly groups?: ReadonlyArray<string>;
+  readonly edges?: ReadonlyArray<string>;
+  readonly proposals?: ReadonlyArray<string>;
+}
+
 export interface AgentsWorkspaceState {
   readonly version: 1;
   readonly projectId: string;
@@ -277,6 +288,7 @@ export interface AgentsWorkspaceState {
   readonly tasks: ReadonlyArray<WorkspaceTask>;
   /** A manager's task plans and workflows waiting for the user's approval. */
   readonly proposals?: ReadonlyArray<WorkspaceProposal>;
+  readonly tombstones?: WorkspaceTombstones;
   readonly messages: Readonly<Record<string, ReadonlyArray<WorkspaceMessage>>>;
   /** Group requests waiting for exactly one final answer; absent in older saved state. */
   readonly groupRequests?: ReadonlyArray<WorkspaceGroupRequest>;
