@@ -13776,6 +13776,7 @@
   "400e883fd0e1a9b6": "Ouvrir dans Code",
   "18c886b0a5da0706": "{count, plural, one {{count} note} other {{count} notes}}",
   "00e01016036ec853": "Notes sur cette étape",
+  "06b6bb85f2e34802": "Que devons-nous construire dans {project} ?",
   "201f880a01df62fd": "Visite de revue",
   "227d836a09e8da9e": "{total, plural, one {{reviewed} lu sur {total}} other {{reviewed} lus sur {total}}}",
   "2ddcdfac8cc6a631": "Étape {number}, lue",
@@ -13829,5 +13830,7 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "ede992281cf7d678": "System prompt changes",
+  "436a196bb32057c0": "Link changes"
 }

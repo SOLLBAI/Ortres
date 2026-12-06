@@ -17,6 +17,7 @@ import {
   planTasks,
   previewWorkflow,
   taskPlanProposal,
+  teamWorkflowLockReason,
   upsertProposal,
   workflowFailureMessage,
   workflowProposal,
@@ -223,6 +224,8 @@ const design = Effect.fn("team.design")(function* (input: WorkflowInput) {
 const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
   const loaded = yield* loadTeam(input);
   if (loaded.memberId !== loaded.managerId) return yield* permissionDenied();
+  const lock = teamWorkflowLockReason(loaded.doc, loaded.group.id, loaded.memberId);
+  if (lock !== null) return yield* invalid(lock);
   const preview = previewWorkflow({
     doc: loaded.doc,
     group: loaded.group,
@@ -234,6 +237,7 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
     const proposal = workflowProposal({
       group: loaded.group,
       managerId: loaded.managerId,
+      members: loaded.doc.agents.filter((agent) => agent.groupId === loaded.group.id),
       preview,
       at,
     });
@@ -251,13 +255,19 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
   const memberIds = new Set(
     loaded.doc.agents.filter((agent) => agent.groupId === loaded.group.id).map((agent) => agent.id),
   );
+  /** Everything a link carries, so a changed condition or loop cap counts as a change. */
+  const edgeKey = (edge: {
+    readonly source: string;
+    readonly target: string;
+    readonly kind: string;
+    readonly condition: string;
+    readonly maxLoops?: number;
+  }) => `${edge.source}>${edge.target}>${edge.kind}>${edge.condition}>${edge.maxLoops ?? ""}`;
   const currentEdges = loaded.doc.edges
     .filter((edge) => memberIds.has(edge.source) && memberIds.has(edge.target))
-    .map((edge) => `${edge.source}>${edge.target}>${edge.kind}`)
+    .map(edgeKey)
     .sort();
-  const nextEdges = preview.edges
-    .map((edge) => `${edge.source}>${edge.target}>${edge.kind}`)
-    .sort();
+  const nextEdges = preview.edges.map(edgeKey).sort();
   const edgesMatch =
     currentEdges.length === nextEdges.length &&
     currentEdges.every((key, index) => key === nextEdges[index]);
@@ -282,9 +292,15 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
   }
   const next = applyWorkflowPreview(loaded.doc, loaded.group, preview, at);
   yield* saveTeam(loaded.projectId, next);
+  const promptCount = preview.agents.filter(
+    (agent) =>
+      agent.instructions !== undefined &&
+      loaded.doc.agents.find((member) => member.id === agent.id)?.instructions !==
+        agent.instructions,
+  ).length;
   return {
     status: "applied" as const,
-    summary: `Workflow applied: ${preview.edges.length} links, ${preview.agents.length} members placed.`,
+    summary: `Workflow applied: ${preview.edges.length} links, ${preview.agents.length} members placed${promptCount === 0 ? "" : `, ${promptCount} member prompt${promptCount === 1 ? "" : "s"} set`}.`,
     issues: preview.issues,
     warnings: preview.warnings,
     mermaid: preview.mermaid,

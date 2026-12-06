@@ -13795,6 +13795,7 @@
   "400e883fd0e1a9b6": "在“代码”标签页中打开",
   "18c886b0a5da0706": "{count, plural, other {{count} 条备注}}",
   "00e01016036ec853": "本小节的笔记",
+  "06b6bb85f2e34802": "要在 {project} 中构建什么？",
   "201f880a01df62fd": "审查导览",
   "227d836a09e8da9e": "{total, plural, other {已读 {reviewed}/{total}}}",
   "2ddcdfac8cc6a631": "第 {number} 站，已读",
@@ -13849,5 +13850,7 @@
   "27d76249d09eb69f": "审查导览已就绪",
   "faa3bb26abb39c93": "审查导览生成失败",
   "b7df38b7d8792d78": "打开导览",
-  "9e91e9a77b664e4e": "无法开始生成审查导览"
+  "9e91e9a77b664e4e": "无法开始生成审查导览",
+  "ede992281cf7d678": "System prompt changes",
+  "436a196bb32057c0": "Link changes"
 }

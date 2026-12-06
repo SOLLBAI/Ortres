@@ -219,7 +219,15 @@ export function TeamMemberPicker({
               placeholder={gt("What the team calls it, e.g. Alex")}
               onValueChange={setHarnessName}
               onKeyDown={(event) => {
-                if (event.key === "Enter") addHarnessMember();
+                // Enter commits an IME word; it must not add the member yet.
+                if (
+                  event.key === "Enter" &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229
+                ) {
+                  event.preventDefault();
+                  addHarnessMember();
+                }
               }}
             />
           </label>

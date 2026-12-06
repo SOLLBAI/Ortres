@@ -6,6 +6,7 @@ import {
   type TeamWorkspaceGetInput,
   type TeamWorkspaceResult,
   type TeamWorkspaceSaveInput,
+  type TeamWorkspaceSaveResult,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -95,7 +96,7 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocu
       ),
     save: (input: TeamWorkspaceSaveInput) =>
       Ref.set(state, input.state).pipe(
-        Effect.as({ state: input.state, updatedAt: at } satisfies TeamWorkspaceResult),
+        Effect.as({ updatedAt: at, revision: at } satisfies TeamWorkspaceSaveResult),
       ),
   });
   const dependencies = Layer.mergeAll(
@@ -253,6 +254,44 @@ describe("team MCP tools", () => {
       expect(applied).toMatchObject({ status: "applied" });
       const stored = yield* harness.read();
       expect(stored.edges.map((edge) => `${edge.source}>${edge.target}`)).toEqual(["m>w", "m>o"]);
+    }),
+  );
+
+  it.effect("a link's changed cap or condition is applied, not reported unchanged", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const baseline = `flowchart LR
+        m["Manager"] -->|delegates| w["Worker"]`;
+      expect(yield* harness.call("t3_team_workflow_apply", { mermaid: baseline })).toMatchObject({
+        status: "applied",
+      });
+
+      // Only the cap changes, so the old source>target>kind key called this "already matches".
+      const capped = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: `flowchart LR
+          m["Manager"] -->|delegates max 3| w["Worker"]`,
+      });
+      expect(capped).toMatchObject({ status: "applied" });
+      expect((yield* harness.read()).edges).toMatchObject([
+        { source: "m", target: "w", condition: "always", maxLoops: 3 },
+      ]);
+
+      // Only the condition changes.
+      const conditional = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: `flowchart LR
+          m["Manager"] -->|delegates on failure, max 3| w["Worker"]`,
+      });
+      expect(conditional).toMatchObject({ status: "applied" });
+      expect((yield* harness.read()).edges).toMatchObject([
+        { source: "m", target: "w", condition: "failure", maxLoops: 3 },
+      ]);
+
+      // Applying the same code again is unchanged now.
+      const again = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: `flowchart LR
+          m["Manager"] -->|delegates on failure, max 3| w["Worker"]`,
+      });
+      expect(again).toMatchObject({ status: "unchanged" });
     }),
   );
 

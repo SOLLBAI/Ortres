@@ -41,6 +41,7 @@ import {
 } from "../panelAnimations";
 import { AppMenubar } from "./AppMenubar";
 import { AppRail } from "./AppRail";
+import { MobileNavigationMenu } from "./sidebar/SidebarChrome";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
@@ -322,7 +323,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const { toggleSidebar } = useSidebar();
+  const { toggleSidebar, isMobile } = useSidebar();
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   const isSidebarVisible = useSidebarVisibility();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -333,8 +334,6 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener that toggles the sidebar on its shortcut
   useEffect(() => {
-    // A hidden sidebar would still save the toggle, so the shortcut does nothing without one.
-    if (!showSidebar) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (
@@ -377,7 +376,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
+  }, [keybindings, router, toggleSidebar, usagePageOpen]);
 
   // The control lives as long as the shell, so it carries the shell's commands. Created
   // once so re-renders never re-register them.
@@ -395,7 +394,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
       )}
       data-sidebar-control=""
     >
-      {showSidebar ? (
+      {isMobile || showSidebar ? (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -492,36 +491,39 @@ export function AppSidebarLayout({
         <div className="flex min-h-0 min-w-0 flex-1">
           {showSidebar ? <AppRail /> : null}
           {showThreadSidebar ? (
-            <>
-              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-              <Sidebar
-                side="left"
-                collapsible="offcanvas"
-                data-app-sidebar=""
-                // The thread and project links are navigation, so they stay clickable while a
-                // custom scheme edit owns the page.
-
-                data-custom-edit-nav=""
-                {...sidebarArea}
-                role="navigation"
-                aria-label={gt("Threads")}
-                resizable={{
-                  maxWidth: sidebarMaximumWidth,
-                  minWidth: sidebarMinimumWidth,
-                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                    nextWidth <= currentWidth ||
-                    wrapper.clientWidth - APP_RAIL_WIDTH - nextWidth >=
-                      THREAD_MAIN_CONTENT_MIN_WIDTH,
-                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                  onResize: setSidebarWidth,
-                }}
-                style={windowControlsInsetStyle}
-              >
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
-                <SidebarRail onDoubleClick={resetSidebarWidth} />
-              </Sidebar>
-            </>
+            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
           ) : null}
+          <div className={cn(!showThreadSidebar && "md:hidden")}>
+            <Sidebar
+              side="left"
+              collapsible="offcanvas"
+              data-app-sidebar=""
+              // The thread and project links are navigation, so they stay clickable while a
+              // custom scheme edit owns the page instead of blocking every navigation.
+
+              data-custom-edit-nav=""
+              {...sidebarArea}
+              role="navigation"
+              aria-label={gt("Threads")}
+              resizable={{
+                maxWidth: sidebarMaximumWidth,
+                minWidth: sidebarMinimumWidth,
+                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                  nextWidth <= currentWidth ||
+                  wrapper.clientWidth - APP_RAIL_WIDTH - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                onResize: setSidebarWidth,
+              }}
+              style={windowControlsInsetStyle}
+            >
+              {showThreadSidebar ? (
+                <ThreadSidebar routeReveal={sidebarRouteReveal} />
+              ) : (
+                <MobileNavigationMenu />
+              )}
+              <SidebarRail onDoubleClick={resetSidebarWidth} />
+            </Sidebar>
+          </div>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
           <BackgroundThreadAnnouncer />
           <SidebarControl showSidebar={showThreadSidebar} />

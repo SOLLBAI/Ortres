@@ -13723,6 +13723,7 @@
   "400e883fd0e1a9b6": "코드에서 열기",
   "18c886b0a5da0706": "{count, plural, other {메모 {count}개}}",
   "00e01016036ec853": "이 단계의 메모",
+  "06b6bb85f2e34802": "{project}에서 무엇을 만들까요?",
   "201f880a01df62fd": "검토 둘러보기",
   "227d836a09e8da9e": "{total, plural, other {{total}개 중 {reviewed}개 읽음}}",
   "2ddcdfac8cc6a631": "{number}단계, 읽음",
@@ -13776,5 +13777,7 @@
   "27d76249d09eb69f": "검토 가이드 준비됨",
   "faa3bb26abb39c93": "검토 가이드 실패",
   "b7df38b7d8792d78": "가이드 열기",
-  "9e91e9a77b664e4e": "검토 가이드를 시작할 수 없습니다"
+  "9e91e9a77b664e4e": "검토 가이드를 시작할 수 없습니다",
+  "ede992281cf7d678": "System prompt changes",
+  "436a196bb32057c0": "Link changes"
 }

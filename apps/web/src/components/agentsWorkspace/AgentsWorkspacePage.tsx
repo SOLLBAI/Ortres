@@ -5,7 +5,6 @@ import {
   ActivityIcon,
   ArrowLeftIcon,
   BotIcon,
-  CirclePlayIcon,
   CopyIcon,
   Settings2Icon,
   ListChecksIcon,
@@ -45,7 +44,6 @@ import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
 import { modelLabelForSlug } from "./agentModelLabels";
 import { canChangeAgentModel } from "./agentModelLock";
-import { startAgents } from "./orchestration";
 import { TeamSessionPane } from "./TeamSessionPane";
 import { useSessionOpening } from "./useSessionOpening";
 import {
@@ -68,6 +66,7 @@ import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
+import { restoreRemovedAgent } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
@@ -83,6 +82,8 @@ import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspa
 
 type MiddleTab = "chat" | "workflow" | "tasks" | "activity";
 type MobilePane = "list" | "chat";
+
+const AGENT_UNDO_TTL_MS = 60 * 60 * 1000;
 
 const TASK_COLUMNS = [
   ["queued", msg("Queued")],
@@ -165,6 +166,12 @@ function AgentsWorkspaceLayout() {
   /** The team's workflow as it was when the designer opened, for Save / Cancel. */
   const [designerSnapshot, setDesignerSnapshot] = useState<WorkflowSnapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  /** The standalone agent just deleted, with the workspace it was in, for the undo window. */
+  const [agentUndo, setAgentUndo] = useState<{
+    agent: WorkspaceAgent;
+    before: AgentsWorkspaceState;
+    expiresAt: number;
+  } | null>(null);
   /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
   const applyTeamMermaid = (code: string) => {
     if (activeGroup === null || isGroupDeleted(activeGroup)) return;
@@ -189,10 +196,12 @@ function AgentsWorkspaceLayout() {
     if (activeGroup === null || isGroupDeleted(activeGroup)) return;
     if (teamWorkflowLockReasonForGroup(workspace.state, activeGroup.id) !== null) return;
     const deputyId = activeGroup.deputyId ?? leader?.id ?? null;
+    if (deputyId === null) return;
     const deputy = members.find((member) => member.id === deputyId);
-    workspace.addConversationMessage(activeGroup.id, {
-      role: "user",
-      recipientId: deputyId,
+    // Same path as a team message, so the deputy's real session receives it and answers in chat.
+    workspace.queueGroupMessage({
+      groupId: activeGroup.id,
+      agentId: deputyId,
       text: gt(
         '@{deputy} Please design this team\'s workflow and write each member\'s system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; draw each link as an arrow with what it means on its label: -->|delegates|, -->|reports to|, -->|then| (waits for), <-->|talks|; add "on success", "on failure" or "on approval" for conditions and "max N" on any loop. For each member add lines like "%% prompt Node: what it owns, how it works, what it hands back". You may add members the work needs.',
         {
@@ -242,6 +251,9 @@ function AgentsWorkspaceLayout() {
   );
   const isDeleted = activeGroup !== null && isGroupDeleted(activeGroup);
   const deletedExpired = isDeleted && activeGroup !== null && isGroupDeletionExpired(activeGroup);
+  // Phones hide the list while a chat is open. With nothing left to show (deleted agent, deleted
+  // team), the list takes over instead of a landing view that has no way back on a phone.
+  const shownMobilePane = conversation === null ? "list" : mobilePane;
   const visibleState = visibleWorkspaceState(state);
   // New members created from Mermaid code use the first available harness.
   const firstHarness = providerOptions[0];
@@ -475,11 +487,29 @@ function AgentsWorkspaceLayout() {
       },
     ) ?? false);
     if (!confirmed) return;
+    const before = state;
     workspace.removeAgents([candidate.id]);
+    setAgentUndo({ agent: candidate, before, expiresAt: Date.now() + AGENT_UNDO_TTL_MS });
     if (conversation?.kind === "agent" && conversation.id === candidate.id) {
       selectConversation(null);
     }
   };
+
+  const undoDeleteAgent = () => {
+    if (agentUndo === null) return;
+    const { agent, before } = agentUndo;
+    workspace.setState((current) => restoreRemovedAgent(current, before, agent.id));
+    setAgentUndo(null);
+  };
+
+  useEffect(() => {
+    if (agentUndo === null) return;
+    const timer = setTimeout(
+      () => setAgentUndo(null),
+      Math.max(0, agentUndo.expiresAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [agentUndo]);
 
   /** Sends a task the deputy handed out to its member's session, as a team-chat request. */
   const sendTeamTask = (task: WorkspaceTask) => {
@@ -500,11 +530,11 @@ function AgentsWorkspaceLayout() {
     }));
   };
 
-  const sendMessage = (text: string) => {
+  const sendMessage = (text: string, preferredAgentId?: string) => {
     if (isDeleted) return;
     if (conversation === null) return;
     if (isGroup && activeGroup !== null) {
-      const route = routeMention(text, members, leader?.id ?? null);
+      const route = routeMention(text, members, leader?.id ?? null, preferredAgentId ?? null);
       if (route.targetAgentId !== null) {
         // Waits the team's reply delay so several short messages go out as one request. The tag
         // that routed it is dropped: the chat shows who it went to.
@@ -524,15 +554,8 @@ function AgentsWorkspaceLayout() {
       return;
     }
     if (agent !== null) {
-      workspace.addConversationMessage(agent.id, {
-        role: "user",
-        text,
-        recipientId: agent.id,
-      });
-      workspace.addConversationMessage(agent.id, {
-        role: "system",
-        text: gt("Instruction queued. The agent will apply it on its next step."),
-      });
+      // The agent's own harness session answers in this chat, like a team request.
+      void workspace.sendAgentMessage({ agentId: agent.id, text });
     }
   };
 
@@ -545,12 +568,6 @@ function AgentsWorkspaceLayout() {
     }
   };
 
-  const runConversation = () => {
-    if (isDeleted) return;
-    const ids = isGroup ? members.map((member) => member.id) : agent === null ? [] : [agent.id];
-    if (ids.length > 0) workspace.setState((current) => startAgents(current, ids));
-  };
-
   const confirmDeleteTeam = (deleteSessions: boolean) => {
     if (deleteTarget === null) return;
     workspace.deleteGroup(deleteTarget.id, deleteSessions);
@@ -560,7 +577,17 @@ function AgentsWorkspaceLayout() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target;
+      // A composer or dialog handles its own Escape (closing a mention picker); the page must
+      // not also close the overview or jump back to the list underneath it.
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.closest("input, textarea, select, [role='dialog'], [aria-modal='true']") !== null)
+      ) {
+        return;
+      }
       if (overviewOpen) {
         setOverviewPreference(false);
       } else if (mobilePane === "chat") {
@@ -574,7 +601,12 @@ function AgentsWorkspaceLayout() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden bg-background text-foreground">
       <div className="relative flex h-full min-h-0">
-        <div className={cn("flex min-h-0 shrink-0", mobilePane === "chat" && "max-md:hidden")}>
+        <div
+          className={cn(
+            "flex min-h-0 shrink-0 max-md:flex-1",
+            shownMobilePane === "chat" && "max-md:hidden",
+          )}
+        >
           <AgentsConversationList
             rows={rows}
             selectedKey={selectedKey}
@@ -598,7 +630,7 @@ function AgentsWorkspaceLayout() {
         <main
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col bg-background",
-            mobilePane === "list" && "max-md:hidden",
+            shownMobilePane === "list" && "max-md:hidden",
           )}
         >
           {conversation === null ? (
@@ -726,8 +758,7 @@ function AgentsWorkspaceLayout() {
                             if (activeGroup !== null) {
                               setDeleteTarget({ id: activeGroup.id, name: activeGroup.name });
                             } else if (agent !== null) {
-                              workspace.removeAgents([agent.id]);
-                              selectConversation(null);
+                              void deleteAgent(agent);
                             }
                           }}
                         >
@@ -781,6 +812,7 @@ function AgentsWorkspaceLayout() {
                 <>
                   <TeamChat
                     key={selectedKey ?? "chat"}
+                    draftKey={selectedKey ?? "chat"}
                     members={chatMembers}
                     leader={chatLeader}
                     messages={conversationMessages}
@@ -879,6 +911,7 @@ function AgentsWorkspaceLayout() {
                     <TeamProposalsPanel
                       proposals={visibleState.proposals ?? []}
                       members={members}
+                      edges={visibleState.edges}
                       onApprove={workspace.approveProposal}
                       onReject={workspace.rejectProposal}
                     />
@@ -900,7 +933,6 @@ function AgentsWorkspaceLayout() {
                   <TasksPanel
                     tasks={conversationTasks}
                     members={chatMembers}
-                    onRun={runConversation}
                     readOnly={isDeleted}
                   />
                 )
@@ -961,8 +993,8 @@ function AgentsWorkspaceLayout() {
                 onRemoveFromTeam={isGroup ? (id) => workspace.removeAgentFromTeam(id) : undefined}
                 onDelete={(id) => {
                   if (isDeleted) return;
-                  workspace.removeAgents([id]);
-                  selectConversation(null);
+                  const candidate = state.agents.find((member) => member.id === id);
+                  if (candidate !== undefined) void deleteAgent(candidate);
                 }}
               />
             </div>
@@ -1008,7 +1040,7 @@ function AgentsWorkspaceLayout() {
               />
             }
           >
-            <LegacyWorkflowDesigner />
+            <LegacyWorkflowDesigner scope={workflowScope} />
           </WorkflowDesignerDialog>
           <AddTeamMembersDialog
             open={addMembersOpen}
@@ -1025,6 +1057,18 @@ function AgentsWorkspaceLayout() {
           />
         </>
       ) : null}
+      {agentUndo !== null ? (
+        <div
+          role="status"
+          className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-lg"
+        >
+          <span className="font-medium">{agentUndo.agent.name}</span>
+          <Button size="sm" variant="secondary" onClick={undoDeleteAgent}>
+            <Undo2Icon className="size-3.5" />
+            <T>Undo deletion</T>
+          </Button>
+        </div>
+      ) : null}
       <DeleteTeamDialog
         open={deleteTarget !== null}
         teamName={deleteTarget?.name ?? ""}
@@ -1040,15 +1084,12 @@ function AgentsWorkspaceLayout() {
 function TasksPanel({
   tasks,
   members,
-  onRun,
   readOnly = false,
 }: {
   tasks: ReadonlyArray<WorkspaceTask>;
   members: ReadonlyArray<{ id: string; name: string }>;
-  onRun: () => void;
   readOnly?: boolean;
 }) {
-  const gt = useGT();
   const messages = useMessages();
   if (tasks.length === 0) {
     return (
@@ -1065,12 +1106,7 @@ function TasksPanel({
             <p className="mt-2 text-3xs text-muted-foreground">
               <T>This team was deleted. Undo to restore its tasks.</T>
             </p>
-          ) : (
-            <Button className="mt-3" size="sm" onClick={onRun}>
-              <CirclePlayIcon className="size-3.5" />
-              {gt("Start")}
-            </Button>
-          )}
+          ) : null}
         </div>
       </div>
     );

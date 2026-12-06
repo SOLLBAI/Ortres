@@ -164,6 +164,8 @@ export interface WorkspaceTask {
     readonly pool?: ReadonlyArray<string>;
     /** Keys of queued tasks that must be done first. */
     readonly after?: ReadonlyArray<string>;
+    /** The task ids those keys resolved to when this task was queued. */
+    readonly afterIds?: ReadonlyArray<string>;
     readonly urgent?: boolean;
     /** The manager reads the result before the work goes on. */
     readonly review?: boolean;
@@ -268,6 +270,17 @@ export interface WorkspaceViewport {
   readonly zoom: number;
 }
 
+/**
+ * Ids the user deleted or decided locally. A manager's turn writes an older server copy, so its
+ * merge must not bring these back (see mergeTeamWorkspaceFromServer).
+ */
+export interface WorkspaceTombstones {
+  readonly agents?: ReadonlyArray<string>;
+  readonly groups?: ReadonlyArray<string>;
+  readonly edges?: ReadonlyArray<string>;
+  readonly proposals?: ReadonlyArray<string>;
+}
+
 export interface AgentsWorkspaceState {
   readonly version: 1;
   readonly projectId: string;
@@ -277,6 +290,7 @@ export interface AgentsWorkspaceState {
   readonly tasks: ReadonlyArray<WorkspaceTask>;
   /** A manager's task plans and workflows waiting for the user's approval. */
   readonly proposals?: ReadonlyArray<WorkspaceProposal>;
+  readonly tombstones?: WorkspaceTombstones;
   readonly messages: Readonly<Record<string, ReadonlyArray<WorkspaceMessage>>>;
   /** Group requests waiting for exactly one final answer; absent in older saved state. */
   readonly groupRequests?: ReadonlyArray<WorkspaceGroupRequest>;
