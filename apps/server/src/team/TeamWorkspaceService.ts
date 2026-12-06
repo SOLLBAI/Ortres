@@ -1,11 +1,16 @@
 import {
   type ProjectId,
   TeamWorkspaceError,
+  type TeamWorkspaceClaimRequestInput,
+  type TeamWorkspaceClaimRequestResult,
   type TeamWorkspaceGetInput,
   type TeamWorkspaceMessagesWindow,
+  type TeamWorkspaceReleaseRequestInput,
+  type TeamWorkspaceReleaseRequestResult,
   type TeamWorkspaceResult,
   type TeamWorkspaceSaveInput,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -15,7 +20,17 @@ import * as SqlClient from "effect/sql/SqlClient";
 type TeamWorkspaceRow = {
   state_json: string;
   updated_at: string;
+  revision: number;
 };
+
+type RequestClaimRow = {
+  owner_id: string;
+  lease_expires_at: number;
+  settled_at: number | null;
+};
+
+/** Short enough that a closed tab's request can be taken over, long enough for a long run. */
+const DEFAULT_REQUEST_LEASE_MS = 60_000;
 
 type WorkspaceDocument = Record<string, unknown> & {
   messages?: Record<string, ReadonlyArray<WorkspaceMessage>>;
@@ -170,6 +185,12 @@ export class TeamWorkspaceService extends Context.Service<
     readonly save: (
       input: TeamWorkspaceSaveInput,
     ) => Effect.Effect<TeamWorkspaceResult, TeamWorkspaceError>;
+    readonly claimRequest: (
+      input: TeamWorkspaceClaimRequestInput,
+    ) => Effect.Effect<TeamWorkspaceClaimRequestResult, TeamWorkspaceError>;
+    readonly releaseRequest: (
+      input: TeamWorkspaceReleaseRequestInput,
+    ) => Effect.Effect<TeamWorkspaceReleaseRequestResult, TeamWorkspaceError>;
   }
 >()("t3/team/TeamWorkspaceService") {}
 
@@ -180,7 +201,7 @@ export const layer = Layer.effect(
 
     const get = Effect.fn("TeamWorkspaceService.get")(function* (input: TeamWorkspaceGetInput) {
       const rows = yield* sql<TeamWorkspaceRow>`
-        SELECT state_json, updated_at
+        SELECT state_json, updated_at, revision
         FROM agent_team_workspaces
         WHERE project_id = ${input.projectId}
       `.pipe(
@@ -189,12 +210,14 @@ export const layer = Layer.effect(
         ),
       );
       const row = rows[0];
-      if (row === undefined) return { state: null, updatedAt: null };
+      if (row === undefined) return { state: null, updatedAt: null, revision: 0 };
       if (input.messagesWindow === undefined && input.messagesPerConversation === undefined) {
-        return { state: row.state_json, updatedAt: row.updated_at };
+        return { state: row.state_json, updatedAt: row.updated_at, revision: row.revision };
       }
       const doc = parseDocument(row.state_json);
-      if (doc === null) return { state: row.state_json, updatedAt: row.updated_at };
+      if (doc === null) {
+        return { state: row.state_json, updatedAt: row.updated_at, revision: row.revision };
+      }
       const bounded =
         input.messagesWindow === undefined
           ? boundedDocument(doc, input.messagesPerConversation!)
@@ -203,37 +226,136 @@ export const layer = Layer.effect(
         // @effect-diagnostics-next-line globalJsonInEffect:off - the workspace document stays opaque JSON.
         state: JSON.stringify(bounded.doc),
         updatedAt: row.updated_at,
+        revision: row.revision,
         olderMessages: [...bounded.older],
       };
     });
 
     const save = Effect.fn("TeamWorkspaceService.save")(function* (input: TeamWorkspaceSaveInput) {
       const timestamp = yield* nowIso;
-      const rows = yield* sql<TeamWorkspaceRow>`
-        SELECT state_json, updated_at
-        FROM agent_team_workspaces
-        WHERE project_id = ${input.projectId}
-      `.pipe(
-        Effect.mapError((cause) =>
-          failure("The team workspace could not be read.", input.projectId, cause),
-        ),
-      );
-      const state =
-        rows[0] === undefined ? input.state : mergedState(rows[0].state_json, input.state);
-      yield* sql`
-        INSERT INTO agent_team_workspaces (project_id, state_json, updated_at)
-        VALUES (${input.projectId}, ${state}, ${timestamp})
-        ON CONFLICT(project_id) DO UPDATE SET
-          state_json = excluded.state_json,
-          updated_at = excluded.updated_at
-      `.pipe(
-        Effect.mapError((cause) =>
-          failure("The team workspace could not be saved.", input.projectId, cause),
-        ),
-      );
-      return { state, updatedAt: timestamp };
+      const result = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<TeamWorkspaceRow>`
+              SELECT state_json, updated_at, revision
+              FROM agent_team_workspaces
+              WHERE project_id = ${input.projectId}
+            `;
+            const row = rows[0];
+            // A save is a compare-and-set: the writer must have read the revision it overwrites.
+            if (
+              row !== undefined &&
+              input.revision !== undefined &&
+              input.revision !== row.revision
+            ) {
+              return {
+                state: row.state_json,
+                updatedAt: row.updated_at,
+                revision: row.revision,
+                conflict: true,
+              };
+            }
+            const state =
+              row === undefined ? input.state : mergedState(row.state_json, input.state);
+            const revision = (row?.revision ?? 0) + 1;
+            yield* sql`
+              INSERT INTO agent_team_workspaces (project_id, state_json, updated_at, revision)
+              VALUES (${input.projectId}, ${state}, ${timestamp}, ${revision})
+              ON CONFLICT(project_id) DO UPDATE SET
+                state_json = excluded.state_json,
+                updated_at = excluded.updated_at,
+                revision = excluded.revision
+            `;
+            return { state, updatedAt: timestamp, revision };
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            failure("The team workspace could not be saved.", input.projectId, cause),
+          ),
+        );
+      return result;
     });
 
-    return { get, save };
+    const claimRequest = Effect.fn("TeamWorkspaceService.claimRequest")(function* (
+      input: TeamWorkspaceClaimRequestInput,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      const ttl = input.ttlMs ?? DEFAULT_REQUEST_LEASE_MS;
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<RequestClaimRow>`
+              SELECT owner_id, lease_expires_at, settled_at
+              FROM agent_team_request_claims
+              WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+            `;
+            const row = rows[0];
+            if (row === undefined) {
+              yield* sql`
+                INSERT INTO agent_team_request_claims
+                  (project_id, request_id, owner_id, lease_expires_at, settled_at)
+                VALUES (${input.projectId}, ${input.requestId}, ${input.clientId}, ${now + ttl}, NULL)
+              `;
+              return { claimed: true, ownerId: input.clientId };
+            }
+            // An answered request has exactly one final answer already: never claim it again.
+            if (row.settled_at !== null) return { claimed: false, ownerId: row.owner_id };
+            if (row.owner_id === input.clientId || row.lease_expires_at <= now) {
+              yield* sql`
+                UPDATE agent_team_request_claims
+                SET owner_id = ${input.clientId}, lease_expires_at = ${now + ttl}
+                WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+              `;
+              return { claimed: true, ownerId: input.clientId };
+            }
+            return { claimed: false, ownerId: row.owner_id };
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            failure("The team request could not be claimed.", input.projectId, cause),
+          ),
+        );
+    });
+
+    const releaseRequest = Effect.fn("TeamWorkspaceService.releaseRequest")(function* (
+      input: TeamWorkspaceReleaseRequestInput,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<RequestClaimRow>`
+              SELECT owner_id, lease_expires_at, settled_at
+              FROM agent_team_request_claims
+              WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+            `;
+            const row = rows[0];
+            // Only the holder may release; a settle explains why a later claim is refused.
+            if (row === undefined || row.owner_id !== input.clientId) return { released: false };
+            if (input.settled === true) {
+              yield* sql`
+                UPDATE agent_team_request_claims
+                SET settled_at = ${now}, lease_expires_at = 0
+                WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+              `;
+            } else {
+              yield* sql`
+                DELETE FROM agent_team_request_claims
+                WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+              `;
+            }
+            return { released: true };
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            failure("The team request could not be released.", input.projectId, cause),
+          ),
+        );
+    });
+
+    return { get, save, claimRequest, releaseRequest };
   }),
 );

@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync -- Workspace state persists to localStorage and ticks on a timer outside React. */
 import { msg } from "gt-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
@@ -144,6 +144,10 @@ export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" |
 /** The key of one team-and-agent wait in the reply-batching timers. */
 const batchKey = (groupId: string, agentId: string) => `${groupId}|${agentId}`;
 
+/** A running request's lease; renewed well before it expires while its tab is alive. */
+const REQUEST_LEASE_MS = 60_000;
+const REQUEST_LEASE_RENEW_MS = 20_000;
+
 export function useAgentsWorkspace(input: {
   environmentId: string;
   projectId: string;
@@ -173,6 +177,18 @@ export function useAgentsWorkspace(input: {
   const saveTeamWorkspace = useAtomCommand(serverEnvironment.saveTeamWorkspace, {
     reportFailure: false,
   });
+  const claimTeamWorkspaceRequest = useAtomCommand(serverEnvironment.claimTeamWorkspaceRequest, {
+    reportFailure: false,
+  });
+  const releaseTeamWorkspaceRequest = useAtomCommand(
+    serverEnvironment.releaseTeamWorkspaceRequest,
+    { reportFailure: false },
+  );
+  /** This tab's id for request leases; a reload counts as a new client. */
+  const reactId = useId();
+  const clientId = useRef(`client-${reactId}`);
+  /** The server revision this tab's state is based on; a stale save is a conflict. */
+  const revisionRef = useRef<number | null>(null);
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -211,9 +227,13 @@ export function useAgentsWorkspace(input: {
   // of effect dependencies so a render cannot restart a load or a save timer.
   const getTeamWorkspaceRef = useRef(getTeamWorkspace);
   const saveTeamWorkspaceRef = useRef(saveTeamWorkspace);
+  const claimTeamWorkspaceRequestRef = useRef(claimTeamWorkspaceRequest);
+  const releaseTeamWorkspaceRequestRef = useRef(releaseTeamWorkspaceRequest);
   useEffect(() => {
     getTeamWorkspaceRef.current = getTeamWorkspace;
     saveTeamWorkspaceRef.current = saveTeamWorkspace;
+    claimTeamWorkspaceRequestRef.current = claimTeamWorkspaceRequest;
+    releaseTeamWorkspaceRequestRef.current = releaseTeamWorkspaceRequest;
     startThreadTurnRef.current = startThreadTurn;
     setThreadTagRef.current = setThreadTag;
     interruptThreadTurnRef.current = interruptThreadTurn;
@@ -224,6 +244,74 @@ export function useAgentsWorkspace(input: {
     createWorktreeRef.current = createWorktree;
     removeWorktreeRef.current = removeWorktree;
   });
+
+  /**
+   * Saves with compare-and-set. A stale save is rejected by the server with its newer document;
+   * the local copy is merged with it and the save is retried, so two tabs cannot overwrite each
+   * other. `setState` reflects the merged copy immediately.
+   */
+  const saveWorkspaceToServer = useCallback(
+    async (initial: AgentsWorkspaceState): Promise<WorkspaceSaveResult> => {
+      let toSave = initial;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const result = await saveTeamWorkspaceRef.current({
+          environmentId: input.environmentId as never,
+          input: {
+            projectId: input.projectId as never,
+            state: JSON.stringify(toSave),
+            ...(revisionRef.current === null ? {} : { revision: revisionRef.current }),
+          },
+        });
+        if (result._tag !== "Success") return workspaceSaveResult(result);
+        if (typeof result.value.revision === "number") revisionRef.current = result.value.revision;
+        if (result.value.conflict !== true) return { ok: true };
+        const remote =
+          result.value.state === null
+            ? null
+            : parseWorkspaceState(result.value.state, input.projectId);
+        if (remote === null) return { ok: false, message: null };
+        toSave = mergeTeamWorkspaceFromServer(stateRef.current, remote);
+        stateRef.current = toSave;
+        setState(toSave);
+        saveWorkspace(toSave);
+      }
+      return { ok: false, message: null };
+    },
+    [input.environmentId, input.projectId],
+  );
+
+  /** Takes the server lease for one group request; only the holder may run or answer it. */
+  const claimGroupRequest = useCallback(
+    async (requestId: string, ttlMs?: number): Promise<boolean> => {
+      const result = await claimTeamWorkspaceRequestRef.current({
+        environmentId: input.environmentId as never,
+        input: {
+          projectId: input.projectId as never,
+          requestId,
+          clientId: clientId.current,
+          ...(ttlMs === undefined ? {} : { ttlMs }),
+        },
+      });
+      return result._tag === "Success" && result.value.claimed;
+    },
+    [input.environmentId, input.projectId],
+  );
+
+  /** Gives the lease back, or records that the request already has its one final answer. */
+  const releaseGroupRequest = useCallback(
+    async (requestId: string, settled: boolean): Promise<void> => {
+      await releaseTeamWorkspaceRequestRef.current({
+        environmentId: input.environmentId as never,
+        input: {
+          projectId: input.projectId as never,
+          requestId,
+          clientId: clientId.current,
+          settled,
+        },
+      });
+    },
+    [input.environmentId, input.projectId],
+  );
 
   /** Starts a team message the server holds in a member's queue (it holds them after a restart). */
   const startQueuedTurn = useCallback(
@@ -397,6 +485,9 @@ export function useAgentsWorkspace(input: {
         },
       });
       if (cancelled) return;
+      if (result._tag === "Success") {
+        revisionRef.current = result.value.revision ?? 0;
+      }
       if (result._tag === "Success" && result.value.state !== null) {
         const parsed = parseWorkspaceState(result.value.state, input.projectId);
         // A team created before the first load finished is newer than the server copy.
@@ -410,20 +501,14 @@ export function useAgentsWorkspace(input: {
           setOlderConversations(new Set(result.value.olderMessages ?? []));
         }
       } else if (result._tag === "Success") {
-        void saveTeamWorkspaceRef.current({
-          environmentId: input.environmentId as never,
-          input: {
-            projectId: input.projectId as never,
-            state: JSON.stringify(stateRef.current),
-          },
-        });
+        void saveWorkspaceToServer(stateRef.current);
       }
       setServerReady(true);
     })();
     return () => {
       cancelled = true;
     };
-  }, [deleteExpiredSessions, input.environmentId, input.projectId]);
+  }, [deleteExpiredSessions, input.environmentId, input.projectId, saveWorkspaceToServer]);
 
   // Persist after edits settle so progress ticks do not write on every frame. Every save goes
   // through, even while members work for an hour: skipping them lost a whole run when the app
@@ -450,19 +535,17 @@ export function useAgentsWorkspace(input: {
               : null;
           if (remote !== null) {
             toSave = mergeTeamWorkspaceFromServer(state, remote);
+            stateRef.current = toSave;
             setState((current) => mergeTeamWorkspaceFromServer(current, remote));
           }
         }
-        await saveTeamWorkspaceRef.current({
-          environmentId: input.environmentId as never,
-          input: { projectId: input.projectId as never, state: JSON.stringify(toSave) },
-        });
+        await saveWorkspaceToServer(toSave);
       })();
     }, 1_500);
     return () => {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     };
-  }, [input.environmentId, input.projectId, serverReady, state]);
+  }, [input.environmentId, input.projectId, saveWorkspaceToServer, serverReady, state]);
 
   // A pending save must not be lost when the page unmounts before the debounce fires.
   const latestState = useRef(state);
@@ -475,12 +558,9 @@ export function useAgentsWorkspace(input: {
       clearTimeout(saveTimer.current);
       saveTimer.current = null;
       saveWorkspace(latestState.current);
-      void saveTeamWorkspaceRef.current({
-        environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: JSON.stringify(latestState.current) },
-      });
+      void saveWorkspaceToServer(latestState.current);
     };
-  }, [input.environmentId, input.projectId]);
+  }, [saveWorkspaceToServer]);
 
   const active = hasActiveAgents(state);
   useEffect(() => {
@@ -494,6 +574,27 @@ export function useAgentsWorkspace(input: {
     );
     return () => clearInterval(interval);
   }, [active]);
+
+  // Keep this tab's lease on the requests it is running. If the tab closes, the lease expires and
+  // another client showing the same team can take the request over and settle it once.
+  const runningRequestIds = useMemo(
+    () =>
+      (state.groupRequests ?? [])
+        .filter((request) => request.status === "running")
+        .map((request) => request.id)
+        .join("|"),
+    [state.groupRequests],
+  );
+  useEffect(() => {
+    if (runningRequestIds === "") return;
+    const ids = runningRequestIds.split("|");
+    const renew = () => {
+      for (const id of ids) void claimGroupRequest(id, REQUEST_LEASE_MS);
+    };
+    renew();
+    const interval = setInterval(renew, REQUEST_LEASE_RENEW_MS);
+    return () => clearInterval(interval);
+  }, [claimGroupRequest, runningRequestIds]);
 
   // A purge removes agents, so selection is projected onto the agents that still exist.
   const selectedAgentIds = useMemo(() => {
@@ -513,12 +614,8 @@ export function useAgentsWorkspace(input: {
   const saveNow = useCallback(async (): Promise<WorkspaceSaveResult> => {
     const current = stateRef.current;
     saveWorkspace(current);
-    const result = await saveTeamWorkspaceRef.current({
-      environmentId: input.environmentId as never,
-      input: { projectId: input.projectId as never, state: JSON.stringify(current) },
-    });
-    return workspaceSaveResult(result);
-  }, [input.environmentId, input.projectId]);
+    return saveWorkspaceToServer(current);
+  }, [saveWorkspaceToServer]);
 
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
     const current = stateRef.current;
@@ -565,13 +662,9 @@ export function useAgentsWorkspace(input: {
         setActiveAgentId(agent.id);
         saveWorkspace(next);
       }
-      const result = await saveTeamWorkspaceRef.current({
-        environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: JSON.stringify(next) },
-      });
-      return workspaceSaveResult(result);
+      return saveWorkspaceToServer(next);
     },
-    [input.environmentId, input.projectId],
+    [saveWorkspaceToServer],
   );
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
@@ -985,6 +1078,8 @@ export function useAgentsWorkspace(input: {
       const agent = current.agents.find((candidate) => candidate.id === input.agentId);
       const group = current.groups.find((candidate) => candidate.id === input.groupId);
       if (agent === undefined || group === undefined) return;
+      // One client runs each request. If another tab holds the lease, it already dispatched it.
+      if (!(await claimGroupRequest(requestId))) return;
       const firstTurn = agent.threadId === undefined;
       const threadId = agent.threadId ?? newThreadId();
       const turnMessageId = newMessageId();
@@ -1022,7 +1117,7 @@ export function useAgentsWorkspace(input: {
         at,
       });
     },
-    [deliverGroupTurn],
+    [claimGroupRequest, deliverGroupTurn],
   );
 
   /**
@@ -1428,6 +1523,8 @@ export function useAgentsWorkspace(input: {
       if (next === current) return;
       stateRef.current = next;
       setState(next);
+      // The request now has its one final answer; no other client may settle it again.
+      void releaseGroupRequest(requestId, true);
       const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
       if (request === undefined) return;
       if (outcome.succeeded) releaseMemberWorktree(request, outcome.worktreePath);
@@ -1553,6 +1650,7 @@ export function useAgentsWorkspace(input: {
       hookInput.environmentId,
       inboxOptions,
       refreshFromServer,
+      releaseGroupRequest,
       releaseMemberWorktree,
       resumeGroupRequest,
       sendGroupRequest,
@@ -1578,7 +1676,9 @@ export function useAgentsWorkspace(input: {
         input: { threadId: request.threadId as never },
       });
       if (result._tag === "Failure") {
-        // The session could not be reached, so nothing will report the run's end: settle it here.
+        // The session could not be reached, so nothing will report the run's end: settle it here,
+        // if this tab holds the request (one final answer, whoever stops it).
+        if (!(await claimGroupRequest(requestId))) return;
         settleGroupSessionRequest(requestId, {
           succeeded: false,
           text: m(
@@ -1590,7 +1690,7 @@ export function useAgentsWorkspace(input: {
         });
       }
     },
-    [hookInput.environmentId, settleGroupSessionRequest],
+    [claimGroupRequest, hookInput.environmentId, settleGroupSessionRequest],
   );
 
   const addTeam = useCallback(
@@ -1742,6 +1842,7 @@ export function useAgentsWorkspace(input: {
     addMessage,
     addConversationMessage,
     sendGroupRequest,
+    claimGroupRequest,
     queueGroupMessage,
     editTaskQueue,
     flushGroupBatches,

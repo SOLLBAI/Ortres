@@ -2219,6 +2219,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:team-workspace:save",
       tag: WS_METHODS.teamWorkspaceSave,
     }),
+    claimTeamWorkspaceRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:team-workspace:claim-request",
+      tag: WS_METHODS.teamWorkspaceClaimRequest,
+    }),
+    releaseTeamWorkspaceRequest: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:team-workspace:release-request",
+      tag: WS_METHODS.teamWorkspaceReleaseRequest,
+    }),
     setScheduledTaskEnabled: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:set-enabled",
       tag: WS_METHODS.scheduledTasksSetEnabled,

@@ -96,6 +96,66 @@ describe("mergeTeamWorkspaceFromServer", () => {
   });
 });
 
+describe("mergeTeamWorkspaceFromServer conflict merge", () => {
+  it("keeps messages from both clients, oldest first", () => {
+    const local = state({
+      messages: {
+        "team-1": [
+          { id: "m1", role: "user", text: "one", at: "2026-12-05T00:00:01.000Z" },
+          { id: "m3", role: "agent", text: "three", at: "2026-12-05T00:00:03.000Z" },
+        ],
+      },
+    });
+    const remote = state({
+      messages: {
+        "team-1": [
+          { id: "m1", role: "user", text: "one", at: "2026-12-05T00:00:01.000Z" },
+          { id: "m2", role: "agent", text: "two", at: "2026-12-05T00:00:02.000Z" },
+        ],
+      },
+    });
+    const merged = mergeTeamWorkspaceFromServer(local, remote);
+    expect(merged.messages["team-1"]?.map((message) => message.id)).toEqual(["m1", "m2", "m3"]);
+  });
+
+  it("keeps a request once either client has its terminal answer", () => {
+    const base = {
+      groupId: "team-1",
+      agentId: "m",
+      messageId: "msg",
+      text: "do it",
+      createdAt: "2026-12-05T00:00:00.000Z",
+    };
+    const local = state({
+      groupRequests: [{ ...base, id: "r1", status: "running" }],
+    });
+    const remote = state({
+      groupRequests: [{ ...base, id: "r1", status: "done" }],
+    });
+    expect(mergeTeamWorkspaceFromServer(local, remote).groupRequests?.[0]?.status).toBe("done");
+  });
+
+  it("keeps a finished task from the client that settled it", () => {
+    const task = {
+      id: "task-1",
+      agentId: "w",
+      title: "Work",
+      progress: 0,
+      startedAt: "2026-12-05T00:00:00.000Z",
+      finishedAt: null,
+      result: "",
+    };
+    const local = state({
+      tasks: [{ ...task, status: "running", progress: 60 }],
+    });
+    const remote = state({
+      tasks: [{ ...task, status: "completed", progress: 100, result: "done" }],
+    });
+    const merged = mergeTeamWorkspaceFromServer(local, remote);
+    expect(merged.tasks[0]).toMatchObject({ status: "completed", progress: 100, result: "done" });
+  });
+});
+
 describe("proposal application", () => {
   it("adds a task plan without duplicating an existing task", () => {
     const local = state();

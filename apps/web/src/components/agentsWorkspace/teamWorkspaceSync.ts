@@ -1,4 +1,11 @@
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+import type {
+  AgentsWorkspaceState,
+  WorkspaceAgent,
+  WorkspaceGroup,
+  WorkspaceGroupRequest,
+  WorkspaceMessage,
+  WorkspaceTask,
+} from "./types";
 
 /**
  * Whether a team manager's turn is running. Only its MCP tools (task plans, workflow apply)
@@ -33,10 +40,104 @@ export function newerWorkspace(
     : remote;
 }
 
+function messageTime(message: WorkspaceMessage): number {
+  const at = Date.parse(message.at);
+  return Number.isFinite(at) ? at : 0;
+}
+
+/** Every message either side holds, once, oldest first: two tabs never drop each other's chat. */
+function mergeMessageLists(
+  local: ReadonlyArray<WorkspaceMessage>,
+  remote: ReadonlyArray<WorkspaceMessage>,
+): ReadonlyArray<WorkspaceMessage> {
+  const remoteIds = new Set(remote.map((message) => message.id));
+  const all = [...remote, ...local.filter((message) => !remoteIds.has(message.id))];
+  return all.sort((left, right) => messageTime(left) - messageTime(right));
+}
+
+function mergeMessages(
+  local: AgentsWorkspaceState["messages"],
+  remote: AgentsWorkspaceState["messages"],
+): AgentsWorkspaceState["messages"] {
+  const merged: Record<string, ReadonlyArray<WorkspaceMessage>> = {};
+  for (const conversationId of new Set([...Object.keys(remote), ...Object.keys(local)])) {
+    merged[conversationId] = mergeMessageLists(
+      local[conversationId] ?? [],
+      remote[conversationId] ?? [],
+    );
+  }
+  return merged;
+}
+
+const REQUEST_STATUS_RANK: Record<WorkspaceGroupRequest["status"], number> = {
+  running: 0,
+  failed: 1,
+  done: 2,
+};
+
+const TASK_STATUS_RANK: Record<WorkspaceTask["status"], number> = {
+  queued: 0,
+  running: 1,
+  failed: 2,
+  stopped: 2,
+  completed: 3,
+};
+
+/** Requests either side holds; a terminal state (done or failed) beats a stale running one. */
+function mergeGroupRequests(
+  local: ReadonlyArray<WorkspaceGroupRequest> | undefined,
+  remote: ReadonlyArray<WorkspaceGroupRequest> | undefined,
+): ReadonlyArray<WorkspaceGroupRequest> | undefined {
+  if (local === undefined && remote === undefined) return undefined;
+  const localById = new Map((local ?? []).map((request) => [request.id, request]));
+  const remoteById = new Map((remote ?? []).map((request) => [request.id, request]));
+  const merged: WorkspaceGroupRequest[] = [];
+  for (const id of new Set([...remoteById.keys(), ...localById.keys()])) {
+    const current = localById.get(id);
+    const incoming = remoteById.get(id);
+    if (current === undefined) {
+      if (incoming !== undefined) merged.push(incoming);
+    } else if (incoming === undefined) {
+      merged.push(current);
+    } else {
+      merged.push(
+        REQUEST_STATUS_RANK[incoming.status] > REQUEST_STATUS_RANK[current.status]
+          ? incoming
+          : current,
+      );
+    }
+  }
+  return merged;
+}
+
+/** Tasks either side holds; a completed task beats a running copy, a running one beats queued. */
+function mergeTasks(
+  local: ReadonlyArray<WorkspaceTask>,
+  remote: ReadonlyArray<WorkspaceTask>,
+): ReadonlyArray<WorkspaceTask> {
+  const localById = new Map(local.map((task) => [task.id, task]));
+  const remoteById = new Map(remote.map((task) => [task.id, task]));
+  const merged: WorkspaceTask[] = [];
+  for (const id of new Set([...localById.keys(), ...remoteById.keys()])) {
+    const current = localById.get(id);
+    const incoming = remoteById.get(id);
+    if (current === undefined) {
+      if (incoming !== undefined) merged.push(incoming);
+    } else if (incoming === undefined) {
+      merged.push(current);
+    } else {
+      merged.push(
+        TASK_STATUS_RANK[incoming.status] > TASK_STATUS_RANK[current.status] ? incoming : current,
+      );
+    }
+  }
+  return merged;
+}
+
 /**
- * Applies a manager's server writes to the open workspace after its turn ends. The manager owns
- * the graph, task plans and approvals, while the browser owns live statuses and messages, so the
- * merge takes each field from whoever owns it instead of replacing the whole document.
+ * Merges the server document into the open workspace. The manager owns the graph and approvals,
+ * the browser owns live statuses; chat, requests and tasks are unioned so a stale save drops
+ * neither client's answer or edit.
  */
 export function mergeTeamWorkspaceFromServer(
   local: AgentsWorkspaceState,
@@ -81,17 +182,22 @@ export function mergeTeamWorkspaceFromServer(
     if (!remoteGroupIds.has(group.id)) mergedGroups.push(group);
   }
 
-  // A task the manager created appears; a task the browser is running keeps its live progress.
-  const localTaskIds = new Set(local.tasks.map((task) => task.id));
-  const tasks = [...local.tasks, ...remote.tasks.filter((task) => !localTaskIds.has(task.id))];
+  const remoteProposalIds = new Set((remote.proposals ?? []).map((proposal) => proposal.id));
+  const proposals = [
+    ...(remote.proposals ?? []),
+    ...(local.proposals ?? []).filter((proposal) => !remoteProposalIds.has(proposal.id)),
+  ];
 
+  const groupRequests = mergeGroupRequests(local.groupRequests, remote.groupRequests);
   return {
     ...local,
     agents: mergedAgents,
     edges: remote.edges,
     groups: mergedGroups,
-    tasks,
-    proposals: remote.proposals ?? [],
+    tasks: mergeTasks(local.tasks, remote.tasks),
+    messages: mergeMessages(local.messages, remote.messages),
+    ...(groupRequests === undefined ? {} : { groupRequests }),
+    proposals,
     updatedAt: remote.updatedAt,
   };
 }
