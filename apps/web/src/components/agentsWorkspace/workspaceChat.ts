@@ -183,10 +183,11 @@ export function routeMention(
 
 export function teamTaskCount(
   members: ReadonlyArray<{ readonly id: string }>,
-  tasks: ReadonlyArray<{ readonly agentId: string }>,
+  tasks: ReadonlyArray<{ readonly agentId: string; readonly assignedBy?: string }>,
 ): number {
   const ids = new Set(members.map((agent) => agent.id));
-  return tasks.filter((task) => ids.has(task.agentId)).length;
+  // The Tasks tab lists work a member was handed; the manager's own request is not a task.
+  return tasks.filter((task) => task.assignedBy !== undefined && ids.has(task.agentId)).length;
 }
 
 /** Folds case and Vietnamese/Latin accents so "@cong" finds "Công nhân". */
