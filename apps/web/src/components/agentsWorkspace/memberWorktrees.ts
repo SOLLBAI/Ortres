@@ -7,23 +7,39 @@ function samePath(left: string, right: string): boolean {
 }
 
 /**
- * Whether the worktree a member's session just finished a task in is the app's to remove: a
- * member (not the manager, whose branch the final report merges into) of a team whose members
- * work in their own worktrees, in a worktree other than the project folder itself.
+ * Whether a path is a member's own worktree the app may remove: a member (not the manager, whose
+ * branch the final report merges into) of a team whose members work in their own worktrees, in a
+ * worktree other than the project folder itself.
  */
-export function releasableMemberWorktree(
+export function removableMemberWorktreePath(
   state: Pick<AgentsWorkspaceState, "groups">,
-  request: Pick<WorkspaceGroupRequest, "groupId" | "agentId">,
+  groupId: string,
+  agentId: string,
   worktreePath: string | null | undefined,
   projectRoot: string,
 ): boolean {
   if (worktreePath === null || worktreePath === undefined || worktreePath.trim() === "") {
     return false;
   }
-  const group = state.groups.find((candidate) => candidate.id === request.groupId);
+  const group = state.groups.find((candidate) => candidate.id === groupId);
   if (group === undefined || !managerSettings(group).memberWorktrees) return false;
-  if (request.agentId === group.leaderId || request.agentId === group.deputyId) return false;
+  if (agentId === group.leaderId || agentId === group.deputyId) return false;
   return !samePath(worktreePath, projectRoot);
+}
+
+export function releasableMemberWorktree(
+  state: Pick<AgentsWorkspaceState, "groups">,
+  request: Pick<WorkspaceGroupRequest, "groupId" | "agentId">,
+  worktreePath: string | null | undefined,
+  projectRoot: string,
+): boolean {
+  return removableMemberWorktreePath(
+    state,
+    request.groupId,
+    request.agentId,
+    worktreePath,
+    projectRoot,
+  );
 }
 
 /** Marks (or clears) that a member's worktree was removed, so its next turn gets a fresh one. */

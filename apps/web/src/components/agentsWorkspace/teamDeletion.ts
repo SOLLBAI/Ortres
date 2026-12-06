@@ -4,6 +4,7 @@ import type {
   WorkspaceGroup,
   WorkspaceMessage,
 } from "./types";
+import { managerSettings } from "./managerPackage";
 import { addTombstones } from "./teamWorkspaceSync";
 
 /** A deleted team stays undoable for an hour, then it is purged with its agents. */
@@ -104,6 +105,34 @@ export function purgedSessionThreadIds(
       ? [agent.threadId]
       : [],
   );
+}
+
+/**
+ * The members whose worktrees the next purge should remove: expired teams that give members their
+ * own worktrees, minus the manager and deputy (their work belongs to the team's branch). Read
+ * before the purge, which drops the agents that name the sessions.
+ */
+export function purgedMemberSessions(
+  state: AgentsWorkspaceState,
+  nowMs = Date.now(),
+): ReadonlyArray<{
+  readonly agentId: string;
+  readonly agentName: string;
+  readonly threadId: string;
+  readonly groupId: string;
+}> {
+  const expired = expiredGroupIds(state, nowMs);
+  if (expired.size === 0) return [];
+  const groups = new Map(state.groups.map((group) => [group.id, group]));
+  return state.agents.flatMap((agent) => {
+    const groupId = agent.groupId;
+    const threadId = agent.threadId;
+    if (groupId === null || threadId === undefined || !expired.has(groupId)) return [];
+    const group = groups.get(groupId);
+    if (group === undefined || !managerSettings(group).memberWorktrees) return [];
+    if (agent.id === group.leaderId || agent.id === group.deputyId) return [];
+    return [{ agentId: agent.id, agentName: agent.name, threadId, groupId }];
+  });
 }
 
 /**
