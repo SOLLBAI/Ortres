@@ -410,6 +410,11 @@ export function useAgentsWorkspace(input: {
           setOlderConversations(new Set(result.value.olderMessages ?? []));
         }
       } else if (result._tag === "Success") {
+        // Only seed this project's document; another project's state must never be written here.
+        if (stateRef.current.projectId !== input.projectId) {
+          setServerReady(true);
+          return;
+        }
         void saveTeamWorkspaceRef.current({
           environmentId: input.environmentId as never,
           input: {
@@ -431,6 +436,8 @@ export function useAgentsWorkspace(input: {
   // merges with the server's copy first instead of overwriting it.
   useEffect(() => {
     if (!serverReady) return;
+    // A document belongs to the project it was loaded for; never save it under another id.
+    if (state.projectId !== input.projectId) return;
     if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       saveWorkspace(state);
@@ -475,6 +482,7 @@ export function useAgentsWorkspace(input: {
       clearTimeout(saveTimer.current);
       saveTimer.current = null;
       saveWorkspace(latestState.current);
+      if (latestState.current.projectId !== input.projectId) return;
       void saveTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
         input: { projectId: input.projectId as never, state: JSON.stringify(latestState.current) },
