@@ -35,6 +35,11 @@ export interface WorkspaceAgent {
   readonly sessionTagged?: boolean;
   /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */
   readonly pendingReplies?: ReadonlyArray<{ readonly fromName: string; readonly text: string }>;
+  /**
+   * Tasks whose results it already heard in a final-summary turn, so a late reply to the same
+   * round does not build that summary again (see inboxTurn).
+   */
+  readonly reportedTaskIds?: ReadonlyArray<string>;
   readonly instructions: string;
   readonly status: AgentStatus;
   readonly progress: number;

@@ -61,6 +61,11 @@ export function startGroupRequest(
      * reporting back on work it was asked for replies to whoever asked it.
      */
     readonly continuesTaskId?: string;
+    /**
+     * The tasks whose results this turn reports (an inboxTurn's final summary); recorded on the
+     * agent so a late reply does not build the same summary again.
+     */
+    readonly reportsTaskIds?: ReadonlyArray<string> | undefined;
   },
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
@@ -82,6 +87,14 @@ export function startGroupRequest(
         progress: 0,
         currentTask: input.text,
         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+        // A final summary reports a round once; the ids are kept for late replies (see inboxTurn).
+        ...(input.reportsTaskIds === undefined || input.reportsTaskIds.length === 0
+          ? {}
+          : {
+              reportedTaskIds: [
+                ...new Set([...(candidate.reportedTaskIds ?? []), ...input.reportsTaskIds]),
+              ],
+            }),
       };
     }),
     // startAgents adds a task unless one is running, so the handed-out task starts running here.
@@ -385,6 +398,11 @@ export interface InboxTurn {
   readonly continuesTaskId?: string;
   /** Members it asked are still working, so the turn can wait for more replies to join it. */
   readonly stillWorking: boolean;
+  /**
+   * The tasks whose results this turn reports, for the final summary only: they are recorded on
+   * the agent (reportedTaskIds) so a late reply does not build the same summary again.
+   */
+  readonly reportsTaskIds?: ReadonlyArray<string>;
 }
 
 /**
@@ -461,10 +479,12 @@ export function inboxTurn(
       stillWorking: false,
     };
   }
-  const results = roundResults(
-    handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId),
-    state.agents,
-  );
+  // The round this report covers: the tasks handed out in the asker's latest batch.
+  const round = handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId);
+  const reported = new Set(agent.reportedTaskIds ?? []);
+  // The final summary goes out once per round: a late reply after it must not repeat it.
+  if (round.length > 0 && round.every((task) => reported.has(task.id))) return null;
+  const results = roundResults(round, state.agents);
   return {
     groupId,
     agentId,
@@ -480,6 +500,7 @@ export function inboxTurn(
       .join("\n"),
     depth,
     stillWorking: false,
+    reportsTaskIds: round.map((task) => task.id),
     ...(parent === undefined ? {} : { continuesTaskId: parent.id }),
   };
 }
@@ -930,6 +951,36 @@ export function sessionTurnOutcome(
   return { kind: "pending" };
 }
 
+/** Whether a member already has work out: a running request, or a task waiting for it. */
+function isWorkingMember(
+  state: Pick<AgentsWorkspaceState, "groupRequests" | "tasks">,
+  agentId: string,
+): boolean {
+  return (
+    (state.groupRequests ?? []).some(
+      (request) => request.agentId === agentId && request.status === "running",
+    ) ||
+    state.tasks.some(
+      (task) => task.agentId === agentId && (task.status === "queued" || task.status === "running"),
+    )
+  );
+}
+
+/** What a member is working on now, for the note that refuses more work for it. */
+function currentWorkText(
+  state: Pick<AgentsWorkspaceState, "groupRequests" | "tasks">,
+  agentId: string,
+): string {
+  const running = (state.groupRequests ?? []).find(
+    (request) => request.agentId === agentId && request.status === "running",
+  );
+  const title =
+    running?.text ??
+    state.tasks.find((task) => task.agentId === agentId && task.status !== "failed")?.title ??
+    "";
+  return `"${taskHeadline(title)}"`;
+}
+
 /**
  * Posts the session's answer as the request's one final group message and settles the agent.
  * Idempotent: a request that is no longer running is left as it is.
@@ -1021,6 +1072,18 @@ export function settleGroupRequest(
         .map((assignment) => others.find((member) => member.id === assignment.agentId)!.name),
     ),
   ];
+  // A member that is already working, or has a task waiting in the queue for it, would run this
+  // work a second time in its session: it is refused instead, like an unknown or unlinked name.
+  const busy = [
+    ...new Set(
+      wanted
+        .filter(
+          (assignment) =>
+            reachableIds.has(assignment.agentId) && isWorkingMember(state, assignment.agentId),
+        )
+        .map((assignment) => assignment.agentId),
+    ),
+  ];
   const sender = state.agents.find((candidate) => candidate.id === request.agentId);
   const takeOver =
     group === undefined ? null : stoppedWorkTakenBy(state, group, request, input.succeeded);
@@ -1064,6 +1127,15 @@ export function settleGroupRequest(
             ),
           ),
         ]),
+    ...busy.map((agentId) => {
+      const member = others.find((candidate) => candidate.id === agentId)!;
+      return note(
+        msg(
+          "Not handed out: @{name} is still working on {task}. Wait for its answer, then hand it out again, or queue the work with team_queue_add.",
+          { name: member.name, task: currentWorkText(state, agentId) },
+        ),
+      );
+    }),
     ...(takeOver === null
       ? []
       : [
@@ -1088,7 +1160,10 @@ export function settleGroupRequest(
   const assigned = tooDeep
     ? []
     : wanted
-        .filter((assignment) => reachableIds.has(assignment.agentId))
+        .filter(
+          (assignment) =>
+            reachableIds.has(assignment.agentId) && !busy.includes(assignment.agentId),
+        )
         .map((assignment): WorkspaceTask => ({
           id: input.newId(),
           agentId: assignment.agentId,
