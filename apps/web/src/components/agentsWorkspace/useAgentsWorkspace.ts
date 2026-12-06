@@ -21,7 +21,6 @@ import {
   pauseAgents,
   resetAgents,
   resumeAgents,
-  startAgents,
   workspaceStats,
 } from "./orchestration";
 import {
@@ -64,6 +63,7 @@ import {
   turnHeading,
   sessionTurnText,
   settleGroupRequest,
+  standaloneTurnText,
   startGroupRequest,
   type InboxOptions,
   type InboxTurn,
@@ -731,11 +731,6 @@ export function useAgentsWorkspace(input: {
     setState((current) => ({ ...current, viewport }));
   }, []);
 
-  const runSelected = useCallback(() => {
-    const ids = selectedIds.size > 0 ? [...selectedIds] : state.agents.map((agent) => agent.id);
-    setState((current) => startAgents(current, ids));
-  }, [selectedIds, state.agents]);
-
   const toggleSelected = useCallback((id: string, additive: boolean) => {
     setSelectedIds((current) => {
       if (!additive) return new Set([id]);
@@ -824,7 +819,8 @@ export function useAgentsWorkspace(input: {
     async (input: {
       requestId: string;
       agent: WorkspaceAgent;
-      group: WorkspaceGroup;
+      /** The team this turn belongs to; null for a standalone agent's own chat. */
+      group: WorkspaceGroup | null;
       threadId: string;
       firstTurn: boolean;
       turnMessageId: string;
@@ -855,6 +851,7 @@ export function useAgentsWorkspace(input: {
       let newWorktree: { path: string; branch: string } | undefined;
       if (
         !firstTurn &&
+        group !== null &&
         hookInput.isGitRepo === true &&
         managerSettings(group).memberWorktrees &&
         stateRef.current.agents.find((candidate) => candidate.id === agent.id)?.worktreeRemoved ===
@@ -890,26 +887,46 @@ export function useAgentsWorkspace(input: {
         markWorktreeRemoved(agent.id, false);
       }
       const current = stateRef.current;
-      const members = current.agents.filter(
-        (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
-      );
+      const members =
+        group === null
+          ? []
+          : current.agents.filter(
+              (candidate) => candidate.groupId === group.id && candidate.id !== agent.id,
+            );
       const teamIds = new Set([agent.id, ...members.map((member) => member.id)]);
       // A new session gets its own worktree, branched from what the project folder has checked out.
       const inWorktree =
-        firstTurn && hookInput.isGitRepo === true && managerSettings(group).memberWorktrees;
-      const turn = sessionTurnText({
-        agent,
-        group,
-        members,
-        edges: current.edges,
-        tasks: current.tasks.filter((task) => teamIds.has(task.agentId)),
-        text: input.text,
-        firstTurn,
-        previousRosterKey: agent.sessionRosterKey,
-        heading: input.heading,
-        worktreeOf: inWorktree ? hookInput.workspaceRoot : undefined,
-        newWorktree,
-      });
+        group !== null &&
+        firstTurn &&
+        hookInput.isGitRepo === true &&
+        managerSettings(group).memberWorktrees;
+      const title = group === null ? agent.name : `${group.name} · ${agent.name}`;
+      let turnText: string;
+      let rosterKey: string | undefined;
+      if (group === null) {
+        turnText = standaloneTurnText({
+          agent,
+          text: input.text,
+          firstTurn,
+          heading: input.heading,
+        });
+      } else {
+        const turn = sessionTurnText({
+          agent,
+          group,
+          members,
+          edges: current.edges,
+          tasks: current.tasks.filter((task) => teamIds.has(task.agentId)),
+          text: input.text,
+          firstTurn,
+          previousRosterKey: agent.sessionRosterKey,
+          heading: input.heading,
+          worktreeOf: inWorktree ? hookInput.workspaceRoot : undefined,
+          newWorktree,
+        });
+        turnText = turn.text;
+        rosterKey = turn.rosterKey;
+      }
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
         input: {
@@ -917,7 +934,7 @@ export function useAgentsWorkspace(input: {
           message: {
             messageId: turnMessageId as never,
             role: "user",
-            text: turn.text,
+            text: turnText,
             attachments: [],
           },
           modelSelection,
@@ -925,11 +942,11 @@ export function useAgentsWorkspace(input: {
           interactionMode: DEFAULT_INTERACTION_MODE,
           ...(firstTurn
             ? {
-                titleSeed: `${group.name} · ${agent.name}`,
+                titleSeed: title,
                 bootstrap: {
                   createThread: {
                     projectId: hookInput.projectId as never,
-                    title: `${group.name} · ${agent.name}`,
+                    title,
                     modelSelection,
                     runtimeMode: DEFAULT_RUNTIME_MODE,
                     interactionMode: DEFAULT_INTERACTION_MODE,
@@ -956,14 +973,12 @@ export function useAgentsWorkspace(input: {
           createdAt: at,
         },
       });
-      if (result._tag === "Success") {
+      if (result._tag === "Success" && rosterKey !== undefined) {
         // The session now knows this team; later turns resend it only when it changes.
         setState((latest) => ({
           ...latest,
           agents: latest.agents.map((candidate) =>
-            candidate.id === agent.id
-              ? { ...candidate, sessionRosterKey: turn.rosterKey }
-              : candidate,
+            candidate.id === agent.id ? { ...candidate, sessionRosterKey: rosterKey } : candidate,
           ),
         }));
       }
@@ -1019,8 +1034,11 @@ export function useAgentsWorkspace(input: {
       const at = nowIso();
       const current = stateRef.current;
       const agent = current.agents.find((candidate) => candidate.id === input.agentId);
-      const group = current.groups.find((candidate) => candidate.id === input.groupId);
-      if (agent === undefined || group === undefined) return;
+      const group = current.groups.find((candidate) => candidate.id === input.groupId) ?? null;
+      // A standalone agent's conversation is keyed by its own id and has no team.
+      const standalone =
+        agent !== undefined && agent.groupId === null && input.groupId === agent.id;
+      if (agent === undefined || (!standalone && group === null)) return;
       const firstTurn = agent.threadId === undefined;
       const threadId = agent.threadId ?? newThreadId();
       const turnMessageId = newMessageId();
@@ -1047,7 +1065,7 @@ export function useAgentsWorkspace(input: {
             : handoffTurnText(
                 handedOutBy.name,
                 input.text,
-                handedOutBy.id === group.deputyId,
+                handedOutBy.id === group?.deputyId,
                 chainAbove(next, input.handoff?.taskId)
                   .filter((member) => member.id !== handedOutBy.id)
                   .map((member) => member.name),
@@ -1059,6 +1077,14 @@ export function useAgentsWorkspace(input: {
       });
     },
     [deliverGroupTurn],
+  );
+
+  /** Sends a standalone agent's chat message to its own harness session. */
+  const sendAgentMessage = useCallback(
+    async (input: { agentId: string; text: string }) => {
+      await sendGroupRequest({ groupId: input.agentId, agentId: input.agentId, text: input.text });
+    },
+    [sendGroupRequest],
   );
 
   /**
@@ -1777,13 +1803,13 @@ export function useAgentsWorkspace(input: {
     undoDeleteGroup,
     undoRemoveGroup,
     setViewport,
-    runSelected,
     toggleSelected,
     selectOnly,
     selectAll,
     addMessage,
     addConversationMessage,
     sendGroupRequest,
+    sendAgentMessage,
     queueGroupMessage,
     editTaskQueue,
     flushGroupBatches,

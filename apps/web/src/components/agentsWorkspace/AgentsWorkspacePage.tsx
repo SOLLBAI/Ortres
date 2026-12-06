@@ -5,7 +5,6 @@ import {
   ActivityIcon,
   ArrowLeftIcon,
   BotIcon,
-  CirclePlayIcon,
   CopyIcon,
   Settings2Icon,
   ListChecksIcon,
@@ -45,7 +44,6 @@ import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
 import { modelLabelForSlug } from "./agentModelLabels";
 import { canChangeAgentModel } from "./agentModelLock";
-import { startAgents } from "./orchestration";
 import { TeamSessionPane } from "./TeamSessionPane";
 import { useSessionOpening } from "./useSessionOpening";
 import {
@@ -197,10 +195,12 @@ function AgentsWorkspaceLayout() {
     if (activeGroup === null || isGroupDeleted(activeGroup)) return;
     if (teamWorkflowLockReasonForGroup(workspace.state, activeGroup.id) !== null) return;
     const deputyId = activeGroup.deputyId ?? leader?.id ?? null;
+    if (deputyId === null) return;
     const deputy = members.find((member) => member.id === deputyId);
-    workspace.addConversationMessage(activeGroup.id, {
-      role: "user",
-      recipientId: deputyId,
+    // Same path as a team message, so the deputy's real session receives it and answers in chat.
+    workspace.queueGroupMessage({
+      groupId: activeGroup.id,
+      agentId: deputyId,
       text: gt(
         '@{deputy} Please design this team\'s workflow and write each member\'s system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; draw each link as an arrow with what it means on its label: -->|delegates|, -->|reports to|, -->|then| (waits for), <-->|talks|; add "on success", "on failure" or "on approval" for conditions and "max N" on any loop. For each member add lines like "%% prompt Node: what it owns, how it works, what it hands back". You may add members the work needs.',
         {
@@ -552,15 +552,8 @@ function AgentsWorkspaceLayout() {
       return;
     }
     if (agent !== null) {
-      workspace.addConversationMessage(agent.id, {
-        role: "user",
-        text,
-        recipientId: agent.id,
-      });
-      workspace.addConversationMessage(agent.id, {
-        role: "system",
-        text: gt("Instruction queued. The agent will apply it on its next step."),
-      });
+      // The agent's own harness session answers in this chat, like a team request.
+      void workspace.sendAgentMessage({ agentId: agent.id, text });
     }
   };
 
@@ -571,12 +564,6 @@ function AgentsWorkspaceLayout() {
     } else if (agent !== null) {
       workspace.updateAgent(agent.id, { favorite: !favorite });
     }
-  };
-
-  const runConversation = () => {
-    if (isDeleted) return;
-    const ids = isGroup ? members.map((member) => member.id) : agent === null ? [] : [agent.id];
-    if (ids.length > 0) workspace.setState((current) => startAgents(current, ids));
   };
 
   const confirmDeleteTeam = (deleteSessions: boolean) => {
@@ -943,7 +930,6 @@ function AgentsWorkspaceLayout() {
                   <TasksPanel
                     tasks={conversationTasks}
                     members={chatMembers}
-                    onRun={runConversation}
                     readOnly={isDeleted}
                   />
                 )
@@ -1095,15 +1081,12 @@ function AgentsWorkspaceLayout() {
 function TasksPanel({
   tasks,
   members,
-  onRun,
   readOnly = false,
 }: {
   tasks: ReadonlyArray<WorkspaceTask>;
   members: ReadonlyArray<{ id: string; name: string }>;
-  onRun: () => void;
   readOnly?: boolean;
 }) {
-  const gt = useGT();
   const messages = useMessages();
   if (tasks.length === 0) {
     return (
@@ -1120,12 +1103,7 @@ function TasksPanel({
             <p className="mt-2 text-3xs text-muted-foreground">
               <T>This team was deleted. Undo to restore its tasks.</T>
             </p>
-          ) : (
-            <Button className="mt-3" size="sm" onClick={onRun}>
-              <CirclePlayIcon className="size-3.5" />
-              {gt("Start")}
-            </Button>
-          )}
+          ) : null}
         </div>
       </div>
     );

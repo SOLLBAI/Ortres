@@ -73,10 +73,16 @@ export function startGroupRequest(
   },
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
-  const agent = state.agents.find(
-    (candidate) => candidate.id === input.agentId && candidate.groupId === input.groupId,
-  );
-  if (group === undefined || isGroupDeleted(group) || agent === undefined) return state;
+  const agent = state.agents.find((candidate) => candidate.id === input.agentId);
+  // A standalone agent chats in its own conversation, keyed by the agent id, with no team.
+  const standalone = agent !== undefined && agent.groupId === null && input.groupId === agent.id;
+  if (
+    agent === undefined ||
+    (!standalone &&
+      (group === undefined || isGroupDeleted(group) || agent.groupId !== input.groupId))
+  ) {
+    return state;
+  }
 
   // startAgents titles the task from currentTask, so claim the request before starting.
   const claimed: AgentsWorkspaceState = {
@@ -1732,6 +1738,26 @@ function worktreeRules(manager: boolean): string {
       ? "- Members get their own worktrees and branches from the app too. Never tell them to create or remove worktrees; just hand out the work and ask for the branch in their reply."
       : "- When your task is done, the app removes your worktree (your branch and its commits stay) and gives you a fresh one with your next task. Anything left uncommitted keeps the worktree, so commit everything before you reply.",
   ].join("\n");
+}
+
+/** What a standalone agent's session receives for a chat message. */
+export function standaloneTurnText(input: {
+  readonly agent: WorkspaceAgent;
+  readonly text: string;
+  readonly firstTurn: boolean;
+  readonly heading?: string | undefined;
+}): string {
+  const heading = input.heading ?? "Message from the user";
+  if (!input.firstTurn) return `${heading}:\n${input.text}`;
+  const { agent } = input;
+  const lines = [
+    `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""}.`,
+    "The user writes to you from your chat. Reply with the answer they should see there.",
+    memberDescription(agent) === "" ? "" : `Your part: ${memberDescription(agent)}`,
+    (agent.instructions ?? "").trim() === "" ? "" : `Your instructions:\n${agent.instructions}`,
+    `${heading}:\n${input.text}`,
+  ];
+  return lines.filter((line) => line.length > 0).join("\n\n");
 }
 
 export function sessionTurnText(input: {

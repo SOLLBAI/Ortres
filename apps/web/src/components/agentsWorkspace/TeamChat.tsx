@@ -14,7 +14,6 @@ import {
   CheckIcon,
   ChevronRightIcon,
   ListChecksIcon,
-  PaperclipIcon,
   SendIcon,
   Undo2Icon,
   SmileIcon,
@@ -161,7 +160,6 @@ export function TeamChat({
   const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
   const commandListId = useId();
   const resolvedTheme = useRenderedAppearance();
-  const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Grow the draft box with its content up to the four-line cap, then scroll inside it.
@@ -722,25 +720,6 @@ export function TeamChat({
           <p className="mb-1 text-3xs text-destructive">{mentionConflict}</p>
         )}
         <div className="flex items-end gap-1 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
-          <Button
-            aria-label={gt("Attach a file")}
-            disabled={readOnly}
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => fileRef.current?.click()}
-          >
-            <PaperclipIcon className="size-4" />
-          </Button>
-          <input
-            ref={fileRef}
-            type="file"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file !== undefined) onSendMessage(gt("Attached {name}", { name: file.name }));
-              event.target.value = "";
-            }}
-          />
           <textarea
             ref={inputRef}
             rows={1}
