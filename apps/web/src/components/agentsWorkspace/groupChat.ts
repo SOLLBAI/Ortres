@@ -1,5 +1,7 @@
 import { decodeOptions, msg } from "gt-react";
 
+import { membersLinkedInWorkflow } from "@t3tools/shared/teamPlanning";
+
 import { m } from "~/i18n/messages";
 
 import { deputyInstructions } from "./deputyPolicy";
@@ -378,13 +380,7 @@ function linkedInWorkflow(
   b: string,
   edges: ReadonlyArray<Pick<WorkspaceEdge, "source" | "target">>,
 ): boolean {
-  return (
-    a !== b &&
-    edges.some(
-      (edge) =>
-        (edge.source === a && edge.target === b) || (edge.source === b && edge.target === a),
-    )
-  );
+  return membersLinkedInWorkflow(a, b, edges);
 }
 
 /**

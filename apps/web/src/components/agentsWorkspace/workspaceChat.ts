@@ -1,3 +1,5 @@
+import { membersLinkedInWorkflow } from "@t3tools/shared/teamPlanning";
+
 import type {
   AgentStatus,
   WorkspaceAgent,
@@ -250,13 +252,7 @@ export function canAgentMessage(
   edges: ReadonlyArray<Pick<WorkspaceEdge, "source" | "target">>,
 ): boolean {
   if (fromId === toId) return false;
-  if (
-    edges.some(
-      (edge) =>
-        (edge.source === fromId && edge.target === toId) ||
-        (edge.source === toId && edge.target === fromId),
-    )
-  ) {
+  if (membersLinkedInWorkflow(fromId, toId, edges)) {
     return true;
   }
   const parentOf = (id: string) => agents.find((agent) => agent.id === id)?.parentId ?? null;

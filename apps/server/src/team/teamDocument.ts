@@ -184,10 +184,7 @@ function allowedContactsOf(
     memberId,
     managerId,
     members: membersOf(doc, group.id),
-    edges: doc.edges.filter(
-      (edge) =>
-        edge.source === memberId && (edge.kind === "delegation" || edge.kind === "communication"),
-    ),
+    edges: doc.edges,
   });
 }
 

@@ -134,7 +134,7 @@ describe("team MCP tools", () => {
       expect(result).toMatchObject({
         role: "manager",
         team: { id: "team-1", managerId: "m" },
-        allowedContacts: { m: ["w", "o"], w: [], o: [] },
+        allowedContacts: { m: ["w", "o"], w: ["m"], o: [] },
       });
       expect(result.members?.map((member: { id: string }) => member.id)).toEqual(["m", "w", "o"]);
       expect(result.workflowMermaid).toContain("Manager");
@@ -148,7 +148,7 @@ describe("team MCP tools", () => {
       expect(result).toMatchObject({
         role: "member",
         member: { id: "w" },
-        allowedContacts: { w: [] },
+        allowedContacts: { w: ["m"] },
         managerId: "m",
       });
       expect(result).not.toHaveProperty("members");
@@ -266,6 +266,43 @@ describe("team MCP tools", () => {
       )) as unknown as { readonly code: string; readonly message: string };
       expect(error).toMatchObject({ code: "invalid_request" });
       expect(error.message).toContain("not a member of a team");
+    }),
+  );
+
+  it.effect("team_handoff refuses a non-member thread instead of claiming it queued", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const error = (yield* harness.call(
+        "team_handoff",
+        { tasks: [{ to: "Worker", task: "Do the work." }] },
+        ThreadId.make("outsider"),
+      )) as unknown as { readonly code: string; readonly message: string };
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toContain("not a member of a team");
+      expect(error.message).toContain("did nothing");
+    }),
+  );
+
+  it.effect("team_queue_add refuses a member who is not the manager", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const error = (yield* harness.call(
+        "team_queue_add",
+        { tasks: [{ key: "next", task: "Do the work." }] },
+        WORKER_THREAD_ID,
+      )) as unknown as { readonly code: string; readonly message: string };
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toBe("Only the team manager can queue tasks.");
+    }),
+  );
+
+  it.effect("the manager can still queue tasks", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const result = yield* harness.call("team_queue_add", {
+        tasks: [{ key: "next", task: "Do the work." }],
+      });
+      expect(result.message).toContain("go in the queue");
     }),
   );
 });

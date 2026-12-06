@@ -295,6 +295,32 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
 const queued = (what: string) =>
   `${what} when your turn ends. The team chat gives queued tasks to free members and brings their replies back to you.`;
 
+/** The same rule the web enforces: only the team's manager may change its queue. */
+const queueRefusal = Effect.fn("team.queueRefusal")(function* () {
+  return yield* Effect.gen(function* () {
+    const caller = yield* readCaller();
+    if (caller.caller === undefined) return "Only the team manager can queue tasks.";
+    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+    const result = yield* store.get({ projectId: caller.caller.projectId });
+    const doc = parseTeamDocument(result.state);
+    if (doc === null) return "Only the team manager can queue tasks.";
+    const member = memberForThread(doc, caller.caller.id);
+    if (member === null || managerIdOf(member.group) !== member.agent.id) {
+      return "Only the team manager can queue tasks.";
+    }
+    return null;
+  }).pipe(Effect.orElseSucceed(() => "Only the team manager can queue tasks."));
+});
+
+const queue =
+  <A>(describe: (input: A) => string) =>
+  (input: A) =>
+    Effect.gen(function* () {
+      const refusal = yield* queueRefusal();
+      if (refusal !== null) return yield* invalid(refusal);
+      return { message: queued(describe(input)) };
+    });
+
 /**
  * Hand-offs are sent by the team chat when the turn ends; past the team's hand-off limit it sends
  * none, so the caller is told now instead of reporting work that never went out.
@@ -304,13 +330,19 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
 }) {
   const refusal = yield* Effect.gen(function* () {
     const caller = yield* readCaller();
-    if (caller.caller === undefined) return null;
+    if (caller.caller === undefined) {
+      return "team_handoff does nothing outside a team chat, and no tasks were queued.";
+    }
     const store = yield* TeamWorkspaceService.TeamWorkspaceService;
     const result = yield* store.get({ projectId: caller.caller.projectId });
     const doc = parseTeamDocument(result.state);
-    if (doc === null) return null;
+    if (doc === null) {
+      return "This project has no team workspace, so team_handoff did nothing.";
+    }
     const member = memberForThread(doc, caller.caller.id);
-    if (member === null) return null;
+    if (member === null) {
+      return "This session is not a member of a team, so team_handoff did nothing.";
+    }
     return (
       handoffRefusal(doc, member.group, member.agent.id, caller.caller.id) ??
       handoffTargetRefusal(
@@ -320,7 +352,11 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
         input.tasks.map((entry) => entry.to),
       )
     );
-  }).pipe(Effect.orElseSucceed(() => null));
+  }).pipe(
+    Effect.orElseSucceed(
+      () => "team_handoff did nothing because the team workspace could not be read.",
+    ),
+  );
   if (refusal !== null) return yield* invalid(refusal);
   return {
     message: `Queued for ${input.tasks.map((entry) => entry.to).join(", ")}; sent together when your turn ends, so end it now: at most one short line, no more tool calls. Don't read, check or hand out again; each reply comes back to you when that task is done.`,
@@ -352,17 +388,26 @@ const silent = Effect.fn("team.silent")(function* () {
 const handlers = {
   team_handoff: McpToolAccess.actsAsCaller(handoff),
   team_silent: McpToolAccess.actsAsCaller(silent),
-  team_queue_add: McpToolAccess.actsAsCaller((input) =>
-    Effect.succeed({ message: queued(`${input.tasks.length} task(s) go in the queue`) }),
+  team_queue_add: McpToolAccess.actsAsCaller(
+    queue(
+      (input: { readonly tasks: ReadonlyArray<unknown> }) =>
+        `${input.tasks.length} task(s) go in the queue`,
+    ),
   ),
-  team_queue_edit: McpToolAccess.actsAsCaller((input) =>
-    Effect.succeed({ message: queued(`"${input.key}" changes`) }),
+  team_queue_edit: McpToolAccess.actsAsCaller(
+    queue((input: { readonly key: string }) => `"${input.key}" changes`),
   ),
-  team_queue_remove: McpToolAccess.actsAsCaller((input) =>
-    Effect.succeed({ message: queued(`${input.keys.length} task(s) leave the queue`) }),
+  team_queue_remove: McpToolAccess.actsAsCaller(
+    queue(
+      (input: { readonly keys: ReadonlyArray<unknown> }) =>
+        `${input.keys.length} task(s) leave the queue`,
+    ),
   ),
-  team_queue_send: McpToolAccess.actsAsCaller((input) =>
-    Effect.succeed({ message: queued(`"${input.key}" goes to ${input.to} next`) }),
+  team_queue_send: McpToolAccess.actsAsCaller(
+    queue(
+      (input: { readonly key: string; readonly to: string }) =>
+        `"${input.key}" goes to ${input.to} next`,
+    ),
   ),
   t3_team_context: McpToolAccess.readsAsCaller(context),
   t3_team_plan_tasks: McpToolAccess.actsAsCaller(plan),

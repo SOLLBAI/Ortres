@@ -111,7 +111,7 @@ describe("team brief", () => {
     expect(brief.edges.map((edge) => edge.id)).toEqual(["e1", "e2"]);
     expect(brief.tasks.map((task) => task.id)).toEqual(["task-1"]);
     expect(brief.allowedContacts.m).toEqual(["w", "o"]);
-    expect(brief.allowedContacts.w).toEqual([]);
+    expect(brief.allowedContacts.w).toEqual(["m"]);
     expect(brief.workflowMermaid).toContain("Manager");
   });
 
@@ -119,8 +119,8 @@ describe("team brief", () => {
     const brief = buildMemberBrief({ doc: baseDoc(), group, memberId: "w" });
     expect(brief?.member.id).toBe("w");
     expect(brief?.tasks.map((task) => task.id)).toEqual(["task-1"]);
-    expect(brief?.allowedContacts).toEqual({ w: [] });
-    expect(brief?.contacts).toEqual([]);
+    expect(brief?.allowedContacts).toEqual({ w: ["m"] });
+    expect(brief?.contacts.map((contact) => contact.id)).toEqual(["m"]);
   });
 });
 
@@ -194,7 +194,7 @@ describe("task plans", () => {
       group,
       callerMemberId: "w",
       goal: "Ship it",
-      plan: [{ key: "a", title: "A", assigneeId: "m", priority: "low" }],
+      plan: [{ key: "a", title: "A", assigneeId: "o", priority: "low" }],
       at,
     });
     expect(memberPlan.ok).toBe(false);
