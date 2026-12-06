@@ -310,6 +310,78 @@ describe("session-backed group requests", () => {
       }),
     ).toBe(settled);
   });
+
+  it("posts one take-over note and no agent message for a stopped hand-off", () => {
+    const worker = { ...agent(), id: "worker", name: "Worker" } as WorkspaceAgent;
+    const base: AgentsWorkspaceState = {
+      ...state(),
+      agents: [agent(), worker],
+      tasks: [
+        {
+          id: "task-1",
+          agentId: "worker",
+          title: "Do the work",
+          status: "running" as const,
+          progress: 0,
+          startedAt: AT,
+          finishedAt: null,
+          result: "",
+          assignedBy: "backend",
+        },
+      ],
+    };
+    const started = startGroupRequest(base, {
+      groupId: "team",
+      agentId: "worker",
+      text: "Do the work",
+      requestId: "req-2",
+      at: AT,
+      handoff: { fromAgentId: "backend", taskId: "task-1" },
+    });
+    let nextId = 0;
+    const settled = settleGroupRequest(started, {
+      requestId: "req-2",
+      succeeded: false,
+      status: "out_of_quota",
+      text: "",
+      workSoFar: "Half done.",
+      at: LATER,
+      newId: () => `settle-2-${nextId++}`,
+    });
+    const log = settled.messages.team ?? [];
+    expect(log.filter((message) => message.final === true)).toEqual([]);
+    const systems = log.filter((message) => message.role === "system");
+    expect(systems).toHaveLength(1);
+    expect(systems[0]?.text).toContain("takes over its work");
+    expect(settled.tasks.find((task) => task.id === "task-1")).toMatchObject({
+      status: "stopped",
+      result: "",
+      workSoFar: "Half done.",
+    });
+  });
+  it("posts one stopped note and keeps partial work out of the answer and task result", () => {
+    let nextId = 0;
+    const settled = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "cancelled",
+      text: "",
+      workSoFar: "I'll explore the relevant source files first.",
+      at: LATER,
+      newId: () => `settle-${nextId++}`,
+    });
+    const log = settled.messages.team ?? [];
+    expect(log.filter((message) => message.final === true)).toEqual([]);
+    const systems = log.filter((message) => message.role === "system");
+    expect(systems).toHaveLength(1);
+    expect(systems[0]?.text).toContain("stopped before finishing (cancelled)");
+    expect(settled.tasks[0]).toMatchObject({
+      status: "stopped",
+      result: "",
+      workSoFar: "I'll explore the relevant source files first.",
+    });
+    expect(settled.groupRequests?.[0]?.status).toBe("failed");
+  });
 });
 
 describe("deputy workflows", () => {

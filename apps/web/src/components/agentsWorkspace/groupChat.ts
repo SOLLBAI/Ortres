@@ -940,6 +940,10 @@ export function settleGroupRequest(
     readonly requestId: string;
     readonly succeeded: boolean;
     readonly text: string;
+    /** A stopped run's partial work, kept apart from its final answer. */
+    readonly workSoFar?: string;
+    /** The run's own end status, shown in the one stopped note. */
+    readonly status?: string;
     readonly at: string;
     readonly newId: () => string;
     /** The team_handoff tool calls of the run, handed out like the lines of a tasks block. */
@@ -958,6 +962,10 @@ export function settleGroupRequest(
 ): AgentsWorkspaceState {
   const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
   if (request === undefined || request.status !== "running") return state;
+  // A run that stopped before finishing shows its partial text only as work left for a taker;
+  // it is never the member's answer. A request that failed before it ran keeps its reason.
+  const stoppedRun = !input.succeeded && input.workSoFar !== undefined;
+  const workSoFar = input.workSoFar ?? "";
   const log = state.messages[request.groupId] ?? [];
   const group = state.groups.find((candidate) => candidate.id === request.groupId);
   const workflow = extractMermaidBlock(input.text);
@@ -1132,21 +1140,39 @@ export function settleGroupRequest(
           visibility: "group",
         },
       ];
+  // One stopped note for one stopped run: the user's stop, a take-over, or neither.
+  const stoppedNote: ReadonlyArray<WorkspaceMessage> =
+    !stoppedRun || stoppedByUser || takeOver !== null
+      ? []
+      : [
+          {
+            id: input.newId(),
+            role: "system",
+            text: msg("@{name} stopped before finishing ({status}).", {
+              name: replier?.name ?? "",
+              status: input.status ?? "failed",
+            }),
+            at: input.at,
+            visibility: "group",
+          },
+        ];
   // Only an answered run can be silent; a stopped one always shows what it did.
   const silent = input.silent === true && input.succeeded;
-  const final: WorkspaceMessage = {
-    id: input.newId(),
-    role: "agent",
-    text: input.text,
-    at: input.at,
-    senderId: request.agentId,
-    recipientId: askedBy,
-    requestId: request.messageId,
-    replyToId: request.messageId,
-    visibility: silent ? "session" : "group",
-    final: true,
-    ...(autoApply ? { workflowApplied: true } : {}),
-  };
+  const final: WorkspaceMessage | null = stoppedRun
+    ? null
+    : {
+        id: input.newId(),
+        role: "agent",
+        text: input.text,
+        at: input.at,
+        senderId: request.agentId,
+        recipientId: askedBy,
+        requestId: request.messageId,
+        replyToId: request.messageId,
+        visibility: silent ? "session" : "group",
+        final: true,
+        ...(autoApply ? { workflowApplied: true } : {}),
+      };
   const status = input.succeeded ? ("completed" as const) : ("failed" as const);
   const base =
     autoApply && workflow !== null
@@ -1164,10 +1190,12 @@ export function settleGroupRequest(
       (task.status === "running" || (task.status === "queued" && task.assignedBy === undefined))
         ? {
             ...task,
-            status,
+            status: stoppedRun ? ("stopped" as const) : status,
             progress: input.succeeded ? 100 : task.progress,
             finishedAt: input.at,
-            result: input.text,
+            // The partial text is work left for a taker, not this task's answer.
+            result: stoppedRun ? "" : input.text,
+            ...(stoppedRun && workSoFar.trim() !== "" ? { workSoFar } : {}),
           }
         : task,
     ),
@@ -1203,7 +1231,10 @@ export function settleGroupRequest(
           ...candidate,
           pendingReplies: [
             ...(candidate.pendingReplies ?? []),
-            { fromName: replier?.name ?? "", text: stoppedReplyText(input.text) },
+            {
+              fromName: replier?.name ?? "",
+              text: stoppedReplyText(input.workSoFar ?? input.text),
+            },
           ],
         };
       }
@@ -1230,7 +1261,14 @@ export function settleGroupRequest(
     tasks: queued.tasks,
     messages: {
       ...base.messages,
-      [request.groupId]: [...log, final, ...stopNote, ...notSent, ...queued.notes.map(note)],
+      [request.groupId]: [
+        ...log,
+        ...(final === null ? [] : [final]),
+        ...stopNote,
+        ...stoppedNote,
+        ...notSent,
+        ...queued.notes.map(note),
+      ],
     },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id

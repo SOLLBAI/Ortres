@@ -126,11 +126,13 @@ export interface WorkspaceTask {
   readonly agentId: string;
   readonly title: string;
   readonly description?: string;
-  readonly status: "queued" | "running" | "completed" | "failed";
+  readonly status: "queued" | "running" | "completed" | "failed" | "stopped";
   readonly progress: number;
   readonly startedAt: string;
   readonly finishedAt: string | null;
   readonly result: string;
+  /** A stopped task's partial text, kept apart from `result` (which only holds an answer). */
+  readonly workSoFar?: string;
   /** The agent (the deputy) that handed this task to `agentId`; absent for the user's requests. */
   readonly assignedBy?: string;
   /** How many hand-offs deep this task is from the user's message (the team's hand-off limit). */
