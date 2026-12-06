@@ -116,6 +116,7 @@ import {
 } from "./teamWorkspaceSync";
 import { INITIAL_MESSAGE_PAGE, OLDER_MESSAGE_PAGE } from "./messagePaging";
 import { loadWorkspace, newId, nowIso, parseWorkspaceState, saveWorkspace } from "./workspaceData";
+import { settledWorkspaceState } from "./workspaceLoadGate";
 import {
   addAgentToWorkspace,
   removeAgentsFromWorkspace,
@@ -150,6 +151,8 @@ export function useAgentsWorkspace(input: {
   workspaceRoot: string;
   /** The project folder is a Git repository, so members can work in worktrees. */
   isGitRepo?: boolean;
+  /** Whether the Git status request has resolved, even if it failed or the folder is not a repo. */
+  gitStatusReady?: boolean;
 }) {
   const hookInput = input;
   const [state, setState] = useState<AgentsWorkspaceState>(() =>
@@ -1168,10 +1171,17 @@ export function useAgentsWorkspace(input: {
   );
 
   // Messages left waiting by a reload go out when their wait ends (right away if it already has).
+  // Wait for the server copy and Git status so a stale localStorage copy cannot flush them early.
   useEffect(() => {
+    const current = settledWorkspaceState({
+      serverReady,
+      gitStatusReady: hookInput.gitStatusReady === true,
+      state: stateRef.current,
+    });
+    if (current === null) return;
     const timers = batchTimers.current;
-    for (const batch of pendingBatches(stateRef.current)) {
-      const group = stateRef.current.groups.find((candidate) => candidate.id === batch.groupId);
+    for (const batch of pendingBatches(current)) {
+      const group = current.groups.find((candidate) => candidate.id === batch.groupId);
       if (group === undefined) continue;
       const deadline = batchDeadline(batch.lastAt, replyDelaySeconds(group));
       scheduleGroupBatch(batch.groupId, batch.agentId, deadline - Date.now());
@@ -1180,7 +1190,7 @@ export function useAgentsWorkspace(input: {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     };
-  }, [scheduleGroupBatch]);
+  }, [hookInput.gitStatusReady, scheduleGroupBatch, serverReady]);
 
   /** What changes an asker's turn: whether members work in worktrees, so it merges their branches. */
   const inboxOptions = useCallback(
@@ -1303,10 +1313,17 @@ export function useAgentsWorkspace(input: {
     [dispatchQueue],
   );
 
-  // Tasks left in a queue by a reload go out to whoever is free.
+  // Tasks left in a queue by a reload go out to whoever is free, but only from the settled
+  // server copy and once Git status is known (a first session needs the worktree answer).
   useEffect(() => {
-    for (const group of stateRef.current.groups) dispatchQueue(group.id);
-  }, [dispatchQueue]);
+    const current = settledWorkspaceState({
+      serverReady,
+      gitStatusReady: hookInput.gitStatusReady === true,
+      state: stateRef.current,
+    });
+    if (current === null) return;
+    for (const group of current.groups) dispatchQueue(group.id);
+  }, [dispatchQueue, hookInput.gitStatusReady, serverReady]);
 
   /**
    * Posts a harness session's answer to its group request. Tasks the deputy hands out in that

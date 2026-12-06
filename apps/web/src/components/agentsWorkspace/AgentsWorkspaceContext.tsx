@@ -72,6 +72,7 @@ export function AgentsWorkspaceProvider({
     projectId: project.id,
     workspaceRoot: project.workspaceRoot,
     isGitRepo: gitStatus.data?.isRepo === true,
+    gitStatusReady: !gitStatus.isPending,
   });
   const marketplace = useMarketplaceCatalog(project.environmentId);
 
