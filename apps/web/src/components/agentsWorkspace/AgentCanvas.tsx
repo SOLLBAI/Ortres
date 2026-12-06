@@ -34,7 +34,7 @@ import {
 } from "./types";
 import { cn } from "~/lib/utils";
 import { isImageAvatar } from "./avatar";
-import { modelLabelForSlug } from "./agentModelLabels";
+import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
 import type { ProviderOption } from "./agentForm";
 import { edgeLanes, routeEdge, type Box } from "./workflowEdgeRoute";
 
@@ -223,7 +223,7 @@ function AgentCard({
                 <GaugeIcon className="size-3" />
                 {dependencies}
               </span>
-              <span className="truncate">{modelLabel || agent.harness}</span>
+              <span className="truncate">{modelLabel || agentHarnessLabel(agent)}</span>
             </span>
             <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/node:opacity-100">
               <button

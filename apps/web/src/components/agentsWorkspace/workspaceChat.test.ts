@@ -206,7 +206,12 @@ describe("canAgentMessage", () => {
 describe("teamSessions", () => {
   it("lists every member busiest first, idle and done ones included, with their task", () => {
     const running = {
-      ...createAgent({ name: "Backend", harness: "Codex", model: "gpt-5" }),
+      ...createAgent({
+        name: "Backend",
+        providerLabel: "Codex",
+        harness: "Codex",
+        model: "gpt-5",
+      }),
       status: "running" as const,
       progress: 60,
     };
@@ -238,6 +243,21 @@ describe("teamSessions", () => {
       threadId: null,
     });
     expect(sessions[3]?.threadId).toBe("thread-docs");
+  });
+
+  it("shows the provider's name, not a stale harness label", () => {
+    const cline = {
+      ...createAgent({
+        name: "Agent A Test",
+        role: "Project Manager",
+        providerLabel: "Cline",
+        harness: "ACP",
+        model: "default",
+      }),
+      groupId: "team-1",
+    };
+    const [session] = teamSessions([cline], []);
+    expect(session?.runtime).toBe("Cline · default");
   });
 
   it("formats elapsed time", () => {
