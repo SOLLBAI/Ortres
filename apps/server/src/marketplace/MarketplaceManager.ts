@@ -727,6 +727,22 @@ const make = (options: ManagerOptions = {}) =>
       await writeJson(NodePath.join(templatesDirectory, `${slugOf(item.id)}.json`), payload);
     };
 
+    // The library is shared with skills and servers the user adds by hand. Marketplace replaces
+    // only what its state says it installed; a same-named entry it has no record of is the user's.
+    const foreignEntry = async (item: MarketplaceItem): Promise<string | null> => {
+      const slug = slugOf(item.id);
+      if (item.category === "skill" && (await pathExists(NodePath.join(skillsDirectory, slug)))) {
+        return `The skill library already has a skill named "${slug}" that Marketplace did not install. Rename or remove it, then install again.`;
+      }
+      if (
+        item.category === "mcp" &&
+        Object.hasOwn((await readMcpConfig()).mcpServers as object, slug)
+      ) {
+        return `The library's mcp.json already has a server named "${slug}" that Marketplace did not install. Rename or remove it, then install again.`;
+      }
+      return null;
+    };
+
     const removeTemplate = async (itemId: string): Promise<void> => {
       const active = NodePath.join(templatesDirectory, `${slugOf(itemId)}.json`);
       await NodeFSP.rm(active, { force: true });
@@ -814,6 +830,10 @@ const make = (options: ManagerOptions = {}) =>
         const item = findMarketplaceItem(input.itemId);
         if (item === undefined) {
           return yield* new MarketplaceError({ detail: "This marketplace item no longer exists." });
+        }
+        if ((yield* readInstallation(item.id)) === undefined) {
+          const conflict = yield* fsEffect(() => foreignEntry(item));
+          if (conflict !== null) return yield* new MarketplaceError({ detail: conflict });
         }
         const credentials = parseCredentials(input.credentials);
         let health: StoredInstallation["health"] =
@@ -1154,6 +1174,8 @@ const make = (options: ManagerOptions = {}) =>
         if (item === undefined) {
           return yield* new MarketplaceError({ detail: "This marketplace item no longer exists." });
         }
+        // Nothing to remove, and a same-named library entry is not Marketplace's to delete.
+        if ((yield* readInstallation(item.id)) === undefined) return yield* list();
         if (item.category === "mcp") {
           yield* fsEffect(() => removeMcpServer(item.id));
         } else if (item.category === "skill") {

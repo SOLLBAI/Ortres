@@ -74,3 +74,65 @@ describe("MarketplaceManager MCP config", () => {
     ),
   );
 });
+
+describe("MarketplaceManager ownership", () => {
+  it.effect("refuses to replace a skill the user added under the same name", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const skillFile = path.join(libraryPath, "skills", "code-review", "SKILL.md");
+        yield* fs.makeDirectory(path.dirname(skillFile), { recursive: true });
+        yield* fs.writeFileString(skillFile, "my own review steps");
+
+        const error = yield* Effect.flip(
+          marketplace.install({ ...installInput, itemId: "skill:code-review" }),
+        );
+        assert.match(error.detail, /did not install/);
+        assert.equal(yield* fs.readFileString(skillFile), "my own review steps");
+
+        yield* marketplace.uninstall("skill:code-review");
+        assert.equal(yield* fs.readFileString(skillFile), "my own review steps");
+      }),
+    ),
+  );
+
+  it.effect("refuses to replace an MCP server the user added under the same name", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const configPath = path.join(libraryPath, "mcp.json");
+        const userConfig = `${JSON.stringify({ mcpServers: { memory: { command: "my-memory" } } })}
+`;
+        yield* fs.makeDirectory(libraryPath, { recursive: true });
+        yield* fs.writeFileString(configPath, userConfig);
+
+        const error = yield* Effect.flip(marketplace.install(installInput));
+        assert.match(error.detail, /did not install/);
+        yield* marketplace.uninstall("mcp:memory");
+        assert.equal(yield* fs.readFileString(configPath), userConfig);
+      }),
+    ),
+  );
+
+  it.effect("reinstalls and uninstalls what it installed itself", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const skillDirectory = path.join(libraryPath, "skills", "code-review");
+
+        yield* marketplace.install({ ...installInput, itemId: "skill:code-review" });
+        yield* marketplace.install({ ...installInput, itemId: "skill:code-review" });
+        assert.isTrue(yield* fs.exists(path.join(skillDirectory, "SKILL.md")));
+
+        yield* marketplace.uninstall("skill:code-review");
+        assert.isFalse(yield* fs.exists(skillDirectory));
+      }),
+    ),
+  );
+});
