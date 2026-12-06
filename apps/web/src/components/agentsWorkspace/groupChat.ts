@@ -1332,9 +1332,11 @@ function teamSnapshot(input: {
       )
     : "";
   const rule = deputyRule(input.agent, input.group);
-  // Only the manager sees the team's open tasks, as it alone sees the whole team.
+  // Only the manager sees the team's open tasks, as it alone sees the whole team. Its own are left
+  // out: the message it is answering is one, and listing it reads as work already handed out.
   const teamTasks = (seesWholeTeam ? (input.tasks ?? []) : []).filter(
-    (task) => task.status === "queued" || task.status === "running",
+    (task) =>
+      (task.status === "queued" || task.status === "running") && task.agentId !== input.agent.id,
   );
   const tasks =
     teamTasks.length === 0
@@ -1393,10 +1395,10 @@ function teamRules(input: {
     "Team rules:",
     "- You are one member of a group chat. Work in your own session; only your reply is posted.",
     chain,
-    `- ${reach} Hand off with one team_handoff call listing everything you hand out now in \`tasks\`, so the members start at the same time: \`to\` is their name as in the roster, \`task\` is everything they need. One task per member: each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
+    `- ${reach} Hand off with one team_handoff call listing everything you hand out now in \`tasks\`, so the members start at the same time: \`to\` is their name as in the roster, \`task\` is everything they need. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a \`\`\`tasks block: start each task with an \`@name: what to do\` line; its details may follow on the lines below, up to the next \`@name:\` line.`,
     ...(input.isDeputy
       ? [
-          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_handoff when a member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+          "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_handoff, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
         ]
       : []),
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

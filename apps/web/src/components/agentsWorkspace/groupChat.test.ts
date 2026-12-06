@@ -381,6 +381,30 @@ describe("team context cost", () => {
     condition: "always" as const,
   });
 
+  it("lists the members' open tasks to the manager, but not the message it is answering", () => {
+    const task = (id: string, agentId: string, title: string) => ({
+      id,
+      agentId,
+      title,
+      status: "running" as const,
+      progress: 0,
+      startedAt: "2026-12-05T00:00:00.000Z",
+      finishedAt: null,
+      result: "",
+    });
+    const turn = sessionTurnText({
+      agent: lead,
+      group: { ...group(), deputyId: "lead" },
+      members: [two],
+      edges: [edge("lead", "two")],
+      tasks: [task("t1", "lead", "update every system prompt"), task("t2", "two", "fix the login")],
+      text: "update every system prompt",
+      firstTurn: true,
+    });
+    expect(turn.text).toContain("- fix the login -> @2 (running)");
+    expect(turn.text).not.toContain("-> @1");
+  });
+
   it("leaves members' prompts out of the workflow it sends", () => {
     const turn = sessionTurnText({
       agent: lead,

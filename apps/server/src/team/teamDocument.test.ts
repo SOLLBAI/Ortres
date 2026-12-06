@@ -6,6 +6,7 @@ import {
   buildBrief,
   buildMemberBrief,
   handoffRefusal,
+  handoffTargetRefusal,
   planTasks,
   previewWorkflow,
   taskPlanProposal,
@@ -313,5 +314,31 @@ describe("hand-off limit", () => {
     expect(handoffRefusal(baseDoc(), group, "m", "thread-m")).toBe(null);
     const finished = baseDoc({ groupRequests: [request(9, { status: "done" })] });
     expect(handoffRefusal(finished, group, "m", "thread-m")).toBe(null);
+  });
+});
+
+describe("one task at a time per member", () => {
+  const running = (agentId: string) => ({
+    id: `r-${agentId}`,
+    groupId: "team-1",
+    agentId,
+    threadId: `thread-${agentId}`,
+    status: "running",
+    depth: 0,
+  });
+
+  it("refuses a call that gives one member two tasks", () => {
+    const refusal = handoffTargetRefusal(baseDoc(), group, "m", ["Worker", "Other", "@worker"]);
+    expect(refusal).toContain("Not sent");
+    expect(refusal).toContain("Worker");
+    expect(refusal).not.toContain("Other");
+  });
+
+  it("refuses a member still working on a task, and lets free members through", () => {
+    const doc = baseDoc({ groupRequests: [running("m"), running("w")] });
+    expect(handoffTargetRefusal(doc, group, "m", ["Worker"])).toContain("Worker still works");
+    expect(handoffTargetRefusal(doc, group, "m", ["Other"])).toBe(null);
+    const done = baseDoc({ groupRequests: [{ ...running("w"), status: "done" }] });
+    expect(handoffTargetRefusal(done, group, "m", ["Worker"])).toBe(null);
   });
 });
