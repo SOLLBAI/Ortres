@@ -13776,6 +13776,7 @@
   "400e883fd0e1a9b6": "Ouvrir dans Code",
   "18c886b0a5da0706": "{count, plural, one {{count} note} other {{count} notes}}",
   "00e01016036ec853": "Notes sur cette étape",
+  "06b6bb85f2e34802": "Que devons-nous construire dans {project} ?",
   "201f880a01df62fd": "Visite de revue",
   "227d836a09e8da9e": "{total, plural, one {{reviewed} lu sur {total}} other {{reviewed} lus sur {total}}}",
   "2ddcdfac8cc6a631": "Étape {number}, lue",
