@@ -971,6 +971,8 @@ export function useAgentsWorkspace(input: {
       batchedMessageIds?: ReadonlyArray<string>;
       /** The hand-off a report-back turn answers (see reportBackTurn). */
       continuesTaskId?: string;
+      /** Tasks whose results this turn reports, so a final summary is not repeated. */
+      reportsTaskIds?: ReadonlyArray<string> | undefined;
     }) => {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       const at = nowIso();

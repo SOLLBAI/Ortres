@@ -4,6 +4,7 @@ import { msg } from "gt-react";
 
 import {
   finalizeGroupRequests,
+  inboxTurn,
   isGroupVisibleMessage,
   latestSessionStep,
   sessionTurnOutcome,
@@ -1019,5 +1020,111 @@ describe("latestSessionStep", () => {
       }),
     ).toEqual({ label: "git merge fix/a", count: 1 });
     expect(latestSessionStep({ turnItems: [{ runId: "run-1", type: "reasoning" }] })).toBe(null);
+  });
+});
+
+describe("handing the same task out twice", () => {
+  it("refuses a hand-off to a member that is already working", () => {
+    const worker = { ...agent(), id: "worker", name: "Worker", groupId: "team" };
+    const managerRoom = startedState();
+    const team: AgentsWorkspaceState = {
+      ...managerRoom,
+      agents: [managerRoom.agents[0]!, worker],
+    };
+    const busy = startGroupRequest(team, {
+      groupId: "team",
+      agentId: "worker",
+      text: "Fix the login form",
+      requestId: "req-worker",
+      at: AT,
+    });
+    const settled = settleGroupRequest(busy, {
+      requestId: "req-1",
+      succeeded: true,
+      text: ["Handing this out.", "```tasks", "@Worker: Do it again", "```"].join("\n"),
+      at: LATER,
+      newId: () => "final-1",
+    });
+    // Its session does not get a second request: the member's one is still the only one running.
+    expect(settled.groupRequests?.filter((request) => request.agentId === "worker")).toHaveLength(
+      1,
+    );
+    expect(settled.tasks.some((task) => task.assignedBy === "backend")).toBe(false);
+    // The reply it already owes is what the note points at instead.
+    const notes = (settled.messages.team ?? []).filter((message) => message.role === "system");
+    expect(workspaceMessageText(notes.at(-1)!.text)).toContain("still working on");
+    expect(workspaceMessageText(notes.at(-1)!.text)).toContain("Fix the login form");
+  });
+
+  it("sends the final summary once, not again for a late reply", () => {
+    const worker = { ...agent(), id: "worker", name: "Worker", groupId: "team" };
+    const handOut = settleGroupRequest(
+      { ...startedState(), agents: [agent(), worker] },
+      {
+        requestId: "req-1",
+        succeeded: true,
+        text: ["Handing this out.", "```tasks", "@Worker: Fix the login form", "```"].join("\n"),
+        at: LATER,
+        newId: () => "final-1",
+      },
+    );
+    const handedTask = handOut.tasks.find((task) => task.assignedBy === "backend")!;
+    const working = startGroupRequest(handOut, {
+      groupId: "team",
+      agentId: "worker",
+      text: handedTask.title,
+      requestId: "req-worker",
+      at: LATER,
+      handoff: { fromAgentId: "backend", taskId: handedTask.id },
+    });
+    const answered = settleGroupRequest(working, {
+      requestId: "req-worker",
+      succeeded: true,
+      text: "Fixed the login form.",
+      at: LATER,
+      newId: () => "final-2",
+    });
+
+    // The one final summary, naming the tasks it reports.
+    const summary = inboxTurn(answered, "backend", "team");
+    expect(summary?.text).toContain("[Everyone you asked has replied]");
+    expect(summary?.reportsTaskIds).toEqual([handedTask.id]);
+
+    // That summary is the manager's turn; when its run ends a late reply is already waiting.
+    const running = startGroupRequest(answered, {
+      groupId: "team",
+      agentId: "backend",
+      text: summary!.text,
+      requestId: "req-summary",
+      at: LATER,
+      hidden: true,
+      reportsTaskIds: summary!.reportsTaskIds,
+    });
+    expect(running.agents.find((candidate) => candidate.id === "backend")?.reportedTaskIds).toEqual(
+      [handedTask.id],
+    );
+    const turnEnded = settleGroupRequest(running, {
+      requestId: "req-summary",
+      succeeded: true,
+      text: "All done.",
+      at: LATER,
+      newId: () => "final-3",
+    });
+    const lateReply = {
+      ...turnEnded,
+      agents: turnEnded.agents.map((candidate) =>
+        candidate.id === "backend"
+          ? {
+              ...candidate,
+              pendingReplies: [
+                ...(candidate.pendingReplies ?? []),
+                { fromName: "Worker", text: "The tests pass too." },
+              ],
+            }
+          : candidate,
+      ),
+    };
+    // The late reply is posted, but it does not wake the manager with the same summary again.
+    expect(inboxTurn(lateReply, "backend", "team")).toBeNull();
   });
 });
