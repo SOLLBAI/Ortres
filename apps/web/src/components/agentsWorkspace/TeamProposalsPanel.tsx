@@ -13,11 +13,13 @@ export function TeamProposalsPanel({
   members,
   onApprove,
   onReject,
+  readOnly = false,
 }: {
   proposals: ReadonlyArray<WorkspaceProposal>;
   members: ReadonlyArray<WorkspaceAgent>;
   onApprove: (proposalId: string) => void;
   onReject: (proposalId: string) => void;
+  readOnly?: boolean;
 }) {
   const gt = useGT();
   if (proposals.length === 0) return null;
@@ -48,11 +50,16 @@ export function TeamProposalsPanel({
             <p className="text-3xs text-muted-foreground">{proposal.summary}</p>
           </div>
           <div className="flex items-center gap-1.5">
-            <Button size="xs" onClick={() => onApprove(proposal.id)}>
+            <Button size="xs" disabled={readOnly} onClick={() => onApprove(proposal.id)}>
               <CheckIcon className="size-3" />
               <T>Approve</T>
             </Button>
-            <Button size="xs" variant="outline" onClick={() => onReject(proposal.id)}>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={readOnly}
+              onClick={() => onReject(proposal.id)}
+            >
               <XIcon className="size-3" />
               <T>Reject</T>
             </Button>

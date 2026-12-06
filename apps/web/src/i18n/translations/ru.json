@@ -13830,5 +13830,9 @@
   "27d76249d09eb69f": "Гид по ревью готов",
   "faa3bb26abb39c93": "Не удалось создать гид по ревью",
   "b7df38b7d8792d78": "Открыть гид",
-  "9e91e9a77b664e4e": "Не удалось запустить гид по ревью"
+  "9e91e9a77b664e4e": "Не удалось запустить гид по ревью",
+  "412ff4777a1956aa": "This session can view the workspace but cannot change it. Saving needs the orchestrate permission.",
+  "e69c99ec00ccea2d": "Changes are not being saved.",
+  "033233e980984bc4": "Retry saving",
+  "2a9552b3024529ff": "This workflow cannot be edited in this session."
 }

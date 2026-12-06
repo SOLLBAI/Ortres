@@ -5,8 +5,10 @@ import {
   ActivityIcon,
   ArrowLeftIcon,
   BotIcon,
+  CircleAlertIcon,
   CirclePlayIcon,
   CopyIcon,
+  LockIcon,
   Settings2Icon,
   ListChecksIcon,
   MaximizeIcon,
@@ -166,7 +168,7 @@ function AgentsWorkspaceLayout() {
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
   const applyTeamMermaid = (code: string) => {
-    if (activeGroup === null || isGroupDeleted(activeGroup)) return;
+    if (activeGroup === null || isGroupDeleted(activeGroup) || !workspace.canOperate) return;
     const groupId = activeGroup.id;
     const harness = providerOptions[0];
     workspace.setState((current) => {
@@ -185,7 +187,7 @@ function AgentsWorkspaceLayout() {
 
   /** Asks the deputy to design the workflow; its ```mermaid reply can be applied from the chat. */
   const askDeputyToDesign = () => {
-    if (activeGroup === null || isGroupDeleted(activeGroup)) return;
+    if (activeGroup === null || isGroupDeleted(activeGroup) || !workspace.canOperate) return;
     if (teamWorkflowLockReasonForGroup(workspace.state, activeGroup.id) !== null) return;
     const deputyId = activeGroup.deputyId ?? leader?.id ?? null;
     const deputy = members.find((member) => member.id === deputyId);
@@ -240,6 +242,8 @@ function AgentsWorkspaceLayout() {
     (settings) => settings.showSkillsInSlashMenu,
   );
   const isDeleted = activeGroup !== null && isGroupDeleted(activeGroup);
+  // Saving needs orchestration:operate; without it every edit would be dropped, so nothing edits.
+  const readOnly = isDeleted || !workspace.canOperate;
   const deletedExpired = isDeleted && activeGroup !== null && isGroupDeletionExpired(activeGroup);
   const visibleState = visibleWorkspaceState(state);
   // New members created from Mermaid code use the first available harness.
@@ -396,6 +400,7 @@ function AgentsWorkspaceLayout() {
   const favorite = activeGroup?.favorite ?? agent?.favorite ?? false;
 
   const openCreate = (search?: string) => {
+    if (readOnly) return;
     navigate({ href: search === undefined ? "/agents/new" : `/agents/new?${search}` });
   };
 
@@ -461,11 +466,12 @@ function AgentsWorkspaceLayout() {
   };
 
   const openEditAgent = (agentId: string) => {
+    if (readOnly) return;
     void navigate({ href: `/agents/${agentId}/edit` });
   };
 
   const deleteAgent = async (candidate: WorkspaceAgent) => {
-    if (candidate.groupId !== null) return;
+    if (readOnly || candidate.groupId !== null) return;
     const confirmed = await (requestConfirmDialog(
       gt("Delete {name} and its tasks?", { name: candidate.name }),
       {
@@ -482,7 +488,7 @@ function AgentsWorkspaceLayout() {
 
   /** Sends a task the deputy handed out to its member's session, as a team-chat request. */
   const sendTeamTask = (task: WorkspaceTask) => {
-    if (isDeleted || activeGroup === null) return;
+    if (readOnly || activeGroup === null) return;
     const member = members.find((candidate) => candidate.id === task.agentId);
     if (member === undefined) return;
     // The request starts synchronously; mark the task after so the start cannot overwrite it.
@@ -500,7 +506,7 @@ function AgentsWorkspaceLayout() {
   };
 
   const sendMessage = (text: string) => {
-    if (isDeleted) return;
+    if (readOnly) return;
     if (conversation === null) return;
     if (isGroup && activeGroup !== null) {
       const route = routeMention(text, members, leader?.id ?? null);
@@ -535,7 +541,7 @@ function AgentsWorkspaceLayout() {
   };
 
   const toggleFavorite = () => {
-    if (isDeleted) return;
+    if (readOnly) return;
     if (activeGroup !== null) {
       workspace.updateGroup(activeGroup.id, { favorite: !favorite });
     } else if (agent !== null) {
@@ -544,13 +550,13 @@ function AgentsWorkspaceLayout() {
   };
 
   const runConversation = () => {
-    if (isDeleted) return;
+    if (readOnly) return;
     const ids = isGroup ? members.map((member) => member.id) : agent === null ? [] : [agent.id];
     if (ids.length > 0) workspace.setState((current) => startAgents(current, ids));
   };
 
   const confirmDeleteTeam = (deleteSessions: boolean) => {
-    if (deleteTarget === null) return;
+    if (deleteTarget === null || readOnly) return;
     workspace.deleteGroup(deleteTarget.id, deleteSessions);
     if (deleteTarget.id === activeGroup?.id) setDesignerOpen(false);
     setDeleteTarget(null);
@@ -581,15 +587,24 @@ function AgentsWorkspaceLayout() {
             onNewTeam={() => openCreate("type=team")}
             environmentId={project.environmentId}
             onOpenSession={openSession}
-            onPauseSession={(id) => workspace.updateAgent(id, { status: "paused" })}
-            onResumeSession={(id) => workspace.updateAgent(id, { status: "running" })}
-            deletedRows={deletedRows}
-            onUndoDelete={(id) => workspace.undoDeleteGroup(id)}
-            onEditAgent={openEditAgent}
-            onDeleteAgent={(row) => {
-              const candidate = state.agents.find((agent) => agent.id === row.id);
-              if (candidate !== undefined) void deleteAgent(candidate);
+            onPauseSession={(id) => {
+              if (!readOnly) workspace.updateAgent(id, { status: "paused" });
             }}
+            onResumeSession={(id) => {
+              if (!readOnly) workspace.updateAgent(id, { status: "running" });
+            }}
+            deletedRows={deletedRows}
+            onUndoDelete={readOnly ? undefined : (id) => workspace.undoDeleteGroup(id)}
+            onEditAgent={readOnly ? undefined : openEditAgent}
+            onDeleteAgent={
+              readOnly
+                ? undefined
+                : (row) => {
+                    const candidate = state.agents.find((agent) => agent.id === row.id);
+                    if (candidate !== undefined) void deleteAgent(candidate);
+                  }
+            }
+            readOnly={readOnly}
           />
         </div>
 
@@ -599,6 +614,49 @@ function AgentsWorkspaceLayout() {
             mobilePane === "list" && "max-md:hidden",
           )}
         >
+          {!workspace.canOperate ? (
+            <div
+              role="status"
+              className="flex shrink-0 items-start gap-2 border-b border-warning/40 bg-warning-surface px-3 py-2 text-warning-foreground"
+            >
+              <LockIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-medium">
+                  <T>Read-only</T>
+                </p>
+                <p className="text-3xs">
+                  <T>
+                    This session can view the workspace but cannot change it. Saving needs the
+                    orchestrate permission.
+                  </T>
+                </p>
+              </div>
+            </div>
+          ) : null}
+          {workspace.saveError !== null ? (
+            <div
+              role="alert"
+              className="flex shrink-0 items-start gap-2 border-b border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive-foreground"
+            >
+              <CircleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium">
+                  <T>Changes are not being saved.</T>
+                </p>
+                {workspace.saveError.length > 0 ? (
+                  <p className="break-words text-3xs">{workspace.saveError}</p>
+                ) : null}
+              </div>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={readOnly}
+                onClick={() => void workspace.saveNow()}
+              >
+                <T>Retry saving</T>
+              </Button>
+            </div>
+          ) : null}
           {conversation === null ? (
             <AgentLanding
               hasItems={
@@ -608,6 +666,7 @@ function AgentsWorkspaceLayout() {
               onCreateAgent={() => openCreate("type=agent")}
               onCreateTeam={() => openCreate("type=team")}
               onBrowse={() => openCreate("type=team&template=software-dev")}
+              readOnly={readOnly}
             />
           ) : (
             <>
@@ -636,7 +695,7 @@ function AgentsWorkspaceLayout() {
                       type="button"
                       aria-label={favorite ? gt("Remove from favourites") : gt("Add to favourites")}
                       aria-pressed={favorite}
-                      disabled={isDeleted}
+                      disabled={readOnly}
                       className={cn(
                         "rounded p-0.5 transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50",
                         favorite ? "text-primary" : "text-muted-foreground",
@@ -700,6 +759,7 @@ function AgentsWorkspaceLayout() {
                     ) : (
                       <>
                         <MenuItem
+                          disabled={readOnly}
                           onClick={() => {
                             if (agent !== null) openCreate(`parent=${agent.id}`);
                             else openCreate("type=agent");
@@ -710,6 +770,7 @@ function AgentsWorkspaceLayout() {
                         </MenuItem>
                         {agent !== null ? (
                           <MenuItem
+                            disabled={readOnly}
                             onClick={() => {
                               workspace.duplicateAgents([agent.id]);
                             }}
@@ -720,6 +781,7 @@ function AgentsWorkspaceLayout() {
                         ) : null}
                         <MenuSeparator />
                         <MenuItem
+                          disabled={readOnly}
                           onClick={() => {
                             if (activeGroup !== null) {
                               setDeleteTarget({ id: activeGroup.id, name: activeGroup.name });
@@ -751,8 +813,12 @@ function AgentsWorkspaceLayout() {
                     (requestId) => void workspace.stopGroupRequest(requestId),
                   )}
                   models={sessionModel?.models ?? []}
-                  modelLocked={sessionModel?.locked ?? false}
-                  onModelChange={(model) => workspace.updateAgentModel(viewedSession.id, model)}
+                  modelLocked={readOnly || (sessionModel?.locked ?? false)}
+                  onModelChange={(model) =>
+                    readOnly
+                      ? { changed: false, reason: "busy" }
+                      : workspace.updateAgentModel(viewedSession.id, model)
+                  }
                   onBack={() => {
                     sessionOpening.clear();
                     setViewedSessionAgentId(null);
@@ -800,15 +866,15 @@ function AgentsWorkspaceLayout() {
                             setMiddleTab("chat");
                           }
                     }
-                    onApplyMermaid={isGroup && !isDeleted ? applyTeamMermaid : undefined}
+                    onApplyMermaid={isGroup && !readOnly ? applyTeamMermaid : undefined}
                     onTaggedAgentChange={isDeleted ? undefined : (id) => workspace.selectOnly(id)}
-                    readOnly={isDeleted}
+                    readOnly={readOnly}
                     providers={providers}
                     environmentId={project.environmentId}
                     gitCwd={project.workspaceRoot}
                     showSkillsInSlashMenu={showSkillsInSlashMenu}
                     replyDelay={
-                      isGroup && activeGroup !== null && !isDeleted
+                      isGroup && activeGroup !== null && !readOnly
                         ? {
                             seconds: replyDelaySeconds(activeGroup),
                             onChange: (replyDelaySeconds) => {
@@ -826,7 +892,7 @@ function AgentsWorkspaceLayout() {
                         : undefined
                     }
                     working={
-                      isGroup && activeGroup !== null && !isDeleted
+                      isGroup && activeGroup !== null && !readOnly
                         ? {
                             members: workingMembers(workspace.state, activeGroup),
                             onStop: (requestId) => void workspace.stopGroupRequest(requestId),
@@ -848,7 +914,7 @@ function AgentsWorkspaceLayout() {
                         : undefined
                     }
                     deputyMode={
-                      isGroup && activeGroup?.ownerIsUser === true && !isDeleted
+                      isGroup && activeGroup?.ownerIsUser === true && !readOnly
                         ? {
                             value: activeGroup.decidePolicy ?? "balanced",
                             onChange: (decidePolicy) =>
@@ -865,9 +931,9 @@ function AgentsWorkspaceLayout() {
                   key={selectedKey ?? "workflow"}
                   scope={workflowScope}
                   onOpenAgent={isDeleted ? () => {} : openAgentChat}
-                  onDesignWorkflow={isGroup && !isDeleted ? openDesigner : undefined}
+                  onDesignWorkflow={isGroup && !readOnly ? openDesigner : undefined}
                   workflowLockReason={workflowLockReason}
-                  readOnly={isDeleted}
+                  readOnly={readOnly}
                 />
               ) : null}
 
@@ -879,6 +945,7 @@ function AgentsWorkspaceLayout() {
                       members={members}
                       onApprove={workspace.approveProposal}
                       onReject={workspace.rejectProposal}
+                      readOnly={readOnly}
                     />
                     <TeamTasksPanel
                       tasks={conversationTasks}
@@ -887,11 +954,11 @@ function AgentsWorkspaceLayout() {
                       onSendTask={sendTeamTask}
                       managerId={leader?.id ?? null}
                       onQueueOps={
-                        isDeleted || activeGroup === null
+                        readOnly || activeGroup === null
                           ? undefined
                           : (ops) => void workspace.editTaskQueue(activeGroup.id, ops)
                       }
-                      readOnly={isDeleted}
+                      readOnly={readOnly}
                     />
                   </>
                 ) : (
@@ -899,7 +966,7 @@ function AgentsWorkspaceLayout() {
                     tasks={conversationTasks}
                     members={chatMembers}
                     onRun={runConversation}
-                    readOnly={isDeleted}
+                    readOnly={readOnly}
                   />
                 )
               ) : null}
@@ -934,7 +1001,7 @@ function AgentsWorkspaceLayout() {
                 marketplaceItems={marketplace.items}
                 inspectorTab={workspace.inspectorTab}
                 inspectorAgent={isGroup ? leader : agent}
-                readOnly={isDeleted}
+                readOnly={readOnly}
                 onUndoDelete={
                   isDeleted && activeGroup !== null && !deletedExpired
                     ? () => workspace.undoDeleteGroup(activeGroup.id)
@@ -943,22 +1010,24 @@ function AgentsWorkspaceLayout() {
                 onClose={() => setOverviewPreference(false)}
                 onSetInspectorTab={workspace.setInspectorTab}
                 onUpdateAgent={
-                  isDeleted ? () => {} : (id, patch) => workspace.updateAgent(id, patch)
+                  readOnly ? () => {} : (id, patch) => workspace.updateAgent(id, patch)
                 }
                 onUpdateGroup={
-                  isDeleted ? undefined : (id, patch) => workspace.updateGroup(id, patch)
+                  readOnly ? undefined : (id, patch) => workspace.updateGroup(id, patch)
                 }
-                onAddMembers={isGroup && !isDeleted ? () => setAddMembersOpen(true) : undefined}
-                onDesignWorkflow={isGroup && !isDeleted ? openDesigner : undefined}
+                onAddMembers={isGroup && !readOnly ? () => setAddMembersOpen(true) : undefined}
+                onDesignWorkflow={isGroup && !readOnly ? openDesigner : undefined}
                 workflowLockReason={workflowLockReason}
                 onDissolveTeam={
-                  isGroup && activeGroup !== null && !isDeleted
+                  isGroup && activeGroup !== null && !readOnly
                     ? () => setDeleteTarget({ id: activeGroup.id, name: activeGroup.name })
                     : undefined
                 }
-                onRemoveFromTeam={isGroup ? (id) => workspace.removeAgentFromTeam(id) : undefined}
+                onRemoveFromTeam={
+                  isGroup && !readOnly ? (id) => workspace.removeAgentFromTeam(id) : undefined
+                }
                 onDelete={(id) => {
-                  if (isDeleted) return;
+                  if (readOnly) return;
                   workspace.removeAgents([id]);
                   selectConversation(null);
                 }}
@@ -967,7 +1036,7 @@ function AgentsWorkspaceLayout() {
           </>
         ) : null}
       </div>
-      {activeGroup !== null && !isDeleted ? (
+      {activeGroup !== null && !readOnly ? (
         <>
           <WorkflowDesignerDialog
             open={designerOpen}
@@ -1242,7 +1311,7 @@ export function WorkflowCanvasPanel({
             </h3>
             <p className="mt-1 text-xs text-muted-foreground">
               {readOnly ? (
-                <T>This team was deleted. Undo to restore its workflow.</T>
+                <T>This workflow cannot be edited in this session.</T>
               ) : (
                 <T>Design a workflow to connect this team&apos;s agents.</T>
               )}
