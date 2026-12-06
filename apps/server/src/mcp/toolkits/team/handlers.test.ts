@@ -6,6 +6,7 @@ import {
   type TeamWorkspaceGetInput,
   type TeamWorkspaceResult,
   type TeamWorkspaceSaveInput,
+  type TeamWorkspaceSaveResult,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -95,7 +96,7 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocu
       ),
     save: (input: TeamWorkspaceSaveInput) =>
       Ref.set(state, input.state).pipe(
-        Effect.as({ state: input.state, updatedAt: at } satisfies TeamWorkspaceResult),
+        Effect.as({ updatedAt: at, revision: at } satisfies TeamWorkspaceSaveResult),
       ),
   });
   const dependencies = Layer.mergeAll(
