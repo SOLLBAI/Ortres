@@ -44,7 +44,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
 
 const TeamSilentTool = Tool.make("team_silent", {
   description:
-    "In an agent team chat, keep this turn out of the chat: call it when nothing you write now needs the user, such as when you only read replies or handed out more work. What you write stays in your session; your team_handoff calls are still sent. Outside a team chat it does nothing.",
+    "In an agent team chat, keep this turn out of the chat: call it when nothing you write now needs the user, such as when you only read replies or handed out more work. Call it last: your turn ends when you call it. What you write stays in your session; your team_handoff calls are still sent. Outside a team chat it does nothing.",
   // No `parameters`: Tool.EmptyParams serializes to the `type: "object"` schema MCP clients expect.
   success: Schema.Struct({ message: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -52,6 +52,7 @@ const TeamSilentTool = Tool.make("team_silent", {
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
+    TeamWorkspaceService.TeamWorkspaceService,
   ],
 })
   .annotate(Tool.Title, "Keep this turn out of the team chat")

@@ -628,28 +628,34 @@ describe("sessionTurnOutcome", () => {
     expect(outcome([silentCall("completed", "run-0")])).toMatchObject({ silent: false });
   });
 
-  it("ends a run that keeps calling team_silent, as a silent answer", () => {
-    const silentCall = () => ({
+  it("ends a run at its first team_silent call, while the server still holds the answer", () => {
+    const silentCall = (status: string) => ({
       runId: "run-1",
       type: "dynamic_tool",
-      status: "completed",
+      status,
       toolName: "t3-code_team_silent",
       input: {},
     });
-    const view = (calls: number) => ({
+    const view = (calls: ReadonlyArray<ReturnType<typeof silentCall>>) => ({
       runs: [run("running")],
       messages: [reply("Nothing needs the user yet.")],
-      turnItems: Array.from({ length: calls }, silentCall),
+      turnItems: calls,
     });
-    // One call: the run may still be finishing its turn.
-    expect(sessionTurnOutcome(view(1), "turn-msg-1")).toEqual({ kind: "pending" });
-    expect(sessionTurnOutcome(view(2), "turn-msg-1")).toEqual({
+    const ended = {
       kind: "answered",
       text: "Nothing needs the user yet.",
       handoffs: [],
       silent: true,
       queueOps: [],
       stopRun: true,
+    };
+    // From a real run: the harness asked the model again after each call, and it wrote the same
+    // note and called team_silent again 1-5 minutes later, on every wake.
+    expect(sessionTurnOutcome(view([silentCall("inProgress")]), "turn-msg-1")).toEqual(ended);
+    expect(sessionTurnOutcome(view([silentCall("completed")]), "turn-msg-1")).toEqual(ended);
+    // A call the server refused does not end the turn.
+    expect(sessionTurnOutcome(view([silentCall("failed")]), "turn-msg-1")).toEqual({
+      kind: "pending",
     });
   });
 
