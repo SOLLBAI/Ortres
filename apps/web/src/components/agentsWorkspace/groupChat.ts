@@ -61,6 +61,8 @@ export function startGroupRequest(
      * reporting back on work it was asked for replies to whoever asked it.
      */
     readonly continuesTaskId?: string;
+    /** A take-over turn: it must hand the stopped work on, not finish it itself. */
+    readonly takeover?: boolean;
     /**
      * The failed task this request takes over: the task it creates is linked to it, so the
      * original shows done when this work finishes.
@@ -157,6 +159,7 @@ export function startGroupRequest(
         ? {}
         : { handoffTaskId: input.continuesTaskId }),
     ...(input.depth === undefined ? {} : { depth: input.depth }),
+    ...(input.takeover === true ? { takeover: true } : {}),
   };
   const batched = new Set(input.batchedMessageIds ?? []);
   const log = linked.messages[input.groupId] ?? [];
@@ -646,12 +649,19 @@ export function takeoverTurnText(input: {
   readonly stoppedName: string;
   readonly task: string;
   readonly workSoFar: string;
+  /** Members idle right now, the ones this turn may hand the work to by name. */
+  readonly freeNames?: ReadonlyArray<string>;
 }): string {
+  const free =
+    input.freeNames === undefined || input.freeNames.length === 0
+      ? "No other member is free right now."
+      : `Free members you can hand it to: ${input.freeNames.map((name) => `@${name}`).join(", ")}.`;
   return [
     `[@${input.stoppedName} stopped before finishing: it may be out of quota or was cancelled]`,
     `Its task:\n${input.task}`,
     `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
-    "Hand the rest to another member you may hand work to, with the team_handoff tool (or a ```tasks block), saying what is already done so they continue from there. If no one can take it, tell the user in one short message.",
+    free,
+    "Hand the rest to a free member with the team_handoff tool (or a ```tasks block), or queue it with team_queue_add, saying what is already done so they continue from there. Do not edit files, run commands, commit or push yourself on this turn. If no one can take it, tell the user in one short message.",
   ].join("\n\n");
 }
 
@@ -805,6 +815,8 @@ export interface SessionTurnView {
     readonly status?: string;
     readonly toolName?: string | null;
     readonly input?: unknown;
+    /** A command's text, for a command_execution item. */
+    readonly title?: string | null;
   }>;
 }
 
@@ -818,6 +830,8 @@ export type SessionTurnOutcome =
       readonly silent: boolean;
       /** Its team_queue_* calls, in order. */
       readonly queueOps: ReadonlyArray<QueueOp>;
+      /** A take-over turn edited files or ran a write command instead of handing the work on. */
+      readonly overstepped?: true;
       /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
       readonly stopRun?: true;
     }
@@ -896,6 +910,19 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
     if (item.type === "dynamic_tool" && HANDOFF_TOOL.test(name)) handedOut = true;
   }
   return false;
+}
+
+/** Git commands that change a branch or the remote; a take-over turn must not run these. */
+const WRITE_COMMAND =
+  /\bgit\s+(?:add|commit|push|checkout|switch|merge|rebase|reset|restore|cherry-pick|apply)\b/i;
+
+/** Whether a take-over turn edited files or wrote to git instead of handing the work on. */
+function takeoverWorkedItself(view: SessionTurnView, runId: string): boolean {
+  return (view.turnItems ?? []).some((item) => {
+    if (item.runId !== runId || item.status === "failed") return false;
+    if (item.type === "file_change") return true;
+    return item.type === "command_execution" && WRITE_COMMAND.test(item.title ?? "");
+  });
 }
 
 /** A session's latest step while it runs, for the team chat's working rows. */
@@ -985,6 +1012,7 @@ function finalReply(texts: ReadonlyArray<string>): string {
 export function sessionTurnOutcome(
   view: SessionTurnView,
   turnMessageId: string,
+  options: { readonly takeover?: boolean } = {},
 ): SessionTurnOutcome {
   const run = answeringRun(view, turnMessageId);
   if (run === undefined) return { kind: "pending" };
@@ -999,6 +1027,16 @@ export function sessionTurnOutcome(
   const replies = view.messages.filter(
     (message) => message.runId === run.id && message.role === "assistant",
   );
+  const handoffs = runHandoffs(view, run.id);
+  const queueOps = runQueueOps(view, run.id);
+  // A take-over turn that hands nothing on and edits or commits is doing the work itself.
+  const overstepped =
+    options.takeover === true &&
+    handoffs.length === 0 &&
+    queueOps.length === 0 &&
+    takeoverWorkedItself(view, run.id)
+      ? ({ overstepped: true } as const)
+      : {};
   if (
     run.status !== "completed" &&
     !SESSION_RUN_FAILED.has(run.status) &&
@@ -1007,10 +1045,11 @@ export function sessionTurnOutcome(
     return {
       kind: "answered",
       text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
-      handoffs: runHandoffs(view, run.id),
+      handoffs,
       silent: true,
-      queueOps: runQueueOps(view, run.id),
+      queueOps,
       stopRun: true,
+      ...overstepped,
     };
   }
   if (
@@ -1022,10 +1061,11 @@ export function sessionTurnOutcome(
     return {
       kind: "answered",
       text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
-      handoffs: runHandoffs(view, run.id),
+      handoffs,
       silent: runIsSilent(view, run.id),
-      queueOps: runQueueOps(view, run.id),
+      queueOps,
       stopRun: true,
+      ...overstepped,
     };
   }
   if (run.status === "completed") {
@@ -1034,9 +1074,10 @@ export function sessionTurnOutcome(
     return {
       kind: "answered",
       text,
-      handoffs: runHandoffs(view, run.id),
+      handoffs,
       silent: runIsSilent(view, run.id),
-      queueOps: runQueueOps(view, run.id),
+      queueOps,
+      ...overstepped,
     };
   }
   if (SESSION_RUN_FAILED.has(run.status)) {
@@ -1101,6 +1142,8 @@ export function settleGroupRequest(
     readonly silent?: boolean;
     /** The manager's team_queue_* calls; anyone else's are refused with a note. */
     readonly queueOps?: ReadonlyArray<QueueOp>;
+    /** A take-over turn edited files or committed instead of handing the work on. */
+    readonly overstepped?: boolean;
     /** The harness new members get when an applied workflow adds them. */
     readonly harness?: {
       readonly id: string;
@@ -1252,6 +1295,16 @@ export function settleGroupRequest(
             }),
           ),
         ]),
+    ...(input.overstepped === true
+      ? [
+          note(
+            msg(
+              "@{manager} took over a stopped member's work and did it itself instead of handing it on.",
+              { manager: sender?.name ?? "" },
+            ),
+          ),
+        ]
+      : []),
     ...(tooDeep
       ? [
           note(
