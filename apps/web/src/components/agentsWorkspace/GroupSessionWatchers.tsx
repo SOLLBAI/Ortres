@@ -18,6 +18,7 @@ type Settle = (
     handoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
+    overstepped?: boolean;
     stopRun?: boolean;
     worktreePath?: string | null;
   },
@@ -50,7 +51,11 @@ function GroupSessionWatcher({
   const ref = scopeThreadRef(environmentId as EnvironmentId, request.threadId as ThreadId);
   const thread = useThreadProjection(ref);
   const outcome =
-    thread === null ? null : sessionTurnOutcome(thread.projection, request.turnMessageId);
+    thread === null
+      ? null
+      : sessionTurnOutcome(thread.projection, request.turnMessageId, {
+          takeover: request.takeover === true,
+        });
   const worktreePath = thread?.projection.thread.worktreePath ?? null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the session lives on the server; its end is copied into the team chat once
@@ -84,6 +89,7 @@ function GroupSessionWatcher({
         handoffs: outcome.handoffs,
         silent: outcome.silent,
         queueOps: outcome.queueOps,
+        ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
         worktreePath,
         text:

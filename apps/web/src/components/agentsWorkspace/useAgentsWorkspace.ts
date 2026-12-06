@@ -948,6 +948,8 @@ export function useAgentsWorkspace(input: {
       batchedMessageIds?: ReadonlyArray<string>;
       /** The hand-off a report-back turn answers (see reportBackTurn). */
       continuesTaskId?: string;
+      /** A take-over turn: it must hand the stopped work on, not finish it itself. */
+      takeover?: boolean;
     }) => {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       const at = nowIso();
@@ -1270,6 +1272,8 @@ export function useAgentsWorkspace(input: {
         silent?: boolean;
         /** The run's team_queue_* calls. */
         queueOps?: ReadonlyArray<QueueOp>;
+        /** A take-over turn edited files or committed instead of handing the work on. */
+        overstepped?: boolean;
         /** The run is looping: settle it, then stop it in its session. */
         stopRun?: boolean;
         /** The worktree the session ran in, removed once a member's task is done. */
@@ -1356,6 +1360,7 @@ export function useAgentsWorkspace(input: {
         ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
         ...(outcome.silent === true ? { silent: true } : {}),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
+        ...(outcome.overstepped === true ? { overstepped: true } : {}),
         at: nowIso(),
         newId,
         harness: harness ?? null,
@@ -1451,6 +1456,15 @@ export function useAgentsWorkspace(input: {
       if (depth > managerSettings(group).handoffLimit) return;
       const stopped = current.agents.find((agent) => agent.id === request.agentId);
       const task = current.tasks.find((candidate) => candidate.id === request.handoffTaskId);
+      const freeNames = current.agents
+        .filter(
+          (agent) =>
+            agent.groupId === request.groupId &&
+            agent.id !== taker.id &&
+            agent.id !== stopped?.id &&
+            agent.status === "idle",
+        )
+        .map((agent) => agent.name);
       void sendGroupRequest({
         groupId: request.groupId,
         agentId: taker.id,
@@ -1458,9 +1472,11 @@ export function useAgentsWorkspace(input: {
           stoppedName: stopped?.name ?? "",
           task: task?.title ?? request.text,
           workSoFar: outcome.text,
+          freeNames,
         }),
         depth,
         hidden: true,
+        takeover: true,
       });
     },
     [

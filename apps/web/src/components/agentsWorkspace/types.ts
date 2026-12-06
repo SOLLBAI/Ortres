@@ -238,6 +238,8 @@ export interface WorkspaceGroupRequest {
   readonly triedModels?: ReadonlyArray<string>;
   /** The user pressed Stop: the run ends as stopped, without continuing or a take-over. */
   readonly stopRequested?: boolean;
+  /** This turn took over a stopped member's work and should hand it on, not do it. */
+  readonly takeover?: boolean;
 }
 
 export interface WorkspaceEvent {
