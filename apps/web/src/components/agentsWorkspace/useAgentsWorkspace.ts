@@ -90,6 +90,8 @@ import {
   continueTurnText,
   recoveryStep,
   resumeStoppedRequest,
+  shouldNudgeUnfinished,
+  unfinishedReason,
   type RecoveryStep,
 } from "./stoppedRecovery";
 import {
@@ -1323,6 +1325,26 @@ export function useAgentsWorkspace(input: {
             status: outcome.status,
             text: outcome.text,
           });
+          return;
+        }
+      }
+      // A member whose run ended normally with its task unfinished (a turn an unstable provider
+      // cut off, or no push when the task asked for one) is told to continue, as you would by hand.
+      if (
+        outcome.succeeded &&
+        running !== undefined &&
+        outcome.stopRun !== true &&
+        outcome.silent !== true &&
+        (outcome.handoffs ?? []).length === 0 &&
+        shouldNudgeUnfinished(running)
+      ) {
+        const reason = unfinishedReason({ task: running.text, reply: outcome.text });
+        if (reason !== null) {
+          void resumeGroupRequest(
+            requestId,
+            { kind: "continue" },
+            { status: reason, text: outcome.text },
+          );
           return;
         }
       }
