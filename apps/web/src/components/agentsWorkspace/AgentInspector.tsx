@@ -1,18 +1,26 @@
 import type { EnvironmentId, MarketplaceItem } from "@t3tools/contracts";
 import { BotIcon, Settings2Icon, SquarePenIcon, Trash2Icon } from "lucide-react";
 import { msg, T, useGT } from "gt-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
+import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
-import { AGENT_STATUS_LABELS, AGENT_STATUS_TONES, type WorkspaceAgent } from "./types";
+import {
+  AGENT_STATUS_LABELS,
+  AGENT_STATUS_TONES,
+  type AgentStatus,
+  type WorkspaceAgent,
+} from "./types";
 import { AvatarPicker } from "./AvatarPicker";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
+import { ModelPicker } from "./ModelPicker";
+import { MultiSelectPicker, type MultiSelectOption } from "./MultiSelectPicker";
 import type { InspectorTab } from "./useAgentsWorkspace";
+import { roleTemplates } from "./workspaceData";
 
 interface ProviderOption {
   readonly id: string;
@@ -47,9 +55,17 @@ const TABS: ReadonlyArray<{ id: InspectorTab; label: string; icon: typeof BotIco
   { id: "settings", label: msg("Settings"), icon: Settings2Icon },
 ];
 
+/** Statuses where the agent is actually working; the header badge is hidden otherwise. */
+const WORKING_STATUSES: ReadonlySet<AgentStatus> = new Set([
+  "planning",
+  "running",
+  "waiting",
+  "blocked",
+]);
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="grid gap-1">
+    <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
       <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
         {label}
       </span>
@@ -58,35 +74,37 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function ListEditor({
-  label,
-  values,
-  onChange,
-}: {
-  label: string;
-  values: ReadonlyArray<string>;
-  onChange: (values: ReadonlyArray<string>) => void;
-}) {
+/**
+ * Same caption as Field for controls that name themselves (comboboxes): a wrapping label
+ * swallows the first click on a trigger button inside it.
+ */
+function CaptionField({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Field label={label}>
-      <Input
-        size="sm"
-        value={values.join(", ")}
-        onValueChange={(value) =>
-          onChange(
-            value
-              .split(",")
-              .map((item) => item.trim())
-              .filter(Boolean),
-          )
-        }
-      />
-    </Field>
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
+      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+        {label}
+      </span>
+      {children}
+    </div>
   );
+}
+
+function SectionLabel({ children }: { children: ReactNode }) {
+  return (
+    <p className="text-3xs font-semibold uppercase tracking-widest text-muted-foreground">
+      {children}
+    </p>
+  );
+}
+
+function uniqueOptions(ids: ReadonlyArray<string>): ReadonlyArray<MultiSelectOption> {
+  return [...new Set(ids)].map((id) => ({ id, label: id }));
 }
 
 export function AgentInspector(props: AgentInspectorProps) {
   const gt = useGT();
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const [avatarDraft, setAvatarDraft] = useState<string | undefined>(undefined);
 
   if (props.agent === null) {
     return (
@@ -115,74 +133,105 @@ export function AgentInspector(props: AgentInspectorProps) {
   const marketplaceMcpServers = installedMarketplaceItems(props.marketplaceItems, "mcp");
   const marketplaceIntegrations = installedMarketplaceItems(props.marketplaceItems, "integration");
 
-  const toggleSkills = (name: string, checked: boolean) => {
-    props.onUpdate({
-      skills: checked
-        ? [...new Set([...agent.skills, name])]
-        : agent.skills.filter((skill) => skill !== name),
-    });
-  };
+  const skillOptions = marketplaceSkills.map((item) => ({ id: item.name, label: item.name }));
+  const mcpServerOptions = marketplaceMcpServers.map((item) => ({
+    id: item.id,
+    label: item.name,
+  }));
+  const mcpToolOptions = uniqueOptions(
+    marketplaceMcpServers.flatMap((item) =>
+      (item.installation?.tools ?? []).filter((tool) => tool.enabled).map((tool) => tool.name),
+    ),
+  );
+  const integrationOptions = marketplaceIntegrations.map((item) => ({
+    id: item.id,
+    label: item.name,
+  }));
+  // The harness's tools, plus whatever this agent already has, so older saved values still show.
+  const toolOptions = uniqueOptions([
+    ...roleTemplates.flatMap((template) => template.tools),
+    ...agent.tools,
+  ]);
+  /** The enabled tools of one MCP server, so removing the server drops only its tools. */
+  const mcpToolsOf = (serverId: string): ReadonlyArray<string> =>
+    marketplaceMcpServers
+      .find((item) => item.id === serverId)
+      ?.installation?.tools?.filter((tool) => tool.enabled)
+      .map((tool) => tool.name) ?? [];
 
-  const toggleMcpServer = (item: MarketplaceItem, checked: boolean) => {
-    const currentServers = agent.mcpServers ?? [];
-    const currentTools = agent.mcpTools ?? [];
-    const serverTools = (item.installation?.tools ?? [])
-      .filter((tool) => tool.enabled)
-      .map((tool) => tool.name);
-    props.onUpdate({
-      mcpServers: checked
-        ? [...new Set([...currentServers, item.id])]
-        : currentServers.filter((id) => id !== item.id),
-      mcpTools: checked
-        ? [...new Set([...currentTools, ...serverTools])]
-        : currentTools.filter((name) => !serverTools.includes(name)),
-    });
-  };
-
-  const toggleMcpTool = (toolName: string, checked: boolean) => {
-    const currentTools = agent.mcpTools ?? [];
-    props.onUpdate({
-      mcpTools: checked
-        ? [...new Set([...currentTools, toolName])]
-        : currentTools.filter((name) => name !== toolName),
-    });
-  };
-
-  const toggleIntegration = (itemId: string, checked: boolean) => {
-    const current = agent.integrations ?? [];
-    props.onUpdate({
-      integrations: checked
-        ? [...new Set([...current, itemId])]
-        : current.filter((id) => id !== itemId),
-    });
+  const saveAvatar = (next: string | undefined) => {
+    props.onUpdate({ avatar: next });
+    setAvatarOpen(false);
   };
 
   return (
     <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-background">
       <header className="border-b border-border px-4 py-3">
         <div className="flex items-start gap-2.5">
-          <span
-            className="grid size-9 shrink-0 place-items-center rounded-lg text-2xs font-semibold text-foreground"
-            style={{ backgroundColor: `color-mix(in srgb, ${agent.color} 30%, var(--card))` }}
+          <Popover
+            open={avatarOpen}
+            onOpenChange={(open) => {
+              setAvatarOpen(open);
+              // The picker edits a draft; it starts from the avatar already saved.
+              if (open) setAvatarDraft(agent.avatar);
+            }}
           >
-            {agent.name.slice(0, 2).toUpperCase()}
-          </span>
+            <PopoverTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-lg"
+                  aria-label={gt("Change avatar")}
+                />
+              }
+            >
+              <AgentAvatarBadge name={agent.name} color={agent.color} avatar={agent.avatar} />
+            </PopoverTrigger>
+            <PopoverPopup width="md" align="end" padding="compact">
+              <div className="grid gap-3">
+                <SectionLabel>
+                  <T>Avatar</T>
+                </SectionLabel>
+                <AvatarPicker
+                  name={agent.name}
+                  color={agent.color}
+                  value={avatarDraft}
+                  onChange={setAvatarDraft}
+                />
+                <div className="flex justify-end gap-1">
+                  <PopoverClose
+                    render={
+                      <Button size="xs" variant="ghost">
+                        <T>Cancel</T>
+                      </Button>
+                    }
+                  />
+                  <Button size="xs" onClick={() => saveAvatar(avatarDraft)}>
+                    <T>Save</T>
+                  </Button>
+                </div>
+              </div>
+            </PopoverPopup>
+          </Popover>
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-sm font-semibold text-foreground">{agent.name}</h2>
             <p className="truncate text-3xs uppercase tracking-widest text-muted-foreground">
               {agent.role}
             </p>
           </div>
-          <span
-            className="mt-0.5 flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-4xs"
-            style={{ color: AGENT_STATUS_TONES[agent.status] }}
-          >
+          {WORKING_STATUSES.has(agent.status) ? (
             <span
-              className="size-1.5 rounded-full"
-              style={{ backgroundColor: AGENT_STATUS_TONES[agent.status] }}
-            />
-            {AGENT_STATUS_LABELS[agent.status]}
-          </span>
+              className="mt-0.5 flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-4xs"
+              style={{ color: AGENT_STATUS_TONES[agent.status] }}
+            >
+              <span
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: AGENT_STATUS_TONES[agent.status] }}
+              />
+              {AGENT_STATUS_LABELS[agent.status]}
+            </span>
+          ) : null}
         </div>
         <div className="mt-3 flex items-center gap-1">
           {props.environmentId ? (
@@ -230,11 +279,15 @@ export function AgentInspector(props: AgentInspectorProps) {
           ))}
         </nav>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        <div
+          data-slot="agent-inspector-scroll"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3"
+        >
           {activeTab === "context" ? (
-            <div className="grid gap-3">
+            <div className="grid min-w-0 gap-3">
               <Field label={gt("System instructions")}>
                 <Textarea
+                  size="compact"
                   className="min-h-32"
                   value={agent.instructions}
                   onChange={(event) => props.onUpdate({ instructions: event.target.value })}
@@ -242,7 +295,7 @@ export function AgentInspector(props: AgentInspectorProps) {
               </Field>
               <Field label={gt("Specialization")}>
                 <Input
-                  size="sm"
+                  size="compact"
                   value={agent.specialization}
                   onValueChange={(value) => props.onUpdate({ specialization: value })}
                 />
@@ -284,204 +337,171 @@ export function AgentInspector(props: AgentInspectorProps) {
           ) : null}
 
           {activeTab === "settings" ? (
-            <div className="grid gap-2.5">
-              <Field label={gt("Name")}>
-                <Input
-                  size="sm"
-                  value={agent.name}
-                  onValueChange={(value) => props.onUpdate({ name: value })}
-                />
-              </Field>
-              <div className="grid gap-1">
-                <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                  {gt("Avatar")}
-                </span>
-                <AvatarPicker
-                  name={agent.name}
-                  color={agent.color}
-                  value={agent.avatar}
-                  onChange={(avatar) => props.onUpdate({ avatar })}
-                />
-              </div>
-              <Field label={gt("Role")}>
-                <Input
-                  size="sm"
-                  value={agent.role}
-                  onValueChange={(value) => props.onUpdate({ role: value })}
-                />
-              </Field>
-              <Field label={gt("Description")}>
-                <Textarea
-                  className="min-h-16"
-                  value={agent.description ?? ""}
-                  placeholder={gt("What it does, so teammates know when to ask it")}
-                  onChange={(event) => props.onUpdate({ description: event.target.value })}
-                />
-              </Field>
-              <Field label={gt("Provider")}>
-                <Select
-                  value={agent.providerInstanceId}
-                  onValueChange={(value) => {
-                    if (value === null) return;
-                    const next = props.providerOptions.find((option) => option.id === value);
-                    props.onUpdate({
-                      providerInstanceId: value,
-                      providerLabel: next?.label ?? agent.providerLabel,
-                      model: next?.models[0] ?? agent.model,
-                    });
-                  }}
-                >
-                  <SelectTrigger size="sm">
-                    <SelectValue>{agent.providerLabel}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {props.providerOptions.map((option) => (
-                      <SelectItem key={option.id} value={option.id}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </Field>
-              <Field label={gt("Model")}>
-                <Input
-                  size="sm"
-                  value={agent.model}
-                  placeholder={gt("Model ID")}
-                  onValueChange={(value) => props.onUpdate({ model: value })}
-                />
-              </Field>
-              <ListEditor
-                label={gt("Tools")}
-                values={agent.tools}
-                onChange={(tools) => props.onUpdate({ tools })}
-              />
-              <ListEditor
-                label={gt("Skills")}
-                values={agent.skills}
-                onChange={(skills) => props.onUpdate({ skills })}
-              />
-              <div className="space-y-2 rounded-lg border border-border/70 bg-sidebar p-2.5">
-                <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                  <T>Marketplace capabilities</T>
-                </p>
-                <div className="space-y-1">
-                  <p className="text-3xs text-muted-foreground">
-                    <T>Skills</T>
-                  </p>
-                  {marketplaceSkills.length === 0 ? (
-                    <p className="text-2xs text-muted-foreground/70">
-                      <T>None installed</T>
-                    </p>
-                  ) : (
-                    marketplaceSkills.map((item) => (
-                      <label
-                        key={item.id}
-                        className="flex items-center gap-2 text-2xs text-foreground"
-                      >
-                        <Checkbox
-                          checked={agent.skills.includes(item.name)}
-                          onCheckedChange={(checked) => toggleSkills(item.name, checked)}
-                        />
-                        <span className="truncate">{item.name}</span>
-                      </label>
-                    ))
-                  )}
-                </div>
-                <div className="space-y-1">
-                  <p className="text-3xs text-muted-foreground">
-                    <T>MCP servers and tools</T>
-                  </p>
-                  {marketplaceMcpServers.length === 0 ? (
-                    <p className="text-2xs text-muted-foreground/70">
-                      <T>None installed</T>
-                    </p>
-                  ) : (
-                    marketplaceMcpServers.map((item) => {
-                      const selected = (agent.mcpServers ?? []).includes(item.id);
-                      const tools = (item.installation?.tools ?? []).filter((tool) => tool.enabled);
-                      return (
-                        <div key={item.id}>
-                          <label className="flex items-center gap-2 text-2xs text-foreground">
-                            <Checkbox
-                              checked={selected}
-                              onCheckedChange={(checked) => toggleMcpServer(item, checked)}
-                            />
-                            <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                            <span className="text-3xs text-muted-foreground/70">
-                              {tools.length}
-                            </span>
-                          </label>
-                          {selected
-                            ? tools.map((tool) => (
-                                <label
-                                  key={tool.name}
-                                  className="ms-5 mt-1 flex items-center gap-2 text-3xs text-muted-foreground/80"
-                                >
-                                  <Checkbox
-                                    checked={(agent.mcpTools ?? []).includes(tool.name)}
-                                    onCheckedChange={(checked) => toggleMcpTool(tool.name, checked)}
-                                  />
-                                  <span className="truncate">{tool.name}</span>
-                                </label>
-                              ))
-                            : null}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-                <div className="space-y-1">
-                  <p className="text-3xs text-muted-foreground">
-                    <T>Integrations</T>
-                  </p>
-                  {marketplaceIntegrations.length === 0 ? (
-                    <p className="text-2xs text-muted-foreground/70">
-                      <T>None connected</T>
-                    </p>
-                  ) : (
-                    marketplaceIntegrations.map((item) => (
-                      <label
-                        key={item.id}
-                        className="flex items-center gap-2 text-2xs text-foreground"
-                      >
-                        <Checkbox
-                          checked={(agent.integrations ?? []).includes(item.id)}
-                          onCheckedChange={(checked) => toggleIntegration(item.id, checked)}
-                        />
-                        <span className="truncate">{item.name}</span>
-                      </label>
-                    ))
-                  )}
-                </div>
-              </div>
-              <Field label={gt("Status")}>
-                <Select
-                  value={agent.status}
-                  onValueChange={(value) => {
-                    if (value !== null) {
-                      props.onUpdate({ status: value as WorkspaceAgent["status"] });
-                    }
-                  }}
-                >
-                  <SelectTrigger size="sm">
-                    <SelectValue>{AGENT_STATUS_LABELS[agent.status]}</SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup>
-                    {(Object.keys(AGENT_STATUS_LABELS) as Array<WorkspaceAgent["status"]>).map(
-                      (status) => (
-                        <SelectItem key={status} value={status}>
-                          {AGENT_STATUS_LABELS[status]}
+            <div className="grid min-w-0 gap-3">
+              <section className="grid min-w-0 gap-2">
+                <SectionLabel>
+                  <T>Profile</T>
+                </SectionLabel>
+                <Field label={gt("Name")}>
+                  <Input
+                    size="compact"
+                    value={agent.name}
+                    onValueChange={(value) => props.onUpdate({ name: value })}
+                  />
+                </Field>
+                <Field label={gt("Role")}>
+                  <Input
+                    size="compact"
+                    value={agent.role}
+                    onValueChange={(value) => props.onUpdate({ role: value })}
+                  />
+                </Field>
+                <Field label={gt("Description")}>
+                  <Textarea
+                    size="compact"
+                    className="min-h-16"
+                    value={agent.description ?? ""}
+                    placeholder={gt("What it does, so teammates know when to ask it")}
+                    onChange={(event) => props.onUpdate({ description: event.target.value })}
+                  />
+                </Field>
+              </section>
+
+              <section className="grid min-w-0 gap-2">
+                <SectionLabel>
+                  <T>Model</T>
+                </SectionLabel>
+                <Field label={gt("Provider")}>
+                  <Select
+                    value={agent.providerInstanceId}
+                    onValueChange={(value) => {
+                      if (value === null) return;
+                      const next = props.providerOptions.find((option) => option.id === value);
+                      props.onUpdate({
+                        providerInstanceId: value,
+                        providerLabel: next?.label ?? agent.providerLabel,
+                        model: next?.models[0] ?? agent.model,
+                      });
+                    }}
+                  >
+                    <SelectTrigger size="sm">
+                      <SelectValue>{agent.providerLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {props.providerOptions.map((option) => (
+                        <SelectItem key={option.id} value={option.id}>
+                          {option.label}
                         </SelectItem>
-                      ),
-                    )}
-                  </SelectPopup>
-                </Select>
-              </Field>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </Field>
+                <Field label={gt("Model")}>
+                  <ModelPicker
+                    models={
+                      props.providerOptions.find((option) => option.id === agent.providerInstanceId)
+                        ?.models ?? []
+                    }
+                    value={agent.model}
+                    onChange={(model) => props.onUpdate({ model })}
+                    ariaLabel={gt("Model")}
+                  />
+                </Field>
+              </section>
+
+              <section className="grid min-w-0 gap-2">
+                <SectionLabel>
+                  <T>Capabilities</T>
+                </SectionLabel>
+                <CaptionField label={gt("Tools")}>
+                  <MultiSelectPicker
+                    options={toolOptions}
+                    selected={agent.tools}
+                    onChange={(tools) => props.onUpdate({ tools: [...tools] })}
+                    placeholder={gt("No tools available")}
+                    triggerLabel={gt("Tools")}
+                  />
+                </CaptionField>
+                <CaptionField label={gt("Skills")}>
+                  <MultiSelectPicker
+                    options={skillOptions}
+                    selected={agent.skills}
+                    onChange={(skills) => props.onUpdate({ skills: [...skills] })}
+                    placeholder={gt("None installed")}
+                    triggerLabel={gt("Skills")}
+                  />
+                </CaptionField>
+                <CaptionField label={gt("MCP servers")}>
+                  <MultiSelectPicker
+                    options={mcpServerOptions}
+                    selected={agent.mcpServers ?? []}
+                    onChange={(servers) => {
+                      const kept = new Set(servers);
+                      // Tools of servers that were just removed go with them.
+                      const dropped = new Set(
+                        kept.size === 0
+                          ? []
+                          : (agent.mcpServers ?? [])
+                              .filter((id) => !kept.has(id))
+                              .flatMap((id) => mcpToolsOf(id)),
+                      );
+                      props.onUpdate({
+                        mcpServers: [...servers],
+                        mcpTools: (agent.mcpTools ?? []).filter((tool) => !dropped.has(tool)),
+                      });
+                    }}
+                    placeholder={gt("None installed")}
+                    triggerLabel={gt("MCP servers")}
+                  />
+                </CaptionField>
+                <CaptionField label={gt("MCP tools")}>
+                  <MultiSelectPicker
+                    options={mcpToolOptions}
+                    selected={agent.mcpTools ?? []}
+                    onChange={(tools) => props.onUpdate({ mcpTools: [...tools] })}
+                    placeholder={gt("None installed")}
+                    triggerLabel={gt("MCP tools")}
+                  />
+                </CaptionField>
+                <CaptionField label={gt("Integrations")}>
+                  <MultiSelectPicker
+                    options={integrationOptions}
+                    selected={agent.integrations ?? []}
+                    onChange={(integrations) => props.onUpdate({ integrations: [...integrations] })}
+                    placeholder={gt("None connected")}
+                    triggerLabel={gt("Integrations")}
+                  />
+                </CaptionField>
+              </section>
             </div>
           ) : null}
         </div>
       </div>
     </aside>
+  );
+}
+
+/** The header avatar: the chosen emoji or image, falling back to the initials. */
+function AgentAvatarBadge({
+  name,
+  color,
+  avatar,
+}: {
+  name: string;
+  color: string;
+  avatar?: string | undefined;
+}) {
+  const image = avatar?.startsWith("data:") === true ? avatar : null;
+  return (
+    <span
+      className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-lg text-2xs font-semibold text-foreground"
+      style={{ backgroundColor: `color-mix(in srgb, ${color} 30%, var(--card))` }}
+    >
+      {image === null ? (
+        (avatar ?? name.slice(0, 2).toUpperCase())
+      ) : (
+        <img src={image} alt="" className="size-full object-cover" />
+      )}
+    </span>
   );
 }
