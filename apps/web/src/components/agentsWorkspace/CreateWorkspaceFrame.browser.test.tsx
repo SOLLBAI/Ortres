@@ -217,6 +217,18 @@ describe("CreateWorkspaceFrame close", () => {
     const dialog = page.getByRole("dialog", { name: "New agent" });
     await expect.element(dialog).toBeInTheDocument();
 
+    // Custom configuration opens with an empty Role and no error before any interaction.
+    const role = dialog.getByRole("textbox", { name: "Role" }).element() as HTMLInputElement;
+    expect(role.value).toBe("");
+    await expect.element(dialog.getByText("Give the agent a name.")).not.toBeInTheDocument();
+
+    // Leaving the name field shows the error; Next also shows it instead of advancing.
+    await userEvent.click(dialog.getByRole("textbox", { name: "Name" }));
+    await userEvent.click(role);
+    await expect.element(dialog.getByText("Give the agent a name.")).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Next" }));
+    await expect.element(dialog.getByText("Give the agent a name.")).toBeVisible();
+
     await userEvent.click(page.getByRole("button", { name: "Close" }));
     await expect.element(dialog).not.toBeInTheDocument();
 
