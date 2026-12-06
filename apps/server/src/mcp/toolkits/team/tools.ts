@@ -31,6 +31,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
+    TeamWorkspaceService.TeamWorkspaceService,
   ],
 })
   .annotate(Tool.Title, "Hand a task to a team member")

@@ -5,6 +5,7 @@ import { msg } from "gt-react";
 import {
   finalizeGroupRequests,
   isGroupVisibleMessage,
+  latestSessionStep,
   sessionTurnOutcome,
   sessionTurnText,
   settleGroupRequest,
@@ -851,5 +852,28 @@ describe("sessionTurnText", () => {
     });
     expect(turn.text).toContain("Your instructions:\nOwn the plan.");
     expect(turn.text).not.toContain("Decide almost everything yourself");
+  });
+});
+
+describe("latestSessionStep", () => {
+  it("shows the newest run's latest tool step and how many it took", () => {
+    const step = latestSessionStep({
+      turnItems: [
+        { runId: "run-1", type: "command_execution", title: "pnpm test" },
+        { runId: "run-2", type: "reasoning", title: null },
+        { runId: "run-2", type: "command_execution", title: "git merge  fix/a" },
+        { runId: "run-2", type: "dynamic_tool", title: null, toolName: "t3-code_t3_task_update" },
+      ],
+    });
+    expect(step).toEqual({ label: "t3_task_update", count: 2 });
+  });
+
+  it("uses a step's title, and shows nothing before the first tool step", () => {
+    expect(
+      latestSessionStep({
+        turnItems: [{ runId: "run-1", type: "command_execution", title: "git merge  fix/a" }],
+      }),
+    ).toEqual({ label: "git merge fix/a", count: 1 });
+    expect(latestSessionStep({ turnItems: [{ runId: "run-1", type: "reasoning" }] })).toBe(null);
   });
 });

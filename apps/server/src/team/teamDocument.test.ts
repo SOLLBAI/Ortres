@@ -5,6 +5,7 @@ import {
   applyWorkflowPreview,
   buildBrief,
   buildMemberBrief,
+  handoffRefusal,
   planTasks,
   previewWorkflow,
   taskPlanProposal,
@@ -276,5 +277,41 @@ describe("workflow", () => {
     });
     expect(preview.ok).toBe(false);
     expect(preview.issues.some((issue) => issue.startsWith("unbounded-loop:"))).toBe(true);
+  });
+});
+
+describe("hand-off limit", () => {
+  const request = (depth: number, overrides: Record<string, unknown> = {}) => ({
+    id: `r-${depth}`,
+    groupId: "team-1",
+    agentId: "m",
+    threadId: "thread-m",
+    status: "running",
+    depth,
+    ...overrides,
+  });
+
+  it("refuses a hand-off past the team's limit, so the manager knows nothing went out", () => {
+    const doc = baseDoc({ groupRequests: [request(6)] });
+    expect(handoffRefusal(doc, group, "m", "thread-m")).toContain("Not sent");
+    expect(handoffRefusal(baseDoc({ groupRequests: [request(5)] }), group, "m", "thread-m")).toBe(
+      null,
+    );
+  });
+
+  it("uses the team's own limit", () => {
+    const doc = baseDoc({ groupRequests: [request(2)] });
+    expect(
+      handoffRefusal(doc, { ...group, handoffLimit: 2 } as TeamDocumentGroup, "m", "thread-m"),
+    ).not.toBe(null);
+    expect(
+      handoffRefusal(doc, { ...group, handoffLimit: 3 } as TeamDocumentGroup, "m", "thread-m"),
+    ).toBe(null);
+  });
+
+  it("lets the hand-off through when no running request is known", () => {
+    expect(handoffRefusal(baseDoc(), group, "m", "thread-m")).toBe(null);
+    const finished = baseDoc({ groupRequests: [request(9, { status: "done" })] });
+    expect(handoffRefusal(finished, group, "m", "thread-m")).toBe(null);
   });
 });

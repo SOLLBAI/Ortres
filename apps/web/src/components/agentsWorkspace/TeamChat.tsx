@@ -610,6 +610,7 @@ export function TeamChat({
         {working === undefined ? null : (
           <WorkingMembersBar
             working={working.members}
+            environmentId={environmentId}
             onStop={working.onStop}
             onOpen={working.onOpen}
           />

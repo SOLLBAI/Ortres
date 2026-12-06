@@ -416,6 +416,8 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
   ),
 );
 
+let teamState: string | null = null;
+
 it.effect("records a team hand-off for the team chat to send", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -454,15 +456,41 @@ it.effect("records a team hand-off for the team chat to send", () =>
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(silent.isError).not.toBe(true);
+
+    // Past the team's hand-off limit the team chat sends nothing, so the tool says so now.
+    teamState = JSON.stringify({
+      agents: [
+        { id: "m", name: "Manager", groupId: "team-1", threadId },
+        { id: "w", name: "Kilo Code 2", groupId: "team-1" },
+      ],
+      edges: [],
+      groups: [{ id: "team-1", name: "Team", leaderId: "m" }],
+      tasks: [],
+      groupRequests: [{ agentId: "m", threadId, status: "running", depth: 6 }],
+      updatedAt: "2026-12-05T00:00:00.000Z",
+    });
+    const refused = yield* server
+      .callTool({ name: "team_handoff", arguments: { tasks: [{ to: "Kilo Code 2", task: "Go" }] } })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    teamState = null;
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toContain("Not sent");
   }).pipe(
     Effect.provide(
       McpHttpServer.layerTeamToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(McpProviderSessions.layer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-        // The team brief and plan tools need these; the hand-off and silent tools do not.
+        // The team brief and plan tools need these; the hand-off tool reads the team's requests.
         Layer.provide(Layer.mock(TaskService.TaskService)({})),
-        Layer.provide(Layer.mock(TeamWorkspaceService.TeamWorkspaceService)({})),
+        Layer.provide(
+          Layer.mock(TeamWorkspaceService.TeamWorkspaceService)({
+            get: () => Effect.succeed({ state: teamState, updatedAt: null }),
+          }),
+        ),
       ),
     ),
   ),
