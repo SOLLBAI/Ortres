@@ -948,6 +948,8 @@ export function useAgentsWorkspace(input: {
       batchedMessageIds?: ReadonlyArray<string>;
       /** The hand-off a report-back turn answers (see reportBackTurn). */
       continuesTaskId?: string;
+      /** The failed task this request takes over, so its completion counts for the original. */
+      supersedesTaskId?: string;
     }) => {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       const at = nowIso();
@@ -1451,6 +1453,14 @@ export function useAgentsWorkspace(input: {
       if (depth > managerSettings(group).handoffLimit) return;
       const stopped = current.agents.find((agent) => agent.id === request.agentId);
       const task = current.tasks.find((candidate) => candidate.id === request.handoffTaskId);
+      // Link the taker's task to the one that stopped, so finishing it marks the original done.
+      const failedTask =
+        next.tasks.find((candidate) => candidate.id === request.handoffTaskId) ??
+        next.tasks
+          .filter(
+            (candidate) => candidate.agentId === request.agentId && candidate.status === "failed",
+          )
+          .at(-1);
       void sendGroupRequest({
         groupId: request.groupId,
         agentId: taker.id,
@@ -1459,6 +1469,7 @@ export function useAgentsWorkspace(input: {
           task: task?.title ?? request.text,
           workSoFar: outcome.text,
         }),
+        ...(failedTask === undefined ? {} : { supersedesTaskId: failedTask.id }),
         depth,
         hidden: true,
       });

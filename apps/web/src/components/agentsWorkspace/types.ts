@@ -137,6 +137,11 @@ export interface WorkspaceTask {
   readonly depth?: number;
   /** The task the assigner was itself working on when it handed this out; replies go up it. */
   readonly parentTaskId?: string;
+  /**
+   * The task this one takes over after it failed (a retry on another member): its result and
+   * status count for the original too, so a finished take-over is not reported as a failure.
+   */
+  readonly supersedes?: string;
   /** Tasks that must finish first (set by a manager's task plan). */
   readonly dependsOn?: ReadonlyArray<string>;
   /** What the manager expects back from this task. */

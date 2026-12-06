@@ -139,7 +139,9 @@ export function GroupSessionWatchers({
   onCancelQueued: QueuedRunAction;
 }) {
   return requests.map((request) =>
-    request.status === "running" &&
+    // A failed request keeps its watcher: the same run can still answer late (a restart
+    // continuation or a run that only looked finished), and that answer must move it to done.
+    (request.status === "running" || request.status === "failed") &&
     request.threadId !== undefined &&
     request.turnMessageId !== undefined ? (
       <GroupSessionWatcher

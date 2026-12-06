@@ -61,6 +61,11 @@ export function startGroupRequest(
      * reporting back on work it was asked for replies to whoever asked it.
      */
     readonly continuesTaskId?: string;
+    /**
+     * The failed task this request takes over: the task it creates is linked to it, so the
+     * original shows done when this work finishes.
+     */
+    readonly supersedesTaskId?: string;
   },
 ): AgentsWorkspaceState {
   const group = state.groups.find((candidate) => candidate.id === input.groupId);
@@ -89,7 +94,21 @@ export function startGroupRequest(
       task.id === input.handoff?.taskId ? { ...task, status: "running" as const } : task,
     ),
   };
+  const knownTaskIds = new Set(claimed.tasks.map((task) => task.id));
   const started = startAgents(claimed, [agent.id]);
+  // A take-over request works under a task that points back at the one it replaces.
+  const replaces = input.supersedesTaskId;
+  const linked =
+    replaces === undefined
+      ? started
+      : {
+          ...started,
+          tasks: started.tasks.map((task) =>
+            !knownTaskIds.has(task.id) && task.agentId === agent.id
+              ? { ...task, supersedes: replaces }
+              : task,
+          ),
+        };
   const message: WorkspaceMessage =
     input.handoff === undefined
       ? {
@@ -130,11 +149,11 @@ export function startGroupRequest(
     ...(input.depth === undefined ? {} : { depth: input.depth }),
   };
   const batched = new Set(input.batchedMessageIds ?? []);
-  const log = started.messages[input.groupId] ?? [];
+  const log = linked.messages[input.groupId] ?? [];
   return {
-    ...started,
+    ...linked,
     messages: {
-      ...started.messages,
+      ...linked.messages,
       [input.groupId]:
         batched.size === 0
           ? [...log, message]
@@ -144,7 +163,7 @@ export function startGroupRequest(
               return { ...sent, recipientId: agent.id, requestId: input.requestId };
             }),
     },
-    groupRequests: [...(started.groupRequests ?? []), request],
+    groupRequests: [...(linked.groupRequests ?? []), request],
     updatedAt: input.at,
   };
 }
@@ -407,19 +426,34 @@ export function inboxTurn(
     (candidate) => candidate.agentId === agentId && candidate.status === "running",
   );
   if (busy) return null;
-  // Work is still out while a task, or anything handed on from it, has not been answered.
-  const open = (task: WorkspaceTask): boolean =>
-    task.status === "queued" ||
-    task.status === "running" ||
-    state.tasks.some((child) => child.parentTaskId === task.id && open(child));
+  // Work is still out while a task, anything handed on from it, or its take-over has not been
+  // answered at the end of the chain.
+  const openTask = (task: WorkspaceTask, seen: Set<string>): WorkspaceTask | null => {
+    if (seen.has(task.id)) return null;
+    seen.add(task.id);
+    if (task.status === "queued" || task.status === "running") return task;
+    const successor = state.tasks.find((candidate) => candidate.supersedes === task.id);
+    const takenOver = successor === undefined ? null : openTask(successor, seen);
+    if (takenOver !== null) return takenOver;
+    for (const child of state.tasks) {
+      if (child.parentTaskId !== task.id) continue;
+      const next = openTask(child, seen);
+      if (next !== null) return next;
+    }
+    return null;
+  };
   const handedOut = state.tasks.filter((task) => task.assignedBy === agentId);
   const waitingOn = [
     ...new Set(
       handedOut
         // A task still in the queue is held by the asker itself, not worked on yet.
-        .filter((task) => !isWaitingInQueue(task) && open(task))
-        .map((task) => state.agents.find((member) => member.id === task.agentId)?.name)
-        .filter((name): name is string => name !== undefined),
+        .filter((task) => !isWaitingInQueue(task))
+        .flatMap((task) => {
+          const open = openTask(task, new Set());
+          if (open === null) return [];
+          const name = state.agents.find((member) => member.id === open.agentId)?.name;
+          return name === undefined ? [] : [name];
+        }),
     ),
   ];
   const latest = handedOut.at(-1);
@@ -464,6 +498,7 @@ export function inboxTurn(
   const results = roundResults(
     handedOut.filter((task) => task.parentTaskId === latest?.parentTaskId),
     state.agents,
+    state.tasks,
   );
   return {
     groupId,
@@ -490,20 +525,87 @@ export interface InboxOptions {
   readonly worktrees?: boolean;
 }
 
+/**
+ * The task whose status decides `task`'s fate: a task taken over by another follows the chain of
+ * take-overs to the run that actually finished (or is still going).
+ */
+function taskOutcome(task: WorkspaceTask, tasks: ReadonlyArray<WorkspaceTask>): WorkspaceTask {
+  const seen = new Set<string>();
+  let current = task;
+  while (!seen.has(current.id)) {
+    seen.add(current.id);
+    const successor = tasks.find((candidate) => candidate.supersedes === current.id);
+    if (successor === undefined) return current;
+    current = successor;
+  }
+  return current;
+}
+
+/** Finishes every failed task whose take-over chain now ends in a completed task. */
+function completeSuperseded(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  at: string,
+): ReadonlyArray<WorkspaceTask> {
+  const completed = new Set(
+    tasks.filter((task) => task.status === "completed").map((task) => task.id),
+  );
+  if (completed.size === 0) return tasks;
+  let next = tasks;
+  let added = true;
+  while (added) {
+    added = false;
+    const finishedSuccessor = new Map<string, string>();
+    for (const task of next) {
+      if (task.supersedes !== undefined && completed.has(task.id)) {
+        finishedSuccessor.set(task.supersedes, task.id);
+      }
+    }
+    next = next.map((task) => {
+      if (completed.has(task.id)) return task;
+      const successorId = finishedSuccessor.get(task.id);
+      if (successorId === undefined) return task;
+      const successor = next.find((candidate) => candidate.id === successorId);
+      completed.add(task.id);
+      added = true;
+      return {
+        ...task,
+        status: "completed" as const,
+        progress: 100,
+        finishedAt: at,
+        result: successor?.result ?? task.result,
+      };
+    });
+  }
+  return next;
+}
+
 /** The results of the tasks an asker handed out, one line each, for its report. */
 function roundResults(
   tasks: ReadonlyArray<WorkspaceTask>,
   agents: ReadonlyArray<WorkspaceAgent>,
+  allTasks: ReadonlyArray<WorkspaceTask> = tasks,
 ): string {
-  const finished = tasks.filter((task) => task.status === "completed" || task.status === "failed");
+  // A task that was taken over stands for its chain; the take-over would double the count.
+  const batch = new Set(tasks.map((task) => task.id));
+  const rows = tasks
+    .filter((task) => task.supersedes === undefined || !batch.has(task.supersedes))
+    .map((task) => ({ task, outcome: taskOutcome(task, allTasks) }));
+  const finished = rows.filter(
+    ({ outcome }) => outcome.status === "completed" || outcome.status === "failed",
+  );
   if (finished.length < 2) return "";
-  const line = (task: WorkspaceTask) => {
+  const line = ({ task, outcome }: (typeof rows)[number]) => {
     const who = agents.find((agent) => agent.id === task.agentId)?.name ?? "";
+    const by = agents.find((agent) => agent.id === outcome.agentId)?.name ?? "";
     const name = task.queue?.key ?? task.title.split("\n")[0]!.slice(0, 60);
-    const result = task.result.trim().split("\n")[0]!.slice(0, 200);
-    return `- ${task.status === "failed" ? "failed" : "done"} ${name} (@${who}): ${result}`;
+    const result = outcome.result.trim().split("\n")[0]!.slice(0, 200);
+    const label = outcome.status === "failed" ? "failed" : "done";
+    // Say who finished the work when it was taken over from the member it was handed to.
+    const handedTo =
+      outcome.status === "completed" && outcome.agentId !== task.agentId && by !== "";
+    return `- ${label} ${name} (@${who}${handedTo ? `, by @${by}` : ""}): ${result}`;
   };
-  const failed = finished.filter((task) => task.status === "failed").length;
+  const failed = finished.filter(({ outcome }) => outcome.status === "failed").length;
   return [
     `Tasks: ${finished.length - failed} done${failed === 0 ? "" : `, ${failed} failed`}.`,
     ...finished.map(line),
@@ -957,7 +1059,11 @@ export function settleGroupRequest(
   },
 ): AgentsWorkspaceState {
   const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
-  if (request === undefined || request.status !== "running") return state;
+  if (request === undefined || request.status === "done") return state;
+  // A late answer still finishes a request whose run was marked failed before it reported; a
+  // second failure changes nothing.
+  const lateAnswer = request.status === "failed" && input.succeeded;
+  if (request.status === "failed" && !lateAnswer) return state;
   const log = state.messages[request.groupId] ?? [];
   const group = state.groups.find((candidate) => candidate.id === request.groupId);
   const workflow = extractMermaidBlock(input.text);
@@ -1158,10 +1264,16 @@ export function settleGroupRequest(
         })
       : state;
   const settledTasks = [
-    ...base.tasks.map((task) =>
+    ...base.tasks.map((task) => {
       // A deputy's task waiting to be sent stays queued; a sent one is running.
-      task.agentId === request.agentId &&
-      (task.status === "running" || (task.status === "queued" && task.assignedBy === undefined))
+      const settles =
+        task.id === request.handoffTaskId
+          ? task.status === "running" || (lateAnswer && task.status === "failed")
+          : task.agentId === request.agentId &&
+            (task.status === "running" ||
+              (task.status === "queued" && task.assignedBy === undefined) ||
+              (lateAnswer && task.status === "failed"));
+      return settles
         ? {
             ...task,
             status,
@@ -1169,19 +1281,21 @@ export function settleGroupRequest(
             finishedAt: input.at,
             result: input.text,
           }
-        : task,
-    ),
+        : task;
+    }),
     ...assigned,
   ];
+  // A take-over's task finishes the failed task it replaced, so the original counts as done.
+  const tasks = input.succeeded ? completeSuperseded(settledTasks, input.at) : settledTasks;
   // The manager's queue changes apply when its turn ends, like its hand-offs (see taskQueue).
   const queueOps = input.succeeded ? (input.queueOps ?? []) : [];
   const queued =
     queueOps.length === 0
-      ? { tasks: settledTasks, notes: [] as ReadonlyArray<string> }
+      ? { tasks, notes: [] as ReadonlyArray<string> }
       : group === undefined || group.deputyId !== request.agentId
-        ? { tasks: settledTasks, notes: [msg("Only the team manager can queue tasks.")] }
+        ? { tasks, notes: [msg("Only the team manager can queue tasks.")] }
         : applyQueueOps(
-            { agents: base.agents, tasks: settledTasks },
+            { agents: base.agents, tasks },
             {
               groupId: request.groupId,
               managerId: request.agentId,
