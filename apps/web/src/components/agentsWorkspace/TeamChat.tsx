@@ -200,7 +200,7 @@ export function TeamChat({
     return (
       <button
         type="button"
-        className="font-medium text-primary hover:underline"
+        className="font-medium text-info-foreground hover:underline"
         onClick={() => onOpenAgent(member.id)}
       >
         {`@${member.name}`}
@@ -554,7 +554,7 @@ export function TeamChat({
                         {sender?.name ?? gt("Agent")}
                         {recipient === null ? null : (
                           // Who it is talking to, like a reply in a group chat.
-                          <span className="font-normal text-primary">
+                          <span className="font-normal text-info-foreground">
                             {" "}
                             {gt("→ @{name}", { name: recipient.name })}
                           </span>
