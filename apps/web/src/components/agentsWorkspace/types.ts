@@ -164,6 +164,8 @@ export interface WorkspaceTask {
     readonly pool?: ReadonlyArray<string>;
     /** Keys of queued tasks that must be done first. */
     readonly after?: ReadonlyArray<string>;
+    /** The task ids those keys resolved to when this task was queued. */
+    readonly afterIds?: ReadonlyArray<string>;
     readonly urgent?: boolean;
     /** The manager reads the result before the work goes on. */
     readonly review?: boolean;
