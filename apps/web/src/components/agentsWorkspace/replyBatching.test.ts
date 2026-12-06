@@ -80,7 +80,9 @@ describe("pendingBatches", () => {
         lastAt: AT2,
       },
     ]);
-    expect(groupBatchDeadline(queued, team)).toBe(Date.parse(AT2) + 60_000);
+    expect(groupBatchDeadline(queued, team)).toBe(
+      Date.parse(AT2) + DEFAULT_REPLY_DELAY_SECONDS * 1000,
+    );
     expect(groupBatchDeadline(state(), team)).toBeNull();
   });
 

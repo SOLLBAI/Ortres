@@ -136,3 +136,47 @@ it("edits a member's role, description and instructions before creating the team
   expect(member?.description).toBe("Owns the data model.");
   expect(member?.instructions).toBe("Prefer small migrations.");
 });
+
+it("shows a member's model as the picker does and keeps a long model name inside its column", async () => {
+  await page.viewport(720, 1100);
+  // From the app: Kilo's free model is stored as "11/deepseek/…" and the picker names it
+  // "Tokenrouter1/deepseek/…"; the member line showed the slug and the name ran out of its box.
+  const longName = "Tokenrouter1/deepseek/deepseek-v4.1-flash-1017-free-with-a-very-long-suffix";
+  const kilo = [
+    {
+      id: "kilo-code",
+      label: "Kilo Code",
+      models: [{ slug: "11/deepseek/deepseek-v4.1-flash-1017-free", name: longName }],
+    },
+  ];
+  await using _screen = await render(
+    <Dialog open>
+      <DialogPopup>
+        <CreateTeamForm
+          agents={[]}
+          providerOptions={kilo}
+          marketplaceItems={[]}
+          parentId={null}
+          initialName="Development Team"
+          initialDescription=""
+          initialColor="#6366f1"
+          initialRoles={[]}
+          onCancel={() => {}}
+          onCreate={vi.fn()}
+        />
+      </DialogPopup>
+    </Dialog>,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  const trigger = page.getByText(longName).element().closest("button") as HTMLElement;
+  // The harness and model columns share the box evenly; a long name must not widen its own.
+  const box = trigger.closest("label")!.parentElement!.getBoundingClientRect();
+  const width = trigger.getBoundingClientRect().width;
+  expect(width).toBeLessThan(box.width * 0.6);
+
+  await userEvent.fill(page.getByPlaceholder("What the team calls it, e.g. Alex"), "Alex");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText(`Kilo Code · ${longName}`)).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain("11/deepseek");
+});

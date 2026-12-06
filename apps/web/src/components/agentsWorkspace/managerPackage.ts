@@ -44,7 +44,7 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   takeOverStopped: true,
   managerInvolvement: "balanced",
   memberWorktrees: true,
-  retryStopped: 1,
+  retryStopped: 0,
   backupModels: [],
   requireApproval: false,
 };
@@ -57,7 +57,7 @@ export const MANAGER_INVOLVEMENT_CHOICES: ReadonlyArray<ManagerInvolvement> = [
   "high",
 ];
 
-export const RETRY_STOPPED_CHOICES: ReadonlyArray<number> = [0, 1, 2];
+export const RETRY_STOPPED_CHOICES: ReadonlyArray<number> = [0, 1, 2, 3, 5];
 
 /** What every manager does, whatever the team's settings; shown read-only. */
 export const MANAGER_BUILT_INS: ReadonlyArray<string> = [
