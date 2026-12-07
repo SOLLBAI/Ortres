@@ -664,13 +664,24 @@ export const layerWithOptions = (
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
-                const backgroundWait = yield* registry.get(providerInstanceId).pipe(
+                const toolCapabilities = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
-                  Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
+                  Effect.map((adapter) => adapter.tools),
                   Effect.option,
+                );
+                const backgroundWait = Option.map(
+                  toolCapabilities,
+                  (tools) => tools.supportsBackgroundWait === true,
+                );
+                const serverInstructions = Option.map(
+                  toolCapabilities,
+                  (tools) => tools.readsMcpServerInstructions === true,
                 );
                 if (Option.getOrElse(backgroundWait, () => false)) {
                   capabilities.add("background-wait");
+                }
+                if (Option.getOrElse(serverInstructions, () => false)) {
+                  capabilities.add("server-instructions");
                 }
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
@@ -703,6 +714,9 @@ export const layerWithOptions = (
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&
+                    (Option.isNone(serverInstructions) ||
+                      resolved.capabilities.has("server-instructions") ===
+                        serverInstructions.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent &&
                     keepsRoute
