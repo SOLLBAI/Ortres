@@ -17,7 +17,8 @@ import type {
 } from "./types";
 
 export type RecoveryStep =
-  | { readonly kind: "continue" }
+  /** With `waitMs`, the turn goes out only after that wait (a provider out of capacity). */
+  | { readonly kind: "continue"; readonly waitMs?: number }
   /** Sends `/compact` to the session, then tells the member to continue (see COMPACTED_STATUS). */
   | { readonly kind: "compact" }
   /** Starts a new session on the same model, with the task and the work so far. */
@@ -48,6 +49,16 @@ const CONTEXT_OVERFLOW =
   /context[ _-]?(?:length|window|limit)|maximum context|too many tokens|prompt is too long|input is too long|token limit|exceeds? (?:the )?(?:max|maximum)[^.]{0,40}tokens|request too large/i;
 // Classes that say nothing about the session's length.
 const NOT_OVERFLOW = new Set(["usage_limit", "permission_error", "transport_error"]);
+// Provider wording for a model that is busy right now: the same request works again later.
+const OUT_OF_CAPACITY =
+  /capacity (?:is )?exhausted|no (?:available )?capacity|over ?capacity|overloaded|rate[ _-]?limit|too many requests|\b(?:429|529)\b|service (?:is )?unavailable|temporarily unavailable|server is busy|try again later/i;
+// How long to wait before each continue while the provider is out of capacity.
+const CAPACITY_WAITS_MS = [20_000, 45_000, 90_000];
+
+/** Whether the provider stopped the run because it is out of capacity, not because of the session. */
+function providerOutOfCapacity(failure: RunFailure | undefined): boolean {
+  return failure !== undefined && OUT_OF_CAPACITY.test(failure.message);
+}
 
 /** A failure with its request id left out, so the same failure twice compares equal. */
 export function failureKey(failure: RunFailure): string {
@@ -69,6 +80,7 @@ export function sessionLooksTooLong(
   request: Pick<WorkspaceGroupRequest, "lastFailure">,
 ): boolean {
   if (failure === undefined || NOT_OVERFLOW.has(failure.class)) return false;
+  if (providerOutOfCapacity(failure)) return false;
   return CONTEXT_OVERFLOW.test(failure.message) || request.lastFailure === failureKey(failure);
 }
 
@@ -82,8 +94,11 @@ export function recoveryStep(input: {
   >;
   readonly status: string;
   readonly failure?: RunFailure | undefined;
+  /** The member's harness offers `/compact`; without it a long session goes to a new one. */
+  readonly canCompact?: boolean;
 }): RecoveryStep | null {
   if (!RECOVERABLE.has(input.status)) return null;
+  const canCompact = input.canCompact !== false;
   const settings = managerSettings(input.group);
   const { request, failure } = input;
   const tried = new Set(
@@ -92,15 +107,26 @@ export function recoveryStep(input: {
   // A session too long for its model fails the same way on every continue: compact it once,
   // then move to a new session.
   if (sessionLooksTooLong(failure, request)) {
-    if (request.compaction === undefined) return { kind: "compact" };
+    if (canCompact && request.compaction === undefined) return { kind: "compact" };
     if (request.freshSession !== true) return { kind: "fresh" };
   }
+  const outOfCapacity = providerOutOfCapacity(failure);
   // Continue on the member's own model first, as long as it has not been moved yet.
   if (request.triedModels === undefined && (request.attempt ?? 0) < settings.retryStopped) {
-    return { kind: "continue" };
+    if (!outOfCapacity) return { kind: "continue" };
+    const attempt = request.attempt ?? 0;
+    return {
+      kind: "continue",
+      waitMs: CAPACITY_WAITS_MS[Math.min(attempt, CAPACITY_WAITS_MS.length - 1)]!,
+    };
   }
   // A provider error with no continue left: compacting is one more cheap try on the same model.
-  if (failure?.class === "provider_error" && request.compaction === undefined) {
+  if (
+    canCompact &&
+    !outOfCapacity &&
+    failure?.class === "provider_error" &&
+    request.compaction === undefined
+  ) {
     return { kind: "compact" };
   }
   const backup = settings.backupModels.find(
@@ -216,6 +242,12 @@ export function resumeStoppedRequest(
 function recoveryNote(step: RecoveryStep, name: string, status: string): string {
   switch (step.kind) {
     case "continue":
+      if (step.waitMs !== undefined) {
+        return msg(
+          "@{name} stopped ({status}) because its provider is out of capacity right now; telling it to continue in {seconds} seconds.",
+          { name, status, seconds: Math.round(step.waitMs / 1000) },
+        );
+      }
       return status === COMPACTED_STATUS
         ? msg("@{name}'s session is compacted; telling it to continue.", { name })
         : msg("@{name} stopped ({status}); telling it to continue.", { name, status });
