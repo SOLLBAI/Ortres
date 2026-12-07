@@ -406,18 +406,22 @@ export const layer = Layer.effect(
     }, Effect.orDie);
 
     /**
-     * The shared write path. Re-checks the lifecycle rules that must hold for
-     * every status change, whoever asked for it.
+     * The lifecycle rules every status entry shares, read from the task's
+     * current state. Creation runs them before the row exists, so it passes the
+     * prospective values instead.
      */
-    const persistStatus = Effect.fn("TaskService.persistStatus")(function* (
+    const checkStatusEntry = Effect.fn("TaskService.checkStatusEntry")(function* (
       id: TaskId,
       status: TaskStatus,
       actor: TaskActor,
-      options: { readonly blockedReason?: string; readonly progress?: number },
+      context: {
+        readonly blockedReason?: string;
+        readonly existingBlockedReason?: string | null;
+        readonly requiresConfirmation?: boolean;
+        readonly confirmedAt?: string | null;
+        readonly rollup?: { readonly partsTotal: number; readonly partsDone: number };
+      },
     ) {
-      const row = yield* findRow(id);
-      if (row === null) return yield* taskError("That task no longer exists.", id);
-
       // A person may only move a task sideways; only an agent can enter the
       // execution states, so a hand edit never claims the work is done.
       if (actor.type === "user" && !MANUAL_STATUSES.has(status)) {
@@ -429,7 +433,7 @@ export const layer = Layer.effect(
 
       if (status === "blocked") {
         // An existing reason carries over when the block is re-reported.
-        if ((options.blockedReason ?? row.blocked_reason ?? "") === "") {
+        if ((context.blockedReason ?? context.existingBlockedReason ?? "") === "") {
           return yield* taskError("A blocked task needs a reason.", id);
         }
       }
@@ -443,14 +447,36 @@ export const layer = Layer.effect(
             id,
           );
         }
-        const rollup = yield* readRollupOf(row);
-        if (rollup !== undefined && rollup.partsDone < rollup.partsTotal) {
+        if (context.rollup !== undefined && context.rollup.partsDone < context.rollup.partsTotal) {
           return yield* taskError("Every part has to be done first.", id);
         }
-        if (row.requires_confirmation === 1 && row.confirmed_at === null) {
+        if (context.requiresConfirmation === true && (context.confirmedAt ?? null) === null) {
           return yield* taskError("This task is waiting for the user to confirm it.", id);
         }
       }
+    }, dieUnlessRefused);
+
+    /**
+     * The shared write path. Re-checks the lifecycle rules that must hold for
+     * every status change, whoever asked for it.
+     */
+    const persistStatus = Effect.fn("TaskService.persistStatus")(function* (
+      id: TaskId,
+      status: TaskStatus,
+      actor: TaskActor,
+      options: { readonly blockedReason?: string; readonly progress?: number },
+    ) {
+      const row = yield* findRow(id);
+      if (row === null) return yield* taskError("That task no longer exists.", id);
+
+      const rollup = status === "done" ? yield* readRollupOf(row) : undefined;
+      yield* checkStatusEntry(id, status, actor, {
+        ...(options.blockedReason === undefined ? {} : { blockedReason: options.blockedReason }),
+        existingBlockedReason: row.blocked_reason,
+        requiresConfirmation: row.requires_confirmation === 1,
+        confirmedAt: row.confirmed_at,
+        ...(rollup === undefined ? {} : { rollup }),
+      });
 
       const timestamp = yield* nowIso;
       const startedAt =
@@ -624,21 +650,34 @@ export const layer = Layer.effect(
     }, dieUnlessRefused);
 
     const create = Effect.fn("TaskService.create")(function* (input: TaskCreateInput) {
+      const id = input.id ?? TaskId.make(`task:${yield* random.uuidV4()}`);
+      const actor = input.actor ?? UserActor;
+      const status = input.status ?? "todo";
+
       const parentTaskId = input.parentTaskId;
       if (parentTaskId !== undefined) {
         const parent = yield* findRow(parentTaskId);
         if (parent === null)
           return yield* taskError("That parent task no longer exists.", parentTaskId);
+        if (parent.project_id !== input.projectId) {
+          return yield* taskError("That parent task belongs to another project.", parentTaskId);
+        }
         const parentDepth = yield* depthBelow(parent);
         if (parentDepth + 1 >= MAX_TASK_DEPTH) {
           return yield* taskError("That would nest the subtasks too deeply.", parentTaskId);
         }
       }
 
-      const id = input.id ?? TaskId.make(`task:${yield* random.uuidV4()}`);
-      const actor = input.actor ?? UserActor;
+      // A created task enters its status the same way an update would, rather
+      // than writing a terminal or execution state around the lifecycle rules.
+      yield* checkStatusEntry(id, status, actor, {
+        requiresConfirmation: input.requiresConfirmation === true,
+        confirmedAt: null,
+      });
+
       const timestamp = yield* nowIso;
-      const status = input.status ?? "todo";
+      const startedAt = status === "in_progress" ? timestamp : null;
+      const completedAt = status === "done" || status === "cancelled" ? timestamp : null;
 
       // Creating in a terminal state must not slip past the same gate persistStatus applies.
       if (status === "done") {
@@ -665,10 +704,10 @@ export const layer = Layer.effect(
         ${input.needsUser === true ? 1 : 0},
         ${input.assignedAgent ?? null}, ${input.threadId ?? null},
         '[]', '[]', ${encodeJson(input.criteria ?? [])}, ${input.expectedOutput ?? null},
-        '', ${null}, ${input.dueAt ?? null},
+        '', ${status === "done" ? 100 : null}, ${input.dueAt ?? null},
         ${input.scheduledStart ?? null}, ${input.scheduledEnd ?? null},
         ${input.timezone ?? null}, ${input.schedulingType ?? "unscheduled"}, ${timestamp},
-        ${status === "in_progress" ? timestamp : null}, ${null}, ${timestamp},
+        ${startedAt}, ${completedAt}, ${timestamp},
         ${encodeJson(actor)}, ${encodeJson(actor)}
       )`;
 
