@@ -5,10 +5,12 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import { McpSchema, McpServer } from "effect/ai";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { runMigrations } from "../../../persistence/Migrations.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -40,6 +42,23 @@ const layerDependencies = Layer.mergeAll(
     getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
   }),
 );
+
+const layerTasksServer = McpHttpServer.toolkitRegistration(TasksToolkit, TaskHandlers.layer).pipe(
+  Layer.provideMerge(layerDependencies),
+);
+
+const callClient = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "tasks-test", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "tasks-test", version: "1" },
+  },
+  getClient: Effect.die("unused"),
+});
 
 it.effect("acts as the calling agent and returns the service's refusal", () =>
   Effect.gen(function* () {
@@ -117,6 +136,39 @@ it.effect("acts as the calling agent and returns the service's refusal", () =>
       McpToolAccess.HandlersLayer.layer(TaskHandlers.layer).pipe(
         Layer.provideMerge(layerDependencies),
       ),
+    ),
+  ),
+);
+
+it.effect("a task refusal reaches the model as an MCP error result", () =>
+  Effect.gen(function* () {
+    yield* runMigrations();
+    const tasks = yield* TaskService.TaskService;
+    const server = yield* McpServer.McpServer;
+    const part = yield* tasks.create({
+      id: TaskId.make("part-mcp"),
+      projectId,
+      title: "Do the part",
+    });
+
+    const result = yield* server
+      .callTool({
+        name: "t3_task_set_status",
+        arguments: { id: part.task.id, status: "blocked" },
+      })
+      .pipe(Effect.provideService(McpSchema.McpServerClient, callClient));
+
+    expect(result.isError).toBe(true);
+    const first = result.content[0];
+    expect(first?.type).toBe("text");
+    const refusal = first?.type === "text" ? JSON.parse(first.text) : undefined;
+    expect(refusal).toMatchObject({
+      code: "invalid_request",
+      message: "A blocked task needs a reason.",
+    });
+  }).pipe(
+    Effect.provide(
+      layerTasksServer.pipe(Layer.provideMerge(McpHttpServer.layerInProcessMcpServer)),
     ),
   ),
 );
