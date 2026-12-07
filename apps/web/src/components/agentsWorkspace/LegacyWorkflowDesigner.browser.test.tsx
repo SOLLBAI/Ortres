@@ -69,7 +69,7 @@ it("collapses the agent prompt panel so the canvas gets the room", async () => {
   await page.viewport(1366, 768);
   await using screen = await render(
     <div style={{ display: "flex", height: 600, width: 1200 }}>
-      <LegacyWorkflowDesigner />
+      <LegacyWorkflowDesigner scope={stateWith([agent])} />
     </div>,
   );
 

@@ -78,6 +78,7 @@ export function AgentsConversationList({
   onUndoDelete,
   onEditAgent,
   onDeleteAgent,
+  readOnly = false,
 }: {
   rows: ReadonlyArray<ConversationRow>;
   selectedKey: string | null;
@@ -97,6 +98,7 @@ export function AgentsConversationList({
   onUndoDelete?: ((id: string) => void) | undefined;
   onEditAgent?: ((agentId: string) => void) | undefined;
   onDeleteAgent?: ((row: ConversationRow) => void) | undefined;
+  readOnly?: boolean;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
@@ -148,13 +150,7 @@ export function AgentsConversationList({
     onSelectProject !== undefined ? (
       <Menu>
         <MenuTrigger
-          render={
-            <Button
-              aria-label={gt("Change project")}
-              size="sm"
-              variant="outline"
-            />
-          }
+          render={<Button aria-label={gt("Change project")} size="sm" variant="outline" />}
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -181,7 +177,7 @@ export function AgentsConversationList({
     ) : null;
 
   return (
-    <aside className="flex w-[300px] shrink-0 flex-col border-e border-border bg-background">
+    <aside className="flex w-full shrink-0 flex-col border-e border-border bg-background md:w-[300px]">
       <div className="space-y-2.5 border-b border-border p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
@@ -213,6 +209,7 @@ export function AgentsConversationList({
                   aria-label={gt("New agent")}
                   size="icon-sm"
                   variant="default"
+                  disabled={readOnly}
                   onClick={onNewAgent}
                 />
               }
@@ -230,6 +227,7 @@ export function AgentsConversationList({
                   aria-label={gt("New agent team")}
                   size="icon-sm"
                   variant="outline"
+                  disabled={readOnly}
                   onClick={onNewTeam}
                 />
               }
@@ -413,6 +411,7 @@ export function AgentsConversationList({
                     onOpen={onOpenSession}
                     onPause={onPauseSession}
                     onResume={onResumeSession}
+                    readOnly={readOnly}
                   />
                 )}
               </div>
