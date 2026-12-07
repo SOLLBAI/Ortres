@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { T, msg, useGT } from "gt-react";
 
 import { m } from "../../i18n/messages";
@@ -27,7 +27,10 @@ import { Button } from "../ui/button";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
-import { enabledHarnessInstance } from "./DetectedHarnessesSection.logic";
+import {
+  enabledHarnessInstance,
+  harnessScanOnEnvironmentChange,
+} from "./DetectedHarnessesSection.logic";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsSection } from "./settingsLayout";
 
@@ -174,6 +177,22 @@ export function DetectedHarnessesSection({
   const [scanCount, setScanCount] = useState(0);
   const [enabling, setEnabling] = useState<ReadonlySet<string>>(() => new Set());
   const [connecting, setConnecting] = useState<string | null>(null);
+  const requestedScan = useRef(false);
+  const scannedEnvironmentId = useRef(environmentId);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the scan when the selected machine changes, then rescans if the developer had asked for one
+  useEffect(() => {
+    const action = harnessScanOnEnvironmentChange({
+      scannedEnvironmentId: scannedEnvironmentId.current,
+      environmentId,
+      requested: requestedScan.current,
+    });
+    if (action === "keep") return;
+    scannedEnvironmentId.current = environmentId;
+    setEnabling(new Set());
+    setConnecting(null);
+    setScan(action === "rescan" ? { status: "scanning" } : { status: "idle" });
+  }, [environmentId]);
 
   // Scans only on request: probing every installed CLI on page open is heavy enough to starve the
   // connection's keep-alive on a busy machine.
@@ -288,6 +307,7 @@ export function DetectedHarnessesSection({
           disabled={scan.status === "scanning"}
           aria-busy={scan.status === "scanning"}
           onClick={() => {
+            requestedScan.current = true;
             setScan({ status: "scanning" });
             setScanCount((count) => count + 1);
           }}

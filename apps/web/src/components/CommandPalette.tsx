@@ -104,7 +104,6 @@ import { previewBridge } from "./preview/previewBridge";
 import {
   useDeferredValue,
   useEffect,
-  useEffectEvent,
   useId,
   useReducer,
   useRef,
@@ -513,19 +512,6 @@ function OpenCommandPaletteDialog(props: {
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
   const addProjectAtPath = useAddProjectAtPath();
   const openProjectFolder = useOpenProjectFolder();
-  // A mount effect opens the picker once; StrictMode's remount must not open a second one.
-  const addProjectIntentOpenedRef = useRef(false);
-  const attemptAddProjectIntent = useEffectEvent(async () => {
-    if (props.openIntent?.kind !== "add-project") return;
-    if (addProjectIntentOpenedRef.current) return;
-    addProjectIntentOpenedRef.current = true;
-    const result = await openProjectFolder();
-    if (result !== "fallback") props.setOpen(false);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the native desktop picker for an add-project intent while the palette is mounted
-  useEffect(() => {
-    void attemptAddProjectIntent();
-  }, []);
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
   const startTriage = useStartTriage();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {

@@ -94,6 +94,93 @@ describe("mergeTeamWorkspaceFromServer", () => {
     expect(merged.tasks[0]).toMatchObject({ status: "running", progress: 60 });
     expect(merged.proposals).toHaveLength(1);
   });
+
+  it("does not restore what the user deleted or decided", () => {
+    const local = state({
+      tombstones: {
+        agents: ["gone"],
+        groups: ["team-2"],
+        edges: ["e-gone"],
+        proposals: ["p1"],
+      },
+    });
+    const [manager, worker] = local.agents;
+    const remote = state({
+      agents: [
+        ...local.agents,
+        { ...createAgent({ name: "Gone", groupId: "team-2" }), id: "gone" },
+      ],
+      groups: [
+        group,
+        { id: "team-2", name: "Gone team", color: "#000", leaderId: "gone", collapsed: false },
+      ],
+      edges: [
+        edge(manager!.id, worker!.id),
+        edge(manager!.id, "gone"),
+        { ...edge(manager!.id, worker!.id), id: "e-gone" },
+      ],
+      proposals: [
+        {
+          id: "p1",
+          kind: "tasks",
+          createdBy: manager!.id,
+          createdAt: local.updatedAt,
+          summary: "Decided",
+          signature: "sig",
+          tasks: [],
+        },
+      ],
+    });
+    const merged = mergeTeamWorkspaceFromServer(local, remote, new Set(["team-1"]));
+    expect(merged.agents.map((agent) => agent.id)).not.toContain("gone");
+    expect(merged.groups.map((candidate) => candidate.id)).not.toContain("team-2");
+    expect(merged.edges.map((candidate) => candidate.id)).not.toContain("e-gone");
+    expect(merged.edges.map((candidate) => candidate.id)).not.toContain(
+      edge(manager!.id, "gone").id,
+    );
+    expect(merged.proposals).toHaveLength(0);
+  });
+
+  it("keeps another team's links and deletions while syncing the manager's team", () => {
+    const manager = createAgent({ name: "Manager", groupId: "team-1" });
+    const worker = createAgent({ name: "Worker", groupId: "team-1" });
+    const otherA = createAgent({ name: "Other A", groupId: "team-2" });
+    const otherB = createAgent({ name: "Other B", groupId: "team-2" });
+    const editedLink: WorkspaceEdge = {
+      id: "other-edited",
+      source: otherA.id,
+      target: otherB.id,
+      kind: "communication",
+      condition: "always",
+    };
+    const local = state({
+      agents: [manager, worker, otherA, otherB],
+      groups: [
+        group,
+        { id: "team-2", name: "Other", color: "#000", leaderId: otherA.id, collapsed: false },
+      ],
+      edges: [editedLink],
+    });
+    const remote = state({
+      agents: [
+        manager,
+        worker,
+        otherA,
+        otherB,
+        { ...createAgent({ name: "Restored", groupId: "team-2" }), id: "restored" },
+      ],
+      groups: [
+        group,
+        { id: "team-2", name: "Other", color: "#000", leaderId: otherA.id, collapsed: false },
+      ],
+      edges: [{ ...editedLink, kind: "delegation" }, edge(manager.id, worker.id)],
+    });
+    const merged = mergeTeamWorkspaceFromServer(local, remote, new Set(["team-1"]));
+    expect(merged.agents.map((agent) => agent.id)).not.toContain("restored");
+    expect(merged.edges).toContainEqual(editedLink);
+    expect(merged.edges).toContainEqual(edge(manager.id, worker.id));
+    expect(merged.edges).not.toContainEqual({ ...editedLink, kind: "delegation" });
+  });
 });
 
 describe("proposal application", () => {

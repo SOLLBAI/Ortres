@@ -2,6 +2,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
+import { selectableAgentProfiles } from "../components/chat/agentProfiles.logic";
+import { useAgentProfiles } from "../components/chat/useAgentProfiles";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -11,6 +13,7 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  AgentProfileId,
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
@@ -76,6 +79,7 @@ export function useThreadActionMenu(input: {
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const agentProfiles = useAgentProfiles(threadRef?.environmentId ?? null);
   const logicalProjectKeyByPhysicalKey = buildPhysicalToLogicalProjectKeyMap({
     projects,
     settings: projectGroupingSettings,
@@ -95,6 +99,9 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
+    reportFailure: false,
+  });
+  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
@@ -158,6 +165,8 @@ export function useThreadActionMenu(input: {
         snoozePresets,
         canShareWithGuest,
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        agentProfiles: selectableAgentProfiles(agentProfiles),
+        currentAgentProfileId: thread.agentProfileId ?? null,
       });
       const clicked = await settlePromise(() => api.contextMenu.show(items, position, source));
       if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -374,7 +383,30 @@ export function useThreadActionMenu(input: {
           }
           return;
         }
+        case "agent-profile:none": {
+          await reportFailure(m(msg("Failed to clear agent profile")), () =>
+            updateThreadMetadata({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, agentProfileId: null },
+            }),
+          );
+          return;
+        }
+        case "agent-profile": {
+          // Submenu header; the actual choice is one of the children below.
+          return;
+        }
         default:
+          if (action.startsWith("agent-profile:")) {
+            const profileId = AgentProfileId.make(action.slice("agent-profile:".length));
+            await reportFailure(m(msg("Failed to set agent profile")), () =>
+              updateThreadMetadata({
+                environmentId: threadRef.environmentId,
+                input: { threadId: threadRef.threadId, agentProfileId: profileId },
+              }),
+            );
+            return;
+          }
           return;
       }
     })();

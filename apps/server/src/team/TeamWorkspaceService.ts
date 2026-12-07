@@ -5,6 +5,7 @@ import {
   type TeamWorkspaceMessagesWindow,
   type TeamWorkspaceResult,
   type TeamWorkspaceSaveInput,
+  type TeamWorkspaceSaveResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -96,16 +97,61 @@ function boundedDocument(
 }
 
 /** A snapshot holding only one conversation's page, for older-history requests. */
-function pagedDocument(
+function pagedMessages(
   doc: WorkspaceDocument,
   window: TeamWorkspaceMessagesWindow,
-): { doc: WorkspaceDocument; older: ReadonlyArray<string> } {
+): { messages: Record<string, ReadonlyArray<WorkspaceMessage>>; older: ReadonlyArray<string> } {
   const list = messageArray(doc.messages?.[window.conversationId]) ?? [];
   const page = earlierMessages(list, window);
   return {
-    doc: { ...doc, messages: { [window.conversationId]: page.page } },
+    messages: { [window.conversationId]: page.page },
     older: page.hasOlder ? [window.conversationId] : [],
   };
+}
+
+// The stored document is retained, not unbounded: a long-lived team must stay small enough for a
+// page load and the save contract. Recent work is what the UI shows and the tools act on.
+const MESSAGE_RETENTION = 2_000;
+const TASK_RETENTION = 1_000;
+const REQUEST_RETENTION = 500;
+const EVENT_RETENTION = 200;
+
+/** Trims a stored document to its recent history, so a team's size stops growing forever. */
+function retainedDocument(doc: WorkspaceDocument): WorkspaceDocument {
+  let changed = false;
+  const next: WorkspaceDocument = { ...doc };
+  if (doc.messages !== undefined) {
+    const messages: Record<string, ReadonlyArray<WorkspaceMessage>> = {};
+    for (const [conversationId, value] of Object.entries(doc.messages)) {
+      const list = messageArray(value);
+      if (list !== null && list.length > MESSAGE_RETENTION) {
+        messages[conversationId] = list.slice(-MESSAGE_RETENTION);
+        changed = true;
+      } else {
+        messages[conversationId] = value;
+      }
+    }
+    next.messages = messages;
+  }
+  for (const [key, limit] of [
+    ["tasks", TASK_RETENTION],
+    ["groupRequests", REQUEST_RETENTION],
+    ["events", EVENT_RETENTION],
+  ] as const) {
+    const value = doc[key];
+    if (Array.isArray(value) && value.length > limit) {
+      next[key] = value.slice(-limit);
+      changed = true;
+    }
+  }
+  return changed ? next : doc;
+}
+
+function retainedState(state: string): string {
+  const doc = parseDocument(state);
+  if (doc === null) return state;
+  const retained = retainedDocument(doc);
+  return retained === doc ? state : JSON.stringify(retained);
 }
 
 const messageId = (message: WorkspaceMessage): string | null =>
@@ -171,7 +217,7 @@ export class TeamWorkspaceService extends Context.Service<
     ) => Effect.Effect<TeamWorkspaceResult, TeamWorkspaceError>;
     readonly save: (
       input: TeamWorkspaceSaveInput,
-    ) => Effect.Effect<TeamWorkspaceResult, TeamWorkspaceError>;
+    ) => Effect.Effect<TeamWorkspaceSaveResult, TeamWorkspaceError>;
   }
 >()("t3/team/TeamWorkspaceService") {}
 
@@ -192,15 +238,25 @@ export const layer = Layer.effect(
       );
       const row = rows[0];
       if (row === undefined) return { state: null, updatedAt: null };
-      if (input.messagesWindow === undefined && input.messagesPerConversation === undefined) {
+      if (input.messagesWindow !== undefined) {
+        const doc = parseDocument(row.state_json);
+        if (doc === null) {
+          return { state: null, updatedAt: row.updated_at, messages: {} };
+        }
+        const page = pagedMessages(doc, input.messagesWindow);
+        return {
+          state: null,
+          updatedAt: row.updated_at,
+          messages: page.messages,
+          olderMessages: [...page.older],
+        };
+      }
+      if (input.messagesPerConversation === undefined) {
         return { state: row.state_json, updatedAt: row.updated_at };
       }
       const doc = parseDocument(row.state_json);
       if (doc === null) return { state: row.state_json, updatedAt: row.updated_at };
-      const bounded =
-        input.messagesWindow === undefined
-          ? boundedDocument(doc, input.messagesPerConversation!)
-          : pagedDocument(doc, input.messagesWindow);
+      const bounded = boundedDocument(doc, input.messagesPerConversation);
       return {
         // @effect-diagnostics-next-line globalJsonInEffect:off - the workspace document stays opaque JSON.
         state: JSON.stringify(bounded.doc),
@@ -220,8 +276,9 @@ export const layer = Layer.effect(
           failure("The team workspace could not be read.", input.projectId, cause),
         ),
       );
-      const state =
+      const merged =
         rows[0] === undefined ? input.state : mergedState(rows[0].state_json, input.state);
+      const state = retainedState(merged);
       yield* sql`
         INSERT INTO agent_team_workspaces (project_id, state_json, updated_at)
         VALUES (${input.projectId}, ${state}, ${timestamp})
@@ -233,7 +290,7 @@ export const layer = Layer.effect(
           failure("The team workspace could not be saved.", input.projectId, cause),
         ),
       );
-      return { state, updatedAt: timestamp };
+      return { updatedAt: timestamp, revision: timestamp };
     });
 
     return { get, save };
