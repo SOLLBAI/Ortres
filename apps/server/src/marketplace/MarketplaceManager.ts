@@ -35,6 +35,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { findMarketplaceItem, MARKETPLACE_CATALOG } from "./catalog.ts";
 
 const STATE_FILE_NAME = "marketplace-state.json";
@@ -428,20 +429,59 @@ function decodeTools(result: unknown): MarketplaceTool[] {
   });
 }
 
+function quoteForCmd(argument: string): string {
+  if (/^[\w@./:=+-]+$/.test(argument)) return argument;
+  if (/["%^&|<>!\r\n]/.test(argument)) {
+    throw new Error("The MCP server command has an argument cmd.exe can't pass safely.");
+  }
+  return `"${argument}"`;
+}
+
+/**
+ * Node refuses to spawn a `.cmd` file without a shell (EINVAL), so on Windows `npx` and `npm` run
+ * through cmd.exe with a quoted command line.
+ */
+export function stdioSpawnCommand(
+  platform: string,
+  command: string,
+  args: ReadonlyArray<string>,
+): { readonly file: string; readonly args: ReadonlyArray<string>; readonly verbatim: boolean } {
+  if (platform !== "win32" || (command !== "npx" && command !== "npm")) {
+    return { file: command, args, verbatim: false };
+  }
+  const line = [`${command}.cmd`, ...args].map(quoteForCmd).join(" ");
+  return {
+    file: windowsSystem32Path(process.env, "cmd.exe"),
+    args: ["/d", "/s", "/c", `"${line}"`],
+    verbatim: true,
+  };
+}
+
 async function runStdioHandshake(
   command: string,
   args: ReadonlyArray<string>,
   env: Readonly<Record<string, string>>,
 ): Promise<ReadonlyArray<MarketplaceTool>> {
-  const executable =
-    HostProcess.Platform.defaultValue() === "win32" && (command === "npx" || command === "npm")
-      ? `${command}.cmd`
-      : command;
-  const child = NodeChildProcess.spawn(executable, [...args], {
+  const platform = HostProcess.Platform.defaultValue();
+  const spawned = stdioSpawnCommand(platform, command, args);
+  const child = NodeChildProcess.spawn(spawned.file, [...spawned.args], {
     env: { ...process.env, ...env },
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
+    windowsVerbatimArguments: spawned.verbatim,
   });
+  // On Windows the server runs under cmd.exe and npx, so only taskkill /T reaches it.
+  const stop = () => {
+    if (platform !== "win32" || child.pid === undefined) {
+      child.kill();
+      return;
+    }
+    NodeChildProcess.spawn(
+      windowsSystem32Path(process.env, "taskkill.exe"),
+      ["/pid", String(child.pid), "/T", "/F"],
+      { stdio: "ignore", windowsHide: true },
+    ).on("error", () => child.kill());
+  };
   child.stdin.setDefaultEncoding("utf8");
   child.stdout.setEncoding("utf8");
 
@@ -452,7 +492,7 @@ async function runStdioHandshake(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      child.kill();
+      stop();
       if (outcome instanceof Error) reject(outcome);
       else resolve(outcome);
     };
@@ -1139,24 +1179,35 @@ const make = (options: ManagerOptions = {}) =>
           }
         } else if (item.category === "mcp") {
           const credentials = (yield* readSecret(item.id)) ?? {};
-          const discovered = yield* discoverMcpTools(item, credentials);
           const previous = new Map(current.tools.map((tool) => [tool.name, tool.enabled]));
-          result = {
-            health: "connected",
-            message:
-              discovered.length === 0
-                ? "Connected, but the server reported no tools."
-                : `Connected. Discovered ${discovered.length} tool${discovered.length === 1 ? "" : "s"}.`,
-            accountLabel: null,
-            tools: discovered.map((tool) => ({
-              ...tool,
-              enabled:
-                previous.get(tool.name) ??
-                current.tools.find((entry) => entry.name === tool.name)?.enabled ??
-                true,
-            })),
-            checkedAt: nowIso(),
-          };
+          // A failed test is recorded, so the card stops showing an earlier "connected".
+          result = yield* discoverMcpTools(item, credentials).pipe(
+            Effect.match({
+              onFailure: (error): MarketplaceTestResult => ({
+                health: "error",
+                message: error.detail,
+                accountLabel: null,
+                tools: current.tools,
+                checkedAt: nowIso(),
+              }),
+              onSuccess: (discovered): MarketplaceTestResult => ({
+                health: "connected",
+                message:
+                  discovered.length === 0
+                    ? "Connected, but the server reported no tools."
+                    : `Connected. Discovered ${discovered.length} tool${discovered.length === 1 ? "" : "s"}.`,
+                accountLabel: null,
+                tools: discovered.map((tool) => ({
+                  ...tool,
+                  enabled:
+                    previous.get(tool.name) ??
+                    current.tools.find((entry) => entry.name === tool.name)?.enabled ??
+                    true,
+                })),
+                checkedAt: nowIso(),
+              }),
+            }),
+          );
         } else if (item.category === "skill") {
           const directory = yield* fsEffect(() => skillDirectory(item.id));
           const exists = yield* fsEffect(() =>

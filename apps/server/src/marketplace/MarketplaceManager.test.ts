@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -43,6 +43,58 @@ const installInput = {
   configuration: [],
   credentials: [],
 } as const;
+
+describe("MarketplaceManager MCP test", () => {
+  it("runs npx through cmd.exe on Windows and directly elsewhere", () => {
+    const windows = MarketplaceManager.stdioSpawnCommand("win32", "npx", [
+      "-y",
+      "@modelcontextprotocol/server-memory",
+      "a b",
+    ]);
+    assert.isTrue(windows.file.endsWith("cmd.exe"));
+    assert.deepEqual(windows.args, [
+      "/d",
+      "/s",
+      "/c",
+      '"npx.cmd -y @modelcontextprotocol/server-memory "a b""',
+    ]);
+    assert.isTrue(windows.verbatim);
+    assert.throws(() => MarketplaceManager.stdioSpawnCommand("win32", "npx", ["x&calc"]));
+    assert.deepEqual(MarketplaceManager.stdioSpawnCommand("linux", "npx", ["-y", "pkg"]), {
+      file: "npx",
+      args: ["-y", "pkg"],
+      verbatim: false,
+    });
+  });
+
+  describe("with no PATH", () => {
+    // Emptied outside Effect code, so neither npx nor npx.cmd can be found.
+    let path: string | undefined;
+    beforeEach(() => {
+      path = process.env.PATH;
+      process.env.PATH = "";
+    });
+    afterEach(() => {
+      process.env.PATH = path;
+    });
+
+    it.effect("marks the server as failing when its test can't start it", () =>
+      withMarketplace(() =>
+        Effect.gen(function* () {
+          const marketplace = yield* MarketplaceManager.MarketplaceManager;
+          yield* marketplace.install(installInput);
+
+          const result = yield* marketplace.test("mcp:memory");
+
+          assert.equal(result.health, "error");
+          const listed = yield* marketplace.list();
+          const memory = listed.items.find((item) => item.id === "mcp:memory");
+          assert.equal(memory?.installation?.health, "error");
+        }),
+      ),
+    );
+  });
+});
 
 describe("MarketplaceManager MCP config", () => {
   it.effect("installs the first MCP server into an empty library", () =>
