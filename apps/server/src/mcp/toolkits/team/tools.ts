@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure, ProjectId, TrimmedNonEmptyString } from "@t3too
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as IssueService from "../../../issue/IssueService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
@@ -32,6 +33,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     TeamWorkspaceService.TeamWorkspaceService,
+    IssueService.IssueService,
   ],
 })
   .annotate(Tool.Title, "Hand a task to a team member")
@@ -112,7 +114,7 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
   success: QueueResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: queueDependencies,
+  dependencies: [...queueDependencies, IssueService.IssueService],
 })
   .annotate(Tool.Title, "Queue team tasks")
   .annotate(Tool.Readonly, true)

@@ -57,6 +57,7 @@ import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as TaskService from "../../tasks/TaskService.ts";
+import * as IssueService from "../../issue/IssueService.ts";
 import * as TeamWorkspaceService from "../../team/TeamWorkspaceService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
@@ -506,6 +507,7 @@ it.effect("records a team hand-off for the team chat to send", () =>
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         // The team brief and plan tools need these; the hand-off tool reads the team's requests.
         Layer.provide(Layer.mock(TaskService.TaskService)({})),
+        Layer.provide(Layer.mock(IssueService.IssueService)({})),
         Layer.provide(
           Layer.mock(TeamWorkspaceService.TeamWorkspaceService)({
             get: () => Effect.succeed({ state: teamState, updatedAt: null }),
