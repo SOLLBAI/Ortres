@@ -417,7 +417,11 @@ export async function readLibraryMcpServerConfigs(
  * plugin root, and the library already keeps its skills there. Returns the plugin directory, or
  * null when the library has no skills (or the manifest cannot be written).
  */
-export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<string | null> {
+/** The library as a Claude plugin, with the skills it lists so a caller can tell when they change. */
+export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<{
+  readonly directory: string;
+  readonly skills: ReadonlyArray<Pick<AgentAssetSkill, "slug" | "name" | "description">>;
+} | null> {
   const libraryDirectory = NodePath.join(dataDirectory, "library");
   const skills = await scanSkillDirectory(librarySkillsDirectory(dataDirectory));
   if (skills.length === 0) return null;
@@ -440,5 +444,8 @@ export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<
   } catch {
     return null;
   }
-  return libraryDirectory;
+  return {
+    directory: libraryDirectory,
+    skills: skills.map(({ slug, name, description }) => ({ slug, name, description })),
+  };
 }

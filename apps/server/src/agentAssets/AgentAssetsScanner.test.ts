@@ -77,6 +77,19 @@ describe("scanAgentAssets", () => {
     expect(result.scannedAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
+  it("offers the library as a Claude plugin that names its skills", async () => {
+    const home = await makeRoot();
+    const dataDirectory = NodePath.join(home, ".t3");
+    const library = NodePath.join(dataDirectory, "library");
+    expect(await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory)).toBeNull();
+    await writeSkill(library, "alpha", "Alpha", "First skill");
+
+    const plugin = await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory);
+
+    expect(plugin?.directory).toBe(library);
+    expect(plugin?.skills).toEqual([{ slug: "alpha", name: "Alpha", description: "First skill" }]);
+  });
+
   it("reads MCP servers from the app library only", async () => {
     const home = await makeRoot();
     const dataDirectory = NodePath.join(home, ".t3");
