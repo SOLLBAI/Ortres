@@ -165,6 +165,8 @@ export function useAgentsWorkspace(input: {
   workspaceRoot: string;
   /** The project folder is a Git repository, so members can work in worktrees. */
   isGitRepo?: boolean;
+  /** Whether a provider instance's harness offers `/compact`. */
+  canCompact?: (providerInstanceId: string) => boolean;
 }) {
   const hookInput = input;
   const [state, setState] = useState<AgentsWorkspaceState>(() =>
@@ -1188,6 +1190,20 @@ export function useAgentsWorkspace(input: {
       if (resumed === null) return;
       stateRef.current = resumed.state;
       setState(resumed.state);
+      if (step.kind === "continue" && step.waitMs !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, step.waitMs));
+        // The user may have stopped it, or another turn may have taken over, while it waited.
+        const waited = (stateRef.current.groupRequests ?? []).find(
+          (candidate) => candidate.id === requestId,
+        );
+        if (
+          waited?.status !== "running" ||
+          waited.stopRequested === true ||
+          waited.turnMessageId !== resumed.request.turnMessageId
+        ) {
+          return;
+        }
+      }
       if (step.kind === "compact") {
         // Sent bare: the server turns exactly this text into the harness's own compaction.
         await deliverGroupTurn({
@@ -1569,12 +1585,14 @@ export function useAgentsWorkspace(input: {
         stoppedAgent !== undefined &&
         stoppedGroup !== undefined
       ) {
+        const compactsSession = hookInput.canCompact ?? (() => true);
         const step = recoveryStep({
           group: stoppedGroup,
           agent: stoppedAgent,
           request: running,
           status: outcome.status,
           failure: outcome.failure,
+          canCompact: compactsSession(stoppedAgent.providerInstanceId),
         });
         if (step !== null) {
           void resumeGroupRequest(requestId, step, {
@@ -1770,6 +1788,7 @@ export function useAgentsWorkspace(input: {
     },
     [
       dispatchQueue,
+      hookInput.canCompact,
       hookInput.environmentId,
       hookInput.workspaceRoot,
       inboxOptions,
