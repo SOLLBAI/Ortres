@@ -72,6 +72,8 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as TeamWorkspaceService from "../team/TeamWorkspaceService.ts";
+import { memberForThread, parseTeamDocument } from "../team/teamDocument.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // Without native resume, a released session comes back as a summary of the thread, so it stays longer.
@@ -487,6 +489,7 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const teamWorkspaces = yield* Effect.serviceOption(TeamWorkspaceService.TeamWorkspaceService);
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
       const promptSuggestionStore = yield* SubscriptionRef.make<
@@ -505,6 +508,16 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
+      /** Whether the thread is a member of one of its project's agent teams; none when unreadable. */
+      const teamMembership = Effect.fn("ProviderSessionManagerV2.teamMembership")(function* (
+        threadId: ThreadId,
+      ) {
+        if (Option.isNone(teamWorkspaces)) return false;
+        const thread = yield* projectionStore.getThread(threadId);
+        const result = yield* teamWorkspaces.value.get({ projectId: thread.projectId });
+        const doc = parseTeamDocument(result.state);
+        return doc !== null && memberForThread(doc, threadId) !== null;
+      }, Effect.option);
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings)) return { browser: true, device: false };
@@ -683,6 +696,8 @@ export const layerWithOptions = (
                 if (Option.getOrElse(serverInstructions, () => false)) {
                   capabilities.add("server-instructions");
                 }
+                const teamMember = yield* teamMembership(threadId);
+                if (Option.getOrElse(teamMember, () => false)) capabilities.add("team-member");
                 const subagent = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
                   Effect.orElseSucceed(() => false),
@@ -717,6 +732,8 @@ export const layerWithOptions = (
                     (Option.isNone(serverInstructions) ||
                       resolved.capabilities.has("server-instructions") ===
                         serverInstructions.value) &&
+                    (Option.isNone(teamMember) ||
+                      resolved.capabilities.has("team-member") === teamMember.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent &&
                     keepsRoute
