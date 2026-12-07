@@ -514,11 +514,15 @@ function linkedInWorkflow(
 export function stoppedWorkTakenBy(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
   group: WorkspaceGroup,
-  request: Pick<WorkspaceGroupRequest, "agentId" | "handoffTaskId" | "stopRequested">,
+  request: Pick<WorkspaceGroupRequest, "agentId" | "handoffTaskId" | "stopRequested" | "depth">,
   succeeded: boolean,
 ): WorkspaceAgent | null {
   // Work the user stopped stays stopped; the asker is only told (see settleGroupRequest).
   if (succeeded || request.stopRequested === true || !managerSettings(group).takeOverStopped) {
+    return null;
+  }
+  // A take-over is another hand-off: past the limit nothing is sent, so no note is posted either.
+  if ((request.depth ?? 0) + 1 > managerSettings(group).handoffLimit) {
     return null;
   }
   const askedBy = state.tasks.find((task) => task.id === request.handoffTaskId)?.assignedBy;
@@ -1657,6 +1661,7 @@ export function settleGroupRequest(
               at: input.at,
               newId: input.newId,
               depth: (request.depth ?? 0) + 1,
+              handoffLimit: limit,
               ...(request.handoffTaskId === undefined
                 ? {}
                 : { parentTaskId: request.handoffTaskId }),
