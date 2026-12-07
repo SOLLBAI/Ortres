@@ -581,8 +581,14 @@ export function inboxTurn(
       ? null
       : state.agents.find((member) => member.id === parent.assignedBy);
   const target = above == null ? "the user" : `@${above.name}`;
-  // Counted on from the hand-offs, so acting on replies never resets the team's hand-off limit.
-  const depth = latest?.depth ?? 1;
+  // The asker's own place in the chain, the depth of the work it was asked for (none: the
+  // user's message): handing out task after task as replies come in never reaches the limit.
+  const depth =
+    parent === undefined
+      ? 0
+      : parent.agentId === agentId
+        ? (parent.depth ?? 0)
+        : Math.max(0, (latest?.depth ?? 1) - 1);
   const queue = queueSummary(state, { groupId, managerId: agentId });
   if (waitingOn.length > 0) {
     return {
@@ -926,6 +932,8 @@ export type SessionTurnOutcome =
       readonly kind: "answered";
       readonly text: string;
       readonly handoffs: ReadonlyArray<TeamHandoff>;
+      /** Hand-offs the server refused (the team's limit, a busy member): none of them went out. */
+      readonly refusedHandoffs: ReadonlyArray<TeamHandoff>;
       /** It called team_silent: what it wrote stays in its session. */
       readonly silent: boolean;
       /** Its team_queue_* calls, in order. */
@@ -1086,6 +1094,16 @@ function runHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHa
   });
 }
 
+/** The tasks of the run's team_handoff calls that the server refused. */
+function runRefusedHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
+  return (view.turnItems ?? []).flatMap((item) => {
+    if (item.runId !== runId || item.type !== "dynamic_tool" || item.status !== "failed") return [];
+    if (!HANDOFF_TOOL.test(item.toolName ?? "")) return [];
+    const input = item.input as { readonly tasks?: unknown } | null;
+    return Array.isArray(input?.tasks) ? input.tasks.flatMap(asHandoff) : asHandoff(input);
+  });
+}
+
 // A fenced block the team acts on: hand-offs (tasks) and workflows (mermaid).
 const ACTION_BLOCK = /```(?:tasks?|mermaid)[^\n`]*\n[\s\S]*?```/gi;
 
@@ -1128,6 +1146,7 @@ export function sessionTurnOutcome(
     (message) => message.runId === run.id && message.role === "assistant",
   );
   const handoffs = runHandoffs(view, run.id);
+  const refusedHandoffs = runRefusedHandoffs(view, run.id);
   const queueOps = runQueueOps(view, run.id);
   // A take-over turn that hands nothing on and edits or commits is doing the work itself.
   const overstepped =
@@ -1146,6 +1165,7 @@ export function sessionTurnOutcome(
       kind: "answered",
       text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
       handoffs,
+      refusedHandoffs,
       silent: true,
       queueOps,
       stopRun: true,
@@ -1162,6 +1182,7 @@ export function sessionTurnOutcome(
       kind: "answered",
       text: finalReply(replies.filter((message) => !message.streaming).map((m) => m.text)),
       handoffs,
+      refusedHandoffs,
       silent: runIsSilent(view, run.id),
       queueOps,
       stopRun: true,
@@ -1175,6 +1196,7 @@ export function sessionTurnOutcome(
       kind: "answered",
       text,
       handoffs,
+      refusedHandoffs,
       silent: runIsSilent(view, run.id),
       queueOps,
       ...overstepped,
@@ -1238,6 +1260,8 @@ export function settleGroupRequest(
     readonly newId: () => string;
     /** The team_handoff tool calls of the run, handed out like the lines of a tasks block. */
     readonly handoffs?: ReadonlyArray<TeamHandoff>;
+    /** team_handoff calls the server refused; the chat says so, since nothing went out. */
+    readonly refusedHandoffs?: ReadonlyArray<TeamHandoff>;
     /** The run called team_silent: its answer stays in its session and goes to no one. */
     readonly silent?: boolean;
     /** The manager's team_queue_* calls; anyone else's are refused with a note. */
@@ -1346,7 +1370,22 @@ export function settleGroupRequest(
     at: input.at,
     visibility: "group",
   });
+  const refusedNames = [
+    ...new Set(
+      (input.refusedHandoffs ?? []).map((handoff) => `@${handoff.to.trim().replace(/^@/, "")}`),
+    ),
+  ];
   const notSent: ReadonlyArray<WorkspaceMessage> = [
+    ...(refusedNames.length === 0
+      ? []
+      : [
+          note(
+            msg(
+              "Not handed out: the team refused @{from}'s hand-off to {names}, so they did not get it.",
+              { from: sender?.name ?? "", names: refusedNames.join(", ") },
+            ),
+          ),
+        ]),
     ...(unknown.length === 0
       ? []
       : [

@@ -18,6 +18,7 @@ type Settle = (
     status?: string;
     turnMessageId?: string;
     handoffs?: ReadonlyArray<TeamHandoff>;
+    refusedHandoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
     overstepped?: boolean;
@@ -90,6 +91,7 @@ function GroupSessionWatcher({
         succeeded: true,
         turnMessageId: request.turnMessageId,
         handoffs: outcome.handoffs,
+        refusedHandoffs: outcome.refusedHandoffs,
         silent: outcome.silent,
         queueOps: outcome.queueOps,
         ...(outcome.overstepped === true ? { overstepped: true } : {}),

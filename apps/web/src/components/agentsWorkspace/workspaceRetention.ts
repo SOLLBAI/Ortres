@@ -13,8 +13,10 @@ export const SAVED_MESSAGE_PAGE = 200;
 
 export function retainWorkspaceState(state: AgentsWorkspaceState): AgentsWorkspaceState {
   let changed = false;
-  const messages: Record<string, ReadonlyArray<AgentsWorkspaceState["messages"][string][number]>> =
-    {};
+  const messages: Record<
+    string,
+    ReadonlyArray<AgentsWorkspaceState["messages"][string][number]>
+  > = {};
   for (const [conversationId, list] of Object.entries(state.messages)) {
     if (list.length > MESSAGE_RETENTION) {
       messages[conversationId] = list.slice(-MESSAGE_RETENTION);
@@ -50,8 +52,10 @@ export function retainWorkspaceState(state: AgentsWorkspaceState): AgentsWorkspa
  */
 export function workspaceSaveJson(state: AgentsWorkspaceState): string {
   const retained = retainWorkspaceState(state);
-  const messages: Record<string, ReadonlyArray<AgentsWorkspaceState["messages"][string][number]>> =
-    {};
+  const messages: Record<
+    string,
+    ReadonlyArray<AgentsWorkspaceState["messages"][string][number]>
+  > = {};
   for (const [conversationId, list] of Object.entries(retained.messages)) {
     messages[conversationId] =
       list.length > SAVED_MESSAGE_PAGE ? list.slice(-SAVED_MESSAGE_PAGE) : list;

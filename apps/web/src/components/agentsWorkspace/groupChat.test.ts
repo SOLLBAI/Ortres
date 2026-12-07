@@ -614,6 +614,7 @@ describe("sessionTurnOutcome", () => {
       kind: "answered",
       text: "How can I help?",
       handoffs: [],
+      refusedHandoffs: [],
       silent: false,
       queueOps: [],
     });
@@ -641,6 +642,7 @@ describe("sessionTurnOutcome", () => {
         "```mermaid\nflowchart LR\n  a -->|delegates| b\n```",
       ].join("\n\n"),
       handoffs: [],
+      refusedHandoffs: [],
       silent: false,
       queueOps: [],
     });
@@ -704,6 +706,7 @@ describe("sessionTurnOutcome", () => {
         { to: "Kilo Code 7", task: "Check it" },
         { to: "", task: "" },
       ],
+      refusedHandoffs: [{ to: "5", task: "bad" }],
       silent: false,
       queueOps: [],
     });
@@ -744,6 +747,7 @@ describe("sessionTurnOutcome", () => {
       kind: "answered",
       text: "Nothing needs the user yet.",
       handoffs: [],
+      refusedHandoffs: [],
       silent: true,
       queueOps: [],
       stopRun: true,
@@ -788,6 +792,7 @@ describe("sessionTurnOutcome", () => {
       kind: "answered",
       text: "Handing out the issues.",
       handoffs: [{ to: "Kilo Code 1", task: "Fix #212" }],
+      refusedHandoffs: [],
       silent: false,
       queueOps: [],
       stopRun: true,
