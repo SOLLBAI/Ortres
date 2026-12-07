@@ -678,6 +678,7 @@ export const WS_METHODS = {
   marketplaceTest: "marketplace.test",
   marketplaceUpdate: "marketplace.update",
   marketplaceUninstall: "marketplace.uninstall",
+  marketplaceSubscribe: "marketplace.subscribe",
   serverGetInferenceUsage: "server.getInferenceUsage",
   serverGetThreadInferenceRequest: "server.getThreadInferenceRequest",
   serverGetThreadInferenceStop: "server.getThreadInferenceStop",
@@ -993,6 +994,13 @@ const WsMarketplaceUninstallRpc = Rpc.make(WS_METHODS.marketplaceUninstall, {
   payload: MarketplaceItemInput,
   success: MarketplaceSnapshot,
   error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceSubscribeRpc = Rpc.make(WS_METHODS.marketplaceSubscribe, {
+  payload: MarketplaceListInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsLocalEnginesListRpc = Rpc.make(WS_METHODS.localEnginesList, {
@@ -2855,6 +2863,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMarketplaceTestRpc,
   WsMarketplaceUpdateRpc,
   WsMarketplaceUninstallRpc,
+  WsMarketplaceSubscribeRpc,
   WsServerGetInferenceUsageRpc,
   WsServerGetThreadInferenceRequestRpc,
   WsServerGetThreadInferenceStopRpc,

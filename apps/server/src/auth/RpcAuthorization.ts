@@ -81,6 +81,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.marketplaceTest]: AuthOrchestrationOperateScope,
   [WS_METHODS.marketplaceUpdate]: AuthOrchestrationOperateScope,
   [WS_METHODS.marketplaceUninstall]: AuthOrchestrationOperateScope,
+  [WS_METHODS.marketplaceSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetNpmRelease]: AuthOrchestrationReadScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
   [WS_METHODS.localEnginesList]: AuthOrchestrationReadScope,

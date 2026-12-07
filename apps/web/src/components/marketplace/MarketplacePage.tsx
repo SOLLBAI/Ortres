@@ -53,6 +53,7 @@ import { Switch } from "~/components/ui/switch";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { serverEnvironment } from "~/state/server";
+import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironments } from "~/state/environments";
 import { useProjects } from "~/state/entities";
@@ -183,6 +184,15 @@ export function MarketplacePage() {
   useEffect(() => {
     void load();
   }, [environmentId]);
+
+  // The server pushes a new snapshot whenever the marketplace changes elsewhere (CLI or another
+  // client), so this page follows it without a manual reload.
+  const liveSnapshot = useEnvironmentQuery(
+    environmentId === null ? null : serverEnvironment.marketplaceLive({ environmentId, input: {} }),
+  );
+  useEffect(() => {
+    if (liveSnapshot.data !== null) setSnapshot(liveSnapshot.data);
+  }, [liveSnapshot.data]);
 
   const items = snapshot?.items ?? [];
   const category = categoryOf(section);

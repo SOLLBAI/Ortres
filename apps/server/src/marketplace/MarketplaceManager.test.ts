@@ -1,11 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
+import type { MarketplaceSnapshot } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -174,6 +178,69 @@ describe("MarketplaceManager MCP config", () => {
         const marketplace = yield* MarketplaceManager.MarketplaceManager;
 
         yield* marketplace.uninstall("mcp:memory");
+      }),
+    ),
+  );
+});
+
+describe("MarketplaceManager changes", () => {
+  it.live("pushes a snapshot when the state file changes on disk", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const subscribed = yield* Deferred.make<void>();
+        const installed = yield* Deferred.make<MarketplaceSnapshot>();
+
+        const fiber = yield* marketplace.streamChanges.pipe(
+          Stream.tap((snapshot) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(subscribed, undefined).pipe(Effect.ignore);
+              if (
+                snapshot.items.some(
+                  (item) => item.id === "mcp:memory" && item.installation !== null,
+                )
+              ) {
+                yield* Deferred.succeed(installed, snapshot).pipe(Effect.ignore);
+              }
+            }),
+          ),
+          Stream.runDrain,
+          Effect.forkChild({ startImmediately: true }),
+        );
+
+        yield* Deferred.await(subscribed);
+        const now = "2026-01-01T00:00:00.000Z";
+        yield* fs.writeFileString(
+          path.join(libraryPath, "marketplace-state.json"),
+          JSON.stringify({
+            version: 1,
+            installations: {
+              "mcp:memory": {
+                itemId: "mcp:memory",
+                version: null,
+                installedAt: now,
+                updatedAt: now,
+                enabled: true,
+                scope: "global",
+                projectIds: [],
+                agentIds: [],
+                health: "ready",
+                healthMessage: null,
+                accountLabel: null,
+                configuredCredentialKeys: [],
+                tools: [],
+                lastCheckedAt: null,
+              },
+            },
+          }),
+        );
+
+        const snapshot = yield* Deferred.await(installed).pipe(Effect.timeout("5 seconds"));
+        const memory = snapshot.items.find((item) => item.id === "mcp:memory");
+        assert.isNotNull(memory?.installation);
+        yield* Fiber.interrupt(fiber);
       }),
     ),
   );
