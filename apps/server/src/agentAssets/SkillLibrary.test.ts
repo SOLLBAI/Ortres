@@ -9,11 +9,13 @@ import {
   importLibrarySkill,
   librarySkillsDirectory,
   listLibrarySkills,
+  parseSkillFrontmatter,
   removeLibrarySkill,
   slugifySkillName,
   syncSkillsToDirectory,
 } from "./SkillLibrary.ts";
 
+const BOM = String.fromCharCode(0xfeff);
 const createdRoots: string[] = [];
 
 async function makeRoot(): Promise<string> {
@@ -77,6 +79,99 @@ describe("skill library", () => {
     ).rejects.toThrow(/already exists/);
   });
 
+  it("copies a skill's own files but none of the links that lead out of it", async () => {
+    const base = await makeRoot();
+    const project = NodePath.join(base, "project");
+    const source = NodePath.join(project, ".claude", "skills", "linked");
+    await writeSkill(source, "linked");
+    await NodeFSP.mkdir(NodePath.join(source, "docs"));
+    await NodeFSP.writeFile(NodePath.join(source, "docs", "notes.md"), "notes", "utf8");
+    const outside = NodePath.join(base, "outside");
+    await NodeFSP.mkdir(outside);
+    await NodeFSP.writeFile(NodePath.join(outside, "KEY"), "secret", "utf8");
+    // "junction" lets this run on Windows without symlink rights; other platforms ignore it.
+    await NodeFSP.symlink(outside, NodePath.join(source, "keys"), "junction");
+    await NodeFSP.symlink(project, NodePath.join(source, "loop"), "junction");
+
+    const imported = await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+    expect((await NodeFSP.readdir(imported.directory)).toSorted()).toEqual(["SKILL.md", "docs"]);
+    expect(
+      await NodeFSP.readFile(NodePath.join(imported.directory, "docs", "notes.md"), "utf8"),
+    ).toBe("notes");
+    const library = NodePath.dirname(librarySkillsDirectory(base));
+    expect(await NodeFSP.readdir(library)).toEqual(["skills"]);
+  });
+
+  it("replaces a skill from its own library folder without losing it", async () => {
+    const base = await makeRoot();
+    const source = NodePath.join(base, "source", "alpha");
+    await writeSkill(source, "alpha", "First");
+    const imported = await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+    await importLibrarySkill({
+      baseDirectory: base,
+      sourceDirectory: imported.directory,
+      force: true,
+    });
+
+    expect((await listLibrarySkills(base)).map((skill) => skill.description)).toEqual(["First"]);
+  });
+
+  it("reads frontmatter as YAML: a BOM, quotes with #, and block scalars", () => {
+    expect(
+      parseSkillFrontmatter(
+        `${BOM}---\nname: "Fix issue #12"\ndescription: >\n  Folded\n  text\n---\n`,
+      ),
+    ).toEqual({ name: "Fix issue #12", description: "Folded text\n" });
+    expect(parseSkillFrontmatter("---\nname: [unclosed\n---\n")).toEqual({});
+  });
+
+  it("gives skills whose names have no Latin letters their own folders", async () => {
+    const base = await makeRoot();
+    const first = NodePath.join(base, "source", "测试");
+    const second = NodePath.join(base, "source", "工具");
+    await writeSkill(first, "测试");
+    await writeSkill(second, "工具");
+
+    const one = await importLibrarySkill({ baseDirectory: base, sourceDirectory: first });
+    const two = await importLibrarySkill({ baseDirectory: base, sourceDirectory: second });
+
+    expect(one.name).toMatch(/^skill-[0-9a-f]{8}$/);
+    expect(two.name).not.toBe(one.name);
+    expect(await listLibrarySkills(base)).toHaveLength(2);
+  });
+
+  it("relinks and cleans up links left at a library's previous location", async () => {
+    const target = NodePath.join(await makeRoot(), "claude", "skills");
+    const oldBase = await makeRoot();
+    for (const name of ["alpha", "beta"]) {
+      await writeSkill(NodePath.join(oldBase, "source", name), name);
+      await importLibrarySkill({
+        baseDirectory: oldBase,
+        sourceDirectory: NodePath.join(oldBase, "source", name),
+      });
+    }
+    await syncSkillsToDirectory({ baseDirectory: oldBase, targetDirectory: target });
+    const newBase = await makeRoot();
+    await writeSkill(NodePath.join(newBase, "source", "alpha"), "alpha", "Moved");
+    await importLibrarySkill({
+      baseDirectory: newBase,
+      sourceDirectory: NodePath.join(newBase, "source", "alpha"),
+    });
+    await NodeFSP.rm(oldBase, { recursive: true, force: true });
+
+    const outcome = await syncSkillsToDirectory({
+      baseDirectory: newBase,
+      targetDirectory: target,
+    });
+
+    expect(outcome.linked).toEqual(["alpha"]);
+    expect(outcome.removed).toEqual(["beta"]);
+    expect(await NodeFSP.readFile(NodePath.join(target, "alpha", "SKILL.md"), "utf8")).toContain(
+      "Moved",
+    );
+  });
   it.skipIf(!symlinksSupported)(
     "imports a skill without following a link to a directory outside it",
     async () => {
