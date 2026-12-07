@@ -10,6 +10,7 @@
 // @effect-diagnostics missingEffectContext:off
 /* eslint-disable t3code/prefer-effect-fn -- service methods retain Effect.gen for readability */
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -151,7 +152,7 @@ async function pathExists(path: string): Promise<boolean> {
 
 async function writeJson(path: string, value: unknown, mode = 0o600): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
+  const temporary = `${path}.${NodeCrypto.randomUUID()}.tmp`;
   await NodeFSP.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
     encoding: "utf8",
     mode,
@@ -160,17 +161,28 @@ async function writeJson(path: string, value: unknown, mode = 0o600): Promise<vo
   await NodeFSP.chmod(path, mode).catch(() => undefined);
 }
 
-async function readState(options: ManagerOptions): Promise<MarketplaceState> {
-  const parsed = await readJson(statePathOf(options));
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY_STATE;
+/** `null` when the file exists but can't be read, so a save never replaces it with an empty state. */
+async function readStoredState(options: ManagerOptions): Promise<MarketplaceState | null> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await NodeFSP.readFile(statePathOf(options), "utf8")) as unknown;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return EMPTY_STATE;
+    return null;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const installations = Reflect.get(parsed, "installations");
   if (installations === null || typeof installations !== "object" || Array.isArray(installations)) {
-    return EMPTY_STATE;
+    return null;
   }
   return {
     version: 1,
     installations: installations as Readonly<Record<string, StoredInstallation>>,
   };
+}
+
+async function readState(options: ManagerOptions): Promise<MarketplaceState> {
+  return (await readStoredState(options)) ?? EMPTY_STATE;
 }
 
 async function writeState(options: ManagerOptions, state: MarketplaceState): Promise<void> {
@@ -573,11 +585,23 @@ const make = (options: ManagerOptions = {}) =>
           }),
       });
 
+    // mcp.json is shared by every MCP item, so its read-modify-write takes the same permit as the state file.
+    const writeLibrary = <A>(operation: () => Promise<A>) =>
+      writePermit.withPermits(1)(fsEffect(operation));
+
+    // Every change reads through here first, so a state file that can't be read stops it before it touches the library.
+    const readSavedState = fsEffect(() => readStoredState(options)).pipe(
+      Effect.filterOrFail(
+        (state): state is MarketplaceState => state !== null,
+        () =>
+          new MarketplaceError({
+            detail: `Marketplace can't read ${statePathOf(options)}. Fix or remove that file, then try again.`,
+          }),
+      ),
+    );
+
     const readInstallation = (itemId: string) =>
-      Effect.map(
-        Effect.promise(() => readState(options)),
-        (state) => state.installations[itemId],
-      );
+      Effect.map(readSavedState, (state) => state.installations[itemId]);
 
     const saveSecret = (itemId: string, credentials: Readonly<Record<string, string>>) =>
       Effect.gen(function* () {
@@ -783,7 +807,7 @@ const make = (options: ManagerOptions = {}) =>
     ) =>
       writePermit.withPermits(1)(
         Effect.gen(function* () {
-          const state = yield* fsEffect(() => readState(options));
+          const state = yield* readSavedState;
           const current = state.installations[itemId];
           const next = update(current);
           const installations = { ...state.installations };
@@ -857,7 +881,7 @@ const make = (options: ManagerOptions = {}) =>
           if (Object.keys(credentials).length > 0) {
             yield* saveSecret(item.id, credentials);
           }
-          yield* fsEffect(() => writeMcpServer(item, credentials, true));
+          yield* writeLibrary(() => writeMcpServer(item, credentials, true));
           const missing = item.mcp?.requiredEnv.filter(
             (field) => field.required && credentials[field.key] === undefined,
           );
@@ -935,7 +959,7 @@ const make = (options: ManagerOptions = {}) =>
           lastCheckedAt = nowIso();
         } else if (item.category === "mcp") {
           yield* saveSecret(item.id, credentials);
-          yield* fsEffect(() => writeMcpServer(item, credentials, current.enabled));
+          yield* writeLibrary(() => writeMcpServer(item, credentials, current.enabled));
           health = "ready";
           healthMessage = "Configuration saved. Test the server to discover tools.";
         } else if (item.category === "skill") {
@@ -991,7 +1015,7 @@ const make = (options: ManagerOptions = {}) =>
         }
         if (item.category === "mcp") {
           const credentials = (yield* readSecret(item.id)) ?? {};
-          yield* fsEffect(() => writeMcpServer(item, credentials, input.enabled));
+          yield* writeLibrary(() => writeMcpServer(item, credentials, input.enabled));
         } else if (item.category === "skill") {
           yield* fsEffect(() => setSkillEnabled(item.id, input.enabled));
         }
@@ -1149,7 +1173,7 @@ const make = (options: ManagerOptions = {}) =>
         }
         if (item.category === "mcp") {
           const credentials = (yield* readSecret(item.id)) ?? {};
-          yield* fsEffect(() => writeMcpServer(item, credentials, current.enabled));
+          yield* writeLibrary(() => writeMcpServer(item, credentials, current.enabled));
         } else if (item.category === "skill") {
           yield* fsEffect(() => writeSkill(item));
         } else if (item.category === "agent-template") {
@@ -1177,7 +1201,7 @@ const make = (options: ManagerOptions = {}) =>
         // Nothing to remove, and a same-named library entry is not Marketplace's to delete.
         if ((yield* readInstallation(item.id)) === undefined) return yield* list();
         if (item.category === "mcp") {
-          yield* fsEffect(() => removeMcpServer(item.id));
+          yield* writeLibrary(() => removeMcpServer(item.id));
         } else if (item.category === "skill") {
           yield* fsEffect(() => removeSkill(item.id));
         } else if (item.category === "agent-template") {

@@ -35,6 +35,8 @@ const withMarketplace = <A, E>(
     return yield* body(path.join(baseDir, "library")).pipe(Effect.provide(marketplaceLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
+const STATE_FILE = "marketplace-state.json";
+
 const installInput = {
   itemId: "mcp:memory",
   scope: "global",
@@ -70,6 +72,52 @@ describe("MarketplaceManager MCP config", () => {
         const marketplace = yield* MarketplaceManager.MarketplaceManager;
 
         yield* marketplace.uninstall("mcp:memory");
+      }),
+    ),
+  );
+});
+
+describe("MarketplaceManager library writes", () => {
+  it.effect("keeps every server when MCP installs run at once", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* Effect.forEach(
+          ["mcp:memory", "mcp:sequential-thinking", "mcp:everything"],
+          (itemId) => marketplace.install({ ...installInput, itemId }),
+          { concurrency: "unbounded" },
+        );
+
+        const raw = yield* fs.readFileString(path.join(libraryPath, "mcp.json"));
+        const config = JSON.parse(raw) as { mcpServers: Record<string, unknown> };
+        assert.deepEqual(Object.keys(config.mcpServers).toSorted(), [
+          "everything",
+          "memory",
+          "sequential-thinking",
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("refuses to save over a state file it can't read", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const statePath = path.join(libraryPath, STATE_FILE);
+        yield* fs.makeDirectory(libraryPath, { recursive: true });
+        yield* fs.writeFileString(statePath, "{ not json");
+
+        const failure = yield* Effect.flip(
+          marketplace.install({ ...installInput, itemId: "skill:code-review" }),
+        );
+
+        assert.include(failure.detail, "Fix or remove that file");
+        assert.equal(yield* fs.readFileString(statePath), "{ not json");
       }),
     ),
   );
