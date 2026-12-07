@@ -1,5 +1,7 @@
 import { decodeOptions, msg } from "gt-react";
 
+import { membersLinkedInWorkflow } from "@t3tools/shared/teamPlanning";
+
 import { m } from "~/i18n/messages";
 
 import { deputyInstructions } from "./deputyPolicy";
@@ -14,7 +16,12 @@ import {
 } from "./taskQueue";
 import type { RunFailure } from "./stoppedRecovery";
 import { isGroupDeleted } from "./teamDeletion";
-import { applyMermaidWorkflow, extractMermaidBlock, workflowToMermaid } from "./workflowMermaid";
+import {
+  applyMermaidWorkflow,
+  extractMermaidBlock,
+  parseMermaidWorkflow,
+  workflowToMermaid,
+} from "./workflowMermaid";
 import type {
   AgentsWorkspaceState,
   DeputyDecisionPolicy,
@@ -492,13 +499,7 @@ function linkedInWorkflow(
   b: string,
   edges: ReadonlyArray<Pick<WorkspaceEdge, "source" | "target">>,
 ): boolean {
-  return (
-    a !== b &&
-    edges.some(
-      (edge) =>
-        (edge.source === a && edge.target === b) || (edge.source === b && edge.target === a),
-    )
-  );
+  return membersLinkedInWorkflow(a, b, edges);
 }
 
 /**
@@ -509,11 +510,15 @@ function linkedInWorkflow(
 export function stoppedWorkTakenBy(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks">,
   group: WorkspaceGroup,
-  request: Pick<WorkspaceGroupRequest, "agentId" | "handoffTaskId" | "stopRequested">,
+  request: Pick<WorkspaceGroupRequest, "agentId" | "handoffTaskId" | "stopRequested" | "depth">,
   succeeded: boolean,
 ): WorkspaceAgent | null {
   // Work the user stopped stays stopped; the asker is only told (see settleGroupRequest).
   if (succeeded || request.stopRequested === true || !managerSettings(group).takeOverStopped) {
+    return null;
+  }
+  // A take-over is another hand-off: past the limit nothing is sent, so no note is posted either.
+  if ((request.depth ?? 0) + 1 > managerSettings(group).handoffLimit) {
     return null;
   }
   const askedBy = state.tasks.find((task) => task.id === request.handoffTaskId)?.assignedBy;
@@ -811,7 +816,7 @@ export function workingMembers(
 }> {
   return (state.groupRequests ?? []).flatMap((request) => {
     if (request.groupId !== group.id || request.status !== "running") return [];
-    if (request.threadId === undefined) return [];
+    if (request.threadId === undefined || request.interrupted !== undefined) return [];
     const agent = state.agents.find((candidate) => candidate.id === request.agentId);
     if (agent === undefined) return [];
     return [
@@ -822,6 +827,19 @@ export function workingMembers(
         stopping: request.stopRequested === true,
       },
     ];
+  });
+}
+
+/** Members whose runs were interrupted and wait for the user to press Continue. */
+export function interruptedMembers(
+  state: Pick<AgentsWorkspaceState, "agents" | "groupRequests">,
+  group: Pick<WorkspaceGroup, "id">,
+): ReadonlyArray<{ readonly requestId: string; readonly agent: WorkspaceAgent }> {
+  return (state.groupRequests ?? []).flatMap((request) => {
+    if (request.groupId !== group.id || request.status !== "running") return [];
+    if (request.interrupted === undefined || request.stopRequested === true) return [];
+    const agent = state.agents.find((candidate) => candidate.id === request.agentId);
+    return agent === undefined ? [] : [{ requestId: request.id, agent }];
   });
 }
 
@@ -1321,11 +1339,14 @@ export function settleGroupRequest(
   const log = state.messages[request.groupId] ?? [];
   const group = state.groups.find((candidate) => candidate.id === request.groupId);
   const workflow = extractMermaidBlock(input.text);
+  // A diagram with unreadable lines is not applied: replacing links wholesale would drop work.
+  const workflowErrors = workflow === null ? [] : parseMermaidWorkflow(workflow).errors;
   // Outside "Ask me first", a workflow the deputy draws is applied right away, as it said it
   // would; otherwise the user applies it from the chat.
   const autoApply =
     input.succeeded &&
     workflow !== null &&
+    workflowErrors.length === 0 &&
     group !== undefined &&
     !isGroupDeleted(group) &&
     deputyAppliesWorkflows(request.agentId, group);
@@ -1406,9 +1427,20 @@ export function settleGroupRequest(
     at: input.at,
     visibility: "group",
   });
+  // A refused hand-off the same turn queued instead still reaches the member, so it is no news.
+  const queuedAdds = (input.queueOps ?? []).filter((op) => op.kind === "add");
+  const plainName = (name: string) => name.trim().replace(/^@/, "").toLowerCase();
+  const wasQueued = (handoff: TeamHandoff) =>
+    queuedAdds.some(
+      (op) =>
+        op.task.trim() === handoff.task.trim() ||
+        (op.to ?? []).some((name) => plainName(name) === plainName(handoff.to)),
+    );
   const refusedNames = [
     ...new Set(
-      (input.refusedHandoffs ?? []).map((handoff) => `@${handoff.to.trim().replace(/^@/, "")}`),
+      (input.refusedHandoffs ?? [])
+        .filter((handoff) => !wasQueued(handoff))
+        .map((handoff) => `@${handoff.to.trim().replace(/^@/, "")}`),
     ),
   ];
   const notSent: ReadonlyArray<WorkspaceMessage> = [
@@ -1625,6 +1657,7 @@ export function settleGroupRequest(
               at: input.at,
               newId: input.newId,
               depth: (request.depth ?? 0) + 1,
+              handoffLimit: limit,
               ...(request.handoffTaskId === undefined
                 ? {}
                 : { parentTaskId: request.handoffTaskId }),
@@ -1943,7 +1976,7 @@ export function sessionTurnText(input: {
   readonly heading?: string | undefined;
   /** The session was started in its own git worktree of this project folder. */
   readonly worktreeOf?: string | undefined;
-  /** The member's last worktree was removed and this turn runs in a fresh one. */
+  /** The member's last task is done and this turn runs on a new branch (a fresh or kept worktree). */
   readonly newWorktree?: { readonly path: string; readonly branch: string } | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
@@ -1990,7 +2023,7 @@ export function sessionTurnText(input: {
       : `Your instructions now:\n${snapshot.instructions === "" ? "(none)" : snapshot.instructions}`,
     input.newWorktree === undefined
       ? ""
-      : `Your last worktree was removed after your task; its branch stays. You now work in a fresh worktree at ${input.newWorktree.path}, on the new branch ${input.newWorktree.branch}, started from what the project folder has checked out. Install dependencies there if the project needs them, and commit your work on this branch.`,
+      : `Your last task is done and its branch stays. You now work in the worktree at ${input.newWorktree.path}, on the new branch ${input.newWorktree.branch}, started from what the project folder has checked out. Install dependencies there if the project needs them, and commit your work on this branch.`,
   ].filter((part) => part.length > 0);
   if (changed.length === 0) return { text: input.text, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.

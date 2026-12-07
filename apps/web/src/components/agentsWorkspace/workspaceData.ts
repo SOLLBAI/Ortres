@@ -14,7 +14,6 @@ const WORKSPACE_STORAGE_PREFIX = "nexus.agents-workspace.v1";
 
 const DEFAULT_VIEWPORT: WorkspaceViewport = { x: 0, y: 0, zoom: 1 };
 
-export const memoryOptions = ["session", "project", "persistent"] as const;
 export const executionModeOptions = ["manual", "supervised", "autonomous"] as const;
 
 export const roleTemplates: ReadonlyArray<{

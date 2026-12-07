@@ -118,27 +118,6 @@ export function isPathInside(root: string, path: string): boolean {
   return relative !== "" && !relative.startsWith("..") && !NodePath.isAbsolute(relative);
 }
 
-/**
- * Copies a skill's own files. A link is followed only to a file inside the skill, so a repository
- * can't pull outside files into the library or loop through a directory link.
- */
-async function copySkillFiles(root: string, from: string, to: string): Promise<void> {
-  await NodeFSP.mkdir(to, { recursive: true });
-  for (const entry of await NodeFSP.readdir(from, { withFileTypes: true })) {
-    const source = NodePath.join(from, entry.name);
-    const target = NodePath.join(to, entry.name);
-    if (entry.isDirectory()) {
-      await copySkillFiles(root, source, target);
-    } else if (entry.isFile()) {
-      await NodeFSP.copyFile(source, target);
-    } else if (entry.isSymbolicLink()) {
-      const resolved = await NodeFSP.realpath(source).catch(() => null);
-      if (resolved === null || !isPathInside(root, resolved)) continue;
-      if ((await NodeFSP.stat(resolved)).isFile()) await NodeFSP.copyFile(resolved, target);
-    }
-  }
-}
-
 export async function importLibrarySkill(input: {
   readonly baseDirectory: string;
   readonly sourceDirectory: string;
@@ -169,8 +148,15 @@ export async function importLibrarySkill(input: {
     `.import-${NodeCrypto.randomUUID()}`,
   );
   try {
-    const root = await NodeFSP.realpath(input.sourceDirectory);
-    await copySkillFiles(root, root, staging);
+    // The library owns real files rather than links into a checkout that may move, but a link
+    // must never pull in a file from outside the skill or send the copy around a cycle.
+    const sourceRoot = await NodeFSP.realpath(input.sourceDirectory).catch(() =>
+      NodePath.resolve(input.sourceDirectory),
+    );
+    await copySkillTree(input.sourceDirectory, staging, {
+      sourceRoot,
+      directoriesOnPath: new Set(),
+    });
     await NodeFSP.rm(destination, { recursive: true, force: true });
     await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true });
     await NodeFSP.rename(staging, destination);
@@ -209,6 +195,44 @@ async function pointsIntoLibrary(linkPath: string, libraryReal: string): Promise
     NodePath.basename(parent) === LIBRARY_SKILLS_DIRECTORY_NAME &&
     NodePath.basename(NodePath.dirname(parent)) === LIBRARY_DIRECTORY_NAME
   );
+}
+
+/**
+ * Copies a skill as real files, treating each entry on its own. A link is only read when it points
+ * inside the skill, and a directory already on the current path is not entered again, so neither an
+ * outside file nor a self-referencing link reaches the library.
+ */
+async function copySkillTree(
+  source: string,
+  destination: string,
+  state: { readonly sourceRoot: string; readonly directoriesOnPath: Set<string> },
+): Promise<void> {
+  const stats = await NodeFSP.lstat(source);
+  if (stats.isSymbolicLink()) {
+    const resolved = await NodeFSP.realpath(source).catch(() => null);
+    if (
+      resolved === null ||
+      (resolved !== state.sourceRoot && !isPathInside(state.sourceRoot, resolved))
+    )
+      return;
+    await copySkillTree(resolved, destination, state);
+    return;
+  }
+  if (stats.isDirectory()) {
+    const real = await NodeFSP.realpath(source).catch(() => source);
+    if (state.directoriesOnPath.has(real)) return;
+    state.directoriesOnPath.add(real);
+    try {
+      await NodeFSP.mkdir(destination, { recursive: true });
+      for (const entry of await NodeFSP.readdir(source)) {
+        await copySkillTree(NodePath.join(source, entry), NodePath.join(destination, entry), state);
+      }
+    } finally {
+      state.directoriesOnPath.delete(real);
+    }
+    return;
+  }
+  if (stats.isFile()) await NodeFSP.copyFile(source, destination);
 }
 
 async function linkTargetsSource(linkPath: string, sourceDirectory: string): Promise<boolean> {

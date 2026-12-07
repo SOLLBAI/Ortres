@@ -77,6 +77,19 @@ describe("scanAgentAssets", () => {
     expect(result.scannedAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
+  it("offers the library as a Claude plugin that names its skills", async () => {
+    const home = await makeRoot();
+    const dataDirectory = NodePath.join(home, ".t3");
+    const library = NodePath.join(dataDirectory, "library");
+    expect(await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory)).toBeNull();
+    await writeSkill(library, "alpha", "Alpha", "First skill");
+
+    const plugin = await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory);
+
+    expect(plugin?.directory).toBe(library);
+    expect(plugin?.skills).toEqual([{ slug: "alpha", name: "Alpha", description: "First skill" }]);
+  });
+
   it("reads MCP servers from the app library only", async () => {
     const home = await makeRoot();
     const dataDirectory = NodePath.join(home, ".t3");
@@ -224,9 +237,10 @@ describe("AgentAssetsScanner.installSkill", () => {
     dataDirectory: string,
     knownWorkspaceRoots: ReadonlyArray<string>,
     directory: string,
+    projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
   ) =>
     Effect.flatMap(AgentAssetsScanner.AgentAssetsScanner, (scanner) =>
-      scanner.installSkill(directory),
+      scanner.installSkill(directory, projectRoots),
     ).pipe(
       Effect.provide(
         AgentAssetsScanner.makeLayer({ homeDirectory, dataDirectory }).pipe(
@@ -265,6 +279,35 @@ describe("AgentAssetsScanner.installSkill", () => {
       expect(
         (yield* Effect.promise(() => listLibrarySkills(dataDirectory))).map((entry) => entry.name),
       ).toEqual(["alpha"]);
+    }),
+  );
+
+  it.effect("returns project skills and MCP servers after an import when given the roots", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const skill = yield* Effect.promise(() =>
+        writeSkillAt(projectSkills(project), "alpha", "Alpha"),
+      );
+      yield* Effect.promise(() =>
+        writeFile(
+          NodePath.join(project, ".mcp.json"),
+          JSON.stringify({ mcpServers: { local: { command: "node" } } }),
+        ),
+      );
+
+      const result = yield* install(home, dataDirectory, [project], skill, [
+        { path: project, title: "Project 1" },
+      ]);
+
+      expect(result.skills.map((candidate) => [candidate.slug, candidate.origin])).toEqual([
+        ["alpha", "library"],
+        ["alpha", "project"],
+      ]);
+      expect(result.mcpServers.map((server) => [server.name, server.origin])).toEqual([
+        ["local", "project"],
+      ]);
     }),
   );
 
@@ -347,4 +390,30 @@ describe("AgentAssetsScanner.installSkill", () => {
       expect(error).toBeInstanceOf(AgentAssetsError);
     }),
   );
+});
+
+describe("windowsStdioServerConfig", () => {
+  it("wraps npx and npm in cmd.exe for Claude Code on Windows", () => {
+    const npx = {
+      type: "stdio" as const,
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-memory"],
+      env: { TOKEN: "x" },
+    };
+
+    expect(AgentAssetsScanner.windowsStdioServerConfig("win32", npx)).toEqual({
+      ...npx,
+      command: "cmd.exe",
+      args: ["/c", "npx", "-y", "@modelcontextprotocol/server-memory"],
+    });
+    expect(
+      AgentAssetsScanner.windowsStdioServerConfig("win32", { ...npx, command: "npm" }).command,
+    ).toBe("cmd.exe");
+    expect(AgentAssetsScanner.windowsStdioServerConfig("linux", npx)).toBe(npx);
+  });
+
+  it("leaves other commands alone on every platform", () => {
+    const node = { type: "stdio" as const, command: "node", args: ["server.js"] };
+    expect(AgentAssetsScanner.windowsStdioServerConfig("win32", node)).toBe(node);
+  });
 });

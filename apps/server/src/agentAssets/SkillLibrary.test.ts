@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
   importLibrarySkill,
@@ -31,6 +32,11 @@ async function writeSkill(directory: string, name: string, description?: string)
     `---\n${frontmatter.join("\n")}\n---\n\n# ${name}\n`,
     "utf8",
   );
+}
+
+async function linkDirectory(target: string, linkPath: string): Promise<void> {
+  // A junction needs no elevation on Windows; the type is ignored on other platforms.
+  await NodeFSP.symlink(target, linkPath, "junction");
 }
 
 afterEach(async () => {
@@ -166,6 +172,71 @@ describe("skill library", () => {
       "Moved",
     );
   });
+  it.skipIf(!symlinksSupported)(
+    "imports a skill without following a link to a directory outside it",
+    async () => {
+      const base = await makeRoot();
+      const source = NodePath.join(base, "source", "alpha");
+      await writeSkill(source, "alpha");
+      const outside = NodePath.join(base, "outside");
+      await NodeFSP.mkdir(outside, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(outside, "secret.txt"), "do not copy", "utf8");
+      await linkDirectory(outside, NodePath.join(source, "linked-outside"));
+
+      const imported = await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+      await expect(
+        NodeFSP.stat(NodePath.join(imported.directory, "linked-outside")),
+      ).rejects.toThrow();
+      expect(
+        await NodeFSP.readFile(NodePath.join(imported.directory, "SKILL.md"), "utf8"),
+      ).toContain("alpha");
+    },
+  );
+
+  it.skipIf(!symlinksSupported)(
+    "copies a link to a directory inside the skill as real files",
+    async () => {
+      const base = await makeRoot();
+      const source = NodePath.join(base, "source", "alpha");
+      const shared = NodePath.join(source, "assets", "shared");
+      await writeSkill(source, "alpha");
+      await NodeFSP.mkdir(shared, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(shared, "notes.txt"), "shared notes", "utf8");
+      await linkDirectory(shared, NodePath.join(source, "shared"));
+
+      const imported = await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+      expect(
+        (await NodeFSP.lstat(NodePath.join(imported.directory, "shared"))).isSymbolicLink(),
+      ).toBe(false);
+      expect(
+        await NodeFSP.readFile(NodePath.join(imported.directory, "shared", "notes.txt"), "utf8"),
+      ).toBe("shared notes");
+    },
+  );
+
+  it.skipIf(!symlinksSupported)(
+    "does not loop when a link points back to an ancestor of the skill",
+    async () => {
+      const base = await makeRoot();
+      const source = NodePath.join(base, "source", "alpha");
+      await writeSkill(source, "alpha");
+      const content = NodePath.join(source, "content");
+      await NodeFSP.mkdir(content, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(content, "guide.txt"), "guide", "utf8");
+      await linkDirectory(source, NodePath.join(content, "loop"));
+
+      const imported = await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+      expect(
+        await NodeFSP.readFile(NodePath.join(imported.directory, "content", "guide.txt"), "utf8"),
+      ).toBe("guide");
+      await expect(
+        NodeFSP.stat(NodePath.join(imported.directory, "content", "loop")),
+      ).rejects.toThrow();
+    },
+  );
 
   it("links skills into a harness and removes the links when the library loses them", async () => {
     const base = await makeRoot();

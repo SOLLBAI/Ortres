@@ -72,6 +72,11 @@ it("lets the team choose how a stopped member is got going again", async () => {
   await userEvent.click(page.getByRole("radio", { name: "2 times", exact: true }));
   expect(onChange).toHaveBeenLastCalledWith({ retryStopped: 2 });
   await userEvent.click(page.getByRole("combobox", { name: "Add a backup model" }));
+  await userEvent.fill(page.getByPlaceholder("Search models"), "sonnet");
+  await expect.element(page.getByRole("option", { name: "Kilo · sonnet" })).toBeVisible();
+  await expect
+    .element(page.getByRole("option", { name: "Codex · gpt-5-mini" }))
+    .not.toBeInTheDocument();
   await userEvent.click(page.getByRole("option", { name: "Kilo · sonnet" }));
   expect(onChange).toHaveBeenLastCalledWith({
     backupModels: [

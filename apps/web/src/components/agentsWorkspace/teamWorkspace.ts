@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- team events are user data, not static UI chrome. */
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup, WorkspaceTask } from "./types";
 import { enforceTeamManagers } from "./teamManager";
 import { newId } from "./workspaceData";
@@ -95,7 +96,8 @@ export function addTeamToState(
 ): AgentsWorkspaceState {
   // A double submit or a retried save must not append the same team twice.
   if (current.groups.some((existing) => existing.id === group.id)) return current;
-  return enforceTeamManagers({
+  const at = new Date().toISOString();
+  const next = enforceTeamManagers({
     ...current,
     groups: [...current.groups, group],
     agents: [...current.agents, ...agents.map((agent) => ({ ...agent, groupId: group.id }))],
@@ -111,6 +113,22 @@ export function addTeamToState(
           condition: "always" as const,
         })),
     ],
-    updatedAt: new Date().toISOString(),
+    updatedAt: at,
   });
+  const managerId = next.groups.find((candidate) => candidate.id === group.id)?.leaderId;
+  const manager = agents.find((agent) => agent.id === managerId);
+  return {
+    ...next,
+    events: [
+      ...next.events,
+      {
+        id: newId(),
+        at,
+        agentId: null,
+        groupId: group.id,
+        tone: "success" as const,
+        text: `Team "${group.name}" created with ${agents.length} member${agents.length === 1 ? "" : "s"}; manager: ${manager?.name ?? "none"}.`,
+      },
+    ],
+  };
 }
