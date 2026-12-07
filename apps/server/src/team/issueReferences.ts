@@ -1,0 +1,47 @@
+/**
+ * Issue numbers a team task names together with the issue's title, as in
+ * `Fix issue #303: 'Shared agent library ignores --base-dir'`. A manager handing out a long list
+ * of issues can pair a number with another issue's title; checking the pair against the tracker
+ * catches that before the task goes out.
+ */
+
+const OPENING_QUOTES = `'"“‘\``;
+const CLOSING_QUOTES = `'"”’\``;
+const QUOTED_ISSUE = new RegExp(
+  `#(\\d{1,7})\\b[^${OPENING_QUOTES}\\n]{0,80}?[${OPENING_QUOTES}]([^${CLOSING_QUOTES}\\n]{8,300})`,
+  "g",
+);
+const MAX_REFERENCES = 20;
+const COMPARED_LENGTH = 30;
+
+export interface QuotedIssueReference {
+  readonly key: string;
+  readonly quotedTitle: string;
+}
+
+/** Each issue number followed by a quoted title, once per number. */
+export function quotedIssueReferences(text: string): ReadonlyArray<QuotedIssueReference> {
+  const found = new Map<string, string>();
+  for (const match of text.matchAll(QUOTED_ISSUE)) {
+    const key = match[1]!;
+    if (!found.has(key)) found.set(key, match[2]!.trim());
+    if (found.size >= MAX_REFERENCES) break;
+  }
+  return [...found].map(([key, quotedTitle]) => ({ key, quotedTitle }));
+}
+
+const normalize = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+/**
+ * Whether a quoted title is the issue's title. The quote may be cut short (at an apostrophe in
+ * the title, or shortened by the writer), so its start is compared.
+ */
+export function quotedTitleMatches(quotedTitle: string, issueTitle: string): boolean {
+  const quoted = normalize(quotedTitle).slice(0, COMPARED_LENGTH);
+  if (quoted.length < 8) return true;
+  return normalize(issueTitle).startsWith(quoted);
+}
