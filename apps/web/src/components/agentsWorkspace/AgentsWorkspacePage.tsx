@@ -53,9 +53,9 @@ import {
   type WorkflowSnapshot,
 } from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
-import { workingMembers } from "./groupChat";
+import { interruptedMembers, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
-import { TeamOverview } from "./TeamOverview";
+import { TeamOverview, type OverviewTab } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
 import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
 import { TeamProposalsPanel } from "./TeamProposalsPanel";
@@ -66,6 +66,7 @@ import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
+import { groupActivityEvents } from "./teamActivity";
 import { restoreRemovedAgent } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
@@ -267,6 +268,7 @@ function AgentsWorkspaceLayout() {
         };
   const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
   const [overviewPreference, setOverviewPreference] = useState<boolean | null>(null);
+  const [overviewTab, setOverviewTab] = useState<OverviewTab>("members");
   const overviewOpen = overviewPreference ?? isWide;
 
   const agent =
@@ -400,10 +402,10 @@ function AgentsWorkspaceLayout() {
   const conversationEvents = useMemo(() => {
     if (isGroup) {
       const ids = new Set(members.map((member) => member.id));
-      return state.events.filter((event) => event.agentId === null || ids.has(event.agentId));
+      return activeGroup === null ? [] : groupActivityEvents(state.events, activeGroup.id, ids);
     }
     return state.events.filter((event) => event.agentId === null || event.agentId === agent?.id);
-  }, [agent, isGroup, members, state.events]);
+  }, [activeGroup, agent, isGroup, members, state.events]);
 
   const status: AgentStatus = isGroup ? teamStatus(members) : (agent?.status ?? "idle");
   const favorite = activeGroup?.favorite ?? agent?.favorite ?? false;
@@ -694,7 +696,10 @@ function AgentsWorkspaceLayout() {
                   aria-pressed={overviewOpen}
                   size="icon-sm"
                   variant="ghost"
-                  onClick={() => setOverviewPreference(!overviewOpen)}
+                  onClick={() => {
+                    setOverviewPreference(!overviewOpen);
+                    if (isGroup) setOverviewTab("members");
+                  }}
                 >
                   <UsersIcon className="size-4" />
                 </Button>
@@ -702,7 +707,13 @@ function AgentsWorkspaceLayout() {
                   aria-label={gt("Settings")}
                   size="icon-sm"
                   variant="ghost"
-                  onClick={() => setOverviewPreference(true)}
+                  onClick={() => {
+                    setOverviewPreference(true);
+                    // A team you lead has its AI manager to set up; another team sets its workflow.
+                    if (isGroup) {
+                      setOverviewTab(activeGroup?.ownerIsUser === true ? "manager" : "workflow");
+                    }
+                  }}
                 >
                   <Settings2Icon className="size-4" />
                 </Button>
@@ -735,8 +746,15 @@ function AgentsWorkspaceLayout() {
                       <>
                         <MenuItem
                           onClick={() => {
-                            if (agent !== null) openCreate(`parent=${agent.id}`);
-                            else openCreate("type=agent");
+                            if (activeGroup !== null) {
+                              const parent =
+                                agent?.id ?? activeGroup.deputyId ?? activeGroup.leaderId;
+                              openCreate(
+                                `type=agent&groupId=${activeGroup.id}${parent ? `&parent=${parent}` : ""}`,
+                              );
+                            } else {
+                              openCreate("type=agent");
+                            }
                           }}
                         >
                           <BotIcon className="size-3.5" />
@@ -801,7 +819,13 @@ function AgentsWorkspaceLayout() {
                     tabs={[
                       { id: "chat", label: isGroup ? gt("Team Chat") : gt("Chat") },
                       { id: "workflow", label: gt("Workflow") },
-                      { id: "tasks", label: gt("Tasks"), badge: conversationTasks.length },
+                      {
+                        id: "tasks",
+                        label: gt("Tasks"),
+                        badge: isGroup
+                          ? conversationTasks.filter((task) => task.assignedBy !== undefined).length
+                          : conversationTasks.length,
+                      },
                       { id: "activity", label: gt("Activity") },
                     ]}
                   />
@@ -873,6 +897,15 @@ function AgentsWorkspaceLayout() {
                           }
                         : undefined
                     }
+                    interrupted={
+                      isGroup && activeGroup !== null && !isDeleted
+                        ? {
+                            members: interruptedMembers(workspace.state, activeGroup),
+                            onContinue: workspace.continueInterrupted,
+                            onDismiss: workspace.dismissInterrupted,
+                          }
+                        : undefined
+                    }
                     queue={
                       isGroup && activeGroup !== null
                         ? {
@@ -939,7 +972,11 @@ function AgentsWorkspaceLayout() {
               ) : null}
 
               {viewedSession === null && middleTab === "activity" ? (
-                <ActivityPanel events={conversationEvents} members={chatMembers} />
+                <ActivityPanel
+                  events={conversationEvents}
+                  members={chatMembers}
+                  teamName={isGroup ? (activeGroup?.name ?? null) : null}
+                />
               ) : null}
             </>
           )}
@@ -968,6 +1005,8 @@ function AgentsWorkspaceLayout() {
                 marketplaceItems={marketplace.items}
                 inspectorTab={workspace.inspectorTab}
                 inspectorAgent={isGroup ? leader : agent}
+                tab={overviewTab}
+                onTabChange={setOverviewTab}
                 readOnly={isDeleted}
                 onUndoDelete={
                   isDeleted && activeGroup !== null && !deletedExpired
@@ -1163,6 +1202,7 @@ function TasksPanel({
 function ActivityPanel({
   events,
   members,
+  teamName = null,
 }: {
   events: ReadonlyArray<{
     id: string;
@@ -1172,6 +1212,8 @@ function ActivityPanel({
     at: string;
   }>;
   members: ReadonlyArray<{ id: string; name: string; color: string }>;
+  /** The team's name, shown for events that belong to the team rather than a member. */
+  teamName?: string | null;
 }) {
   const gt = useGT();
   if (events.length === 0) {
@@ -1206,7 +1248,8 @@ function ActivityPanel({
               />
               <p className="text-xs">{event.text}</p>
               <p className="mt-0.5 text-4xs text-muted-foreground">
-                {member?.name ?? gt("Workspace")} · {new Date(event.at).toLocaleTimeString()}
+                {member?.name ?? teamName ?? gt("Workspace")} ·{" "}
+                {new Date(event.at).toLocaleTimeString()}
               </p>
             </li>
           );

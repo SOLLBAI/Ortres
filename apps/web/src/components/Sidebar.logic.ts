@@ -242,6 +242,41 @@ export function sidebarListItemId(item: SidebarListItem): string {
   return item.kind === "thread" ? item.key : sidebarMarkerId(item.marker);
 }
 
+/**
+ * The row order the list actually renders: drafts, then Recent (which sits above every section),
+ * then the section items in render order. Folder mode draws active rows inside project folders at
+ * the active placeholder, so those thread items are replaced by the flattened folder rows. Keys
+ * are deduped, so a Recent row that is also in a shelf is not visited twice.
+ */
+export function buildSidebarRowKeys(input: {
+  readonly draftKeys: readonly string[];
+  readonly recentKeys: readonly string[];
+  readonly items: readonly SidebarListItem[];
+  readonly folderKeys: readonly (readonly string[])[] | null;
+}): string[] {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  const push = (key: string) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    keys.push(key);
+  };
+  for (const key of input.draftKeys) push(key);
+  for (const key of input.recentKeys) push(key);
+  for (const item of input.items) {
+    if (item.kind === "thread") {
+      // In folder mode active rows render inside their project folder below.
+      if (input.folderKeys !== null && item.section === "active") continue;
+      push(item.key);
+      continue;
+    }
+    if (item.marker === "active-placeholder" && input.folderKeys !== null) {
+      for (const folder of input.folderKeys) for (const key of folder) push(key);
+    }
+  }
+  return keys;
+}
+
 function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number): SidebarSection {
   let section: SidebarSection = "pinned";
   for (let i = 0; i < index && i < items.length; i += 1) {

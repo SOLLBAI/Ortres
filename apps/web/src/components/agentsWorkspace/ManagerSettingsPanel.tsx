@@ -1,9 +1,18 @@
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, XIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { CheckIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Button } from "../ui/button";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+} from "../ui/combobox";
 import { Switch } from "../ui/switch";
 import { DeputyPolicyPicker } from "./DeputyPolicyPicker";
 import type { ProviderOption } from "./agentForm";
@@ -258,6 +267,12 @@ export function ManagerSettingsPanel({
           checked={value.memberWorktrees}
           onChange={(memberWorktrees) => onChange({ memberWorktrees })}
         />
+        <ToggleRow
+          title={gt("New session for each handed-out task")}
+          hint={gt("A member's context does not pile up across tasks.")}
+          checked={value.newSessionPerTask}
+          onChange={(newSessionPerTask) => onChange({ newSessionPerTask })}
+        />
       </SettingsGroup>
     </div>
   );
@@ -274,6 +289,7 @@ function BackupModels({
   onChange: (next: ManagerSettings["backupModels"]) => void;
 }) {
   const gt = useGT();
+  const [query, setQuery] = useState("");
   const choices = providers.flatMap((provider) =>
     provider.models
       .filter(
@@ -286,6 +302,19 @@ function BackupModels({
         model: model.slug,
       })),
   );
+  const choiceKey = (choice: (typeof choices)[number]) => `${choice.instanceId}/${choice.model}`;
+  const choiceLabel = (choice: (typeof choices)[number]) =>
+    `${choice.label} · ${modelLabelForSlug(providers, choice.instanceId, choice.model)}`;
+  const needle = query.trim().toLowerCase();
+  const keys = choices.map(choiceKey);
+  const filteredKeys = needle
+    ? keys.filter((key, index) => {
+        const choice = choices[index]!;
+        return `${key} ${choiceLabel(choice)}`.toLowerCase().includes(needle);
+      })
+    : keys;
+  const byKey = new Map(choices.map((choice) => [choiceKey(choice), choice]));
+
   return (
     <div className="grid gap-1">
       {value.length === 0 ? null : (
@@ -313,24 +342,62 @@ function BackupModels({
         </ol>
       )}
       {choices.length === 0 ? null : (
-        <Select
+        <Combobox
+          items={keys}
+          filteredItems={filteredKeys}
+          autoHighlight
+          itemToStringLabel={(key) => {
+            const choice = byKey.get(key);
+            return choice === undefined ? key : choiceLabel(choice);
+          }}
           value={null}
+          onOpenChange={(open) => {
+            if (!open) setQuery("");
+          }}
           onValueChange={(picked) => {
-            const choice = picked === null ? undefined : choices[Number(picked)];
+            const choice = picked === null ? undefined : byKey.get(picked);
             if (choice !== undefined) onChange([...value, choice]);
           }}
         >
-          <SelectTrigger size="sm" aria-label={gt("Add a backup model")}>
-            <SelectValue placeholder={gt("Add a backup model")} />
-          </SelectTrigger>
-          <SelectPopup>
-            {choices.map((choice, index) => (
-              <SelectItem key={`${choice.instanceId}/${choice.model}`} value={String(index)}>
-                {choice.label} · {modelLabelForSlug(providers, choice.instanceId, choice.model)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+          <ComboboxTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="w-full min-w-0 justify-between [contain:inline-size]"
+                aria-label={gt("Add a backup model")}
+              />
+            }
+          >
+            <span className="min-w-0 truncate text-muted-foreground">
+              {gt("Add a backup model")}
+            </span>
+            <ChevronsUpDownIcon className="opacity-60" />
+          </ComboboxTrigger>
+          <ComboboxPopup align="start">
+            <ComboboxSearchInput
+              aria-label={gt("Search models")}
+              placeholder={gt("Search models")}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <ComboboxEmpty>
+              <T>No matching models.</T>
+            </ComboboxEmpty>
+            <ComboboxList>
+              {(key: string) => {
+                const choice = byKey.get(key);
+                if (choice === undefined) return null;
+                return (
+                  <ComboboxItem key={key} value={key}>
+                    <span className="min-w-0 flex-1 truncate">{choiceLabel(choice)}</span>
+                  </ComboboxItem>
+                );
+              }}
+            </ComboboxList>
+          </ComboboxPopup>
+        </Combobox>
       )}
     </div>
   );
