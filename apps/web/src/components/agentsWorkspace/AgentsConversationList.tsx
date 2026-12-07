@@ -67,6 +67,7 @@ export function AgentsConversationList({
   onUndoDelete,
   onEditAgent,
   onDeleteAgent,
+  readOnly = false,
 }: {
   rows: ReadonlyArray<ConversationRow>;
   selectedKey: string | null;
@@ -82,6 +83,7 @@ export function AgentsConversationList({
   onUndoDelete?: ((id: string) => void) | undefined;
   onEditAgent?: ((agentId: string) => void) | undefined;
   onDeleteAgent?: ((row: ConversationRow) => void) | undefined;
+  readOnly?: boolean;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
@@ -158,6 +160,7 @@ export function AgentsConversationList({
                   aria-label={gt("New agent")}
                   size="icon-sm"
                   variant="default"
+                  disabled={readOnly}
                   onClick={onNewAgent}
                 />
               }
@@ -175,6 +178,7 @@ export function AgentsConversationList({
                   aria-label={gt("New agent team")}
                   size="icon-sm"
                   variant="outline"
+                  disabled={readOnly}
                   onClick={onNewTeam}
                 />
               }
@@ -358,6 +362,7 @@ export function AgentsConversationList({
                     onOpen={onOpenSession}
                     onPause={onPauseSession}
                     onResume={onResumeSession}
+                    readOnly={readOnly}
                   />
                 )}
               </div>

@@ -51,7 +51,7 @@ function agentRow(
     ...overrides,
   } as ConversationRow;
 }
-function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn()) {
+function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn(), readOnly = false) {
   return (
     <AgentsConversationList
       rows={rows}
@@ -62,6 +62,7 @@ function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn()) {
       onOpenSession={onOpenSession}
       onPauseSession={() => {}}
       onResumeSession={() => {}}
+      readOnly={readOnly}
     />
   );
 }
@@ -261,4 +262,11 @@ it("renders an uploaded image avatar in a circle", async () => {
   expect(avatar).not.toBeNull();
   expect(avatar!.getAttribute("src")).toBe(image);
   expect(avatar!.parentElement?.className).toContain("rounded-full");
+});
+
+it("disables creating agents and teams in a read-only session", async () => {
+  await using screen = await render(list([], vi.fn(), true));
+
+  await expect.element(screen.getByRole("button", { name: "New agent" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "New agent team" })).toBeDisabled();
 });

@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync -- Workspace state persists to localStorage and ticks on a timer outside React. */
+import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -186,6 +187,11 @@ export function useAgentsWorkspace(input: {
   const [state, setState] = useState<AgentsWorkspaceState>(() =>
     loadWorkspace(input.projectId, input.workspaceRoot),
   );
+  /** Saving needs orchestration:operate; without it the whole workspace is read-only. */
+  const canOperate = useAtomValue(
+    serverEnvironment.saveTeamWorkspace.permissionAtom(input.environmentId as never),
+  );
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [serverReady, setServerReady] = useState(false);
   // Work a reload left behind waits for the server copy and a settled Git status: dispatching
   // before either loads sends a stale queued task and starts the session outside a worktree.
@@ -579,7 +585,7 @@ export function useAgentsWorkspace(input: {
           );
           setOlderConversations(new Set(result.value.olderMessages ?? []));
         }
-      } else if (result._tag === "Success") {
+      } else if (result._tag === "Success" && canOperate) {
         void saveTeamWorkspaceRef
           .current({
             environmentId: input.environmentId as never,
@@ -596,6 +602,7 @@ export function useAgentsWorkspace(input: {
       cancelled = true;
     };
   }, [
+    canOperate,
     capturePurgedMemberSessions,
     deleteExpiredSessions,
     input.environmentId,
@@ -608,7 +615,7 @@ export function useAgentsWorkspace(input: {
   // reloaded. While a manager's turn runs, its MCP tools write the same document, so the save
   // merges with the server's copy first instead of overwriting it.
   useEffect(() => {
-    if (!serverReady) return;
+    if (!serverReady || !canOperate) return;
     if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
       saveWorkspace(state);
@@ -642,7 +649,7 @@ export function useAgentsWorkspace(input: {
     return () => {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     };
-  }, [input.environmentId, input.projectId, reportBackgroundSave, serverReady, state]);
+  }, [canOperate, input.environmentId, input.projectId, reportBackgroundSave, serverReady, state]);
 
   // A pending save must not be lost when the page unmounts before the debounce fires.
   const latestState = useRef(state);
@@ -651,7 +658,7 @@ export function useAgentsWorkspace(input: {
   });
   useEffect(() => {
     return () => {
-      if (saveTimer.current === null) return;
+      if (!canOperate || saveTimer.current === null) return;
       clearTimeout(saveTimer.current);
       saveTimer.current = null;
       saveWorkspace(latestState.current);
@@ -663,7 +670,7 @@ export function useAgentsWorkspace(input: {
         },
       });
     };
-  }, [input.environmentId, input.projectId]);
+  }, [canOperate, input.environmentId, input.projectId]);
 
   const active = hasActiveAgents(state);
   useEffect(() => {
@@ -694,14 +701,20 @@ export function useAgentsWorkspace(input: {
   const stats = useMemo(() => workspaceStats(state), [state]);
 
   const saveNow = useCallback(async (): Promise<WorkspaceSaveResult> => {
+    if (!canOperate) {
+      setSaveError(null);
+      return { ok: false, message: null };
+    }
     const current = stateRef.current;
     saveWorkspace(current);
     const result = await saveTeamWorkspaceRef.current({
       environmentId: input.environmentId as never,
       input: { projectId: input.projectId as never, state: workspaceSaveJson(current) },
     });
-    return workspaceSaveResult(result);
-  }, [input.environmentId, input.projectId]);
+    const outcome = workspaceSaveResult(result);
+    setSaveError(outcome.ok ? null : (outcome.message ?? ""));
+    return outcome;
+  }, [canOperate, input.environmentId, input.projectId]);
 
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
     const current = stateRef.current;
@@ -739,6 +752,7 @@ export function useAgentsWorkspace(input: {
 
   const addAgent = useCallback(
     async (agent: WorkspaceAgent): Promise<WorkspaceSaveResult> => {
+      if (!canOperate) return { ok: false, message: null };
       const current = stateRef.current;
       const next = addAgentToWorkspace(current, agent);
       if (next !== current) {
@@ -752,9 +766,11 @@ export function useAgentsWorkspace(input: {
         environmentId: input.environmentId as never,
         input: { projectId: input.projectId as never, state: workspaceSaveJson(next) },
       });
-      return workspaceSaveResult(result);
+      const outcome = workspaceSaveResult(result);
+      setSaveError(outcome.ok ? null : (outcome.message ?? ""));
+      return outcome;
     },
-    [input.environmentId, input.projectId],
+    [canOperate, input.environmentId, input.projectId],
   );
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
@@ -2193,6 +2209,8 @@ export function useAgentsWorkspace(input: {
   return {
     state,
     stats,
+    canOperate,
+    saveError,
     selectedIds: selectedAgentIds,
     activeAgent,
     activeAgentId: resolvedActiveAgentId,
