@@ -10,6 +10,7 @@
 // @effect-diagnostics missingEffectContext:off
 /* eslint-disable t3code/prefer-effect-fn -- service methods retain Effect.gen for readability */
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -26,14 +27,22 @@ import {
   type MarketplaceTool,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { findMarketplaceItem, MARKETPLACE_CATALOG } from "./catalog.ts";
 
 const STATE_FILE_NAME = "marketplace-state.json";
@@ -94,7 +103,15 @@ function slugOf(itemId: string): string {
   return itemId.slice(itemId.indexOf(":") + 1).replace(/[^a-zA-Z0-9._-]+/g, "-");
 }
 
+// The category is part of the key so an integration and an MCP server with the same
+// slug (integration:github, mcp:github) never overwrite each other's credential.
 function installationKey(itemId: string): string {
+  return `marketplace-${itemId.replace(/[^a-zA-Z0-9._-]+/g, "-")}`;
+}
+
+// Earlier builds keyed every category by slug only. It is still read for existing installs
+// and cleared on uninstall once no other item with the same slug remains.
+function legacyInstallationKey(itemId: string): string {
   return `marketplace-${slugOf(itemId)}`;
 }
 
@@ -132,12 +149,29 @@ function parseCredentials(input: ReadonlyArray<{ readonly key: string; readonly 
   return values;
 }
 
-async function readJson(path: string): Promise<unknown> {
+type JsonFileRead =
+  | { readonly kind: "missing" }
+  | { readonly kind: "invalid"; readonly reason: string }
+  | { readonly kind: "ok"; readonly value: unknown };
+
+async function readJsonFile(path: string): Promise<JsonFileRead> {
+  let raw: string;
   try {
-    return JSON.parse(await NodeFSP.readFile(path, "utf8")) as unknown;
-  } catch {
-    return null;
+    raw = await NodeFSP.readFile(path, "utf8");
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
+    return { kind: "invalid", reason: errorDetail(cause) };
   }
+  try {
+    return { kind: "ok", value: JSON.parse(raw) as unknown };
+  } catch (cause) {
+    return { kind: "invalid", reason: errorDetail(cause) };
+  }
+}
+
+async function readJson(path: string): Promise<unknown> {
+  const result = await readJsonFile(path);
+  return result.kind === "ok" ? result.value : null;
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -151,21 +185,37 @@ async function pathExists(path: string): Promise<boolean> {
 
 async function writeJson(path: string, value: unknown, mode = 0o600): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
+  // Concurrent writers must not share a temp name, or one rename deletes the other's bytes.
+  const temporary = `${path}.${process.pid}.${NodeCrypto.randomUUID()}.tmp`;
   await NodeFSP.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
     encoding: "utf8",
     mode,
   });
-  await NodeFSP.rename(temporary, path);
+  try {
+    await NodeFSP.rename(temporary, path);
+  } catch (cause) {
+    await NodeFSP.rm(temporary, { force: true }).catch(() => undefined);
+    throw cause;
+  }
   await NodeFSP.chmod(path, mode).catch(() => undefined);
 }
 
 async function readState(options: ManagerOptions): Promise<MarketplaceState> {
-  const parsed = await readJson(statePathOf(options));
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY_STATE;
+  const result = await readJsonFile(statePathOf(options));
+  if (result.kind === "missing") return EMPTY_STATE;
+  if (result.kind === "invalid") {
+    // A transient read failure must not turn into an empty state that later writes over real records.
+    throw new Error(
+      `The marketplace state file is unreadable and will not be overwritten: ${bounded(result.reason)}`,
+    );
+  }
+  const parsed = result.value;
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("The marketplace state file is malformed and will not be overwritten.");
+  }
   const installations = Reflect.get(parsed, "installations");
   if (installations === null || typeof installations !== "object" || Array.isArray(installations)) {
-    return EMPTY_STATE;
+    throw new Error("The marketplace state file has no valid installations map.");
   }
   return {
     version: 1,
@@ -394,20 +444,59 @@ function decodeTools(result: unknown): MarketplaceTool[] {
   });
 }
 
+function quoteForCmd(argument: string): string {
+  if (/^[\w@./:=+-]+$/.test(argument)) return argument;
+  if (/["%^&|<>!\r\n]/.test(argument)) {
+    throw new Error("The MCP server command has an argument cmd.exe can't pass safely.");
+  }
+  return `"${argument}"`;
+}
+
+/**
+ * Node refuses to spawn a `.cmd` file without a shell (EINVAL), so on Windows `npx` and `npm` run
+ * through cmd.exe with a quoted command line.
+ */
+export function stdioSpawnCommand(
+  platform: string,
+  command: string,
+  args: ReadonlyArray<string>,
+): { readonly file: string; readonly args: ReadonlyArray<string>; readonly verbatim: boolean } {
+  if (platform !== "win32" || (command !== "npx" && command !== "npm")) {
+    return { file: command, args, verbatim: false };
+  }
+  const line = [`${command}.cmd`, ...args].map(quoteForCmd).join(" ");
+  return {
+    file: windowsSystem32Path(process.env, "cmd.exe"),
+    args: ["/d", "/s", "/c", `"${line}"`],
+    verbatim: true,
+  };
+}
+
 async function runStdioHandshake(
   command: string,
   args: ReadonlyArray<string>,
   env: Readonly<Record<string, string>>,
 ): Promise<ReadonlyArray<MarketplaceTool>> {
-  const executable =
-    HostProcess.Platform.defaultValue() === "win32" && (command === "npx" || command === "npm")
-      ? `${command}.cmd`
-      : command;
-  const child = NodeChildProcess.spawn(executable, [...args], {
+  const platform = HostProcess.Platform.defaultValue();
+  const spawned = stdioSpawnCommand(platform, command, args);
+  const child = NodeChildProcess.spawn(spawned.file, [...spawned.args], {
     env: { ...process.env, ...env },
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
+    windowsVerbatimArguments: spawned.verbatim,
   });
+  // On Windows the server runs under cmd.exe and npx, so only taskkill /T reaches it.
+  const stop = () => {
+    if (platform !== "win32" || child.pid === undefined) {
+      child.kill();
+      return;
+    }
+    NodeChildProcess.spawn(
+      windowsSystem32Path(process.env, "taskkill.exe"),
+      ["/pid", String(child.pid), "/T", "/F"],
+      { stdio: "ignore", windowsHide: true },
+    ).on("error", () => child.kill());
+  };
   child.stdin.setDefaultEncoding("utf8");
   child.stdout.setEncoding("utf8");
 
@@ -418,7 +507,7 @@ async function runStdioHandshake(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      child.kill();
+      stop();
       if (outcome instanceof Error) reject(outcome);
       else resolve(outcome);
     };
@@ -479,6 +568,24 @@ async function runStdioHandshake(
       },
     });
   });
+}
+
+/** A remote server's headers with `${KEY}` filled from the credentials; a header missing one is left out. */
+export function mcpRequestHeaders(
+  headers: Readonly<Record<string, string>> | undefined,
+  credentials: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const filled: Record<string, string> = {};
+  for (const [name, template] of Object.entries(headers ?? {})) {
+    let complete = true;
+    const value = template.replace(/\$\{([A-Za-z0-9_]+)\}/g, (_, key: string) => {
+      const credential = credentials[key];
+      if (credential === undefined) complete = false;
+      return credential ?? "";
+    });
+    if (complete) filled[name] = value;
+  }
+  return filled;
 }
 
 async function runHttpHandshake(
@@ -550,6 +657,8 @@ export class MarketplaceManager extends Context.Service<
     readonly test: (itemId: string) => Effect.Effect<MarketplaceTestResult, MarketplaceError>;
     readonly update: (itemId: string) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
     readonly uninstall: (itemId: string) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+    /** Emits the current snapshot, then one per change to the state file or library. */
+    readonly streamChanges: Stream.Stream<MarketplaceSnapshot>;
   }
 >()("t3/marketplace/MarketplaceManager") {}
 
@@ -557,6 +666,9 @@ const make = (options: ManagerOptions = {}) =>
   Effect.gen(function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const agentProfiles = yield* AgentProfiles.AgentProfileService;
+    const fsService = yield* FileSystem.FileSystem;
+    // state.json, mcp.json, and the skill folders are one library: every write holds this permit,
+    // so a read-modify-write of a shared file cannot race another install and drop an entry.
     const writePermit = yield* Semaphore.make(1);
     const library = libraryDirectoryOf(options);
     const skillsDirectory = NodePath.join(library, "skills");
@@ -573,9 +685,12 @@ const make = (options: ManagerOptions = {}) =>
           }),
       });
 
+    const withLibraryWrite = <A>(operation: () => Promise<A>) =>
+      writePermit.withPermits(1)(fsEffect(operation));
+
     const readInstallation = (itemId: string) =>
       Effect.map(
-        Effect.promise(() => readState(options)),
+        fsEffect(() => readState(options)),
         (state) => state.installations[itemId],
       );
 
@@ -594,6 +709,9 @@ const make = (options: ManagerOptions = {}) =>
 
     const readSecret = (itemId: string) =>
       secrets.get(installationKey(itemId)).pipe(
+        // Installs made before the key named the category still hold their credential under
+        // the slug-only key, so read that until the item is reconfigured.
+        Effect.filterOrElse(Option.isSome, () => secrets.get(legacyInstallationKey(itemId))),
         Effect.map((value) =>
           Option.match(value, {
             onNone: () => null,
@@ -618,7 +736,16 @@ const make = (options: ManagerOptions = {}) =>
       );
 
     const removeSecret = (itemId: string) =>
-      secrets.remove(installationKey(itemId)).pipe(Effect.catch(() => Effect.void));
+      Effect.gen(function* () {
+        yield* secrets.remove(installationKey(itemId));
+        // The legacy key was shared by every item with the same slug; keep it while another
+        // installed item still reads through it.
+        const state = yield* Effect.promise(() => readState(options));
+        const shared = Object.keys(state.installations).some(
+          (other) => other !== itemId && slugOf(other) === slugOf(itemId),
+        );
+        if (!shared) yield* secrets.remove(legacyInstallationKey(itemId));
+      }).pipe(Effect.catch(() => Effect.void));
 
     const readMcpConfig = async (): Promise<Record<string, unknown>> => {
       const parsed = await readJson(mcpConfigPath);
@@ -648,6 +775,7 @@ const make = (options: ManagerOptions = {}) =>
         const value = credentials[required.key];
         if (value !== undefined) env[required.key] = value;
       }
+      const headers = mcpRequestHeaders(item.mcp.headers, credentials);
       servers[slugOf(item.id)] = {
         ...(item.mcp.transport === "stdio"
           ? {
@@ -655,7 +783,11 @@ const make = (options: ManagerOptions = {}) =>
               args: [...item.mcp.args],
               ...(Object.keys(env).length > 0 ? { env } : {}),
             }
-          : { type: item.mcp.transport, url: item.mcp.url }),
+          : {
+              type: item.mcp.transport,
+              url: item.mcp.url,
+              ...(Object.keys(headers).length > 0 ? { headers } : {}),
+            }),
         disabled: !enabled,
       };
       await writeJson(mcpConfigPath, config);
@@ -675,23 +807,23 @@ const make = (options: ManagerOptions = {}) =>
       return NodePath.join(disabledDirectory, slug);
     };
 
-    const writeSkill = async (item: MarketplaceItem): Promise<void> => {
+    const writeSkill = async (item: MarketplaceItem, enabled: boolean): Promise<void> => {
       if (item.skill === null) throw new Error("The catalog item has no skill files.");
-      const root = NodePath.join(skillsDirectory, slugOf(item.id));
-      await NodeFSP.rm(root, { recursive: true, force: true });
+      const slug = slugOf(item.id);
+      const target = NodePath.join(enabled ? skillsDirectory : disabledDirectory, slug);
+      const other = NodePath.join(enabled ? disabledDirectory : skillsDirectory, slug);
+      await NodeFSP.rm(other, { recursive: true, force: true });
+      await NodeFSP.rm(target, { recursive: true, force: true });
+      await NodeFSP.mkdir(target, { recursive: true });
       for (const file of item.skill.files) {
-        const target = NodePath.resolve(root, file.path);
-        const relative = NodePath.relative(root, target);
+        const targetFile = NodePath.resolve(target, file.path);
+        const relative = NodePath.relative(target, targetFile);
         if (relative.startsWith("..") || NodePath.isAbsolute(relative)) {
           throw new Error("The skill package contains an unsafe file path.");
         }
-        await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
-        await NodeFSP.writeFile(target, file.contents, "utf8");
+        await NodeFSP.mkdir(NodePath.dirname(targetFile), { recursive: true });
+        await NodeFSP.writeFile(targetFile, file.contents, "utf8");
       }
-      await NodeFSP.rm(NodePath.join(disabledDirectory, slugOf(item.id)), {
-        recursive: true,
-        force: true,
-      });
     };
 
     const setSkillEnabled = async (itemId: string, enabled: boolean): Promise<void> => {
@@ -727,6 +859,22 @@ const make = (options: ManagerOptions = {}) =>
       await writeJson(NodePath.join(templatesDirectory, `${slugOf(item.id)}.json`), payload);
     };
 
+    // The library is shared with skills and servers the user adds by hand. Marketplace replaces
+    // only what its state says it installed; a same-named entry it has no record of is the user's.
+    const foreignEntry = async (item: MarketplaceItem): Promise<string | null> => {
+      const slug = slugOf(item.id);
+      if (item.category === "skill" && (await pathExists(NodePath.join(skillsDirectory, slug)))) {
+        return `The skill library already has a skill named "${slug}" that Marketplace did not install. Rename or remove it, then install again.`;
+      }
+      if (
+        item.category === "mcp" &&
+        Object.hasOwn((await readMcpConfig()).mcpServers as object, slug)
+      ) {
+        return `The library's mcp.json already has a server named "${slug}" that Marketplace did not install. Rename or remove it, then install again.`;
+      }
+      return null;
+    };
+
     const removeTemplate = async (itemId: string): Promise<void> => {
       const active = NodePath.join(templatesDirectory, `${slugOf(itemId)}.json`);
       await NodeFSP.rm(active, { force: true });
@@ -749,7 +897,7 @@ const make = (options: ManagerOptions = {}) =>
         if (item.mcp?.url === null || item.mcp?.url === undefined) {
           throw new Error("The remote MCP server has no URL.");
         }
-        return runHttpHandshake(item.mcp.url, {});
+        return runHttpHandshake(item.mcp.url, mcpRequestHeaders(item.mcp.headers, credentials));
       });
       return [...tools];
     });
@@ -784,13 +932,75 @@ const make = (options: ManagerOptions = {}) =>
         return makeSnapshot(options, state);
       });
 
+    // The marketplace state and library can change outside this server (CLI, another client),
+    // so watch the disk and publish a fresh snapshot to subscribed clients.
+    const changes = yield* PubSub.sliding<MarketplaceSnapshot>(1);
+    const watcherScope = yield* Scope.make("sequential");
+    yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
+    const watcherReady = yield* Deferred.make<void>();
+
+    const publishCurrent = Effect.gen(function* () {
+      const state = yield* fsEffect(() => readState(options));
+      yield* PubSub.publish(changes, makeSnapshot(options, state)).pipe(Effect.asVoid);
+    }).pipe(Effect.ignoreCause({ log: true }));
+
+    yield* Effect.gen(function* () {
+      yield* fsService
+        .makeDirectory(library, { recursive: true })
+        .pipe(Effect.ignoreCause({ log: true }));
+      const ready = yield* Deferred.make<void>();
+      const markReady = () => {
+        Deferred.doneUnsafe(ready, Exit.void);
+        Deferred.doneUnsafe(watcherReady, Exit.void);
+      };
+      const events = fsService.watch(library, { onReady: markReady }).pipe(
+        Stream.as(undefined),
+        Stream.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Stream.empty,
+        ),
+        Stream.ignoreCause({ log: true }),
+        Stream.ensuring(Effect.sync(markReady)),
+      );
+      yield* Stream.merge(events, Stream.fromEffect(Deferred.await(ready))).pipe(
+        // A save emits several events, and fs.watch can fire before content is flushed.
+        Stream.debounce(Duration.millis(150)),
+        Stream.runForEach(() => publishCurrent),
+      );
+    }).pipe(
+      Effect.ignoreCause({ log: true }),
+      Effect.ensuring(Deferred.succeed(watcherReady, undefined).pipe(Effect.asVoid)),
+      Effect.forkIn(watcherScope),
+      Effect.asVoid,
+    );
+
+    const streamChanges: Stream.Stream<MarketplaceSnapshot> = Stream.unwrap(
+      Effect.gen(function* () {
+        // Subscribe only after the watcher is registered, so no change slips between the
+        // initial snapshot and the first event.
+        yield* Deferred.await(watcherReady);
+        const subscription = yield* PubSub.subscribe(changes);
+        const state = yield* fsEffect(() => readState(options)).pipe(
+          Effect.orElseSucceed(() => EMPTY_STATE),
+        );
+        return Stream.concat(
+          Stream.make(makeSnapshot(options, state)),
+          Stream.fromSubscription(subscription),
+        );
+      }),
+    );
+
     // Uninstalling keeps the profile, and a later install reuses it, so user edits survive both.
     const installAgentProfile = (item: MarketplaceItem) =>
       Effect.gen(function* () {
         const name = item.name.slice(0, AGENT_PROFILE_NAME_MAX_LENGTH).trim();
         const { profiles } = yield* agentProfiles.list;
         if (profiles.some((profile) => profile.file.name === name)) {
-          return "Template installed. Its agent profile is in Settings; assign its recommended capabilities.";
+          return {
+            ok: true,
+            message:
+              "Template installed. Its agent profile is in Settings; assign its recommended capabilities.",
+          };
         }
         yield* agentProfiles.create({
           name,
@@ -800,12 +1010,19 @@ const make = (options: ManagerOptions = {}) =>
             AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
           ),
         });
-        return "Template installed as an agent profile. Assign its recommended capabilities before use.";
+        return {
+          ok: true,
+          message:
+            "Template installed as an agent profile. Assign its recommended capabilities before use.",
+        };
       }).pipe(
+        // The template files are on disk even when the profile cannot be created, so report the
+        // failure in health instead of calling the install a success.
         Effect.catch((error) =>
-          Effect.succeed(
-            `Template installed, but its agent profile was not created: ${error.message}`,
-          ),
+          Effect.succeed({
+            ok: false,
+            message: `Template installed, but its agent profile was not created: ${error.message}`,
+          }),
         ),
       );
 
@@ -815,7 +1032,11 @@ const make = (options: ManagerOptions = {}) =>
         if (item === undefined) {
           return yield* new MarketplaceError({ detail: "This marketplace item no longer exists." });
         }
-        const credentials = parseCredentials(input.credentials);
+        if ((yield* readInstallation(item.id)) === undefined) {
+          const conflict = yield* fsEffect(() => foreignEntry(item));
+          if (conflict !== null) return yield* new MarketplaceError({ detail: conflict });
+        }
+        let credentials = parseCredentials(input.credentials);
         let health: StoredInstallation["health"] =
           item.category === "integration" || item.category === "mcp" ? "needs-setup" : "ready";
         let healthMessage: string | null = null;
@@ -830,14 +1051,21 @@ const make = (options: ManagerOptions = {}) =>
             health = "connected";
             healthMessage = checked.message;
             accountLabel = checked.accountLabel;
+          } else {
+            health = "needs-setup";
+            healthMessage = "Add a credential to connect this integration.";
           }
         }
 
         if (item.category === "mcp") {
+          // Keep a stored token when the form supplies none, instead of rewriting mcp.json
+          // without env and leaving a previously connected server broken.
+          const storedSecret = yield* readSecret(item.id);
+          credentials = storedSecret === null ? credentials : { ...storedSecret, ...credentials };
           if (Object.keys(credentials).length > 0) {
             yield* saveSecret(item.id, credentials);
           }
-          yield* fsEffect(() => writeMcpServer(item, credentials, true));
+          yield* withLibraryWrite(() => writeMcpServer(item, credentials, true));
           const missing = item.mcp?.requiredEnv.filter(
             (field) => field.required && credentials[field.key] === undefined,
           );
@@ -851,13 +1079,15 @@ const make = (options: ManagerOptions = {}) =>
         }
 
         if (item.category === "skill") {
-          yield* fsEffect(() => writeSkill(item));
+          yield* withLibraryWrite(() => writeSkill(item, true));
           healthMessage = "Installed in the shared app skill library.";
         }
 
         if (item.category === "agent-template") {
-          yield* fsEffect(() => writeTemplate(item));
-          healthMessage = yield* installAgentProfile(item);
+          yield* withLibraryWrite(() => writeTemplate(item));
+          const profile = yield* installAgentProfile(item);
+          health = profile.ok ? "ready" : "error";
+          healthMessage = profile.message;
         }
 
         const timestamp = nowIso();
@@ -915,17 +1145,32 @@ const make = (options: ManagerOptions = {}) =>
           lastCheckedAt = nowIso();
         } else if (item.category === "mcp") {
           yield* saveSecret(item.id, credentials);
-          yield* fsEffect(() => writeMcpServer(item, credentials, current.enabled));
-          health = "ready";
-          healthMessage = "Configuration saved. Test the server to discover tools.";
+          yield* withLibraryWrite(() => writeMcpServer(item, credentials, current.enabled));
+          const missing = (item.mcp?.requiredEnv ?? []).filter(
+            (field) => field.required && credentials[field.key] === undefined,
+          );
+          if (!current.enabled) {
+            health = "disabled";
+            healthMessage = "Disabled in the marketplace.";
+          } else if (missing.length > 0) {
+            health = "needs-setup";
+            healthMessage = `Missing ${missing.map((field) => field.label).join(", ")}.`;
+          } else {
+            health = "ready";
+            healthMessage = "Configuration saved. Test the server to discover tools.";
+          }
         } else if (item.category === "skill") {
-          yield* fsEffect(() => writeSkill(item));
-          health = "ready";
-          healthMessage = "Skill files refreshed.";
+          yield* withLibraryWrite(() => writeSkill(item, current.enabled));
+          health = current.enabled ? "ready" : "disabled";
+          healthMessage = current.enabled
+            ? "Skill files refreshed."
+            : "Disabled in the marketplace.";
         } else {
-          yield* fsEffect(() => writeTemplate(item));
-          health = "ready";
-          healthMessage = "Template configuration refreshed.";
+          yield* withLibraryWrite(() => writeTemplate(item));
+          health = current.enabled ? "ready" : "disabled";
+          healthMessage = current.enabled
+            ? "Template configuration refreshed."
+            : "Disabled in the marketplace.";
         }
 
         return yield* saveUpdatedState(item.id, (stored) =>
@@ -969,11 +1214,36 @@ const make = (options: ManagerOptions = {}) =>
         if (item === undefined || current === undefined) {
           return yield* new MarketplaceError({ detail: "This resource is not installed." });
         }
+        let healthWhenEnabled: StoredInstallation["health"] = "ready";
+        let messageWhenEnabled = "Enabled in the marketplace.";
         if (item.category === "mcp") {
           const credentials = (yield* readSecret(item.id)) ?? {};
-          yield* fsEffect(() => writeMcpServer(item, credentials, input.enabled));
+          yield* withLibraryWrite(() => writeMcpServer(item, credentials, input.enabled));
+          const missing = (item.mcp?.requiredEnv ?? []).filter(
+            (field) => field.required && credentials[field.key] === undefined,
+          );
+          if (missing.length > 0) {
+            healthWhenEnabled = "needs-setup";
+            messageWhenEnabled = `Missing ${missing.map((field) => field.label).join(", ")}.`;
+          } else if (current.health === "connected") {
+            healthWhenEnabled = "connected";
+            messageWhenEnabled = current.healthMessage ?? "Connected.";
+          } else {
+            messageWhenEnabled = "Configuration saved. Test the server to discover tools.";
+          }
         } else if (item.category === "skill") {
-          yield* fsEffect(() => setSkillEnabled(item.id, input.enabled));
+          yield* withLibraryWrite(() => setSkillEnabled(item.id, input.enabled));
+        } else if (item.category === "integration") {
+          const credentials = yield* readSecret(item.id);
+          if (credentials?.token === undefined) {
+            healthWhenEnabled = "needs-setup";
+            messageWhenEnabled = "Add a credential to connect this integration.";
+          } else if (current.health === "connected") {
+            healthWhenEnabled = "connected";
+            messageWhenEnabled = current.healthMessage ?? "Connected.";
+          } else {
+            messageWhenEnabled = "Test the integration to verify the saved credential.";
+          }
         }
         return yield* saveUpdatedState(input.itemId, (stored) =>
           stored === undefined
@@ -982,14 +1252,8 @@ const make = (options: ManagerOptions = {}) =>
                 ...stored,
                 updatedAt: nowIso(),
                 enabled: input.enabled,
-                health: input.enabled
-                  ? stored.health === "disabled"
-                    ? "ready"
-                    : stored.health
-                  : "disabled",
-                healthMessage: input.enabled
-                  ? stored.healthMessage
-                  : "Disabled in the marketplace.",
+                health: input.enabled ? healthWhenEnabled : "disabled",
+                healthMessage: input.enabled ? messageWhenEnabled : "Disabled in the marketplace.",
               },
         );
       });
@@ -1057,24 +1321,35 @@ const make = (options: ManagerOptions = {}) =>
           }
         } else if (item.category === "mcp") {
           const credentials = (yield* readSecret(item.id)) ?? {};
-          const discovered = yield* discoverMcpTools(item, credentials);
           const previous = new Map(current.tools.map((tool) => [tool.name, tool.enabled]));
-          result = {
-            health: "connected",
-            message:
-              discovered.length === 0
-                ? "Connected, but the server reported no tools."
-                : `Connected. Discovered ${discovered.length} tool${discovered.length === 1 ? "" : "s"}.`,
-            accountLabel: null,
-            tools: discovered.map((tool) => ({
-              ...tool,
-              enabled:
-                previous.get(tool.name) ??
-                current.tools.find((entry) => entry.name === tool.name)?.enabled ??
-                true,
-            })),
-            checkedAt: nowIso(),
-          };
+          // A failed test is recorded, so the card stops showing an earlier "connected".
+          result = yield* discoverMcpTools(item, credentials).pipe(
+            Effect.match({
+              onFailure: (error): MarketplaceTestResult => ({
+                health: "error",
+                message: error.detail,
+                accountLabel: null,
+                tools: current.tools,
+                checkedAt: nowIso(),
+              }),
+              onSuccess: (discovered): MarketplaceTestResult => ({
+                health: "connected",
+                message:
+                  discovered.length === 0
+                    ? "Connected, but the server reported no tools."
+                    : `Connected. Discovered ${discovered.length} tool${discovered.length === 1 ? "" : "s"}.`,
+                accountLabel: null,
+                tools: discovered.map((tool) => ({
+                  ...tool,
+                  enabled:
+                    previous.get(tool.name) ??
+                    current.tools.find((entry) => entry.name === tool.name)?.enabled ??
+                    true,
+                })),
+                checkedAt: nowIso(),
+              }),
+            }),
+          );
         } else if (item.category === "skill") {
           const directory = yield* fsEffect(() => skillDirectory(item.id));
           const exists = yield* fsEffect(() =>
@@ -1127,13 +1402,46 @@ const make = (options: ManagerOptions = {}) =>
         if (item === undefined || current === undefined) {
           return yield* new MarketplaceError({ detail: "This resource is not installed." });
         }
-        if (item.category === "mcp") {
+        let health: StoredInstallation["health"] = current.health;
+        let healthMessage = "Updated to the current catalog version.";
+        if (!current.enabled) {
+          // Rewriting files must not make a disabled resource look live again.
+          health = "disabled";
+          healthMessage = "Disabled in the marketplace.";
+          if (item.category === "mcp") {
+            const credentials = (yield* readSecret(item.id)) ?? {};
+            yield* withLibraryWrite(() => writeMcpServer(item, credentials, false));
+          } else if (item.category === "skill") {
+            yield* withLibraryWrite(() => writeSkill(item, false));
+          } else if (item.category === "agent-template") {
+            yield* withLibraryWrite(() => writeTemplate(item));
+          }
+        } else if (item.category === "mcp") {
           const credentials = (yield* readSecret(item.id)) ?? {};
-          yield* fsEffect(() => writeMcpServer(item, credentials, current.enabled));
+          yield* withLibraryWrite(() => writeMcpServer(item, credentials, true));
+          const missing = (item.mcp?.requiredEnv ?? []).filter(
+            (field) => field.required && credentials[field.key] === undefined,
+          );
+          if (missing.length > 0) {
+            health = "needs-setup";
+            healthMessage = `Missing ${missing.map((field) => field.label).join(", ")}.`;
+          } else {
+            health = current.health === "connected" ? "connected" : "ready";
+          }
         } else if (item.category === "skill") {
-          yield* fsEffect(() => writeSkill(item));
+          yield* withLibraryWrite(() => writeSkill(item, true));
+          health = "ready";
         } else if (item.category === "agent-template") {
-          yield* fsEffect(() => writeTemplate(item));
+          yield* withLibraryWrite(() => writeTemplate(item));
+          health = "ready";
+        } else {
+          const credentials = yield* readSecret(item.id);
+          if (credentials?.token === undefined) {
+            health = "needs-setup";
+            healthMessage = "Add a credential to connect this integration.";
+          } else {
+            health = current.health === "connected" ? "connected" : "ready";
+          }
         }
         return yield* saveUpdatedState(item.id, (stored) =>
           stored === undefined
@@ -1142,8 +1450,8 @@ const make = (options: ManagerOptions = {}) =>
                 ...stored,
                 version: item.version,
                 updatedAt: nowIso(),
-                health: stored.enabled ? "ready" : "disabled",
-                healthMessage: "Updated to the current catalog version.",
+                health,
+                healthMessage,
               },
         );
       });
@@ -1154,15 +1462,18 @@ const make = (options: ManagerOptions = {}) =>
         if (item === undefined) {
           return yield* new MarketplaceError({ detail: "This marketplace item no longer exists." });
         }
+        // Nothing to remove, and a same-named library entry is not Marketplace's to delete.
+        if ((yield* readInstallation(item.id)) === undefined) return yield* list();
         if (item.category === "mcp") {
-          yield* fsEffect(() => removeMcpServer(item.id));
+          yield* withLibraryWrite(() => removeMcpServer(item.id));
         } else if (item.category === "skill") {
-          yield* fsEffect(() => removeSkill(item.id));
+          yield* withLibraryWrite(() => removeSkill(item.id));
         } else if (item.category === "agent-template") {
-          yield* fsEffect(() => removeTemplate(item.id));
-        } else {
-          yield* removeSecret(item.id);
+          yield* withLibraryWrite(() => removeTemplate(item.id));
         }
+        // Every category may hold a credential; leaving one behind lets a reinstall without a
+        // token keep testing as Connected against the old secret.
+        yield* removeSecret(item.id);
         return yield* saveUpdatedState(item.id, () => null);
       });
 
@@ -1176,6 +1487,7 @@ const make = (options: ManagerOptions = {}) =>
       test,
       update,
       uninstall,
+      streamChanges,
     } satisfies MarketplaceManager["Service"];
   });
 

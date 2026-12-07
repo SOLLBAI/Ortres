@@ -58,6 +58,7 @@ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import {
   makeOpenCodeRuntimeProbe,
   probeOpenCodeRuntime,
+  isKiloCommandPath,
   probeOpenCodeBinary,
   type ProbedOpenCode,
 } from "./versionProbe.ts";
@@ -331,7 +332,8 @@ export const OpenCodeDriver: ProviderDriver<
         Effect.map((result) => result.generation),
         Effect.option,
         Effect.flatMap((generation) =>
-          Option.isNone(generation)
+          // Kilo CLI is not an OpenCode package; it updates with its own installer.
+          Option.isNone(generation) || isKiloCommandPath(effectiveConfig.binaryPath)
             ? Effect.succeed(noUpdate)
             : resolveProviderMaintenanceCapabilitiesEffect(openCodeUpdateFor(generation.value), {
                 binaryPath: effectiveConfig.binaryPath,

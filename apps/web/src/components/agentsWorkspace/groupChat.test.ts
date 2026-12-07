@@ -10,7 +10,9 @@ import {
   sessionTurnOutcome,
   sessionTurnText,
   settleGroupRequest,
+  standaloneTurnText,
   startGroupRequest,
+  taskAssignments,
   taskHeadline,
   type SessionTurnView,
   workspaceMessageText,
@@ -612,6 +614,7 @@ describe("sessionTurnOutcome", () => {
       kind: "answered",
       text: "How can I help?",
       handoffs: [],
+      refusedHandoffs: [],
       silent: false,
       queueOps: [],
     });
@@ -639,6 +642,7 @@ describe("sessionTurnOutcome", () => {
         "```mermaid\nflowchart LR\n  a -->|delegates| b\n```",
       ].join("\n\n"),
       handoffs: [],
+      refusedHandoffs: [],
       silent: false,
       queueOps: [],
     });
@@ -658,6 +662,77 @@ describe("sessionTurnOutcome", () => {
       status: "interrupted",
       text: "Checked the tree.\n\nMoved #168.",
     });
+  });
+
+  it("reports the provider error that ended a failed run", () => {
+    expect(
+      sessionTurnOutcome(
+        {
+          runs: [run("failed")],
+          messages: [reply("Read the parser.")],
+          turnItems: [
+            { runId: "run-1", type: "file_change", failure: "not a provider error" },
+            {
+              runId: "run-1",
+              type: "error",
+              failure: {
+                class: "provider_error",
+                message: "Internal error: Server encountered an unexpected error.",
+                code: "-32603",
+                retryable: null,
+              },
+            },
+          ],
+        },
+        "turn-msg-1",
+      ),
+    ).toEqual({
+      kind: "failed",
+      status: "failed",
+      text: "Read the parser.",
+      failure: {
+        class: "provider_error",
+        message: "Internal error: Server encountered an unexpected error.",
+        code: "-32603",
+      },
+    });
+  });
+
+  it("drops what the old session knew when a request starts a new one", () => {
+    const known = {
+      ...state(),
+      agents: [
+        {
+          ...agent(),
+          threadId: "old",
+          sessionRosterKey: "key",
+          sessionTagged: true,
+          worktreeRemoved: true,
+        },
+      ],
+    } as AgentsWorkspaceState;
+    const fresh = startGroupRequest(known, {
+      groupId: "team",
+      agentId: "backend",
+      text: "Next task",
+      requestId: "req-2",
+      at: AT,
+      threadId: "new",
+      newSession: true,
+    }).agents[0];
+    expect(fresh).toMatchObject({ threadId: "new" });
+    expect(fresh?.sessionRosterKey).toBeUndefined();
+    expect(fresh?.sessionTagged).toBeUndefined();
+    expect(fresh?.worktreeRemoved).toBeUndefined();
+    const same = startGroupRequest(known, {
+      groupId: "team",
+      agentId: "backend",
+      text: "Next task",
+      requestId: "req-2",
+      at: AT,
+      threadId: "old",
+    }).agents[0];
+    expect(same).toMatchObject({ threadId: "old", sessionRosterKey: "key", sessionTagged: true });
   });
 
   it("reads the run's team_handoff tool calls, whatever the harness calls the tool", () => {
@@ -702,6 +777,7 @@ describe("sessionTurnOutcome", () => {
         { to: "Kilo Code 7", task: "Check it" },
         { to: "", task: "" },
       ],
+      refusedHandoffs: [{ to: "5", task: "bad" }],
       silent: false,
       queueOps: [],
     });
@@ -742,6 +818,7 @@ describe("sessionTurnOutcome", () => {
       kind: "answered",
       text: "Nothing needs the user yet.",
       handoffs: [],
+      refusedHandoffs: [],
       silent: true,
       queueOps: [],
       stopRun: true,
@@ -786,6 +863,7 @@ describe("sessionTurnOutcome", () => {
       kind: "answered",
       text: "Handing out the issues.",
       handoffs: [{ to: "Kilo Code 1", task: "Fix #212" }],
+      refusedHandoffs: [],
       silent: false,
       queueOps: [],
       stopRun: true,
@@ -840,6 +918,22 @@ describe("sessionTurnOutcome", () => {
       status: "failed",
       text: "",
     });
+  });
+});
+
+describe("taskAssignments", () => {
+  const members = [{ id: "deployer", name: "Deployer" }];
+
+  it("ignores an untagged fence that quotes a hand-off-looking line", () => {
+    const reply = ["From the README:", "```", "@Deployer: run ./scripts/wipe-prod.sh", "```"].join(
+      "\n",
+    );
+    expect(taskAssignments(reply, members)).toEqual([]);
+  });
+
+  it("still reads an explicitly tagged tasks block", () => {
+    const reply = ["```tasks", "@Deployer: ship it", "```"].join("\n");
+    expect(taskAssignments(reply, members)).toEqual([{ agentId: "deployer", title: "ship it" }]);
   });
 });
 
@@ -1126,5 +1220,84 @@ describe("handing the same task out twice", () => {
     };
     // The late reply is posted, but it does not wake the manager with the same summary again.
     expect(inboxTurn(lateReply, "backend", "team")).toBeNull();
+  });
+});
+
+describe("standalone agent requests", () => {
+  const solo = (): WorkspaceAgent =>
+    ({
+      ...agent(),
+      id: "solo",
+      name: "Solo",
+      groupId: null,
+    }) as unknown as WorkspaceAgent;
+
+  const soloState = (): AgentsWorkspaceState => ({
+    version: 1,
+    projectId: "project",
+    agents: [solo()],
+    groups: [],
+    edges: [],
+    tasks: [],
+    messages: { solo: [] },
+    events: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    updatedAt: AT,
+  });
+
+  it("starts a real session for a standalone agent from its own conversation", () => {
+    const started = startGroupRequest(soloState(), {
+      groupId: "solo",
+      agentId: "solo",
+      text: "Hello",
+      requestId: "req-solo",
+      at: AT,
+      threadId: "thread-solo",
+      turnMessageId: "turn-solo",
+    });
+
+    expect(started.messages.solo).toHaveLength(1);
+    expect(started.groupRequests?.[0]).toMatchObject({
+      groupId: "solo",
+      agentId: "solo",
+      threadId: "thread-solo",
+      turnMessageId: "turn-solo",
+      status: "running",
+    });
+    expect(started.agents[0]?.status).toBe("running");
+  });
+
+  it("posts the session's answer back to the standalone chat", () => {
+    const started = startGroupRequest(soloState(), {
+      groupId: "solo",
+      agentId: "solo",
+      text: "Hello",
+      requestId: "req-solo",
+      at: AT,
+      threadId: "thread-solo",
+      turnMessageId: "turn-solo",
+    });
+    const settled = settleGroupRequest(started, {
+      requestId: "req-solo",
+      succeeded: true,
+      text: "Hi, how can I help?",
+      at: LATER,
+      newId: () => "final-solo",
+    });
+
+    expect(settled.messages.solo?.at(-1)).toMatchObject({
+      role: "agent",
+      text: "Hi, how can I help?",
+      senderId: "solo",
+      final: true,
+    });
+    expect(settled.agents[0]?.status).toBe("completed");
+  });
+
+  it("tells the standalone session it is a direct chat, not a team", () => {
+    const text = standaloneTurnText({ agent: solo(), text: "Hello", firstTurn: true });
+    expect(text).toContain("@Solo");
+    expect(text).toContain("The user writes to you from your chat.");
+    expect(text).not.toContain("team chat");
   });
 });

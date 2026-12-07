@@ -11,6 +11,7 @@ import { modelAfterProviderSwitch, type ProviderOption } from "./agentForm";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { newHarnessMember, type TeamMemberEntry } from "./teamDraft";
+import { agentHarnessLabel } from "./agentModelLabels";
 import type { WorkspaceAgent } from "./types";
 
 type MemberSource = "existing" | "harness";
@@ -162,7 +163,7 @@ export function TeamMemberPicker({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs font-medium">{agent.name}</span>
                       <span className="block truncate text-3xs text-muted-foreground">
-                        {agent.role} · {agent.harness || agent.providerLabel}
+                        {agent.role} · {agentHarnessLabel(agent)}
                       </span>
                     </span>
                     {checked ? <CheckIcon className="size-3.5 text-primary" /> : null}
@@ -219,7 +220,15 @@ export function TeamMemberPicker({
               placeholder={gt("What the team calls it, e.g. Alex")}
               onValueChange={setHarnessName}
               onKeyDown={(event) => {
-                if (event.key === "Enter") addHarnessMember();
+                // Enter commits an IME word; it must not add the member yet.
+                if (
+                  event.key === "Enter" &&
+                  !event.nativeEvent.isComposing &&
+                  event.keyCode !== 229
+                ) {
+                  event.preventDefault();
+                  addHarnessMember();
+                }
               }}
             />
           </label>

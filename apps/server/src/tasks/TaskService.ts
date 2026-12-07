@@ -97,6 +97,18 @@ const UserActor: TaskActor = { type: "user" };
  */
 const MANUAL_STATUSES: ReadonlySet<TaskStatus> = new Set(["todo", "blocked", "cancelled"]);
 
+/**
+ * Database failures are defects; a refusal stays a `TaskError` so its message
+ * reaches the caller instead of a generic internal error.
+ */
+const isTaskError = Schema.is(TaskError);
+const dieUnlessRefused = <A, E, R>(self: Effect.Effect<A, E, R>) =>
+  Effect.catchIf(
+    self,
+    (error): error is Exclude<E, TaskError> => !isTaskError(error),
+    (error) => Effect.die(error),
+  );
+
 const TaskActorSchema = Schema.Struct({
   type: Schema.Literals(["user", "agent", "system"]),
   id: Schema.optional(Schema.String),
@@ -373,7 +385,7 @@ export const layer = Layer.effect(
       const task = decodeRow(row, dependencies, updates.slice(-TASK_LIST_UPDATE_LIMIT));
       const rollup = yield* readRollupOf(row);
       return rollup === undefined ? task : { ...task, rollup };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const recordUpdate = Effect.fn("TaskService.recordUpdate")(function* (
       id: TaskId,
@@ -394,18 +406,22 @@ export const layer = Layer.effect(
     }, Effect.orDie);
 
     /**
-     * The shared write path. Re-checks the lifecycle rules that must hold for
-     * every status change, whoever asked for it.
+     * The lifecycle rules every status entry shares, read from the task's
+     * current state. Creation runs them before the row exists, so it passes the
+     * prospective values instead.
      */
-    const persistStatus = Effect.fn("TaskService.persistStatus")(function* (
+    const checkStatusEntry = Effect.fn("TaskService.checkStatusEntry")(function* (
       id: TaskId,
       status: TaskStatus,
       actor: TaskActor,
-      options: { readonly blockedReason?: string; readonly progress?: number },
+      context: {
+        readonly blockedReason?: string;
+        readonly existingBlockedReason?: string | null;
+        readonly requiresConfirmation?: boolean;
+        readonly confirmedAt?: string | null;
+        readonly rollup?: { readonly partsTotal: number; readonly partsDone: number };
+      },
     ) {
-      const row = yield* findRow(id);
-      if (row === null) return yield* taskError("That task no longer exists.", id);
-
       // A person may only move a task sideways; only an agent can enter the
       // execution states, so a hand edit never claims the work is done.
       if (actor.type === "user" && !MANUAL_STATUSES.has(status)) {
@@ -417,7 +433,7 @@ export const layer = Layer.effect(
 
       if (status === "blocked") {
         // An existing reason carries over when the block is re-reported.
-        if ((options.blockedReason ?? row.blocked_reason ?? "") === "") {
+        if ((context.blockedReason ?? context.existingBlockedReason ?? "") === "") {
           return yield* taskError("A blocked task needs a reason.", id);
         }
       }
@@ -431,14 +447,36 @@ export const layer = Layer.effect(
             id,
           );
         }
-        const rollup = yield* readRollupOf(row);
-        if (rollup !== undefined && rollup.partsDone < rollup.partsTotal) {
+        if (context.rollup !== undefined && context.rollup.partsDone < context.rollup.partsTotal) {
           return yield* taskError("Every part has to be done first.", id);
         }
-        if (row.requires_confirmation === 1 && row.confirmed_at === null) {
+        if (context.requiresConfirmation === true && (context.confirmedAt ?? null) === null) {
           return yield* taskError("This task is waiting for the user to confirm it.", id);
         }
       }
+    }, dieUnlessRefused);
+
+    /**
+     * The shared write path. Re-checks the lifecycle rules that must hold for
+     * every status change, whoever asked for it.
+     */
+    const persistStatus = Effect.fn("TaskService.persistStatus")(function* (
+      id: TaskId,
+      status: TaskStatus,
+      actor: TaskActor,
+      options: { readonly blockedReason?: string; readonly progress?: number },
+    ) {
+      const row = yield* findRow(id);
+      if (row === null) return yield* taskError("That task no longer exists.", id);
+
+      const rollup = status === "done" ? yield* readRollupOf(row) : undefined;
+      yield* checkStatusEntry(id, status, actor, {
+        ...(options.blockedReason === undefined ? {} : { blockedReason: options.blockedReason }),
+        existingBlockedReason: row.blocked_reason,
+        requiresConfirmation: row.requires_confirmation === 1,
+        confirmedAt: row.confirmed_at,
+        ...(rollup === undefined ? {} : { rollup }),
+      });
 
       const timestamp = yield* nowIso;
       const startedAt =
@@ -470,7 +508,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const setStatus = Effect.fn("TaskService.setStatus")(function* (input: TaskStatusInput) {
       const hasBlockedReason = input.blockedReason !== undefined;
@@ -486,7 +524,7 @@ export const layer = Layer.effect(
             }
           : {},
       );
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     /** One team takes a backlog item; a second team cannot start on the same work. */
     const claim = Effect.fn("TaskService.claim")(function* (input: TaskClaimInput) {
@@ -517,7 +555,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     /** The user closes a backlog item whose parts are all done. */
     const confirm = Effect.fn("TaskService.confirm")(function* (input: TaskConfirmInput) {
@@ -556,7 +594,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const list = Effect.fn("TaskService.list")(function* (input: TaskListInput) {
       let tasks = yield* readProject(input.projectId);
@@ -609,24 +647,47 @@ export const layer = Layer.effect(
       }
 
       return { task, children, dependencies };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const create = Effect.fn("TaskService.create")(function* (input: TaskCreateInput) {
+      const id = input.id ?? TaskId.make(`task:${yield* random.uuidV4()}`);
+      const actor = input.actor ?? UserActor;
+      const status = input.status ?? "todo";
+
       const parentTaskId = input.parentTaskId;
       if (parentTaskId !== undefined) {
         const parent = yield* findRow(parentTaskId);
         if (parent === null)
           return yield* taskError("That parent task no longer exists.", parentTaskId);
+        if (parent.project_id !== input.projectId) {
+          return yield* taskError("That parent task belongs to another project.", parentTaskId);
+        }
         const parentDepth = yield* depthBelow(parent);
         if (parentDepth + 1 >= MAX_TASK_DEPTH) {
           return yield* taskError("That would nest the subtasks too deeply.", parentTaskId);
         }
       }
 
-      const id = input.id ?? TaskId.make(`task:${yield* random.uuidV4()}`);
-      const actor = input.actor ?? UserActor;
+      // A created task enters its status the same way an update would, rather
+      // than writing a terminal or execution state around the lifecycle rules.
+      yield* checkStatusEntry(id, status, actor, {
+        requiresConfirmation: input.requiresConfirmation === true,
+        confirmedAt: null,
+      });
+
       const timestamp = yield* nowIso;
-      const status = input.status ?? "todo";
+      const startedAt = status === "in_progress" ? timestamp : null;
+      const completedAt = status === "done" || status === "cancelled" ? timestamp : null;
+
+      // Creating in a terminal state must not slip past the same gate persistStatus applies.
+      if (status === "done") {
+        if (input.requiresConfirmation === true) {
+          return yield* taskError("This task is waiting for the user to confirm it.", id);
+        }
+        if (actor.type === "user") {
+          return yield* taskError("Only the agent working the task can move it to done.", id);
+        }
+      }
 
       yield* sql`INSERT INTO agent_tasks (
         task_id, project_id, title, description, status, priority, phase, sort_index,
@@ -643,10 +704,10 @@ export const layer = Layer.effect(
         ${input.needsUser === true ? 1 : 0},
         ${input.assignedAgent ?? null}, ${input.threadId ?? null},
         '[]', '[]', ${encodeJson(input.criteria ?? [])}, ${input.expectedOutput ?? null},
-        '', ${null}, ${input.dueAt ?? null},
+        '', ${status === "done" ? 100 : null}, ${input.dueAt ?? null},
         ${input.scheduledStart ?? null}, ${input.scheduledEnd ?? null},
         ${input.timezone ?? null}, ${input.schedulingType ?? "unscheduled"}, ${timestamp},
-        ${status === "in_progress" ? timestamp : null}, ${null}, ${timestamp},
+        ${startedAt}, ${completedAt}, ${timestamp},
         ${encodeJson(actor)}, ${encodeJson(actor)}
       )`;
 
@@ -662,7 +723,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const update = Effect.fn("TaskService.update")(function* (input: TaskUpdateInput) {
       const row = yield* findRow(input.id);
@@ -747,7 +808,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const assign = Effect.fn("TaskService.assign")(function* (input: TaskAssignmentInput) {
       const row = yield* findRow(input.id);
@@ -770,7 +831,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const addUpdate = Effect.fn("TaskService.addUpdate")(function* (input: TaskUpdateActionInput) {
       const row = yield* findRow(input.id);
@@ -823,7 +884,7 @@ export const layer = Layer.effect(
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
       return { task };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     const remove = Effect.fn("TaskService.delete")(function* (input: TaskDeleteInput) {
       const row = yield* findRow(input.id);
@@ -859,7 +920,7 @@ export const layer = Layer.effect(
       yield* sql`DELETE FROM agent_task_dependencies WHERE depends_on_task_id = ${input.id}`;
       yield* notifyChanged;
       return { id: input.id, removed };
-    }, Effect.orDie);
+    }, dieUnlessRefused);
 
     return {
       list,

@@ -87,6 +87,13 @@ describe("switching an agent's provider", () => {
 });
 
 describe("agent draft validation", () => {
+  it("starts a custom configuration with an empty role", () => {
+    const draft = initialAgentDraft(provider);
+    expect(draft.role).toBe("");
+    expect(draft.instructions).toBe("");
+    expect(draft.tools).toBe("");
+  });
+
   it("requires a name", () => {
     expect(agentDraftIssues(initialAgentDraft(provider), [provider])).toEqual(["name"]);
     expect(agentDraftIssues(initialAgentDraft(provider, { name: "   " }), [provider])).toEqual([

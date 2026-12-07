@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { AgentProfile, ContextMenuItem } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
@@ -30,7 +30,10 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
-  | "delete";
+  | "delete"
+  | "agent-profile"
+  | "agent-profile:none"
+  | `agent-profile:${string}`;
 
 export type DraftActionMenuId =
   | "copy"
@@ -127,6 +130,10 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Selectable agent profiles for the thread's environment; absent when the list hasn't loaded. */
+  readonly agentProfiles?: ReadonlyArray<AgentProfile> | null;
+  /** The thread's current agent profile id, or null when cleared, undefined when unchanged. */
+  readonly currentAgentProfileId?: string | null;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -277,6 +284,31 @@ export function buildThreadActionMenuItems(
                 label: resolve(msg("Never", { $context: "auto-settle never" })),
                 checked: !state.autoSettleEnabled,
               },
+            ],
+          },
+        ]
+      : []),
+    ...(state.agentProfiles !== null &&
+    state.agentProfiles !== undefined &&
+    state.currentAgentProfileId !== undefined
+      ? [
+          {
+            id: "agent-profile" as const,
+            label: resolve(msg("Agent profile")),
+            icon: "bot",
+            children: [
+              {
+                id: "agent-profile:none" as const,
+                label: resolve(msg("No profile")),
+                checked: state.currentAgentProfileId === null,
+              },
+              ...state.agentProfiles
+                .filter((profile) => profile.archivedAt === null)
+                .map((profile) => ({
+                  id: `agent-profile:${profile.id}` as const,
+                  label: profile.name,
+                  checked: state.currentAgentProfileId === profile.id,
+                })),
             ],
           },
         ]
