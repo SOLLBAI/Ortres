@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { importLibrarySkill, librarySkillsDirectory } from "./SkillLibrary.ts";
+import { importLibrarySkill, isPathInside, librarySkillsDirectory } from "./SkillLibrary.ts";
 
 const SKILL_FILE_NAME = "SKILL.md";
 const MAX_NAME_LENGTH = 200;
@@ -237,15 +237,27 @@ async function isOfferedSkillDirectory(input: {
 }): Promise<boolean> {
   const resolved = NodePath.resolve(input.directory);
   const parent = normalizedPath(NodePath.dirname(resolved));
+  // Each skills directory with the folder its skills must stay inside.
   const skillRoots = [
-    input.libraryDirectory,
-    ...input.projectRoots.map((root) => NodePath.join(root, ".claude", "skills")),
+    { skills: input.libraryDirectory, boundary: input.libraryDirectory },
+    ...input.projectRoots.map((root) => ({
+      skills: NodePath.join(root, ".claude", "skills"),
+      boundary: root,
+    })),
   ];
   // The client may only name a folder the scanner can report: a direct child of the library or a
   // registered project's skills directory. This check never touches the path until it matches.
-  if (!skillRoots.some((root) => normalizedPath(root) === parent)) return false;
+  const offeredBy = skillRoots.find((root) => normalizedPath(root.skills) === parent);
+  if (offeredBy === undefined) return false;
   const entry = await NodeFSP.lstat(resolved).catch(() => null);
   if (entry === null || (!entry.isDirectory() && !entry.isSymbolicLink())) return false;
+  if (entry.isSymbolicLink()) {
+    const [target, boundary] = await Promise.all([
+      NodeFSP.realpath(resolved).catch(() => null),
+      NodeFSP.realpath(offeredBy.boundary).catch(() => null),
+    ]);
+    if (target === null || boundary === null || !isPathInside(boundary, target)) return false;
+  }
   return (await readFileOrNull(NodePath.join(resolved, SKILL_FILE_NAME))) !== null;
 }
 

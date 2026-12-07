@@ -297,6 +297,26 @@ describe("AgentAssetsScanner.installSkill", () => {
     }),
   );
 
+  it.effect("refuses a project skill entry that links outside the project", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const elsewhere = yield* Effect.promise(() => makeRoot());
+      const target = yield* Effect.promise(() => writeSkillAt(elsewhere, "private", "Private"));
+      const entry = NodePath.join(projectSkills(project), "private");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(projectSkills(project), { recursive: true });
+        await NodeFSP.symlink(target, entry, "junction");
+      });
+
+      const error = yield* install(home, dataDirectory, [project], entry).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(AgentAssetsError);
+      expect(yield* Effect.promise(() => listLibrarySkills(dataDirectory))).toEqual([]);
+    }),
+  );
+
   it.effect("refuses a network folder the environment did not offer", () =>
     Effect.gen(function* () {
       const home = yield* Effect.promise(() => makeRoot());

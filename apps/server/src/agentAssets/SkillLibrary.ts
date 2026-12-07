@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Standalone CLI library: no Effect runtime is involved.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodePath from "node:path";
@@ -97,6 +98,33 @@ export async function listLibrarySkills(
   return skills.sort((left, right) => left.name.localeCompare(right.name));
 }
 
+/** True when `path` is strictly below `root`; both should already be real paths. */
+export function isPathInside(root: string, path: string): boolean {
+  const relative = NodePath.relative(root, path);
+  return relative !== "" && !relative.startsWith("..") && !NodePath.isAbsolute(relative);
+}
+
+/**
+ * Copies a skill's own files. A link is followed only to a file inside the skill, so a repository
+ * can't pull outside files into the library or loop through a directory link.
+ */
+async function copySkillFiles(root: string, from: string, to: string): Promise<void> {
+  await NodeFSP.mkdir(to, { recursive: true });
+  for (const entry of await NodeFSP.readdir(from, { withFileTypes: true })) {
+    const source = NodePath.join(from, entry.name);
+    const target = NodePath.join(to, entry.name);
+    if (entry.isDirectory()) {
+      await copySkillFiles(root, source, target);
+    } else if (entry.isFile()) {
+      await NodeFSP.copyFile(source, target);
+    } else if (entry.isSymbolicLink()) {
+      const resolved = await NodeFSP.realpath(source).catch(() => null);
+      if (resolved === null || !isPathInside(root, resolved)) continue;
+      if ((await NodeFSP.stat(resolved)).isFile()) await NodeFSP.copyFile(resolved, target);
+    }
+  }
+}
+
 export async function importLibrarySkill(input: {
   readonly baseDirectory: string;
   readonly sourceDirectory: string;
@@ -118,13 +146,21 @@ export async function importLibrarySkill(input: {
       throw new Error(`Skill ${name} already exists; pass --force to replace it`);
     }
   }
-  await NodeFSP.rm(destination, { recursive: true, force: true });
-  await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true });
-  // Dereference so the library owns real files rather than links into a checkout that may move.
-  await NodeFSP.cp(input.sourceDirectory, destination, {
-    recursive: true,
-    dereference: true,
-  });
+  // Copy beside the skills folder, then swap in, so a failed import leaves nothing behind and a
+  // forced import from the destination itself still has its source while copying.
+  const staging = NodePath.join(
+    NodePath.dirname(librarySkillsDirectory(input.baseDirectory)),
+    `.import-${NodeCrypto.randomUUID()}`,
+  );
+  try {
+    const root = await NodeFSP.realpath(input.sourceDirectory);
+    await copySkillFiles(root, root, staging);
+    await NodeFSP.rm(destination, { recursive: true, force: true });
+    await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true });
+    await NodeFSP.rename(staging, destination);
+  } finally {
+    await NodeFSP.rm(staging, { recursive: true, force: true });
+  }
   return { name, description: frontmatter.description?.trim() || null, directory: destination };
 }
 

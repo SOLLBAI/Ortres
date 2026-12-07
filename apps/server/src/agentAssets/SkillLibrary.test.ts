@@ -71,6 +71,45 @@ describe("skill library", () => {
     ).rejects.toThrow(/already exists/);
   });
 
+  it("copies a skill's own files but none of the links that lead out of it", async () => {
+    const base = await makeRoot();
+    const project = NodePath.join(base, "project");
+    const source = NodePath.join(project, ".claude", "skills", "linked");
+    await writeSkill(source, "linked");
+    await NodeFSP.mkdir(NodePath.join(source, "docs"));
+    await NodeFSP.writeFile(NodePath.join(source, "docs", "notes.md"), "notes", "utf8");
+    const outside = NodePath.join(base, "outside");
+    await NodeFSP.mkdir(outside);
+    await NodeFSP.writeFile(NodePath.join(outside, "KEY"), "secret", "utf8");
+    // "junction" lets this run on Windows without symlink rights; other platforms ignore it.
+    await NodeFSP.symlink(outside, NodePath.join(source, "keys"), "junction");
+    await NodeFSP.symlink(project, NodePath.join(source, "loop"), "junction");
+
+    const imported = await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+    expect((await NodeFSP.readdir(imported.directory)).toSorted()).toEqual(["SKILL.md", "docs"]);
+    expect(
+      await NodeFSP.readFile(NodePath.join(imported.directory, "docs", "notes.md"), "utf8"),
+    ).toBe("notes");
+    const library = NodePath.dirname(librarySkillsDirectory(base));
+    expect(await NodeFSP.readdir(library)).toEqual(["skills"]);
+  });
+
+  it("replaces a skill from its own library folder without losing it", async () => {
+    const base = await makeRoot();
+    const source = NodePath.join(base, "source", "alpha");
+    await writeSkill(source, "alpha", "First");
+    const imported = await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
+
+    await importLibrarySkill({
+      baseDirectory: base,
+      sourceDirectory: imported.directory,
+      force: true,
+    });
+
+    expect((await listLibrarySkills(base)).map((skill) => skill.description)).toEqual(["First"]);
+  });
+
   it("links skills into a harness and removes the links when the library loses them", async () => {
     const base = await makeRoot();
     const source = NodePath.join(base, "source", "alpha");
