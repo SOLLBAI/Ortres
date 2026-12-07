@@ -27,7 +27,7 @@ const edges: ReadonlyArray<TeamBriefEdge> = [
   { id: "e1", source: "mgr", target: "a", kind: "delegation" },
   { id: "e2", source: "mgr", target: "b", kind: "delegation" },
   { id: "e3", source: "a", target: "c", kind: "communication" },
-  // Not a contact route, and the target is not even a member.
+  // Any link counts, either way: a dependency edge still lets the two members work together.
   { id: "e4", source: "b", target: "a", kind: "dependency" },
   { id: "e5", source: "a", target: "gone", kind: "delegation" },
 ];
@@ -58,11 +58,16 @@ describe("team brief", () => {
       "b",
       "c",
     ]);
-    // Members may only work along their own delegation/communication edges.
+    // Members follow any link between them, in either direction.
     expect(memberAllowedContacts({ memberId: "a", managerId: "mgr", members, edges })).toEqual([
+      "mgr",
+      "b",
       "c",
     ]);
-    expect(memberAllowedContacts({ memberId: "b", managerId: "mgr", members, edges })).toEqual([]);
+    expect(memberAllowedContacts({ memberId: "b", managerId: "mgr", members, edges })).toEqual([
+      "mgr",
+      "a",
+    ]);
   });
 
   it("returns the canonical brief for one team only", () => {
@@ -89,9 +94,9 @@ describe("team brief", () => {
     expect(brief.workflowNodeIds).toEqual({ mgr: "mgr", a: "a", b: "b", c: "c" });
     expect(brief.allowedContacts).toEqual({
       mgr: ["a", "b", "c"],
-      a: ["c"],
-      b: [],
-      c: [],
+      a: ["mgr", "b", "c"],
+      b: ["mgr", "a"],
+      c: ["a"],
     });
   });
 });
@@ -121,8 +126,8 @@ describe("task plans", () => {
   });
 
   it("rejects an assignee a member caller may not contact", () => {
-    // "a" may contact "c" only; assigning to "b" is out of scope for that member.
-    const result = validate([basePlan({ assigneeId: "b" })], "a");
+    // "c" is linked to "a" only; assigning to "b" is out of scope for that member.
+    const result = validate([basePlan({ assigneeId: "b" })], "c");
     expect(result.ok).toBe(false);
     expect(result.issues.map((issue) => issue.code)).toContain("unauthorized-assignee");
     // The same assignee is fine for the manager and for the user.

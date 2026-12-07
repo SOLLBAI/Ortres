@@ -103,25 +103,43 @@ export interface TeamBrief {
   readonly allowedContacts: Readonly<Record<string, ReadonlyArray<string>>>;
 }
 
-/** Work may flow only along delegation and communication edges from the sender. */
+/**
+ * Two team members are linked when the workflow draws a link between them, of any kind and in
+ * either direction. This is the one contact rule the member brief and the web share.
+ */
+export function membersLinkedInWorkflow(
+  a: string,
+  b: string,
+  edges: ReadonlyArray<Pick<TeamBriefEdge, "source" | "target">>,
+): boolean {
+  return (
+    a !== b &&
+    edges.some(
+      (edge) =>
+        (edge.source === a && edge.target === b) || (edge.source === b && edge.target === a),
+    )
+  );
+}
+
+/** Work may flow between any two members the workflow links, either way. */
 export function memberAllowedContacts(input: {
   readonly memberId: string;
   readonly managerId: string;
   readonly members: ReadonlyArray<{ readonly id: string }>;
-  readonly edges: ReadonlyArray<Pick<TeamBriefEdge, "source" | "target" | "kind">>;
+  readonly edges: ReadonlyArray<Pick<TeamBriefEdge, "source" | "target">>;
 }): ReadonlyArray<string> {
   const memberIds = new Set(input.members.map((member) => member.id));
   if (input.memberId === input.managerId) {
     return input.members.map((member) => member.id).filter((id) => id !== input.memberId);
   }
-  const targets = new Set<string>();
-  for (const edge of input.edges) {
-    if (edge.source !== input.memberId) continue;
-    if (edge.kind !== "delegation" && edge.kind !== "communication") continue;
-    if (!memberIds.has(edge.target)) continue;
-    targets.add(edge.target);
-  }
-  return [...targets];
+  return input.members
+    .map((member) => member.id)
+    .filter(
+      (id) =>
+        id !== input.memberId &&
+        memberIds.has(id) &&
+        membersLinkedInWorkflow(input.memberId, id, input.edges),
+    );
 }
 
 /**

@@ -67,6 +67,7 @@ const TeamSilentTool = Tool.make("team_silent", {
 const queueDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
+  TeamWorkspaceService.TeamWorkspaceService,
 ];
 
 const QueueKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)).annotate({
