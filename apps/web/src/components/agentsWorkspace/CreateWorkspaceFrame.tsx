@@ -113,20 +113,22 @@ export function CreateWorkspaceFrame({
   );
   const initialKind: CreateKind =
     agentId !== undefined ? "agent" : (initialType ?? template?.kind ?? "agent");
-  const firstRole = template?.roles[0] ?? "Project Manager";
-  const firstTemplate = templateRole(firstRole);
+  const firstRole = template?.roles[0] ?? "";
+  const firstTemplate = template === null ? null : templateRole(firstRole);
   // The entry point decides the kind: "New agent" opens only the agent form, "New team" only the team form.
   const kind = initialKind;
   const [step, setStep] = useState<StepId>("basics");
+  const [nameTouched, setNameTouched] = useState(false);
+  const [triedNext, setTriedNext] = useState(false);
   const [draft, setDraft] = useState<AgentDraft>(() =>
     editingAgent !== null
       ? agentDraftFromAgent(editingAgent)
       : initialAgentDraft(providerOptions[0], {
           name: template?.kind === "agent" ? messages(template.name) : "",
           role: firstRole,
-          specialization: firstTemplate.specialization,
-          instructions: firstTemplate.instructions,
-          tools: firstTemplate.tools.join(", "),
+          specialization: firstTemplate?.specialization ?? "",
+          instructions: firstTemplate?.instructions ?? "",
+          tools: firstTemplate?.tools.join(", ") ?? "",
           color: template?.color ?? ROLE_COLORS[0]!,
           parentId: parentId ?? placementGroup?.deputyId ?? placementGroup?.leaderId ?? "",
         }),
@@ -158,6 +160,8 @@ export function CreateWorkspaceFrame({
   // An existing agent may use a provider that is no longer connected; editing only needs a name.
   const issues =
     editingAgent === null ? validationIssues : validationIssues.filter((issue) => issue === "name");
+  // No red field on open: the name error waits for a blur or an attempt to leave Basics.
+  const showNameError = issues.includes("name") && (nameTouched || triedNext);
   const selectedProvider = providerOptions.find((option) => option.id === draft.providerInstanceId);
   const providerHasNoModels =
     selectedProvider !== undefined && selectedProvider.models.length === 0;
@@ -293,6 +297,10 @@ export function CreateWorkspaceFrame({
   };
 
   const next = () => {
+    if (step === "basics" && draft.name.trim().length === 0) {
+      setTriedNext(true);
+      return;
+    }
     const index = STEPS.findIndex((entry) => entry.id === step);
     const following = STEPS[index + 1];
     if (following !== undefined) setStep(following.id);
@@ -506,11 +514,12 @@ export function CreateWorkspaceFrame({
                           size="sm"
                           value={draft.name}
                           placeholder={gt("Backend Platform Agent")}
-                          aria-invalid={issues.includes("name") || undefined}
+                          aria-invalid={showNameError || undefined}
                           onValueChange={(value) => update({ name: value })}
+                          onBlur={() => setNameTouched(true)}
                         />
                       </div>
-                      {issues.includes("name") ? (
+                      {showNameError ? (
                         <span className="text-2xs text-destructive">
                           {gt("Give the agent a name.")}
                         </span>
@@ -644,9 +653,12 @@ export function CreateWorkspaceFrame({
                       <T>MCP servers</T>
                     </p>
                     {installedMcpServers.length === 0 ? (
-                      <p className="text-2xs text-muted-foreground">
-                        <T>No installed MCP servers</T>
-                      </p>
+                      <div className="space-y-1">
+                        <p className="text-2xs text-muted-foreground">
+                          <T>No installed MCP servers</T>
+                        </p>
+                        <MarketplaceLink />
+                      </div>
                     ) : (
                       installedMcpServers.map((item) => {
                         const checked = draft.mcpServers.includes(item.id);
@@ -685,6 +697,7 @@ export function CreateWorkspaceFrame({
                   <CapabilityColumn
                     title={gt("Integrations")}
                     empty={gt("No connected integrations")}
+                    emptyAction={<MarketplaceLink />}
                     items={installedIntegrations.map((item) => ({
                       id: item.id,
                       label: item.name,
@@ -942,13 +955,29 @@ function ColorField({
   );
 }
 
+function MarketplaceLink() {
+  const gt = useGT();
+  return (
+    <a
+      href="/marketplace"
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex text-2xs font-medium text-primary underline-offset-2 hover:underline"
+    >
+      {gt("Open Marketplace")}
+    </a>
+  );
+}
+
 function CapabilityColumn({
   title,
   empty,
+  emptyAction,
   items,
 }: {
   title: string;
   empty: string;
+  emptyAction?: ReactNode;
   items: ReadonlyArray<{
     id: string;
     label: string;
@@ -962,7 +991,10 @@ function CapabilityColumn({
         {title}
       </p>
       {items.length === 0 ? (
-        <p className="text-2xs text-muted-foreground">{empty}</p>
+        <div className="space-y-1">
+          <p className="text-2xs text-muted-foreground">{empty}</p>
+          {emptyAction}
+        </div>
       ) : (
         items.map((item) => (
           <label key={item.id} className="flex items-center gap-2 rounded-md px-1 py-1 text-xs">
