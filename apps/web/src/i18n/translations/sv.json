@@ -3552,7 +3552,7 @@
   "c710ee112651e1dd": "Summary",
   "03cbef5cc1f00a1e": "Delete {team}?",
   "2a6141f7bdd52fd8": "This deletes the team with its agents, tasks and todos, messages and workflow links. You can undo this for 1 hour. After that the team is deleted permanently.",
-  "3a88af7e217304c2": "Also delete the members' sessions (their chats and tool calls). Their git branches and worktrees are kept.",
+  "9b284773a96ed879": "Also delete the members' sessions (their chats and tool calls). Their git branches are kept; clean worktrees are removed when the undo hour ends.",
   "d94af21398a0ba7b": "Delete team",
   "7fba2d8e91290f74": "Manager mode: {mode}",
   "6abc5a6037a81917": "Manager mode",

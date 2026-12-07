@@ -7,6 +7,7 @@ import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 
 import { m } from "~/i18n/messages";
 import { newMessageId, newThreadId } from "~/lib/utils";
+import { useQuietThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
 import { vcsEnvironment } from "~/state/vcs";
@@ -48,10 +49,18 @@ import {
   isAgentInDeletedGroup,
   isGroupDeleted,
   purgeDeletedGroups,
+  purgedMemberSessions,
   purgedSessionThreadIds,
   restoreGroup,
   softDeleteGroup,
 } from "./teamDeletion";
+import {
+  removePurgedMemberWorktrees,
+  resolvePurgedMemberWorktreeTargets,
+  type PurgedMemberSession,
+  type PurgedMemberWorktreeTarget,
+  WORKTREE_RELEASE_RETRY_MS,
+} from "./teamDeletionWorktrees";
 import {
   finalizeGroupRequests,
   chainAbove,
@@ -204,6 +213,88 @@ export function useAgentsWorkspace(input: {
       ...(saved.message === null ? {} : { description: saved.message }),
     });
   }, []);
+  // A permanent team delete removes its members' worktrees. Capture the sessions before the purge
+  // drops their agents, then wait for the thread shells that carry each worktree path.
+  const threadShells = useQuietThreadShells();
+  const threadShellsRef = useRef(threadShells);
+  const pendingPurgedWorktrees = useRef(new Map<string, PurgedMemberSession>());
+  const purgedWorktreeGroups = useRef(new Map<string, WorkspaceGroup>());
+  const flushPurgedMemberWorktrees = useCallback(() => {
+    if (hookInput.isGitRepo !== true) return;
+    const pending = pendingPurgedWorktrees.current;
+    const resolved: PurgedMemberSession[] = [];
+    for (const [threadId, session] of pending) {
+      const shell = threadShellsRef.current.find(
+        (candidate) =>
+          candidate.environmentId === hookInput.environmentId && candidate.id === threadId,
+      );
+      // The shell is still loading: try again when it arrives.
+      if (shell === undefined) continue;
+      pending.delete(threadId);
+      resolved.push(session);
+    }
+    if (resolved.length === 0) return;
+    const targets = resolvePurgedMemberWorktreeTargets(
+      { groups: [...purgedWorktreeGroups.current.values()] },
+      resolved,
+      threadShellsRef.current
+        .filter((shell) => shell.environmentId === hookInput.environmentId)
+        .map((shell) => ({ id: shell.id, worktreePath: shell.worktreePath ?? null })),
+      hookInput.workspaceRoot,
+    );
+    if (targets.length === 0) return;
+    const environmentId = hookInput.environmentId as never;
+    const attempt = async (target: PurgedMemberWorktreeTarget): Promise<boolean> => {
+      for (let index = 0; ; index += 1) {
+        if (index > 0) {
+          const delay = WORKTREE_RELEASE_RETRY_MS[index - 1];
+          if (delay === undefined) return false;
+          await new Promise<void>((resolve) => setTimeout(resolve, delay));
+        }
+        const removed = await removeWorktreeRef.current({
+          environmentId,
+          input: { cwd: hookInput.workspaceRoot, path: target.path, force: false },
+        });
+        if (removed._tag === "Success") return true;
+      }
+    };
+    void removePurgedMemberWorktrees({
+      targets,
+      remove: attempt,
+      onRemoved: async (target) => {
+        await updateThreadMetadataRef.current({
+          environmentId,
+          input: { threadId: target.threadId as never, worktreePath: null, branch: null },
+        });
+      },
+      onKept: (target) => {
+        toastManager.add({
+          type: "error",
+          title: m("Kept {name}'s worktree", { name: target.agentName }),
+          description: m("It has uncommitted changes or is still in use. Its branch is kept."),
+        });
+      },
+    });
+  }, [hookInput.environmentId, hookInput.isGitRepo, hookInput.workspaceRoot]);
+  const capturePurgedMemberSessions = useCallback(
+    (current: AgentsWorkspaceState, now: number) => {
+      const sessions = purgedMemberSessions(current, now);
+      if (sessions.length === 0) return;
+      for (const session of sessions) {
+        pendingPurgedWorktrees.current.set(session.threadId, session);
+        const group = current.groups.find((candidate) => candidate.id === session.groupId);
+        if (group !== undefined) purgedWorktreeGroups.current.set(group.id, group);
+      }
+      flushPurgedMemberWorktrees();
+    },
+    [flushPurgedMemberWorktrees],
+  );
+  // Thread shells arrive after the workspace document, so a purge captured earlier runs then.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows server-owned thread shells
+  useEffect(() => {
+    threadShellsRef.current = threadShells;
+    flushPurgedMemberWorktrees();
+  }, [flushPurgedMemberWorktrees, threadShells]);
   // A long-lived team keeps its recent history, not every task and message it ever made.
   // oxlint-disable react/set-state-in-effect, react/exhaustive-effect-dependencies -- retention trims over-cap state, then the next run is a no-op
   useEffect(() => {
@@ -249,6 +340,8 @@ export function useAgentsWorkspace(input: {
   const updateThreadMetadataRef = useRef(updateThreadMetadata);
   const createWorktree = useAtomCommand(vcsEnvironment.createWorktree, { reportFailure: false });
   const createWorktreeRef = useRef(createWorktree);
+  const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, { reportFailure: false });
+  const removeWorktreeRef = useRef(removeWorktree);
   const createRef = useAtomCommand(vcsEnvironment.createRef, { reportFailure: false });
   const createRefRef = useRef(createRef);
   const readStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
@@ -268,8 +361,11 @@ export function useAgentsWorkspace(input: {
     deleteThreadRef.current = deleteThread;
     resumeThreadQueueRef.current = resumeThreadQueue;
     cancelQueuedRunRef.current = cancelQueuedRun;
+    // oxlint-disable-next-line react/immutability -- keeps the latest command for a stable callback
     updateThreadMetadataRef.current = updateThreadMetadata;
     createWorktreeRef.current = createWorktree;
+    // oxlint-disable-next-line react/immutability -- keeps the latest command for a stable callback
+    removeWorktreeRef.current = removeWorktree;
     createRefRef.current = createRef;
     readStatusRef.current = readStatus;
   });
@@ -474,6 +570,9 @@ export function useAgentsWorkspace(input: {
         if (parsed !== null) {
           const now = Date.now();
           deleteExpiredSessions(parsed, now);
+          if (stateRef.current === initialState.current) {
+            capturePurgedMemberSessions(parsed, now);
+          }
           const ready = purgeDeletedGroups(parsed, now);
           setState((current) =>
             current === initialState.current ? newerWorkspace(current, ready) : current,
@@ -496,7 +595,13 @@ export function useAgentsWorkspace(input: {
     return () => {
       cancelled = true;
     };
-  }, [deleteExpiredSessions, input.environmentId, input.projectId, reportBackgroundSave]);
+  }, [
+    capturePurgedMemberSessions,
+    deleteExpiredSessions,
+    input.environmentId,
+    input.projectId,
+    reportBackgroundSave,
+  ]);
 
   // Persist after edits settle so progress ticks do not write on every frame. Every save goes
   // through, even while members work for an hour: skipping them lost a whole run when the app
@@ -765,12 +870,13 @@ export function useAgentsWorkspace(input: {
       () => {
         const now = Date.now();
         deleteExpiredSessions(stateRef.current, now);
+        capturePurgedMemberSessions(stateRef.current, now);
         setState((current) => purgeDeletedGroups(current, now));
       },
       Math.max(0, Math.min(...deadlines) - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [deleteExpiredSessions, state.groups]);
+  }, [capturePurgedMemberSessions, deleteExpiredSessions, state.groups]);
 
   const setViewport = useCallback((viewport: WorkspaceViewport) => {
     setState((current) => ({ ...current, viewport }));
