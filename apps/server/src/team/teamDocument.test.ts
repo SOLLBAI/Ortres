@@ -53,13 +53,17 @@ const group: TeamDocumentGroup = {
   ownerIsUser: false,
 };
 
-const worker = agent("w", "Worker", { parentId: "m" });
-const other = agent("o", "Other", { parentId: "m" });
+const worker = agent("w", "Worker", { parentId: "m", instructions: "Build the backend." });
+const other = agent("o", "Other", { parentId: "m", instructions: "Review the work." });
 
 const baseDoc = (overrides: Partial<TeamDocument> = {}): TeamDocument => ({
   version: 1,
   projectId: "project-1",
-  agents: [agent("m", "Manager", { role: "Manager", parentId: null }), worker, other],
+  agents: [
+    agent("m", "Manager", { role: "Manager", parentId: null, instructions: "Manage the team." }),
+    worker,
+    other,
+  ],
   edges: [
     { id: "e1", source: "m", target: "w", kind: "delegation", condition: "always" },
     { id: "e2", source: "m", target: "o", kind: "delegation", condition: "always" },
@@ -111,16 +115,24 @@ describe("team brief", () => {
     expect(brief.edges.map((edge) => edge.id)).toEqual(["e1", "e2"]);
     expect(brief.tasks.map((task) => task.id)).toEqual(["task-1"]);
     expect(brief.allowedContacts.m).toEqual(["w", "o"]);
-    expect(brief.allowedContacts.w).toEqual([]);
+    expect(brief.allowedContacts.w).toEqual(["m"]);
     expect(brief.workflowMermaid).toContain("Manager");
+    expect(brief.members.find((member) => member.id === "m")?.instructions).toBe(
+      "Manage the team.",
+    );
+    expect(brief.members.find((member) => member.id === "w")?.instructions).toBe(
+      "Build the backend.",
+    );
+    expect(brief.workflowNodeIds).toEqual({ m: "manager", w: "worker", o: "other" });
   });
 
   it("gives a member only itself, its tasks and the contacts it may reach", () => {
     const brief = buildMemberBrief({ doc: baseDoc(), group, memberId: "w" });
     expect(brief?.member.id).toBe("w");
+    expect(brief?.member.instructions).toBe("Build the backend.");
     expect(brief?.tasks.map((task) => task.id)).toEqual(["task-1"]);
-    expect(brief?.allowedContacts).toEqual({ w: [] });
-    expect(brief?.contacts).toEqual([]);
+    expect(brief?.allowedContacts).toEqual({ w: ["m"] });
+    expect(brief?.contacts.map((contact) => contact.id)).toEqual(["m"]);
   });
 });
 
@@ -194,7 +206,7 @@ describe("task plans", () => {
       group,
       callerMemberId: "w",
       goal: "Ship it",
-      plan: [{ key: "a", title: "A", assigneeId: "m", priority: "low" }],
+      plan: [{ key: "a", title: "A", assigneeId: "o", priority: "low" }],
       at,
     });
     expect(memberPlan.ok).toBe(false);

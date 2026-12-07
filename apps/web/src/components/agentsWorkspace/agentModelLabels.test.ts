@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderOption } from "./agentForm";
 import {
+  agentHarnessLabel,
   modelLabelForSlug,
   modelOptionLabel,
   modelOptionSearchText,
@@ -52,5 +53,17 @@ describe("agent model labels", () => {
   it("falls back for a legacy slug that left the catalog", () => {
     expect(modelLabelForSlug(providers, "1", "retired/model-1")).toBe("retired/model-1");
     expect(modelLabelForSlug(providers, "missing", "")).toBe("");
+  });
+});
+
+describe("agentHarnessLabel", () => {
+  it("uses the provider's label so team rows match the standalone agent", () => {
+    expect(agentHarnessLabel({ providerLabel: "Cline", harness: "ACP" })).toBe("Cline");
+    expect(agentHarnessLabel({ providerLabel: " Codex ", harness: "ACP" })).toBe("Codex");
+  });
+
+  it("falls back to the stored harness when there is no provider label", () => {
+    expect(agentHarnessLabel({ providerLabel: "  ", harness: "Kilo Code" })).toBe("Kilo Code");
+    expect(agentHarnessLabel({ providerLabel: "", harness: "" })).toBe("");
   });
 });

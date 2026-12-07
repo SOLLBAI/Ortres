@@ -65,3 +65,6 @@ export async function removePurgedMemberWorktrees(input: {
     else input.onKept(target);
   }
 }
+
+/** Waits before retrying a worktree that is still in use (an editor or process holds it). */
+export const WORKTREE_RELEASE_RETRY_MS: ReadonlyArray<number> = [30_000, 120_000, 600_000];

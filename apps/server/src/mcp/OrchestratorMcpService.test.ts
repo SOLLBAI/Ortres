@@ -5432,6 +5432,62 @@ describe("OrchestratorMcpService thread lookup", () => {
       );
     }),
   );
+
+  it.effect("surfaces a launched thread's pending question instead of a plain timeout", () =>
+    Effect.gen(function* () {
+      const sent = yield* Ref.make(0);
+      const callerId = ThreadId.make("thread:wait-caller");
+      const runId = RunId.make("run:wait-launched");
+      const targetProjection = {
+        ...idleThreadProjection(launched),
+        runs: [
+          {
+            id: runId,
+            ordinal: 1,
+            status: "waiting",
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      return yield* Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* mcp.waitForThread(
+          {
+            ...client,
+            thread: {
+              threadId: callerId,
+              providerSessionId: "provider-session:wait-launched",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+          },
+          { threadId: launched.id },
+        );
+        assert.isTrue(result.timedOut);
+        assert.isTrue(result.needsInput);
+        assert.deepStrictEqual(result.pendingRequestIds, ["runtime-request:q1"]);
+        assert.notProperty(result, "next");
+      }).pipe(
+        Effect.provide(
+          service([launched], sent, {
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === callerId
+                  ? idleThreadProjection(liveThreadShell(callerId))
+                  : targetProjection,
+              ),
+            getProjectThreadRecords: () => Effect.succeed(targetProjection),
+            waitForThread: () =>
+              Effect.succeed({
+                threadId: launched.id,
+                run: targetProjection.runs[0]!,
+                timedOut: true,
+                needsInput: true,
+                pendingRequestIds: ["runtime-request:q1"],
+              }),
+          }),
+        ),
+      );
+    }),
+  );
 });
 
 describe("OrchestratorMcpService thread list", () => {

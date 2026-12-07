@@ -102,6 +102,35 @@ describe("buildTeamFromDraft", () => {
     expect(created.mcpServers).toEqual([]);
   });
 
+  it("places the manager and every member at a distinct canvas position", () => {
+    const deputy = harness("Coordinator", 0);
+    const backend = harness("Backend", 1);
+    const frontend = harness("Frontend", 2);
+    const team = buildTeamFromDraft(
+      draft({ members: [deputy, backend, frontend], deputyKey: deputy.key }),
+      [],
+    )!;
+    const manager = team.agents.find((agent) => agent.id === team.deputyId)!;
+    const members = team.agents.filter((agent) => agent.id !== team.deputyId);
+    expect(members).toHaveLength(2);
+    for (const member of members) {
+      expect(member.x).toBeGreaterThan(manager.x);
+    }
+    const positions = new Set(team.agents.map((agent) => `${agent.x}:${agent.y}`));
+    expect(positions.size).toBe(team.agents.length);
+  });
+
+  it("starts a new team below existing work instead of on top of it", () => {
+    const existing = { ...createAgent({ name: "Reviewer" }), x: 40, y: 510 };
+    const deputy = harness("Coordinator", 0);
+    const team = buildTeamFromDraft(draft({ members: [deputy], deputyKey: deputy.key }), [
+      existing,
+    ])!;
+    for (const agent of team.agents) {
+      expect(agent.y).toBeGreaterThan(existing.y);
+    }
+  });
+
   it("refuses to build a team without a deputy", () => {
     expect(buildTeamFromDraft(draft(), [])).toBeNull();
   });

@@ -58,7 +58,7 @@ export function normalizeRouteScope(pathname: string): string {
 /** Fixed first segments of the chat surface; a two-segment route is also chat (environment/thread). */
 const CHAT_ROUTE_PREFIXES = ["/threads", "/draft", "/linked", "/projects"];
 
-function isChatPathname(pathname: string): boolean {
+export function isChatPathname(pathname: string): boolean {
   const clean = pathname.replace(/\/$/, "") || "/";
   if (clean === "/" || clean === "/new") return true;
   if (CHAT_ROUTE_PREFIXES.some((prefix) => clean === prefix || clean.startsWith(`${prefix}/`))) {

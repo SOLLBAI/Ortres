@@ -10,11 +10,26 @@ import { useThreadProjection } from "~/state/entities";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 import { Button } from "../ui/button";
 import type { AgentModelChange } from "./agentModelLock";
+import { modelOptionTriggerLabel } from "./agentModelLabels";
 import type { AgentModelOption } from "./agentForm";
 import { MemberRequests } from "./MemberRequests";
 import { ModelPicker } from "./ModelPicker";
 import type { AgentStatus } from "./types";
 import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
+
+/**
+ * The picker's friendly label for a stored slug. The catalog carries the model's real name
+ * (`Tokenrouter1/…`); an agent may outlive its catalog entry, so an unknown slug falls back to
+ * the chat page's formatted name instead of rendering the raw stored value.
+ */
+function sessionModelLabel(models: ReadonlyArray<AgentModelOption | string>, slug: string): string {
+  const model = models.find((candidate) =>
+    typeof candidate === "string" ? candidate === slug : candidate.slug === slug,
+  );
+  return model === undefined || typeof model === "string"
+    ? formatModelSlugName(slug)
+    : modelOptionTriggerLabel(model);
+}
 
 const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
 const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
@@ -88,7 +103,7 @@ export function TeamSessionPane({
             models={models}
             value={agent.model}
             disabled={modelLocked}
-            formatLabel={formatModelSlugName}
+            formatLabel={(slug) => sessionModelLabel(models, slug)}
             onChange={changeModel}
             ariaLabel={gt("Model")}
           />
