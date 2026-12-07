@@ -183,17 +183,14 @@ function CreateTaskDialog({
     priority: TaskPriority;
     phase: TaskPhase;
     assignedAgent: string;
-    status: TaskStatus;
   }) => void;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [phase, setPhase] = useState<TaskPhase>("implementation");
   const [agent, setAgent] = useState("");
-  const [status, setStatus] = useState<TaskStatus>("todo");
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
@@ -253,21 +250,6 @@ function CreateTaskDialog({
               value={agent}
               onValueChange={setAgent}
             />
-            <Select
-              value={status}
-              onValueChange={(value) => value && setStatus(value as TaskStatus)}
-            >
-              <SelectTrigger>
-                <SelectValue>{status}</SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {COLUMNS.map((column) => (
-                  <SelectItem key={column.status} value={column.status}>
-                    {messages(column.label)}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
           </div>
         </div>
         <DialogFooter>
@@ -284,7 +266,6 @@ function CreateTaskDialog({
                 priority,
                 phase,
                 assignedAgent: agent.trim(),
-                status,
               })
             }
           >
@@ -595,7 +576,6 @@ function ProjectTasksContent({
     priority: TaskPriority;
     phase: TaskPhase;
     assignedAgent: string;
-    status: TaskStatus;
   }) => {
     setBusy(true);
     const result = await createTask({
@@ -606,7 +586,6 @@ function ProjectTasksContent({
         ...(input.description.length === 0 ? {} : { description: input.description }),
         priority: input.priority,
         phase: input.phase,
-        status: input.status,
         ...(input.assignedAgent.length === 0 ? {} : { assignedAgent: input.assignedAgent }),
       },
     });

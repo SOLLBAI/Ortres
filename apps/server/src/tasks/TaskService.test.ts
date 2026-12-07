@@ -183,4 +183,89 @@ it.layer(layer)("TaskService parent links", (it) => {
       assert.strictEqual(cleared.task.rollup?.needsDecision, false);
     }),
   );
+
+  it.effect("creation keeps parts in the parent's project and follows the status rules", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const project = ProjectId.make("project-create");
+      const otherProject = ProjectId.make("project-other");
+      const refusal = <A>(effect: Effect.Effect<A, TaskError>) =>
+        Effect.flip(effect).pipe(Effect.map((error) => error.message));
+
+      const parent = yield* tasks.create({
+        id: TaskId.make("backlog-create"),
+        projectId: project,
+        title: "Backlog in project 1",
+        requiresConfirmation: true,
+      });
+      assert.strictEqual(
+        yield* refusal(
+          tasks.create({
+            projectId: otherProject,
+            title: "Part from project 2",
+            parentTaskId: parent.task.id,
+          }),
+        ),
+        "That parent task belongs to another project.",
+      );
+      const stray = yield* tasks.create({
+        id: TaskId.make("stray"),
+        projectId: otherProject,
+        title: "Project 2 task",
+      });
+      assert.strictEqual(
+        yield* refusal(tasks.update({ id: stray.task.id, parentTaskId: parent.task.id })),
+        "That parent task belongs to another project.",
+      );
+
+      const agent = { type: "agent" } as const;
+      assert.strictEqual(
+        yield* refusal(
+          tasks.create({
+            projectId: project,
+            title: "Done at once",
+            status: "done",
+            requiresConfirmation: true,
+            actor: agent,
+          }),
+        ),
+        "This task is waiting for the user to confirm it.",
+      );
+      assert.strictEqual(
+        yield* refusal(
+          tasks.create({ projectId: project, title: "Blocked", status: "blocked", actor: agent }),
+        ),
+        "A blocked task needs a reason.",
+      );
+      assert.strictEqual(
+        yield* refusal(
+          tasks.create({ projectId: project, title: "Started by hand", status: "in_progress" }),
+        ),
+        "Only the agent working the task can move it to in progress.",
+      );
+      const board = yield* tasks.list({ projectId: project });
+      assert.deepStrictEqual(
+        board.tasks.map((task) => task.title),
+        ["Backlog in project 1"],
+      );
+
+      const started = yield* tasks.create({
+        projectId: project,
+        title: "Started",
+        status: "in_progress",
+        actor: agent,
+      });
+      assert.strictEqual(started.task.status, "in_progress");
+      assert.isDefined(started.task.startedAt);
+      const finished = yield* tasks.create({
+        projectId: project,
+        title: "Finished",
+        status: "done",
+        actor: agent,
+      });
+      assert.strictEqual(finished.task.status, "done");
+      assert.isDefined(finished.task.completedAt);
+    }),
+  );
 });

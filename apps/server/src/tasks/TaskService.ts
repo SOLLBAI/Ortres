@@ -629,6 +629,9 @@ export const layer = Layer.effect(
         const parent = yield* findRow(parentTaskId);
         if (parent === null)
           return yield* taskError("That parent task no longer exists.", parentTaskId);
+        if (parent.project_id !== input.projectId) {
+          return yield* taskError("That parent task belongs to another project.", parentTaskId);
+        }
         const parentDepth = yield* depthBelow(parent);
         if (parentDepth + 1 >= MAX_TASK_DEPTH) {
           return yield* taskError("That would nest the subtasks too deeply.", parentTaskId);
@@ -640,7 +643,10 @@ export const layer = Layer.effect(
       const timestamp = yield* nowIso;
       const status = input.status ?? "todo";
 
-      yield* sql`INSERT INTO agent_tasks (
+      // A new task starts in To do and then moves like any other, so creating
+      // it in a later status cannot skip the lifecycle rules.
+      const insert = Effect.gen(function* () {
+        yield* sql`INSERT INTO agent_tasks (
         task_id, project_id, title, description, status, priority, phase, sort_index,
         parent_task_id, team_id, requires_confirmation, confirmed_at, needs_user,
         assigned_agent, thread_id, dependencies_json, artifacts_json, criteria_json,
@@ -648,7 +654,7 @@ export const layer = Layer.effect(
         scheduling_type, created_at, started_at, completed_at,
         updated_at, created_by_json, updated_by_json
       ) VALUES (
-        ${id}, ${input.projectId}, ${input.title}, ${input.description ?? ""}, ${status},
+        ${id}, ${input.projectId}, ${input.title}, ${input.description ?? ""}, ${"todo"},
         ${input.priority ?? "medium"}, ${input.phase ?? "unscheduled"}, ${input.sortIndex ?? 0},
         ${parentTaskId ?? null}, ${input.teamId ?? null},
         ${input.requiresConfirmation === true ? 1 : 0}, ${null},
@@ -658,22 +664,25 @@ export const layer = Layer.effect(
         '', ${null}, ${input.dueAt ?? null},
         ${input.scheduledStart ?? null}, ${input.scheduledEnd ?? null},
         ${input.timezone ?? null}, ${input.schedulingType ?? "unscheduled"}, ${timestamp},
-        ${status === "in_progress" ? timestamp : null}, ${null}, ${timestamp},
+        ${null}, ${null}, ${timestamp},
         ${encodeJson(actor)}, ${encodeJson(actor)}
       )`;
 
-      for (const dependencyId of input.dependencies ?? []) {
-        yield* sql`
+        for (const dependencyId of input.dependencies ?? []) {
+          yield* sql`
           INSERT OR IGNORE INTO agent_task_dependencies (task_id, depends_on_task_id)
           VALUES (${id}, ${dependencyId})
         `;
-      }
+        }
 
-      yield* recordUpdate(id, { kind: "created", message: input.title, actor });
+        yield* recordUpdate(id, { kind: "created", message: input.title, actor });
+        if (status !== "todo") return yield* persistStatus(id, status, actor, {});
 
-      const task = yield* requireTask(id);
-      yield* notifyChanged;
-      return { task };
+        const task = yield* requireTask(id);
+        yield* notifyChanged;
+        return { task };
+      });
+      return yield* sql.withTransaction(insert);
     }, dieUnlessRefused);
 
     const update = Effect.fn("TaskService.update")(function* (input: TaskUpdateInput) {
@@ -698,6 +707,9 @@ export const layer = Layer.effect(
         const parent = yield* findRow(TaskId.make(parentTaskId));
         if (parent === null) {
           return yield* taskError("That parent task no longer exists.", input.id);
+        }
+        if (input.parentTaskId !== undefined && parent.project_id !== row.project_id) {
+          return yield* taskError("That parent task belongs to another project.", input.id);
         }
         if (parent.parent_task_id === row.task_id) {
           return yield* taskError("That would make the subtasks a loop.", input.id);
