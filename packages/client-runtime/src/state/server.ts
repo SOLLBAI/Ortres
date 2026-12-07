@@ -1879,6 +1879,22 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    removeAgentSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:remove-agent-skill",
+      tag: WS_METHODS.serverRemoveAgentSkill,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    updateAgentSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:update-agent-skill",
+      tag: WS_METHODS.serverUpdateAgentSkill,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     listMarketplace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:marketplace:list",
       tag: WS_METHODS.marketplaceList,

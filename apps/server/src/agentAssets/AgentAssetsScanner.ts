@@ -16,7 +16,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { importLibrarySkill, librarySkillsDirectory } from "./SkillLibrary.ts";
+import {
+  importLibrarySkill,
+  librarySkillsDirectory,
+  listLibrarySkills,
+  removeLibrarySkill,
+} from "./SkillLibrary.ts";
 
 const SKILL_FILE_NAME = "SKILL.md";
 const MAX_NAME_LENGTH = 200;
@@ -262,6 +267,13 @@ export class AgentAssetsScanner extends Context.Service<
     readonly installSkill: (
       directory: string,
     ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
+    /** Removes a library skill by the folder name the scan reported as its slug. */
+    readonly removeSkill: (slug: string) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
+    /** Replaces a library skill with the contents of another offered skill folder. */
+    readonly updateSkill: (
+      slug: string,
+      directory: string,
+    ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
   }
 >()("t3/agentAssets/AgentAssetsScanner") {}
 
@@ -336,7 +348,80 @@ export function makeLayer(
         });
         return yield* scan();
       });
-      return { scan, installSkill };
+      const findLibrarySkill = (slug: string) =>
+        Effect.promise(async () => {
+          const skills = await listLibrarySkills(dataDirectory);
+          return skills.find((skill) => skill.name === slug) ?? null;
+        });
+      const removeSkill = Effect.fn("AgentAssetsScanner.removeSkill")(function* (slug: string) {
+        const skill = yield* findLibrarySkill(slug);
+        if (skill === null) {
+          return yield* new AgentAssetsError({
+            detail: `No skill named ${slug} is in the app library. Refresh and try again.`,
+          });
+        }
+        const removed = yield* Effect.promise(() =>
+          removeLibrarySkill({
+            baseDirectory: dataDirectory,
+            name: skill.name,
+            exactName: true,
+          }),
+        );
+        if (!removed) {
+          return yield* new AgentAssetsError({
+            detail: `Could not remove ${slug} from the app library.`,
+          });
+        }
+        return yield* scan();
+      });
+      const updateSkill = Effect.fn("AgentAssetsScanner.updateSkill")(function* (
+        slug: string,
+        directory: string,
+      ) {
+        const skill = yield* findLibrarySkill(slug);
+        if (skill === null) {
+          return yield* new AgentAssetsError({
+            detail: `No skill named ${slug} is in the app library. Refresh and try again.`,
+          });
+        }
+        const sourceDirectory = NodePath.resolve(directory);
+        if (normalizedPath(sourceDirectory) === normalizedPath(skill.directory)) {
+          return yield* new AgentAssetsError({
+            detail: "That is the library copy itself. Choose the updated skill folder instead.",
+          });
+        }
+        const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
+        const offered = yield* Effect.promise(() =>
+          isOfferedSkillDirectory({
+            directory: sourceDirectory,
+            libraryDirectory: librarySkillsDirectory(dataDirectory),
+            projectRoots: projects.map((project) => project.workspaceRoot),
+          }),
+        );
+        if (!offered) {
+          return yield* new AgentAssetsError({
+            detail:
+              "That folder was not offered by this environment. Choose a skill from a registered project or the app library.",
+          });
+        }
+        yield* Effect.tryPromise({
+          try: async () => {
+            await importLibrarySkill({
+              baseDirectory: dataDirectory,
+              sourceDirectory,
+              name: skill.name,
+              force: true,
+              exactName: true,
+            });
+          },
+          catch: (cause) =>
+            new AgentAssetsError({
+              detail: cause instanceof Error ? cause.message : String(cause),
+            }),
+        });
+        return yield* scan();
+      });
+      return { scan, installSkill, removeSkill, updateSkill };
     }),
   ).pipe(Layer.orDie);
 }

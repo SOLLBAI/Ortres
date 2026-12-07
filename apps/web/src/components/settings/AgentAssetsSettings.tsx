@@ -8,7 +8,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { msg, T, useGT } from "gt-react";
-import { FolderPlusIcon, PuzzleIcon, ServerIcon } from "lucide-react";
+import { FolderPlusIcon, PuzzleIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 
 import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
@@ -54,7 +54,20 @@ function OriginBadge({ origin, source }: { origin: string | undefined; source: s
   );
 }
 
-function SkillRow({ skill }: { skill: AgentAssetSkill }) {
+function SkillRow({
+  skill,
+  busy,
+  canUpdate,
+  onUpdate,
+  onRemove,
+}: {
+  skill: AgentAssetSkill;
+  busy: boolean;
+  canUpdate: boolean;
+  onUpdate: (skill: AgentAssetSkill) => void;
+  onRemove: (skill: AgentAssetSkill) => void;
+}) {
+  const isLibrary = skill.origin !== "project";
   return (
     <div className="flex items-start gap-3 px-3 py-2.5 sm:px-4">
       <AssetIcon>
@@ -73,6 +86,26 @@ function SkillRow({ skill }: { skill: AgentAssetSkill }) {
         )}
         <AssetPath>{skill.directory}</AssetPath>
       </div>
+      {isLibrary ? (
+        <div className="flex shrink-0 items-center gap-1">
+          {busy ? <Spinner className="size-3.5" /> : null}
+          {canUpdate ? (
+            <Button size="xs" variant="outline" disabled={busy} onClick={() => onUpdate(skill)}>
+              <RefreshCwIcon className="mx-1 size-3" />
+              <T>Update</T>
+            </Button>
+          ) : null}
+          <Button
+            size="xs"
+            variant="ghost-destructive"
+            disabled={busy}
+            onClick={() => onRemove(skill)}
+          >
+            <Trash2Icon className="mx-1 size-3" />
+            <T>Remove</T>
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -163,6 +196,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
   );
   const [scan, setScan] = useState<ScanState>({ status: "scanning" });
   const [importing, setImporting] = useState(false);
+  const [busySkill, setBusySkill] = useState<string | null>(null);
   const api = readLocalApi();
   const canImport = api !== undefined;
 
@@ -230,6 +264,66 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
     });
   };
 
+  const updateSkill = async (skill: AgentAssetSkill) => {
+    if (environmentId === null || api === undefined) return;
+    const directory = await api.dialogs.pickFolder({ targetEnvironmentId: environmentId });
+    if (directory === null) return;
+    setBusySkill(skill.directory);
+    const response = await runAtomCommand(
+      registry,
+      serverEnvironment.updateAgentSkill,
+      { environmentId, input: { slug: skill.slug, directory } },
+      { label: "update agent skill", reportFailure: false, reportDefect: true },
+    );
+    setBusySkill(null);
+    if (response._tag === "Success") {
+      setScan({ status: "done", result: response.value });
+      toastManager.add({
+        type: "success",
+        title: gt("Updated {name}", { name: skill.name }),
+      });
+      return;
+    }
+    const error = squashAtomCommandFailure(response);
+    const message = error instanceof Error ? error.message : "";
+    toastManager.add({
+      type: "error",
+      title: gt("Could not update skill"),
+      description: message.includes("Unknown request tag")
+        ? m(RESTART_REQUIRED_MESSAGE)
+        : message || gt("The update failed."),
+    });
+  };
+
+  const removeSkill = async (skill: AgentAssetSkill) => {
+    if (environmentId === null) return;
+    setBusySkill(skill.directory);
+    const response = await runAtomCommand(
+      registry,
+      serverEnvironment.removeAgentSkill,
+      { environmentId, input: { slug: skill.slug } },
+      { label: "remove agent skill", reportFailure: false, reportDefect: true },
+    );
+    setBusySkill(null);
+    if (response._tag === "Success") {
+      setScan({ status: "done", result: response.value });
+      toastManager.add({
+        type: "success",
+        title: gt("Removed {name}", { name: skill.name }),
+      });
+      return;
+    }
+    const error = squashAtomCommandFailure(response);
+    const message = error instanceof Error ? error.message : "";
+    toastManager.add({
+      type: "error",
+      title: gt("Could not remove skill"),
+      description: message.includes("Unknown request tag")
+        ? m(RESTART_REQUIRED_MESSAGE)
+        : message || gt("The removal failed."),
+    });
+  };
+
   return (
     <>
       <SettingsSection
@@ -266,7 +360,14 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
           />
         ) : (
           result.skills.map((skill) => (
-            <SkillRow key={`${skill.directory}:${skill.slug}`} skill={skill} />
+            <SkillRow
+              key={`${skill.directory}:${skill.slug}`}
+              skill={skill}
+              busy={busySkill === skill.directory}
+              canUpdate={canImport}
+              onUpdate={(selected) => void updateSkill(selected)}
+              onRemove={(selected) => void removeSkill(selected)}
+            />
           ))
         )}
       </SettingsSection>

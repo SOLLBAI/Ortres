@@ -50,6 +50,36 @@ afterEach(async () => {
 const networkSpelling = (root: string) =>
   Effect.map(HostProcess.isWindows, (isWindows) => (isWindows ? `\\\\?\\${root}` : `//${root}`));
 
+function withScanner<A, E>(
+  homeDirectory: string,
+  dataDirectory: string,
+  knownWorkspaceRoots: ReadonlyArray<string>,
+  use: (scanner: AgentAssetsScanner.AgentAssetsScanner["Service"]) => Effect.Effect<A, E>,
+) {
+  return Effect.flatMap(AgentAssetsScanner.AgentAssetsScanner, use).pipe(
+    Effect.provide(
+      AgentAssetsScanner.makeLayer({ homeDirectory, dataDirectory }).pipe(
+        Layer.provide(
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            listShells: () =>
+              Effect.succeed(
+                knownWorkspaceRoots.map((workspaceRoot, index) => ({
+                  id: ProjectId.make(`project-${index + 1}`),
+                  title: `Project ${index + 1}`,
+                  workspaceRoot,
+                  defaultModelSelection: null,
+                  scripts: [],
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                })),
+              ),
+          }),
+        ),
+      ),
+    ),
+  );
+}
+
 describe("scanAgentAssets", () => {
   it("lists only the app library's skills", async () => {
     const home = await makeRoot();
@@ -225,29 +255,8 @@ describe("AgentAssetsScanner.installSkill", () => {
     knownWorkspaceRoots: ReadonlyArray<string>,
     directory: string,
   ) =>
-    Effect.flatMap(AgentAssetsScanner.AgentAssetsScanner, (scanner) =>
+    withScanner(homeDirectory, dataDirectory, knownWorkspaceRoots, (scanner) =>
       scanner.installSkill(directory),
-    ).pipe(
-      Effect.provide(
-        AgentAssetsScanner.makeLayer({ homeDirectory, dataDirectory }).pipe(
-          Layer.provide(
-            Layer.mock(ProjectStore.ProjectStoreV2)({
-              listShells: () =>
-                Effect.succeed(
-                  knownWorkspaceRoots.map((workspaceRoot, index) => ({
-                    id: ProjectId.make(`project-${index + 1}`),
-                    title: `Project ${index + 1}`,
-                    workspaceRoot,
-                    defaultModelSelection: null,
-                    scripts: [],
-                    createdAt: "2026-01-01T00:00:00.000Z",
-                    updatedAt: "2026-01-01T00:00:00.000Z",
-                  })),
-                ),
-            }),
-          ),
-        ),
-      ),
     );
 
   it.effect("installs a skill the scanner reported for a registered project", () =>
@@ -323,6 +332,88 @@ describe("AgentAssetsScanner.installSkill", () => {
       );
 
       const error = yield* install(home, dataDirectory, [project], skill).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(AgentAssetsError);
+    }),
+  );
+});
+
+describe("AgentAssetsScanner.removeSkill", () => {
+  it.effect("removes a library skill by the slug the scan reports", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const skillsDirectory = NodePath.join(project, ".claude");
+      yield* Effect.promise(() => writeSkill(skillsDirectory, "alpha", "Alpha"));
+      const installed = yield* withScanner(home, dataDirectory, [project], (scanner) =>
+        scanner.installSkill(NodePath.join(skillsDirectory, "skills", "alpha")),
+      );
+      expect(installed.skills.map((skill) => skill.slug)).toContain("alpha");
+
+      const result = yield* withScanner(home, dataDirectory, [project], (scanner) =>
+        scanner.removeSkill("alpha"),
+      );
+
+      expect(result.skills.map((skill) => skill.slug)).not.toContain("alpha");
+      expect(yield* Effect.promise(() => listLibrarySkills(dataDirectory))).toEqual([]);
+    }),
+  );
+
+  it.effect("fails when the slug is not in the library", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+
+      const error = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.removeSkill("missing"),
+      ).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(AgentAssetsError);
+    }),
+  );
+});
+
+describe("AgentAssetsScanner.updateSkill", () => {
+  it.effect("replaces a library skill with an edited project folder", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const skillsDirectory = NodePath.join(project, ".claude");
+      yield* Effect.promise(() => writeSkill(skillsDirectory, "alpha", "Alpha", "First version"));
+      yield* withScanner(home, dataDirectory, [project], (scanner) =>
+        scanner.installSkill(NodePath.join(skillsDirectory, "skills", "alpha")),
+      );
+
+      yield* Effect.promise(() => writeSkill(skillsDirectory, "alpha", "Alpha", "Second version"));
+      const result = yield* withScanner(home, dataDirectory, [project], (scanner) =>
+        scanner.updateSkill("alpha", NodePath.join(skillsDirectory, "skills", "alpha")),
+      );
+
+      const updated = result.skills.find((skill) => skill.slug === "alpha");
+      expect(updated?.description).toBe("Second version");
+      const library = yield* Effect.promise(() => listLibrarySkills(dataDirectory));
+      expect(library.map((skill) => skill.name)).toEqual(["alpha"]);
+      expect(
+        yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.join(library[0]!.directory, "SKILL.md"), "utf8"),
+        ),
+      ).toContain("Second version");
+    }),
+  );
+
+  it.effect("refuses an unknown slug", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const skillsDirectory = NodePath.join(project, ".claude");
+      yield* Effect.promise(() => writeSkill(skillsDirectory, "alpha", "Alpha"));
+
+      const error = yield* withScanner(home, dataDirectory, [project], (scanner) =>
+        scanner.updateSkill("missing", NodePath.join(skillsDirectory, "skills", "alpha")),
+      ).pipe(Effect.flip);
 
       expect(error).toBeInstanceOf(AgentAssetsError);
     }),

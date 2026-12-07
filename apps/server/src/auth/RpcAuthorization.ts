@@ -73,6 +73,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverDiscoverHarnesses]: AuthOrchestrationReadScope,
   [WS_METHODS.serverListAgentAssets]: AuthOrchestrationReadScope,
   [WS_METHODS.serverInstallAgentSkill]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverRemoveAgentSkill]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverUpdateAgentSkill]: AuthOrchestrationOperateScope,
   [WS_METHODS.marketplaceList]: AuthOrchestrationReadScope,
   [WS_METHODS.marketplaceInstall]: AuthOrchestrationOperateScope,
   [WS_METHODS.marketplaceConfigure]: AuthOrchestrationOperateScope,
