@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure, ProjectId, TrimmedNonEmptyString } from "@t3too
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as IssueService from "../../../issue/IssueService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
@@ -32,6 +33,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     TeamWorkspaceService.TeamWorkspaceService,
+    IssueService.IssueService,
   ],
 })
   .annotate(Tool.Title, "Hand a task to a team member")
@@ -40,7 +42,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 const TeamSilentTool = Tool.make("team_silent", {
   description:
@@ -60,7 +62,7 @@ const TeamSilentTool = Tool.make("team_silent", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 const queueDependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -112,14 +114,14 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
   success: QueueResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: queueDependencies,
+  dependencies: [...queueDependencies, IssueService.IssueService],
 })
   .annotate(Tool.Title, "Queue team tasks")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 const TeamQueueEditTool = Tool.make("team_queue_edit", {
   description:
@@ -142,7 +144,7 @@ const TeamQueueEditTool = Tool.make("team_queue_edit", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 const TeamQueueRemoveTool = Tool.make("team_queue_remove", {
   description:
@@ -160,7 +162,7 @@ const TeamQueueRemoveTool = Tool.make("team_queue_remove", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 const TeamQueueSendTool = Tool.make("team_queue_send", {
   description:
@@ -181,7 +183,7 @@ const TeamQueueSendTool = Tool.make("team_queue_send", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 const teamTarget = {
   projectId: Schema.optional(ProjectId).annotate({
@@ -215,6 +217,7 @@ const TeamMemberSummary = Schema.Struct({
   status: Schema.String,
   currentTask: Schema.optional(Schema.String),
   progress: Schema.optional(Schema.Number),
+  instructions: Schema.optional(Schema.String),
 });
 
 const TeamEdgeSummary = Schema.Struct({
@@ -290,6 +293,7 @@ const TeamContextResult = Schema.Struct({
   tasks: Schema.Array(TeamTaskSummary),
   todos: Schema.optional(Schema.Array(TeamTodoSummary)),
   workflowMermaid: Schema.optional(Schema.String),
+  workflowNodeIds: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   validationIssues: Schema.optional(Schema.Array(Schema.String)),
   constraints: Schema.optional(TeamConstraints),
   proposals: Schema.optional(Schema.Array(TeamProposalSummary)),
@@ -345,7 +349,7 @@ const TeamContextTool = Tool.make("t3_team_context", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 const TeamPlanTasksTool = Tool.make("t3_team_plan_tasks", {
   ...shared,
@@ -360,7 +364,7 @@ const TeamPlanTasksTool = Tool.make("t3_team_plan_tasks", {
 })
   .annotate(Tool.Title, "Plan team tasks")
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 const TeamWorkflowDesignTool = Tool.make("t3_team_workflow_design", {
   ...shared,
@@ -376,12 +380,12 @@ const TeamWorkflowDesignTool = Tool.make("t3_team_workflow_design", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
-const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
+export const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
   ...shared,
   description:
-    "Manager only: validate and apply a Mermaid workflow to the team in one step. Invalid code returns its issues and changes nothing. Valid code replaces the team's links atomically; a retry does not duplicate edges. When the team requires approval, the workflow is stored as a proposal for the user instead.",
+    "Manager only: validate and apply a Mermaid workflow to the team in one step. This replaces the team's links, and also sets each listed member's parent (who they report to), canvas position, and system prompt when the code carries a `%% prompt <member>: <text>` line; prompt changes replace what that member is told. Invalid code returns its issues and changes nothing. Valid code applies atomically; a retry does not duplicate edges. When the team requires approval, the workflow is stored as a proposal that shows the prompt and link changes for the user to approve. Applying waits while another team member works.",
   parameters: Schema.Struct({
     ...teamTarget,
     mermaid: TrimmedNonEmptyString,
@@ -390,7 +394,7 @@ const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
 })
   .annotate(Tool.Title, "Apply a team workflow")
   .annotate(Tool.Destructive, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
 export const TeamToolkit = Toolkit.make(
   TeamHandoffTool,

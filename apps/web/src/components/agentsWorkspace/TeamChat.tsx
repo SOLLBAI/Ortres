@@ -14,15 +14,14 @@ import {
   CheckIcon,
   ChevronRightIcon,
   ListChecksIcon,
-  PaperclipIcon,
   SendIcon,
   Undo2Icon,
   SmileIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
-import ChatMarkdown from "../ChatMarkdown";
+import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 
 import { detectComposerTrigger, type ComposerTrigger } from "../../composer-logic";
 import { clampComposerHeight, COMPOSER_MAX_HEIGHT_PX } from "./composerAutoSize";
@@ -39,16 +38,25 @@ import { useComposerMenuItems } from "../chat/useComposerMenuItems";
 import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
 import { extractMermaidBlock } from "./workflowMermaid";
 import { insertTeamCommand } from "./teamCommandInsertion";
+import { composerDraft, rememberComposerDraft } from "./composerDrafts";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import { MemberRequests } from "./MemberRequests";
+import { InterruptedMembersBar, type InterruptedMember } from "./InterruptedMembersBar";
 import { StopAllButton } from "./StopAllButton";
 import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
+import { agentHarnessLabel } from "./agentModelLabels";
+import {
+  handoffsBeforeAnswer,
+  linkMemberMentions,
+  memberMentionId,
+  splitMemberMentions,
+} from "./teamChatMentions";
 
 function formatTime(value: string): string {
   const date = new Date(value);
@@ -82,14 +90,16 @@ export function TeamChat({
   deputyMode,
   replyDelay,
   working,
+  interrupted,
   queue,
+  draftKey = "chat",
   hasOlder = false,
   onLoadOlder,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
   messages: ReadonlyArray<WorkspaceMessage>;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, preferredAgentId?: string) => void;
   onOpenTasks: () => void;
   onOpenAgent: (agentId: string) => void;
   /** A team member replied with a ```mermaid workflow; apply it to the team's canvas. */
@@ -136,6 +146,16 @@ export function TeamChat({
         readonly onOpen?: ((agentId: string) => void) | undefined;
       }
     | undefined;
+  /** Members whose runs were interrupted, each waiting for Continue; absent hides the bar. */
+  interrupted?:
+    | {
+        readonly members: ReadonlyArray<InterruptedMember>;
+        readonly onContinue: (requestIds: ReadonlyArray<string>) => void;
+        readonly onDismiss: (requestId: string) => void;
+      }
+    | undefined;
+  /** Keeps each conversation's unsent draft across tab switches and sessions. */
+  draftKey?: string;
   /** Tasks still waiting in the team's queue, with a shortcut to the Tasks tab. */
   queue?:
     | {
@@ -145,7 +165,9 @@ export function TeamChat({
     | undefined;
 }) {
   const gt = useGT();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => composerDraft(draftKey));
+  /** The member the mention picker chose, so two members with the same name still route apart. */
+  const [pickedMentionId, setPickedMentionId] = useState<string | null>(null);
   const stoppable = (working?.members ?? []).filter((member) => !member.stopping);
   // The "@…" typed at the caret; the member list follows it like a chat app's mention picker.
   const [typedMention, setTypedMention] = useState<{ start: number; query: string } | null>(null);
@@ -157,7 +179,6 @@ export function TeamChat({
   const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
   const commandListId = useId();
   const resolvedTheme = useRenderedAppearance();
-  const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Grow the draft box with its content up to the four-line cap, then scroll inside it.
@@ -170,17 +191,42 @@ export function TeamChat({
     input.style.overflowY = contentHeight > COMPOSER_MAX_HEIGHT_PX ? "auto" : "hidden";
   };
 
-  const mentionTarget = routeMention(draft, members, leader?.id ?? null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the draft lives in a store so an unmount keeps it
+  useEffect(() => {
+    rememberComposerDraft(draftKey, draft);
+  }, [draft, draftKey]);
+
+  const mentionTarget = routeMention(draft, members, leader?.id ?? null, pickedMentionId);
   const byId = new Map(members.map((member) => [member.id, member]));
   // Work stays in the agent session: the group only shows the request and its one final answer.
   // An agent's reply that only handed work out shows as its hand-off messages, not as a bubble.
-  const visibleMessages = messages.filter(
+  // A manager's answer shows after the hand-offs it made, so the chat ends with what it says.
+  const shownMessages = messages.filter(
     (message) =>
       isGroupVisibleMessage(message) &&
       (message.role !== "agent" ||
         message.kind === "task" ||
         withoutTaskBlocks(workspaceMessageText(message.text)).length > 0),
   );
+  const visibleMessages = handoffsBeforeAnswer(shownMessages);
+  // What came right before each message as it was sent, for quoting replies.
+  const sentAfter = new Map(
+    shownMessages.map((message, index) => [message.id, shownMessages[index - 1]?.id]),
+  );
+  // A member's @name shows as a tag, which opens that member.
+  const renderMention = (reference: ChatMarkdownContextReference) => {
+    const member = byId.get(memberMentionId(reference) ?? "");
+    if (member === undefined) return reference.label;
+    return (
+      <button
+        type="button"
+        className="font-medium text-info-foreground hover:underline"
+        onClick={() => onOpenAgent(member.id)}
+      >
+        {`@${member.name}`}
+      </button>
+    );
+  };
   const { attach: attachChatLog, ...chatScroll } = useChatScroll({
     count: visibleMessages.length,
     lastIsOwn: visibleMessages[visibleMessages.length - 1]?.role === "user",
@@ -266,11 +312,12 @@ export function TeamChat({
     if (readOnly) return;
     const text = draft.trim();
     if (text.length === 0) return;
-    onSendMessage(text);
+    onSendMessage(text, pickedMentionId ?? undefined);
     setDraft("");
     setCaret(0);
     setTypedMention(null);
     setMentionConflict(null);
+    setPickedMentionId(null);
     setCommandHighlightId(null);
     // Re-measure after the cleared draft renders so the box snaps back to one line.
     requestAnimationFrame(resizeComposer);
@@ -299,16 +346,19 @@ export function TeamChat({
     setTypedMention(next);
     if (next !== null) setHighlight(0);
     setMentionConflict(null);
-    const nextRoute = routeMention(text, members, null);
+    const nextRoute = routeMention(text, members, null, pickedMentionId);
     if (nextRoute.mention === null) {
+      setPickedMentionId(null);
       if (mentionTarget.mention !== null) onTaggedAgentChange?.(null);
     } else if (nextRoute.targetAgentId !== mentionTarget.targetAgentId) {
       onTaggedAgentChange?.(nextRoute.targetAgentId);
     }
+    // Editing away from the picked duplicate forgets the pick.
+    if (nextRoute.targetAgentId !== pickedMentionId) setPickedMentionId(null);
   };
 
   const insertMention = (member: WorkspaceAgent) => {
-    const active = routeMention(draft, members, null);
+    const active = routeMention(draft, members, null, pickedMentionId);
     if (active.mention !== null) {
       setMentionConflict(
         active.targetAgentId === member.id
@@ -331,6 +381,7 @@ export function TeamChat({
     setCaret(result.caret);
     setTypedMention(null);
     setMentionConflict(null);
+    setPickedMentionId(member.id);
     onTaggedAgentChange?.(member.id);
     requestAnimationFrame(() => {
       const input = inputRef.current;
@@ -407,16 +458,14 @@ export function TeamChat({
                   </Button>
                 </div>
               )}
-              {visibleMessages.slice(chatScroll.start).map((message, offset) => {
-                const index = chatScroll.start + offset;
+              {visibleMessages.slice(chatScroll.start).map((message) => {
                 const sender = message.senderId ? (byId.get(message.senderId) ?? null) : null;
                 const recipient = message.recipientId
                   ? (byId.get(message.recipientId) ?? null)
                   : null;
                 // Like a messenger, a reply quotes its message only when others came in between.
                 const repliedTo =
-                  message.replyToId === undefined ||
-                  visibleMessages[index - 1]?.id === message.replyToId
+                  message.replyToId === undefined || sentAfter.get(message.id) === message.replyToId
                     ? undefined
                     : messageById.get(message.replyToId);
                 if (message.role === "system") {
@@ -430,7 +479,7 @@ export function TeamChat({
                   return (
                     <div key={message.id} className="flex justify-end">
                       <div className="max-w-[78%]">
-                        <div className="rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
+                        <div className="whitespace-pre-wrap rounded-2xl rounded-br-sm bg-primary px-3 py-2 text-xs text-primary-foreground">
                           {message.kind === "task" ? (
                             <button
                               type="button"
@@ -444,7 +493,21 @@ export function TeamChat({
                               <ChevronRightIcon className="mt-0.5 size-3 shrink-0 opacity-70" />
                             </button>
                           ) : (
-                            workspaceMessageText(message.text)
+                            splitMemberMentions(workspaceMessageText(message.text), members).map(
+                              (part, partIndex) =>
+                                part.memberId === undefined ? (
+                                  part.text
+                                ) : (
+                                  <span
+                                    // Parts of one message never reorder.
+                                    // oxlint-disable-next-line react/no-array-index-key
+                                    key={partIndex}
+                                    className="rounded bg-primary-foreground/20 px-1 font-semibold"
+                                  >
+                                    {part.text}
+                                  </span>
+                                ),
+                            )
                           )}
                         </div>
                         <p className="mt-0.5 flex items-center justify-end gap-1.5 text-end text-4xs text-muted-foreground">
@@ -516,7 +579,7 @@ export function TeamChat({
                         {sender?.name ?? gt("Agent")}
                         {recipient === null ? null : (
                           // Who it is talking to, like a reply in a group chat.
-                          <span className="font-normal text-muted-foreground">
+                          <span className="font-normal text-info-foreground">
                             {" "}
                             {gt("→ @{name}", { name: recipient.name })}
                           </span>
@@ -530,7 +593,11 @@ export function TeamChat({
                       <div className="mt-0.5 min-w-0 rounded-2xl rounded-tl-sm border border-border bg-card px-3 py-2 text-xs">
                         {/* Answers come from real sessions in markdown; render them like the chat page. */}
                         <ChatMarkdown
-                          text={withoutTaskBlocks(workspaceMessageText(message.text))}
+                          text={linkMemberMentions(
+                            withoutTaskBlocks(workspaceMessageText(message.text)),
+                            members,
+                          )}
+                          renderContextReference={renderMention}
                           cwd={gitCwd}
                           environmentId={environmentId}
                           isStreaming={false}
@@ -628,6 +695,13 @@ export function TeamChat({
             </span>
           </button>
         )}
+        {interrupted === undefined || readOnly ? null : (
+          <InterruptedMembersBar
+            members={interrupted.members}
+            onContinue={interrupted.onContinue}
+            onDismiss={interrupted.onDismiss}
+          />
+        )}
         {working === undefined ? null : (
           <WorkingMembersBar
             working={working.members}
@@ -694,9 +768,7 @@ export function TeamChat({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{member.name}</span>
                   <span className="block truncate text-4xs text-muted-foreground">
-                    {[member.harness || member.providerLabel, member.model]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {[agentHarnessLabel(member), member.model].filter(Boolean).join(" · ")}
                   </span>
                 </span>
               </button>
@@ -713,25 +785,6 @@ export function TeamChat({
           <p className="mb-1 text-3xs text-destructive">{mentionConflict}</p>
         )}
         <div className="flex items-end gap-1 rounded-xl border border-border bg-background p-1.5 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring/40">
-          <Button
-            aria-label={gt("Attach a file")}
-            disabled={readOnly}
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => fileRef.current?.click()}
-          >
-            <PaperclipIcon className="size-4" />
-          </Button>
-          <input
-            ref={fileRef}
-            type="file"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file !== undefined) onSendMessage(gt("Attached {name}", { name: file.name }));
-              event.target.value = "";
-            }}
-          />
           <textarea
             ref={inputRef}
             rows={1}
@@ -745,6 +798,7 @@ export function TeamChat({
                 ? composerSuggestionOptionId(commandListId, activeCommandItemId)
                 : undefined
             }
+            aria-label={gt("Message team or @ one agent")}
             placeholder={readOnly ? gt("Read-only") : gt("Message team or @ one agent")}
             className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
             onChange={(event) => {
@@ -767,6 +821,13 @@ export function TeamChat({
               setCommandMenuDismissed(true);
             }}
             onKeyDown={(event) => {
+              // Enter commits an IME word (Vietnamese/CJK); it must not send or pick a mention.
+              if (
+                (event.key === "Enter" || event.key === "Tab") &&
+                (event.nativeEvent.isComposing || event.keyCode === 229)
+              ) {
+                return;
+              }
               if (pickerOpen) {
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                   event.preventDefault();

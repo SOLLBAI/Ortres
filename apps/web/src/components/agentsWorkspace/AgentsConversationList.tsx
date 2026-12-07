@@ -127,7 +127,7 @@ export function AgentsConversationList({
   };
 
   return (
-    <aside className="flex w-[300px] shrink-0 flex-col border-e border-border bg-background">
+    <aside className="flex w-full shrink-0 flex-col border-e border-border bg-background md:w-[300px]">
       <div className="space-y-2.5 border-b border-border p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">

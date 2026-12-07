@@ -70,11 +70,14 @@ export function CreateWorkspaceFrame({
   initialType,
   templateId,
   parentId,
+  groupId,
   agentId,
 }: {
   initialType: CreateKind | undefined;
   templateId: string | undefined;
   parentId: string | undefined;
+  /** Set when a team's menu opened the form: the new agent joins that team. */
+  groupId?: string | undefined;
   agentId?: string | undefined;
 }) {
   const gt = useGT();
@@ -87,24 +90,42 @@ export function CreateWorkspaceFrame({
       ? null
       : (workspace.state.agents.find((agent) => agent.id === agentId) ?? null);
   const template = findWorkspaceTemplate(templateId);
+  /** The team this form places the agent in: the menu's team, or the edited agent's team. */
+  const placementGroup =
+    groupId !== undefined
+      ? (visibleState.groups.find((group) => group.id === groupId) ?? null)
+      : editingAgent?.groupId != null
+        ? (visibleState.groups.find((group) => group.id === editingAgent.groupId) ?? null)
+        : null;
+  const isTeamPlacement = placementGroup !== null;
+  /** Parent options stay inside the agent's own world, so team members do not repeat by name. */
+  const parentCandidates = visibleState.agents.filter(
+    (candidate) =>
+      candidate.id !== editingAgent?.id &&
+      (placementGroup === null
+        ? candidate.groupId === null
+        : candidate.groupId === placementGroup.id),
+  );
   const initialKind: CreateKind =
     agentId !== undefined ? "agent" : (initialType ?? template?.kind ?? "agent");
-  const firstRole = template?.roles[0] ?? "Project Manager";
-  const firstTemplate = templateRole(firstRole);
+  const firstRole = template?.roles[0] ?? "";
+  const firstTemplate = template === null ? null : templateRole(firstRole);
   // The entry point decides the kind: "New agent" opens only the agent form, "New team" only the team form.
   const kind = initialKind;
   const [step, setStep] = useState<StepId>("basics");
+  const [nameTouched, setNameTouched] = useState(false);
+  const [triedNext, setTriedNext] = useState(false);
   const [draft, setDraft] = useState<AgentDraft>(() =>
     editingAgent !== null
       ? agentDraftFromAgent(editingAgent)
       : initialAgentDraft(providerOptions[0], {
           name: template?.kind === "agent" ? messages(template.name) : "",
           role: firstRole,
-          specialization: firstTemplate.specialization,
-          instructions: firstTemplate.instructions,
-          tools: firstTemplate.tools.join(", "),
+          specialization: firstTemplate?.specialization ?? "",
+          instructions: firstTemplate?.instructions ?? "",
+          tools: firstTemplate?.tools.join(", ") ?? "",
           color: template?.color ?? ROLE_COLORS[0]!,
-          parentId: parentId ?? "",
+          parentId: parentId ?? placementGroup?.deputyId ?? placementGroup?.leaderId ?? "",
         }),
   );
   const [description, setDescription] = useState("");
@@ -134,6 +155,8 @@ export function CreateWorkspaceFrame({
   // An existing agent may use a provider that is no longer connected; editing only needs a name.
   const issues =
     editingAgent === null ? validationIssues : validationIssues.filter((issue) => issue === "name");
+  // No red field on open: the name error waits for a blur or an attempt to leave Basics.
+  const showNameError = issues.includes("name") && (nameTouched || triedNext);
   const selectedProvider = providerOptions.find((option) => option.id === draft.providerInstanceId);
   const providerHasNoModels =
     selectedProvider !== undefined && selectedProvider.models.length === 0;
@@ -242,6 +265,10 @@ export function CreateWorkspaceFrame({
         return;
       }
       agent = buildAgentFromDraft(draft);
+      // Opened from a team's menu: the agent joins that team, not the standalone canvas.
+      if (placementGroup !== null) {
+        agent = { ...agent, groupId: placementGroup.id };
+      }
       const result = await workspace.addAgent(agent);
       if (leaving.current) return;
       if (!result.ok) {
@@ -265,6 +292,10 @@ export function CreateWorkspaceFrame({
   };
 
   const next = () => {
+    if (step === "basics" && draft.name.trim().length === 0) {
+      setTriedNext(true);
+      return;
+    }
     const index = STEPS.findIndex((entry) => entry.id === step);
     const following = STEPS[index + 1];
     if (following !== undefined) setStep(following.id);
@@ -478,11 +509,12 @@ export function CreateWorkspaceFrame({
                           size="sm"
                           value={draft.name}
                           placeholder={gt("Backend Platform Agent")}
-                          aria-invalid={issues.includes("name") || undefined}
+                          aria-invalid={showNameError || undefined}
                           onValueChange={(value) => update({ name: value })}
+                          onBlur={() => setNameTouched(true)}
                         />
                       </div>
-                      {issues.includes("name") ? (
+                      {showNameError ? (
                         <span className="text-2xs text-destructive">
                           {gt("Give the agent a name.")}
                         </span>
@@ -616,9 +648,12 @@ export function CreateWorkspaceFrame({
                       <T>MCP servers</T>
                     </p>
                     {installedMcpServers.length === 0 ? (
-                      <p className="text-2xs text-muted-foreground">
-                        <T>No installed MCP servers</T>
-                      </p>
+                      <div className="space-y-1">
+                        <p className="text-2xs text-muted-foreground">
+                          <T>No installed MCP servers</T>
+                        </p>
+                        <MarketplaceLink />
+                      </div>
                     ) : (
                       installedMcpServers.map((item) => {
                         const checked = draft.mcpServers.includes(item.id);
@@ -657,6 +692,7 @@ export function CreateWorkspaceFrame({
                   <CapabilityColumn
                     title={gt("Integrations")}
                     empty={gt("No connected integrations")}
+                    emptyAction={<MarketplaceLink />}
                     items={installedIntegrations.map((item) => ({
                       id: item.id,
                       label: item.name,
@@ -729,18 +765,18 @@ export function CreateWorkspaceFrame({
                 <div className="mx-auto grid max-w-2xl gap-3">
                   <div className="rounded-xl border border-border bg-muted/20 p-3">
                     <p className="text-xs font-semibold">
-                      {editingAgent !== null && editingAgent.groupId !== null ? (
-                        <T>Team member</T>
-                      ) : (
-                        <T>Standalone agent</T>
-                      )}
+                      {isTeamPlacement ? <T>Team member</T> : <T>Standalone agent</T>}
                     </p>
                     <p className="mt-1 text-2xs text-muted-foreground">
-                      {editingAgent !== null && editingAgent.groupId !== null ? (
+                      {editingAgent !== null ? (
                         <T>
                           This agent belongs to a team. Changing its parent does not remove it from
                           the team.
                         </T>
+                      ) : isTeamPlacement ? (
+                        gt("This agent joins {team}. Set a parent to nest it under a teammate.", {
+                          team: placementGroup.name,
+                        })
                       ) : (
                         <T>
                           This agent is not part of a team. Set a parent to nest it under another
@@ -768,13 +804,11 @@ export function CreateWorkspaceFrame({
                         </SelectTrigger>
                         <SelectPopup>
                           <SelectItem value="root">{gt("Root agent")}</SelectItem>
-                          {visibleState.agents
-                            .filter((agent) => agent.id !== editingAgent?.id)
-                            .map((agent) => (
-                              <SelectItem key={agent.id} value={agent.id}>
-                                {agent.name}
-                              </SelectItem>
-                            ))}
+                          {parentCandidates.map((agent) => (
+                            <SelectItem key={agent.id} value={agent.id}>
+                              {agent.name}
+                            </SelectItem>
+                          ))}
                         </SelectPopup>
                       </Select>
                     </label>
@@ -788,9 +822,14 @@ export function CreateWorkspaceFrame({
                         ? gt("{name} will be updated.", {
                             name: draft.name || gt("New Agent"),
                           })
-                        : gt("{name} will be created as a standalone agent.", {
-                            name: draft.name || gt("New Agent"),
-                          })}
+                        : isTeamPlacement
+                          ? gt("{name} will be added to {team}.", {
+                              name: draft.name || gt("New Agent"),
+                              team: placementGroup.name,
+                            })
+                          : gt("{name} will be created as a standalone agent.", {
+                              name: draft.name || gt("New Agent"),
+                            })}
                     </p>
                   </div>
                 </div>
@@ -887,13 +926,29 @@ function ColorField({
   );
 }
 
+function MarketplaceLink() {
+  const gt = useGT();
+  return (
+    <a
+      href="/marketplace"
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex text-2xs font-medium text-primary underline-offset-2 hover:underline"
+    >
+      {gt("Open Marketplace")}
+    </a>
+  );
+}
+
 function CapabilityColumn({
   title,
   empty,
+  emptyAction,
   items,
 }: {
   title: string;
   empty: string;
+  emptyAction?: ReactNode;
   items: ReadonlyArray<{
     id: string;
     label: string;
@@ -907,7 +962,10 @@ function CapabilityColumn({
         {title}
       </p>
       {items.length === 0 ? (
-        <p className="text-2xs text-muted-foreground">{empty}</p>
+        <div className="space-y-1">
+          <p className="text-2xs text-muted-foreground">{empty}</p>
+          {emptyAction}
+        </div>
       ) : (
         items.map((item) => (
           <label key={item.id} className="flex items-center gap-2 rounded-md px-1 py-1 text-xs">

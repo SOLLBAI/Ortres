@@ -31,6 +31,11 @@ export interface WorkspaceAgent {
   readonly sessionRosterKey?: string;
   /** The app removed its session's worktree after a task; the next turn makes a fresh one. */
   readonly worktreeRemoved?: boolean;
+  /**
+   * The worktree a team member keeps across tasks. Its next task starts a new branch in it while
+   * it is clean; `finished` says the last task ended, so the session's next turn does that too.
+   */
+  readonly keptWorktree?: { readonly path: string; readonly finished: boolean };
   /** Its session thread carries the team tag, so the chat page's sidebar leaves it out. */
   readonly sessionTagged?: boolean;
   /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */
@@ -106,6 +111,8 @@ export interface WorkspaceGroup {
   readonly managerInvolvement?: ManagerInvolvement;
   /** Each member's session works in its own git worktree, removed when its part is done. */
   readonly memberWorktrees?: boolean;
+  /** Each task handed to a member starts a new session, so context does not pile up. */
+  readonly newSessionPerTask?: boolean;
   /** Times a stopped member is told to continue in its own session first (see managerPackage). */
   readonly retryStopped?: number;
   /** Models a stopped member is switched to, in order, when continuing does not help. */
@@ -164,6 +171,8 @@ export interface WorkspaceTask {
     readonly pool?: ReadonlyArray<string>;
     /** Keys of queued tasks that must be done first. */
     readonly after?: ReadonlyArray<string>;
+    /** The task ids those keys resolved to when this task was queued. */
+    readonly afterIds?: ReadonlyArray<string>;
     readonly urgent?: boolean;
     /** The manager reads the result before the work goes on. */
     readonly review?: boolean;
@@ -252,12 +261,28 @@ export interface WorkspaceGroupRequest {
   readonly stopRequested?: boolean;
   /** This turn took over a stopped member's work and should hand it on, not do it. */
   readonly takeover?: boolean;
+  /** The provider failure that last stopped it (see failureKey), to tell one that repeats. */
+  readonly lastFailure?: string;
+  /** The session was sent /compact for this request: running while it compacts, then done. */
+  readonly compaction?: "running" | "done";
+  /** The stopped run's work so far, kept while the session compacts. */
+  readonly stoppedWork?: string;
+  /** It moved to a new session on the same model after its old one could not go on. */
+  readonly freshSession?: boolean;
+  /** The run was interrupted (the app closed mid-run) and waits for the user to press Continue. */
+  readonly interrupted?: {
+    readonly status: string;
+    readonly workSoFar: string;
+    readonly worktree?: { readonly path: string; readonly branch: string | null };
+  };
 }
 
 export interface WorkspaceEvent {
   readonly id: string;
   readonly at: string;
   readonly agentId: string | null;
+  /** The team this event belongs to; workspace-level events have none. */
+  readonly groupId?: string;
   readonly text: string;
   readonly tone: "info" | "success" | "warning" | "error";
 }
@@ -266,6 +291,17 @@ export interface WorkspaceViewport {
   readonly x: number;
   readonly y: number;
   readonly zoom: number;
+}
+
+/**
+ * Ids the user deleted or decided locally. A manager's turn writes an older server copy, so its
+ * merge must not bring these back (see mergeTeamWorkspaceFromServer).
+ */
+export interface WorkspaceTombstones {
+  readonly agents?: ReadonlyArray<string>;
+  readonly groups?: ReadonlyArray<string>;
+  readonly edges?: ReadonlyArray<string>;
+  readonly proposals?: ReadonlyArray<string>;
 }
 
 export interface AgentsWorkspaceState {
@@ -277,6 +313,7 @@ export interface AgentsWorkspaceState {
   readonly tasks: ReadonlyArray<WorkspaceTask>;
   /** A manager's task plans and workflows waiting for the user's approval. */
   readonly proposals?: ReadonlyArray<WorkspaceProposal>;
+  readonly tombstones?: WorkspaceTombstones;
   readonly messages: Readonly<Record<string, ReadonlyArray<WorkspaceMessage>>>;
   /** Group requests waiting for exactly one final answer; absent in older saved state. */
   readonly groupRequests?: ReadonlyArray<WorkspaceGroupRequest>;
