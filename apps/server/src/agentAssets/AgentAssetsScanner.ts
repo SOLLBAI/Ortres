@@ -261,6 +261,7 @@ export class AgentAssetsScanner extends Context.Service<
     }) => Effect.Effect<AgentAssetsResult>;
     readonly installSkill: (
       directory: string,
+      projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
     ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
   }
 >()("t3/agentAssets/AgentAssetsScanner") {}
@@ -307,6 +308,7 @@ export function makeLayer(
       });
       const installSkill = Effect.fn("AgentAssetsScanner.installSkill")(function* (
         directory: string,
+        requestedRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
       ) {
         const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
         const offered = yield* Effect.promise(() =>
@@ -334,7 +336,7 @@ export function makeLayer(
               detail: cause instanceof Error ? cause.message : String(cause),
             }),
         });
-        return yield* scan();
+        return yield* scan({ projectRoots: requestedRoots ?? [] });
       });
       return { scan, installSkill };
     }),

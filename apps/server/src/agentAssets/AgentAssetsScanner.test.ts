@@ -224,9 +224,10 @@ describe("AgentAssetsScanner.installSkill", () => {
     dataDirectory: string,
     knownWorkspaceRoots: ReadonlyArray<string>,
     directory: string,
+    projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
   ) =>
     Effect.flatMap(AgentAssetsScanner.AgentAssetsScanner, (scanner) =>
-      scanner.installSkill(directory),
+      scanner.installSkill(directory, projectRoots),
     ).pipe(
       Effect.provide(
         AgentAssetsScanner.makeLayer({ homeDirectory, dataDirectory }).pipe(
@@ -265,6 +266,35 @@ describe("AgentAssetsScanner.installSkill", () => {
       expect(
         (yield* Effect.promise(() => listLibrarySkills(dataDirectory))).map((entry) => entry.name),
       ).toEqual(["alpha"]);
+    }),
+  );
+
+  it.effect("returns project skills and MCP servers after an import when given the roots", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const skill = yield* Effect.promise(() =>
+        writeSkillAt(projectSkills(project), "alpha", "Alpha"),
+      );
+      yield* Effect.promise(() =>
+        writeFile(
+          NodePath.join(project, ".mcp.json"),
+          JSON.stringify({ mcpServers: { local: { command: "node" } } }),
+        ),
+      );
+
+      const result = yield* install(home, dataDirectory, [project], skill, [
+        { path: project, title: "Project 1" },
+      ]);
+
+      expect(result.skills.map((candidate) => [candidate.slug, candidate.origin])).toEqual([
+        ["alpha", "library"],
+        ["alpha", "project"],
+      ]);
+      expect(result.mcpServers.map((server) => [server.name, server.origin])).toEqual([
+        ["local", "project"],
+      ]);
     }),
   );
 
