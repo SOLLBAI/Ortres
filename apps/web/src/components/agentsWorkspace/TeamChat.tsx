@@ -50,6 +50,7 @@ import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
+import { agentHarnessLabel } from "./agentModelLabels";
 import {
   handoffsBeforeAnswer,
   linkMemberMentions,
@@ -767,9 +768,7 @@ export function TeamChat({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{member.name}</span>
                   <span className="block truncate text-4xs text-muted-foreground">
-                    {[member.harness || member.providerLabel, member.model]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {[agentHarnessLabel(member), member.model].filter(Boolean).join(" · ")}
                   </span>
                 </span>
               </button>

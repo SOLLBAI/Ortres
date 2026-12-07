@@ -34,7 +34,7 @@ import { AgentInspector } from "./AgentInspector";
 import { AvatarPicker } from "./AvatarPicker";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
-import { modelLabelForSlug } from "./agentModelLabels";
+import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
 import { AGENT_STATUS_TONES } from "./types";
 import type {
   WorkspaceAgent,
@@ -111,7 +111,7 @@ function MemberRow({
             ) : null}
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
-            {member.role} ({member.harness || member.providerLabel})
+            {member.role} ({agentHarnessLabel(member)})
           </span>
         </span>
         <StatusPill status={member.status} />
@@ -551,7 +551,7 @@ export function TeamOverview({
                 <p className="text-4xs text-muted-foreground">
                   <T>Harness</T>
                 </p>
-                <p className="mt-0.5 truncate font-medium">{agent.harness}</p>
+                <p className="mt-0.5 truncate font-medium">{agentHarnessLabel(agent)}</p>
               </div>
               <div className={cn("rounded-lg border border-border/70 p-2")}>
                 <p className="text-4xs text-muted-foreground">

@@ -1,3 +1,4 @@
+import { agentHarnessLabel } from "./agentModelLabels";
 import type {
   AgentStatus,
   WorkspaceAgent,
@@ -334,9 +335,7 @@ export function teamSessions(
         name: agent.name,
         color: agent.color,
         avatar: agent.avatar,
-        runtime: [agent.harness || agent.providerLabel, modelLabel(agent)]
-          .filter(Boolean)
-          .join(" · "),
+        runtime: [agentHarnessLabel(agent), modelLabel(agent)].filter(Boolean).join(" · "),
         status: agent.status,
         taskTitle:
           task?.title ?? (agent.currentTask === "No active task" ? null : agent.currentTask),
