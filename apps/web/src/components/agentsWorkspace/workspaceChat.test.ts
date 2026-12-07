@@ -13,6 +13,7 @@ import {
   teamLeader,
   teamSessions,
   teamStatus,
+  teamTaskCount,
 } from "./workspaceChat";
 import { createAgent } from "./workspaceData";
 
@@ -246,5 +247,19 @@ describe("teamSessions", () => {
     expect(formatElapsed(start, at(45))).toBe("45s");
     expect(formatElapsed(start, at(12 * 60))).toBe("12m");
     expect(formatElapsed(start, at(125 * 60))).toBe("2h 5m");
+  });
+});
+
+describe("teamTaskCount", () => {
+  it("counts only work handed to members, not the manager's own request", () => {
+    const members = [{ id: "manager" }, { id: "worker" }];
+    expect(
+      teamTaskCount(members, [
+        { agentId: "manager" },
+        { agentId: "worker", assignedBy: "manager" },
+        { agentId: "worker", assignedBy: "manager" },
+        { agentId: "outsider", assignedBy: "manager" },
+      ]),
+    ).toBe(2);
   });
 });

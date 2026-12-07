@@ -819,7 +819,13 @@ function AgentsWorkspaceLayout() {
                     tabs={[
                       { id: "chat", label: isGroup ? gt("Team Chat") : gt("Chat") },
                       { id: "workflow", label: gt("Workflow") },
-                      { id: "tasks", label: gt("Tasks"), badge: conversationTasks.length },
+                      {
+                        id: "tasks",
+                        label: gt("Tasks"),
+                        badge: isGroup
+                          ? conversationTasks.filter((task) => task.assignedBy !== undefined).length
+                          : conversationTasks.length,
+                      },
                       { id: "activity", label: gt("Activity") },
                     ]}
                   />
