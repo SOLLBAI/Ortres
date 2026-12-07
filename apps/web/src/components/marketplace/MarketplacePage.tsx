@@ -196,6 +196,12 @@ export function MarketplacePage() {
     selectedId === null ? null : (items.find((item) => item.id === selectedId) ?? null);
   const suggestions = searchSuggestions(items, query);
   const tags = allTags(items);
+  const sectionCount = (value: MarketplaceSection): number | null =>
+    value === "installed"
+      ? installedItems(items).length
+      : value === "updates"
+        ? updateItems(items).length
+        : null;
   const projectOptions = marketplaceProjectOptions(projects, environmentId);
   const agentOptions = marketplaceAgentOptions(providersByEnvironment, environmentId);
 
@@ -489,12 +495,7 @@ export function MarketplacePage() {
             </div>
             <div className="space-y-1">
               {SECTIONS.map((value) => {
-                const count =
-                  value === "installed"
-                    ? installedItems(items).length
-                    : value === "updates"
-                      ? updateItems(items).length
-                      : null;
+                const count = sectionCount(value);
                 return (
                   <button
                     key={value}
@@ -513,18 +514,36 @@ export function MarketplacePage() {
                 );
               })}
             </div>
-            {tag !== null ? (
-              <div className="mt-4 flex items-center gap-2 rounded-lg border border-border/70 px-3 py-2 text-xs">
-                <span className="min-w-0 flex-1 truncate">{gt("Tag: {tag}", { tag })}</span>
-                <button type="button" onClick={() => setTag(null)} aria-label={gt("Clear tag")}>
-                  <XIcon className="size-3.5" />
-                </button>
-              </div>
-            ) : null}
           </nav>
 
           <ScrollArea className="min-h-0 flex-1" observeContent>
             <WorkspacePageContainer width="expanded" className="gap-5">
+              <div
+                className="-mx-1 flex items-center gap-1 overflow-x-auto pb-1 md:hidden"
+                role="group"
+                aria-label={gt("Marketplace")}
+              >
+                {SECTIONS.map((value) => {
+                  const count = sectionCount(value);
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={section === value}
+                      onClick={() => setSection(value)}
+                      className={cn(
+                        "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors",
+                        section === value
+                          ? "border-primary/40 bg-primary/10 text-primary"
+                          : "border-border/70 text-muted-foreground hover:border-border hover:text-foreground",
+                      )}
+                    >
+                      <span>{m(MARKETPLACE_SECTION_LABELS[value])}</span>
+                      {count !== null ? <span className="opacity-70">{count}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
               <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
                 <div className="space-y-1">
                   <h1 className="text-2xl font-semibold tracking-tight">
@@ -552,6 +571,21 @@ export function MarketplacePage() {
                       placeholder={gt("Search marketplace")}
                     />
                   </div>
+                  {tag !== null ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs text-primary">
+                        <span className="min-w-0 truncate">{gt("Tag: {tag}", { tag })}</span>
+                        <button
+                          type="button"
+                          onClick={() => setTag(null)}
+                          aria-label={gt("Clear tag")}
+                          className="rounded-full p-0.5 hover:bg-primary/20"
+                        >
+                          <XIcon className="size-3" />
+                        </button>
+                      </span>
+                    </div>
+                  ) : null}
                   {suggestions.length > 0 && query.trim().length >= 2 ? (
                     <div className="rounded-lg border border-border/70 bg-popover p-1 shadow-md">
                       {suggestions.map((item) => (
@@ -640,6 +674,16 @@ export function MarketplacePage() {
                         {entry}
                       </button>
                     ))}
+                    {tag !== null ? (
+                      <button
+                        type="button"
+                        onClick={() => setTag(null)}
+                        className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs text-primary"
+                      >
+                        <XIcon className="size-3" />
+                        {gt("Clear")}
+                      </button>
+                    ) : null}
                   </div>
                   <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                     {filtered.map((item) => (
