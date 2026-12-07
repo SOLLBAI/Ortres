@@ -88,6 +88,7 @@ export function AgentsWorkspaceProvider({
     projectId: project.id,
     workspaceRoot: project.workspaceRoot,
     isGitRepo: gitStatus.data?.isRepo === true,
+    gitStatusResolved: gitStatus.data !== null || gitStatus.failure !== null,
     canCompact,
   });
   const marketplace = useMarketplaceCatalog(project.environmentId);
