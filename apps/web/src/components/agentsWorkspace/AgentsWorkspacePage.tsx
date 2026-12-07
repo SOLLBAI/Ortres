@@ -53,7 +53,7 @@ import {
   type WorkflowSnapshot,
 } from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
-import { workingMembers } from "./groupChat";
+import { interruptedMembers, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
 import { TeamOverview } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
@@ -870,6 +870,15 @@ function AgentsWorkspaceLayout() {
                                 void workspace.stopGroupRequest(member.requestId);
                               }
                             },
+                          }
+                        : undefined
+                    }
+                    interrupted={
+                      isGroup && activeGroup !== null && !isDeleted
+                        ? {
+                            members: interruptedMembers(workspace.state, activeGroup),
+                            onContinue: workspace.continueInterrupted,
+                            onDismiss: workspace.dismissInterrupted,
                           }
                         : undefined
                     }
