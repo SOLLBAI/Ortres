@@ -3937,6 +3937,14 @@ function claudeRuntimeQueryPolicyKey(policy: ClaudeRuntimeQueryPolicy): string {
   });
 }
 
+// A plain function, so this JSON serialization stays outside Effect code.
+function claudeSharedLibrarySignature(
+  servers: Readonly<Record<string, unknown>>,
+  skillSignature: string,
+): string {
+  return JSON.stringify({ servers, skills: skillSignature });
+}
+
 // Live-query reuse must include MCP pre-approvals, which can differ for the same policy key.
 export function claudeEffectiveQueryPolicyKey(
   queryPolicy: ClaudeRuntimeQueryPolicy,
@@ -3946,6 +3954,9 @@ export function claudeEffectiveQueryPolicyKey(
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+  // Claude reads the shared library's skills and MCP servers at startup, so a changed library
+  // (a skill or server added, edited or removed) needs a new query instead of a restart.
+  librarySignature?: string,
 ): string {
   return JSON.stringify({
     workspace,
@@ -3956,6 +3967,7 @@ export function claudeEffectiveQueryPolicyKey(
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
     mcpServers: mcpOverrides.mcpServers,
+    ...(librarySignature === undefined ? {} : { librarySignature }),
   });
 }
 
@@ -13541,11 +13553,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const dataDirectory = AgentAssetsScanner.dataDirectoryOf({
               homeDirectory: NodeOS.homedir(),
             });
-            const [servers, pluginDirectory] = await Promise.all([
+            const [servers, plugin] = await Promise.all([
               AgentAssetsScanner.readLibraryMcpServerConfigs(dataDirectory).catch(() => ({})),
-              AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory).catch(() => null),
+              AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory).catch(() => ({
+                directory: null,
+                signature: "",
+              })),
             ]);
-            return { servers, pluginDirectory };
+            return {
+              servers,
+              pluginDirectory: plugin.directory,
+              signature: claudeSharedLibrarySignature(servers, plugin.signature),
+            };
           });
           const libraryMcpServers = sharedLibrary.servers as NonNullable<
             ClaudeQueryOptions["mcpServers"]
@@ -13559,6 +13578,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             queryPolicy,
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
+            sharedLibrary.signature,
           );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);

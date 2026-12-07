@@ -805,6 +805,13 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.notEqual(keyFor("/repos/api"), initialKey);
     assert.notEqual(keyFor("/repos/api"), keyFor("/repos/api-moved"));
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
+    // A running session reloads its shared library by replacing the query, so a changed
+    // library signature must produce a different reuse key.
+    const libraryKey = (signature: string) =>
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, overrides, undefined, signature);
+    assert.notEqual(libraryKey("skills-a"), initialKey);
+    assert.notEqual(libraryKey("skills-a"), libraryKey("skills-b"));
+    assert.equal(libraryKey("skills-a"), libraryKey("skills-a"));
   });
 
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {

@@ -110,6 +110,37 @@ describe("scanAgentAssets", () => {
     expect(result.mcpServers.find((server) => server.name === "offline")?.disabled).toBe(true);
   });
 
+  it("signs the library plugin so a session notices skill changes", async () => {
+    const home = await makeRoot();
+    const dataDirectory = NodePath.join(home, ".t3");
+    const library = NodePath.join(dataDirectory, "library");
+    await writeSkill(library, "alpha", "Alpha", "First skill");
+
+    const first = await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory);
+    expect(first.directory).toBe(library);
+    // Unchanged skill contents keep the same signature.
+    const again = await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory);
+    expect(again.signature).toBe(first.signature);
+
+    await writeFile(
+      NodePath.join(library, "skills", "alpha", "SKILL.md"),
+      "---\nname: Alpha\ndescription: Edited skill\n---\nbody\n",
+    );
+    const edited = await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory);
+    expect(edited.signature).not.toBe(first.signature);
+
+    await writeSkill(library, "beta", "Beta");
+    const added = await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory);
+    expect(added.signature).not.toBe(edited.signature);
+  });
+
+  it("returns no plugin directory for an empty library", async () => {
+    const home = await makeRoot();
+    const dataDirectory = NodePath.join(home, ".t3");
+    const plugin = await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory);
+    expect(plugin).toEqual({ directory: null, signature: "" });
+  });
+
   it("returns empty lists when the library has nothing installed", async () => {
     const home = await makeRoot();
     const dataDirectory = NodePath.join(home, ".t3");

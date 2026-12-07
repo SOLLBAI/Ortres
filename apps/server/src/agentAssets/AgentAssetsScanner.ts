@@ -87,18 +87,20 @@ function parseFrontmatter(contents: string): { name?: string; description?: stri
   return fields;
 }
 
-async function scanSkillDirectory(
+async function readSkillDirectory(
   root: string,
   source: string = LIBRARY_SOURCE,
   origin: "library" | "project" = "library",
-): Promise<ReadonlyArray<AgentAssetSkill>> {
+): Promise<{ skills: AgentAssetSkill[]; signature: string }> {
   let entries;
   try {
     entries = await NodeFSP.readdir(root, { withFileTypes: true });
   } catch {
-    return [];
+    return { skills: [], signature: "" };
   }
   const skills: AgentAssetSkill[] = [];
+  // What each skill declares, so a running session can notice a skill added, edited or removed.
+  const signatureParts: string[] = [];
   for (const entry of entries) {
     // The CLI links skill folders into harnesses, so a library folder may be a junction.
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
@@ -114,8 +116,19 @@ async function scanSkillDirectory(
       source,
       origin,
     });
+    signatureParts.push(`${entry.name}\u0000${contents}`);
   }
-  return skills.sort((left, right) => left.name.localeCompare(right.name));
+  skills.sort((left, right) => left.name.localeCompare(right.name));
+  signatureParts.sort();
+  return { skills, signature: signatureParts.join("\u0000\u0000") };
+}
+
+async function scanSkillDirectory(
+  root: string,
+  source: string = LIBRARY_SOURCE,
+  origin: "library" | "project" = "library",
+): Promise<ReadonlyArray<AgentAssetSkill>> {
+  return (await readSkillDirectory(root, source, origin)).skills;
 }
 
 function stringValue(value: unknown): string | null {
@@ -412,15 +425,24 @@ export async function readLibraryMcpServerConfigs(
   return servers;
 }
 
+export interface LibraryClaudePlugin {
+  /** The plugin directory Claude loads, or null when the library has no skills. */
+  readonly directory: string | null;
+  /** Changes whenever the library's skill set or contents change. */
+  readonly signature: string;
+}
+
 /**
  * Makes the shared library loadable as a Claude Code plugin: Claude reads `skills/` from a
- * plugin root, and the library already keeps its skills there. Returns the plugin directory, or
- * null when the library has no skills (or the manifest cannot be written).
+ * plugin root, and the library already keeps its skills there. A Claude process reads the plugin
+ * only when it starts, so the signature lets a live session notice the library changed.
  */
-export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<string | null> {
+export async function ensureLibraryClaudePlugin(
+  dataDirectory: string,
+): Promise<LibraryClaudePlugin> {
   const libraryDirectory = NodePath.join(dataDirectory, "library");
-  const skills = await scanSkillDirectory(librarySkillsDirectory(dataDirectory));
-  if (skills.length === 0) return null;
+  const { skills, signature } = await readSkillDirectory(librarySkillsDirectory(dataDirectory));
+  if (skills.length === 0) return { directory: null, signature };
   const manifestDirectory = NodePath.join(libraryDirectory, ".claude-plugin");
   const manifestPath = NodePath.join(manifestDirectory, "plugin.json");
   const manifest = `${JSON.stringify(
@@ -438,7 +460,7 @@ export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<
       await NodeFSP.writeFile(manifestPath, manifest, "utf8");
     }
   } catch {
-    return null;
+    return { directory: null, signature };
   }
-  return libraryDirectory;
+  return { directory: libraryDirectory, signature };
 }
