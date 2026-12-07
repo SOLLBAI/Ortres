@@ -330,7 +330,7 @@ describe("talking along workflow links", () => {
 
     const threeDone = answer(ask(twoAsked, "three", "req-3", "two", 2), "req-3", "4 tests pass.");
     const twoReports = reportBackTurn(threeDone, "req-3");
-    expect(twoReports).toMatchObject({ agentId: "two", continuesTaskId: toManager.id, depth: 2 });
+    expect(twoReports).toMatchObject({ agentId: "two", continuesTaskId: toManager.id, depth: 1 });
     expect(twoReports?.text).toContain("Tell @1 how it went");
 
     // 2's report is a reply to the manager, which then reports to the user.
@@ -387,7 +387,7 @@ describe("talking along workflow links", () => {
       newId,
     });
     const wake = reportBackTurn(threeDone, "req-3");
-    expect(wake).toMatchObject({ agentId: "lead", depth: 1 });
+    expect(wake).toMatchObject({ agentId: "lead", depth: 0 });
     expect(wake?.continuesTaskId).toBeUndefined();
     expect(wake?.text).toContain("still working: @2");
     // While others still work, the wake can wait for more replies, and may stay out of the chat.

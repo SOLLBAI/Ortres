@@ -252,6 +252,37 @@ describe("the team's task queue", () => {
     );
   });
 
+  it("does not satisfy an after key with an older completed task's result", () => {
+    const newId = ids();
+    // Yesterday's build is done.
+    let { state } = queue(base(), [add("build")], newId);
+    const oldBuild = queuedTasks(state.tasks, "team")[0]!;
+    state = { ...state, tasks: [...takeQueuedTask(state.tasks, oldBuild.id, "fast")] };
+    state = work(state, "fast", oldBuild.id, newId).done("old build result");
+
+    // Today's build and deploy are queued together; deploy waits for today's build.
+    state = queue(state, [add("build"), add("deploy", { after: ["build"] })], newId).state;
+    const pending = queuedTasks(state.tasks, "team");
+    const build = pending.find((task) => task.queue?.key === "build")!;
+    const deploy = pending.find((task) => task.queue?.key === "deploy")!;
+    expect(deploy.queue?.afterIds).toEqual([build.id]);
+
+    // Deploy must not go out with yesterday's result; only today's build is dispatched.
+    let picks = queueDispatch(state, { groupId: "team", managerId: "lead" });
+    expect(picks.map(({ task }) => task.queue?.key)).toEqual(["build"]);
+    state = {
+      ...state,
+      tasks: [...takeQueuedTask(state.tasks, picks[0]!.task.id, picks[0]!.agent.id)],
+    };
+    state = work(state, picks[0]!.agent.id, picks[0]!.task.id, newId).done("today build result");
+
+    picks = queueDispatch(state, { groupId: "team", managerId: "lead" });
+    const dispatched = picks.find(({ task }) => task.queue?.key === "deploy")!;
+    const text = queuedTaskText(dispatched.task, state.tasks);
+    expect(text).toContain("today build result");
+    expect(text).not.toContain("old build result");
+  });
+
   it("applies queue calls from the manager only, and wakes it when the queue is stuck", () => {
     const newId = ids();
     const managerRun = startGroupRequest(base(), {
