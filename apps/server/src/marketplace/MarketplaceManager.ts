@@ -26,10 +26,17 @@ import {
   type MarketplaceTool,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -550,6 +557,8 @@ export class MarketplaceManager extends Context.Service<
     readonly test: (itemId: string) => Effect.Effect<MarketplaceTestResult, MarketplaceError>;
     readonly update: (itemId: string) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
     readonly uninstall: (itemId: string) => Effect.Effect<MarketplaceSnapshot, MarketplaceError>;
+    /** Emits the current snapshot, then one per change to the state file or library. */
+    readonly streamChanges: Stream.Stream<MarketplaceSnapshot>;
   }
 >()("t3/marketplace/MarketplaceManager") {}
 
@@ -557,6 +566,7 @@ const make = (options: ManagerOptions = {}) =>
   Effect.gen(function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const agentProfiles = yield* AgentProfiles.AgentProfileService;
+    const fsService = yield* FileSystem.FileSystem;
     const writePermit = yield* Semaphore.make(1);
     const library = libraryDirectoryOf(options);
     const skillsDirectory = NodePath.join(library, "skills");
@@ -799,6 +809,64 @@ const make = (options: ManagerOptions = {}) =>
         const state = yield* fsEffect(() => readState(options));
         return makeSnapshot(options, state);
       });
+
+    // The marketplace state and library can change outside this server (CLI, another client),
+    // so watch the disk and publish a fresh snapshot to subscribed clients.
+    const changes = yield* PubSub.sliding<MarketplaceSnapshot>(1);
+    const watcherScope = yield* Scope.make("sequential");
+    yield* Effect.addFinalizer(() => Scope.close(watcherScope, Exit.void));
+    const watcherReady = yield* Deferred.make<void>();
+
+    const publishCurrent = Effect.gen(function* () {
+      const state = yield* fsEffect(() => readState(options));
+      yield* PubSub.publish(changes, makeSnapshot(options, state)).pipe(Effect.asVoid);
+    }).pipe(Effect.ignoreCause({ log: true }));
+
+    yield* Effect.gen(function* () {
+      yield* fsService
+        .makeDirectory(library, { recursive: true })
+        .pipe(Effect.ignoreCause({ log: true }));
+      const ready = yield* Deferred.make<void>();
+      const markReady = () => {
+        Deferred.doneUnsafe(ready, Exit.void);
+        Deferred.doneUnsafe(watcherReady, Exit.void);
+      };
+      const events = fsService.watch(library, { onReady: markReady }).pipe(
+        Stream.as(undefined),
+        Stream.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Stream.empty,
+        ),
+        Stream.ignoreCause({ log: true }),
+        Stream.ensuring(Effect.sync(markReady)),
+      );
+      yield* Stream.merge(events, Stream.fromEffect(Deferred.await(ready))).pipe(
+        // A save emits several events, and fs.watch can fire before content is flushed.
+        Stream.debounce(Duration.millis(150)),
+        Stream.runForEach(() => publishCurrent),
+      );
+    }).pipe(
+      Effect.ignoreCause({ log: true }),
+      Effect.ensuring(Deferred.succeed(watcherReady, undefined).pipe(Effect.asVoid)),
+      Effect.forkIn(watcherScope),
+      Effect.asVoid,
+    );
+
+    const streamChanges: Stream.Stream<MarketplaceSnapshot> = Stream.unwrap(
+      Effect.gen(function* () {
+        // Subscribe only after the watcher is registered, so no change slips between the
+        // initial snapshot and the first event.
+        yield* Deferred.await(watcherReady);
+        const subscription = yield* PubSub.subscribe(changes);
+        const state = yield* fsEffect(() => readState(options)).pipe(
+          Effect.orElseSucceed(() => EMPTY_STATE),
+        );
+        return Stream.concat(
+          Stream.make(makeSnapshot(options, state)),
+          Stream.fromSubscription(subscription),
+        );
+      }),
+    );
 
     // Uninstalling keeps the profile, and a later install reuses it, so user edits survive both.
     const installAgentProfile = (item: MarketplaceItem) =>
@@ -1198,6 +1266,7 @@ const make = (options: ManagerOptions = {}) =>
       test,
       update,
       uninstall,
+      streamChanges,
     } satisfies MarketplaceManager["Service"];
   });
 

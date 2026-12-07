@@ -2613,6 +2613,7 @@ export const layerWsRpc = (
         [WS_METHODS.marketplaceTest]: (input) => marketplaceManager.test(input.itemId),
         [WS_METHODS.marketplaceUpdate]: (input) => marketplaceManager.update(input.itemId),
         [WS_METHODS.marketplaceUninstall]: (input) => marketplaceManager.uninstall(input.itemId),
+        [WS_METHODS.marketplaceSubscribe]: () => marketplaceManager.streamChanges,
         [WS_METHODS.serverGetThreadInferenceStop]: (input) =>
           inferenceStops.latest(input.threadId).pipe(Effect.map((stop) => ({ stop }))),
         [WS_METHODS.serverCheckInferenceModelImages]: (input) => inferenceImageChecks.check(input),

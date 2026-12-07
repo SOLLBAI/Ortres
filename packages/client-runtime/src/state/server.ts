@@ -1879,6 +1879,10 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    marketplaceLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:marketplace:live",
+      tag: WS_METHODS.marketplaceSubscribe,
+    }),
     listMarketplace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:marketplace:list",
       tag: WS_METHODS.marketplaceList,
