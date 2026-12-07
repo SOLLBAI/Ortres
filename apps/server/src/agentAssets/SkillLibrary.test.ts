@@ -8,11 +8,13 @@ import {
   importLibrarySkill,
   librarySkillsDirectory,
   listLibrarySkills,
+  parseSkillFrontmatter,
   removeLibrarySkill,
   slugifySkillName,
   syncSkillsToDirectory,
 } from "./SkillLibrary.ts";
 
+const BOM = String.fromCharCode(0xfeff);
 const createdRoots: string[] = [];
 
 async function makeRoot(): Promise<string> {
@@ -108,6 +110,61 @@ describe("skill library", () => {
     });
 
     expect((await listLibrarySkills(base)).map((skill) => skill.description)).toEqual(["First"]);
+  });
+
+  it("reads frontmatter as YAML: a BOM, quotes with #, and block scalars", () => {
+    expect(
+      parseSkillFrontmatter(
+        `${BOM}---\nname: "Fix issue #12"\ndescription: >\n  Folded\n  text\n---\n`,
+      ),
+    ).toEqual({ name: "Fix issue #12", description: "Folded text\n" });
+    expect(parseSkillFrontmatter("---\nname: [unclosed\n---\n")).toEqual({});
+  });
+
+  it("gives skills whose names have no Latin letters their own folders", async () => {
+    const base = await makeRoot();
+    const first = NodePath.join(base, "source", "测试");
+    const second = NodePath.join(base, "source", "工具");
+    await writeSkill(first, "测试");
+    await writeSkill(second, "工具");
+
+    const one = await importLibrarySkill({ baseDirectory: base, sourceDirectory: first });
+    const two = await importLibrarySkill({ baseDirectory: base, sourceDirectory: second });
+
+    expect(one.name).toMatch(/^skill-[0-9a-f]{8}$/);
+    expect(two.name).not.toBe(one.name);
+    expect(await listLibrarySkills(base)).toHaveLength(2);
+  });
+
+  it("relinks and cleans up links left at a library's previous location", async () => {
+    const target = NodePath.join(await makeRoot(), "claude", "skills");
+    const oldBase = await makeRoot();
+    for (const name of ["alpha", "beta"]) {
+      await writeSkill(NodePath.join(oldBase, "source", name), name);
+      await importLibrarySkill({
+        baseDirectory: oldBase,
+        sourceDirectory: NodePath.join(oldBase, "source", name),
+      });
+    }
+    await syncSkillsToDirectory({ baseDirectory: oldBase, targetDirectory: target });
+    const newBase = await makeRoot();
+    await writeSkill(NodePath.join(newBase, "source", "alpha"), "alpha", "Moved");
+    await importLibrarySkill({
+      baseDirectory: newBase,
+      sourceDirectory: NodePath.join(newBase, "source", "alpha"),
+    });
+    await NodeFSP.rm(oldBase, { recursive: true, force: true });
+
+    const outcome = await syncSkillsToDirectory({
+      baseDirectory: newBase,
+      targetDirectory: target,
+    });
+
+    expect(outcome.linked).toEqual(["alpha"]);
+    expect(outcome.removed).toEqual(["beta"]);
+    expect(await NodeFSP.readFile(NodePath.join(target, "alpha", "SKILL.md"), "utf8")).toContain(
+      "Moved",
+    );
   });
 
   it("links skills into a harness and removes the links when the library loses them", async () => {

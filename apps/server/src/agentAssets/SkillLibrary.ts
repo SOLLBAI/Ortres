@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodePath from "node:path";
+import { parse as parseYamlDocument } from "yaml";
 
 const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
@@ -28,34 +29,47 @@ export function librarySkillsDirectory(baseDirectory: string): string {
   return NodePath.join(baseDirectory, LIBRARY_DIRECTORY_NAME, LIBRARY_SKILLS_DIRECTORY_NAME);
 }
 
-export function slugifySkillName(value: string): string {
-  const slug = value
+function slugOf(value: string): string {
+  return value
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^[-.]+|[-.]+$/g, "");
-  return slug === "" ? "skill" : slug;
 }
 
-function parseFrontmatter(contents: string): { name?: string; description?: string } {
-  const match = FRONTMATTER_PATTERN.exec(contents);
+export function slugifySkillName(value: string): string {
+  return slugOf(value) || "skill";
+}
+
+/**
+ * The first candidate that has a readable slug. A name with no Latin letters or digits (CJK, for
+ * instance) gets a short hash, so two such skills don't both become `skill`.
+ */
+function skillSlug(candidates: ReadonlyArray<string>): string {
+  for (const candidate of candidates) {
+    const slug = slugOf(candidate);
+    if (slug !== "") return slug;
+  }
+  const hash = NodeCrypto.createHash("sha256")
+    .update(candidates[0] ?? "")
+    .digest("hex");
+  return `skill-${hash.slice(0, 8)}`;
+}
+
+export function parseSkillFrontmatter(contents: string): { name?: string; description?: string } {
+  const match = FRONTMATTER_PATTERN.exec(contents.replace(/^\uFEFF/, ""));
   if (!match) return {};
+  let parsed: unknown;
+  try {
+    parsed = parseYamlDocument(match[1] ?? "");
+  } catch {
+    return {};
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
   const fields: { name?: string; description?: string } = {};
-  for (const line of (match[1] ?? "").split(/\r?\n/)) {
-    const separator = line.indexOf(":");
-    if (separator <= 0) continue;
-    const key = line.slice(0, separator).trim();
-    if (key !== "name" && key !== "description") continue;
-    const raw = line
-      .slice(separator + 1)
-      .replace(/\s+#.*$/, "")
-      .trim();
-    if (raw === "") continue;
-    const value =
-      (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))
-        ? raw.slice(1, -1)
-        : raw;
-    fields[key] = value;
+  for (const key of ["name", "description"] as const) {
+    const value: unknown = Reflect.get(parsed, key);
+    if (typeof value === "string" && value.trim() !== "") fields[key] = value;
   }
   return fields;
 }
@@ -71,7 +85,7 @@ async function readFileOrNull(path: string): Promise<string | null> {
 async function readLibrarySkill(directory: string): Promise<LibrarySkill | null> {
   const contents = await readFileOrNull(NodePath.join(directory, SKILL_FILE_NAME));
   if (contents === null) return null;
-  const frontmatter = parseFrontmatter(contents);
+  const frontmatter = parseSkillFrontmatter(contents);
   return {
     name: NodePath.basename(directory),
     description: frontmatter.description?.trim() || null,
@@ -135,10 +149,12 @@ export async function importLibrarySkill(input: {
   if (contents === null) {
     throw new Error(`No ${SKILL_FILE_NAME} in ${input.sourceDirectory}`);
   }
-  const frontmatter = parseFrontmatter(contents);
-  const name = slugifySkillName(
-    input.name ?? frontmatter.name ?? NodePath.basename(NodePath.resolve(input.sourceDirectory)),
-  );
+  const frontmatter = parseSkillFrontmatter(contents);
+  const name = skillSlug([
+    ...(input.name === undefined ? [] : [input.name]),
+    ...(frontmatter.name === undefined ? [] : [frontmatter.name]),
+    NodePath.basename(NodePath.resolve(input.sourceDirectory)),
+  ]);
   const destination = NodePath.join(librarySkillsDirectory(input.baseDirectory), name);
   if (!(input.force === true)) {
     const existing = await readFileOrNull(NodePath.join(destination, SKILL_FILE_NAME));
@@ -178,9 +194,21 @@ export async function removeLibrarySkill(input: {
   return true;
 }
 
-function isInside(parent: string, candidate: string): boolean {
-  const relative = NodePath.relative(parent, candidate);
-  return relative !== "" && !relative.startsWith("..") && !NodePath.isAbsolute(relative);
+/**
+ * A link this sync made: one resolving into the library, or one into a `library/skills` folder
+ * that has since moved, so a dangling link from an old location is still cleaned up.
+ */
+async function pointsIntoLibrary(linkPath: string, libraryReal: string): Promise<boolean> {
+  const target = await NodeFSP.readlink(linkPath).catch(() => null);
+  if (target === null) return false;
+  const resolved = NodePath.resolve(NodePath.dirname(linkPath), target);
+  const real = await NodeFSP.realpath(resolved).catch(() => null);
+  if (real !== null && isPathInside(libraryReal, real)) return true;
+  const parent = NodePath.dirname(resolved);
+  return (
+    NodePath.basename(parent) === LIBRARY_SKILLS_DIRECTORY_NAME &&
+    NodePath.basename(NodePath.dirname(parent)) === LIBRARY_DIRECTORY_NAME
+  );
 }
 
 async function linkTargetsSource(linkPath: string, sourceDirectory: string): Promise<boolean> {
@@ -239,10 +267,7 @@ export async function syncSkillsToDirectory(input: {
       unchanged.push(skill.name);
       continue;
     }
-    const targetPath = await NodeFSP.readlink(target).catch(() => null);
-    const resolved =
-      targetPath === null ? null : NodePath.resolve(input.targetDirectory, targetPath);
-    if (resolved === null || !isInside(libraryReal, resolved)) {
+    if (!(await pointsIntoLibrary(target, libraryReal))) {
       skipped.push({ name: skill.name, reason: "a link to another directory already exists" });
       continue;
     }
@@ -272,10 +297,7 @@ export async function syncSkillsToDirectory(input: {
       continue;
     }
     if (!stats.isSymbolicLink()) continue;
-    const targetPath = await NodeFSP.readlink(target).catch(() => null);
-    if (targetPath === null) continue;
-    const resolved = NodePath.resolve(input.targetDirectory, targetPath);
-    if (!isInside(libraryReal, resolved)) continue;
+    if (!(await pointsIntoLibrary(target, libraryReal))) continue;
     await NodeFSP.rm(target, { force: true });
     removed.push(entry.name);
   }
