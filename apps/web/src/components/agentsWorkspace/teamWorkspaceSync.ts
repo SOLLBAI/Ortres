@@ -1,21 +1,88 @@
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+import type {
+  AgentsWorkspaceState,
+  WorkspaceAgent,
+  WorkspaceGroup,
+  WorkspaceProposal,
+  WorkspaceTombstones,
+} from "./types";
+
+const uniqueIds = (ids: ReadonlyArray<string> | undefined): ReadonlyArray<string> => [
+  ...new Set(ids ?? []),
+];
+
+function mergeIds(
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string> | undefined,
+): ReadonlyArray<string> {
+  return uniqueIds([...(left ?? []), ...(right ?? [])]);
+}
+
+function cleanTombstones(tombstones: {
+  agents: ReadonlyArray<string>;
+  groups: ReadonlyArray<string>;
+  edges: ReadonlyArray<string>;
+  proposals: ReadonlyArray<string>;
+}): WorkspaceTombstones | undefined {
+  if (
+    tombstones.agents.length === 0 &&
+    tombstones.groups.length === 0 &&
+    tombstones.edges.length === 0 &&
+    tombstones.proposals.length === 0
+  ) {
+    return undefined;
+  }
+  return {
+    ...(tombstones.agents.length === 0 ? {} : { agents: tombstones.agents }),
+    ...(tombstones.groups.length === 0 ? {} : { groups: tombstones.groups }),
+    ...(tombstones.edges.length === 0 ? {} : { edges: tombstones.edges }),
+    ...(tombstones.proposals.length === 0 ? {} : { proposals: tombstones.proposals }),
+  };
+}
 
 /**
- * Whether a team manager's turn is running. Only its MCP tools (task plans, workflow apply)
- * write the server's copy during a turn, so a browser save must merge with that copy first.
+ * Remembers ids the user deleted or decided, so a stale server copy merged after a manager's
+ * turn cannot restore a deleted agent or group, a removed link or a decided proposal.
  */
+export function addTombstones(
+  state: AgentsWorkspaceState,
+  add: WorkspaceTombstones,
+): AgentsWorkspaceState {
+  const current = state.tombstones ?? {};
+  const next = cleanTombstones({
+    agents: mergeIds(current.agents, add.agents),
+    groups: mergeIds(current.groups, add.groups),
+    edges: mergeIds(current.edges, add.edges),
+    proposals: mergeIds(current.proposals, add.proposals),
+  });
+  if (next === undefined) return state;
+  return { ...state, tombstones: next };
+}
+
+/**
+ * The teams whose manager turn is running. Only their MCP tools (task plans, workflow apply)
+ * write the server's copy during a turn, so a browser save must merge those teams first.
+ */
+export function managerTurnGroupIds(
+  state: Pick<AgentsWorkspaceState, "groups" | "groupRequests">,
+): ReadonlySet<string> {
+  const running = new Set<string>();
+  for (const request of state.groupRequests ?? []) {
+    if (request.status !== "running" || request.interrupted !== undefined) continue;
+    const group = state.groups.find((candidate) => candidate.id === request.groupId);
+    if (
+      group !== undefined &&
+      (group.deputyId === request.agentId || group.leaderId === request.agentId)
+    ) {
+      running.add(request.groupId);
+    }
+  }
+  return running;
+}
+
 export function managerTurnRunning(
   state: Pick<AgentsWorkspaceState, "groups" | "groupRequests">,
 ): boolean {
-  return (state.groupRequests ?? []).some(
-    (request) =>
-      request.status === "running" &&
-      state.groups.some(
-        (group) =>
-          group.id === request.groupId &&
-          (group.deputyId === request.agentId || group.leaderId === request.agentId),
-      ),
-  );
+  return managerTurnGroupIds(state).size > 0;
 }
 
 /**
@@ -34,65 +101,160 @@ export function newerWorkspace(
 }
 
 /**
- * Applies a manager's server writes to the open workspace after its turn ends. The manager owns
- * the graph, task plans and approvals, while the browser owns live statuses and messages, so the
- * merge takes each field from whoever owns it instead of replacing the whole document.
+ * Takes only the working teams from the server. Everything else and any tombstoned id stay as the
+ * browser has them, so a stale copy cannot restore a deleted agent or team, revert another team's
+ * link edit, or bring back a decided proposal.
  */
 export function mergeTeamWorkspaceFromServer(
   local: AgentsWorkspaceState,
   remote: AgentsWorkspaceState,
+  scopeGroupIds?: ReadonlySet<string>,
 ): AgentsWorkspaceState {
+  const scoped = scopeGroupIds === undefined ? null : scopeGroupIds;
+  const inScopeGroup = (groupId: string | null | undefined): boolean =>
+    groupId != null && (scoped === null || scoped.has(groupId));
+
+  const tombstones = {
+    agents: new Set(mergeIds(local.tombstones?.agents, remote.tombstones?.agents)),
+    groups: new Set(mergeIds(local.tombstones?.groups, remote.tombstones?.groups)),
+    edges: new Set(mergeIds(local.tombstones?.edges, remote.tombstones?.edges)),
+    proposals: new Set(mergeIds(local.tombstones?.proposals, remote.tombstones?.proposals)),
+  };
+
   const localAgents = new Map(local.agents.map((agent) => [agent.id, agent]));
-  const mergedAgents: WorkspaceAgent[] = remote.agents.map((remoteAgent) => {
+  const mergedAgents: WorkspaceAgent[] = [];
+  const mergedAgentIds = new Set<string>();
+  const addAgent = (agent: WorkspaceAgent) => {
+    if (tombstones.agents.has(agent.id) || mergedAgentIds.has(agent.id)) return;
+    if (agent.groupId !== null && tombstones.groups.has(agent.groupId)) return;
+    mergedAgents.push(agent);
+    mergedAgentIds.add(agent.id);
+  };
+  for (const remoteAgent of remote.agents) {
+    if (scoped !== null && !inScopeGroup(remoteAgent.groupId)) continue;
+    if (tombstones.agents.has(remoteAgent.id)) continue;
     const current = localAgents.get(remoteAgent.id);
-    if (current === undefined) return remoteAgent;
-    return {
-      ...current,
-      role: remoteAgent.role,
-      instructions: remoteAgent.instructions,
-      parentId: remoteAgent.parentId,
-      x: remoteAgent.x,
-      y: remoteAgent.y,
-    };
-  });
-  const remoteIds = new Set(mergedAgents.map((agent) => agent.id));
-  for (const agent of local.agents) {
-    if (!remoteIds.has(agent.id)) mergedAgents.push(agent);
+    addAgent(
+      current === undefined
+        ? remoteAgent
+        : {
+            ...current,
+            role: remoteAgent.role,
+            instructions: remoteAgent.instructions,
+            parentId: remoteAgent.parentId,
+            x: remoteAgent.x,
+            y: remoteAgent.y,
+          },
+    );
   }
+  for (const agent of local.agents) addAgent(agent);
 
   const localGroups = new Map(local.groups.map((group) => [group.id, group]));
-  const mergedGroups: WorkspaceGroup[] = remote.groups.map((remoteGroup) => {
+  const mergedGroups: WorkspaceGroup[] = [];
+  const mergedGroupIds = new Set<string>();
+  const addGroup = (group: WorkspaceGroup) => {
+    if (tombstones.groups.has(group.id) || mergedGroupIds.has(group.id)) return;
+    mergedGroups.push(group);
+    mergedGroupIds.add(group.id);
+  };
+  for (const remoteGroup of remote.groups) {
+    if (scoped !== null && !inScopeGroup(remoteGroup.id)) continue;
+    if (tombstones.groups.has(remoteGroup.id)) continue;
     const current = localGroups.get(remoteGroup.id);
-    return current === undefined
-      ? remoteGroup
-      : {
-          ...current,
-          name: remoteGroup.name,
-          ...(remoteGroup.description === undefined
-            ? {}
-            : { description: remoteGroup.description }),
-          ...(remoteGroup.requireApproval === undefined
-            ? {}
-            : { requireApproval: remoteGroup.requireApproval }),
-        };
-  });
-  const remoteGroupIds = new Set(mergedGroups.map((group) => group.id));
-  for (const group of local.groups) {
-    if (!remoteGroupIds.has(group.id)) mergedGroups.push(group);
+    addGroup(
+      current === undefined
+        ? remoteGroup
+        : {
+            ...current,
+            name: remoteGroup.name,
+            ...(remoteGroup.description === undefined
+              ? {}
+              : { description: remoteGroup.description }),
+            ...(remoteGroup.requireApproval === undefined
+              ? {}
+              : { requireApproval: remoteGroup.requireApproval }),
+          },
+    );
   }
+  for (const group of local.groups) addGroup(group);
+
+  // A manager replaces its team's links, so those come from the server. Other teams keep the
+  // browser's links, which include edits made while the manager was working.
+  const scopedAgentIds = new Set(
+    mergedAgents.filter((agent) => inScopeGroup(agent.groupId)).map((agent) => agent.id),
+  );
+  const liveAgents = new Set(mergedAgents.map((agent) => agent.id));
+  const inScopedGraph = (edge: { readonly source: string; readonly target: string }): boolean =>
+    scoped !== null && (scopedAgentIds.has(edge.source) || scopedAgentIds.has(edge.target));
+  const edges = [
+    ...(scoped === null
+      ? []
+      : local.edges.filter(
+          (edge) =>
+            !inScopedGraph(edge) && liveAgents.has(edge.source) && liveAgents.has(edge.target),
+        )),
+    ...remote.edges.filter(
+      (edge) =>
+        (scoped === null || inScopedGraph(edge)) &&
+        liveAgents.has(edge.source) &&
+        liveAgents.has(edge.target) &&
+        !tombstones.edges.has(edge.id) &&
+        !tombstones.agents.has(edge.source) &&
+        !tombstones.agents.has(edge.target),
+    ),
+  ];
 
   // A task the manager created appears; a task the browser is running keeps its live progress.
   const localTaskIds = new Set(local.tasks.map((task) => task.id));
-  const tasks = [...local.tasks, ...remote.tasks.filter((task) => !localTaskIds.has(task.id))];
+  const tasks = [
+    ...local.tasks.filter((task) => liveAgents.has(task.agentId)),
+    ...remote.tasks.filter(
+      (task) =>
+        !localTaskIds.has(task.id) &&
+        liveAgents.has(task.agentId) &&
+        (scoped === null || scopedAgentIds.has(task.agentId)),
+    ),
+  ];
+
+  // Proposals the user decided stay gone, and only a working team's manager adds new ones.
+  const liveProposals = (proposal: WorkspaceProposal): boolean =>
+    !tombstones.proposals.has(proposal.id) && liveAgents.has(proposal.createdBy);
+  const proposals = (local.proposals ?? []).filter(liveProposals);
+  const knownProposalIds = new Set(proposals.map((proposal) => proposal.id));
+  for (const proposal of remote.proposals ?? []) {
+    if (
+      knownProposalIds.has(proposal.id) ||
+      !liveProposals(proposal) ||
+      (scoped !== null && !scopedAgentIds.has(proposal.createdBy))
+    ) {
+      continue;
+    }
+    proposals.push(proposal);
+    knownProposalIds.add(proposal.id);
+  }
+
+  const localAt = Date.parse(local.updatedAt);
+  const remoteAt = Date.parse(remote.updatedAt);
+  const updatedAt =
+    Number.isFinite(localAt) && Number.isFinite(remoteAt) && localAt > remoteAt
+      ? local.updatedAt
+      : remote.updatedAt;
+  const nextTombstones = cleanTombstones({
+    agents: [...tombstones.agents],
+    groups: [...tombstones.groups],
+    edges: [...tombstones.edges],
+    proposals: [...tombstones.proposals],
+  });
 
   return {
     ...local,
     agents: mergedAgents,
-    edges: remote.edges,
+    edges,
     groups: mergedGroups,
     tasks,
-    proposals: remote.proposals ?? [],
-    updatedAt: remote.updatedAt,
+    proposals,
+    updatedAt,
+    ...(nextTombstones === undefined ? {} : { tombstones: nextTombstones }),
   };
 }
 

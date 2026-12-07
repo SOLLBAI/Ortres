@@ -16,6 +16,7 @@ const members: ReadonlyArray<TeamBriefMember> = [
     role: "Project Manager",
     skills: ["planning"],
     status: "idle",
+    instructions: "Plan the team's work and hand tasks out.",
   },
   { id: "a", name: "Backend", role: "Engineer", skills: ["oauth"], status: "running" },
   { id: "b", name: "Frontend", role: "Engineer", skills: ["react"], status: "idle" },
@@ -77,15 +78,20 @@ describe("team brief", () => {
       tasks: [{ id: "task", title: "Work", status: "running", assigneeId: "a" }],
       todos: [{ id: "todo", title: "Goal", status: "todo" }],
       workflowMermaid: "flowchart LR\n  mgr --> a",
+      workflowNodeIds: { mgr: "mgr", a: "a", b: "b", c: "c" },
       validationIssues: [],
       constraints: { maxDelegationDepth: 3, executionMode: "autonomous", approvalRequired: true },
     });
 
     expect(brief.team).toMatchObject({ id: "team", managerId: "mgr", ownerIsUser: true });
     expect(brief.members.map((member) => member.id)).toEqual(["mgr", "a", "b", "c"]);
+    expect(brief.members.find((member) => member.id === "mgr")?.instructions).toBe(
+      "Plan the team's work and hand tasks out.",
+    );
     expect(brief.tasks).toHaveLength(1);
     expect(brief.todos).toHaveLength(1);
     expect(brief.constraints.approvalRequired).toBe(true);
+    expect(brief.workflowNodeIds).toEqual({ mgr: "mgr", a: "a", b: "b", c: "c" });
     expect(brief.allowedContacts).toEqual({
       mgr: ["a", "b", "c"],
       a: ["mgr", "b", "c"],

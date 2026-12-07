@@ -529,6 +529,7 @@ import {
   TeamWorkspaceGetInput,
   TeamWorkspaceResult,
   TeamWorkspaceSaveInput,
+  TeamWorkspaceSaveResult,
 } from "./teamWorkspace.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
@@ -677,6 +678,7 @@ export const WS_METHODS = {
   marketplaceTest: "marketplace.test",
   marketplaceUpdate: "marketplace.update",
   marketplaceUninstall: "marketplace.uninstall",
+  marketplaceSubscribe: "marketplace.subscribe",
   serverGetInferenceUsage: "server.getInferenceUsage",
   serverGetThreadInferenceRequest: "server.getThreadInferenceRequest",
   serverGetThreadInferenceStop: "server.getThreadInferenceStop",
@@ -992,6 +994,13 @@ const WsMarketplaceUninstallRpc = Rpc.make(WS_METHODS.marketplaceUninstall, {
   payload: MarketplaceItemInput,
   success: MarketplaceSnapshot,
   error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+});
+
+const WsMarketplaceSubscribeRpc = Rpc.make(WS_METHODS.marketplaceSubscribe, {
+  payload: MarketplaceListInput,
+  success: MarketplaceSnapshot,
+  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsLocalEnginesListRpc = Rpc.make(WS_METHODS.localEnginesList, {
@@ -2798,7 +2807,7 @@ const WsTeamWorkspaceGetRpc = Rpc.make(WS_METHODS.teamWorkspaceGet, {
 
 const WsTeamWorkspaceSaveRpc = Rpc.make(WS_METHODS.teamWorkspaceSave, {
   payload: TeamWorkspaceSaveInput,
-  success: TeamWorkspaceResult,
+  success: TeamWorkspaceSaveResult,
   error: Schema.Union([TeamWorkspaceError, EnvironmentAuthorizationError]),
 });
 
@@ -2854,6 +2863,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMarketplaceTestRpc,
   WsMarketplaceUpdateRpc,
   WsMarketplaceUninstallRpc,
+  WsMarketplaceSubscribeRpc,
   WsServerGetInferenceUsageRpc,
   WsServerGetThreadInferenceRequestRpc,
   WsServerGetThreadInferenceStopRpc,

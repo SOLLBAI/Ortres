@@ -16,6 +16,7 @@ import {
   layoutWorkflowNodes,
   planMermaidWorkflow,
   validateWorkflow,
+  workflowNodeIdMap,
   workflowToMermaid,
   type WorkflowEdgeCondition,
   type WorkflowEdgeKind,
@@ -256,6 +257,7 @@ export function buildBrief(input: {
       status: member.status,
       ...(member.currentTask === "" ? {} : { currentTask: member.currentTask }),
       ...(member.progress === 0 ? {} : { progress: member.progress }),
+      ...(member.instructions === "" ? {} : { instructions: member.instructions }),
     })),
     edges: edges.map((edge) => ({
       id: edge.id,
@@ -268,6 +270,7 @@ export function buildBrief(input: {
     tasks: tasksOfTeam(doc, group.id),
     todos: input.todos,
     workflowMermaid: workflowToMermaid(workflowAgents, edges),
+    workflowNodeIds: workflowNodeIdMap(workflowAgents),
     validationIssues,
     constraints: {
       maxDelegationDepth: group.maxDelegationDepth ?? manager?.maxDelegationDepth ?? 3,
@@ -304,6 +307,7 @@ export function buildMemberBrief(input: {
       status: member.status,
       ...(member.currentTask === "" ? {} : { currentTask: member.currentTask }),
       ...(member.progress === 0 ? {} : { progress: member.progress }),
+      ...(member.instructions === "" ? {} : { instructions: member.instructions }),
     },
     allowedContacts: { [member.id]: contacts } as Readonly<Record<string, ReadonlyArray<string>>>,
     contacts: input.doc.agents
@@ -608,9 +612,17 @@ export function applyWorkflowPreview(
 export function workflowProposal(input: {
   readonly group: TeamDocumentGroup;
   readonly managerId: string;
+  readonly members: ReadonlyArray<TeamDocumentAgent>;
   readonly preview: WorkflowPreview;
   readonly at: string;
 }): TeamWorkflowProposal {
+  const currentInstructions = new Map(
+    input.members.map((member) => [member.id, member.instructions]),
+  );
+  const promptCount = input.preview.agents.filter(
+    (agent) =>
+      agent.instructions !== undefined && currentInstructions.get(agent.id) !== agent.instructions,
+  ).length;
   return {
     id: stableId("team-proposal", [
       input.group.id,
@@ -620,7 +632,10 @@ export function workflowProposal(input: {
     kind: "workflow",
     createdBy: input.managerId,
     createdAt: input.at,
-    summary: "Workflow waiting for the user's approval.",
+    summary:
+      promptCount === 0
+        ? "Workflow waiting for the user's approval."
+        : `Workflow waiting for the user's approval; it replaces ${promptCount} member prompt${promptCount === 1 ? "" : "s"} as well as the links.`,
     mermaid: input.preview.mermaid,
     signature: workflowSignature(input.group.id, input.preview.mermaid),
     edges: input.preview.edges,
@@ -672,6 +687,43 @@ interface RunningRequest {
  * would. The team chat refuses hand-offs past the team's hand-off limit when the turn ends; saying
  * so here keeps the manager from telling the user work was handed out when none was.
  */
+/** Member states that mean work is still underway, so the workflow must stay as it is. */
+const WORKING_MEMBER_STATUSES: ReadonlySet<TeamMemberStatus> = new Set([
+  "running",
+  "planning",
+  "waiting",
+  "blocked",
+]);
+
+/** A task that has not finished yet. A paused team can still have one in flight. */
+const ACTIVE_TASK_STATUSES: ReadonlySet<TeamDocumentTask["status"]> = new Set([
+  "queued",
+  "running",
+]);
+
+/**
+ * Why a team's workflow cannot be applied right now, or null when it can. The caller's own turn is
+ * left out: a manager may apply a workflow while it works, but not while another member does.
+ */
+export function teamWorkflowLockReason(
+  doc: TeamDocument,
+  groupId: string,
+  exceptMemberId?: string,
+): string | null {
+  const members = doc.agents.filter(
+    (agent) => agent.groupId === groupId && agent.id !== exceptMemberId,
+  );
+  if (members.some((member) => WORKING_MEMBER_STATUSES.has(member.status))) {
+    return "The team is working. You can edit the workflow when all work finishes.";
+  }
+  const memberIds = new Set(members.map((member) => member.id));
+  return doc.tasks.some(
+    (task) => memberIds.has(task.agentId) && ACTIVE_TASK_STATUSES.has(task.status),
+  )
+    ? "The team is working. You can edit the workflow when all work finishes."
+    : null;
+}
+
 export function handoffRefusal(
   doc: TeamDocument,
   group: TeamDocumentGroup,

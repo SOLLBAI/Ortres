@@ -1,8 +1,11 @@
 import { OrchestratorMcpFailure, type ProjectId, type TaskListResult } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
+import { quotedIssueReferences, quotedTitleMatches } from "../../../team/issueReferences.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
 import {
   addTasksToDocument,
@@ -17,6 +20,7 @@ import {
   planTasks,
   previewWorkflow,
   taskPlanProposal,
+  teamWorkflowLockReason,
   upsertProposal,
   workflowFailureMessage,
   workflowProposal,
@@ -223,6 +227,8 @@ const design = Effect.fn("team.design")(function* (input: WorkflowInput) {
 const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
   const loaded = yield* loadTeam(input);
   if (loaded.memberId !== loaded.managerId) return yield* permissionDenied();
+  const lock = teamWorkflowLockReason(loaded.doc, loaded.group.id, loaded.memberId);
+  if (lock !== null) return yield* invalid(lock);
   const preview = previewWorkflow({
     doc: loaded.doc,
     group: loaded.group,
@@ -234,6 +240,7 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
     const proposal = workflowProposal({
       group: loaded.group,
       managerId: loaded.managerId,
+      members: loaded.doc.agents.filter((agent) => agent.groupId === loaded.group.id),
       preview,
       at,
     });
@@ -251,13 +258,19 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
   const memberIds = new Set(
     loaded.doc.agents.filter((agent) => agent.groupId === loaded.group.id).map((agent) => agent.id),
   );
+  /** Everything a link carries, so a changed condition or loop cap counts as a change. */
+  const edgeKey = (edge: {
+    readonly source: string;
+    readonly target: string;
+    readonly kind: string;
+    readonly condition: string;
+    readonly maxLoops?: number;
+  }) => `${edge.source}>${edge.target}>${edge.kind}>${edge.condition}>${edge.maxLoops ?? ""}`;
   const currentEdges = loaded.doc.edges
     .filter((edge) => memberIds.has(edge.source) && memberIds.has(edge.target))
-    .map((edge) => `${edge.source}>${edge.target}>${edge.kind}`)
+    .map(edgeKey)
     .sort();
-  const nextEdges = preview.edges
-    .map((edge) => `${edge.source}>${edge.target}>${edge.kind}`)
-    .sort();
+  const nextEdges = preview.edges.map(edgeKey).sort();
   const edgesMatch =
     currentEdges.length === nextEdges.length &&
     currentEdges.every((key, index) => key === nextEdges[index]);
@@ -282,9 +295,15 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
   }
   const next = applyWorkflowPreview(loaded.doc, loaded.group, preview, at);
   yield* saveTeam(loaded.projectId, next);
+  const promptCount = preview.agents.filter(
+    (agent) =>
+      agent.instructions !== undefined &&
+      loaded.doc.agents.find((member) => member.id === agent.id)?.instructions !==
+        agent.instructions,
+  ).length;
   return {
     status: "applied" as const,
-    summary: `Workflow applied: ${preview.edges.length} links, ${preview.agents.length} members placed.`,
+    summary: `Workflow applied: ${preview.edges.length} links, ${preview.agents.length} members placed${promptCount === 0 ? "" : `, ${promptCount} member prompt${promptCount === 1 ? "" : "s"} set`}.`,
     issues: preview.issues,
     warnings: preview.warnings,
     mermaid: preview.mermaid,
@@ -325,8 +344,43 @@ const queue =
  * Hand-offs are sent by the team chat when the turn ends; past the team's hand-off limit it sends
  * none, so the caller is told now instead of reporting work that never went out.
  */
+/**
+ * A refusal when a task names an issue number with a title that belongs to another issue, read
+ * from the project's tracker. Nothing is refused when the tracker cannot be read.
+ */
+const issueMixUpRefusal = Effect.fn("team.issueMixUpRefusal")(function* (
+  tasks: ReadonlyArray<{ readonly to?: string | undefined; readonly task: string }>,
+) {
+  const issues = yield* Effect.serviceOption(IssueService.IssueService);
+  if (Option.isNone(issues)) return null;
+  const caller = yield* readCaller();
+  if (caller.caller === undefined) return null;
+  const projectId = caller.caller.projectId;
+  const titleOf = Effect.fn("team.issueTitle")(
+    function* (key: string) {
+      const scope = yield* issues.value.projectScope(projectId, { key });
+      const detail = yield* issues.value.detail({ ...scope, key });
+      return detail.title as string | null;
+    },
+    Effect.timeout("10 seconds"),
+    Effect.orElseSucceed(() => null),
+  );
+  const titles = new Map<string, string | null>();
+  for (const entry of tasks) {
+    for (const reference of quotedIssueReferences(entry.task)) {
+      if (!titles.has(reference.key)) titles.set(reference.key, yield* titleOf(reference.key));
+      const actual = titles.get(reference.key);
+      if (actual === null || actual === undefined) continue;
+      if (quotedTitleMatches(reference.quotedTitle, actual)) continue;
+      const who = entry.to === undefined || entry.to === "" ? "a task" : `the task for ${entry.to}`;
+      return `Nothing in this call went out: ${who} names issue #${reference.key} as "${reference.quotedTitle}", but #${reference.key} is "${actual}". Read the issues you hand out (read_issue or list_issues) and give each task the number and title the tracker shows, then call again.`;
+    }
+  }
+  return null;
+});
+
 const handoff = Effect.fn("team.handoff")(function* (input: {
-  readonly tasks: ReadonlyArray<{ readonly to: string }>;
+  readonly tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>;
 }) {
   const refusal = yield* Effect.gen(function* () {
     const caller = yield* readCaller();
@@ -358,6 +412,8 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
     ),
   );
   if (refusal !== null) return yield* invalid(refusal);
+  const mixUp = yield* issueMixUpRefusal(input.tasks).pipe(Effect.orElseSucceed(() => null));
+  if (mixUp !== null) return yield* invalid(mixUp);
   return {
     message: `Queued for ${input.tasks.map((entry) => entry.to).join(", ")}; sent together when your turn ends, so end it now: at most one short line, no more tool calls. Don't read, check or hand out again; each reply comes back to you when that task is done.`,
   };
@@ -388,11 +444,15 @@ const silent = Effect.fn("team.silent")(function* () {
 const handlers = {
   team_handoff: McpToolAccess.actsAsCaller(handoff),
   team_silent: McpToolAccess.actsAsCaller(silent),
-  team_queue_add: McpToolAccess.actsAsCaller(
-    queue(
-      (input: { readonly tasks: ReadonlyArray<unknown> }) =>
-        `${input.tasks.length} task(s) go in the queue`,
-    ),
+  team_queue_add: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const refusal = yield* queueRefusal();
+      if (refusal !== null) return yield* invalid(refusal);
+      const tasks = input.tasks.map((entry) => ({ to: entry.to?.join(", "), task: entry.task }));
+      const mixUp = yield* issueMixUpRefusal(tasks).pipe(Effect.orElseSucceed(() => null));
+      if (mixUp !== null) return yield* invalid(mixUp);
+      return { message: queued(`${input.tasks.length} task(s) go in the queue`) };
+    }),
   ),
   team_queue_edit: McpToolAccess.actsAsCaller(
     queue((input: { readonly key: string }) => `"${input.key}" changes`),

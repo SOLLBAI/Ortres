@@ -8,6 +8,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
+  buildSidebarRowKeys,
   filterSidebarProjectScopeItems,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
@@ -1912,5 +1913,59 @@ describe("filterSidebarProjectScopeItems", () => {
 
     expect(filter("")).toEqual([ADD_PROJECT_SCOPE_ITEM_VALUE, "all", "p1"]);
     expect(filter("project")).toEqual(["p1"]);
+  });
+});
+
+describe("buildSidebarRowKeys", () => {
+  it("puts Recent above the sections in rendered order", () => {
+    const items: SidebarListItem[] = [
+      { kind: "marker", marker: "pinned-header" },
+      { kind: "thread", key: "pinned-1", section: "pinned" },
+      { kind: "marker", marker: "active-placeholder" },
+      { kind: "thread", key: "active-1", section: "active" },
+      { kind: "marker", marker: "settled-header" },
+      { kind: "thread", key: "settled-1", section: "settled" },
+    ];
+    expect(
+      buildSidebarRowKeys({
+        draftKeys: ["draft:1"],
+        recentKeys: ["recent-1", "recent-2"],
+        items,
+        folderKeys: null,
+      }),
+    ).toEqual(["draft:1", "recent-1", "recent-2", "pinned-1", "active-1", "settled-1"]);
+  });
+
+  it("keeps a settled thread that only appears in Recent", () => {
+    const items: SidebarListItem[] = [
+      { kind: "marker", marker: "settled-header" },
+      { kind: "thread", key: "settled-visible", section: "settled" },
+    ];
+    expect(
+      buildSidebarRowKeys({
+        draftKeys: [],
+        recentKeys: ["settled-from-recent"],
+        items,
+        folderKeys: null,
+      }),
+    ).toEqual(["settled-from-recent", "settled-visible"]);
+  });
+
+  it("expands project folders where the active rows render and never repeats a row", () => {
+    const items: SidebarListItem[] = [
+      { kind: "thread", key: "pinned-1", section: "pinned" },
+      { kind: "marker", marker: "active-placeholder" },
+      { kind: "thread", key: "active-1", section: "active" },
+      { kind: "marker", marker: "settled-header" },
+      { kind: "thread", key: "settled-1", section: "settled" },
+    ];
+    expect(
+      buildSidebarRowKeys({
+        draftKeys: [],
+        recentKeys: ["active-1"],
+        items,
+        folderKeys: [["folder-1", "folder-2"], ["folder-3"]],
+      }),
+    ).toEqual(["active-1", "pinned-1", "folder-1", "folder-2", "folder-3", "settled-1"]);
   });
 });
