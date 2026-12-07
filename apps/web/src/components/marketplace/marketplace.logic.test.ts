@@ -1,11 +1,41 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type MarketplaceItem } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createInstallDialog,
   dependencyInstallToast,
+  finishInstallDialog,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
+  setInstallDialogBusy,
+  withItemBusy,
 } from "./marketplace.logic";
+
+function item(id: string): MarketplaceItem {
+  return {
+    id,
+    name: id,
+    summary: "summary",
+    description: "description",
+    category: "skill",
+    icon: "boxes",
+    accent: "#ffffff",
+    publisher: "publisher",
+    version: null,
+    sourceUrl: null,
+    repositoryUrl: null,
+    updatedAt: null,
+    tags: [],
+    capabilities: [],
+    compatibility: { platforms: [], harnesses: [], notes: null },
+    permissions: [],
+    integration: null,
+    mcp: null,
+    skill: null,
+    agentTemplate: null,
+    installation: null,
+  };
+}
 
 describe("dependencyInstallToast", () => {
   it("reports success only when every dependency installed", () => {
@@ -29,6 +59,32 @@ describe("dependencyInstallToast", () => {
       title: "2 dependencies were not installed",
       description: "Context7: npx exited with code 1; Sentry: Not in the catalog",
     });
+  });
+});
+
+describe("install dialog state", () => {
+  it("only closes the dialog belonging to the finished item", () => {
+    const dialogA = createInstallDialog(item("a"));
+    const dialogB = createInstallDialog(item("b"));
+
+    expect(finishInstallDialog(dialogA, "b")).toBe(dialogA);
+    expect(finishInstallDialog(dialogB, "b")).toBeNull();
+  });
+
+  it("clears busy and records the error only for the failing item", () => {
+    const dialogA = { ...createInstallDialog(item("a")), submitting: true };
+    const failed = setInstallDialogBusy(dialogA, "a", false, "install failed");
+    expect(failed).toEqual({ ...dialogA, submitting: false, error: "install failed" });
+
+    expect(setInstallDialogBusy(failed, "b", false, "other failure")).toBe(failed);
+  });
+
+  it("tracks busy cards independently", () => {
+    const first = withItemBusy(new Set<string>(), "a", true);
+    const second = withItemBusy(first, "b", true);
+    expect([...second].sort()).toEqual(["a", "b"]);
+    expect([...withItemBusy(second, "a", false)]).toEqual(["b"]);
+    expect(withItemBusy(second, "a", true)).toBe(second);
   });
 });
 

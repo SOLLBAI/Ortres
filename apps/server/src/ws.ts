@@ -2603,7 +2603,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverDiscoverHarnesses]: (input) => harnessDiscovery.discover(input),
         [WS_METHODS.serverListAgentAssets]: (input) => agentAssetsScanner.scan(input),
         [WS_METHODS.serverInstallAgentSkill]: (input) =>
-          agentAssetsScanner.installSkill(input.directory),
+          agentAssetsScanner.installSkill(input.directory, input.projectRoots),
         [WS_METHODS.marketplaceList]: () => marketplaceManager.list(),
         [WS_METHODS.marketplaceInstall]: (input) => marketplaceManager.install(input),
         [WS_METHODS.marketplaceConfigure]: (input) => marketplaceManager.configure(input),

@@ -118,15 +118,15 @@ export function handoffsBeforeAnswer(
   for (let index = 0; index < ordered.length; index += 1) {
     const answer = ordered[index];
     if (answer?.role !== "agent" || answer.final !== true || answer.senderId == null) continue;
+    // Only up to its last hand-off: notes posted after that (another member stopping, a take-over)
+    // came later and stay after the answer.
     let end = index;
-    let handoffs = 0;
     for (let next = index + 1; next < ordered.length; next += 1) {
       const candidate = ordered[next]!;
-      if (isHandoffFrom(candidate, answer.senderId)) handoffs += 1;
+      if (isHandoffFrom(candidate, answer.senderId)) end = next;
       else if (candidate.role !== "system") break;
-      end = next;
     }
-    if (handoffs === 0) continue;
+    if (end === index) continue;
     ordered.splice(index, 1);
     ordered.splice(end, 0, answer);
     index = end;

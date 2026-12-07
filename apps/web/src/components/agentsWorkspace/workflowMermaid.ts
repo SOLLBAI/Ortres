@@ -61,6 +61,8 @@ export function applyMermaidWorkflow(
 ): AgentsWorkspaceState {
   const members = state.agents.filter((agent) => agent.groupId === input.groupId);
   const plan = planMermaidWorkflow(input.code, members);
+  // A partially read diagram must not replace the team's links with the links that parsed.
+  if (plan.errors.length > 0) return state;
   const nodeToAgent = new Map(plan.matched);
   const created = plan.newNodes.map((node, index) => {
     const agent = createAgent({
