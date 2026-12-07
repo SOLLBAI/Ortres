@@ -1406,9 +1406,20 @@ export function settleGroupRequest(
     at: input.at,
     visibility: "group",
   });
+  // A refused hand-off the same turn queued instead still reaches the member, so it is no news.
+  const queuedAdds = (input.queueOps ?? []).filter((op) => op.kind === "add");
+  const plainName = (name: string) => name.trim().replace(/^@/, "").toLowerCase();
+  const wasQueued = (handoff: TeamHandoff) =>
+    queuedAdds.some(
+      (op) =>
+        op.task.trim() === handoff.task.trim() ||
+        (op.to ?? []).some((name) => plainName(name) === plainName(handoff.to)),
+    );
   const refusedNames = [
     ...new Set(
-      (input.refusedHandoffs ?? []).map((handoff) => `@${handoff.to.trim().replace(/^@/, "")}`),
+      (input.refusedHandoffs ?? [])
+        .filter((handoff) => !wasQueued(handoff))
+        .map((handoff) => `@${handoff.to.trim().replace(/^@/, "")}`),
     ),
   ];
   const notSent: ReadonlyArray<WorkspaceMessage> = [
