@@ -60,6 +60,7 @@ import { useProjects } from "~/state/entities";
 import { AgentAssetsLibrary } from "../settings/AgentAssetsSettings";
 import { usePrimaryEnvironmentId, useEnvironmentProviders } from "~/state/environments";
 import { cn } from "~/lib/utils";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import {
   MARKETPLACE_CATEGORY_DESCRIPTIONS,
@@ -102,6 +103,7 @@ const SECTIONS: MarketplaceSection[] = [
 export function MarketplacePage() {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const registry = useContext(RegistryContext);
   const { environments } = useEnvironments();
   const projects = useProjects();
@@ -764,7 +766,7 @@ export function MarketplacePage() {
                       {selectedItem.version === null ? null : ` · v${selectedItem.version}`}
                       {selectedItem.updatedAt === null
                         ? null
-                        : ` · ${new Date(selectedItem.updatedAt).toLocaleDateString()}`}
+                        : ` · ${new Date(selectedItem.updatedAt).toLocaleDateString(locale)}`}
                     </DialogDescription>
                   </div>
                   <Badge variant="outline">
@@ -1015,9 +1017,9 @@ export function MarketplacePage() {
                           <h3 className="text-sm font-semibold">{gt("Installation")}</h3>
                           <p className="text-xs text-muted-foreground">
                             {gt("Installed {date}", {
-                              date: new Date(
-                                selectedItem.installation.installedAt,
-                              ).toLocaleString(),
+                              date: new Date(selectedItem.installation.installedAt).toLocaleString(
+                                locale,
+                              ),
                             })}
                           </p>
                         </div>
@@ -1033,12 +1035,14 @@ export function MarketplacePage() {
                         </p>
                         <p>
                           {gt("Scope: {scope}", {
-                            scope: installedScopeLabel(selectedItem.installation),
+                            scope: installedScopeLabel(selectedItem.installation, m),
                           })}
                         </p>
                         <p>
                           {gt("Updated: {date}", {
-                            date: new Date(selectedItem.installation.updatedAt).toLocaleString(),
+                            date: new Date(selectedItem.installation.updatedAt).toLocaleString(
+                              locale,
+                            ),
                           })}
                         </p>
                         {selectedItem.installation.accountLabel === null ? null : (

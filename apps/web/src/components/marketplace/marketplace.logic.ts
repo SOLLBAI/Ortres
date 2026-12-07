@@ -267,7 +267,11 @@ export function dependencyInstallToast(
         { count: failed.length },
       ),
     ),
-    description: failed.map((result) => `${result.label}: ${result.error}`).join("; "),
+    description: failed
+      .map((result) =>
+        resolve(msg("{label}: {error}", { label: result.label, error: result.error ?? "" })),
+      )
+      .join("; "),
   };
 }
 
@@ -316,23 +320,28 @@ export function statusLabel(installation: MarketplaceInstallation): string {
   }
 }
 
-export function installedScopeLabel(installation: MarketplaceInstallation): string {
+export function installedScopeLabel(
+  installation: MarketplaceInstallation,
+  resolve: MessageResolver = m,
+): string {
   switch (installation.scope) {
     case "global":
-      return msg("Global");
+      return resolve(msg("Global"));
     case "project":
       return installation.projectIds.length === 0
-        ? msg("Project")
-        : msg("{count} project{suffix}", {
-            count: installation.projectIds.length,
-            suffix: installation.projectIds.length === 1 ? "" : "s",
-          });
+        ? resolve(msg("Project"))
+        : resolve(
+            msg("{count, plural, one {{count} project} other {{count} projects}}", {
+              count: installation.projectIds.length,
+            }),
+          );
     case "agent":
       return installation.agentIds.length === 0
-        ? msg("Agent-specific")
-        : msg("{count} agent{suffix}", {
-            count: installation.agentIds.length,
-            suffix: installation.agentIds.length === 1 ? "" : "s",
-          });
+        ? resolve(msg("Agent-specific"))
+        : resolve(
+            msg("{count, plural, one {{count} agent} other {{count} agents}}", {
+              count: installation.agentIds.length,
+            }),
+          );
   }
 }

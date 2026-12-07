@@ -3946,10 +3946,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "on the computer that opened this page"
-      ]
+      "c": [" ", "on the computer that opened this page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3961,10 +3958,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· whoever runs it gets this access"
-      ]
+      "c": [" ", "· whoever runs it gets this access"]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -6648,9 +6642,9 @@
   "024b1791e74e4875": "Needs setup",
   "afc8fb892e52f932": "Error",
   "800a7a495685357f": "Global",
-  "bd75740b193ec619": "{count} project{suffix}",
   "8b0078b3290aed14": "Agent-specific",
-  "e5e544e0cd9bf60d": "{count} agent{suffix}",
+  "ed8337f6935d9cff": "{count, plural, one {{count} platform} other {{count} platforms}}",
+  "79d9ec3a87bb5b89": "{label}: {error}",
   "3d7cdab1909733c0": "Manage",
   "62d9a0206a81204c": "Marketplace action failed",
   "ffcaf807651465f6": "The operation did not complete.",
