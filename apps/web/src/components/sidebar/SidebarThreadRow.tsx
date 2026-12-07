@@ -1676,14 +1676,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               ) : (
                 <span className="flex-1" />
               )}
-              {thread.agentProfileId ? (
-                <AgentProfileChip
-                  environmentId={thread.environmentId}
-                  profileId={thread.agentProfileId}
-                  className="text-xs"
-                  tooltip={false}
-                />
-              ) : null}
               {sortable?.isDragging ? (
                 dragDestination
               ) : (

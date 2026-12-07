@@ -49,19 +49,8 @@ export const TeamWorkspaceResult = Schema.Struct({
    * and can be read with a `messagesWindow` request.
    */
   olderMessages: Schema.optional(Schema.Array(Schema.String)),
-  /**
-   * Only for a `messagesWindow` request: that conversation's page, with no workspace document.
-   */
-  messages: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.Unknown))),
 });
 export type TeamWorkspaceResult = typeof TeamWorkspaceResult.Type;
-
-/** A save acknowledges its revision; the document stays on the server. */
-export const TeamWorkspaceSaveResult = Schema.Struct({
-  updatedAt: IsoDateTime,
-  revision: Schema.String,
-});
-export type TeamWorkspaceSaveResult = typeof TeamWorkspaceSaveResult.Type;
 
 export class TeamWorkspaceError extends Schema.TaggedError<TeamWorkspaceError>()(
   "TeamWorkspaceError",

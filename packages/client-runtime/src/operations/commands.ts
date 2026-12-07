@@ -160,7 +160,6 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly regenerateTitle?: boolean;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly expectedEmpty?: boolean;
-  readonly agentProfileId?: import("@t3tools/contracts").AgentProfileId | null;
 }
 
 export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
@@ -747,8 +746,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.worktreePath !== undefined ||
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
-      input.limitRecovery !== undefined ||
-      input.agentProfileId !== undefined
+      input.limitRecovery !== undefined
     ) {
       result = yield* dispatch({
         type: "thread.metadata.update",
@@ -763,7 +761,6 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.linkedPullRequest === undefined
           ? {}
           : { linkedPullRequest: input.linkedPullRequest }),
-        ...(input.agentProfileId === undefined ? {} : { agentProfileId: input.agentProfileId }),
       });
     }
     if (input.modelSelection !== undefined) {

@@ -1,6 +1,3 @@
-import { membersLinkedInWorkflow } from "@t3tools/shared/teamPlanning";
-
-import { agentHarnessLabel } from "./agentModelLabels";
 import type {
   AgentStatus,
   WorkspaceAgent,
@@ -141,56 +138,39 @@ export interface MentionRoute {
 }
 
 /**
- * The first valid `@Name` mention at a Unicode word boundary wins; at one `@` the longest
- * matching name wins, and identical names use `preferredAgentId` (the picker's member).
- * Plain messages go to the team leader.
+ * Finds the first `@Name` mention among team members. Names may contain spaces;
+ * matching is case-insensitive and requires a word boundary so `@Backend` does
+ * not match `@BackendOps`. Plain messages go to the team leader.
  */
 export function routeMention(
   text: string,
   members: ReadonlyArray<WorkspaceAgent>,
   fallbackAgentId: string | null,
-  preferredAgentId: string | null = null,
 ): MentionRoute {
-  const wordChar = /[\p{L}\p{N}\p{M}_]/u;
-  const isWordAt = (index: number): boolean => {
-    const codePoint = text.codePointAt(index);
-    return codePoint !== undefined && wordChar.test(String.fromCodePoint(codePoint));
-  };
-  const isWordBefore = (index: number): boolean => {
-    if (index <= 0) return false;
-    let start = index - 1;
-    const code = text.charCodeAt(start);
-    if (code >= 0xdc00 && code <= 0xdfff && start > 0) start -= 1;
-    return isWordAt(start);
-  };
-  const names = members
-    .map((agent) => ({ agent, name: agent.name.trim() }))
-    .filter((candidate) => candidate.name.length > 0);
-
-  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
-    if (isWordBefore(at)) continue;
-    const matches = names.filter(({ name }) => {
-      const end = at + 1 + name.length;
-      if (end > text.length) return false;
-      if (text.slice(at + 1, end).toLocaleLowerCase() !== name.toLocaleLowerCase()) return false;
-      return !isWordAt(end);
-    });
-    if (matches.length === 0) continue;
-    const longest = Math.max(...matches.map(({ name }) => name.length));
-    const tied = matches.filter(({ name }) => name.length === longest);
-    const chosen = tied.find(({ agent }) => agent.id === preferredAgentId) ?? tied[0]!;
-    return { targetAgentId: chosen.agent.id, mention: chosen.name };
+  const lower = text.toLowerCase();
+  const candidates = [...members].sort((a, b) => b.name.length - a.name.length);
+  for (const agent of candidates) {
+    const name = agent.name.trim();
+    if (name.length === 0) continue;
+    const token = `@${name.toLowerCase()}`;
+    let index = lower.indexOf(token);
+    while (index !== -1) {
+      const after = lower[index + token.length] ?? " ";
+      if (!/[a-z0-9_-]/u.test(after)) {
+        return { targetAgentId: agent.id, mention: agent.name };
+      }
+      index = lower.indexOf(token, index + 1);
+    }
   }
   return { targetAgentId: fallbackAgentId, mention: null };
 }
 
 export function teamTaskCount(
   members: ReadonlyArray<{ readonly id: string }>,
-  tasks: ReadonlyArray<{ readonly agentId: string; readonly assignedBy?: string }>,
+  tasks: ReadonlyArray<{ readonly agentId: string }>,
 ): number {
   const ids = new Set(members.map((agent) => agent.id));
-  // The Tasks tab lists work a member was handed; the manager's own request is not a task.
-  return tasks.filter((task) => task.assignedBy !== undefined && ids.has(task.agentId)).length;
+  return tasks.filter((task) => ids.has(task.agentId)).length;
 }
 
 /** Folds case and Vietnamese/Latin accents so "@cong" finds "Công nhân". */
@@ -270,7 +250,13 @@ export function canAgentMessage(
   edges: ReadonlyArray<Pick<WorkspaceEdge, "source" | "target">>,
 ): boolean {
   if (fromId === toId) return false;
-  if (membersLinkedInWorkflow(fromId, toId, edges)) {
+  if (
+    edges.some(
+      (edge) =>
+        (edge.source === fromId && edge.target === toId) ||
+        (edge.source === toId && edge.target === fromId),
+    )
+  ) {
     return true;
   }
   const parentOf = (id: string) => agents.find((agent) => agent.id === id)?.parentId ?? null;
@@ -331,7 +317,9 @@ export function teamSessions(
         name: agent.name,
         color: agent.color,
         avatar: agent.avatar,
-        runtime: [agentHarnessLabel(agent), modelLabel(agent)].filter(Boolean).join(" · "),
+        runtime: [agent.harness || agent.providerLabel, modelLabel(agent)]
+          .filter(Boolean)
+          .join(" · "),
         status: agent.status,
         taskTitle:
           task?.title ?? (agent.currentTask === "No active task" ? null : agent.currentTask),

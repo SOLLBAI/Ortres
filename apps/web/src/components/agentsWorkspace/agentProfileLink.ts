@@ -38,24 +38,3 @@ export function linkedAgentProfile(
     ? undefined
     : profiles.find((profile) => profile.id === agent.profileId);
 }
-
-/**
- * Update fields for a linked profile: what the workspace edits, plus the fields only Settings
- * edits (icon, accent color, modes), which the workspace form would otherwise erase by omitting.
- */
-export function linkedProfileUpdateFields(
-  agent: WorkspaceAgent,
-  linked: AgentProfile,
-): AgentProfileFields {
-  const fields = workspaceAgentProfileFields(agent);
-  return {
-    ...fields,
-    ...(fields.modelSelection === undefined && linked.modelSelection !== undefined
-      ? { modelSelection: linked.modelSelection }
-      : {}),
-    ...(linked.icon === undefined ? {} : { icon: linked.icon }),
-    ...(linked.accentColor === undefined ? {} : { accentColor: linked.accentColor }),
-    ...(linked.runtimeMode === undefined ? {} : { runtimeMode: linked.runtimeMode }),
-    ...(linked.interactionMode === undefined ? {} : { interactionMode: linked.interactionMode }),
-  };
-}

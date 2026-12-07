@@ -12,13 +12,11 @@ export function AgentLanding({
   onCreateAgent,
   onCreateTeam,
   onBrowse,
-  readOnly = false,
 }: {
   hasItems: boolean;
   onCreateAgent: () => void;
   onCreateTeam: () => void;
   onBrowse: () => void;
-  readOnly?: boolean | undefined;
 }) {
   const gt = useGT();
   return (
@@ -36,15 +34,15 @@ export function AgentLanding({
           )}
         </p>
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          <Button size="sm" disabled={readOnly} onClick={onCreateAgent}>
+          <Button size="sm" onClick={onCreateAgent}>
             <BotIcon className="size-3.5" />
             {gt("Create your agent")}
           </Button>
-          <Button size="sm" variant="outline" disabled={readOnly} onClick={onCreateTeam}>
+          <Button size="sm" variant="outline" onClick={onCreateTeam}>
             <UsersIcon className="size-3.5" />
             {gt("Create a team")}
           </Button>
-          <Button size="sm" variant="ghost" disabled={readOnly} onClick={onBrowse}>
+          <Button size="sm" variant="ghost" onClick={onBrowse}>
             {gt("Browse templates")}
           </Button>
         </div>

@@ -156,9 +156,7 @@ export function MarketplaceItemCard({
 
       <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3">
         <span className="min-w-0 truncate text-2xs text-muted-foreground/80">
-          {gt("{count, plural, one {{count} platform} other {{count} platforms}}", {
-            count: item.compatibility.platforms.length,
-          })}
+          {item.compatibility.platforms.length} platforms
           {item.compatibility.harnesses.length === 0
             ? null
             : ` · ${item.compatibility.harnesses[0]}`}

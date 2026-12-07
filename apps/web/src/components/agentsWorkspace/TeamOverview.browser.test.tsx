@@ -48,37 +48,6 @@ function overview(
 }
 
 describe("team overview", () => {
-  it("opens on the manager tab when the page asks for settings", async () => {
-    await using screen = await render(
-      <TeamOverview
-        group={{ ...group, ownerIsUser: true }}
-        agent={null}
-        members={[]}
-        leader={null}
-        edges={[]}
-        tasks={[]}
-        events={[]}
-        providerOptions={[]}
-        marketplaceItems={[]}
-        inspectorTab="chat"
-        inspectorAgent={null}
-        tab="manager"
-        onTabChange={() => {}}
-        onClose={() => {}}
-        onSetInspectorTab={() => {}}
-        onUpdateAgent={() => {}}
-        onUpdateGroup={() => {}}
-        onDissolveTeam={() => {}}
-        onDelete={() => {}}
-      />,
-    );
-
-    await expect
-      .element(screen.getByRole("tab", { name: "Manager" }))
-      .toHaveAttribute("aria-selected", "true");
-    await expect.element(screen.getByText("What the manager always does")).toBeVisible();
-  });
-
   it("keeps the dissolve team button at the bottom of the panel", async () => {
     await page.viewport(1280, 800);
     const onDissolveTeam = vi.fn();

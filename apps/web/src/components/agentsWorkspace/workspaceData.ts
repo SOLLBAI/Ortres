@@ -14,6 +14,7 @@ const WORKSPACE_STORAGE_PREFIX = "nexus.agents-workspace.v1";
 
 const DEFAULT_VIEWPORT: WorkspaceViewport = { x: 0, y: 0, zoom: 1 };
 
+export const memoryOptions = ["session", "project", "persistent"] as const;
 export const executionModeOptions = ["manual", "supervised", "autonomous"] as const;
 
 export const roleTemplates: ReadonlyArray<{
@@ -103,6 +104,10 @@ export function nowIso(): string {
 
 function storageKey(projectId: string): string {
   return `${WORKSPACE_STORAGE_PREFIX}:${projectId}`;
+}
+
+function pendingKey(projectId: string): string {
+  return `${storageKey(projectId)}:pending`;
 }
 
 export function createAgent(input: {
@@ -356,18 +361,62 @@ export function parseWorkspaceState(raw: string, projectId: string): AgentsWorks
   }
 }
 
-export function loadWorkspace(projectId: string, workspaceRoot: string): AgentsWorkspaceState {
-  if (typeof window === "undefined") return seedWorkspace(projectId, workspaceRoot);
+export type LocalWorkspaceLoad = {
+  readonly state: AgentsWorkspaceState;
+  /** This browser held a parseable workspace before the first server read. */
+  readonly localCopy: boolean;
+  /** The local copy holds edits that a server save has not confirmed. */
+  readonly pendingLocalEdits: boolean;
+};
+
+export function loadLocalWorkspace(projectId: string, workspaceRoot: string): LocalWorkspaceLoad {
+  if (typeof window === "undefined") {
+    return {
+      state: seedWorkspace(projectId, workspaceRoot),
+      localCopy: false,
+      pendingLocalEdits: false,
+    };
+  }
   try {
     const raw = window.localStorage.getItem(storageKey(projectId));
-    if (raw === null) return seedWorkspace(projectId, workspaceRoot);
+    if (raw === null) {
+      return {
+        state: seedWorkspace(projectId, workspaceRoot),
+        localCopy: false,
+        pendingLocalEdits: false,
+      };
+    }
+    const parsed = parseWorkspaceState(raw, projectId);
+    if (parsed === null) {
+      return {
+        state: seedWorkspace(projectId, workspaceRoot),
+        localCopy: false,
+        pendingLocalEdits: false,
+      };
+    }
     // Closing the app past a deleted team's undo window must not resurrect it on next open.
-    return purgeDeletedGroups(
-      parseWorkspaceState(raw, projectId) ?? seedWorkspace(projectId, workspaceRoot),
-      Date.now(),
-    );
+    return {
+      state: purgeDeletedGroups(parsed, Date.now()),
+      localCopy: true,
+      pendingLocalEdits: window.localStorage.getItem(pendingKey(projectId)) === "1",
+    };
   } catch {
-    return seedWorkspace(projectId, workspaceRoot);
+    return {
+      state: seedWorkspace(projectId, workspaceRoot),
+      localCopy: false,
+      pendingLocalEdits: false,
+    };
+  }
+}
+
+/** Marks whether the browser copy may hold edits the server has not confirmed. */
+export function markWorkspacePending(projectId: string, pending: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (pending) window.localStorage.setItem(pendingKey(projectId), "1");
+    else window.localStorage.removeItem(pendingKey(projectId));
+  } catch {
+    // A full quota must not take the workspace down; in-memory state stays usable.
   }
 }
 

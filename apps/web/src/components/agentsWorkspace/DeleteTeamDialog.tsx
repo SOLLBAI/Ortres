@@ -58,8 +58,8 @@ export function DeleteTeamDialog({
           />
           <span>
             <T>
-              Also delete the members' sessions (their chats and tool calls). Their git branches are
-              kept; clean worktrees are removed when the undo hour ends.
+              Also delete the members' sessions (their chats and tool calls). Their git branches and
+              worktrees are kept.
             </T>
           </span>
         </label>

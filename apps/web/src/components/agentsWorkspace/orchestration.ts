@@ -147,14 +147,7 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
       .map((request) => request.agentId),
   );
   const agents = state.agents.map((agent) => {
-    // A standalone agent works only in its own harness session; never simulate its progress.
-    if (
-      agent.groupId === null ||
-      isAgentInDeletedGroup(state, agent) ||
-      sessionDriven.has(agent.id)
-    ) {
-      return agent;
-    }
+    if (isAgentInDeletedGroup(state, agent) || sessionDriven.has(agent.id)) return agent;
     const result = tickAgent(agent, dependenciesOf(state, agent.id));
     if (result.completed) completedAgents.push(agent.id);
     if (result.started) startedAgents.push(agent.id);

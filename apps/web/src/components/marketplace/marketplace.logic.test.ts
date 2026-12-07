@@ -1,67 +1,11 @@
-import {
-  EnvironmentId,
-  type MarketplaceInstallation,
-  type MarketplaceItem,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  createInstallDialog,
   dependencyInstallToast,
-  finishInstallDialog,
-  installedScopeLabel,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
-  setInstallDialogBusy,
-  withItemBusy,
 } from "./marketplace.logic";
-
-function installation(overrides: Partial<MarketplaceInstallation> = {}): MarketplaceInstallation {
-  return {
-    itemId: "item",
-    version: null,
-    installedAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    enabled: true,
-    scope: "global",
-    projectIds: [],
-    agentIds: [],
-    health: "ready",
-    healthMessage: null,
-    accountLabel: null,
-    configuredCredentialKeys: [],
-    tools: [],
-    updateAvailable: false,
-    lastCheckedAt: null,
-    ...overrides,
-  } as MarketplaceInstallation;
-}
-
-function item(id: string): MarketplaceItem {
-  return {
-    id,
-    name: id,
-    summary: "summary",
-    description: "description",
-    category: "skill",
-    icon: "boxes",
-    accent: "#ffffff",
-    publisher: "publisher",
-    version: null,
-    sourceUrl: null,
-    repositoryUrl: null,
-    updatedAt: null,
-    tags: [],
-    capabilities: [],
-    compatibility: { platforms: [], harnesses: [], notes: null },
-    permissions: [],
-    integration: null,
-    mcp: null,
-    skill: null,
-    agentTemplate: null,
-    installation: null,
-  };
-}
 
 describe("dependencyInstallToast", () => {
   it("reports success only when every dependency installed", () => {
@@ -85,56 +29,6 @@ describe("dependencyInstallToast", () => {
       title: "2 dependencies were not installed",
       description: "Context7: npx exited with code 1; Sentry: Not in the catalog",
     });
-  });
-});
-
-describe("installedScopeLabel", () => {
-  it("translates the global scope instead of returning an encoded message", () => {
-    expect(installedScopeLabel(installation())).toBe("Global");
-    expect(installedScopeLabel(installation())).not.toContain("message:");
-  });
-
-  it("uses plural-aware project counts", () => {
-    expect(installedScopeLabel(installation({ scope: "project" }))).toBe("Project");
-    expect(installedScopeLabel(installation({ scope: "project", projectIds: ["a"] }))).toBe(
-      "1 project",
-    );
-    expect(installedScopeLabel(installation({ scope: "project", projectIds: ["a", "b"] }))).toBe(
-      "2 projects",
-    );
-  });
-
-  it("uses plural-aware agent counts", () => {
-    expect(installedScopeLabel(installation({ scope: "agent", agentIds: ["a"] }))).toBe("1 agent");
-    expect(installedScopeLabel(installation({ scope: "agent", agentIds: ["a", "b"] }))).toBe(
-      "2 agents",
-    );
-  });
-});
-
-describe("install dialog state", () => {
-  it("only closes the dialog belonging to the finished item", () => {
-    const dialogA = createInstallDialog(item("a"));
-    const dialogB = createInstallDialog(item("b"));
-
-    expect(finishInstallDialog(dialogA, "b")).toBe(dialogA);
-    expect(finishInstallDialog(dialogB, "b")).toBeNull();
-  });
-
-  it("clears busy and records the error only for the failing item", () => {
-    const dialogA = { ...createInstallDialog(item("a")), submitting: true };
-    const failed = setInstallDialogBusy(dialogA, "a", false, "install failed");
-    expect(failed).toEqual({ ...dialogA, submitting: false, error: "install failed" });
-
-    expect(setInstallDialogBusy(failed, "b", false, "other failure")).toBe(failed);
-  });
-
-  it("tracks busy cards independently", () => {
-    const first = withItemBusy(new Set<string>(), "a", true);
-    const second = withItemBusy(first, "b", true);
-    expect([...second].sort()).toEqual(["a", "b"]);
-    expect([...withItemBusy(second, "a", false)]).toEqual(["b"]);
-    expect(withItemBusy(second, "a", true)).toBe(second);
   });
 });
 

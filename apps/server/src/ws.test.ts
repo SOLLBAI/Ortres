@@ -881,8 +881,6 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
     AgentAssetsScanner.AgentAssetsScanner.of({
       scan: () => Effect.die("unused"),
       installSkill: () => Effect.die("unused"),
-      removeSkill: () => Effect.die("unused"),
-      updateSkill: () => Effect.die("unused"),
     }),
   ),
   Layer.mock(MarketplaceManager.MarketplaceManager)({}),

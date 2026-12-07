@@ -37,12 +37,6 @@ function probed(version: string | null | undefined): ProbedOpenCode | undefined 
 export const classifyOpenCodeCliVersion = (output: string) =>
   probed(parseGenericCliVersion(output));
 
-/** Kilo CLI, an OpenCode fork whose `serve` speaks the 1.x API whatever its own version says. */
-export function isKiloCommandPath(binaryPath: string): boolean {
-  const name = binaryPath.trim().replaceAll("\\", "/").split("/").at(-1) ?? "";
-  return /^kilo(?:code)?(?:\.exe|\.cmd)?$/i.test(name);
-}
-
 // Cross-version paths return HTML 200s, so require JSON; either version returns 401 for bad passwords.
 function classifyOpenCodeProbeResponse(
   path: "/api/info" | "/global/health",
@@ -91,8 +85,7 @@ export const probeOpenCodeBinary = Effect.fn("probeOpenCodeBinary")(function* (
       }),
     );
   const result = classifyOpenCodeCliVersion(stdout);
-  if (result)
-    return isKiloCommandPath(binaryPath) ? { ...result, generation: "v1" as const } : result;
+  if (result) return result;
   return yield* new OpenCodeRuntime.OpenCodeRuntimeError({
     operation: "probeOpenCodeBinary",
     detail: "Unable to determine OpenCode version from `opencode --version` output.",

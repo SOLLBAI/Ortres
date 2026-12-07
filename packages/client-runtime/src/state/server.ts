@@ -1868,10 +1868,7 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverListAgentAssets,
       concurrency: {
         mode: "singleFlight",
-        // Project roots are part of the request: a scan for newly added roots must not join one
-        // already running for the previous set.
-        key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.projectRoots ?? null]),
+        key: ({ environmentId }) => environmentId,
       },
     }),
     installAgentSkill: createEnvironmentRpcCommand(runtime, {
@@ -1881,26 +1878,6 @@ export function createServerEnvironmentAtoms<R, E>(
         mode: "singleFlight",
         key: ({ environmentId }) => environmentId,
       },
-    }),
-    removeAgentSkill: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:remove-agent-skill",
-      tag: WS_METHODS.serverRemoveAgentSkill,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId }) => environmentId,
-      },
-    }),
-    updateAgentSkill: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:update-agent-skill",
-      tag: WS_METHODS.serverUpdateAgentSkill,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId }) => environmentId,
-      },
-    }),
-    marketplaceLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:marketplace:live",
-      tag: WS_METHODS.marketplaceSubscribe,
     }),
     listMarketplace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:marketplace:list",

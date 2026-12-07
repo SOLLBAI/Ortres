@@ -3821,10 +3821,9 @@ const make = Effect.gen(function* () {
                 task.completionDelivery?.state !== "disposed",
             )
           : undefined;
-      // A thread blocked on a question needs an answer before it can continue, so
-      // surface it now instead of waiting out the run. This holds for a launched
-      // thread too: without it the caller sees a plain timeout and polls at once.
-      if (result.needsInput === true) {
+      // A child blocked on a question needs an answer before it can continue, so
+      // surface it now instead of letting the deputy wait out the child's turn.
+      if (result.needsInput === true && linkedTask !== undefined) {
         return {
           threadId: input.threadId,
           runId: result.run?.id ?? null,

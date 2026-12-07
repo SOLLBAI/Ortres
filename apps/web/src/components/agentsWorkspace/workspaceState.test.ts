@@ -6,8 +6,6 @@ import { createAgent, parseWorkspaceState, seedWorkspace } from "./workspaceData
 import {
   addAgentToWorkspace,
   deleteGroupFromWorkspace,
-  removeAgentsFromWorkspace,
-  restoreRemovedAgent,
   undoDeleteGroupInWorkspace,
   workspaceSaveResult,
 } from "./workspaceState";
@@ -104,41 +102,6 @@ describe("deleteGroupFromWorkspace", () => {
     expect(reloaded?.groups.find((candidate) => candidate.id === group.id)?.deletedAt).toBe(
       deletedAt,
     );
-  });
-});
-
-describe("removeAgentsFromWorkspace", () => {
-  const soloState = () => {
-    const base = seedWorkspace("project", "/workspace");
-    const solo = createAgent({ name: "Solo" });
-    const withAgent = addAgentToWorkspace(base, solo);
-    return {
-      solo,
-      state: {
-        ...withAgent,
-        messages: {
-          ...withAgent.messages,
-          [solo.id]: [
-            { id: "m1", role: "user" as const, text: "Hello", at: "2026-01-01T00:00:00.000Z" },
-          ],
-        },
-      },
-    };
-  };
-
-  it("removes the agent's chat history with it", () => {
-    const { solo, state } = soloState();
-    const next = removeAgentsFromWorkspace(state, [solo.id]);
-    expect(next.agents.some((agent) => agent.id === solo.id)).toBe(false);
-    expect(next.messages[solo.id]).toBeUndefined();
-  });
-
-  it("restores the agent and its chat history for undo", () => {
-    const { solo, state } = soloState();
-    const removed = removeAgentsFromWorkspace(state, [solo.id]);
-    const restored = restoreRemovedAgent(removed, state, solo.id);
-    expect(restored.agents.some((agent) => agent.id === solo.id)).toBe(true);
-    expect(restored.messages[solo.id]).toEqual(state.messages[solo.id]);
   });
 });
 

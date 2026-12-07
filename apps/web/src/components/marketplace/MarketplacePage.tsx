@@ -53,14 +53,12 @@ import { Switch } from "~/components/ui/switch";
 import { SidebarInset } from "~/components/ui/sidebar";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { serverEnvironment } from "~/state/server";
-import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironments } from "~/state/environments";
 import { useProjects } from "~/state/entities";
 import { AgentAssetsLibrary } from "../settings/AgentAssetsSettings";
 import { usePrimaryEnvironmentId, useEnvironmentProviders } from "~/state/environments";
 import { cn } from "~/lib/utils";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import {
   MARKETPLACE_CATEGORY_DESCRIPTIONS,
@@ -69,21 +67,16 @@ import {
   agentTemplateDependencies,
   allTags,
   categoryOf,
-  createInstallDialog,
   dependencyInstallToast,
   filterMarketplaceItems,
-  finishInstallDialog,
   installedItems,
   installedScopeLabel,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
   notifyMarketplaceUpdated,
   searchSuggestions,
-  setInstallDialogBusy,
   statusLabel,
   updateItems,
-  withItemBusy,
-  type MarketplaceInstallDialogState,
 } from "./marketplace.logic";
 import { MarketplaceItemCard, MarketplaceItemIcon } from "./MarketplaceItemCard";
 import { installLabel, statusVariant } from "./presentation";
@@ -103,7 +96,6 @@ const SECTIONS: MarketplaceSection[] = [
 export function MarketplacePage() {
   const gt = useGT();
   const m = useMessages();
-  const locale = useFormattingLocale();
   const registry = useContext(RegistryContext);
   const { environments } = useEnvironments();
   const projects = useProjects();
@@ -147,12 +139,15 @@ export function MarketplacePage() {
   const [sort, setSort] = useState<"recommended" | "recent" | "name" | "publisher">("recommended");
   const [tag, setTag] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [busyItemIds, setBusyItemIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [installDialog, setInstallDialog] = useState<MarketplaceInstallDialogState | null>(null);
-
-  const setItemBusy = (itemId: string, busy: boolean) => {
-    setBusyItemIds((current) => withItemBusy(current, itemId, busy));
-  };
+  const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const [installTarget, setInstallTarget] = useState<MarketplaceItem | null>(null);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [scope, setScope] = useState<MarketplaceInstallScope>("global");
+  const [selectedProjects, setSelectedProjects] = useState<string[]>([]);
+  const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
+  const [credentials, setCredentials] = useState<Record<string, string>>({});
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState<string | null>(null);
 
   const load = async () => {
     if (environmentId === null) {
@@ -187,15 +182,6 @@ export function MarketplacePage() {
     void load();
   }, [environmentId]);
 
-  // The server pushes a new snapshot whenever the marketplace changes elsewhere (CLI or another
-  // client), so this page follows it without a manual reload.
-  const liveSnapshot = useEnvironmentQuery(
-    environmentId === null ? null : serverEnvironment.marketplaceLive({ environmentId, input: {} }),
-  );
-  useEffect(() => {
-    if (liveSnapshot.data !== null) setSnapshot(liveSnapshot.data);
-  }, [liveSnapshot.data]);
-
   const items = snapshot?.items ?? [];
   const category = categoryOf(section);
   const filtered = filterMarketplaceItems(items, {
@@ -210,16 +196,8 @@ export function MarketplacePage() {
     selectedId === null ? null : (items.find((item) => item.id === selectedId) ?? null);
   const suggestions = searchSuggestions(items, query);
   const tags = allTags(items);
-  const sectionCount = (value: MarketplaceSection): number | null =>
-    value === "installed"
-      ? installedItems(items).length
-      : value === "updates"
-        ? updateItems(items).length
-        : null;
   const projectOptions = marketplaceProjectOptions(projects, environmentId);
   const agentOptions = marketplaceAgentOptions(providersByEnvironment, environmentId);
-
-  const installTarget = installDialog?.item ?? null;
 
   const credentialFields: ReadonlyArray<MarketplaceCredentialField> =
     installTarget === null
@@ -231,11 +209,13 @@ export function MarketplacePage() {
           : [];
 
   const openInstall = (item: MarketplaceItem) => {
-    setInstallDialog(createInstallDialog(item));
-  };
-
-  const updateInstallDialog = (patch: Partial<MarketplaceInstallDialogState>) => {
-    setInstallDialog((current) => (current === null ? current : { ...current, ...patch }));
+    setInstallTarget(item);
+    setScope(item.installation?.scope ?? "global");
+    setSelectedProjects([...(item.installation?.projectIds ?? [])]);
+    setSelectedAgents([...(item.installation?.agentIds ?? [])]);
+    setCredentials({});
+    setInstallError(null);
+    setInstallOpen(true);
   };
 
   const reportActionFailure = (cause: unknown) => {
@@ -245,96 +225,89 @@ export function MarketplacePage() {
       description: cause instanceof Error ? cause.message : gt("The operation did not complete."),
     });
   };
-  const reportInstallFailure = (itemId: string, cause: unknown) => {
+
+  const reportInstallFailure = (cause: unknown) => {
     reportActionFailure(cause);
-    const message = cause instanceof Error ? cause.message : gt("The operation did not complete.");
-    setInstallDialog((current) => setInstallDialogBusy(current, itemId, false, message));
+    setInstallError(cause instanceof Error ? cause.message : gt("The operation did not complete."));
   };
 
   const submitInstall = async () => {
-    if (environmentId === null || installDialog === null || !canOperate) return;
-    const item = installDialog.item;
-    const itemId = item.id;
-    setInstallDialog((current) => setInstallDialogBusy(current, itemId, true));
-    const credentialEntries = Object.entries(installDialog.credentials)
+    if (environmentId === null || installTarget === null || !canOperate) return;
+    setInstallError(null);
+    setInstalling(true);
+    const credentialEntries = Object.entries(credentials)
       .filter(([, value]) => value.trim() !== "")
       .map(([key, value]) => ({ key, value: value.trim() }));
-    const installed = item.installation !== null;
+    const installed = installTarget.installation !== null;
     const input = {
-      itemId,
-      scope: installDialog.scope,
-      projectIds: installDialog.scope === "project" ? installDialog.projectIds : [],
-      agentIds: installDialog.scope === "agent" ? installDialog.agentIds : [],
+      itemId: installTarget.id,
+      scope,
+      projectIds: scope === "project" ? selectedProjects : [],
+      agentIds: scope === "agent" ? selectedAgents : [],
       configuration: [],
       credentials: credentialEntries,
     };
 
-    try {
-      if (installed) {
-        if (credentialEntries.length > 0) {
-          const configured = await configureCommand({
-            environmentId,
-            input: {
-              itemId,
-              configuration: [],
-              credentials: credentialEntries,
-            },
-          });
-          if (configured._tag !== "Success") {
-            reportInstallFailure(itemId, squashAtomCommandFailure(configured));
-            return;
-          }
-          setSnapshot(configured.value as MarketplaceSnapshot);
-          notifyMarketplaceUpdated();
-        }
-        const result = await assignCommand({
+    if (installed) {
+      if (credentialEntries.length > 0) {
+        const configured = await configureCommand({
           environmentId,
           input: {
-            itemId,
-            scope: installDialog.scope,
-            projectIds: installDialog.scope === "project" ? installDialog.projectIds : [],
-            agentIds: installDialog.scope === "agent" ? installDialog.agentIds : [],
+            itemId: installTarget.id,
+            configuration: [],
+            credentials: credentialEntries,
           },
         });
-        if (result._tag !== "Success") {
-          reportInstallFailure(itemId, squashAtomCommandFailure(result));
+        if (configured._tag !== "Success") {
+          setInstalling(false);
+          reportInstallFailure(squashAtomCommandFailure(configured));
           return;
         }
-        setSnapshot(result.value as MarketplaceSnapshot);
-        toastManager.add({
-          type: "success",
-          title: gt("Resource updated"),
-          description: gt("Assignment and configuration were saved."),
-        });
-      } else {
-        const result = await installCommand({ environmentId, input });
-        if (result._tag !== "Success") {
-          reportInstallFailure(itemId, squashAtomCommandFailure(result));
-          return;
-        }
-        setSnapshot(result.value as MarketplaceSnapshot);
+        setSnapshot(configured.value as MarketplaceSnapshot);
         notifyMarketplaceUpdated();
-        toastManager.add({
-          type: "success",
-          title: gt("Installed"),
-          description: gt("{name} is now available.", { name: item.name }),
-        });
       }
-      setInstallDialog((current) => finishInstallDialog(current, itemId));
-    } catch (cause) {
-      reportInstallFailure(itemId, cause);
+      const result = await assignCommand({
+        environmentId,
+        input: {
+          itemId: installTarget.id,
+          scope,
+          projectIds: scope === "project" ? selectedProjects : [],
+          agentIds: scope === "agent" ? selectedAgents : [],
+        },
+      });
+      setInstalling(false);
+      if (result._tag !== "Success") {
+        reportInstallFailure(squashAtomCommandFailure(result));
+        return;
+      }
+      setSnapshot(result.value as MarketplaceSnapshot);
+      toastManager.add({
+        type: "success",
+        title: gt("Resource updated"),
+        description: gt("Assignment and configuration were saved."),
+      });
+    } else {
+      const result = await installCommand({ environmentId, input });
+      setInstalling(false);
+      if (result._tag !== "Success") {
+        reportInstallFailure(squashAtomCommandFailure(result));
+        return;
+      }
+      setSnapshot(result.value as MarketplaceSnapshot);
+      notifyMarketplaceUpdated();
+      toastManager.add({
+        type: "success",
+        title: gt("Installed"),
+        description: gt("{name} is now available.", { name: installTarget.name }),
+      });
     }
+    setInstallOpen(false);
   };
 
   const runItemAction = async (itemId: string, action: () => Promise<unknown>) => {
-    setItemBusy(itemId, true);
-    try {
-      await action();
-    } catch (cause) {
-      reportActionFailure(cause);
-    } finally {
-      setItemBusy(itemId, false);
-    }
+    setBusyItemId(itemId);
+    await action();
+    setBusyItemId(null);
   };
 
   const toggleEnabled = async (item: MarketplaceItem, enabled: boolean) => {
@@ -465,45 +438,35 @@ export function MarketplacePage() {
     if (environmentId === null || !canOperate) return;
     const missing = agentTemplateDependencies(item, items).filter((dep) => !dep.installed);
     const results = [];
-    setItemBusy(item.id, true);
-    try {
-      for (const dep of missing) {
-        if (!items.some((entry) => entry.id === dep.id)) {
-          results.push({ label: dep.label, error: gt("Not in the catalog") });
-          continue;
-        }
-        try {
-          const result = await installCommand({
-            environmentId,
-            input: {
-              itemId: dep.id,
-              scope: "global",
-              projectIds: [],
-              agentIds: [],
-              configuration: [],
-              credentials: [],
-            },
-          });
-          if (result._tag === "Success") {
-            setSnapshot(result.value as MarketplaceSnapshot);
-            results.push({ label: dep.label, error: null });
-          } else {
-            const cause = squashAtomCommandFailure(result);
-            results.push({
-              label: dep.label,
-              error: cause instanceof Error ? cause.message : gt("The operation did not complete."),
-            });
-          }
-        } catch (cause) {
-          results.push({
-            label: dep.label,
-            error: cause instanceof Error ? cause.message : gt("The operation did not complete."),
-          });
-        }
+    setBusyItemId(item.id);
+    for (const dep of missing) {
+      if (!items.some((entry) => entry.id === dep.id)) {
+        results.push({ label: dep.label, error: gt("Not in the catalog") });
+        continue;
       }
-    } finally {
-      setItemBusy(item.id, false);
+      const result = await installCommand({
+        environmentId,
+        input: {
+          itemId: dep.id,
+          scope: "global",
+          projectIds: [],
+          agentIds: [],
+          configuration: [],
+          credentials: [],
+        },
+      });
+      if (result._tag === "Success") {
+        setSnapshot(result.value as MarketplaceSnapshot);
+        results.push({ label: dep.label, error: null });
+      } else {
+        const cause = squashAtomCommandFailure(result);
+        results.push({
+          label: dep.label,
+          error: cause instanceof Error ? cause.message : gt("The operation did not complete."),
+        });
+      }
     }
+    setBusyItemId(null);
     if (results.some((result) => result.error === null)) notifyMarketplaceUpdated();
     toastManager.add(dependencyInstallToast(results, m));
   };
@@ -526,7 +489,12 @@ export function MarketplacePage() {
             </div>
             <div className="space-y-1">
               {SECTIONS.map((value) => {
-                const count = sectionCount(value);
+                const count =
+                  value === "installed"
+                    ? installedItems(items).length
+                    : value === "updates"
+                      ? updateItems(items).length
+                      : null;
                 return (
                   <button
                     key={value}
@@ -545,36 +513,18 @@ export function MarketplacePage() {
                 );
               })}
             </div>
+            {tag !== null ? (
+              <div className="mt-4 flex items-center gap-2 rounded-lg border border-border/70 px-3 py-2 text-xs">
+                <span className="min-w-0 flex-1 truncate">{gt("Tag: {tag}", { tag })}</span>
+                <button type="button" onClick={() => setTag(null)} aria-label={gt("Clear tag")}>
+                  <XIcon className="size-3.5" />
+                </button>
+              </div>
+            ) : null}
           </nav>
 
           <ScrollArea className="min-h-0 flex-1" observeContent>
             <WorkspacePageContainer width="expanded" className="gap-5">
-              <div
-                className="-mx-1 flex items-center gap-1 overflow-x-auto pb-1 md:hidden"
-                role="group"
-                aria-label={gt("Marketplace")}
-              >
-                {SECTIONS.map((value) => {
-                  const count = sectionCount(value);
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={section === value}
-                      onClick={() => setSection(value)}
-                      className={cn(
-                        "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition-colors",
-                        section === value
-                          ? "border-primary/40 bg-primary/10 text-primary"
-                          : "border-border/70 text-muted-foreground hover:border-border hover:text-foreground",
-                      )}
-                    >
-                      <span>{m(MARKETPLACE_SECTION_LABELS[value])}</span>
-                      {count !== null ? <span className="opacity-70">{count}</span> : null}
-                    </button>
-                  );
-                })}
-              </div>
               <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
                 <div className="space-y-1">
                   <h1 className="text-2xl font-semibold tracking-tight">
@@ -602,21 +552,6 @@ export function MarketplacePage() {
                       placeholder={gt("Search marketplace")}
                     />
                   </div>
-                  {tag !== null ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs text-primary">
-                        <span className="min-w-0 truncate">{gt("Tag: {tag}", { tag })}</span>
-                        <button
-                          type="button"
-                          onClick={() => setTag(null)}
-                          aria-label={gt("Clear tag")}
-                          className="rounded-full p-0.5 hover:bg-primary/20"
-                        >
-                          <XIcon className="size-3" />
-                        </button>
-                      </span>
-                    </div>
-                  ) : null}
                   {suggestions.length > 0 && query.trim().length >= 2 ? (
                     <div className="rounded-lg border border-border/70 bg-popover p-1 shadow-md">
                       {suggestions.map((item) => (
@@ -705,23 +640,13 @@ export function MarketplacePage() {
                         {entry}
                       </button>
                     ))}
-                    {tag !== null ? (
-                      <button
-                        type="button"
-                        onClick={() => setTag(null)}
-                        className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs text-primary"
-                      >
-                        <XIcon className="size-3" />
-                        {gt("Clear")}
-                      </button>
-                    ) : null}
                   </div>
                   <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                     {filtered.map((item) => (
                       <MarketplaceItemCard
                         key={item.id}
                         item={item}
-                        busy={busyItemIds.has(item.id)}
+                        busy={busyItemId === item.id}
                         canInstall={canOperate}
                         onOpen={() => setSelectedId(item.id)}
                         onInstall={() => openInstall(item)}
@@ -766,7 +691,7 @@ export function MarketplacePage() {
                       {selectedItem.version === null ? null : ` · v${selectedItem.version}`}
                       {selectedItem.updatedAt === null
                         ? null
-                        : ` · ${new Date(selectedItem.updatedAt).toLocaleDateString(locale)}`}
+                        : ` · ${new Date(selectedItem.updatedAt).toLocaleDateString()}`}
                     </DialogDescription>
                   </div>
                   <Badge variant="outline">
@@ -992,7 +917,7 @@ export function MarketplacePage() {
                               size="sm"
                               variant="outline"
                               onClick={() => void installMissingDependencies(selectedItem)}
-                              disabled={!canOperate || busyItemIds.has(selectedItem.id)}
+                              disabled={!canOperate || busyItemId === selectedItem.id}
                             >
                               {gt("Install missing dependencies")}
                             </Button>
@@ -1017,9 +942,9 @@ export function MarketplacePage() {
                           <h3 className="text-sm font-semibold">{gt("Installation")}</h3>
                           <p className="text-xs text-muted-foreground">
                             {gt("Installed {date}", {
-                              date: new Date(selectedItem.installation.installedAt).toLocaleString(
-                                locale,
-                              ),
+                              date: new Date(
+                                selectedItem.installation.installedAt,
+                              ).toLocaleString(),
                             })}
                           </p>
                         </div>
@@ -1035,14 +960,12 @@ export function MarketplacePage() {
                         </p>
                         <p>
                           {gt("Scope: {scope}", {
-                            scope: installedScopeLabel(selectedItem.installation, m),
+                            scope: installedScopeLabel(selectedItem.installation),
                           })}
                         </p>
                         <p>
                           {gt("Updated: {date}", {
-                            date: new Date(selectedItem.installation.updatedAt).toLocaleString(
-                              locale,
-                            ),
+                            date: new Date(selectedItem.installation.updatedAt).toLocaleString(),
                           })}
                         </p>
                         {selectedItem.installation.accountLabel === null ? null : (
@@ -1096,9 +1019,9 @@ export function MarketplacePage() {
                           size="sm"
                           variant="outline"
                           onClick={() => void testItem(selectedItem)}
-                          disabled={!canOperate || busyItemIds.has(selectedItem.id)}
+                          disabled={!canOperate || busyItemId === selectedItem.id}
                         >
-                          {busyItemIds.has(selectedItem.id) ? (
+                          {busyItemId === selectedItem.id ? (
                             <RefreshCcwIcon className="size-3.5 animate-spin" />
                           ) : null}
                           {gt("Test")}
@@ -1118,7 +1041,7 @@ export function MarketplacePage() {
                           onClick={() =>
                             void toggleEnabled(selectedItem, !selectedItem.installation?.enabled)
                           }
-                          disabled={!canOperate || busyItemIds.has(selectedItem.id)}
+                          disabled={!canOperate || busyItemId === selectedItem.id}
                         >
                           {selectedItem.installation?.enabled ? gt("Disable") : gt("Enable")}
                         </Button>
@@ -1126,7 +1049,7 @@ export function MarketplacePage() {
                           <Button
                             size="sm"
                             onClick={() => void updateItem(selectedItem)}
-                            disabled={!canOperate || busyItemIds.has(selectedItem.id)}
+                            disabled={!canOperate || busyItemId === selectedItem.id}
                           >
                             {gt("Update")}
                           </Button>
@@ -1135,7 +1058,7 @@ export function MarketplacePage() {
                           size="sm"
                           variant="destructive"
                           onClick={() => void uninstallItem(selectedItem)}
-                          disabled={!canOperate || busyItemIds.has(selectedItem.id)}
+                          disabled={!canOperate || busyItemId === selectedItem.id}
                         >
                           {gt("Uninstall")}
                         </Button>
@@ -1194,9 +1117,10 @@ export function MarketplacePage() {
       </Dialog>
 
       <Dialog
-        open={installDialog !== null}
+        open={installOpen}
         onOpenChange={(open) => {
-          if (!open) setInstallDialog(null);
+          setInstallOpen(open);
+          if (!open) setInstallError(null);
         }}
       >
         <DialogContent className="max-w-2xl">
@@ -1212,13 +1136,13 @@ export function MarketplacePage() {
               {installTarget === null ? null : installTarget.summary}
             </DialogDescription>
           </DialogHeader>
-          {installDialog?.error == null ? null : (
+          {installError === null ? null : (
             <div
               className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
               role="alert"
             >
               <p className="font-medium">{gt("Marketplace action failed")}</p>
-              <p className="mt-0.5 break-words">{installDialog.error}</p>
+              <p className="mt-0.5 break-words">{installError}</p>
             </div>
           )}
           <ScrollArea className="max-h-[70vh]">
@@ -1231,14 +1155,9 @@ export function MarketplacePage() {
                   )}
                   <Input
                     type={field.secret ? "password" : "text"}
-                    value={installDialog?.credentials[field.key] ?? ""}
+                    value={credentials[field.key] ?? ""}
                     onChange={(event) =>
-                      updateInstallDialog({
-                        credentials: {
-                          ...installDialog?.credentials,
-                          [field.key]: event.target.value,
-                        },
-                      })
+                      setCredentials((current) => ({ ...current, [field.key]: event.target.value }))
                     }
                     placeholder={field.placeholder ?? undefined}
                   />
@@ -1248,10 +1167,8 @@ export function MarketplacePage() {
               <div className="space-y-2">
                 <label className="text-sm font-medium">{gt("Scope")}</label>
                 <Select
-                  value={installDialog?.scope ?? "global"}
-                  onValueChange={(value) =>
-                    updateInstallDialog({ scope: value as MarketplaceInstallScope })
-                  }
+                  value={scope}
+                  onValueChange={(value) => setScope(value as MarketplaceInstallScope)}
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -1264,7 +1181,7 @@ export function MarketplacePage() {
                 </Select>
               </div>
 
-              {installDialog?.scope === "project" ? (
+              {scope === "project" ? (
                 <div className="space-y-2">
                   <p className="text-sm font-medium">{gt("Projects")}</p>
                   {projectOptions.length === 0 ? (
@@ -1274,14 +1191,13 @@ export function MarketplacePage() {
                       {projectOptions.map((project) => (
                         <label key={project.id} className="flex items-center gap-2 text-sm">
                           <input
-                            checked={(installDialog?.projectIds ?? []).includes(project.id)}
+                            checked={selectedProjects.includes(project.id)}
                             onChange={(event) => {
-                              const current = installDialog?.projectIds ?? [];
-                              updateInstallDialog({
-                                projectIds: event.target.checked
+                              setSelectedProjects((current) =>
+                                event.target.checked
                                   ? [...current, project.id]
                                   : current.filter((id) => id !== project.id),
-                              });
+                              );
                             }}
                             type="checkbox"
                           />
@@ -1293,7 +1209,7 @@ export function MarketplacePage() {
                 </div>
               ) : null}
 
-              {installDialog?.scope === "agent" ? (
+              {scope === "agent" ? (
                 <div className="space-y-2">
                   <p className="text-sm font-medium">{gt("Agents")}</p>
                   {agentOptions.length === 0 ? (
@@ -1305,14 +1221,13 @@ export function MarketplacePage() {
                       {agentOptions.map((agent) => (
                         <label key={agent.id} className="flex items-center gap-2 text-sm">
                           <input
-                            checked={(installDialog?.agentIds ?? []).includes(agent.id)}
+                            checked={selectedAgents.includes(agent.id)}
                             onChange={(event) => {
-                              const current = installDialog?.agentIds ?? [];
-                              updateInstallDialog({
-                                agentIds: event.target.checked
+                              setSelectedAgents((current) =>
+                                event.target.checked
                                   ? [...current, agent.id]
                                   : current.filter((id) => id !== agent.id),
-                              });
+                              );
                             }}
                             type="checkbox"
                           />
@@ -1326,16 +1241,14 @@ export function MarketplacePage() {
             </div>
           </ScrollArea>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setInstallDialog(null)}>
+            <Button variant="outline" onClick={() => setInstallOpen(false)}>
               {gt("Cancel")}
             </Button>
             <Button
-              disabled={
-                installDialog?.submitting !== false || installTarget === null || !canOperate
-              }
+              disabled={installing || installTarget === null || !canOperate}
               onClick={() => void submitInstall()}
             >
-              {installDialog?.submitting === true ? (
+              {installing ? (
                 <RefreshCcwIcon className="size-3.5 animate-spin" />
               ) : (
                 <CheckIcon className="size-3.5" />

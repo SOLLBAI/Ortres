@@ -79,7 +79,7 @@ function ParallelWorktreesDialog({ request }: { readonly request: ParallelWorktr
     // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
     const createdAt = new Date().toISOString();
     const started: ThreadId[] = [];
-    const prompts = agentSplits ? [COORDINATOR_PROMPT.replace("{brief}", () => brief)] : tasks;
+    const prompts = agentSplits ? [COORDINATOR_PROMPT.replace("{brief}", brief)] : tasks;
     let failed = 0;
     for (const prompt of prompts) {
       const threadId = newThreadId();
@@ -136,14 +136,8 @@ function ParallelWorktreesDialog({ request }: { readonly request: ParallelWorktr
     if (started.length > 0) {
       toastManager.add(
         stackedThreadToast({
-          type: failed > 0 ? "warning" : "success",
-          title:
-            failed > 0
-              ? gt("Started {started} of {total} worktree sessions", {
-                  started: started.length,
-                  total: prompts.length,
-                })
-              : gt("Started {count} worktree sessions", { count: started.length }),
+          type: "success",
+          title: gt("Started {count} worktree sessions", { count: started.length }),
         }),
       );
       const first = started[0]!;

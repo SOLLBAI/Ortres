@@ -639,9 +639,6 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
           env: {
             ...input.environment,
             OPENCODE_SERVER_PASSWORD: serverPassword,
-            // Kilo CLI reads its own names; the client always signs in as `opencode`.
-            KILO_SERVER_PASSWORD: serverPassword,
-            KILO_SERVER_USERNAME: "opencode",
             // The value is set explicitly (rather than relying on inheritance) because
             // `extendEnv` is false whenever `input.environment` is provided.
             OPENCODE_CONFIG_CONTENT: resolveOpenCodeConfigContent(input.environment),

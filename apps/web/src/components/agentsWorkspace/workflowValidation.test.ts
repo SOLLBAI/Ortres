@@ -40,20 +40,6 @@ describe("validateWorkflow", () => {
     expect(validateWorkflow(agents, capped, "d")).toEqual([]);
   });
 
-  it("does not treat a reports-to result edge as a loop", () => {
-    const agents = [agent("m"), agent("w", "m")];
-    const edges = [edge("m", "w"), edge("w", "m", { kind: "result" })];
-    expect(validateWorkflow(agents, edges, "m")).toEqual([]);
-  });
-
-  it("requires every cycle to be capped, not just any cycle in the group", () => {
-    const agents = [agent("a"), agent("b", "a"), agent("c", "b")];
-    const edges = [edge("a", "b", { maxLoops: 3 }), edge("b", "a"), edge("b", "c"), edge("c", "b")];
-    const issues = validateWorkflow(agents, edges, "a");
-    expect(codes(issues)).toEqual(["unbounded-loop"]);
-    expect([...(issues[0]?.agentIds ?? [])].sort()).toEqual(["b", "c"]);
-  });
-
   it("flags very deep chains and overloaded managers", () => {
     const chain = ["d", "1", "2", "3"].map((id, index, all) =>
       agent(id, index === 0 ? null : all[index - 1]!),

@@ -1,45 +1,7 @@
-import { EnvironmentId, ProviderDriverKind, type ProviderInstanceConfig } from "@t3tools/contracts";
+import { ProviderDriverKind, type ProviderInstanceConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  enabledHarnessInstance,
-  harnessScanOnEnvironmentChange,
-} from "./DetectedHarnessesSection.logic";
-
-const environmentA = EnvironmentId.make("environment-a");
-const environmentB = EnvironmentId.make("environment-b");
-
-describe("harnessScanOnEnvironmentChange", () => {
-  it("keeps the scan on the machine it ran on", () => {
-    expect(
-      harnessScanOnEnvironmentChange({
-        scannedEnvironmentId: environmentA,
-        environmentId: environmentA,
-        requested: true,
-      }),
-    ).toBe("keep");
-  });
-
-  it("drops the previous machine's scan when no scan was requested", () => {
-    expect(
-      harnessScanOnEnvironmentChange({
-        scannedEnvironmentId: environmentA,
-        environmentId: environmentB,
-        requested: false,
-      }),
-    ).toBe("reset");
-  });
-
-  it("rescans the new machine after a scan was requested", () => {
-    expect(
-      harnessScanOnEnvironmentChange({
-        scannedEnvironmentId: environmentA,
-        environmentId: environmentB,
-        requested: true,
-      }),
-    ).toBe("rescan");
-  });
-});
+import { enabledHarnessInstance } from "./DetectedHarnessesSection.logic";
 
 const driver = ProviderDriverKind.make("claudeAgent");
 

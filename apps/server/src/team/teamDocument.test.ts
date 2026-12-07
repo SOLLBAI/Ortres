@@ -53,17 +53,13 @@ const group: TeamDocumentGroup = {
   ownerIsUser: false,
 };
 
-const worker = agent("w", "Worker", { parentId: "m", instructions: "Build the backend." });
-const other = agent("o", "Other", { parentId: "m", instructions: "Review the work." });
+const worker = agent("w", "Worker", { parentId: "m" });
+const other = agent("o", "Other", { parentId: "m" });
 
 const baseDoc = (overrides: Partial<TeamDocument> = {}): TeamDocument => ({
   version: 1,
   projectId: "project-1",
-  agents: [
-    agent("m", "Manager", { role: "Manager", parentId: null, instructions: "Manage the team." }),
-    worker,
-    other,
-  ],
+  agents: [agent("m", "Manager", { role: "Manager", parentId: null }), worker, other],
   edges: [
     { id: "e1", source: "m", target: "w", kind: "delegation", condition: "always" },
     { id: "e2", source: "m", target: "o", kind: "delegation", condition: "always" },
@@ -115,24 +111,16 @@ describe("team brief", () => {
     expect(brief.edges.map((edge) => edge.id)).toEqual(["e1", "e2"]);
     expect(brief.tasks.map((task) => task.id)).toEqual(["task-1"]);
     expect(brief.allowedContacts.m).toEqual(["w", "o"]);
-    expect(brief.allowedContacts.w).toEqual(["m"]);
+    expect(brief.allowedContacts.w).toEqual([]);
     expect(brief.workflowMermaid).toContain("Manager");
-    expect(brief.members.find((member) => member.id === "m")?.instructions).toBe(
-      "Manage the team.",
-    );
-    expect(brief.members.find((member) => member.id === "w")?.instructions).toBe(
-      "Build the backend.",
-    );
-    expect(brief.workflowNodeIds).toEqual({ m: "manager", w: "worker", o: "other" });
   });
 
   it("gives a member only itself, its tasks and the contacts it may reach", () => {
     const brief = buildMemberBrief({ doc: baseDoc(), group, memberId: "w" });
     expect(brief?.member.id).toBe("w");
-    expect(brief?.member.instructions).toBe("Build the backend.");
     expect(brief?.tasks.map((task) => task.id)).toEqual(["task-1"]);
-    expect(brief?.allowedContacts).toEqual({ w: ["m"] });
-    expect(brief?.contacts.map((contact) => contact.id)).toEqual(["m"]);
+    expect(brief?.allowedContacts).toEqual({ w: [] });
+    expect(brief?.contacts).toEqual([]);
   });
 });
 
@@ -206,7 +194,7 @@ describe("task plans", () => {
       group,
       callerMemberId: "w",
       goal: "Ship it",
-      plan: [{ key: "a", title: "A", assigneeId: "o", priority: "low" }],
+      plan: [{ key: "a", title: "A", assigneeId: "m", priority: "low" }],
       at,
     });
     expect(memberPlan.ok).toBe(false);
@@ -278,34 +266,6 @@ describe("workflow", () => {
     expect(applied.edges.map((edge) => `${edge.source}>${edge.target}`)).toEqual(["m>w", "m>o"]);
     const retried = applyWorkflowPreview(applied, group, preview, at);
     expect(retried.edges.map((edge) => `${edge.source}>${edge.target}`)).toEqual(["m>w", "m>o"]);
-  });
-
-  it("accepts a delegate and reports-to pair without a cap", () => {
-    const preview = previewWorkflow({
-      doc: baseDoc(),
-      group,
-      source: `flowchart LR
-        m["Manager"] -->|delegates| w["Worker"]
-        w -->|reports to| m`,
-    });
-    expect(preview.ok).toBe(true);
-  });
-
-  it("still refuses an uncapped loop when another loop in the group is capped", () => {
-    const preview = previewWorkflow({
-      doc: baseDoc(),
-      group,
-      source: `flowchart LR
-        m["Manager"] -->|delegates max 3| w["Worker"]
-        w -->|delegates| m
-        m -->|delegates| o["Other"]
-        o -->|delegates| m`,
-    });
-    expect(preview.ok).toBe(false);
-    const issue = preview.issues.find((candidate) => candidate.startsWith("unbounded-loop:"));
-    expect(issue).toBeDefined();
-    expect(issue).toContain("Manager");
-    expect(issue).toContain("Other");
   });
 
   it("refuses an uncapped loop", () => {

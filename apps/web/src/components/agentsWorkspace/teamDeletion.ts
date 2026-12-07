@@ -4,8 +4,6 @@ import type {
   WorkspaceGroup,
   WorkspaceMessage,
 } from "./types";
-import { managerSettings } from "./managerPackage";
-import { addTombstones } from "./teamWorkspaceSync";
 
 /** A deleted team stays undoable for an hour, then it is purged with its agents. */
 export const DELETED_TEAM_TTL_MS = 60 * 60 * 1000;
@@ -108,34 +106,6 @@ export function purgedSessionThreadIds(
 }
 
 /**
- * The members whose worktrees the next purge should remove: expired teams that give members their
- * own worktrees, minus the manager and deputy (their work belongs to the team's branch). Read
- * before the purge, which drops the agents that name the sessions.
- */
-export function purgedMemberSessions(
-  state: AgentsWorkspaceState,
-  nowMs = Date.now(),
-): ReadonlyArray<{
-  readonly agentId: string;
-  readonly agentName: string;
-  readonly threadId: string;
-  readonly groupId: string;
-}> {
-  const expired = expiredGroupIds(state, nowMs);
-  if (expired.size === 0) return [];
-  const groups = new Map(state.groups.map((group) => [group.id, group]));
-  return state.agents.flatMap((agent) => {
-    const groupId = agent.groupId;
-    const threadId = agent.threadId;
-    if (groupId === null || threadId === undefined || !expired.has(groupId)) return [];
-    const group = groups.get(groupId);
-    if (group === undefined || !managerSettings(group).memberWorktrees) return [];
-    if (agent.id === group.leaderId || agent.id === group.deputyId) return [];
-    return [{ agentId: agent.id, agentName: agent.name, threadId, groupId }];
-  });
-}
-
-/**
  * Purges teams past their undo window with their agents, edges, tasks, messages, requests,
  * proposals and agent events.
  * Agents whose group is gone are removed too, never detached; running twice is a no-op.
@@ -163,7 +133,7 @@ export function purgeDeletedGroups(
     messages[key] = log;
   }
 
-  const purged: AgentsWorkspaceState = {
+  return {
     ...state,
     groups: state.groups.filter((group) => !expiredGroups.has(group.id)),
     agents: state.agents.filter((agent) => !purgedAgentIds.has(agent.id)),
@@ -186,18 +156,10 @@ export function purgeDeletedGroups(
           proposals: state.proposals.filter((proposal) => !purgedAgentIds.has(proposal.createdBy)),
         }),
     events: state.events.filter(
-      (event) =>
-        (event.agentId === null || !purgedAgentIds.has(event.agentId)) &&
-        (event.groupId === undefined || !expiredGroups.has(event.groupId)),
+      (event) => event.agentId === null || !purgedAgentIds.has(event.agentId),
     ),
     updatedAt: timestamp(nowMs),
   };
-  // The server may still hold the team (saves lag a manager's turn): remember the purge so a
-  // merge cannot restore it or its members.
-  return addTombstones(purged, {
-    ...(expiredGroups.size === 0 ? {} : { groups: [...expiredGroups] }),
-    ...(purgedAgentIds.size === 0 ? {} : { agents: [...purgedAgentIds] }),
-  });
 }
 
 /** How long a deleted team can be restored before permanent cleanup (Part 2) may remove it. */
@@ -261,10 +223,6 @@ export function visibleWorkspaceState(state: AgentsWorkspaceState): AgentsWorksp
     groups: state.groups.filter((group) => !deletedGroupIds.has(group.id)),
     edges: state.edges.filter((edge) => agentIds.has(edge.source) && agentIds.has(edge.target)),
     tasks: state.tasks.filter((task) => agentIds.has(task.agentId)),
-    events: state.events.filter(
-      (event) =>
-        (event.agentId === null || agentIds.has(event.agentId)) &&
-        (event.groupId === undefined || !deletedGroupIds.has(event.groupId)),
-    ),
+    events: state.events.filter((event) => event.agentId === null || agentIds.has(event.agentId)),
   };
 }

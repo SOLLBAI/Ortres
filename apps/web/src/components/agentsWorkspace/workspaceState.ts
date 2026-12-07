@@ -96,8 +96,6 @@ export function removeAgentsFromWorkspace(
       .map((agent) => agent.id),
   );
   if (removed.size === 0) return state;
-  const messages = { ...state.messages };
-  for (const agentId of removed) delete messages[agentId];
   return enforceTeamManagers({
     ...state,
     agents: state.agents
@@ -109,58 +107,6 @@ export function removeAgentsFromWorkspace(
       ),
     edges: state.edges.filter((edge) => !removed.has(edge.source) && !removed.has(edge.target)),
     tasks: state.tasks.filter((task) => !removed.has(task.agentId)),
-    groupRequests: (state.groupRequests ?? []).filter((request) => !removed.has(request.agentId)),
-    messages,
-    updatedAt: nowIso(),
-  });
-}
-
-/** Restores a standalone agent removed from the workspace, with its conversation and work. */
-export function restoreRemovedAgent(
-  state: AgentsWorkspaceState,
-  before: AgentsWorkspaceState,
-  agentId: string,
-): AgentsWorkspaceState {
-  const agent = before.agents.find((candidate) => candidate.id === agentId);
-  if (agent === undefined || state.agents.some((candidate) => candidate.id === agentId)) {
-    return state;
-  }
-  const knownTasks = new Set(state.tasks.map((task) => task.id));
-  const knownEdges = new Set(state.edges.map((edge) => edge.id));
-  return enforceTeamManagers({
-    ...state,
-    agents: [
-      ...state.agents.map((candidate) =>
-        candidate.parentId === null &&
-        before.agents.find((previous) => previous.id === candidate.id)?.parentId === agentId
-          ? { ...candidate, parentId: agentId }
-          : candidate,
-      ),
-      agent,
-    ],
-    edges: [
-      ...state.edges,
-      ...before.edges.filter(
-        (edge) =>
-          knownEdges.has(edge.id) === false && (edge.source === agentId || edge.target === agentId),
-      ),
-    ],
-    tasks: [
-      ...state.tasks,
-      ...before.tasks.filter((task) => task.agentId === agentId && !knownTasks.has(task.id)),
-    ],
-    groupRequests: [
-      ...(state.groupRequests ?? []),
-      ...(before.groupRequests ?? []).filter(
-        (request) =>
-          request.agentId === agentId &&
-          !(state.groupRequests ?? []).some((existing) => existing.id === request.id),
-      ),
-    ],
-    messages:
-      state.messages[agentId] === undefined && before.messages[agentId] !== undefined
-        ? { ...state.messages, [agentId]: before.messages[agentId] }
-        : state.messages,
     updatedAt: nowIso(),
   });
 }

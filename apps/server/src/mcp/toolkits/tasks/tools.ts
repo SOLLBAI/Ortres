@@ -1,5 +1,6 @@
 import {
   TaskClaimInput,
+  TaskConfirmInput,
   TaskCreateInput,
   TaskDetailInput,
   TaskDetailResult,
@@ -11,13 +12,12 @@ import {
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import { Tool, Toolkit } from "effect/ai";
-import * as Struct from "effect/Struct";
+import * as Schema from "effect/Schema";
 
 import * as TaskService from "../../../tasks/TaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-// Writes act as the calling agent (see handlers.ts), so the parameters leave out `actor`.
 const shared = {
   failure: OrchestratorMcpFailure,
   failureMode: "return" as const,
@@ -51,7 +51,7 @@ const TaskCreateTool = Tool.make("t3_task_create", {
   ...shared,
   description:
     "Create a backlog item or an agent part. Pass parentTaskId to attach a part to a backlog item; omit it for ad-hoc work.",
-  parameters: TaskCreateInput.mapFields(Struct.omit(["actor"])),
+  parameters: Schema.Struct(TaskCreateInput.fields),
   success: TaskMutationResult,
 }).annotate(Tool.Destructive, true);
 
@@ -59,7 +59,7 @@ const TaskClaimTool = Tool.make("t3_task_claim", {
   ...shared,
   description:
     "Claim a backlog item for one team. A backlog item can belong to only one team; repeating the same claim is a no-op.",
-  parameters: TaskClaimInput.mapFields(Struct.omit(["actor"])),
+  parameters: TaskClaimInput,
   success: TaskMutationResult,
 }).annotate(Tool.Destructive, true);
 
@@ -67,7 +67,7 @@ const TaskSetStatusTool = Tool.make("t3_task_set_status", {
   ...shared,
   description:
     "Move a task to another status. A backlog item can be marked done only after every part is done and, when it requires confirmation, only after the user confirms it.",
-  parameters: TaskStatusInput.mapFields(Struct.omit(["actor"])),
+  parameters: TaskStatusInput,
   success: TaskMutationResult,
 }).annotate(Tool.Destructive, true);
 
@@ -75,7 +75,15 @@ const TaskAddUpdateTool = Tool.make("t3_task_add_update", {
   ...shared,
   description:
     "Record progress, a note, an artifact or a needs-you flag for a part. Setting needsUser raises the parent's Needs your decision badge until the part finishes.",
-  parameters: TaskUpdateActionInput.mapFields(Struct.omit(["actor"])),
+  parameters: TaskUpdateActionInput,
+  success: TaskMutationResult,
+}).annotate(Tool.Destructive, true);
+
+const TaskConfirmTool = Tool.make("t3_task_confirm", {
+  ...shared,
+  description:
+    "Confirm a backlog item whose parts are all done. Only the user may confirm; coordinators mark done directly only when the item does not require confirmation.",
+  parameters: TaskConfirmInput,
   success: TaskMutationResult,
 }).annotate(Tool.Destructive, true);
 
@@ -86,4 +94,5 @@ export const TasksToolkit = Toolkit.make(
   TaskClaimTool,
   TaskSetStatusTool,
   TaskAddUpdateTool,
+  TaskConfirmTool,
 );

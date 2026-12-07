@@ -35,23 +35,6 @@ describe("parseMermaidWorkflow", () => {
   it("reports lines it cannot read", () => {
     expect(parseMermaidWorkflow("graph LR\n  ??? --> A").errors).toEqual(["??? --> A"]);
   });
-
-  it("keeps quoted labels that contain parentheses or brackets", () => {
-    const parsed = parseMermaidWorkflow(
-      [
-        "flowchart LR",
-        '  m["Manager"] -->|delegates| w["Worker (backend)"]',
-        '  l["Lead [PM]"] --> m',
-      ].join("\n"),
-    );
-    expect(parsed.errors).toEqual([]);
-    expect(parsed.nodes.map((node) => node.label)).toEqual([
-      "Manager",
-      "Worker (backend)",
-      "Lead [PM]",
-    ]);
-    expect(parsed.links).toHaveLength(2);
-  });
 });
 
 describe("prompt lines", () => {
@@ -95,27 +78,6 @@ describe("workflow round trip", () => {
     expect(plan.matched.get("backend_agent")).toBe(backend.id);
     expect(plan.newNodes.map((node) => node.label)).toEqual(["Reviewer"]);
     expect(plan.links[0]).toMatchObject({ kind: "dependency", condition: "success" });
-  });
-
-  it("matches members with the same name by their exported ids", () => {
-    const first = createAgent({ name: "Kilo Code" });
-    const second = createAgent({ name: "Kilo Code" });
-    const code = workflowToMermaid(
-      [first, second],
-      [
-        {
-          id: "e",
-          source: first.id,
-          target: second.id,
-          kind: "delegation",
-          condition: "always",
-        },
-      ],
-    );
-    const plan = planMermaidWorkflow(code, [first, second]);
-    expect(plan.newNodes).toEqual([]);
-    expect(plan.matched.size).toBe(2);
-    expect(new Set(plan.matched.values())).toEqual(new Set([first.id, second.id]));
   });
 
   it("reads what each link means from its label, and the older arrow styles too", () => {
@@ -214,29 +176,6 @@ describe("applyMermaidWorkflow", () => {
     expect(next.agents.find((agent) => agent.id === outsider.id)).toEqual(outsider);
     // Laid out left to right by flow order.
     expect(qa.x).toBeGreaterThan(next.agents.find((agent) => agent.id === backend.id)!.x);
-  });
-
-  it("leaves the team alone when the diagram has unreadable lines", () => {
-    const deputy = { ...createAgent({ name: "Deputy" }), groupId: "g" };
-    const state = {
-      version: 1 as const,
-      projectId: "p",
-      agents: [deputy],
-      edges: [],
-      groups: [],
-      tasks: [],
-      messages: {},
-      events: [],
-      viewport: { x: 0, y: 0, zoom: 1 },
-      updatedAt: "",
-    };
-    const next = applyMermaidWorkflow(state, {
-      groupId: "g",
-      parentId: deputy.id,
-      code: "flowchart LR\n ??? --> Deputy",
-      harness: null,
-    });
-    expect(next).toBe(state);
   });
 });
 

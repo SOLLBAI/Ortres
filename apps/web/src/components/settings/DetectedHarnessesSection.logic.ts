@@ -1,17 +1,4 @@
-import type { EnvironmentId, ProviderDriverKind, ProviderInstanceConfig } from "@t3tools/contracts";
-
-/**
- * A harness scan belongs to the machine it ran on. When the selected environment changes, drop the
- * previous machine's result, and re-run it if the developer had already asked for a scan.
- */
-export function harnessScanOnEnvironmentChange(input: {
-  readonly scannedEnvironmentId: EnvironmentId;
-  readonly environmentId: EnvironmentId;
-  readonly requested: boolean;
-}): "keep" | "reset" | "rescan" {
-  if (input.scannedEnvironmentId === input.environmentId) return "keep";
-  return input.requested ? "rescan" : "reset";
-}
+import type { ProviderDriverKind, ProviderInstanceConfig } from "@t3tools/contracts";
 
 /**
  * The instance to save when the user enables a detected harness. An upsert replaces the stored

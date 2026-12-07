@@ -665,13 +665,13 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     name: "GitHub MCP",
     summary: "Repository, issue, and pull request tools for agents.",
     description:
-      "GitHub's hosted MCP server exposes repository search, issue, pull request, and file tools to MCP-capable agents.",
+      "The reference GitHub MCP server exposes repository search, issue, pull request, and file tools to MCP-capable agents.",
     icon: "github",
     accent: "#8b949e",
-    publisher: "GitHub",
-    version: "2026.12.0",
-    sourceUrl: "https://github.com/github/github-mcp-server",
-    repositoryUrl: "https://github.com/github/github-mcp-server",
+    publisher: "Model Context Protocol",
+    version: null,
+    sourceUrl: "https://github.com/modelcontextprotocol/servers/tree/main/src/github",
+    repositoryUrl: "https://github.com/modelcontextprotocol/servers",
     updatedAt: null,
     tags: ["github", "source control", "developer tools"],
     capabilities: ["Repositories", "Issues", "Pull requests", "File search"],
@@ -691,16 +691,15 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       },
     ],
     mcp: {
-      transport: "http",
-      command: null,
-      args: [],
-      url: "https://api.githubcopilot.com/mcp/",
-      headers: { Authorization: "Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}" },
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-github"],
+      url: null,
       requiredEnv: [
         {
           key: "GITHUB_PERSONAL_ACCESS_TOKEN",
           label: "GitHub personal access token",
-          description: "Sent to GitHub's MCP server to authenticate API calls.",
+          description: "Used by the server to authenticate GitHub API calls.",
           secret: true,
           required: true,
           placeholder: "github_pat_…",
@@ -714,8 +713,8 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
         { name: "list_pull_requests", description: "List pull requests." },
       ],
       installInstructions:
-        "Connects to GitHub's hosted server; nothing is installed locally. Needs a personal access token.",
-      repositoryUrl: "https://github.com/github/github-mcp-server",
+        "Requires Node.js and npx. The first connection may download the server package.",
+      repositoryUrl: "https://github.com/modelcontextprotocol/servers",
     },
   }),
   mcp({
@@ -727,7 +726,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     icon: "brain",
     accent: "#c084fc",
     publisher: "Model Context Protocol",
-    version: "2.2.3",
+    version: null,
     sourceUrl: "https://github.com/modelcontextprotocol/servers/tree/main/src/memory",
     repositoryUrl: "https://github.com/modelcontextprotocol/servers",
     updatedAt: null,
@@ -745,7 +744,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     mcp: {
       transport: "stdio",
       command: "npx",
-      args: ["-y", "@modelcontextprotocol/server-memory@2.2.3"],
+      args: ["-y", "@modelcontextprotocol/server-memory"],
       url: null,
       requiredEnv: [],
       tools: [
@@ -767,7 +766,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     icon: "list-tree",
     accent: "#22d3ee",
     publisher: "Model Context Protocol",
-    version: "2.2.1",
+    version: null,
     sourceUrl: "https://github.com/modelcontextprotocol/servers/tree/main/src/sequentialthinking",
     repositoryUrl: "https://github.com/modelcontextprotocol/servers",
     updatedAt: null,
@@ -778,7 +777,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     mcp: {
       transport: "stdio",
       command: "npx",
-      args: ["-y", "@modelcontextprotocol/server-sequential-thinking@2.2.1"],
+      args: ["-y", "@modelcontextprotocol/server-sequential-thinking"],
       url: null,
       requiredEnv: [],
       tools: [
@@ -800,7 +799,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     icon: "boxes",
     accent: "#f59e0b",
     publisher: "Model Context Protocol",
-    version: "2.4.1",
+    version: null,
     sourceUrl: "https://github.com/modelcontextprotocol/servers/tree/main/src/everything",
     repositoryUrl: "https://github.com/modelcontextprotocol/servers",
     updatedAt: null,
@@ -811,7 +810,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     mcp: {
       transport: "stdio",
       command: "npx",
-      args: ["-y", "@modelcontextprotocol/server-everything@2.4.1"],
+      args: ["-y", "@modelcontextprotocol/server-everything"],
       url: null,
       requiredEnv: [],
       tools: [

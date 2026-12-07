@@ -9,7 +9,6 @@ import {
   type AgentAssetsProjectRoot,
   type AgentAssetsResult,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -17,17 +16,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import {
-  importLibrarySkill,
-  isPathInside,
-  librarySkillsDirectory,
-  listLibrarySkills,
-  parseSkillFrontmatter,
-  removeLibrarySkill,
-} from "./SkillLibrary.ts";
+import { importLibrarySkill, librarySkillsDirectory } from "./SkillLibrary.ts";
 
 const SKILL_FILE_NAME = "SKILL.md";
 const MAX_NAME_LENGTH = 200;
+const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const LIBRARY_SOURCE = "M3 Code library";
 const MCP_FILE_NAME = "mcp.json";
 
@@ -72,6 +65,28 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+function parseFrontmatter(contents: string): { name?: string; description?: string } {
+  const match = FRONTMATTER_PATTERN.exec(contents);
+  if (!match) return {};
+  const fields: { name?: string; description?: string } = {};
+  for (const line of (match[1] ?? "").split(/\r?\n/)) {
+    const separator = line.indexOf(":");
+    if (separator <= 0) continue;
+    const key = line.slice(0, separator).trim();
+    if (key !== "name" && key !== "description") continue;
+    const raw = line
+      .slice(separator + 1)
+      .replace(/\s+#.*$/, "")
+      .trim();
+    if (raw === "") continue;
+    fields[key] =
+      (raw.startsWith('"') && raw.endsWith('"')) || (raw.startsWith("'") && raw.endsWith("'"))
+        ? raw.slice(1, -1)
+        : raw;
+  }
+  return fields;
+}
+
 async function scanSkillDirectory(
   root: string,
   source: string = LIBRARY_SOURCE,
@@ -90,7 +105,7 @@ async function scanSkillDirectory(
     const directory = NodePath.join(root, entry.name);
     const contents = await readFileOrNull(NodePath.join(directory, SKILL_FILE_NAME));
     if (contents === null) continue;
-    const frontmatter = parseSkillFrontmatter(contents);
+    const frontmatter = parseFrontmatter(contents);
     skills.push({
       name: bounded(frontmatter.name ?? entry.name) || entry.name,
       slug: bounded(entry.name) || entry.name,
@@ -222,27 +237,15 @@ async function isOfferedSkillDirectory(input: {
 }): Promise<boolean> {
   const resolved = NodePath.resolve(input.directory);
   const parent = normalizedPath(NodePath.dirname(resolved));
-  // Each skills directory with the folder its skills must stay inside.
   const skillRoots = [
-    { skills: input.libraryDirectory, boundary: input.libraryDirectory },
-    ...input.projectRoots.map((root) => ({
-      skills: NodePath.join(root, ".claude", "skills"),
-      boundary: root,
-    })),
+    input.libraryDirectory,
+    ...input.projectRoots.map((root) => NodePath.join(root, ".claude", "skills")),
   ];
   // The client may only name a folder the scanner can report: a direct child of the library or a
   // registered project's skills directory. This check never touches the path until it matches.
-  const offeredBy = skillRoots.find((root) => normalizedPath(root.skills) === parent);
-  if (offeredBy === undefined) return false;
+  if (!skillRoots.some((root) => normalizedPath(root) === parent)) return false;
   const entry = await NodeFSP.lstat(resolved).catch(() => null);
   if (entry === null || (!entry.isDirectory() && !entry.isSymbolicLink())) return false;
-  if (entry.isSymbolicLink()) {
-    const [target, boundary] = await Promise.all([
-      NodeFSP.realpath(resolved).catch(() => null),
-      NodeFSP.realpath(offeredBy.boundary).catch(() => null),
-    ]);
-    if (target === null || boundary === null || !isPathInside(boundary, target)) return false;
-  }
   return (await readFileOrNull(NodePath.join(resolved, SKILL_FILE_NAME))) !== null;
 }
 
@@ -258,18 +261,6 @@ export class AgentAssetsScanner extends Context.Service<
     }) => Effect.Effect<AgentAssetsResult>;
     readonly installSkill: (
       directory: string,
-      projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
-    ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
-    /** Removes a library skill by the folder name the scan reported as its slug. */
-    readonly removeSkill: (
-      slug: string,
-      projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
-    ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
-    /** Replaces a library skill with the contents of another offered skill folder. */
-    readonly updateSkill: (
-      slug: string,
-      directory: string,
-      projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
     ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
   }
 >()("t3/agentAssets/AgentAssetsScanner") {}
@@ -316,7 +307,6 @@ export function makeLayer(
       });
       const installSkill = Effect.fn("AgentAssetsScanner.installSkill")(function* (
         directory: string,
-        requestedRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
       ) {
         const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
         const offered = yield* Effect.promise(() =>
@@ -344,86 +334,9 @@ export function makeLayer(
               detail: cause instanceof Error ? cause.message : String(cause),
             }),
         });
-        return yield* scan({ projectRoots: requestedRoots ?? [] });
+        return yield* scan();
       });
-      const findLibrarySkill = (slug: string) =>
-        Effect.promise(async () => {
-          const skills = await listLibrarySkills(dataDirectory);
-          return skills.find((skill) => skill.name === slug) ?? null;
-        });
-      const removeSkill = Effect.fn("AgentAssetsScanner.removeSkill")(function* (
-        slug: string,
-        requestedRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
-      ) {
-        const skill = yield* findLibrarySkill(slug);
-        if (skill === null) {
-          return yield* new AgentAssetsError({
-            detail: `No skill named ${slug} is in the app library. Refresh and try again.`,
-          });
-        }
-        const removed = yield* Effect.promise(() =>
-          removeLibrarySkill({
-            baseDirectory: dataDirectory,
-            name: skill.name,
-            exactName: true,
-          }),
-        );
-        if (!removed) {
-          return yield* new AgentAssetsError({
-            detail: `Could not remove ${slug} from the app library.`,
-          });
-        }
-        return yield* scan({ projectRoots: requestedRoots ?? [] });
-      });
-      const updateSkill = Effect.fn("AgentAssetsScanner.updateSkill")(function* (
-        slug: string,
-        directory: string,
-        requestedRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
-      ) {
-        const skill = yield* findLibrarySkill(slug);
-        if (skill === null) {
-          return yield* new AgentAssetsError({
-            detail: `No skill named ${slug} is in the app library. Refresh and try again.`,
-          });
-        }
-        const sourceDirectory = NodePath.resolve(directory);
-        if (normalizedPath(sourceDirectory) === normalizedPath(skill.directory)) {
-          return yield* new AgentAssetsError({
-            detail: "That is the library copy itself. Choose the updated skill folder instead.",
-          });
-        }
-        const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
-        const offered = yield* Effect.promise(() =>
-          isOfferedSkillDirectory({
-            directory: sourceDirectory,
-            libraryDirectory: librarySkillsDirectory(dataDirectory),
-            projectRoots: projects.map((project) => project.workspaceRoot),
-          }),
-        );
-        if (!offered) {
-          return yield* new AgentAssetsError({
-            detail:
-              "That folder was not offered by this environment. Choose a skill from a registered project or the app library.",
-          });
-        }
-        yield* Effect.tryPromise({
-          try: async () => {
-            await importLibrarySkill({
-              baseDirectory: dataDirectory,
-              sourceDirectory,
-              name: skill.name,
-              force: true,
-              exactName: true,
-            });
-          },
-          catch: (cause) =>
-            new AgentAssetsError({
-              detail: cause instanceof Error ? cause.message : String(cause),
-            }),
-        });
-        return yield* scan({ projectRoots: requestedRoots ?? [] });
-      });
-      return { scan, installSkill, removeSkill, updateSkill };
+      return { scan, installSkill };
     }),
   ).pipe(Layer.orDie);
 }
@@ -443,18 +356,6 @@ export type LibraryMcpServerConfig =
       readonly url: string;
       readonly headers?: Readonly<Record<string, string>>;
     };
-
-/**
- * Claude Code on native Windows spawns a stdio server without a shell, which Node refuses for the
- * `npx.cmd`/`npm.cmd` shim. Running it as `cmd.exe /c npx ...` is Claude Code's Windows form.
- */
-export function windowsStdioServerConfig(
-  platform: NodeJS.Platform,
-  server: Extract<LibraryMcpServerConfig, { type: "stdio" }>,
-): Extract<LibraryMcpServerConfig, { type: "stdio" }> {
-  if (platform !== "win32" || (server.command !== "npx" && server.command !== "npm")) return server;
-  return { ...server, command: "cmd.exe", args: ["/c", server.command, ...server.args] };
-}
 
 function stringRecord(value: unknown): Record<string, string> | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -493,12 +394,12 @@ export async function readLibraryMcpServerConfigs(
       const env = stringRecord(entry.env);
       const url = typeof entry.url === "string" ? entry.url.trim() : "";
       if (typeof entry.command === "string" && entry.command.trim() !== "") {
-        servers[name] = windowsStdioServerConfig(HostProcess.Platform.defaultValue(), {
+        servers[name] = {
           type: "stdio",
           command: entry.command,
           args: Array.isArray(entry.args) ? entry.args.map(String) : [],
           ...(env === undefined ? {} : { env }),
-        });
+        };
       } else if (url !== "") {
         servers[name] = {
           type: entry.type === "sse" || entry.transport === "sse" ? "sse" : "http",
@@ -516,11 +417,7 @@ export async function readLibraryMcpServerConfigs(
  * plugin root, and the library already keeps its skills there. Returns the plugin directory, or
  * null when the library has no skills (or the manifest cannot be written).
  */
-/** The library as a Claude plugin, with the skills it lists so a caller can tell when they change. */
-export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<{
-  readonly directory: string;
-  readonly skills: ReadonlyArray<Pick<AgentAssetSkill, "slug" | "name" | "description">>;
-} | null> {
+export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<string | null> {
   const libraryDirectory = NodePath.join(dataDirectory, "library");
   const skills = await scanSkillDirectory(librarySkillsDirectory(dataDirectory));
   if (skills.length === 0) return null;
@@ -543,8 +440,5 @@ export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<
   } catch {
     return null;
   }
-  return {
-    directory: libraryDirectory,
-    skills: skills.map(({ slug, name, description }) => ({ slug, name, description })),
-  };
+  return libraryDirectory;
 }

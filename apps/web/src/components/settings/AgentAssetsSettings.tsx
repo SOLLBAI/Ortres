@@ -4,11 +4,11 @@ import type {
   AgentAssetsResult,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { RegistryContext } from "@effect/atom-react";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { msg, T, useGT } from "gt-react";
-import { FolderPlusIcon, PuzzleIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
+import { FolderPlusIcon, PuzzleIcon, ServerIcon } from "lucide-react";
 
 import { m } from "../../i18n/messages";
 import { readLocalApi } from "../../localApi";
@@ -54,24 +54,7 @@ function OriginBadge({ origin, source }: { origin: string | undefined; source: s
   );
 }
 
-function SkillRow({
-  skill,
-  action,
-  busy,
-  canChange,
-  canUpdate,
-  onUpdate,
-  onRemove,
-}: {
-  skill: AgentAssetSkill;
-  action?: ReactNode;
-  busy: boolean;
-  canChange: boolean;
-  canUpdate: boolean;
-  onUpdate: (skill: AgentAssetSkill) => void;
-  onRemove: (skill: AgentAssetSkill) => void;
-}) {
-  const isLibrary = skill.origin !== "project";
+function SkillRow({ skill }: { skill: AgentAssetSkill }) {
   return (
     <div className="flex items-start gap-3 px-3 py-2.5 sm:px-4">
       <AssetIcon>
@@ -90,27 +73,6 @@ function SkillRow({
         )}
         <AssetPath>{skill.directory}</AssetPath>
       </div>
-      {action === undefined ? null : <div className="shrink-0">{action}</div>}
-      {isLibrary && canChange ? (
-        <div className="flex shrink-0 items-center gap-1">
-          {busy ? <Spinner className="size-3.5" /> : null}
-          {canUpdate ? (
-            <Button size="xs" variant="outline" disabled={busy} onClick={() => onUpdate(skill)}>
-              <RefreshCwIcon className="mx-1 size-3" />
-              <T>Update</T>
-            </Button>
-          ) : null}
-          <Button
-            size="xs"
-            variant="ghost-destructive"
-            disabled={busy}
-            onClick={() => onRemove(skill)}
-          >
-            <Trash2Icon className="mx-1 size-3" />
-            <T>Remove</T>
-          </Button>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -200,13 +162,9 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
       .map((project) => ({ path: project.workspaceRoot, title: project.title })),
   );
   const [scan, setScan] = useState<ScanState>({ status: "scanning" });
-  const [importingDirectory, setImportingDirectory] = useState<string | null>(null);
-  const projectRoots = JSON.parse(projectRootsKey) as Array<{ path: string; title: string }>;
-  const canInstall = useAtomValue(
-    serverEnvironment.installAgentSkill.permissionAtom(environmentId),
-  );
-  const [busySkill, setBusySkill] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const api = readLocalApi();
+  const canImport = api !== undefined;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the scan reads the app library from the environment disk
   useEffect(() => {
@@ -247,26 +205,19 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
 
   const result = scan.status === "done" ? scan.result : null;
   const scanning = scan.status === "scanning" && environmentId !== null;
-  // A project skill already copied into the library cannot be imported again without replacing it.
-  const librarySkillKeys = new Set(
-    (result?.skills ?? [])
-      .filter((skill) => skill.origin !== "project")
-      .flatMap((skill) => [skill.slug.toLowerCase(), skill.name.toLowerCase()]),
-  );
-  const alreadyInLibrary = (skill: AgentAssetSkill) =>
-    librarySkillKeys.has(skill.slug.toLowerCase()) ||
-    librarySkillKeys.has(skill.name.toLowerCase());
 
-  const importSkill = async (directory: string) => {
-    if (environmentId === null || importingDirectory !== null) return;
-    setImportingDirectory(directory);
+  const importSkill = async () => {
+    if (environmentId === null || api === undefined) return;
+    const directory = await api.dialogs.pickFolder({ targetEnvironmentId: environmentId });
+    if (directory === null) return;
+    setImporting(true);
     const response = await runAtomCommand(
       registry,
       serverEnvironment.installAgentSkill,
-      { environmentId, input: { directory, projectRoots } },
+      { environmentId, input: { directory } },
       { label: "install agent skill", reportFailure: false, reportDefect: true },
     );
-    setImportingDirectory(null);
+    setImporting(false);
     if (response._tag === "Success") {
       setScan({ status: "done", result: response.value });
       return;
@@ -279,69 +230,29 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
     });
   };
 
-  const updateSkill = async (skill: AgentAssetSkill) => {
-    if (environmentId === null || api === undefined) return;
-    const directory = await api.dialogs.pickFolder({ targetEnvironmentId: environmentId });
-    if (directory === null) return;
-    setBusySkill(skill.directory);
-    const response = await runAtomCommand(
-      registry,
-      serverEnvironment.updateAgentSkill,
-      { environmentId, input: { slug: skill.slug, directory, projectRoots } },
-      { label: "update agent skill", reportFailure: false, reportDefect: true },
-    );
-    setBusySkill(null);
-    if (response._tag === "Success") {
-      setScan({ status: "done", result: response.value });
-      toastManager.add({
-        type: "success",
-        title: gt("Updated {name}", { name: skill.name }),
-      });
-      return;
-    }
-    const error = squashAtomCommandFailure(response);
-    const message = error instanceof Error ? error.message : "";
-    toastManager.add({
-      type: "error",
-      title: gt("Could not update skill"),
-      description: message.includes("Unknown request tag")
-        ? m(RESTART_REQUIRED_MESSAGE)
-        : message || gt("The update failed."),
-    });
-  };
-
-  const removeSkill = async (skill: AgentAssetSkill) => {
-    if (environmentId === null) return;
-    setBusySkill(skill.directory);
-    const response = await runAtomCommand(
-      registry,
-      serverEnvironment.removeAgentSkill,
-      { environmentId, input: { slug: skill.slug, projectRoots } },
-      { label: "remove agent skill", reportFailure: false, reportDefect: true },
-    );
-    setBusySkill(null);
-    if (response._tag === "Success") {
-      setScan({ status: "done", result: response.value });
-      toastManager.add({
-        type: "success",
-        title: gt("Removed {name}", { name: skill.name }),
-      });
-      return;
-    }
-    const error = squashAtomCommandFailure(response);
-    const message = error instanceof Error ? error.message : "";
-    toastManager.add({
-      type: "error",
-      title: gt("Could not remove skill"),
-      description: message.includes("Unknown request tag")
-        ? m(RESTART_REQUIRED_MESSAGE)
-        : message || gt("The removal failed."),
-    });
-  };
-
   return (
     <>
-      <SettingsSection id="skills" title={gt("Skills")}>
+      <SettingsSection
+        id="skills"
+        title={gt("Skills")}
+        headerAction={
+          canImport ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={environmentId === null || importing}
+              onClick={() => void importSkill()}
+            >
+              {importing ? (
+                <Spinner className="mx-1 size-3.5" />
+              ) : (
+                <FolderPlusIcon className="mx-1 size-3.5" />
+              )}
+              <T>Import skill</T>
+            </Button>
+          ) : null
+        }
+      >
         {scanning ? (
           <ScanningRow label={gt("Loading skills…")} />
         ) : result === null ? null : result.skills.length === 0 ? (
@@ -355,32 +266,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
           />
         ) : (
           result.skills.map((skill) => (
-            <SkillRow
-              key={`${skill.directory}:${skill.slug}`}
-              skill={skill}
-              busy={busySkill === skill.directory}
-              canChange={canInstall}
-              canUpdate={api !== undefined}
-              onUpdate={(selected) => void updateSkill(selected)}
-              onRemove={(selected) => void removeSkill(selected)}
-              action={
-                canInstall && skill.origin === "project" && !alreadyInLibrary(skill) ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={importingDirectory !== null}
-                    onClick={() => void importSkill(skill.directory)}
-                  >
-                    {importingDirectory === skill.directory ? (
-                      <Spinner className="mx-1 size-3.5" />
-                    ) : (
-                      <FolderPlusIcon className="mx-1 size-3.5" />
-                    )}
-                    <T>Add to library</T>
-                  </Button>
-                ) : undefined
-              }
-            />
+            <SkillRow key={`${skill.directory}:${skill.slug}`} skill={skill} />
           ))
         )}
       </SettingsSection>

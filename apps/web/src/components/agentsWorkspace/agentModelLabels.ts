@@ -2,17 +2,6 @@ import { formatModelSlugName } from "@t3tools/shared/model";
 
 import { getDisplayModelName, getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import type { AgentModelOption, ProviderOption } from "./agentForm";
-import type { WorkspaceAgent } from "./types";
-
-/**
- * The harness name to show, matching the standalone agent row: the provider's own label
- * ("Cline"). Older agents stored a generic `harness` ("ACP") that must not leak into team rows.
- */
-export function agentHarnessLabel(
-  agent: Pick<WorkspaceAgent, "providerLabel" | "harness">,
-): string {
-  return agent.providerLabel.trim() || agent.harness.trim();
-}
 
 /** The label a model row shows; the agent still stores `slug`. */
 export function modelOptionLabel(model: AgentModelOption): string {

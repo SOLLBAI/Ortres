@@ -57,7 +57,6 @@ import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as TaskService from "../../tasks/TaskService.ts";
-import * as IssueService from "../../issue/IssueService.ts";
 import * as TeamWorkspaceService from "../../team/TeamWorkspaceService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
@@ -419,10 +418,6 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
 );
 
 let teamState: string | null = null;
-const teamScope: McpInvocationContext.McpInvocationScope = {
-  ...scope,
-  capabilities: new Set([...scope.capabilities, "team-member"]),
-};
 
 it.effect("records a team hand-off for the team chat to send", () =>
   Effect.gen(function* () {
@@ -438,7 +433,7 @@ it.effect("records a team hand-off for the team chat to send", () =>
         },
       })
       .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(result.isError).not.toBe(true);
@@ -449,7 +444,7 @@ it.effect("records a team hand-off for the team chat to send", () =>
     const invalid = yield* server
       .callTool({ name: "team_handoff", arguments: { tasks: [{ to: "Kilo Code 2", task: "" }] } })
       .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
         Effect.flip,
       );
@@ -458,7 +453,7 @@ it.effect("records a team hand-off for the team chat to send", () =>
     const silent = yield* server
       .callTool({ name: "team_silent", arguments: {} })
       .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(silent.isError).not.toBe(true);
@@ -478,7 +473,7 @@ it.effect("records a team hand-off for the team chat to send", () =>
     const refused = yield* server
       .callTool({ name: "team_handoff", arguments: { tasks: [{ to: "Kilo Code 2", task: "Go" }] } })
       .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(refused.isError).toBe(true);
@@ -489,7 +484,7 @@ it.effect("records a team hand-off for the team chat to send", () =>
     const held = yield* server
       .callTool({ name: "team_silent", arguments: {} })
       .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, teamScope),
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
         Effect.forkChild,
       );
@@ -507,7 +502,6 @@ it.effect("records a team hand-off for the team chat to send", () =>
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         // The team brief and plan tools need these; the hand-off tool reads the team's requests.
         Layer.provide(Layer.mock(TaskService.TaskService)({})),
-        Layer.provide(Layer.mock(IssueService.IssueService)({})),
         Layer.provide(
           Layer.mock(TeamWorkspaceService.TeamWorkspaceService)({
             get: () => Effect.succeed({ state: teamState, updatedAt: null }),

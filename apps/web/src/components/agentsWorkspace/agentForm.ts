@@ -1,7 +1,7 @@
 import { msg } from "gt-react";
 
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
-import { createAgent } from "./workspaceData";
+import { createAgent, roleTemplates } from "./workspaceData";
 
 /** A model the picker shows by a friendly label while the agent stores its slug. */
 export interface AgentModelOption {
@@ -152,18 +152,17 @@ export function initialAgentDraft(
 ): AgentDraft {
   return {
     name: "",
-    // Custom configuration starts blank; a template fills these through its overrides.
-    role: "",
+    role: msg("Project Manager"),
     description: "",
     specialization: "",
-    instructions: "",
+    instructions: roleTemplates[0]!.instructions,
     favorite: false,
     color: ROLE_COLORS[0]!,
     providerInstanceId: defaultProvider?.id ?? "",
     providerLabel: defaultProvider?.label ?? msg("Default provider"),
     model: defaultModelSlug(defaultProvider),
     harness: "ACP",
-    tools: "",
+    tools: roleTemplates[0]!.tools.join(", "),
     skills: "",
     mcpServers: [],
     mcpTools: [],

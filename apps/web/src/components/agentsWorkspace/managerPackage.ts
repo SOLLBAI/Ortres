@@ -21,7 +21,7 @@ export interface ManagerSettings {
   readonly decidePolicy: DeputyDecisionPolicy;
   /** Seconds the team waits after the user's last message before answering. */
   readonly replyDelaySeconds: number;
-  /** How many rounds of hand-offs one user message may start before the team stops. */
+  /** How many hand-offs one user message may set off before the team stops. */
   readonly handoffLimit: number;
   /** When a member stops before finishing, its work so far goes to the manager to hand on. */
   readonly takeOverStopped: boolean;
@@ -29,8 +29,6 @@ export interface ManagerSettings {
   readonly managerInvolvement: ManagerInvolvement;
   /** New member sessions start in their own git worktree (Git projects only). */
   readonly memberWorktrees: boolean;
-  /** Each task handed to a member runs in a new session of its own. */
-  readonly newSessionPerTask: boolean;
   /** How many times a member that stopped is told to continue in its own session first. */
   readonly retryStopped: number;
   /** Models to switch a member to, in order, when continuing does not get it going again. */
@@ -46,7 +44,6 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   takeOverStopped: true,
   managerInvolvement: "balanced",
   memberWorktrees: true,
-  newSessionPerTask: true,
   retryStopped: 0,
   backupModels: [],
   requireApproval: false,
@@ -81,7 +78,6 @@ export function managerSettings(
     | "takeOverStopped"
     | "managerInvolvement"
     | "memberWorktrees"
-    | "newSessionPerTask"
     | "retryStopped"
     | "backupModels"
     | "requireApproval"
@@ -103,7 +99,6 @@ export function managerSettings(
       ? (group.managerInvolvement ?? MANAGER_DEFAULTS.managerInvolvement)
       : MANAGER_DEFAULTS.managerInvolvement,
     memberWorktrees: group.memberWorktrees ?? MANAGER_DEFAULTS.memberWorktrees,
-    newSessionPerTask: group.newSessionPerTask ?? MANAGER_DEFAULTS.newSessionPerTask,
     retryStopped:
       retries === undefined || !Number.isInteger(retries) || retries < 0
         ? MANAGER_DEFAULTS.retryStopped

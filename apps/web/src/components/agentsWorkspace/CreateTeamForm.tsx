@@ -14,7 +14,7 @@ import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { MemberConfigDialog } from "./MemberConfigDialog";
 import { TeamMemberPicker } from "./TeamMemberPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
-import { agentHarnessLabel, modelTriggerLabelForSlug } from "./agentModelLabels";
+import { modelTriggerLabelForSlug } from "./agentModelLabels";
 import {
   buildTeamFromDraft,
   newHarnessMember,
@@ -38,7 +38,7 @@ function managerSummary(manager: ManagerSettings, gt: ReturnType<typeof useGT>) 
       : manager.decidePolicy === "ask"
         ? gt("works independently")
         : gt("asks when unsure");
-  return gt("{policy} · up to {count} rounds · {worktrees}", {
+  return gt("{policy} · up to {count} hand-offs · {worktrees}", {
     policy,
     count: manager.handoffLimit,
     worktrees: manager.memberWorktrees ? gt("own git worktrees") : gt("shared working tree"),
@@ -142,7 +142,7 @@ export function CreateTeamForm({
     return {
       name,
       detail: agent
-        ? `${settings.role?.trim() || agent.role} · ${settings.providerLabel || agentHarnessLabel(agent)}`
+        ? `${settings.role?.trim() || agent.role} · ${settings.harness ?? (agent.harness || agent.providerLabel)}`
         : "",
       color: settings.color ?? agent?.color ?? ROLE_COLORS[0]!,
       avatar: settings.avatar ?? agent?.avatar,

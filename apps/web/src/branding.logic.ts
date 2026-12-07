@@ -28,20 +28,6 @@ export function resolveWebAppStageLabel(input: {
   );
 }
 
-/**
- * The label shown beside the app name when the version-pill identification is chosen. Latest and
- * other stages have nothing to distinguish, so they show no pill.
- */
-export function resolveEnvironmentStagePill(input: {
-  readonly mode: string;
-  readonly stageLabel: string;
-}): string | null {
-  if (input.mode !== "pill") return null;
-  const label = input.stageLabel.trim();
-  const normalized = label.toLowerCase();
-  return normalized === "dev" || normalized === "nightly" ? label : null;
-}
-
 export function resolveServerBackedAppStageLabel(input: {
   readonly primaryServerVersion: string | null | undefined;
   readonly fallbackStageLabel: string;

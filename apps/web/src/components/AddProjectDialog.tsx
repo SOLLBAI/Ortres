@@ -18,7 +18,15 @@ import {
 } from "@t3tools/contracts";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import { ChevronRightIcon, CornerLeftUpIcon, FolderIcon, TerminalIcon } from "lucide-react";
-import { type KeyboardEvent, useDeferredValue, useEffect, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useDeferredValue,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { create } from "zustand";
 import { T, useGT, Var } from "gt-react";
 
@@ -69,7 +77,33 @@ function closeAddProjectDialog() {
 export function AddProjectDialogHost() {
   const open = useAddProjectDialog((state) => state.open);
   const session = useAddProjectDialog((state) => state.session);
-  return open ? <AddProjectDialog key={session} /> : null;
+  return open ? <AddProjectDialogEntry key={session} /> : null;
+}
+
+function AddProjectDialogEntry() {
+  const [showFallback, setShowFallback] = useState(false);
+  const openProjectFolder = useOpenProjectFolder();
+  const attemptNativePicker = useEffectEvent(async (isActive: () => boolean) => {
+    const result = await openProjectFolder();
+    if (!isActive()) return;
+    if (result === "fallback") {
+      setShowFallback(true);
+      return;
+    }
+    closeAddProjectDialog();
+  });
+
+  /* oxlint-disable t3code/no-unreasoned-state-sync, react/set-state-in-effect -- starts the native desktop picker while this request is mounted, then reveals the in-app fallback asynchronously */
+  useEffect(() => {
+    let active = true;
+    void attemptNativePicker(() => active);
+    return () => {
+      active = false;
+    };
+  }, []);
+  /* oxlint-enable t3code/no-unreasoned-state-sync, react/set-state-in-effect */
+
+  return showFallback ? <AddProjectDialog /> : null;
 }
 
 type Step =
@@ -94,7 +128,6 @@ function environmentLabel(environment: EnvironmentPresentation) {
 function AddProjectDialog() {
   const { environments } = useEnvironments();
   const hasDesktopBridge = typeof window !== "undefined" && window.desktopBridge !== undefined;
-  const openProjectFolder = useOpenProjectFolder();
   // On the web with a single machine there is nothing to pick.
   const [step, setStep] = useState<Step>(() =>
     !hasDesktopBridge && environments.length === 1 && environments[0]
@@ -105,16 +138,6 @@ function AddProjectDialog() {
   const connectSshEnvironment = useAtomCommand(connectSshEnvironmentAtom, {
     reportFailure: false,
   });
-
-  /** The native picker is only for this computer; another machine uses the in-app browser. */
-  const pickEnvironment = async (environmentId: EnvironmentId) => {
-    const result = await openProjectFolder({ environmentId });
-    if (result === "added") {
-      closeAddProjectDialog();
-      return;
-    }
-    if (result === "fallback") setStep({ kind: "folder", environmentId });
-  };
 
   const connectHost = async (host: DesktopDiscoveredSshHost) => {
     const attempt = ++connectAttempt.current;
@@ -168,7 +191,7 @@ function AddProjectDialog() {
             hasDesktopBridge={hasDesktopBridge}
             connectingHost={step.kind === "connecting" ? step.host : null}
             error={step.kind === "machine" ? step.error : null}
-            onPickEnvironment={(environmentId) => void pickEnvironment(environmentId)}
+            onPickEnvironment={(environmentId) => setStep({ kind: "folder", environmentId })}
             onPickSshHost={(host) => void connectHost(host)}
             onCancelConnect={backToMachines}
           />

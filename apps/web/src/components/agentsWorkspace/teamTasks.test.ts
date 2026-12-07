@@ -76,7 +76,7 @@ describe("deputy task assignments", () => {
     ]);
   });
 
-  it("ignores an untagged fence, even when it names a member with spaces", () => {
+  it("reads names with spaces and a block whose language tag was dropped", () => {
     const untagged = [
       "Đã giao cho Kilo Code 2 tính và báo cáo lại.",
       "```",
@@ -88,7 +88,9 @@ describe("deputy task assignments", () => {
       "```",
     ].join("\n");
     const members = [member("two", "Kilo Code 2"), member("three", "3")];
-    expect(taskAssignments(untagged, members)).toEqual([]);
+    expect(taskAssignments(untagged, members)).toEqual([
+      { agentId: "two", title: "Giải phương trình x² = 4 và báo cáo kết quả" },
+    ]);
     expect(unknownTaskNames(untagged, members)).toEqual([]);
     expect(unknownTaskNames(reply, [member("two", "2"), member("three", "3")])).toEqual(["9"]);
   });

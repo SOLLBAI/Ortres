@@ -75,14 +75,12 @@ function SessionRow({
   onOpen,
   onPause,
   onResume,
-  readOnly = false,
 }: {
   session: TeamSession;
   environmentId: string | undefined;
   onOpen: (agentId: string) => void;
   onPause: (agentId: string) => void;
   onResume: (agentId: string) => void;
-  readOnly?: boolean;
 }) {
   const gt = useGT();
   const ref =
@@ -164,7 +162,6 @@ function SessionRow({
           }
           size="icon-xs"
           variant="ghost"
-          disabled={readOnly}
           onClick={() =>
             activity === "paused" ? onResume(session.agentId) : onPause(session.agentId)
           }
@@ -190,14 +187,12 @@ export function TeamSessionsBox({
   onOpen,
   onPause,
   onResume,
-  readOnly = false,
 }: {
   sessions: ReadonlyArray<TeamSession>;
   environmentId?: string | undefined;
   onOpen: (agentId: string) => void;
   onPause: (agentId: string) => void;
   onResume: (agentId: string) => void;
-  readOnly?: boolean;
 }) {
   if (sessions.length === 0) return null;
   return (
@@ -210,7 +205,6 @@ export function TeamSessionsBox({
           onOpen={onOpen}
           onPause={onPause}
           onResume={onResume}
-          readOnly={readOnly}
         />
       ))}
     </ul>

@@ -1,9 +1,6 @@
-import { useGT } from "gt-react";
 import { useRef, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 
 import { OrtresWordmark } from "../OrtresWordmark";
-
-const PROJECT_SLOT = "\uE000";
 
 const LENS = "radial-gradient(circle 44px at var(--mx) var(--my), #000 55%, transparent 100%)";
 /* oxlint-disable shadcn/no-arbitrary-values -- brand wordmark glow and lens blur */
@@ -14,19 +11,8 @@ const LENS_CLASS = "absolute inset-0 opacity-45 blur-[5px]";
 const PRODUCT_NAME = "Ortres";
 const HOLE = "radial-gradient(circle 44px at var(--mx) var(--my), transparent 55%, #000 100%)";
 
-/** Draft hero: interactive "ORTRES" wordmark with the project picker sitting in the question below it. */
-export function DraftHeroProjectHeading({
-  children,
-  projectName: _projectName,
-}: {
-  children?: ReactNode;
-  projectName: string;
-}) {
-  const gt = useGT();
-  // One sentence for translators; the layout places the project picker at the placeholder.
-  const [before = "", after = ""] = gt("What should we build in {project}?", {
-    project: PROJECT_SLOT,
-  }).split(PROJECT_SLOT);
+/** Draft hero: interactive "ORTRES" wordmark — a small lens follows the pointer and blurs the letters under it. */
+export function DraftHeroProjectHeading(_props: { children?: ReactNode; projectName: string }) {
   const ref = useRef<HTMLHeadingElement>(null);
 
   const move = (event: PointerEvent<HTMLHeadingElement>) => {
@@ -66,11 +52,6 @@ export function DraftHeroProjectHeading({
           />
         </span>
       </h1>
-      <p className="mt-2 flex w-full items-center justify-center text-sm text-foreground/70">
-        {before}
-        <span className="mx-1 inline-flex items-center">{children}</span>
-        {after}
-      </p>
     </div>
   );
 }

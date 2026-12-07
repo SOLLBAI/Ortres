@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  COMPACTED_STATUS,
   continueTurnText,
-  failureKey,
   recoveryStep,
   resumeStoppedRequest,
-  sessionLooksTooLong,
   shouldNudgeUnfinished,
   unfinishedReason,
 } from "./stoppedRecovery";
@@ -223,126 +220,5 @@ describe("a member that finished its turn with the task unfinished", () => {
   it("tells a member that did not push to commit and push", () => {
     const text = continueTurnText({ status: "not pushed", task, workSoFar: "", newSession: false });
     expect(text).toContain("commit them and push");
-  });
-});
-
-describe("a member whose session grew too long for its model", () => {
-  const zenmux = (id: string) => ({
-    class: "provider_error",
-    message: `Internal error: Server encountered an unexpected error. (request_id: ${id})`,
-    code: "-32603",
-  });
-
-  it("sees a provider that says so, and the same error coming back after a continue", () => {
-    expect(
-      sessionLooksTooLong(
-        {
-          class: "provider_error",
-          message: "This model's maximum context length is 128000 tokens",
-          code: null,
-        },
-        {},
-      ),
-    ).toBe(true);
-    expect(sessionLooksTooLong(zenmux("a"), {})).toBe(false);
-    expect(sessionLooksTooLong(zenmux("b"), { lastFailure: failureKey(zenmux("a")) })).toBe(true);
-    expect(
-      sessionLooksTooLong({ class: "usage_limit", message: "context limit", code: null }, {}),
-    ).toBe(false);
-  });
-
-  it("compacts once, then moves to a new session, then falls back to the usual steps", () => {
-    const failure = zenmux("c");
-    const step = (request: Parameters<typeof recoveryStep>[0]["request"]) =>
-      recoveryStep({
-        group: { ...team, backupModels: [] },
-        agent: worker,
-        request,
-        status: "failed",
-        failure,
-      });
-    // The first generic failure is continued; the repeat compacts.
-    expect(step({})).toEqual({ kind: "continue" });
-    expect(step({ attempt: 1, lastFailure: failureKey(zenmux("x")) })).toEqual({ kind: "compact" });
-    expect(step({ attempt: 1, lastFailure: failureKey(failure), compaction: "done" })).toEqual({
-      kind: "fresh",
-    });
-    expect(
-      step({
-        attempt: 2,
-        lastFailure: failureKey(failure),
-        compaction: "done",
-        freshSession: true,
-      }),
-    ).toBeNull();
-  });
-
-  it("compacts a provider error once before giving up when continuing is off", () => {
-    const step = recoveryStep({
-      group: { ...team, retryStopped: 0, backupModels: [] },
-      agent: worker,
-      request: {},
-      status: "failed",
-      failure: zenmux("d"),
-    });
-    expect(step).toEqual({ kind: "compact" });
-  });
-
-  it("keeps the work so far while compacting, then continues and starts fresh with it", () => {
-    const compacting = resumeStoppedRequest(stateWith({ attempt: 1 }), {
-      requestId: "req",
-      step: { kind: "compact" },
-      status: "failed",
-      at: AT,
-      turnMessageId: "turn-2",
-      threadId: undefined,
-      failure: zenmux("e"),
-      workSoFar: "read the parser",
-      newId: ids(),
-    });
-    expect(compacting?.request).toMatchObject({
-      threadId: "thread-3",
-      turnMessageId: "turn-2",
-      attempt: 1,
-      compaction: "running",
-      stoppedWork: "read the parser",
-      lastFailure: failureKey(zenmux("e")),
-    });
-    expect(compacting?.state.messages.team?.at(-1)?.text).toContain("compacting the session");
-
-    const continued = resumeStoppedRequest(compacting!.state, {
-      requestId: "req",
-      step: { kind: "continue" },
-      status: COMPACTED_STATUS,
-      at: AT,
-      turnMessageId: "turn-3",
-      threadId: undefined,
-      newId: ids(),
-    });
-    expect(continued?.request.compaction).toBe("done");
-    expect(continued?.request.stoppedWork).toBeUndefined();
-    expect(continued?.state.messages.team?.at(-1)?.text).toContain(
-      "@3's session is compacted; telling it to continue.",
-    );
-
-    const fresh = resumeStoppedRequest(compacting!.state, {
-      requestId: "req",
-      step: { kind: "fresh" },
-      status: "failed",
-      at: AT,
-      turnMessageId: "turn-3",
-      threadId: "thread-new",
-      newId: ids(),
-    });
-    expect(fresh?.newSession).toBe(true);
-    expect(fresh?.request).toMatchObject({ threadId: "thread-new", freshSession: true });
-    expect(fresh?.agent).toMatchObject({ threadId: "thread-new", model: "opus" });
-    expect(fresh?.agent.sessionRosterKey).toBeUndefined();
-  });
-
-  it("tells a compacted session to carry on", () => {
-    expect(
-      continueTurnText({ status: COMPACTED_STATUS, task: "t", workSoFar: "", newSession: false }),
-    ).toContain("compacted because it grew too long");
   });
 });

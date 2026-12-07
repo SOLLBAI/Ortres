@@ -14,9 +14,7 @@ import {
   AgentAssetsError,
   AgentAssetsInput,
   AgentAssetsInstallSkillInput,
-  AgentAssetsRemoveSkillInput,
   AgentAssetsResult,
-  AgentAssetsUpdateSkillInput,
 } from "./agentAssets.ts";
 import {
   MarketplaceAssignmentInput,
@@ -531,7 +529,6 @@ import {
   TeamWorkspaceGetInput,
   TeamWorkspaceResult,
   TeamWorkspaceSaveInput,
-  TeamWorkspaceSaveResult,
 } from "./teamWorkspace.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
@@ -671,8 +668,6 @@ export const WS_METHODS = {
   serverDiscoverHarnesses: "server.discoverHarnesses",
   serverListAgentAssets: "server.listAgentAssets",
   serverInstallAgentSkill: "server.installAgentSkill",
-  serverRemoveAgentSkill: "server.removeAgentSkill",
-  serverUpdateAgentSkill: "server.updateAgentSkill",
   marketplaceList: "marketplace.list",
   marketplaceInstall: "marketplace.install",
   marketplaceConfigure: "marketplace.configure",
@@ -682,7 +677,6 @@ export const WS_METHODS = {
   marketplaceTest: "marketplace.test",
   marketplaceUpdate: "marketplace.update",
   marketplaceUninstall: "marketplace.uninstall",
-  marketplaceSubscribe: "marketplace.subscribe",
   serverGetInferenceUsage: "server.getInferenceUsage",
   serverGetThreadInferenceRequest: "server.getThreadInferenceRequest",
   serverGetThreadInferenceStop: "server.getThreadInferenceStop",
@@ -946,18 +940,6 @@ const WsServerInstallAgentSkillRpc = Rpc.make(WS_METHODS.serverInstallAgentSkill
   error: Schema.Union([AgentAssetsError, EnvironmentAuthorizationError]),
 });
 
-const WsServerRemoveAgentSkillRpc = Rpc.make(WS_METHODS.serverRemoveAgentSkill, {
-  payload: AgentAssetsRemoveSkillInput,
-  success: AgentAssetsResult,
-  error: Schema.Union([AgentAssetsError, EnvironmentAuthorizationError]),
-});
-
-const WsServerUpdateAgentSkillRpc = Rpc.make(WS_METHODS.serverUpdateAgentSkill, {
-  payload: AgentAssetsUpdateSkillInput,
-  success: AgentAssetsResult,
-  error: Schema.Union([AgentAssetsError, EnvironmentAuthorizationError]),
-});
-
 const WsMarketplaceListRpc = Rpc.make(WS_METHODS.marketplaceList, {
   payload: MarketplaceListInput,
   success: MarketplaceSnapshot,
@@ -1010,13 +992,6 @@ const WsMarketplaceUninstallRpc = Rpc.make(WS_METHODS.marketplaceUninstall, {
   payload: MarketplaceItemInput,
   success: MarketplaceSnapshot,
   error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
-});
-
-const WsMarketplaceSubscribeRpc = Rpc.make(WS_METHODS.marketplaceSubscribe, {
-  payload: MarketplaceListInput,
-  success: MarketplaceSnapshot,
-  error: Schema.Union([MarketplaceError, EnvironmentAuthorizationError]),
-  stream: true,
 });
 
 const WsLocalEnginesListRpc = Rpc.make(WS_METHODS.localEnginesList, {
@@ -2823,7 +2798,7 @@ const WsTeamWorkspaceGetRpc = Rpc.make(WS_METHODS.teamWorkspaceGet, {
 
 const WsTeamWorkspaceSaveRpc = Rpc.make(WS_METHODS.teamWorkspaceSave, {
   payload: TeamWorkspaceSaveInput,
-  success: TeamWorkspaceSaveResult,
+  success: TeamWorkspaceResult,
   error: Schema.Union([TeamWorkspaceError, EnvironmentAuthorizationError]),
 });
 
@@ -2870,8 +2845,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerDiscoverHarnessesRpc,
   WsServerListAgentAssetsRpc,
   WsServerInstallAgentSkillRpc,
-  WsServerRemoveAgentSkillRpc,
-  WsServerUpdateAgentSkillRpc,
   WsMarketplaceListRpc,
   WsMarketplaceInstallRpc,
   WsMarketplaceConfigureRpc,
@@ -2881,7 +2854,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsMarketplaceTestRpc,
   WsMarketplaceUpdateRpc,
   WsMarketplaceUninstallRpc,
-  WsMarketplaceSubscribeRpc,
   WsServerGetInferenceUsageRpc,
   WsServerGetThreadInferenceRequestRpc,
   WsServerGetThreadInferenceStopRpc,

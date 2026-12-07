@@ -148,28 +148,12 @@ export function applyQueueOps(
     /** The task the manager was working on, so replies to queued tasks go up its chain. */
     readonly parentTaskId?: string;
     readonly depth: number;
-    /** The team's hand-off limit; new work past it is refused like a deep hand-off. */
-    readonly handoffLimit?: number;
   },
 ): { readonly tasks: ReadonlyArray<WorkspaceTask>; readonly notes: ReadonlyArray<string> } {
   const members = state.agents.filter(
     (agent) => agent.groupId === input.groupId && agent.id !== input.managerId,
   );
   const notes: Array<string> = [];
-  /** Tasks added or re-keyed by this call whose `after` keys must be pinned to task ids. */
-  const resolveAfter = new Set<string>();
-  const tooDeep =
-    input.handoffLimit !== undefined &&
-    input.depth > input.handoffLimit &&
-    input.ops.some((op) => op.kind === "add");
-  if (tooDeep) {
-    notes.push(
-      msg(
-        "Stopped handing out: this request already went through {count} hand-offs. Reply in the chat to continue.",
-        { count: input.handoffLimit ?? 0 },
-      ),
-    );
-  }
   const idsOf = (wanted: ReadonlyArray<string> | undefined): ReadonlyArray<string> | undefined => {
     if (wanted === undefined) return undefined;
     return wanted.flatMap((name) => {
@@ -191,16 +175,13 @@ export function applyQueueOps(
     );
   for (const op of input.ops) {
     if (op.kind === "add") {
-      if (tooDeep) continue;
       if (waiting(op.key) !== -1) {
         notes.push(msg("The queue already has a task called {key}.", { key: op.key }));
         continue;
       }
       const pool = idsOf(op.to) ?? [];
-      const id = input.newId();
-      resolveAfter.add(id);
       tasks.push({
-        id,
+        id: input.newId(),
         // The manager holds it until a member takes it, so it counts as the team's work.
         agentId: input.managerId,
         title: op.task,
@@ -262,15 +243,7 @@ export function applyQueueOps(
       continue;
     }
     const pool = idsOf(op.to);
-    const {
-      pool: _pool,
-      after: _after,
-      afterIds: _afterIds,
-      urgent: _urgent,
-      review: _review,
-      ...rest
-    } = current.queue;
-    if (op.after !== undefined) resolveAfter.add(current.id);
+    const { pool: _pool, after: _after, urgent: _urgent, review: _review, ...rest } = current.queue;
     const nextPool = pool ?? current.queue.pool ?? [];
     const nextAfter = op.after ?? current.queue.after ?? [];
     const nextUrgent = op.urgent ?? current.queue.urgent ?? false;
@@ -287,74 +260,21 @@ export function applyQueueOps(
       },
     };
   }
-  const resolved = tasks.map((task) => {
-    if (task.queue === undefined || !resolveAfter.has(task.id)) return task;
-    const after = task.queue.after ?? [];
-    if (after.length === 0) return task;
-    const ids = after.map(
-      (key) =>
-        tasks.find(
-          (other) =>
-            other.id !== task.id &&
-            other.queue?.groupId === task.queue?.groupId &&
-            other.queue !== undefined &&
-            isWaitingInQueue(other) &&
-            sameKey(other.queue.key, key),
-        )?.id,
-    );
-    const resolvedIds = ids.filter((id): id is string => id !== undefined);
-    // Leave the keys as they are when one cannot be pinned, so a missing key never runs early.
-    if (resolvedIds.length !== ids.length) return task;
-    return { ...task, queue: { ...task.queue, afterIds: resolvedIds } };
-  });
-  return { tasks: resolved, notes };
-}
-
-/**
- * The completed tasks that satisfy a queued task's `after`, by key. Keys are pinned to task ids
- * when the task is queued, so an older completed task with a reused key never satisfies them.
- * Tasks queued before ids existed fall back to a completion at or after this task was queued.
- */
-function satisfiedDependencies(
-  task: WorkspaceTask,
-  tasks: ReadonlyArray<WorkspaceTask>,
-): ReadonlyMap<string, WorkspaceTask> {
-  const after = task.queue?.after ?? [];
-  const done = new Map<string, WorkspaceTask>();
-  if (after.length === 0) return done;
-  const ids = task.queue?.afterIds;
-  if (ids !== undefined) {
-    ids.forEach((id, index) => {
-      const key = after[index];
-      if (key === undefined) return;
-      const other = tasks.find(
-        (candidate) => candidate.id === id && candidate.status === "completed",
-      );
-      if (other !== undefined) done.set(key, other);
-    });
-    return done;
-  }
-  const queuedAt = Date.parse(task.startedAt);
-  for (const key of after) {
-    const other = tasks.find(
-      (candidate) =>
-        candidate.queue?.groupId === task.queue?.groupId &&
-        candidate.queue !== undefined &&
-        sameKey(candidate.queue.key, key) &&
-        candidate.status === "completed" &&
-        candidate.finishedAt !== null &&
-        Date.parse(candidate.finishedAt) >= queuedAt,
-    );
-    if (other !== undefined) done.set(key, other);
-  }
-  return done;
+  return { tasks, notes };
 }
 
 /** Whether the tasks this one waits for are all done. */
 function unblocked(task: WorkspaceTask, tasks: ReadonlyArray<WorkspaceTask>): boolean {
   const after = task.queue?.after ?? [];
-  const done = satisfiedDependencies(task, tasks);
-  return after.every((key) => done.has(key));
+  return after.every((key) =>
+    tasks.some(
+      (other) =>
+        other.queue?.groupId === task.queue?.groupId &&
+        other.queue !== undefined &&
+        sameKey(other.queue.key, key) &&
+        other.status === "completed",
+    ),
+  );
 }
 
 /** Queue order: a task sent to a member next, then urgent ones, then the order they were queued. */
@@ -386,12 +306,7 @@ export function queuedTasks(
  */
 export function queueDispatch(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
-  input: {
-    readonly groupId: string;
-    readonly managerId: string;
-    /** The team's hand-off limit; work queued deeper than this is not sent. */
-    readonly handoffLimit?: number;
-  },
+  input: { readonly groupId: string; readonly managerId: string },
 ): ReadonlyArray<{ readonly agent: WorkspaceAgent; readonly task: WorkspaceTask }> {
   const busy = new Set(
     (state.groupRequests ?? [])
@@ -404,10 +319,8 @@ export function queueDispatch(
   );
   const taken = new Set<string>();
   const out: Array<{ agent: WorkspaceAgent; task: WorkspaceTask }> = [];
-  const waiting = queuedTasks(state.tasks, input.groupId).filter(
-    (task) =>
-      unblocked(task, state.tasks) &&
-      (input.handoffLimit === undefined || (task.depth ?? 1) <= input.handoffLimit),
+  const waiting = queuedTasks(state.tasks, input.groupId).filter((task) =>
+    unblocked(task, state.tasks),
   );
   for (const task of waiting) {
     const pool = task.queue?.pool ?? [];
@@ -426,12 +339,17 @@ export function queueDispatch(
  * for, since the member may not have seen them.
  */
 export function queuedTaskText(task: WorkspaceTask, tasks: ReadonlyArray<WorkspaceTask>): string {
-  const done = satisfiedDependencies(task, tasks);
   const before = (task.queue?.after ?? []).flatMap((key) => {
-    const dependency = done.get(key);
-    return dependency === undefined || dependency.result.trim() === ""
+    const done = tasks.find(
+      (other) =>
+        other.queue?.groupId === task.queue?.groupId &&
+        other.queue !== undefined &&
+        sameKey(other.queue.key, key) &&
+        other.status === "completed",
+    );
+    return done === undefined || done.result.trim() === ""
       ? []
-      : [`Result of "${dependency.queue?.key ?? key}":\n${dependency.result.trim()}`];
+      : [`Result of "${done.queue?.key}":\n${done.result.trim()}`];
   });
   return before.length === 0 ? task.title : [task.title, ...before].join("\n\n");
 }

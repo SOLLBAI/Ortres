@@ -1,7 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
-import type { WorkspaceAgent, WorkspaceGroup, WorkspaceGroupRequest } from "./types";
-
 export interface WorkspaceCompletionEvent {
   /** Stable id of the finished task or session, used to drop duplicate completions. */
   readonly id: string;
@@ -31,33 +29,6 @@ export function subscribeWorkspaceCompletions(listener: WorkspaceCompletionListe
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
-  };
-}
-
-/**
- * The completion a settled group request publishes: a manager closes its team's request, a member
- * is an agent completion, and a standalone agent has no team. A team alert opens the team; an
- * agent alert opens its session when the runtime gave it one.
- */
-export function workspaceCompletionForSettledRequest(input: {
-  readonly environmentId: EnvironmentId;
-  readonly request: Pick<WorkspaceGroupRequest, "id" | "agentId" | "groupId" | "threadId">;
-  readonly agent: Pick<WorkspaceAgent, "name"> | undefined;
-  readonly group: Pick<WorkspaceGroup, "id" | "name" | "leaderId" | "deputyId"> | undefined;
-}): WorkspaceCompletionEvent | null {
-  const { agent, group, request } = input;
-  if (agent === undefined) return null;
-  const manager =
-    group !== undefined &&
-    (request.agentId === group.leaderId || request.agentId === group.deputyId);
-  return {
-    id: request.id,
-    kind: group === undefined || !manager ? "agent" : "team",
-    environmentId: input.environmentId,
-    agentId: request.agentId,
-    teamId: group?.id ?? null,
-    name: group !== undefined && manager ? group.name : agent.name,
-    threadId: manager ? null : ((request.threadId ?? null) as ThreadId | null),
   };
 }
 

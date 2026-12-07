@@ -77,23 +77,6 @@ export interface T3AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
-  /** The T3 MCP server gave the tool guidance as its `instructions` (see t3McpServerInstructions). */
-  readonly toolsInstructedByMcp?: boolean;
-}
-
-/**
- * Tool guidance for an MCP session whose harness puts server `instructions` in its system prompt,
- * so it need not ride on the user's prompt.
- */
-export function t3McpServerInstructions(input: {
-  readonly hasPreview: boolean;
-  readonly hasDeviceTools: boolean;
-}): string {
-  return [
-    ...(input.hasPreview ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-    ...(input.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS.trim()] : []),
-    T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-  ].join("\n\n");
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -109,8 +92,7 @@ export function t3AcpPromptWithInstructions(input: {
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
-    input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
-    input.previousState.toolsInstructedByMcp === input.state.toolsInstructedByMcp
+    input.previousState.hasDeviceTools === input.state.hasDeviceTools
   ) {
     return input.prompt;
   }
@@ -118,15 +100,14 @@ export function t3AcpPromptWithInstructions(input: {
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
-    ...(input.state.hasT3Mcp && input.state.toolsInstructedByMcp !== true
+    ...(input.state.hasT3Mcp
       ? [
           T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
+          T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
       : []),
-    // Kept on the prompt: it is for an agent whose MCP tools (and so their instructions) never loaded.
-    ...(input.state.hasT3Mcp ? [T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS] : []),
   ];
   const instructionsBlock = `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>`;
   const userRequestBlock = `<user_request>\n${input.prompt}\n</user_request>`;

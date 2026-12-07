@@ -11,10 +11,7 @@ import {
 import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 
-import { isChatPathname } from "../customSchemePages";
 import { usePullRequestsSupported } from "../state/environments";
-import { useVisibleThreadShells } from "../state/entities";
-import { resolveSettledThreadTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { Button } from "./ui/button";
@@ -65,31 +62,15 @@ export function AppRail() {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const pullRequestsSupported = usePullRequestsSupported();
-  const threads = useVisibleThreadShells();
 
-  const threadsActive = isChatPathname(pathname);
-
-  const openLastThread = () => {
-    const sorted = [...threads]
-      .map((thread) => ({
-        thread,
-        ms: Date.parse(resolveSettledThreadTimestamp(thread) ?? "0"),
-      }))
-      .filter((entry) => Number.isFinite(entry.ms))
-      .toSorted((a, b) => b.ms - a.ms);
-    const last = sorted[0]?.thread;
-    if (last) {
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: {
-          environmentId: last.environmentId,
-          threadId: last.id,
-        },
-      });
-      return;
-    }
-    void navigate({ to: "/" });
-  };
+  const threadsActive =
+    pathname === "/" ||
+    pathname === "/new" ||
+    pathname === "/threads" ||
+    pathname.startsWith("/threads/") ||
+    pathname.startsWith("/draft/") ||
+    pathname.startsWith("/linked/") ||
+    pathname.startsWith("/projects/");
 
   const items: RailItem[] = [
     {
@@ -97,7 +78,7 @@ export function AppRail() {
       label: gt("Threads"),
       icon: MessageSquareIcon,
       active: threadsActive,
-      onClick: openLastThread,
+      onClick: () => void navigate({ to: "/" }),
     },
     {
       id: "agents",

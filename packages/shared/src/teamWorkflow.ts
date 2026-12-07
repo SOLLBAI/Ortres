@@ -39,10 +39,9 @@ const CONDITIONS: ReadonlyArray<WorkflowEdgeCondition> = [
   "approval",
 ];
 const HEADER = /^(flowchart|graph)\b/i;
-// id, optional shape with label: A, A[Label], A(Label), A{Label}, A([Label]), A[[Label]], A((Label)).
-// A quoted label may hold any character except a quote, including ()[]{}.
+// id, optional shape with label: A, A[Label], A(Label), A{Label}, A([Label]), A[[Label]], A((Label))
 const NODE =
-  /^([A-Za-z0-9_][\w-]*)\s*(?:(?:\[\[|\(\(|\(\[|\[|\(|\{)\s*(?:"([^"]*)"|([^\])}"]*?))\s*(?:\]\]|\)\)|\]\)|\]|\)|\}))?$/;
+  /^([A-Za-z0-9_][\w-]*)\s*(?:(\[\[|\(\(|\(\[|\[|\(|\{)\s*"?([^\])}"]*?)"?\s*(?:\]\]|\)\)|\]\)|\]|\)|\}))?$/;
 // arrows, optionally with an inline label: -->, <-->, ---, -- label -->, -->|label|, and the
 // older -.-> and ==> styles
 const ARROW =
@@ -83,7 +82,7 @@ function parseNode(raw: string, nodes: Map<string, WorkflowNode>): string | null
   const match = NODE.exec(raw.trim());
   if (match === null) return null;
   const id = match[1]!;
-  const label = (match[2] ?? match[3])?.trim();
+  const label = match[3]?.trim();
   const existing = nodes.get(id);
   if (existing === undefined || (label && existing.label === existing.id)) {
     nodes.set(id, { id, label: label || existing?.label || id });
@@ -208,24 +207,13 @@ export interface WorkflowEdgeExport {
   readonly maxLoops?: number;
 }
 
-/** Member id -> the Mermaid node id `workflowToMermaid` draws for it. */
-export function workflowNodeIdMap(
-  agents: ReadonlyArray<WorkflowAgentExport>,
-): Readonly<Record<string, string>> {
-  const used = new Set<string>();
-  const ids: Record<string, string> = {};
-  for (const agent of agents) {
-    ids[agent.id] = mermaidId(agent, used);
-  }
-  return ids;
-}
-
 /** Writes the agents and links as a Mermaid flowchart (left to right). */
 export function workflowToMermaid(
   agents: ReadonlyArray<WorkflowAgentExport>,
   edges: ReadonlyArray<WorkflowEdgeExport>,
 ): string {
-  const ids = new Map(Object.entries(workflowNodeIdMap(agents)));
+  const used = new Set<string>();
+  const ids = new Map(agents.map((agent) => [agent.id, mermaidId(agent, used)]));
   const lines = ["flowchart LR"];
   for (const agent of agents) {
     lines.push(`  ${ids.get(agent.id)}["${escapeLabel(agent.name)}"]`);
@@ -272,22 +260,13 @@ function isUserNode(node: WorkflowNode): boolean {
   return USER_NAMES.has(label) || USER_NAMES.has(node.id.trim().toLowerCase().replace(/_/g, " "));
 }
 
-/** Matches parsed nodes to the team's agents: by exported id first, then by a unique name. */
+/** Matches parsed nodes to the team's agents: by id first, then by name, ignoring case. */
 export function planMermaidWorkflow(
   source: string,
   agents: ReadonlyArray<{ readonly id: string; readonly name: string }>,
 ): MermaidWorkflowPlan {
   const parsed = parseWorkflowMermaid(source);
-  const byName = new Map<string, string>();
-  const duplicateNames = new Set<string>();
-  for (const agent of agents) {
-    const key = agent.name.trim().toLowerCase();
-    if (byName.has(key)) duplicateNames.add(key);
-    else byName.set(key, agent.id);
-  }
-  /** A name maps to an agent only while it is unique in the team. */
-  const uniqueByName = (name: string): string | undefined =>
-    duplicateNames.has(name) ? undefined : byName.get(name);
+  const byName = new Map(agents.map((agent) => [agent.name.trim().toLowerCase(), agent.id]));
   const byId = new Set(agents.map((agent) => agent.id));
   const used = new Set<string>();
   const exportIds = new Map(agents.map((agent) => [mermaidId(agent, used), agent.id]));
@@ -296,13 +275,12 @@ export function planMermaidWorkflow(
   const userNodes = new Set<string>();
   for (const node of parsed.nodes) {
     const label = node.label.trim().toLowerCase();
-    const agentId =
-      exportIds.get(node.id) ??
-      (byId.has(node.id)
-        ? node.id
-        : (uniqueByName(label) ??
-          uniqueByName(withoutNote(label)) ??
-          uniqueByName(node.id.trim().toLowerCase())));
+    const agentId = byId.has(node.id)
+      ? node.id
+      : (byName.get(label) ??
+        byName.get(withoutNote(label)) ??
+        byName.get(node.id.trim().toLowerCase()) ??
+        exportIds.get(node.id));
     if (agentId !== undefined) matched.set(node.id, agentId);
     // The user leads the team from the chat; a node for them is not a member to create.
     else if (isUserNode(node)) userNodes.add(node.id);
@@ -392,7 +370,6 @@ export interface WorkflowValidationAgent {
 export interface WorkflowValidationEdge {
   readonly source: string;
   readonly target: string;
-  readonly kind?: WorkflowEdgeKind;
   readonly maxLoops?: number;
 }
 
@@ -454,14 +431,13 @@ export function validateWorkflow(
   const teamEdges = edges.filter((edge) => inTeam.has(edge.source) && inTeam.has(edge.target));
   const issues: WorkflowIssue[] = [];
 
-  // A loop (rework, back-and-forth) is fine only when each of its cycles has a link that caps
-  // the repeats. Result edges ("reports to", "==>") close the common delegate-and-report-back
-  // pattern, which is not a loop. Removing every capped edge leaves a graph whose cycles are
-  // exactly the unbounded ones, so one capped link cannot hide another uncapped cycle.
-  const loopEdges = teamEdges.filter((edge) => edge.kind !== "result");
-  const uncappedEdges = loopEdges.filter((edge) => (edge.maxLoops ?? 0) <= 0);
-  for (const group of loops(ids, uncappedEdges)) {
-    issues.push({ code: "unbounded-loop", agentIds: group });
+  // A loop (rework, back-and-forth) is fine only when one of its links caps the repeats.
+  for (const group of loops(ids, teamEdges)) {
+    const members = new Set(group);
+    const capped = teamEdges.some(
+      (edge) => members.has(edge.source) && members.has(edge.target) && (edge.maxLoops ?? 0) > 0,
+    );
+    if (!capped) issues.push({ code: "unbounded-loop", agentIds: group });
   }
 
   // Depth and span of control follow the management tree (parentId) below the deputy.

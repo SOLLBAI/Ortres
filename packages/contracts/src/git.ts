@@ -189,8 +189,6 @@ export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
 export const VcsCreateRefInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   refName: GitRefName,
-  /** Where the new branch starts; HEAD of `cwd` when absent. */
-  startPoint: Schema.optional(GitRefName),
   switchRef: Schema.optional(Schema.Boolean),
 });
 export type VcsCreateRefInput = typeof VcsCreateRefInput.Type;

@@ -23,14 +23,7 @@ vi.mock("../chat/GlobalVoiceInputIndicator", () => ({
 
 const { providerOptions, marketplace, selectConversation, workspace } = vi.hoisted(() => ({
   providerOptions: [
-    {
-      id: "provider-one",
-      label: "Provider One",
-      models: [{ slug: "model-a", name: "Model A" }] as ReadonlyArray<{
-        slug: string;
-        name: string;
-      }>,
-    },
+    { id: "provider-one", label: "Provider One", models: ["model-a"] as ReadonlyArray<string> },
   ],
   marketplace: { items: [] as ReadonlyArray<never> },
   selectConversation: vi.fn(),
@@ -69,7 +62,6 @@ type CreateSearch = {
   readonly type?: "agent" | "team" | undefined;
   readonly template?: string | undefined;
   readonly parent?: string | undefined;
-  readonly groupId?: string | undefined;
 };
 
 /**
@@ -99,7 +91,6 @@ function CreateModal() {
       initialType={search.type}
       templateId={search.template}
       parentId={search.parent}
-      groupId={search.groupId}
     />
   );
 }
@@ -126,7 +117,6 @@ const createModalRoute = createRoute({
           : undefined,
     template: typeof search.template === "string" ? search.template : undefined,
     parent: typeof search.parent === "string" ? search.parent : undefined,
-    groupId: typeof search.groupId === "string" ? search.groupId : undefined,
   }),
   component: CreateModal,
 });
@@ -217,71 +207,6 @@ describe("CreateWorkspaceFrame close", () => {
     expect(workspace.addTeam).not.toHaveBeenCalled();
   });
 
-  it("a team menu creates the new agent inside that team", async () => {
-    vi.clearAllMocks();
-    workspace.state = {
-      ...workspace.state,
-      groups: [teamOne] as never,
-      agents: [deputyAgent, teamCopy, standaloneCopy] as never,
-    };
-    workspace.addAgent.mockResolvedValue({ ok: true });
-
-    const router = createAppRouter("/agents?team=team-one");
-    await router.load();
-    await using screen = await render(<RouterProvider router={router} />, { router: false });
-    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
-    await router.navigate({ href: "/agents/new?type=agent&groupId=team-one&parent=deputy" });
-
-    await expect.element(page.getByRole("dialog", { name: "New agent" })).toBeInTheDocument();
-    await userEvent.fill(screen.getByPlaceholder("Backend Platform Agent"), "Helper");
-    for (let step = 0; step < 4; step += 1) {
-      await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    }
-
-    await expect
-      .element(page.getByText("This agent joins Team One.", { exact: false }))
-      .toBeVisible();
-    await expect.element(page.getByText("Team member", { exact: true })).toBeVisible();
-
-    await userEvent.click(page.getByRole("button", { name: "Create agent" }));
-    await vi.waitFor(() => expect(workspace.addAgent).toHaveBeenCalledTimes(1));
-    const created = workspace.addAgent.mock.calls[0]![0] as {
-      readonly name: string;
-      readonly groupId: string | null;
-      readonly parentId: string | null;
-    };
-    expect(created).toMatchObject({
-      name: "Helper",
-      groupId: "team-one",
-      parentId: "deputy",
-    });
-  });
-
-  it("does not repeat a team member's name in a standalone parent list", async () => {
-    vi.clearAllMocks();
-    workspace.state = {
-      ...workspace.state,
-      groups: [teamOne] as never,
-      agents: [deputyAgent, teamCopy, standaloneCopy] as never,
-    };
-
-    const router = createAppRouter("/agents?team=team-one");
-    await router.load();
-    await using screen = await render(<RouterProvider router={router} />, { router: false });
-    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
-    await router.navigate({ href: "/agents/new?type=agent" });
-
-    await expect.element(page.getByRole("dialog", { name: "New agent" })).toBeInTheDocument();
-    for (let step = 0; step < 4; step += 1) {
-      await userEvent.click(screen.getByRole("button", { name: "Next" }));
-    }
-
-    // Only the standalone agent is offered; its same-named team copy stays out.
-    await userEvent.click(page.getByRole("combobox").first());
-    expect(page.getByRole("option", { name: /Agent A Test/ }).all()).toHaveLength(1);
-    await expect.element(page.getByText("Standalone agent", { exact: true })).toBeVisible();
-  });
-
   it("closing a direct /agents/new URL lands on /agents without reloading", async () => {
     vi.clearAllMocks();
     const router = createAppRouter("/agents/new?type=agent");
@@ -291,18 +216,6 @@ describe("CreateWorkspaceFrame close", () => {
     const timeOrigin = performance.timeOrigin;
     const dialog = page.getByRole("dialog", { name: "New agent" });
     await expect.element(dialog).toBeInTheDocument();
-
-    // Custom configuration opens with an empty Role and no error before any interaction.
-    const role = dialog.getByRole("textbox", { name: "Role" }).element() as HTMLInputElement;
-    expect(role.value).toBe("");
-    await expect.element(dialog.getByText("Give the agent a name.")).not.toBeInTheDocument();
-
-    // Leaving the name field shows the error; Next also shows it instead of advancing.
-    await userEvent.click(dialog.getByRole("textbox", { name: "Name" }));
-    await userEvent.click(role);
-    await expect.element(dialog.getByText("Give the agent a name.")).toBeVisible();
-    await userEvent.click(dialog.getByRole("button", { name: "Next" }));
-    await expect.element(dialog.getByText("Give the agent a name.")).toBeVisible();
 
     await userEvent.click(page.getByRole("button", { name: "Close" }));
     await expect.element(dialog).not.toBeInTheDocument();
@@ -314,48 +227,3 @@ describe("CreateWorkspaceFrame close", () => {
     expect(performance.timeOrigin).toBe(timeOrigin);
   });
 });
-
-const teamOne = {
-  id: "team-one",
-  name: "Team One",
-  description: "",
-  color: "#6366f1",
-};
-
-function fixtureAgent(id: string, name: string, groupId: string | null) {
-  return {
-    id,
-    name,
-    role: "Specialist",
-    specialization: "",
-    description: "",
-    favorite: false,
-    instructions: "",
-    status: "idle",
-    progress: 0,
-    currentTask: "No active task",
-    providerInstanceId: "provider-one",
-    providerLabel: "Provider One",
-    model: "model-a",
-    harness: "ACP",
-    tools: [],
-    skills: [],
-    mcpServers: [],
-    mcpTools: [],
-    integrations: [],
-    memory: "project",
-    executionMode: "supervised",
-    maxDelegationDepth: 2,
-    parentId: null,
-    groupId,
-    worktree: "",
-    color: "#6366f1",
-    x: 0,
-    y: 0,
-    createdAt: new Date(0).toISOString(),
-  };
-}
-
-const deputyAgent = fixtureAgent("deputy", "Deputy", "team-one");
-const teamCopy = fixtureAgent("team-copy", "Agent A Test", "team-one");
-const standaloneCopy = fixtureAgent("standalone", "Agent A Test", null);

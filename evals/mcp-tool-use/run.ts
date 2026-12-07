@@ -75,7 +75,6 @@ import {
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
-import { TeamWorkflowApplyTool } from "../../apps/server/src/mcp/toolkits/team/tools.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
 import {
   CLAUDE_PROVIDER,
@@ -402,8 +401,6 @@ export const McpToolUseCase = Schema.Struct({
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** The Linked environments beta is on, so T3 lists its link tools. */
     linkedEnvironments: Schema.optional(Schema.Boolean),
-    /** A team-chat case: T3 advertises the team workflow tool it may call. */
-    team: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
@@ -568,19 +565,16 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   MessageToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
-const t3SourceToolsWithTeam: ReadonlyArray<Tool.Any> = [...t3SourceTools, TeamWorkflowApplyTool];
-/** The only team tool this eval advertises, and only to cases that set `setup.team`. */
-const teamToolNames = new Set([`${T3_PREFIX}${TeamWorkflowApplyTool.name}`]);
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
-  t3SourceToolsWithTeam.map((tool) => [
+  t3SourceTools.map((tool) => [
     tool.name,
     Schema.decodeUnknownOption(
       Schema.toCodecJson(tool.parametersSchema as Schema.Codec<unknown, unknown>),
     ),
   ]),
 );
-const t3Tools: ReadonlyArray<ApiTool> = t3SourceToolsWithTeam.map((tool) => ({
+const t3Tools: ReadonlyArray<ApiTool> = t3SourceTools.map((tool) => ({
   name: `${T3_PREFIX}${tool.name}`,
   description: Tool.getDescription(tool) ?? "",
   input_schema: advertisedJsonSchema(tool),
@@ -647,12 +641,9 @@ export const visibleT3Tools = (options: {
   readonly forge?: boolean;
   readonly arm?: Arm;
   readonly profile?: McpToolProfile;
-  /** A team-chat case: advertise the team workflow tool it exercises. */
-  readonly team?: boolean;
 }) =>
   t3Tools.filter(
     (tool) =>
-      (options.team === true || !teamToolNames.has(tool.name)) &&
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
@@ -783,8 +774,6 @@ export const buildBase = (
     /** false: the thread has no agent browser access, so T3's text leaves the browser out. */
     readonly browserAccess?: boolean;
     readonly arm?: Arm;
-    /** A team-chat case: advertise the team workflow tool it exercises. */
-    readonly team?: boolean;
   },
 ) => {
   const t3 = visibleT3Tools(options);
@@ -4095,7 +4084,6 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     links: boolean,
     forge: boolean,
-    team: boolean,
   ): Effect.Effect<Base, Schema.SchemaError> => {
     const cloudModel = flags.model as CloudModel;
     return isOpenAiCompatible(flags.model)
@@ -4146,7 +4134,6 @@ const main = Effect.gen(function* () {
                 deviceAccess,
                 browserAccess,
                 arm: flags.arm,
-                team,
               });
               return role === "native-subagent"
                 ? Effect.promise(() =>
@@ -4158,15 +4145,14 @@ const main = Effect.gen(function* () {
   };
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.forge !== false}:${setup.team === true}`;
-  const base = yield* buildFor("top", true, true, false, true, false);
-  const bases = new Map<string, Base>([["top:true:true:false:true:false", base]]);
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.forge !== false}`;
+  const base = yield* buildFor("top", true, true, false, true);
+  const bases = new Map<string, Base>([["top:true:true:false:true", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role = "top", device, browser, links, forge, team] = key.split(":") as [
+    const [role = "top", device, browser, links, forge] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
-      string,
       string,
       string,
       string,
@@ -4180,7 +4166,6 @@ const main = Effect.gen(function* () {
         browser === "true",
         links === "true",
         forge === "true",
-        team === "true",
       ),
     );
   }

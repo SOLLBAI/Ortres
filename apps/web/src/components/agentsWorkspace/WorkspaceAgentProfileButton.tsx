@@ -13,11 +13,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import {
-  linkedAgentProfile,
-  linkedProfileUpdateFields,
-  workspaceAgentProfileFields,
-} from "./agentProfileLink";
+import { linkedAgentProfile, workspaceAgentProfileFields } from "./agentProfileLink";
 import type { WorkspaceAgent } from "./types";
 
 export function WorkspaceAgentProfileButton({
@@ -51,9 +47,7 @@ export function WorkspaceAgentProfileButton({
   const save = async () => {
     if (busy) return;
     setBusy(true);
-    const fields = linked
-      ? linkedProfileUpdateFields(agent, linked)
-      : workspaceAgentProfileFields(agent);
+    const fields = workspaceAgentProfileFields(agent);
     const result = linked
       ? await update({
           environmentId,

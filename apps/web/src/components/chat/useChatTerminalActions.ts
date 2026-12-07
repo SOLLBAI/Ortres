@@ -37,7 +37,6 @@ import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver"
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { confirmTerminalClose } from "../../lib/terminalCloseConfirm";
 import { findReusableProjectScriptTerminal } from "../../lib/projectScriptTerminal";
-import { panelTerminalsToAdopt } from "../../lib/panelTerminals";
 import { closingTerminalIds } from "../terminal/closingTerminals";
 import { type TerminalContextSelection } from "../../lib/terminalContext";
 import {
@@ -156,30 +155,14 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       return;
     if (nextOpen) {
       // The drawer and the right panel are alternative homes for the same terminals, never both.
-      // Move the panel's still-running shells into the drawer rather than dropping their surfaces:
-      // dropping them hid the shells while they kept running, and the reuse check then skipped
-      // their ids and launched another shell.
       const panelState = selectThreadRightPanelState(
         useRightPanelStore.getState().byThreadKey,
         activeThreadRef,
       );
-      const adopted = panelTerminalsToAdopt(panelState);
-      if (adopted.terminalIds.length > 0) {
-        const panel = useRightPanelStore.getState();
-        for (const terminalId of adopted.terminalIds) {
-          storeEnsureTerminal(activeThreadRef, terminalId, { open: true, active: false });
+      for (const surface of panelState.surfaces) {
+        if (surface.kind === "terminal") {
+          useRightPanelStore.getState().closeSurface(activeThreadRef, surface.id);
         }
-        if (adopted.activeTerminalId !== null) {
-          storeEnsureTerminal(activeThreadRef, adopted.activeTerminalId, {
-            open: true,
-            active: true,
-          });
-        }
-        for (const surface of panelState.surfaces) {
-          if (surface.kind === "terminal") panel.closeSurface(activeThreadRef, surface.id);
-        }
-        focusTerminal(activeThreadRef, adopted.activeTerminalId ?? adopted.terminalIds[0]!);
-        return;
       }
     }
     if (nextOpen && hasTerminalWriteAccess() && terminalUiState.terminalIds.length === 0) {

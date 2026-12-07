@@ -73,20 +73,4 @@ describe("WorkflowCanvasPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Design workflow" }));
     expect(onDesignWorkflow).toHaveBeenCalledTimes(1);
   });
-
-  it("is read-only without a Design workflow action", async () => {
-    const agent = createAgent({ name: "Builder", groupId: "team-1" });
-    const onDesignWorkflow = vi.fn();
-    await using screen = await render(
-      <WorkflowCanvasPanel
-        scope={stateWith([agent])}
-        onOpenAgent={() => {}}
-        onDesignWorkflow={onDesignWorkflow}
-        readOnly
-      />,
-    );
-    await expect.element(screen.getByText("Read-only")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Connect agents" }).query()).toBeNull();
-    expect(onDesignWorkflow).not.toHaveBeenCalled();
-  });
 });

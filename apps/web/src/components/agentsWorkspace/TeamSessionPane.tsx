@@ -10,26 +10,11 @@ import { useThreadProjection } from "~/state/entities";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 import { Button } from "../ui/button";
 import type { AgentModelChange } from "./agentModelLock";
-import { modelOptionTriggerLabel } from "./agentModelLabels";
 import type { AgentModelOption } from "./agentForm";
 import { MemberRequests } from "./MemberRequests";
 import { ModelPicker } from "./ModelPicker";
 import type { AgentStatus } from "./types";
 import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
-
-/**
- * The picker's friendly label for a stored slug. The catalog carries the model's real name
- * (`Tokenrouter1/…`); an agent may outlive its catalog entry, so an unknown slug falls back to
- * the chat page's formatted name instead of rendering the raw stored value.
- */
-function sessionModelLabel(models: ReadonlyArray<AgentModelOption | string>, slug: string): string {
-  const model = models.find((candidate) =>
-    typeof candidate === "string" ? candidate === slug : candidate.slug === slug,
-  );
-  return model === undefined || typeof model === "string"
-    ? formatModelSlugName(slug)
-    : modelOptionTriggerLabel(model);
-}
 
 const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
 const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
@@ -80,37 +65,6 @@ export function TeamSessionPane({
     if (modelLocked) return;
     setRefused(!onModelChange(model).changed);
   };
-  // Under the read-only bar, like a composer's toolbar: the session's state and its model.
-  const modelBar = (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <StatusPill status={agent.status} />
-      {agent.providerLabel === "" ? null : (
-        <span className="max-w-32 truncate text-4xs text-muted-foreground">
-          {agent.providerLabel}
-        </span>
-      )}
-      {modelLocked || refused ? (
-        <span className="min-w-0 flex-1 truncate text-4xs text-muted-foreground">
-          <T>Model can only be changed while this agent is idle.</T>
-        </span>
-      ) : null}
-      <div className="ms-auto flex min-w-0 items-center gap-2">
-        <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
-          <T>Model</T>
-        </span>
-        <div className="w-56 max-w-full">
-          <ModelPicker
-            models={models}
-            value={agent.model}
-            disabled={modelLocked}
-            formatLabel={(slug) => sessionModelLabel(models, slug)}
-            onChange={changeModel}
-            ariaLabel={gt("Model")}
-          />
-        </div>
-      </div>
-    </div>
-  );
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-2">
@@ -132,13 +86,36 @@ export function TeamSessionPane({
           <T>Read-only</T>
         </span>
       </div>
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
+        <StatusPill status={agent.status} />
+        {agent.providerLabel === "" ? null : (
+          <span className="max-w-32 truncate text-4xs text-muted-foreground">
+            {agent.providerLabel}
+          </span>
+        )}
+        <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+          <T>Model</T>
+        </span>
+        <div className="w-56 max-w-full">
+          <ModelPicker
+            models={models}
+            value={agent.model}
+            disabled={modelLocked}
+            formatLabel={formatModelSlugName}
+            onChange={changeModel}
+            ariaLabel={gt("Model")}
+          />
+        </div>
+        {modelLocked || refused ? (
+          <span className="min-w-0 flex-1 truncate text-4xs text-muted-foreground">
+            <T>Model can only be changed while this agent is idle.</T>
+          </span>
+        ) : null}
+      </div>
       {thread === null ? (
-        <>
-          <p className="flex-1 py-6 text-center text-xs text-muted-foreground">
-            <T>Loading the session…</T>
-          </p>
-          <div className="shrink-0 border-t border-border px-3 py-2">{modelBar}</div>
-        </>
+        <p className="py-6 text-center text-xs text-muted-foreground">
+          <T>Loading the session…</T>
+        </p>
       ) : (
         // `data-chat-canvas` gives the timeline the gutters it has in a thread's own chat.
         <div
@@ -165,30 +142,27 @@ export function TeamSessionPane({
                   threadId={agent.threadId}
                   agentName={agent.name}
                 />
-                <div className="chat-content-lane flex flex-col gap-2 rounded-xl border border-dashed border-border bg-muted/40 px-3 py-2 text-3xs text-muted-foreground">
-                  <div className="flex items-center gap-2">
-                    <EyeIcon className="size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1">
-                      {gt("Read-only. Message @{name} from the team chat.", { name: agent.name })}
-                    </span>
-                    {running === undefined ? null : (
-                      <Button
-                        size="xs"
-                        variant="destructive"
-                        disabled={running.stopping}
-                        aria-label={gt("Stop {name}", { name: agent.name })}
-                        onClick={running.onStop}
-                      >
-                        <SquareIcon className="size-3 fill-current" />
-                        {running.stopping ? <T>Stopping…</T> : <T>Stop</T>}
-                      </Button>
-                    )}
-                    <Button size="xs" variant="outline" onClick={onBack}>
-                      <MessagesSquareIcon className="size-3.5" />
-                      <T>Team chat</T>
+                <div className="chat-content-lane flex items-center gap-2 rounded-xl border border-dashed border-border bg-muted/40 px-3 py-2 text-3xs text-muted-foreground">
+                  <EyeIcon className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    {gt("Read-only. Message @{name} from the team chat.", { name: agent.name })}
+                  </span>
+                  {running === undefined ? null : (
+                    <Button
+                      size="xs"
+                      variant="destructive"
+                      disabled={running.stopping}
+                      aria-label={gt("Stop {name}", { name: agent.name })}
+                      onClick={running.onStop}
+                    >
+                      <SquareIcon className="size-3 fill-current" />
+                      {running.stopping ? <T>Stopping…</T> : <T>Stop</T>}
                     </Button>
-                  </div>
-                  {modelBar}
+                  )}
+                  <Button size="xs" variant="outline" onClick={onBack}>
+                    <MessagesSquareIcon className="size-3.5" />
+                    <T>Team chat</T>
+                  </Button>
                 </div>
               </div>
             )}

@@ -5,7 +5,6 @@ import {
   createWorkspaceCompletionGate,
   publishWorkspaceCompletion,
   subscribeWorkspaceCompletions,
-  workspaceCompletionForSettledRequest,
   WORKSPACE_COMPLETION_COALESCE_MS,
   type WorkspaceCompletionEvent,
 } from "./workspaceCompletionNotifications";
@@ -71,84 +70,5 @@ describe("workspace completion inbox", () => {
     unsubscribe();
     publishWorkspaceCompletion(agentCompletion({ id: "agent-task-2" }));
     expect(listener).toHaveBeenCalledTimes(1);
-  });
-});
-
-const group = {
-  id: "team-1",
-  name: "Platform team",
-  leaderId: "manager",
-  deputyId: null,
-} as const;
-
-describe("workspaceCompletionForSettledRequest", () => {
-  it("closes a manager request as one team completion that opens the team", () => {
-    expect(
-      workspaceCompletionForSettledRequest({
-        environmentId,
-        request: { id: "request-1", agentId: "manager", groupId: "team-1", threadId: "thread-1" },
-        agent: { name: "Lead" },
-        group,
-      }),
-    ).toEqual({
-      id: "request-1",
-      kind: "team",
-      environmentId,
-      agentId: "manager",
-      teamId: "team-1",
-      name: "Platform team",
-      threadId: null,
-    });
-  });
-
-  it("publishes a member as an agent completion in its team", () => {
-    expect(
-      workspaceCompletionForSettledRequest({
-        environmentId,
-        request: { id: "request-2", agentId: "worker", groupId: "team-1", threadId: "thread-2" },
-        agent: { name: "Backend" },
-        group,
-      }),
-    ).toMatchObject({
-      kind: "agent",
-      teamId: "team-1",
-      name: "Backend",
-      threadId: "thread-2",
-    });
-  });
-
-  it("publishes a standalone agent's own run without a team", () => {
-    expect(
-      workspaceCompletionForSettledRequest({
-        environmentId,
-        request: { id: "request-3", agentId: "solo", groupId: "solo", threadId: "thread-3" },
-        agent: { name: "Solo" },
-        group: undefined,
-      }),
-    ).toMatchObject({
-      kind: "agent",
-      teamId: null,
-      name: "Solo",
-      threadId: "thread-3",
-    });
-  });
-
-  it("turns several members of one team request into one grouped alert", () => {
-    const gate = createWorkspaceCompletionGate();
-    const events = ["Backend", "Tester", "Designer"].flatMap((name, index) => {
-      const event = workspaceCompletionForSettledRequest({
-        environmentId,
-        request: {
-          id: `request-${index}`,
-          agentId: `worker-${index}`,
-          groupId: "team-1",
-          threadId: `thread-${index}`,
-        },
-        agent: { name },
-        group,
-      });
-      return event === null ? [] : [event];
-    });
-    expect(events.filter((event, index) => gate.accept(event, 1_000 + index))).toHaveLength(1);
   });
 });

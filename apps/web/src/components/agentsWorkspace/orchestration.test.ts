@@ -35,21 +35,6 @@ describe("agent orchestration", () => {
     expect(manager.progress).toBeGreaterThan(0);
   });
 
-  it("does not simulate progress for a standalone agent", () => {
-    const state = seedWorkspace("project", "/workspace");
-    const solo = {
-      ...state.agents[0]!,
-      id: "solo",
-      groupId: null,
-      status: "running" as const,
-      progress: 10,
-    };
-    const next = orchestrationTick({ ...state, agents: [solo], groups: [] });
-    const after = next.agents[0]!;
-    expect(after.progress).toBe(10);
-    expect(after.status).toBe("running");
-  });
-
   it("pauses and resumes running work", () => {
     const state = seedWorkspace("project", "/workspace");
     const started = startAgents(state, [state.agents[0]!.id]);
