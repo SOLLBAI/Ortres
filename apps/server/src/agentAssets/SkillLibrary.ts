@@ -37,6 +37,15 @@ function slugOf(value: string): string {
     .replace(/^[-.]+|[-.]+$/g, "");
 }
 
+/** A library folder name as the scanner reports it: one path segment, used unchanged. */
+function exactSkillName(value: string): string {
+  const name = value.trim();
+  if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+    throw new Error(`Invalid skill folder name: ${value}`);
+  }
+  return name;
+}
+
 export function slugifySkillName(value: string): string {
   return slugOf(value) || "skill";
 }
@@ -123,22 +132,31 @@ export async function importLibrarySkill(input: {
   readonly sourceDirectory: string;
   readonly name?: string | undefined;
   readonly force?: boolean;
+  /** Keep the given folder name exactly, as the scanner reports a slug. */
+  readonly exactName?: boolean;
 }): Promise<LibrarySkill> {
   const contents = await readFileOrNull(NodePath.join(input.sourceDirectory, SKILL_FILE_NAME));
   if (contents === null) {
     throw new Error(`No ${SKILL_FILE_NAME} in ${input.sourceDirectory}`);
   }
   const frontmatter = parseSkillFrontmatter(contents);
-  const name = skillSlug([
-    ...(input.name === undefined ? [] : [input.name]),
-    ...(frontmatter.name === undefined ? [] : [frontmatter.name]),
-    NodePath.basename(NodePath.resolve(input.sourceDirectory)),
-  ]);
+  const name =
+    input.exactName === true
+      ? exactSkillName(
+          input.name ??
+            frontmatter.name ??
+            NodePath.basename(NodePath.resolve(input.sourceDirectory)),
+        )
+      : skillSlug([
+          ...(input.name === undefined ? [] : [input.name]),
+          ...(frontmatter.name === undefined ? [] : [frontmatter.name]),
+          NodePath.basename(NodePath.resolve(input.sourceDirectory)),
+        ]);
   const destination = NodePath.join(librarySkillsDirectory(input.baseDirectory), name);
   if (!(input.force === true)) {
     const existing = await readFileOrNull(NodePath.join(destination, SKILL_FILE_NAME));
     if (existing !== null) {
-      throw new Error(`Skill ${name} already exists; pass --force to replace it`);
+      throw new Error(`Skill ${name} already exists. Replace it or remove it first.`);
     }
   }
   // Copy beside the skills folder, then swap in, so a failed import leaves nothing behind and a
@@ -169,10 +187,12 @@ export async function importLibrarySkill(input: {
 export async function removeLibrarySkill(input: {
   readonly baseDirectory: string;
   readonly name: string;
+  /** Match the folder name exactly, as the scanner reports a slug. */
+  readonly exactName?: boolean;
 }): Promise<boolean> {
   const directory = NodePath.join(
     librarySkillsDirectory(input.baseDirectory),
-    slugifySkillName(input.name),
+    input.exactName === true ? exactSkillName(input.name) : slugifySkillName(input.name),
   );
   const skill = await readLibrarySkill(directory);
   if (skill === null) return false;

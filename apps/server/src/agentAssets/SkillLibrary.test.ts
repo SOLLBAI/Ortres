@@ -68,15 +68,39 @@ describe("skill library", () => {
     expect((await listLibrarySkills(base)).map((skill) => skill.name)).toEqual(["deep-research"]);
   });
 
-  it("refuses to replace an existing skill without force", async () => {
+  it("refuses to replace an existing skill without force, without CLI flags in the error", async () => {
     const base = await makeRoot();
     const source = NodePath.join(base, "source", "alpha");
     await writeSkill(source, "alpha");
     await importLibrarySkill({ baseDirectory: base, sourceDirectory: source });
 
-    await expect(
-      importLibrarySkill({ baseDirectory: base, sourceDirectory: source }),
-    ).rejects.toThrow(/already exists/);
+    const error: unknown = await importLibrarySkill({
+      baseDirectory: base,
+      sourceDirectory: source,
+    }).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/already exists/);
+    expect((error as Error).message).not.toContain("--force");
+  });
+
+  it("keeps the exact folder name the scanner reports as a slug", async () => {
+    const base = await makeRoot();
+    const source = NodePath.join(base, "source", "mixed");
+    await writeSkill(source, "My Skill");
+
+    const imported = await importLibrarySkill({
+      baseDirectory: base,
+      sourceDirectory: source,
+      name: "MySkill",
+      exactName: true,
+    });
+
+    expect(imported.name).toBe("MySkill");
+    expect((await listLibrarySkills(base)).map((skill) => skill.name)).toEqual(["MySkill"]);
+    expect(
+      await removeLibrarySkill({ baseDirectory: base, name: "MySkill", exactName: true }),
+    ).toBe(true);
+    expect(await listLibrarySkills(base)).toEqual([]);
   });
 
   it("copies a skill's own files but none of the links that lead out of it", async () => {

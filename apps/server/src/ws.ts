@@ -2604,6 +2604,10 @@ export const layerWsRpc = (
         [WS_METHODS.serverListAgentAssets]: (input) => agentAssetsScanner.scan(input),
         [WS_METHODS.serverInstallAgentSkill]: (input) =>
           agentAssetsScanner.installSkill(input.directory, input.projectRoots),
+        [WS_METHODS.serverRemoveAgentSkill]: (input) =>
+          agentAssetsScanner.removeSkill(input.slug, input.projectRoots),
+        [WS_METHODS.serverUpdateAgentSkill]: (input) =>
+          agentAssetsScanner.updateSkill(input.slug, input.directory, input.projectRoots),
         [WS_METHODS.marketplaceList]: () => marketplaceManager.list(),
         [WS_METHODS.marketplaceInstall]: (input) => marketplaceManager.install(input),
         [WS_METHODS.marketplaceConfigure]: (input) => marketplaceManager.configure(input),

@@ -29,6 +29,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
   // Copying a skill into the shared library changes what every harness can run.
   [WS_METHODS.serverInstallAgentSkill]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverRemoveAgentSkill]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverUpdateAgentSkill]: AuthOrchestrationOperateScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,

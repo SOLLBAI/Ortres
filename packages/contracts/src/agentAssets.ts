@@ -50,6 +50,24 @@ export const AgentAssetsInstallSkillInput = Schema.Struct({
 });
 export type AgentAssetsInstallSkillInput = typeof AgentAssetsInstallSkillInput.Type;
 
+export const AgentAssetsRemoveSkillInput = Schema.Struct({
+  /** Library folder name, as reported by the scanner's `slug`. */
+  slug: TrimmedNonEmptyString,
+  /** Project roots to include in the list returned after the change. */
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
+});
+export type AgentAssetsRemoveSkillInput = typeof AgentAssetsRemoveSkillInput.Type;
+
+export const AgentAssetsUpdateSkillInput = Schema.Struct({
+  /** Library folder name, as reported by the scanner's `slug`. */
+  slug: TrimmedNonEmptyString,
+  /** Folder on the environment that holds the replacement SKILL.md. */
+  directory: TrimmedNonEmptyString,
+  /** Project roots to include in the list returned after the change. */
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
+});
+export type AgentAssetsUpdateSkillInput = typeof AgentAssetsUpdateSkillInput.Type;
+
 export class AgentAssetsError extends Schema.TaggedError<AgentAssetsError>()("AgentAssetsError", {
   detail: Schema.String,
 }) {
