@@ -64,6 +64,55 @@ describe("MarketplaceManager MCP config", () => {
     ),
   );
 
+  it.effect("keeps every server when MCP installs run concurrently", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const itemIds = ["mcp:memory", "mcp:sequential-thinking", "mcp:everything"];
+
+        yield* Effect.forEach(
+          itemIds,
+          (itemId) => marketplace.install({ ...installInput, itemId }),
+          { concurrency: "unbounded" },
+        );
+
+        const raw = yield* fs.readFileString(path.join(libraryPath, "mcp.json"));
+        const config = JSON.parse(raw) as { mcpServers: Record<string, unknown> };
+        assert.deepEqual(Object.keys(config.mcpServers).sort(), [
+          "everything",
+          "memory",
+          "sequential-thinking",
+        ]);
+
+        const snapshot = yield* marketplace.list();
+        for (const itemId of itemIds) {
+          assert.isDefined(snapshot.items.find((item) => item.id === itemId)?.installation);
+        }
+      }),
+    ),
+  );
+
+  it.effect("refuses to overwrite a state file it cannot parse", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const statePath = path.join(libraryPath, "marketplace-state.json");
+        const corrupt = "{ not valid json";
+        yield* fs.makeDirectory(libraryPath, { recursive: true });
+        yield* fs.writeFileString(statePath, corrupt);
+
+        const error = yield* Effect.flip(marketplace.install(installInput));
+
+        assert.match(error.detail, /unreadable|malformed/);
+        assert.equal(yield* fs.readFileString(statePath), corrupt);
+      }),
+    ),
+  );
+
   it.effect("uninstalls an MCP server when no mcp.json exists", () =>
     withMarketplace(() =>
       Effect.gen(function* () {
