@@ -66,6 +66,7 @@ import { applyMermaidWorkflow, workflowToMermaid } from "./workflowMermaid";
 import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
+import { groupActivityEvents } from "./teamActivity";
 import { restoreRemovedAgent } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
@@ -400,10 +401,10 @@ function AgentsWorkspaceLayout() {
   const conversationEvents = useMemo(() => {
     if (isGroup) {
       const ids = new Set(members.map((member) => member.id));
-      return state.events.filter((event) => event.agentId === null || ids.has(event.agentId));
+      return activeGroup === null ? [] : groupActivityEvents(state.events, activeGroup.id, ids);
     }
     return state.events.filter((event) => event.agentId === null || event.agentId === agent?.id);
-  }, [agent, isGroup, members, state.events]);
+  }, [activeGroup, agent, isGroup, members, state.events]);
 
   const status: AgentStatus = isGroup ? teamStatus(members) : (agent?.status ?? "idle");
   const favorite = activeGroup?.favorite ?? agent?.favorite ?? false;
@@ -955,7 +956,11 @@ function AgentsWorkspaceLayout() {
               ) : null}
 
               {viewedSession === null && middleTab === "activity" ? (
-                <ActivityPanel events={conversationEvents} members={chatMembers} />
+                <ActivityPanel
+                  events={conversationEvents}
+                  members={chatMembers}
+                  teamName={isGroup ? (activeGroup?.name ?? null) : null}
+                />
               ) : null}
             </>
           )}
@@ -1179,6 +1184,7 @@ function TasksPanel({
 function ActivityPanel({
   events,
   members,
+  teamName = null,
 }: {
   events: ReadonlyArray<{
     id: string;
@@ -1188,6 +1194,8 @@ function ActivityPanel({
     at: string;
   }>;
   members: ReadonlyArray<{ id: string; name: string; color: string }>;
+  /** The team's name, shown for events that belong to the team rather than a member. */
+  teamName?: string | null;
 }) {
   const gt = useGT();
   if (events.length === 0) {
@@ -1222,7 +1230,8 @@ function ActivityPanel({
               />
               <p className="text-xs">{event.text}</p>
               <p className="mt-0.5 text-4xs text-muted-foreground">
-                {member?.name ?? gt("Workspace")} · {new Date(event.at).toLocaleTimeString()}
+                {member?.name ?? teamName ?? gt("Workspace")} ·{" "}
+                {new Date(event.at).toLocaleTimeString()}
               </p>
             </li>
           );

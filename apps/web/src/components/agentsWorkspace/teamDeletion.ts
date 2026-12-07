@@ -157,7 +157,9 @@ export function purgeDeletedGroups(
           proposals: state.proposals.filter((proposal) => !purgedAgentIds.has(proposal.createdBy)),
         }),
     events: state.events.filter(
-      (event) => event.agentId === null || !purgedAgentIds.has(event.agentId),
+      (event) =>
+        (event.agentId === null || !purgedAgentIds.has(event.agentId)) &&
+        (event.groupId === undefined || !expiredGroups.has(event.groupId)),
     ),
     updatedAt: timestamp(nowMs),
   };
@@ -230,6 +232,10 @@ export function visibleWorkspaceState(state: AgentsWorkspaceState): AgentsWorksp
     groups: state.groups.filter((group) => !deletedGroupIds.has(group.id)),
     edges: state.edges.filter((edge) => agentIds.has(edge.source) && agentIds.has(edge.target)),
     tasks: state.tasks.filter((task) => agentIds.has(task.agentId)),
-    events: state.events.filter((event) => event.agentId === null || agentIds.has(event.agentId)),
+    events: state.events.filter(
+      (event) =>
+        (event.agentId === null || agentIds.has(event.agentId)) &&
+        (event.groupId === undefined || !deletedGroupIds.has(event.groupId)),
+    ),
   };
 }

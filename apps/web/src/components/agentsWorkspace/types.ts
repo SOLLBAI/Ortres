@@ -281,6 +281,8 @@ export interface WorkspaceEvent {
   readonly id: string;
   readonly at: string;
   readonly agentId: string | null;
+  /** The team this event belongs to; workspace-level events have none. */
+  readonly groupId?: string;
   readonly text: string;
   readonly tone: "info" | "success" | "warning" | "error";
 }
