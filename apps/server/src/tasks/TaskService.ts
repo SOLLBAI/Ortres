@@ -640,6 +640,16 @@ export const layer = Layer.effect(
       const timestamp = yield* nowIso;
       const status = input.status ?? "todo";
 
+      // Creating in a terminal state must not slip past the same gate persistStatus applies.
+      if (status === "done") {
+        if (input.requiresConfirmation === true) {
+          return yield* taskError("This task is waiting for the user to confirm it.", id);
+        }
+        if (actor.type === "user") {
+          return yield* taskError("Only the agent working the task can move it to done.", id);
+        }
+      }
+
       yield* sql`INSERT INTO agent_tasks (
         task_id, project_id, title, description, status, priority, phase, sort_index,
         parent_task_id, team_id, requires_confirmation, confirmed_at, needs_user,
