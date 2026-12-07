@@ -446,13 +446,15 @@ export function useAgentsWorkspace(input: {
           setOlderConversations(new Set(result.value.olderMessages ?? []));
         }
       } else if (result._tag === "Success") {
-        void saveTeamWorkspaceRef.current({
-          environmentId: input.environmentId as never,
-          input: {
-            projectId: input.projectId as never,
-            state: workspaceSaveJson(stateRef.current),
-          },
-        }).then((saved) => reportBackgroundSave(workspaceSaveResult(saved)));
+        void saveTeamWorkspaceRef
+          .current({
+            environmentId: input.environmentId as never,
+            input: {
+              projectId: input.projectId as never,
+              state: workspaceSaveJson(stateRef.current),
+            },
+          })
+          .then((saved) => reportBackgroundSave(workspaceSaveResult(saved)));
       }
       setServerReady(true);
     })();
@@ -515,7 +517,10 @@ export function useAgentsWorkspace(input: {
       saveWorkspace(latestState.current);
       void saveTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: workspaceSaveJson(latestState.current) },
+        input: {
+          projectId: input.projectId as never,
+          state: workspaceSaveJson(latestState.current),
+        },
       });
     };
   }, [input.environmentId, input.projectId]);
@@ -1419,6 +1424,8 @@ export function useAgentsWorkspace(input: {
         turnMessageId?: string;
         /** The team_handoff tool calls of the run. */
         handoffs?: ReadonlyArray<TeamHandoff>;
+        /** team_handoff calls the server refused. */
+        refusedHandoffs?: ReadonlyArray<TeamHandoff>;
         /** The run called team_silent. */
         silent?: boolean;
         /** The run's team_queue_* calls. */
@@ -1511,6 +1518,9 @@ export function useAgentsWorkspace(input: {
         ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
         ...(outcome.status === undefined ? {} : { status: outcome.status }),
         ...(outcome.handoffs === undefined ? {} : { handoffs: outcome.handoffs }),
+        ...(outcome.refusedHandoffs === undefined
+          ? {}
+          : { refusedHandoffs: outcome.refusedHandoffs }),
         ...(outcome.silent === true ? { silent: true } : {}),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
@@ -1801,7 +1811,8 @@ export function useAgentsWorkspace(input: {
         },
       });
       if (result._tag !== "Success") return;
-      const page = (result.value.messages?.[conversationId] ?? []) as ReadonlyArray<WorkspaceMessage>;
+      const page = (result.value.messages?.[conversationId] ??
+        []) as ReadonlyArray<WorkspaceMessage>;
       if (page.length === 0) {
         setOlderConversations((current) => {
           const next = new Set(current);
