@@ -24,6 +24,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { lastUsedProjectKeySchema } from "~/hooks/useHandleNewThread";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
@@ -44,6 +46,12 @@ import {
 } from "./AgentsWorkspaceContext";
 import { AgentCanvas, type AgentCanvasHandle } from "./AgentCanvas";
 import { AgentLanding } from "./AgentLanding";
+import {
+  AGENTS_WORKSPACE_PROJECT_STORAGE_KEY,
+  agentsWorkspaceProjectChoices,
+  agentsWorkspaceProjectKey,
+  resolveAgentsWorkspaceProject,
+} from "./agentsProjectSelection";
 import { modelLabelForSlug } from "./agentModelLabels";
 import { canChangeAgentModel } from "./agentModelLock";
 import { TeamSessionPane } from "./TeamSessionPane";
@@ -113,7 +121,20 @@ export function AgentsWorkspacePage({
   readonly requestedConversation?: WorkspaceConversation | null;
 }) {
   const projects = useProjects();
-  const project = projects[0] ?? null;
+  const [rememberedProjectKey, setRememberedProjectKey] = useLocalStorage(
+    AGENTS_WORKSPACE_PROJECT_STORAGE_KEY,
+    null,
+    lastUsedProjectKeySchema,
+  );
+  const project = resolveAgentsWorkspaceProject(projects, rememberedProjectKey);
+  const projectChoices = agentsWorkspaceProjectChoices(projects);
+  const navigate = useNavigate();
+  const selectProject = (key: string) => {
+    if (key === rememberedProjectKey) return;
+    setRememberedProjectKey(key);
+    // The previous project's conversation is not in this one; return to its landing page.
+    void navigate({ to: "/agents", search: {}, replace: true });
+  };
 
   if (project === null) {
     return (
@@ -134,34 +155,65 @@ export function AgentsWorkspacePage({
   }
 
   return (
-    <AgentsWorkspacePageContent project={project} requestedConversation={requestedConversation} />
+    <AgentsWorkspacePageContent
+      project={project}
+      projectChoices={projectChoices}
+      onSelectProject={selectProject}
+      requestedConversation={requestedConversation}
+    />
   );
 }
 
 /** Settings and providers are scoped to a project, so this mounts only once one exists. */
 function AgentsWorkspacePageContent({
   project,
+  projectChoices,
+  onSelectProject,
   requestedConversation,
 }: {
   readonly project: NonNullable<ReturnType<typeof useProjects>[number]>;
+  readonly projectChoices: ReadonlyArray<{
+    readonly key: string;
+    readonly title: string;
+    readonly subtitle: string;
+  }>;
+  readonly onSelectProject: (key: string) => void;
   readonly requestedConversation: WorkspaceConversation | null;
 }) {
   const providers = useEnvironmentProviders().get(project.environmentId) ?? [];
   const settings = useEnvironmentSettings(project.environmentId);
   return (
     <AgentsWorkspaceProvider
+      // The provider owns project-scoped state, so a project change must remount it.
+      key={agentsWorkspaceProjectKey(project)}
       project={project}
       providers={providers}
       settings={settings}
       requestedConversation={requestedConversation}
     >
-      <AgentsWorkspaceLayout />
+      <AgentsWorkspaceLayout
+        projectChoices={projectChoices}
+        selectedProjectKey={agentsWorkspaceProjectKey(project)}
+        onSelectProject={onSelectProject}
+      />
       <Outlet />
     </AgentsWorkspaceProvider>
   );
 }
 
-function AgentsWorkspaceLayout() {
+function AgentsWorkspaceLayout({
+  projectChoices,
+  selectedProjectKey,
+  onSelectProject,
+}: {
+  readonly projectChoices: ReadonlyArray<{
+    readonly key: string;
+    readonly title: string;
+    readonly subtitle: string;
+  }>;
+  readonly selectedProjectKey: string;
+  readonly onSelectProject: (key: string) => void;
+}) {
   const gt = useGT();
   const navigate = useNavigate();
   const isWide = useMediaQuery("xl");
@@ -618,6 +670,9 @@ function AgentsWorkspaceLayout() {
           <AgentsConversationList
             rows={rows}
             selectedKey={selectedKey}
+            projectChoices={projectChoices}
+            selectedProjectKey={selectedProjectKey}
+            onSelectProject={onSelectProject}
             onSelect={selectRow}
             onNewAgent={() => openCreate("type=agent")}
             onNewTeam={() => openCreate("type=team")}
