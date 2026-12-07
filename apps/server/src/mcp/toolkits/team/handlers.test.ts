@@ -57,7 +57,7 @@ const agent = (id: string, name: string, threadId: string | undefined): TeamDocu
   parentId: id === "m" ? null : "m",
   groupId: "team-1",
   ...(threadId === undefined ? {} : { threadId }),
-  instructions: "",
+  instructions: id === "m" ? "Manage the team." : id === "w" ? "Build the backend." : "",
   maxDelegationDepth: 3,
   executionMode: "manual",
   x: 0,
@@ -139,6 +139,13 @@ describe("team MCP tools", () => {
       });
       expect(result.members?.map((member: { id: string }) => member.id)).toEqual(["m", "w", "o"]);
       expect(result.workflowMermaid).toContain("Manager");
+      expect(result.members?.find((member: { id: string }) => member.id === "m")?.instructions).toBe(
+        "Manage the team.",
+      );
+      expect(result.members?.find((member: { id: string }) => member.id === "w")?.instructions).toBe(
+        "Build the backend.",
+      );
+      expect(result.workflowNodeIds).toEqual({ m: "manager", w: "worker", o: "other" });
     }),
   );
 
@@ -148,12 +155,13 @@ describe("team MCP tools", () => {
       const result = yield* harness.call("t3_team_context", {}, WORKER_THREAD_ID);
       expect(result).toMatchObject({
         role: "member",
-        member: { id: "w" },
+        member: { id: "w", instructions: "Build the backend." },
         allowedContacts: { w: [] },
         managerId: "m",
       });
       expect(result).not.toHaveProperty("members");
       expect(result).not.toHaveProperty("workflowMermaid");
+      expect(result).not.toHaveProperty("workflowNodeIds");
     }),
   );
 

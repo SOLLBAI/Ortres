@@ -207,13 +207,24 @@ export interface WorkflowEdgeExport {
   readonly maxLoops?: number;
 }
 
+/** Member id -> the Mermaid node id `workflowToMermaid` draws for it. */
+export function workflowNodeIdMap(
+  agents: ReadonlyArray<WorkflowAgentExport>,
+): Readonly<Record<string, string>> {
+  const used = new Set<string>();
+  const ids: Record<string, string> = {};
+  for (const agent of agents) {
+    ids[agent.id] = mermaidId(agent, used);
+  }
+  return ids;
+}
+
 /** Writes the agents and links as a Mermaid flowchart (left to right). */
 export function workflowToMermaid(
   agents: ReadonlyArray<WorkflowAgentExport>,
   edges: ReadonlyArray<WorkflowEdgeExport>,
 ): string {
-  const used = new Set<string>();
-  const ids = new Map(agents.map((agent) => [agent.id, mermaidId(agent, used)]));
+  const ids = new Map(Object.entries(workflowNodeIdMap(agents)));
   const lines = ["flowchart LR"];
   for (const agent of agents) {
     lines.push(`  ${ids.get(agent.id)}["${escapeLabel(agent.name)}"]`);
