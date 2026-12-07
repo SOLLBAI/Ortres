@@ -52,6 +52,12 @@ it.effect("acts as the calling agent and returns the service's refusal", () =>
         Stream.runCollect,
         Effect.map((parts) => parts.at(-1)?.result),
       );
+    const create = (params: Parameters<typeof toolkit.handle<"t3_task_create">>[1]) =>
+      toolkit.handle("t3_task_create", params).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((parts) => parts.at(-1)?.result),
+      );
 
     const backlog = yield* tasks.create({
       id: TaskId.make("backlog"),
@@ -87,6 +93,24 @@ it.effect("acts as the calling agent and returns the service's refusal", () =>
     expect(yield* setStatus({ id: backlog.task.id, status: "done" })).toMatchObject({
       code: "invalid_request",
       message: "This task is waiting for the user to confirm it.",
+    });
+
+    // Creating it already done is the same confirmation by another route.
+    expect(
+      yield* create({
+        projectId,
+        title: "Already closed",
+        requiresConfirmation: true,
+        status: "done",
+      }),
+    ).toMatchObject({
+      code: "invalid_request",
+      message: "This task is waiting for the user to confirm it.",
+    });
+
+    // An agent may still create its own finished part, which needs no confirmation.
+    expect(yield* create({ projectId, title: "Finished part", status: "done" })).toMatchObject({
+      task: { status: "done", updatedBy: { type: "agent", id: threadId } },
     });
   }).pipe(
     Effect.provide(

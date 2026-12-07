@@ -84,6 +84,56 @@ it.layer(layer)("TaskService parent links", (it) => {
     }),
   );
 
+  it.effect("an agent moves its own part but cannot confirm a backlog item", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const agent = { type: "agent", id: "thread:worker" } as const;
+
+      const part = yield* tasks.create({
+        projectId,
+        title: "Agent's own part",
+        assignedAgent: "backend",
+      });
+      const started = yield* tasks.setStatus({
+        id: part.task.id,
+        status: "in_progress",
+        actor: agent,
+      });
+      assert.strictEqual(started.task.status, "in_progress");
+      assert.deepStrictEqual(started.task.updatedBy, agent);
+
+      const backlog = yield* tasks.create({
+        id: TaskId.make("agent-backlog"),
+        projectId,
+        title: "Needs the user",
+        requiresConfirmation: true,
+      });
+      yield* tasks.create({
+        id: TaskId.make("agent-backlog-part"),
+        projectId,
+        title: "Finish it",
+        parentTaskId: backlog.task.id,
+      });
+      yield* tasks.setStatus({
+        id: TaskId.make("agent-backlog-part"),
+        status: "done",
+        actor: agent,
+      });
+
+      const refusal = yield* Effect.flip(tasks.confirm({ id: backlog.task.id, actor: agent }));
+      assert.instanceOf(refusal, TaskError);
+      assert.strictEqual(refusal.message, "Only the user can confirm a backlog item.");
+
+      const waiting = yield* tasks.detail({ id: backlog.task.id });
+      assert.strictEqual(waiting.task.status, "todo");
+      assert.strictEqual(waiting.task.rollup?.awaitingConfirmation, true);
+
+      const confirmed = yield* tasks.confirm({ id: backlog.task.id });
+      assert.strictEqual(confirmed.task.status, "done");
+    }),
+  );
+
   it.effect("a reopened backlog item waits for confirmation again", () =>
     Effect.gen(function* () {
       yield* runMigrations();
