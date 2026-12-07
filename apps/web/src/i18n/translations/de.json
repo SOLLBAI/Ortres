@@ -3945,7 +3945,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -3957,7 +3960,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -8329,8 +8335,8 @@
   "1ee44eb65708a8aa": "Balken",
   "7670f789e0d8672a": "Nur integrierte Designs zeigen Artwork, daher zeigt dieses Design das Versions-Badge.",
   "3c60ded47d8f82e5": "Nur integrierte Designs zeigen Artwork.",
-  "a11f85722f908aa4": "Wähle, wie Dev- und Nightly-Umgebungen gekennzeichnet werden.",
-  "ddfb7f26acaf4d0f": "Dev- oder Nightly-Artwork im Kopf der Seitenleiste anzeigen.",
+  "f28d0180f7ea47f8": "Choose how Dev and Nightly environments are identified in the sidebar.",
+  "805b148930542c95": "Show Dev or Nightly artwork on the message send button.",
   "a6ec9f054ea34962": "Farben & Designs",
   "009ed3b10618aa5f": "Oberfläche",
   "9d49e865858d0305": "Passe den Kontrast von Farben und Rahmen in der ganzen Oberfläche an.",

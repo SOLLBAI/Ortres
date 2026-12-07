@@ -3944,7 +3944,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "en el ordenador que abrió esta página"],
+      "c": [
+        " ",
+        "en el ordenador que abrió esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -3956,7 +3959,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quien lo ejecute obtiene este acceso"],
+      "c": [
+        " ",
+        "· quien lo ejecute obtiene este acceso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -8330,8 +8336,8 @@
   "1ee44eb65708a8aa": "Barras",
   "7670f789e0d8672a": "Solo los temas integrados muestran ilustración, así que este tema muestra la etiqueta de versión.",
   "3c60ded47d8f82e5": "Solo los temas integrados muestran ilustración.",
-  "a11f85722f908aa4": "Elige cómo se identifican los entornos Dev y Nightly.",
-  "ddfb7f26acaf4d0f": "Muestra la ilustración de Dev o Nightly en la cabecera de la barra lateral.",
+  "f28d0180f7ea47f8": "Choose how Dev and Nightly environments are identified in the sidebar.",
+  "805b148930542c95": "Show Dev or Nightly artwork on the message send button.",
   "a6ec9f054ea34962": "Colores y temas",
   "009ed3b10618aa5f": "Interfaz",
   "9d49e865858d0305": "Ajusta el contraste de los colores y los bordes en toda la interfaz.",

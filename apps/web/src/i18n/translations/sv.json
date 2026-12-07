@@ -3944,7 +3944,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "på datorn som öppnade den här sidan"],
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -3956,7 +3959,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· den som kör den får den här åtkomsten"],
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -8336,8 +8342,8 @@
   "1ee44eb65708a8aa": "Staplar",
   "7670f789e0d8672a": "Bara inbyggda teman visar grafik, så det här temat visar versionsetiketten.",
   "3c60ded47d8f82e5": "Bara inbyggda teman visar grafik.",
-  "a11f85722f908aa4": "Välj hur Dev- och Nightly-miljöer identifieras.",
-  "ddfb7f26acaf4d0f": "Visa Dev- eller Nightly-grafik i sidofältets sidhuvud.",
+  "f28d0180f7ea47f8": "Choose how Dev and Nightly environments are identified in the sidebar.",
+  "805b148930542c95": "Show Dev or Nightly artwork on the message send button.",
   "a6ec9f054ea34962": "Färger och teman",
   "009ed3b10618aa5f": "Gränssnitt",
   "9d49e865858d0305": "Justera kontrasten för färger och kantlinjer i hela gränssnittet.",
