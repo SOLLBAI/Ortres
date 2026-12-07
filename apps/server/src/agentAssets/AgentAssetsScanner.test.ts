@@ -328,3 +328,29 @@ describe("AgentAssetsScanner.installSkill", () => {
     }),
   );
 });
+
+describe("windowsStdioServerConfig", () => {
+  it("wraps npx and npm in cmd.exe for Claude Code on Windows", () => {
+    const npx = {
+      type: "stdio" as const,
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-memory"],
+      env: { TOKEN: "x" },
+    };
+
+    expect(AgentAssetsScanner.windowsStdioServerConfig("win32", npx)).toEqual({
+      ...npx,
+      command: "cmd.exe",
+      args: ["/c", "npx", "-y", "@modelcontextprotocol/server-memory"],
+    });
+    expect(
+      AgentAssetsScanner.windowsStdioServerConfig("win32", { ...npx, command: "npm" }).command,
+    ).toBe("cmd.exe");
+    expect(AgentAssetsScanner.windowsStdioServerConfig("linux", npx)).toBe(npx);
+  });
+
+  it("leaves other commands alone on every platform", () => {
+    const node = { type: "stdio" as const, command: "node", args: ["server.js"] };
+    expect(AgentAssetsScanner.windowsStdioServerConfig("win32", node)).toBe(node);
+  });
+});

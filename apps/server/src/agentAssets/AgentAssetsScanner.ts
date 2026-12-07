@@ -9,6 +9,7 @@ import {
   type AgentAssetsProjectRoot,
   type AgentAssetsResult,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -357,6 +358,18 @@ export type LibraryMcpServerConfig =
       readonly headers?: Readonly<Record<string, string>>;
     };
 
+/**
+ * Claude Code on native Windows spawns a stdio server without a shell, which Node refuses for the
+ * `npx.cmd`/`npm.cmd` shim. Running it as `cmd.exe /c npx ...` is Claude Code's Windows form.
+ */
+export function windowsStdioServerConfig(
+  platform: NodeJS.Platform,
+  server: Extract<LibraryMcpServerConfig, { type: "stdio" }>,
+): Extract<LibraryMcpServerConfig, { type: "stdio" }> {
+  if (platform !== "win32" || (server.command !== "npx" && server.command !== "npm")) return server;
+  return { ...server, command: "cmd.exe", args: ["/c", server.command, ...server.args] };
+}
+
 function stringRecord(value: unknown): Record<string, string> | undefined {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
   const entries = Object.entries(value).filter(
@@ -394,12 +407,12 @@ export async function readLibraryMcpServerConfigs(
       const env = stringRecord(entry.env);
       const url = typeof entry.url === "string" ? entry.url.trim() : "";
       if (typeof entry.command === "string" && entry.command.trim() !== "") {
-        servers[name] = {
+        servers[name] = windowsStdioServerConfig(HostProcess.Platform.defaultValue(), {
           type: "stdio",
           command: entry.command,
           args: Array.isArray(entry.args) ? entry.args.map(String) : [],
           ...(env === undefined ? {} : { env }),
-        };
+        });
       } else if (url !== "") {
         servers[name] = {
           type: entry.type === "sse" || entry.transport === "sse" ? "sse" : "http",
