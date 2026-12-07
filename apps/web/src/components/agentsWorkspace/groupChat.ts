@@ -1967,7 +1967,7 @@ export function sessionTurnText(input: {
   readonly heading?: string | undefined;
   /** The session was started in its own git worktree of this project folder. */
   readonly worktreeOf?: string | undefined;
-  /** The member's last worktree was removed and this turn runs in a fresh one. */
+  /** The member's last task is done and this turn runs on a new branch (a fresh or kept worktree). */
   readonly newWorktree?: { readonly path: string; readonly branch: string } | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
@@ -2014,7 +2014,7 @@ export function sessionTurnText(input: {
       : `Your instructions now:\n${snapshot.instructions === "" ? "(none)" : snapshot.instructions}`,
     input.newWorktree === undefined
       ? ""
-      : `Your last worktree was removed after your task; its branch stays. You now work in a fresh worktree at ${input.newWorktree.path}, on the new branch ${input.newWorktree.branch}, started from what the project folder has checked out. Install dependencies there if the project needs them, and commit your work on this branch.`,
+      : `Your last task is done and its branch stays. You now work in the worktree at ${input.newWorktree.path}, on the new branch ${input.newWorktree.branch}, started from what the project folder has checked out. Install dependencies there if the project needs them, and commit your work on this branch.`,
   ].filter((part) => part.length > 0);
   if (changed.length === 0) return { text: input.text, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.

@@ -31,6 +31,11 @@ export interface WorkspaceAgent {
   readonly sessionRosterKey?: string;
   /** The app removed its session's worktree after a task; the next turn makes a fresh one. */
   readonly worktreeRemoved?: boolean;
+  /**
+   * The worktree a team member keeps across tasks. Its next task starts a new branch in it while
+   * it is clean; `finished` says the last task ended, so the session's next turn does that too.
+   */
+  readonly keptWorktree?: { readonly path: string; readonly finished: boolean };
   /** Its session thread carries the team tag, so the chat page's sidebar leaves it out. */
   readonly sessionTagged?: boolean;
   /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */
