@@ -53,6 +53,12 @@ describe("addTeamToState", () => {
     expect(next.groups[0]?.leaderId).toBe(team.deputyId);
     expect(next.groups[0]?.deputyId).toBe(team.deputyId);
     for (const agent of next.agents) expect(agent.groupId).toBe(team.group.id);
+
+    // The team's first event records its creation, members and manager.
+    expect(next.events).toHaveLength(1);
+    expect(next.events[0]?.groupId).toBe(team.group.id);
+    expect(next.events[0]?.text).toContain('Team "Dev Team" created with 2 members');
+    expect(next.events[0]?.text).toContain("manager: Coordinator");
   });
 
   it("is idempotent for a double submit", () => {

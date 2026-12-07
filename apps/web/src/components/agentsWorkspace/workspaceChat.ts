@@ -1,3 +1,4 @@
+import { agentHarnessLabel } from "./agentModelLabels";
 import type {
   AgentStatus,
   WorkspaceAgent,
@@ -183,10 +184,11 @@ export function routeMention(
 
 export function teamTaskCount(
   members: ReadonlyArray<{ readonly id: string }>,
-  tasks: ReadonlyArray<{ readonly agentId: string }>,
+  tasks: ReadonlyArray<{ readonly agentId: string; readonly assignedBy?: string }>,
 ): number {
   const ids = new Set(members.map((agent) => agent.id));
-  return tasks.filter((task) => ids.has(task.agentId)).length;
+  // The Tasks tab lists work a member was handed; the manager's own request is not a task.
+  return tasks.filter((task) => task.assignedBy !== undefined && ids.has(task.agentId)).length;
 }
 
 /** Folds case and Vietnamese/Latin accents so "@cong" finds "Công nhân". */
@@ -333,9 +335,7 @@ export function teamSessions(
         name: agent.name,
         color: agent.color,
         avatar: agent.avatar,
-        runtime: [agent.harness || agent.providerLabel, modelLabel(agent)]
-          .filter(Boolean)
-          .join(" · "),
+        runtime: [agentHarnessLabel(agent), modelLabel(agent)].filter(Boolean).join(" · "),
         status: agent.status,
         taskTitle:
           task?.title ?? (agent.currentTask === "No active task" ? null : agent.currentTask),

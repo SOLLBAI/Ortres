@@ -349,6 +349,35 @@ describe("the team's task queue", () => {
     expect(wake?.text).toContain("the queue is stuck");
     expect(wake?.text).toContain("Waiting on tasks that are not done: b.");
   });
+
+  it("refuses queued work past the hand-off limit, and does not dispatch it", () => {
+    const queued = queue(base(), [add("follow")]).state;
+    const deep = {
+      ...queued,
+      tasks: queued.tasks.map((task) => ({ ...task, depth: 3 })),
+    };
+
+    expect(queueDispatch(deep, { groupId: "team", managerId: "lead", handoffLimit: 2 })).toEqual(
+      [],
+    );
+    expect(
+      queueDispatch(deep, { groupId: "team", managerId: "lead", handoffLimit: 3 }).map(
+        ({ task }) => task.queue?.key,
+      ),
+    ).toEqual(["follow"]);
+
+    const refused = applyQueueOps(base(), {
+      groupId: "team",
+      managerId: "lead",
+      ops: [add("follow")],
+      at: AT,
+      newId: ids(),
+      depth: 3,
+      handoffLimit: 2,
+    });
+    expect(refused.tasks).toEqual([]);
+    expect(refused.notes[0]).toMatch(/^Stopped handing out/);
+  });
 });
 
 describe("when replies to queued tasks wake the manager", () => {
