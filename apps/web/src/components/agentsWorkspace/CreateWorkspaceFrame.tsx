@@ -40,12 +40,7 @@ import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { CreateTeamForm } from "./CreateTeamForm";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
-import {
-  draftAgentFromDescription,
-  executionModeOptions,
-  memoryOptions,
-  roleTemplates,
-} from "./workspaceData";
+import { draftAgentFromDescription, executionModeOptions, roleTemplates } from "./workspaceData";
 import { findWorkspaceTemplate } from "./workspaceTemplates";
 
 type CreateKind = "agent" | "team";
@@ -440,7 +435,7 @@ export function CreateWorkspaceFrame({
                       : step === "skills"
                         ? gt("Equip installed marketplace resources.")
                         : step === "behaviour"
-                          ? gt("Set instructions, memory, and autonomy.")
+                          ? gt("Set instructions and autonomy.")
                           : gt("Place the agent in the org chart.")}
                 </p>
               </div>
@@ -720,31 +715,7 @@ export function CreateWorkspaceFrame({
                       onChange={(event) => update({ instructions: event.target.value })}
                     />
                   </label>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <label className="grid gap-1">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                        <T>Memory</T>
-                      </span>
-                      <Select
-                        value={draft.memory}
-                        onValueChange={(value) => {
-                          if (value !== null) {
-                            update({ memory: value as WorkspaceAgent["memory"] });
-                          }
-                        }}
-                      >
-                        <SelectTrigger size="sm">
-                          <SelectValue>{draft.memory}</SelectValue>
-                        </SelectTrigger>
-                        <SelectPopup>
-                          {memoryOptions.map((memory) => (
-                            <SelectItem key={memory} value={memory}>
-                              {memory}
-                            </SelectItem>
-                          ))}
-                        </SelectPopup>
-                      </Select>
-                    </label>
+                  <div className="grid gap-3 sm:grid-cols-2">
                     <label className="grid gap-1">
                       <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
                         <T>Execution mode</T>
