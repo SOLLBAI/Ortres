@@ -1868,7 +1868,10 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverListAgentAssets,
       concurrency: {
         mode: "singleFlight",
-        key: ({ environmentId }) => environmentId,
+        // Project roots are part of the request: a scan for newly added roots must not join one
+        // already running for the previous set.
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.projectRoots ?? null]),
       },
     }),
     installAgentSkill: createEnvironmentRpcCommand(runtime, {
