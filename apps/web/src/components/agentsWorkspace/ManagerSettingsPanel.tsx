@@ -192,9 +192,14 @@ export function ManagerSettingsPanel({
             format={delayLabel}
           />
         </Field>
-        <Field label={gt("Hand-offs per message")}>
+        <Field
+          label={gt("Rounds")}
+          hint={gt(
+            "How many rounds of hand-offs one message may start. A hand-off to another member is one round; after this many, the team stops passing work on and reports back.",
+          )}
+        >
           <Choices
-            label={gt("Hand-offs per message")}
+            label={gt("Rounds")}
             value={value.handoffLimit}
             options={HANDOFF_LIMIT_CHOICES}
             onChange={(handoffLimit) => onChange({ handoffLimit })}
