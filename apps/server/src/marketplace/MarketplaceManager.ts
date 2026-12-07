@@ -521,6 +521,24 @@ async function runStdioHandshake(
   });
 }
 
+/** A remote server's headers with `${KEY}` filled from the credentials; a header missing one is left out. */
+export function mcpRequestHeaders(
+  headers: Readonly<Record<string, string>> | undefined,
+  credentials: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const filled: Record<string, string> = {};
+  for (const [name, template] of Object.entries(headers ?? {})) {
+    let complete = true;
+    const value = template.replace(/\$\{([A-Za-z0-9_]+)\}/g, (_, key: string) => {
+      const credential = credentials[key];
+      if (credential === undefined) complete = false;
+      return credential ?? "";
+    });
+    if (complete) filled[name] = value;
+  }
+  return filled;
+}
+
 async function runHttpHandshake(
   url: string,
   headers: Readonly<Record<string, string>>,
@@ -688,6 +706,7 @@ const make = (options: ManagerOptions = {}) =>
         const value = credentials[required.key];
         if (value !== undefined) env[required.key] = value;
       }
+      const headers = mcpRequestHeaders(item.mcp.headers, credentials);
       servers[slugOf(item.id)] = {
         ...(item.mcp.transport === "stdio"
           ? {
@@ -695,7 +714,11 @@ const make = (options: ManagerOptions = {}) =>
               args: [...item.mcp.args],
               ...(Object.keys(env).length > 0 ? { env } : {}),
             }
-          : { type: item.mcp.transport, url: item.mcp.url }),
+          : {
+              type: item.mcp.transport,
+              url: item.mcp.url,
+              ...(Object.keys(headers).length > 0 ? { headers } : {}),
+            }),
         disabled: !enabled,
       };
       await writeJson(mcpConfigPath, config);
@@ -805,7 +828,7 @@ const make = (options: ManagerOptions = {}) =>
         if (item.mcp?.url === null || item.mcp?.url === undefined) {
           throw new Error("The remote MCP server has no URL.");
         }
-        return runHttpHandshake(item.mcp.url, {});
+        return runHttpHandshake(item.mcp.url, mcpRequestHeaders(item.mcp.headers, credentials));
       });
       return [...tools];
     });

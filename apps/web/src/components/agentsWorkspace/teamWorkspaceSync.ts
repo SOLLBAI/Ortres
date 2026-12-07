@@ -67,7 +67,7 @@ export function managerTurnGroupIds(
 ): ReadonlySet<string> {
   const running = new Set<string>();
   for (const request of state.groupRequests ?? []) {
-    if (request.status !== "running") continue;
+    if (request.status !== "running" || request.interrupted !== undefined) continue;
     const group = state.groups.find((candidate) => candidate.id === request.groupId);
     if (
       group !== undefined &&
