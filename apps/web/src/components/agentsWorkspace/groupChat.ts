@@ -14,7 +14,12 @@ import {
 } from "./taskQueue";
 import type { RunFailure } from "./stoppedRecovery";
 import { isGroupDeleted } from "./teamDeletion";
-import { applyMermaidWorkflow, extractMermaidBlock, workflowToMermaid } from "./workflowMermaid";
+import {
+  applyMermaidWorkflow,
+  extractMermaidBlock,
+  parseMermaidWorkflow,
+  workflowToMermaid,
+} from "./workflowMermaid";
 import type {
   AgentsWorkspaceState,
   DeputyDecisionPolicy,
@@ -1334,11 +1339,14 @@ export function settleGroupRequest(
   const log = state.messages[request.groupId] ?? [];
   const group = state.groups.find((candidate) => candidate.id === request.groupId);
   const workflow = extractMermaidBlock(input.text);
+  // A diagram with unreadable lines is not applied: replacing links wholesale would drop work.
+  const workflowErrors = workflow === null ? [] : parseMermaidWorkflow(workflow).errors;
   // Outside "Ask me first", a workflow the deputy draws is applied right away, as it said it
   // would; otherwise the user applies it from the chat.
   const autoApply =
     input.succeeded &&
     workflow !== null &&
+    workflowErrors.length === 0 &&
     group !== undefined &&
     !isGroupDeleted(group) &&
     deputyAppliesWorkflows(request.agentId, group);
