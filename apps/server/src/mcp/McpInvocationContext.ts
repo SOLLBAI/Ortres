@@ -24,6 +24,8 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "issues",
   "background-wait",
+  // The harness reads the server's `instructions`, so the initialize result carries the tool guidance.
+  "server-instructions",
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
