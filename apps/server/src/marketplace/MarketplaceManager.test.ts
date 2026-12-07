@@ -184,3 +184,76 @@ describe("MarketplaceManager ownership", () => {
     ),
   );
 });
+
+describe("MarketplaceManager secrets and state", () => {
+  const github = { ...installInput, itemId: "mcp:github" };
+  const pat = [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", value: "ghp_test" }];
+  const readServers = (libraryPath: string) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const raw = yield* fs.readFileString(path.join(libraryPath, "mcp.json"));
+      return (JSON.parse(raw) as { mcpServers: Record<string, { env?: Record<string, string> }> })
+        .mcpServers;
+    });
+  const healthOf = (
+    snapshot: { items: ReadonlyArray<{ id: string; installation: { health: string } | null }> },
+    id: string,
+  ) => snapshot.items.find((item) => item.id === id)?.installation?.health;
+
+  it.effect("keeps the GitHub MCP token when the GitHub integration is uninstalled", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        yield* marketplace.install({ ...installInput, itemId: "integration:github" });
+        yield* marketplace.install({ ...github, credentials: pat });
+
+        yield* marketplace.uninstall("integration:github");
+        yield* marketplace.setEnabled({ itemId: "mcp:github", enabled: false });
+        yield* marketplace.setEnabled({ itemId: "mcp:github", enabled: true });
+
+        const servers = yield* readServers(libraryPath);
+        assert.deepEqual(servers.github?.env, { GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_test" });
+      }),
+    ),
+  );
+
+  it.effect("forgets an MCP server's token when it is uninstalled", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        yield* marketplace.install({ ...github, credentials: pat });
+        yield* marketplace.uninstall("mcp:github");
+        yield* marketplace.install(github);
+
+        const updated = yield* marketplace.update("mcp:github");
+
+        assert.isUndefined((yield* readServers(libraryPath)).github?.env);
+        assert.equal(healthOf(updated, "mcp:github"), "needs-setup");
+      }),
+    ),
+  );
+
+  it.effect("keeps a disabled skill disabled when it is updated or refreshed", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const skill = { ...installInput, itemId: "skill:code-review" };
+        yield* marketplace.install(skill);
+        yield* marketplace.setEnabled({ itemId: skill.itemId, enabled: false });
+
+        yield* marketplace.update(skill.itemId);
+        yield* marketplace.configure({ itemId: skill.itemId, configuration: [], credentials: [] });
+
+        assert.isFalse(yield* fs.exists(path.join(libraryPath, "skills", "code-review")));
+        assert.isTrue(
+          yield* fs.exists(
+            path.join(libraryPath, ".marketplace-disabled", "code-review", "SKILL.md"),
+          ),
+        );
+      }),
+    ),
+  );
+});

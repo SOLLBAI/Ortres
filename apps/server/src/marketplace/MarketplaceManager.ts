@@ -96,6 +96,11 @@ function slugOf(itemId: string): string {
 }
 
 function installationKey(itemId: string): string {
+  return `marketplace-${itemId.replace(/[^a-zA-Z0-9._-]+/g, "-")}`;
+}
+
+/** The key before it named the category, when `integration:github` and `mcp:github` shared one. */
+function legacyInstallationKey(itemId: string): string {
   return `marketplace-${slugOf(itemId)}`;
 }
 
@@ -618,6 +623,7 @@ const make = (options: ManagerOptions = {}) =>
 
     const readSecret = (itemId: string) =>
       secrets.get(installationKey(itemId)).pipe(
+        Effect.filterOrElse(Option.isSome, () => secrets.get(legacyInstallationKey(itemId))),
         Effect.map((value) =>
           Option.match(value, {
             onNone: () => null,
@@ -641,8 +647,16 @@ const make = (options: ManagerOptions = {}) =>
         ),
       );
 
+    // The legacy key may still hold the credential of the other item with the same slug.
     const removeSecret = (itemId: string) =>
-      secrets.remove(installationKey(itemId)).pipe(Effect.catch(() => Effect.void));
+      Effect.gen(function* () {
+        yield* secrets.remove(installationKey(itemId));
+        const state = yield* Effect.promise(() => readState(options));
+        const shared = Object.keys(state.installations).some(
+          (other) => other !== itemId && slugOf(other) === slugOf(itemId),
+        );
+        if (!shared) yield* secrets.remove(legacyInstallationKey(itemId));
+      }).pipe(Effect.catch(() => Effect.void));
 
     const readMcpConfig = async (): Promise<Record<string, unknown>> => {
       const parsed = await readJson(mcpConfigPath);
@@ -699,9 +713,10 @@ const make = (options: ManagerOptions = {}) =>
       return NodePath.join(disabledDirectory, slug);
     };
 
-    const writeSkill = async (item: MarketplaceItem): Promise<void> => {
+    const writeSkill = async (item: MarketplaceItem, enabled: boolean): Promise<void> => {
       if (item.skill === null) throw new Error("The catalog item has no skill files.");
-      const root = NodePath.join(skillsDirectory, slugOf(item.id));
+      const slug = slugOf(item.id);
+      const root = NodePath.join(enabled ? skillsDirectory : disabledDirectory, slug);
       await NodeFSP.rm(root, { recursive: true, force: true });
       for (const file of item.skill.files) {
         const target = NodePath.resolve(root, file.path);
@@ -712,7 +727,7 @@ const make = (options: ManagerOptions = {}) =>
         await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
         await NodeFSP.writeFile(target, file.contents, "utf8");
       }
-      await NodeFSP.rm(NodePath.join(disabledDirectory, slugOf(item.id)), {
+      await NodeFSP.rm(NodePath.join(enabled ? disabledDirectory : skillsDirectory, slug), {
         recursive: true,
         force: true,
       });
@@ -830,7 +845,11 @@ const make = (options: ManagerOptions = {}) =>
         const name = item.name.slice(0, AGENT_PROFILE_NAME_MAX_LENGTH).trim();
         const { profiles } = yield* agentProfiles.list;
         if (profiles.some((profile) => profile.file.name === name)) {
-          return "Template installed. Its agent profile is in Settings; assign its recommended capabilities.";
+          return {
+            health: "ready" as const,
+            message:
+              "Template installed. Its agent profile is in Settings; assign its recommended capabilities.",
+          };
         }
         yield* agentProfiles.create({
           name,
@@ -840,14 +859,34 @@ const make = (options: ManagerOptions = {}) =>
             AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
           ),
         });
-        return "Template installed as an agent profile. Assign its recommended capabilities before use.";
+        return {
+          health: "ready" as const,
+          message:
+            "Template installed as an agent profile. Assign its recommended capabilities before use.",
+        };
       }).pipe(
         Effect.catch((error) =>
-          Effect.succeed(
-            `Template installed, but its agent profile was not created: ${error.message}`,
-          ),
+          Effect.succeed({
+            health: "error" as const,
+            message: `Template installed, but its agent profile was not created: ${error.message}`,
+          }),
         ),
       );
+
+    const mcpSetup = (item: MarketplaceItem, credentials: Readonly<Record<string, string>>) => {
+      const missing = (item.mcp?.requiredEnv ?? []).filter(
+        (field) => field.required && credentials[field.key] === undefined,
+      );
+      return missing.length > 0
+        ? {
+            health: "needs-setup" as const,
+            healthMessage: `Missing ${missing.map((field) => field.label).join(", ")}.`,
+          }
+        : {
+            health: "ready" as const,
+            healthMessage: "Configuration saved. Test the server to discover tools.",
+          };
+    };
 
     const install: MarketplaceManager["Service"]["install"] = (input) =>
       Effect.gen(function* () {
@@ -882,26 +921,17 @@ const make = (options: ManagerOptions = {}) =>
             yield* saveSecret(item.id, credentials);
           }
           yield* writeLibrary(() => writeMcpServer(item, credentials, true));
-          const missing = item.mcp?.requiredEnv.filter(
-            (field) => field.required && credentials[field.key] === undefined,
-          );
-          if ((missing?.length ?? 0) > 0) {
-            health = "needs-setup";
-            healthMessage = `Missing ${missing?.map((field) => field.label).join(", ")}.`;
-          } else {
-            health = "ready";
-            healthMessage = "Configuration saved. Test the server to discover tools.";
-          }
+          ({ health, healthMessage } = mcpSetup(item, credentials));
         }
 
         if (item.category === "skill") {
-          yield* fsEffect(() => writeSkill(item));
+          yield* fsEffect(() => writeSkill(item, true));
           healthMessage = "Installed in the shared app skill library.";
         }
 
         if (item.category === "agent-template") {
           yield* fsEffect(() => writeTemplate(item));
-          healthMessage = yield* installAgentProfile(item);
+          ({ health, message: healthMessage } = yield* installAgentProfile(item));
         }
 
         const timestamp = nowIso();
@@ -960,10 +990,9 @@ const make = (options: ManagerOptions = {}) =>
         } else if (item.category === "mcp") {
           yield* saveSecret(item.id, credentials);
           yield* writeLibrary(() => writeMcpServer(item, credentials, current.enabled));
-          health = "ready";
-          healthMessage = "Configuration saved. Test the server to discover tools.";
+          ({ health, healthMessage } = mcpSetup(item, credentials));
         } else if (item.category === "skill") {
-          yield* fsEffect(() => writeSkill(item));
+          yield* fsEffect(() => writeSkill(item, current.enabled));
           health = "ready";
           healthMessage = "Skill files refreshed.";
         } else {
@@ -1171,13 +1200,19 @@ const make = (options: ManagerOptions = {}) =>
         if (item === undefined || current === undefined) {
           return yield* new MarketplaceError({ detail: "This resource is not installed." });
         }
+        // An integration keeps its connection; rewritten files are ready again, and an MCP server
+        // still needs any credential it lacks.
+        let health = current.health;
         if (item.category === "mcp") {
           const credentials = (yield* readSecret(item.id)) ?? {};
           yield* writeLibrary(() => writeMcpServer(item, credentials, current.enabled));
+          health = mcpSetup(item, credentials).health;
         } else if (item.category === "skill") {
-          yield* fsEffect(() => writeSkill(item));
+          yield* fsEffect(() => writeSkill(item, current.enabled));
+          health = "ready";
         } else if (item.category === "agent-template") {
           yield* fsEffect(() => writeTemplate(item));
+          health = "ready";
         }
         return yield* saveUpdatedState(item.id, (stored) =>
           stored === undefined
@@ -1186,7 +1221,7 @@ const make = (options: ManagerOptions = {}) =>
                 ...stored,
                 version: item.version,
                 updatedAt: nowIso(),
-                health: stored.enabled ? "ready" : "disabled",
+                health: stored.enabled ? health : "disabled",
                 healthMessage: "Updated to the current catalog version.",
               },
         );
@@ -1206,9 +1241,8 @@ const make = (options: ManagerOptions = {}) =>
           yield* fsEffect(() => removeSkill(item.id));
         } else if (item.category === "agent-template") {
           yield* fsEffect(() => removeTemplate(item.id));
-        } else {
-          yield* removeSecret(item.id);
         }
+        yield* removeSecret(item.id);
         return yield* saveUpdatedState(item.id, () => null);
       });
 
