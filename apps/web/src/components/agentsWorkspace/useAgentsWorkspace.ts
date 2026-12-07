@@ -106,10 +106,12 @@ import {
   COMPACT_COMMAND,
   COMPACTED_STATUS,
   continueTurnText,
+  holdInterruptedRequest,
   recoveryStep,
   resumeStoppedRequest,
   shouldNudgeUnfinished,
   unfinishedReason,
+  waitsForContinue,
   type RecoveryStep,
   type RunFailure,
 } from "./stoppedRecovery";
@@ -1171,6 +1173,7 @@ export function useAgentsWorkspace(input: {
         failure?: RunFailure | undefined;
         /** The stopped session's worktree, which a new session carries on in. */
         worktree?: { readonly path: string; readonly branch: string | null } | undefined;
+        byUser?: boolean;
       },
     ) => {
       const at = nowIso();
@@ -1185,6 +1188,7 @@ export function useAgentsWorkspace(input: {
         threadId: newSession ? newThreadId() : undefined,
         failure: stopped.failure,
         workSoFar: stopped.text,
+        ...(stopped.byUser === true ? { byUser: true } : {}),
         newId,
       });
       if (resumed === null) return;
@@ -1547,6 +1551,10 @@ export function useAgentsWorkspace(input: {
       ) {
         return;
       }
+      // An interrupted run waiting for Continue keeps waiting; the user continues or stops it.
+      if (running?.interrupted !== undefined && running.stopRequested !== true) {
+        if (!outcome.succeeded) return;
+      }
       // A member that stopped mid-run is first told to continue, or moved to a backup model.
       const stoppedAgent = current.agents.find((agent) => agent.id === running?.agentId);
       const stoppedGroup = current.groups.find((group) => group.id === running?.groupId);
@@ -1585,6 +1593,21 @@ export function useAgentsWorkspace(input: {
         stoppedAgent !== undefined &&
         stoppedGroup !== undefined
       ) {
+        if (waitsForContinue(outcome.status, outcome.failure)) {
+          const held = holdInterruptedRequest(current, {
+            requestId,
+            status: outcome.status,
+            workSoFar: outcome.workSoFar ?? outcome.text,
+            worktree: stoppedWorktree,
+            at: nowIso(),
+            newId,
+          });
+          if (held !== current) {
+            stateRef.current = held;
+            setState(held);
+          }
+          return;
+        }
         const compactsSession = hookInput.canCompact ?? (() => true);
         const step = recoveryStep({
           group: stoppedGroup,
@@ -1833,6 +1856,44 @@ export function useAgentsWorkspace(input: {
     [hookInput.environmentId, settleGroupSessionRequest],
   );
 
+  /** Continues members whose runs were interrupted, as you would by typing "continue". */
+  const continueInterrupted = useCallback(
+    (requestIds: ReadonlyArray<string>) => {
+      for (const requestId of requestIds) {
+        const request = (stateRef.current.groupRequests ?? []).find(
+          (candidate) => candidate.id === requestId,
+        );
+        const held = request?.interrupted;
+        if (request?.status !== "running" || held === undefined) continue;
+        void resumeGroupRequest(
+          requestId,
+          { kind: "continue" },
+          { status: held.status, text: held.workSoFar, worktree: held.worktree, byUser: true },
+        );
+      }
+    },
+    [resumeGroupRequest],
+  );
+
+  /** Ends an interrupted member's request as stopped, without continuing it. */
+  const dismissInterrupted = useCallback(
+    (requestId: string) => {
+      const current = stateRef.current;
+      const held = (current.groupRequests ?? []).find((candidate) => candidate.id === requestId);
+      if (held?.interrupted === undefined) return;
+      const marked = markStopRequested(current, requestId);
+      if (marked === current) return;
+      stateRef.current = marked;
+      setState(marked);
+      settleGroupSessionRequest(requestId, {
+        succeeded: false,
+        text: held.interrupted.workSoFar,
+        status: held.interrupted.status,
+      });
+    },
+    [settleGroupSessionRequest],
+  );
+
   const addTeam = useCallback(
     (input: { group: WorkspaceGroup; agents: ReadonlyArray<WorkspaceAgent>; leaderId: string }) => {
       const group = input.group;
@@ -2008,6 +2069,8 @@ export function useAgentsWorkspace(input: {
     startQueuedTurn,
     cancelQueuedTurn,
     stopGroupRequest,
+    continueInterrupted,
+    dismissInterrupted,
     approveProposal,
     rejectProposal,
     hasOlderMessages,

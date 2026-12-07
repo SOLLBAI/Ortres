@@ -44,6 +44,7 @@ import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import { MemberRequests } from "./MemberRequests";
+import { InterruptedMembersBar, type InterruptedMember } from "./InterruptedMembersBar";
 import { StopAllButton } from "./StopAllButton";
 import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
 import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
@@ -88,6 +89,7 @@ export function TeamChat({
   deputyMode,
   replyDelay,
   working,
+  interrupted,
   queue,
   draftKey = "chat",
   hasOlder = false,
@@ -141,6 +143,14 @@ export function TeamChat({
         readonly onStopAll: () => void;
         /** Opens a member's live session to watch it think and work. */
         readonly onOpen?: ((agentId: string) => void) | undefined;
+      }
+    | undefined;
+  /** Members whose runs were interrupted, each waiting for Continue; absent hides the bar. */
+  interrupted?:
+    | {
+        readonly members: ReadonlyArray<InterruptedMember>;
+        readonly onContinue: (requestIds: ReadonlyArray<string>) => void;
+        readonly onDismiss: (requestId: string) => void;
       }
     | undefined;
   /** Keeps each conversation's unsent draft across tab switches and sessions. */
@@ -683,6 +693,13 @@ export function TeamChat({
               <T>Open</T>
             </span>
           </button>
+        )}
+        {interrupted === undefined || readOnly ? null : (
+          <InterruptedMembersBar
+            members={interrupted.members}
+            onContinue={interrupted.onContinue}
+            onDismiss={interrupted.onDismiss}
+          />
         )}
         {working === undefined ? null : (
           <WorkingMembersBar

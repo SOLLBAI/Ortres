@@ -811,7 +811,7 @@ export function workingMembers(
 }> {
   return (state.groupRequests ?? []).flatMap((request) => {
     if (request.groupId !== group.id || request.status !== "running") return [];
-    if (request.threadId === undefined) return [];
+    if (request.threadId === undefined || request.interrupted !== undefined) return [];
     const agent = state.agents.find((candidate) => candidate.id === request.agentId);
     if (agent === undefined) return [];
     return [
@@ -822,6 +822,19 @@ export function workingMembers(
         stopping: request.stopRequested === true,
       },
     ];
+  });
+}
+
+/** Members whose runs were interrupted and wait for the user to press Continue. */
+export function interruptedMembers(
+  state: Pick<AgentsWorkspaceState, "agents" | "groupRequests">,
+  group: Pick<WorkspaceGroup, "id">,
+): ReadonlyArray<{ readonly requestId: string; readonly agent: WorkspaceAgent }> {
+  return (state.groupRequests ?? []).flatMap((request) => {
+    if (request.groupId !== group.id || request.status !== "running") return [];
+    if (request.interrupted === undefined || request.stopRequested === true) return [];
+    const agent = state.agents.find((candidate) => candidate.id === request.agentId);
+    return agent === undefined ? [] : [{ requestId: request.id, agent }];
   });
 }
 

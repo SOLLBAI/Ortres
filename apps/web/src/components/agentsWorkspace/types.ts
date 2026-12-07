@@ -264,6 +264,12 @@ export interface WorkspaceGroupRequest {
   readonly stoppedWork?: string;
   /** It moved to a new session on the same model after its old one could not go on. */
   readonly freshSession?: boolean;
+  /** The run was interrupted (the app closed mid-run) and waits for the user to press Continue. */
+  readonly interrupted?: {
+    readonly status: string;
+    readonly workSoFar: string;
+    readonly worktree?: { readonly path: string; readonly branch: string | null };
+  };
 }
 
 export interface WorkspaceEvent {
