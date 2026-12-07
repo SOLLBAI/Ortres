@@ -20,8 +20,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { HistoryDirection } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { useEnvironmentStageLabel } from "../SidebarStageBackdrop";
+import { resolveEnvironmentStagePill } from "../../branding.logic";
 
 import { cn } from "../../lib/utils";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import {
@@ -55,6 +59,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   onNewThread: (event: ReactMouseEvent) => void;
 }) {
   const gt = useGT();
+  const environmentIdentificationMode = useEnvironmentIdentificationMode();
+  const environmentStagePill = resolveEnvironmentStagePill({
+    mode: environmentIdentificationMode,
+    stageLabel: useEnvironmentStageLabel(),
+  });
 
   return (
     <div
@@ -70,6 +79,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         </div>
         <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center gap-x-2 overflow-hidden py-0.5">
           <SidebarBrand onBackdrop={false} />
+          {environmentStagePill === null ? null : (
+            <Badge className="shrink-0" size="sm" variant="outline">
+              {environmentStagePill}
+            </Badge>
+          )}
         </div>
         {isElectron ? (
           <div className="relative z-10 hidden shrink-0 items-center gap-0.5 md:flex">

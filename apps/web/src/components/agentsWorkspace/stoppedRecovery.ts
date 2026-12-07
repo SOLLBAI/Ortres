@@ -160,6 +160,8 @@ export function resumeStoppedRequest(
     readonly failure?: RunFailure | undefined;
     /** The stopped run's work so far, kept while the session compacts. */
     readonly workSoFar?: string;
+    /** The user pressed Continue: it does not use up the team's own tries. */
+    readonly byUser?: boolean;
     readonly newId: () => string;
   },
 ): {
@@ -193,13 +195,13 @@ export function resumeStoppedRequest(
         ? { ...withoutSession, threadId }
         : agent;
   const tried = request.triedModels ?? [modelKey(agent.providerInstanceId, agent.model)];
-  const { stoppedWork: _work, ...withoutWork } = request;
+  const { stoppedWork: _work, interrupted: _interrupted, ...withoutWork } = request;
   const resumed: WorkspaceGroupRequest = {
-    ...(step.kind === "compact" ? request : withoutWork),
+    ...withoutWork,
     threadId,
     turnMessageId: input.turnMessageId,
     // Compacting is not a try of its own; the continue after it is.
-    attempt: (request.attempt ?? 0) + (step.kind === "compact" ? 0 : 1),
+    attempt: (request.attempt ?? 0) + (step.kind === "compact" || input.byUser === true ? 0 : 1),
     ...(input.failure === undefined ? {} : { lastFailure: failureKey(input.failure) }),
     ...(step.kind === "compact"
       ? { compaction: "running" as const, stoppedWork: input.workSoFar ?? "" }
@@ -214,7 +216,10 @@ export function resumeStoppedRequest(
   const note: WorkspaceMessage = {
     id: input.newId(),
     role: "system",
-    text: recoveryNote(step, agent.name, input.status),
+    text:
+      input.byUser === true
+        ? msg("Continuing @{name}.", { name: agent.name })
+        : recoveryNote(step, agent.name, input.status),
     at: input.at,
     visibility: "group",
   };
@@ -235,6 +240,61 @@ export function resumeStoppedRequest(
     group,
     request: resumed,
     newSession,
+  };
+}
+
+/**
+ * Whether a stopped run waits for the user's Continue instead of being continued by the team: a
+ * run interrupted without a provider error, which is what closing the app mid-run leaves.
+ */
+export function waitsForContinue(status: string, failure: RunFailure | undefined): boolean {
+  return status === "interrupted" && failure === undefined;
+}
+
+/** The request marked as interrupted, with a chat note that it waits for Continue. */
+export function holdInterruptedRequest(
+  state: AgentsWorkspaceState,
+  input: {
+    readonly requestId: string;
+    readonly status: string;
+    readonly workSoFar: string;
+    readonly worktree: { readonly path: string; readonly branch: string | null } | undefined;
+    readonly at: string;
+    readonly newId: () => string;
+  },
+): AgentsWorkspaceState {
+  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
+  if (request === undefined || request.status !== "running" || request.interrupted !== undefined) {
+    return state;
+  }
+  const agent = state.agents.find((candidate) => candidate.id === request.agentId);
+  const note: WorkspaceMessage = {
+    id: input.newId(),
+    role: "system",
+    text: msg("@{name} was interrupted before finishing; press Continue to pick it up.", {
+      name: agent?.name ?? "",
+    }),
+    at: input.at,
+    visibility: "group",
+  };
+  const held: WorkspaceGroupRequest = {
+    ...request,
+    interrupted: {
+      status: input.status,
+      workSoFar: input.workSoFar,
+      ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
+    },
+  };
+  return {
+    ...state,
+    groupRequests: (state.groupRequests ?? []).map((candidate) =>
+      candidate.id === request.id ? held : candidate,
+    ),
+    messages: {
+      ...state.messages,
+      [request.groupId]: [...(state.messages[request.groupId] ?? []), note],
+    },
+    updatedAt: input.at,
   };
 }
 

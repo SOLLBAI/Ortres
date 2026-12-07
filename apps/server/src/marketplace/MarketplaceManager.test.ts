@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -47,6 +47,58 @@ const installInput = {
   credentials: [],
 } as const;
 
+describe("MarketplaceManager MCP test", () => {
+  it("runs npx through cmd.exe on Windows and directly elsewhere", () => {
+    const windows = MarketplaceManager.stdioSpawnCommand("win32", "npx", [
+      "-y",
+      "@modelcontextprotocol/server-memory",
+      "a b",
+    ]);
+    assert.isTrue(windows.file.endsWith("cmd.exe"));
+    assert.deepEqual(windows.args, [
+      "/d",
+      "/s",
+      "/c",
+      '"npx.cmd -y @modelcontextprotocol/server-memory "a b""',
+    ]);
+    assert.isTrue(windows.verbatim);
+    assert.throws(() => MarketplaceManager.stdioSpawnCommand("win32", "npx", ["x&calc"]));
+    assert.deepEqual(MarketplaceManager.stdioSpawnCommand("linux", "npx", ["-y", "pkg"]), {
+      file: "npx",
+      args: ["-y", "pkg"],
+      verbatim: false,
+    });
+  });
+
+  describe("with no PATH", () => {
+    // Emptied outside Effect code, so neither npx nor npx.cmd can be found.
+    let path: string | undefined;
+    beforeEach(() => {
+      path = process.env.PATH;
+      process.env.PATH = "";
+    });
+    afterEach(() => {
+      process.env.PATH = path;
+    });
+
+    it.effect("marks the server as failing when its test can't start it", () =>
+      withMarketplace(() =>
+        Effect.gen(function* () {
+          const marketplace = yield* MarketplaceManager.MarketplaceManager;
+          yield* marketplace.install(installInput);
+
+          const result = yield* marketplace.test("mcp:memory");
+
+          assert.equal(result.health, "error");
+          const listed = yield* marketplace.list();
+          const memory = listed.items.find((item) => item.id === "mcp:memory");
+          assert.equal(memory?.installation?.health, "error");
+        }),
+      ),
+    );
+  });
+});
+
 describe("MarketplaceManager MCP config", () => {
   it.effect("installs the first MCP server into an empty library", () =>
     withMarketplace((libraryPath) =>
@@ -63,6 +115,55 @@ describe("MarketplaceManager MCP config", () => {
         };
         assert.deepEqual(Object.keys(config.mcpServers), ["memory"]);
         assert.equal(config.mcpServers.memory?.disabled, false);
+      }),
+    ),
+  );
+
+  it.effect("keeps every server when MCP installs run concurrently", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const itemIds = ["mcp:memory", "mcp:sequential-thinking", "mcp:everything"];
+
+        yield* Effect.forEach(
+          itemIds,
+          (itemId) => marketplace.install({ ...installInput, itemId }),
+          { concurrency: "unbounded" },
+        );
+
+        const raw = yield* fs.readFileString(path.join(libraryPath, "mcp.json"));
+        const config = JSON.parse(raw) as { mcpServers: Record<string, unknown> };
+        assert.deepEqual(Object.keys(config.mcpServers).sort(), [
+          "everything",
+          "memory",
+          "sequential-thinking",
+        ]);
+
+        const snapshot = yield* marketplace.list();
+        for (const itemId of itemIds) {
+          assert.isDefined(snapshot.items.find((item) => item.id === itemId)?.installation);
+        }
+      }),
+    ),
+  );
+
+  it.effect("refuses to overwrite a state file it cannot parse", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const statePath = path.join(libraryPath, "marketplace-state.json");
+        const corrupt = "{ not valid json";
+        yield* fs.makeDirectory(libraryPath, { recursive: true });
+        yield* fs.writeFileString(statePath, corrupt);
+
+        const error = yield* Effect.flip(marketplace.install(installInput));
+
+        assert.match(error.detail, /unreadable|malformed/);
+        assert.equal(yield* fs.readFileString(statePath), corrupt);
       }),
     ),
   );
@@ -214,9 +315,9 @@ describe("MarketplaceManager credentials", () => {
 
         const raw = yield* fs.readFileString(path.join(libraryPath, "mcp.json"));
         const config = JSON.parse(raw) as {
-          mcpServers: Record<string, { env?: Record<string, string> }>;
+          mcpServers: Record<string, { headers?: Record<string, string> }>;
         };
-        assert.equal(config.mcpServers.github?.env?.GITHUB_PERSONAL_ACCESS_TOKEN, "legacy-token");
+        assert.equal(config.mcpServers.github?.headers?.Authorization, "Bearer legacy-token");
         assert.equal(installationOf(yield* marketplace.list(), "mcp:github")?.health, "ready");
       }),
     ),
