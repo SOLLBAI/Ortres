@@ -215,6 +215,7 @@ const TeamMemberSummary = Schema.Struct({
   status: Schema.String,
   currentTask: Schema.optional(Schema.String),
   progress: Schema.optional(Schema.Number),
+  instructions: Schema.optional(Schema.String),
 });
 
 const TeamEdgeSummary = Schema.Struct({
@@ -290,6 +291,7 @@ const TeamContextResult = Schema.Struct({
   tasks: Schema.Array(TeamTaskSummary),
   todos: Schema.optional(Schema.Array(TeamTodoSummary)),
   workflowMermaid: Schema.optional(Schema.String),
+  workflowNodeIds: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   validationIssues: Schema.optional(Schema.Array(Schema.String)),
   constraints: Schema.optional(TeamConstraints),
   proposals: Schema.optional(Schema.Array(TeamProposalSummary)),

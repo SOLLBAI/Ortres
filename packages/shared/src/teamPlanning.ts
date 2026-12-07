@@ -20,6 +20,8 @@ export interface TeamBriefMember {
   readonly status: TeamMemberStatus;
   readonly currentTask?: string;
   readonly progress?: number;
+  /** The member's system prompt, so the manager can read what each member was told. */
+  readonly instructions?: string;
 }
 
 export type TeamEdgeKind = "delegation" | "dependency" | "communication" | "result";
@@ -80,6 +82,8 @@ export interface TeamBriefInput {
   readonly tasks: ReadonlyArray<TeamBriefTask>;
   readonly todos: ReadonlyArray<TeamBriefTodo>;
   readonly workflowMermaid: string;
+  /** Member id -> the Mermaid node id drawn for it, so the manager can tell which node is itself. */
+  readonly workflowNodeIds: Readonly<Record<string, string>>;
   readonly validationIssues: ReadonlyArray<string>;
   readonly constraints: TeamBriefConstraints;
 }
@@ -91,6 +95,8 @@ export interface TeamBrief {
   readonly tasks: ReadonlyArray<TeamBriefTask>;
   readonly todos: ReadonlyArray<TeamBriefTodo>;
   readonly workflowMermaid: string;
+  /** Member id -> the Mermaid node id drawn for it, so the manager can tell which node is itself. */
+  readonly workflowNodeIds: Readonly<Record<string, string>>;
   readonly validationIssues: ReadonlyArray<string>;
   readonly constraints: TeamBriefConstraints;
   /** Member id → the member ids that member may work with (manager: everyone). */
@@ -140,6 +146,7 @@ export function buildTeamBrief(input: TeamBriefInput): TeamBrief {
     tasks: input.tasks,
     todos: input.todos,
     workflowMermaid: input.workflowMermaid,
+    workflowNodeIds: input.workflowNodeIds,
     validationIssues: input.validationIssues,
     constraints: input.constraints,
     allowedContacts,
