@@ -16,6 +16,7 @@ import {
   layoutWorkflowNodes,
   planMermaidWorkflow,
   validateWorkflow,
+  workflowNodeIdMap,
   workflowToMermaid,
   type WorkflowEdgeCondition,
   type WorkflowEdgeKind,
@@ -184,10 +185,7 @@ function allowedContactsOf(
     memberId,
     managerId,
     members: membersOf(doc, group.id),
-    edges: doc.edges.filter(
-      (edge) =>
-        edge.source === memberId && (edge.kind === "delegation" || edge.kind === "communication"),
-    ),
+    edges: doc.edges,
   });
 }
 
@@ -259,6 +257,7 @@ export function buildBrief(input: {
       status: member.status,
       ...(member.currentTask === "" ? {} : { currentTask: member.currentTask }),
       ...(member.progress === 0 ? {} : { progress: member.progress }),
+      ...(member.instructions === "" ? {} : { instructions: member.instructions }),
     })),
     edges: edges.map((edge) => ({
       id: edge.id,
@@ -271,6 +270,7 @@ export function buildBrief(input: {
     tasks: tasksOfTeam(doc, group.id),
     todos: input.todos,
     workflowMermaid: workflowToMermaid(workflowAgents, edges),
+    workflowNodeIds: workflowNodeIdMap(workflowAgents),
     validationIssues,
     constraints: {
       maxDelegationDepth: group.maxDelegationDepth ?? manager?.maxDelegationDepth ?? 3,
@@ -307,6 +307,7 @@ export function buildMemberBrief(input: {
       status: member.status,
       ...(member.currentTask === "" ? {} : { currentTask: member.currentTask }),
       ...(member.progress === 0 ? {} : { progress: member.progress }),
+      ...(member.instructions === "" ? {} : { instructions: member.instructions }),
     },
     allowedContacts: { [member.id]: contacts } as Readonly<Record<string, ReadonlyArray<string>>>,
     contacts: input.doc.agents

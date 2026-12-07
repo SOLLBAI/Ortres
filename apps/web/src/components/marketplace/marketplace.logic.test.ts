@@ -1,12 +1,19 @@
-import type { MarketplaceInstallation } from "@t3tools/contracts";
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type MarketplaceInstallation,
+  type MarketplaceItem,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createInstallDialog,
   dependencyInstallToast,
+  finishInstallDialog,
   installedScopeLabel,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
+  setInstallDialogBusy,
+  withItemBusy,
 } from "./marketplace.logic";
 
 function installation(overrides: Partial<MarketplaceInstallation> = {}): MarketplaceInstallation {
@@ -28,6 +35,32 @@ function installation(overrides: Partial<MarketplaceInstallation> = {}): Marketp
     lastCheckedAt: null,
     ...overrides,
   } as MarketplaceInstallation;
+}
+
+function item(id: string): MarketplaceItem {
+  return {
+    id,
+    name: id,
+    summary: "summary",
+    description: "description",
+    category: "skill",
+    icon: "boxes",
+    accent: "#ffffff",
+    publisher: "publisher",
+    version: null,
+    sourceUrl: null,
+    repositoryUrl: null,
+    updatedAt: null,
+    tags: [],
+    capabilities: [],
+    compatibility: { platforms: [], harnesses: [], notes: null },
+    permissions: [],
+    integration: null,
+    mcp: null,
+    skill: null,
+    agentTemplate: null,
+    installation: null,
+  };
 }
 
 describe("dependencyInstallToast", () => {
@@ -76,6 +109,32 @@ describe("installedScopeLabel", () => {
     expect(installedScopeLabel(installation({ scope: "agent", agentIds: ["a", "b"] }))).toBe(
       "2 agents",
     );
+  });
+});
+
+describe("install dialog state", () => {
+  it("only closes the dialog belonging to the finished item", () => {
+    const dialogA = createInstallDialog(item("a"));
+    const dialogB = createInstallDialog(item("b"));
+
+    expect(finishInstallDialog(dialogA, "b")).toBe(dialogA);
+    expect(finishInstallDialog(dialogB, "b")).toBeNull();
+  });
+
+  it("clears busy and records the error only for the failing item", () => {
+    const dialogA = { ...createInstallDialog(item("a")), submitting: true };
+    const failed = setInstallDialogBusy(dialogA, "a", false, "install failed");
+    expect(failed).toEqual({ ...dialogA, submitting: false, error: "install failed" });
+
+    expect(setInstallDialogBusy(failed, "b", false, "other failure")).toBe(failed);
+  });
+
+  it("tracks busy cards independently", () => {
+    const first = withItemBusy(new Set<string>(), "a", true);
+    const second = withItemBusy(first, "b", true);
+    expect([...second].sort()).toEqual(["a", "b"]);
+    expect([...withItemBusy(second, "a", false)]).toEqual(["b"]);
+    expect(withItemBusy(second, "a", true)).toBe(second);
   });
 });
 

@@ -43,19 +43,31 @@ export function withWorktreeRemoved(
   };
 }
 
-/**
- * When removing a finished member's worktree fails, the wait before each next try. On Windows the
- * member's harness process can still be standing in the folder right after its turn, which keeps
- * the folder from being deleted until the process lets go.
- */
-export const WORKTREE_RELEASE_RETRY_MS: ReadonlyArray<number> = [30_000, 120_000, 600_000];
-
-/** Whether a member is running a team request now; its worktree is in use, so it is kept. */
-export function memberIsBusy(
-  state: Pick<AgentsWorkspaceState, "groupRequests">,
+/** Records (or forgets, with null) the worktree a member keeps for its next task. */
+export function withKeptWorktree(
+  state: AgentsWorkspaceState,
   agentId: string,
-): boolean {
-  return (state.groupRequests ?? []).some(
-    (request) => request.agentId === agentId && request.status === "running",
-  );
+  kept: NonNullable<WorkspaceAgent["keptWorktree"]> | null,
+): AgentsWorkspaceState {
+  return {
+    ...state,
+    agents: state.agents.map((agent): WorkspaceAgent => {
+      if (agent.id !== agentId) return agent;
+      const { keptWorktree: _kept, worktreeRemoved: _removed, ...rest } = agent;
+      return kept === null ? rest : { ...rest, keptWorktree: kept };
+    }),
+  };
+}
+
+/**
+ * The kept worktree a member's turn starts a new branch in: on a new session, or on the same
+ * session after its last task finished. Undefined when the member keeps none.
+ */
+export function worktreeToReuse(
+  agent: Pick<WorkspaceAgent, "keptWorktree">,
+  firstTurn: boolean,
+): string | undefined {
+  const kept = agent.keptWorktree;
+  if (kept === undefined) return undefined;
+  return firstTurn || kept.finished ? kept.path : undefined;
 }

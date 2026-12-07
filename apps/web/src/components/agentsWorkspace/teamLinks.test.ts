@@ -243,6 +243,48 @@ describe("talking along workflow links", () => {
     expect(settled.tasks.some((task) => task.assignedBy === "two")).toBe(false);
   });
 
+  it("refuses queued work past the hand-off limit", () => {
+    const settled = settleGroupRequest(running("lead", MANAGER_DEFAULTS.handoffLimit), {
+      requestId: "req",
+      succeeded: true,
+      text: "",
+      queueOps: [{ kind: "add", key: "follow", task: "one more" }],
+      at: AT,
+      newId: ids(),
+    });
+    expect(settled.tasks.some((task) => task.queue?.key === "follow")).toBe(false);
+    expect(notes(settled)[0]).toMatch(/^Stopped handing out/);
+  });
+
+  it("does not announce a takeover past the hand-off limit", () => {
+    const handed = settleGroupRequest(running("two"), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@3: write the tests\n```",
+      at: AT,
+      newId: ids(),
+    });
+    const task = handed.tasks.find((candidate) => candidate.assignedBy === "two")!;
+    const working = startGroupRequest(handed, {
+      groupId: "team",
+      agentId: "three",
+      text: task.title,
+      requestId: "req-3",
+      at: AT,
+      threadId: "t3",
+      handoff: { fromAgentId: "two", taskId: task.id },
+      depth: MANAGER_DEFAULTS.handoffLimit,
+    });
+    const stopped = settleGroupRequest(working, {
+      requestId: "req-3",
+      succeeded: false,
+      text: "Wrote 2 of 4 tests",
+      at: AT,
+      newId: ids(),
+    });
+    expect(notes(stopped).some((note) => note.includes("takes over"))).toBe(false);
+  });
+
   it("has each asker report back up the chain once everyone it asked has replied", () => {
     const newId = ids();
     const answer = (

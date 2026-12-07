@@ -1,6 +1,7 @@
 import type {
   EnvironmentId,
   MarketplaceCategory,
+  MarketplaceInstallScope,
   MarketplaceInstallation,
   MarketplaceItem,
 } from "@t3tools/contracts";
@@ -60,6 +61,57 @@ export function installedMarketplaceItems(
 }
 
 export const MARKETPLACE_UPDATED_EVENT = "nexus:marketplace-updated";
+
+export interface MarketplaceInstallDialogState {
+  readonly item: MarketplaceItem;
+  readonly scope: MarketplaceInstallScope;
+  readonly projectIds: string[];
+  readonly agentIds: string[];
+  readonly credentials: Record<string, string>;
+  readonly error: string | null;
+  readonly submitting: boolean;
+}
+
+export function createInstallDialog(item: MarketplaceItem): MarketplaceInstallDialogState {
+  return {
+    item,
+    scope: item.installation?.scope ?? "global",
+    projectIds: [...(item.installation?.projectIds ?? [])],
+    agentIds: [...(item.installation?.agentIds ?? [])],
+    credentials: {},
+    error: null,
+    submitting: false,
+  };
+}
+
+export function setInstallDialogBusy(
+  current: MarketplaceInstallDialogState | null,
+  itemId: string,
+  busy: boolean,
+  error: string | null = null,
+): MarketplaceInstallDialogState | null {
+  if (current === null || current.item.id !== itemId) return current;
+  return { ...current, submitting: busy, error };
+}
+
+export function finishInstallDialog(
+  current: MarketplaceInstallDialogState | null,
+  itemId: string,
+): MarketplaceInstallDialogState | null {
+  return current !== null && current.item.id === itemId ? null : current;
+}
+
+export function withItemBusy(
+  current: ReadonlySet<string>,
+  itemId: string,
+  busy: boolean,
+): ReadonlySet<string> {
+  if (current.has(itemId) === busy) return current;
+  const next = new Set(current);
+  if (busy) next.add(itemId);
+  else next.delete(itemId);
+  return next;
+}
 
 export function notifyMarketplaceUpdated(): void {
   window.dispatchEvent(new Event(MARKETPLACE_UPDATED_EVENT));
