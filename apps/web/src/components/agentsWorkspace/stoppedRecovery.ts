@@ -18,6 +18,10 @@ import type {
 
 export type RecoveryStep =
   | { readonly kind: "continue" }
+  /** Sends `/compact` to the session, then tells the member to continue (see COMPACTED_STATUS). */
+  | { readonly kind: "compact" }
+  /** Starts a new session on the same model, with the task and the work so far. */
+  | { readonly kind: "fresh" }
   | {
       readonly kind: "switch";
       readonly instanceId: string;
@@ -32,24 +36,72 @@ const RECOVERABLE = new Set(["failed", "interrupted"]);
 
 const modelKey = (instanceId: string, model: string) => `${instanceId}\u0000${model}`;
 
+/** The provider error that ended a run (the run's last `error` turn item). */
+export interface RunFailure {
+  readonly class: string;
+  readonly message: string;
+  readonly code: string | null;
+}
+
+// Provider wording for a conversation longer than the model takes.
+const CONTEXT_OVERFLOW =
+  /context[ _-]?(?:length|window|limit)|maximum context|too many tokens|prompt is too long|input is too long|token limit|exceeds? (?:the )?(?:max|maximum)[^.]{0,40}tokens|request too large/i;
+// Classes that say nothing about the session's length.
+const NOT_OVERFLOW = new Set(["usage_limit", "permission_error", "transport_error"]);
+
+/** A failure with its request id left out, so the same failure twice compares equal. */
+export function failureKey(failure: RunFailure): string {
+  const message = failure.message
+    .replace(/\(?\s*request[_ -]?id\s*[:=]?\s*[\w-]+\s*\)?/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `${failure.class}|${failure.code ?? ""}|${message}`;
+}
+
+/**
+ * Whether a failure looks like the session outgrew the model: the provider says so, or the same
+ * error came back right after the member was told to continue. Some providers answer an
+ * oversized request with a generic error (Zenmux: "Internal error: Server encountered an
+ * unexpected error"), so a repeat counts as well.
+ */
+export function sessionLooksTooLong(
+  failure: RunFailure | undefined,
+  request: Pick<WorkspaceGroupRequest, "lastFailure">,
+): boolean {
+  if (failure === undefined || NOT_OVERFLOW.has(failure.class)) return false;
+  return CONTEXT_OVERFLOW.test(failure.message) || request.lastFailure === failureKey(failure);
+}
+
 /** What to try next for a request whose run ended with `status`, or null to let it fail. */
 export function recoveryStep(input: {
   readonly group: WorkspaceGroup;
   readonly agent: Pick<WorkspaceAgent, "providerInstanceId" | "model">;
-  readonly request: Pick<WorkspaceGroupRequest, "attempt" | "triedModels">;
+  readonly request: Pick<
+    WorkspaceGroupRequest,
+    "attempt" | "triedModels" | "lastFailure" | "compaction" | "freshSession"
+  >;
   readonly status: string;
+  readonly failure?: RunFailure | undefined;
 }): RecoveryStep | null {
   if (!RECOVERABLE.has(input.status)) return null;
   const settings = managerSettings(input.group);
+  const { request, failure } = input;
   const tried = new Set(
-    input.request.triedModels ?? [modelKey(input.agent.providerInstanceId, input.agent.model)],
+    request.triedModels ?? [modelKey(input.agent.providerInstanceId, input.agent.model)],
   );
+  // A session too long for its model fails the same way on every continue: compact it once,
+  // then move to a new session.
+  if (sessionLooksTooLong(failure, request)) {
+    if (request.compaction === undefined) return { kind: "compact" };
+    if (request.freshSession !== true) return { kind: "fresh" };
+  }
   // Continue on the member's own model first, as long as it has not been moved yet.
-  if (
-    input.request.triedModels === undefined &&
-    (input.request.attempt ?? 0) < settings.retryStopped
-  ) {
+  if (request.triedModels === undefined && (request.attempt ?? 0) < settings.retryStopped) {
     return { kind: "continue" };
+  }
+  // A provider error with no continue left: compacting is one more cheap try on the same model.
+  if (failure?.class === "provider_error" && request.compaction === undefined) {
+    return { kind: "compact" };
   }
   const backup = settings.backupModels.find(
     (candidate) => !tried.has(modelKey(candidate.instanceId, candidate.model)),
@@ -78,6 +130,10 @@ export function resumeStoppedRequest(
     readonly turnMessageId: string;
     /** The new session's id, when the step needs one. */
     readonly threadId: string | undefined;
+    /** The failure that stopped the run (see failureKey), to notice it coming back. */
+    readonly failure?: RunFailure | undefined;
+    /** The stopped run's work so far, kept while the session compacts. */
+    readonly workSoFar?: string;
     readonly newId: () => string;
   },
 ): {
@@ -93,27 +149,38 @@ export function resumeStoppedRequest(
   const group = state.groups.find((candidate) => candidate.id === request.groupId);
   if (agent === undefined || group === undefined) return null;
   const { step } = input;
-  const newSession = step.kind === "switch" && step.newSession;
+  const newSession = (step.kind === "switch" && step.newSession) || step.kind === "fresh";
   const threadId = newSession ? input.threadId : (request.threadId ?? agent.threadId);
   if (threadId === undefined) return null;
 
   const { sessionRosterKey: _roster, sessionTagged: _tagged, ...withoutSession } = agent;
   const movedAgent: WorkspaceAgent =
-    step.kind === "continue"
-      ? agent
-      : {
+    step.kind === "switch"
+      ? {
           ...(newSession ? withoutSession : agent),
           providerInstanceId: step.instanceId,
           providerLabel: step.label,
           model: step.model,
           threadId,
-        };
+        }
+      : step.kind === "fresh"
+        ? { ...withoutSession, threadId }
+        : agent;
   const tried = request.triedModels ?? [modelKey(agent.providerInstanceId, agent.model)];
+  const { stoppedWork: _work, ...withoutWork } = request;
   const resumed: WorkspaceGroupRequest = {
-    ...request,
+    ...(step.kind === "compact" ? request : withoutWork),
     threadId,
     turnMessageId: input.turnMessageId,
-    attempt: (request.attempt ?? 0) + 1,
+    // Compacting is not a try of its own; the continue after it is.
+    attempt: (request.attempt ?? 0) + (step.kind === "compact" ? 0 : 1),
+    ...(input.failure === undefined ? {} : { lastFailure: failureKey(input.failure) }),
+    ...(step.kind === "compact"
+      ? { compaction: "running" as const, stoppedWork: input.workSoFar ?? "" }
+      : request.compaction === "running"
+        ? { compaction: "done" as const }
+        : {}),
+    ...(step.kind === "fresh" ? { freshSession: true } : {}),
     ...(step.kind === "switch"
       ? { triedModels: [...tried, modelKey(step.instanceId, step.model)] }
       : {}),
@@ -121,17 +188,7 @@ export function resumeStoppedRequest(
   const note: WorkspaceMessage = {
     id: input.newId(),
     role: "system",
-    text:
-      step.kind === "continue"
-        ? msg("@{name} stopped ({status}); telling it to continue.", {
-            name: agent.name,
-            status: input.status,
-          })
-        : msg("@{name} stopped ({status}); moving it to {model} to continue.", {
-            name: agent.name,
-            status: input.status,
-            model: `${step.label} · ${step.model}`,
-          }),
+    text: recoveryNote(step, agent.name, input.status),
     at: input.at,
     visibility: "group",
   };
@@ -155,6 +212,38 @@ export function resumeStoppedRequest(
   };
 }
 
+/** The chat note for a recovery step. */
+function recoveryNote(step: RecoveryStep, name: string, status: string): string {
+  switch (step.kind) {
+    case "continue":
+      return status === COMPACTED_STATUS
+        ? msg("@{name}'s session is compacted; telling it to continue.", { name })
+        : msg("@{name} stopped ({status}); telling it to continue.", { name, status });
+    case "compact":
+      return msg(
+        "@{name} stopped ({status}), likely because its session grew too long for the model; compacting the session, then it continues.",
+        { name, status },
+      );
+    case "fresh":
+      return msg(
+        "@{name}'s session could not go on ({status}); starting a new session with the task and its work so far.",
+        { name, status },
+      );
+    case "switch":
+      return msg("@{name} stopped ({status}); moving it to {model} to continue.", {
+        name,
+        status,
+        model: `${step.label} · ${step.model}`,
+      });
+  }
+}
+
+/** The status a member is told to continue with after its session was compacted. */
+export const COMPACTED_STATUS = "compacted";
+
+/** The message that makes a harness compact its session (the server turns it into a compaction). */
+export const COMPACT_COMMAND = "/compact";
+
 /** The turn that gets a stopped member going again. */
 export function continueTurnText(input: {
   readonly status: string;
@@ -166,6 +255,12 @@ export function continueTurnText(input: {
     return [
       "[Your task asks you to add, commit and push, and your last reply does not say you pushed]",
       "Finish that now: stage your changes, commit them and push the branch the task names. Reply with the branch and commit.",
+    ].join("\n");
+  }
+  if (!input.newSession && input.status === COMPACTED_STATUS) {
+    return [
+      "[Your session was compacted because it grew too long for the model]",
+      "Continue the task where you left off and finish it. Reply with the result only.",
     ].join("\n");
   }
   if (!input.newSession) {

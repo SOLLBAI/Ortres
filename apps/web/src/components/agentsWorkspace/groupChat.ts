@@ -12,6 +12,7 @@ import {
   runQueueOps,
   type QueueOp,
 } from "./taskQueue";
+import type { RunFailure } from "./stoppedRecovery";
 import { isGroupDeleted } from "./teamDeletion";
 import { applyMermaidWorkflow, extractMermaidBlock, workflowToMermaid } from "./workflowMermaid";
 import type {
@@ -40,6 +41,8 @@ export function startGroupRequest(
     readonly at: string;
     /** The harness session the request goes to; absent runs the old simulation. */
     readonly threadId?: string;
+    /** `threadId` is a new session that replaces the agent's old one. */
+    readonly newSession?: boolean;
     readonly turnMessageId?: string;
     /**
      * Set when the deputy hands this work out rather than the user asking: the hand-off shows in
@@ -95,7 +98,15 @@ export function startGroupRequest(
     agents: state.agents.map((candidate) => {
       if (candidate.id !== agent.id) return candidate;
       // Replies it was waiting to hear go into this turn's text (see repliesTurnText).
-      const { pendingReplies: _heard, ...rest } = candidate;
+      const { pendingReplies: _heard, ...kept } = candidate;
+      // A new session needs the team again, its own tag and its own worktree.
+      const {
+        sessionRosterKey: _roster,
+        sessionTagged: _tagged,
+        worktreeRemoved: _removed,
+        ...fresh
+      } = kept;
+      const rest = input.newSession === true ? fresh : kept;
       return {
         ...rest,
         status: "idle" as const,
@@ -923,6 +934,8 @@ export interface SessionTurnView {
     readonly input?: unknown;
     /** A command's text, for a command_execution item. */
     readonly title?: string | null;
+    /** The provider error, for an error item (other items use the name differently). */
+    readonly failure?: unknown;
   }>;
 }
 
@@ -943,7 +956,13 @@ export type SessionTurnOutcome =
       /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
       readonly stopRun?: true;
     }
-  | { readonly kind: "failed"; readonly status: string; readonly text: string }
+  | {
+      readonly kind: "failed";
+      readonly status: string;
+      readonly text: string;
+      /** The provider error that ended the run, when it reported one. */
+      readonly failure?: RunFailure;
+    }
   /**
    * The message waits in the session's queue. `held`: the server holds the queue (it does after
    * a restart) and only a client action starts it; `busy`: another run is still going.
@@ -1207,9 +1226,26 @@ export function sessionTurnOutcome(
       .map((message) => message.text.trim())
       .filter((part) => part.length > 0)
       .join("\n\n");
-    return { kind: "failed", status: run.status, text };
+    const failure = runFailure(view, run.id);
+    return {
+      kind: "failed",
+      status: run.status,
+      text,
+      ...(failure === undefined ? {} : { failure }),
+    };
   }
   return { kind: "pending" };
+}
+
+/** The provider error that ended a run: its last `error` turn item. */
+function runFailure(view: SessionTurnView, runId: string): RunFailure | undefined {
+  const failure = (view.turnItems ?? [])
+    .filter((item) => item.runId === runId && item.type === "error")
+    .at(-1)?.failure;
+  if (typeof failure !== "object" || failure === null) return undefined;
+  const { class: kind, message, code } = failure as Record<string, unknown>;
+  if (typeof kind !== "string" || typeof message !== "string") return undefined;
+  return { class: kind, message, code: typeof code === "string" ? code : null };
 }
 
 /** Whether a member already has work out: a running request, or a task waiting for it. */

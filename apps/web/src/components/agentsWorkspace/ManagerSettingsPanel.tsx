@@ -253,6 +253,12 @@ export function ManagerSettingsPanel({
           checked={value.memberWorktrees}
           onChange={(memberWorktrees) => onChange({ memberWorktrees })}
         />
+        <ToggleRow
+          title={gt("New session for each handed-out task")}
+          hint={gt("A member's context does not pile up across tasks.")}
+          checked={value.newSessionPerTask}
+          onChange={(newSessionPerTask) => onChange({ newSessionPerTask })}
+        />
       </SettingsGroup>
     </div>
   );
