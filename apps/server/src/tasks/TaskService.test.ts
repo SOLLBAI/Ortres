@@ -153,6 +153,89 @@ it.layer(layer)("TaskService parent links", (it) => {
     }),
   );
 
+  it.effect("refuses a parent task from another project", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const parent = yield* tasks.create({
+        id: TaskId.make("foreign-parent"),
+        projectId,
+        title: "Parent in project one",
+      });
+
+      const error = yield* Effect.flip(
+        tasks.create({
+          projectId: ProjectId.make("project-2"),
+          title: "Part in project two",
+          parentTaskId: parent.task.id,
+        }),
+      );
+      assert.instanceOf(error, TaskError);
+      assert.match(error.message, /another project/);
+    }),
+  );
+
+  it.effect("a created task enters its starting status through the lifecycle rules", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const userInProgress = yield* Effect.flip(
+        tasks.create({
+          projectId,
+          title: "A person cannot start work",
+          status: "in_progress",
+          actor: { type: "user" },
+        }),
+      );
+      assert.instanceOf(userInProgress, TaskError);
+      assert.match(userInProgress.message, /Only the agent working the task/);
+
+      const blocked = yield* Effect.flip(
+        tasks.create({
+          projectId,
+          title: "Blocked without a reason",
+          status: "blocked",
+          actor: { type: "agent" },
+        }),
+      );
+      assert.instanceOf(blocked, TaskError);
+      assert.strictEqual(blocked.message, "A blocked task needs a reason.");
+
+      const awaitingConfirmation = yield* Effect.flip(
+        tasks.create({
+          projectId,
+          title: "Done but unconfirmed",
+          status: "done",
+          requiresConfirmation: true,
+          actor: { type: "agent" },
+        }),
+      );
+      assert.instanceOf(awaitingConfirmation, TaskError);
+      assert.match(awaitingConfirmation.message, /waiting for the user to confirm/);
+
+      const inProgress = yield* tasks.create({
+        projectId,
+        title: "Started by its agent",
+        status: "in_progress",
+        actor: { type: "agent" },
+      });
+      assert.strictEqual(inProgress.task.status, "in_progress");
+      assert.isDefined(inProgress.task.startedAt);
+
+      const done = yield* tasks.create({
+        projectId,
+        title: "Finished by its agent",
+        status: "done",
+        actor: { type: "agent" },
+      });
+      assert.strictEqual(done.task.status, "done");
+      assert.isDefined(done.task.completedAt);
+      assert.strictEqual(done.task.progress, 100);
+    }),
+  );
+
   it.effect("a part with a user decision flags its parent until it finishes", () =>
     Effect.gen(function* () {
       yield* runMigrations();
