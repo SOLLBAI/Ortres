@@ -10,6 +10,7 @@
 // @effect-diagnostics missingEffectContext:off
 /* eslint-disable t3code/prefer-effect-fn -- service methods retain Effect.gen for readability */
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -133,12 +134,29 @@ function parseCredentials(input: ReadonlyArray<{ readonly key: string; readonly 
   return values;
 }
 
-async function readJson(path: string): Promise<unknown> {
+type JsonFileRead =
+  | { readonly kind: "missing" }
+  | { readonly kind: "invalid"; readonly reason: string }
+  | { readonly kind: "ok"; readonly value: unknown };
+
+async function readJsonFile(path: string): Promise<JsonFileRead> {
+  let raw: string;
   try {
-    return JSON.parse(await NodeFSP.readFile(path, "utf8")) as unknown;
-  } catch {
-    return null;
+    raw = await NodeFSP.readFile(path, "utf8");
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
+    return { kind: "invalid", reason: errorDetail(cause) };
   }
+  try {
+    return { kind: "ok", value: JSON.parse(raw) as unknown };
+  } catch (cause) {
+    return { kind: "invalid", reason: errorDetail(cause) };
+  }
+}
+
+async function readJson(path: string): Promise<unknown> {
+  const result = await readJsonFile(path);
+  return result.kind === "ok" ? result.value : null;
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -152,21 +170,37 @@ async function pathExists(path: string): Promise<boolean> {
 
 async function writeJson(path: string, value: unknown, mode = 0o600): Promise<void> {
   await NodeFSP.mkdir(NodePath.dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
+  // Concurrent writers must not share a temp name, or one rename deletes the other's bytes.
+  const temporary = `${path}.${process.pid}.${NodeCrypto.randomUUID()}.tmp`;
   await NodeFSP.writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, {
     encoding: "utf8",
     mode,
   });
-  await NodeFSP.rename(temporary, path);
+  try {
+    await NodeFSP.rename(temporary, path);
+  } catch (cause) {
+    await NodeFSP.rm(temporary, { force: true }).catch(() => undefined);
+    throw cause;
+  }
   await NodeFSP.chmod(path, mode).catch(() => undefined);
 }
 
 async function readState(options: ManagerOptions): Promise<MarketplaceState> {
-  const parsed = await readJson(statePathOf(options));
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return EMPTY_STATE;
+  const result = await readJsonFile(statePathOf(options));
+  if (result.kind === "missing") return EMPTY_STATE;
+  if (result.kind === "invalid") {
+    // A transient read failure must not turn into an empty state that later writes over real records.
+    throw new Error(
+      `The marketplace state file is unreadable and will not be overwritten: ${bounded(result.reason)}`,
+    );
+  }
+  const parsed = result.value;
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("The marketplace state file is malformed and will not be overwritten.");
+  }
   const installations = Reflect.get(parsed, "installations");
   if (installations === null || typeof installations !== "object" || Array.isArray(installations)) {
-    return EMPTY_STATE;
+    throw new Error("The marketplace state file has no valid installations map.");
   }
   return {
     version: 1,
@@ -615,6 +649,8 @@ const make = (options: ManagerOptions = {}) =>
   Effect.gen(function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const agentProfiles = yield* AgentProfiles.AgentProfileService;
+    // state.json, mcp.json, and the skill folders are one library: every write holds this permit,
+    // so a read-modify-write of a shared file cannot race another install and drop an entry.
     const writePermit = yield* Semaphore.make(1);
     const library = libraryDirectoryOf(options);
     const skillsDirectory = NodePath.join(library, "skills");
@@ -631,9 +667,12 @@ const make = (options: ManagerOptions = {}) =>
           }),
       });
 
+    const withLibraryWrite = <A>(operation: () => Promise<A>) =>
+      writePermit.withPermits(1)(fsEffect(operation));
+
     const readInstallation = (itemId: string) =>
       Effect.map(
-        Effect.promise(() => readState(options)),
+        fsEffect(() => readState(options)),
         (state) => state.installations[itemId],
       );
 
@@ -920,7 +959,7 @@ const make = (options: ManagerOptions = {}) =>
           if (Object.keys(credentials).length > 0) {
             yield* saveSecret(item.id, credentials);
           }
-          yield* fsEffect(() => writeMcpServer(item, credentials, true));
+          yield* withLibraryWrite(() => writeMcpServer(item, credentials, true));
           const missing = item.mcp?.requiredEnv.filter(
             (field) => field.required && credentials[field.key] === undefined,
           );
@@ -934,12 +973,12 @@ const make = (options: ManagerOptions = {}) =>
         }
 
         if (item.category === "skill") {
-          yield* fsEffect(() => writeSkill(item));
+          yield* withLibraryWrite(() => writeSkill(item));
           healthMessage = "Installed in the shared app skill library.";
         }
 
         if (item.category === "agent-template") {
-          yield* fsEffect(() => writeTemplate(item));
+          yield* withLibraryWrite(() => writeTemplate(item));
           healthMessage = yield* installAgentProfile(item);
         }
 
@@ -998,15 +1037,15 @@ const make = (options: ManagerOptions = {}) =>
           lastCheckedAt = nowIso();
         } else if (item.category === "mcp") {
           yield* saveSecret(item.id, credentials);
-          yield* fsEffect(() => writeMcpServer(item, credentials, current.enabled));
+          yield* withLibraryWrite(() => writeMcpServer(item, credentials, current.enabled));
           health = "ready";
           healthMessage = "Configuration saved. Test the server to discover tools.";
         } else if (item.category === "skill") {
-          yield* fsEffect(() => writeSkill(item));
+          yield* withLibraryWrite(() => writeSkill(item));
           health = "ready";
           healthMessage = "Skill files refreshed.";
         } else {
-          yield* fsEffect(() => writeTemplate(item));
+          yield* withLibraryWrite(() => writeTemplate(item));
           health = "ready";
           healthMessage = "Template configuration refreshed.";
         }
@@ -1054,9 +1093,9 @@ const make = (options: ManagerOptions = {}) =>
         }
         if (item.category === "mcp") {
           const credentials = (yield* readSecret(item.id)) ?? {};
-          yield* fsEffect(() => writeMcpServer(item, credentials, input.enabled));
+          yield* withLibraryWrite(() => writeMcpServer(item, credentials, input.enabled));
         } else if (item.category === "skill") {
-          yield* fsEffect(() => setSkillEnabled(item.id, input.enabled));
+          yield* withLibraryWrite(() => setSkillEnabled(item.id, input.enabled));
         }
         return yield* saveUpdatedState(input.itemId, (stored) =>
           stored === undefined
@@ -1223,11 +1262,11 @@ const make = (options: ManagerOptions = {}) =>
         }
         if (item.category === "mcp") {
           const credentials = (yield* readSecret(item.id)) ?? {};
-          yield* fsEffect(() => writeMcpServer(item, credentials, current.enabled));
+          yield* withLibraryWrite(() => writeMcpServer(item, credentials, current.enabled));
         } else if (item.category === "skill") {
-          yield* fsEffect(() => writeSkill(item));
+          yield* withLibraryWrite(() => writeSkill(item));
         } else if (item.category === "agent-template") {
-          yield* fsEffect(() => writeTemplate(item));
+          yield* withLibraryWrite(() => writeTemplate(item));
         }
         return yield* saveUpdatedState(item.id, (stored) =>
           stored === undefined
@@ -1251,11 +1290,11 @@ const make = (options: ManagerOptions = {}) =>
         // Nothing to remove, and a same-named library entry is not Marketplace's to delete.
         if ((yield* readInstallation(item.id)) === undefined) return yield* list();
         if (item.category === "mcp") {
-          yield* fsEffect(() => removeMcpServer(item.id));
+          yield* withLibraryWrite(() => removeMcpServer(item.id));
         } else if (item.category === "skill") {
-          yield* fsEffect(() => removeSkill(item.id));
+          yield* withLibraryWrite(() => removeSkill(item.id));
         } else if (item.category === "agent-template") {
-          yield* fsEffect(() => removeTemplate(item.id));
+          yield* withLibraryWrite(() => removeTemplate(item.id));
         } else {
           yield* removeSecret(item.id);
         }
