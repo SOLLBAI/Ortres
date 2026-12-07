@@ -628,24 +628,27 @@ describe("OrchestratorMcpService", () => {
       let firstRun = false;
       let pendingRequest: "live" | "message" | null = null;
       let waitNeedsInput = false;
+      let linked = true;
       const parentProjection = () =>
         ({
           thread: { id: parentThreadId },
           runs: [],
           contextTransfers: [],
-          subagents: [
-            {
-              id: taskId,
-              threadId: parentThreadId,
-              origin: "app_owned",
-              childThreadId,
-              driver: "codex",
-              model: "gpt-5.6-terra",
-              status: finished ? "completed" : "running",
-              result: finished ? "done" : null,
-              completionDelivery: { state: "pending" },
-            },
-          ],
+          subagents: linked
+            ? [
+                {
+                  id: taskId,
+                  threadId: parentThreadId,
+                  origin: "app_owned",
+                  childThreadId,
+                  driver: "codex",
+                  model: "gpt-5.6-terra",
+                  status: finished ? "completed" : "running",
+                  result: finished ? "done" : null,
+                  completionDelivery: { state: "pending" },
+                },
+              ]
+            : [],
         }) as unknown as OrchestrationV2ThreadProjection;
       const childRun = () => ({
         id: RunId.make("run:mcp-next-child"),
@@ -744,6 +747,13 @@ describe("OrchestratorMcpService", () => {
         assert.isTrue(question.needsInput);
         assert.deepStrictEqual(question.pendingRequestIds, ["runtime-request:mcp-next"]);
         assert.notProperty(question, "next");
+
+        // A thread no task links to, such as one opened with t3_thread_launch, reports its question too.
+        linked = false;
+        const launched = yield* service.waitForThread(scope, { threadId: childThreadId });
+        assert.isTrue(launched.needsInput);
+        assert.deepStrictEqual(launched.pendingRequestIds, ["runtime-request:mcp-next"]);
+        linked = true;
         waitNeedsInput = false;
 
         // A question answered by message does not stop the child.

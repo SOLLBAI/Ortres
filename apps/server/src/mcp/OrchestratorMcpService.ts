@@ -3805,6 +3805,20 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError(threadManagementFailure));
       const status = result.run === null ? "idle" : runOutcome(result.run);
+      // A thread blocked on a question needs an answer before it can continue, so
+      // surface it now, delegated or not; otherwise the caller polls a wait that returns at once.
+      if (result.needsInput === true) {
+        return {
+          threadId: input.threadId,
+          runId: result.run?.id ?? null,
+          status,
+          timedOut: true,
+          needsInput: true,
+          ...(result.pendingRequestIds === undefined
+            ? {}
+            : { pendingRequestIds: result.pendingRequestIds }),
+        } satisfies OrchestratorMcpThreadWaitResult;
+      }
       // A task's first run carries no task id; the child's untagged runs continue that task
       // until it has a result.
       const taskId =
@@ -3821,20 +3835,6 @@ const make = Effect.gen(function* () {
                 task.completionDelivery?.state !== "disposed",
             )
           : undefined;
-      // A child blocked on a question needs an answer before it can continue, so
-      // surface it now instead of letting the deputy wait out the child's turn.
-      if (result.needsInput === true && linkedTask !== undefined) {
-        return {
-          threadId: input.threadId,
-          runId: result.run?.id ?? null,
-          status,
-          timedOut: true,
-          needsInput: true,
-          ...(result.pendingRequestIds === undefined
-            ? {}
-            : { pendingRequestIds: result.pendingRequestIds }),
-        } satisfies OrchestratorMcpThreadWaitResult;
-      }
       const ownedTask =
         result.timedOut &&
         status !== "waiting" &&

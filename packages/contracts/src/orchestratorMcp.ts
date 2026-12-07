@@ -632,7 +632,7 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   status: OrchestratorMcpThreadStatus,
   timedOut: Schema.Boolean,
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
-  /** Set when the wait ended early because the thread has a pending question for its parent. */
+  /** Set when the wait ended early because the thread has a pending question. */
   needsInput: Schema.optional(Schema.Boolean),
   /** The pending questions, to read and answer with `t3_pending_request`. */
   pendingRequestIds: Schema.optional(Schema.Array(Schema.String)),
