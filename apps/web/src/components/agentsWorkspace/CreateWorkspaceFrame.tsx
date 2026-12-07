@@ -75,11 +75,14 @@ export function CreateWorkspaceFrame({
   initialType,
   templateId,
   parentId,
+  groupId,
   agentId,
 }: {
   initialType: CreateKind | undefined;
   templateId: string | undefined;
   parentId: string | undefined;
+  /** Set when a team's menu opened the form: the new agent joins that team. */
+  groupId?: string | undefined;
   agentId?: string | undefined;
 }) {
   const gt = useGT();
@@ -92,6 +95,22 @@ export function CreateWorkspaceFrame({
       ? null
       : (workspace.state.agents.find((agent) => agent.id === agentId) ?? null);
   const template = findWorkspaceTemplate(templateId);
+  /** The team this form places the agent in: the menu's team, or the edited agent's team. */
+  const placementGroup =
+    groupId !== undefined
+      ? (visibleState.groups.find((group) => group.id === groupId) ?? null)
+      : editingAgent?.groupId != null
+        ? (visibleState.groups.find((group) => group.id === editingAgent.groupId) ?? null)
+        : null;
+  const isTeamPlacement = placementGroup !== null;
+  /** Parent options stay inside the agent's own world, so team members do not repeat by name. */
+  const parentCandidates = visibleState.agents.filter(
+    (candidate) =>
+      candidate.id !== editingAgent?.id &&
+      (placementGroup === null
+        ? candidate.groupId === null
+        : candidate.groupId === placementGroup.id),
+  );
   const initialKind: CreateKind =
     agentId !== undefined ? "agent" : (initialType ?? template?.kind ?? "agent");
   const firstRole = template?.roles[0] ?? "Project Manager";
@@ -109,7 +128,7 @@ export function CreateWorkspaceFrame({
           instructions: firstTemplate.instructions,
           tools: firstTemplate.tools.join(", "),
           color: template?.color ?? ROLE_COLORS[0]!,
-          parentId: parentId ?? "",
+          parentId: parentId ?? placementGroup?.deputyId ?? placementGroup?.leaderId ?? "",
         }),
   );
   const [description, setDescription] = useState("");
@@ -247,6 +266,10 @@ export function CreateWorkspaceFrame({
         return;
       }
       agent = buildAgentFromDraft(draft);
+      // Opened from a team's menu: the agent joins that team, not the standalone canvas.
+      if (placementGroup !== null) {
+        agent = { ...agent, groupId: placementGroup.id };
+      }
       const result = await workspace.addAgent(agent);
       if (leaving.current) return;
       if (!result.ok) {
@@ -758,18 +781,18 @@ export function CreateWorkspaceFrame({
                 <div className="mx-auto grid max-w-2xl gap-3">
                   <div className="rounded-xl border border-border bg-muted/20 p-3">
                     <p className="text-xs font-semibold">
-                      {editingAgent !== null && editingAgent.groupId !== null ? (
-                        <T>Team member</T>
-                      ) : (
-                        <T>Standalone agent</T>
-                      )}
+                      {isTeamPlacement ? <T>Team member</T> : <T>Standalone agent</T>}
                     </p>
                     <p className="mt-1 text-2xs text-muted-foreground">
-                      {editingAgent !== null && editingAgent.groupId !== null ? (
+                      {editingAgent !== null ? (
                         <T>
                           This agent belongs to a team. Changing its parent does not remove it from
                           the team.
                         </T>
+                      ) : isTeamPlacement ? (
+                        gt("This agent joins {team}. Set a parent to nest it under a teammate.", {
+                          team: placementGroup.name,
+                        })
                       ) : (
                         <T>
                           This agent is not part of a team. Set a parent to nest it under another
@@ -797,13 +820,11 @@ export function CreateWorkspaceFrame({
                         </SelectTrigger>
                         <SelectPopup>
                           <SelectItem value="root">{gt("Root agent")}</SelectItem>
-                          {visibleState.agents
-                            .filter((agent) => agent.id !== editingAgent?.id)
-                            .map((agent) => (
-                              <SelectItem key={agent.id} value={agent.id}>
-                                {agent.name}
-                              </SelectItem>
-                            ))}
+                          {parentCandidates.map((agent) => (
+                            <SelectItem key={agent.id} value={agent.id}>
+                              {agent.name}
+                            </SelectItem>
+                          ))}
                         </SelectPopup>
                       </Select>
                     </label>
@@ -817,9 +838,14 @@ export function CreateWorkspaceFrame({
                         ? gt("{name} will be updated.", {
                             name: draft.name || gt("New Agent"),
                           })
-                        : gt("{name} will be created as a standalone agent.", {
-                            name: draft.name || gt("New Agent"),
-                          })}
+                        : isTeamPlacement
+                          ? gt("{name} will be added to {team}.", {
+                              name: draft.name || gt("New Agent"),
+                              team: placementGroup.name,
+                            })
+                          : gt("{name} will be created as a standalone agent.", {
+                              name: draft.name || gt("New Agent"),
+                            })}
                     </p>
                   </div>
                 </div>
