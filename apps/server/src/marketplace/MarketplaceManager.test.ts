@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
@@ -17,7 +18,10 @@ const withMarketplace = <A, E>(
   ) => Effect.Effect<
     A,
     E,
-    MarketplaceManager.MarketplaceManager | FileSystem.FileSystem | Path.Path
+    | MarketplaceManager.MarketplaceManager
+    | ServerSecretStore.ServerSecretStore
+    | FileSystem.FileSystem
+    | Path.Path
   >,
 ) =>
   Effect.gen(function* () {
@@ -25,14 +29,13 @@ const withMarketplace = <A, E>(
     const path = yield* Path.Path;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-marketplace-" });
     const config = ServerConfig.layerTest(process.cwd(), baseDir);
+    const secretsLayer = ServerSecretStore.layer.pipe(Layer.provide(config));
     const marketplaceLayer = MarketplaceManager.layerWithOptions({
       dataDirectory: baseDir,
-    }).pipe(
-      Layer.provide(ServerSecretStore.layer),
-      Layer.provide(AgentProfiles.layer),
-      Layer.provide(config),
+    }).pipe(Layer.provide(secretsLayer), Layer.provide(AgentProfiles.layer), Layer.provide(config));
+    return yield* body(path.join(baseDir, "library")).pipe(
+      Effect.provide(Layer.merge(marketplaceLayer, secretsLayer)),
     );
-    return yield* body(path.join(baseDir, "library")).pipe(Effect.provide(marketplaceLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const installInput = {
@@ -132,6 +135,204 @@ describe("MarketplaceManager ownership", () => {
 
         yield* marketplace.uninstall("skill:code-review");
         assert.isFalse(yield* fs.exists(skillDirectory));
+      }),
+    ),
+  );
+});
+
+const encodeSecret = (value: unknown): Uint8Array =>
+  new TextEncoder().encode(JSON.stringify(value));
+
+const decodeSecret = (bytes: Uint8Array): Record<string, string> =>
+  JSON.parse(new TextDecoder().decode(bytes)) as Record<string, string>;
+
+const installationOf = (
+  snapshot: { items: ReadonlyArray<{ id: string; installation: unknown }> },
+  itemId: string,
+) =>
+  snapshot.items.find((item) => item.id === itemId)?.installation as
+    | { enabled: boolean; health: string; updateAvailable: boolean }
+    | undefined;
+
+describe("MarketplaceManager credentials", () => {
+  it.effect("keeps the integration and MCP tokens in separate secret keys", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "mcp:github",
+          credentials: [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", value: "mcp-token" }],
+        });
+        yield* secrets.set(
+          "marketplace-integration-github",
+          encodeSecret({ token: "integration-token" }),
+        );
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "mcp:github",
+          credentials: [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", value: "mcp-token-2" }],
+        });
+
+        const mcp = yield* secrets.get("marketplace-mcp-github");
+        const integration = yield* secrets.get("marketplace-integration-github");
+        assert.isTrue(Option.isSome(mcp));
+        assert.isTrue(Option.isSome(integration));
+        assert.deepEqual(decodeSecret(Option.getOrThrow(mcp)), {
+          GITHUB_PERSONAL_ACCESS_TOKEN: "mcp-token-2",
+        });
+        assert.deepEqual(decodeSecret(Option.getOrThrow(integration)), {
+          token: "integration-token",
+        });
+        assert.isTrue(Option.isNone(yield* secrets.get("marketplace-github")));
+      }),
+    ),
+  );
+
+  it.effect("keeps the credential stored under the legacy slug-only key readable", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+
+        yield* marketplace.install({ ...installInput, itemId: "mcp:github", credentials: [] });
+        yield* secrets.remove("marketplace-mcp-github");
+        yield* secrets.set(
+          "marketplace-github",
+          encodeSecret({ GITHUB_PERSONAL_ACCESS_TOKEN: "legacy-token" }),
+        );
+
+        yield* marketplace.configure({
+          itemId: "mcp:github",
+          configuration: [],
+          credentials: [],
+        });
+
+        const raw = yield* fs.readFileString(path.join(libraryPath, "mcp.json"));
+        const config = JSON.parse(raw) as {
+          mcpServers: Record<string, { env?: Record<string, string> }>;
+        };
+        assert.equal(config.mcpServers.github?.env?.GITHUB_PERSONAL_ACCESS_TOKEN, "legacy-token");
+        assert.equal(installationOf(yield* marketplace.list(), "mcp:github")?.health, "ready");
+      }),
+    ),
+  );
+
+  it.effect("uninstall removes the credential for every category", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "mcp:github",
+          credentials: [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", value: "mcp-token" }],
+        });
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "integration:github",
+          credentials: [],
+        });
+        yield* secrets.set(
+          "marketplace-integration-github",
+          encodeSecret({ token: "integration-token" }),
+        );
+
+        yield* marketplace.uninstall("mcp:github");
+        assert.isTrue(Option.isNone(yield* secrets.get("marketplace-mcp-github")));
+        assert.isTrue(Option.isNone(yield* secrets.get("marketplace-github")));
+        assert.isTrue(Option.isSome(yield* secrets.get("marketplace-integration-github")));
+
+        yield* secrets.set("marketplace-github", encodeSecret({ token: "legacy-token" }));
+        yield* marketplace.uninstall("integration:github");
+        assert.isTrue(Option.isNone(yield* secrets.get("marketplace-integration-github")));
+        assert.isTrue(Option.isNone(yield* secrets.get("marketplace-github")));
+      }),
+    ),
+  );
+
+  it.effect("reinstalling without a token writes no env and stays needs-setup", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "mcp:github",
+          credentials: [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", value: "mcp-token" }],
+        });
+        yield* marketplace.uninstall("mcp:github");
+        yield* marketplace.install({ ...installInput, itemId: "mcp:github", credentials: [] });
+
+        const raw = yield* fs.readFileString(path.join(libraryPath, "mcp.json"));
+        const config = JSON.parse(raw) as {
+          mcpServers: Record<string, { env?: Record<string, string> }>;
+        };
+        assert.isUndefined(config.mcpServers.github?.env);
+        assert.equal(
+          installationOf(yield* marketplace.list(), "mcp:github")?.health,
+          "needs-setup",
+        );
+      }),
+    ),
+  );
+});
+
+describe("MarketplaceManager enabled state", () => {
+  it.effect("update and configure keep a disabled skill disabled", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const active = path.join(libraryPath, "skills", "code-review");
+        const disabled = path.join(libraryPath, ".marketplace-disabled", "code-review");
+
+        yield* marketplace.install({ ...installInput, itemId: "skill:code-review" });
+        yield* marketplace.setEnabled({ itemId: "skill:code-review", enabled: false });
+        yield* marketplace.update("skill:code-review");
+        assert.isFalse(yield* fs.exists(active));
+        assert.isTrue(yield* fs.exists(path.join(disabled, "SKILL.md")));
+
+        yield* marketplace.configure({
+          itemId: "skill:code-review",
+          configuration: [],
+          credentials: [],
+        });
+        assert.isFalse(yield* fs.exists(active));
+        assert.isTrue(yield* fs.exists(path.join(disabled, "SKILL.md")));
+        const installation = installationOf(yield* marketplace.list(), "skill:code-review");
+        assert.equal(installation?.enabled, false);
+        assert.equal(installation?.health, "disabled");
+      }),
+    ),
+  );
+});
+
+describe("MarketplaceManager health", () => {
+  it.effect("update does not report ready without the required credential", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* marketplace.install({ ...installInput, itemId: "mcp:github", credentials: [] });
+        assert.equal(
+          installationOf(yield* marketplace.list(), "mcp:github")?.health,
+          "needs-setup",
+        );
+
+        yield* marketplace.update("mcp:github");
+        assert.equal(
+          installationOf(yield* marketplace.list(), "mcp:github")?.health,
+          "needs-setup",
+        );
       }),
     ),
   );
