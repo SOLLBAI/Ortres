@@ -35,15 +35,26 @@ export const AgentAssetMcpServer = Schema.Struct({
 });
 export type AgentAssetMcpServer = typeof AgentAssetMcpServer.Type;
 
+/** A project folder whose own `.claude/skills` and `.mcp.json` should be listed too. */
+export const AgentAssetsProjectRoot = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+});
+export type AgentAssetsProjectRoot = typeof AgentAssetsProjectRoot.Type;
+
 export const AgentAssetsInstallSkillInput = Schema.Struct({
   /** Folder on the environment that contains a SKILL.md. */
   directory: TrimmedNonEmptyString,
+  /** Project roots to include in the list returned after the import. */
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
 });
 export type AgentAssetsInstallSkillInput = typeof AgentAssetsInstallSkillInput.Type;
 
 export const AgentAssetsRemoveSkillInput = Schema.Struct({
   /** Library folder name, as reported by the scanner's `slug`. */
   slug: TrimmedNonEmptyString,
+  /** Project roots to include in the list returned after the change. */
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
 });
 export type AgentAssetsRemoveSkillInput = typeof AgentAssetsRemoveSkillInput.Type;
 
@@ -52,6 +63,8 @@ export const AgentAssetsUpdateSkillInput = Schema.Struct({
   slug: TrimmedNonEmptyString,
   /** Folder on the environment that holds the replacement SKILL.md. */
   directory: TrimmedNonEmptyString,
+  /** Project roots to include in the list returned after the change. */
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
 });
 export type AgentAssetsUpdateSkillInput = typeof AgentAssetsUpdateSkillInput.Type;
 
@@ -62,13 +75,6 @@ export class AgentAssetsError extends Schema.TaggedError<AgentAssetsError>()("Ag
     return this.detail;
   }
 }
-
-/** A project folder whose own `.claude/skills` and `.mcp.json` should be listed too. */
-export const AgentAssetsProjectRoot = Schema.Struct({
-  path: TrimmedNonEmptyString,
-  title: TrimmedNonEmptyString,
-});
-export type AgentAssetsProjectRoot = typeof AgentAssetsProjectRoot.Type;
 
 export const AgentAssetsInput = Schema.Struct({
   projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),

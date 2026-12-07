@@ -3946,9 +3946,12 @@ export function claudeEffectiveQueryPolicyKey(
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+  // Library skills are read when a query starts too; the MCP servers above include the library's.
+  librarySkills?: ReadonlyArray<unknown>,
 ): string {
   return JSON.stringify({
     workspace,
+    librarySkills,
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
       ...(mcpOverrides.allowedTools === undefined
@@ -13541,11 +13544,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const dataDirectory = AgentAssetsScanner.dataDirectoryOf({
               homeDirectory: NodeOS.homedir(),
             });
-            const [servers, pluginDirectory] = await Promise.all([
+            const [servers, plugin] = await Promise.all([
               AgentAssetsScanner.readLibraryMcpServerConfigs(dataDirectory).catch(() => ({})),
               AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory).catch(() => null),
             ]);
-            return { servers, pluginDirectory };
+            return { servers, plugin };
           });
           const libraryMcpServers = sharedLibrary.servers as NonNullable<
             ClaudeQueryOptions["mcpServers"]
@@ -13557,8 +13560,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 { ...libraryMcpServers, ...mcpOverrides.mcpServers };
           const queryPolicyKey = claudeEffectiveQueryPolicyKey(
             queryPolicy,
-            mcpOverrides,
+            {
+              ...mcpOverrides,
+              ...(mergedMcpServers === undefined ? {} : { mcpServers: mergedMcpServers }),
+            },
             turnInput.runtimePolicy.workspace,
+            sharedLibrary.plugin?.skills,
           );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -13761,9 +13768,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { allowedTools: mcpOverrides.allowedTools }),
             ...(mergedMcpServers === undefined ? {} : { mcpServers: mergedMcpServers }),
-            ...(sharedLibrary.pluginDirectory === null
+            ...(sharedLibrary.plugin === null
               ? {}
-              : { libraryPluginDirectory: sharedLibrary.pluginDirectory }),
+              : { libraryPluginDirectory: sharedLibrary.plugin.directory }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined

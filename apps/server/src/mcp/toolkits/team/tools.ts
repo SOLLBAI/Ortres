@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure, ProjectId, TrimmedNonEmptyString } from "@t3too
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as IssueService from "../../../issue/IssueService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
@@ -32,6 +33,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     TeamWorkspaceService.TeamWorkspaceService,
+    IssueService.IssueService,
   ],
 })
   .annotate(Tool.Title, "Hand a task to a team member")
@@ -65,6 +67,7 @@ const TeamSilentTool = Tool.make("team_silent", {
 const queueDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
+  TeamWorkspaceService.TeamWorkspaceService,
 ];
 
 const QueueKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(80)).annotate({
@@ -112,7 +115,7 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
   success: QueueResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: queueDependencies,
+  dependencies: [...queueDependencies, IssueService.IssueService],
 })
   .annotate(Tool.Title, "Queue team tasks")
   .annotate(Tool.Readonly, true)
@@ -215,6 +218,7 @@ const TeamMemberSummary = Schema.Struct({
   status: Schema.String,
   currentTask: Schema.optional(Schema.String),
   progress: Schema.optional(Schema.Number),
+  instructions: Schema.optional(Schema.String),
 });
 
 const TeamEdgeSummary = Schema.Struct({
@@ -290,6 +294,7 @@ const TeamContextResult = Schema.Struct({
   tasks: Schema.Array(TeamTaskSummary),
   todos: Schema.optional(Schema.Array(TeamTodoSummary)),
   workflowMermaid: Schema.optional(Schema.String),
+  workflowNodeIds: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   validationIssues: Schema.optional(Schema.Array(Schema.String)),
   constraints: Schema.optional(TeamConstraints),
   proposals: Schema.optional(Schema.Array(TeamProposalSummary)),

@@ -805,6 +805,25 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.notEqual(keyFor("/repos/api"), initialKey);
     assert.notEqual(keyFor("/repos/api"), keyFor("/repos/api-moved"));
     assert.equal(keyFor("/repos/api"), keyFor("/repos/api"));
+
+    // Library MCP servers and skills are read when a query starts, so changing them needs a new one.
+    const libraryKey = (
+      servers: NonNullable<typeof overrides.mcpServers>,
+      skills?: ReadonlyArray<unknown>,
+    ) =>
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
+        queryPolicy,
+        { ...overrides, mcpServers: { ...servers, ...overrides.mcpServers } },
+        undefined,
+        skills,
+      );
+    const memory = { type: "stdio" as const, command: "npx", args: ["-y", "memory"] };
+    assert.notEqual(libraryKey({ memory }), libraryKey({}));
+    assert.notEqual(libraryKey({}, [{ slug: "review" }]), libraryKey({}));
+    assert.equal(
+      libraryKey({ memory }, [{ slug: "review" }]),
+      libraryKey({ memory }, [{ slug: "review" }]),
+    );
   });
 
   it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
