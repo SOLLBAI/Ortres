@@ -106,6 +106,8 @@ export interface WorkspaceGroup {
   readonly managerInvolvement?: ManagerInvolvement;
   /** Each member's session works in its own git worktree, removed when its part is done. */
   readonly memberWorktrees?: boolean;
+  /** Each task handed to a member starts a new session, so context does not pile up. */
+  readonly newSessionPerTask?: boolean;
   /** Times a stopped member is told to continue in its own session first (see managerPackage). */
   readonly retryStopped?: number;
   /** Models a stopped member is switched to, in order, when continuing does not help. */
@@ -254,6 +256,14 @@ export interface WorkspaceGroupRequest {
   readonly stopRequested?: boolean;
   /** This turn took over a stopped member's work and should hand it on, not do it. */
   readonly takeover?: boolean;
+  /** The provider failure that last stopped it (see failureKey), to tell one that repeats. */
+  readonly lastFailure?: string;
+  /** The session was sent /compact for this request: running while it compacts, then done. */
+  readonly compaction?: "running" | "done";
+  /** The stopped run's work so far, kept while the session compacts. */
+  readonly stoppedWork?: string;
+  /** It moved to a new session on the same model after its old one could not go on. */
+  readonly freshSession?: boolean;
 }
 
 export interface WorkspaceEvent {

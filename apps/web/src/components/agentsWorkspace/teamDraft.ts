@@ -245,6 +245,7 @@ export function buildTeamFromDraft(
     takeOverStopped: draft.manager?.takeOverStopped ?? MANAGER_DEFAULTS.takeOverStopped,
     managerInvolvement: draft.manager?.managerInvolvement ?? MANAGER_DEFAULTS.managerInvolvement,
     memberWorktrees: draft.manager?.memberWorktrees ?? MANAGER_DEFAULTS.memberWorktrees,
+    newSessionPerTask: draft.manager?.newSessionPerTask ?? MANAGER_DEFAULTS.newSessionPerTask,
     retryStopped: draft.manager?.retryStopped ?? MANAGER_DEFAULTS.retryStopped,
     backupModels: draft.manager?.backupModels ?? MANAGER_DEFAULTS.backupModels,
     favorite: false,
