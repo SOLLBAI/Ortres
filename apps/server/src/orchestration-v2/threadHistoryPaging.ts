@@ -1,9 +1,10 @@
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
+import {
+  TEAM_SESSION_THREAD_TAG,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -19,6 +20,15 @@ export const THREAD_HISTORY_PAGE_POLICY = {
   maxTurnItems: 500,
   maxEncodedBytes: 1_048_576,
 } as const;
+
+/**
+ * A team member's session is a few hand-off turns with hundreds of tool rows each, so keeping
+ * whole turns would send nearly all of it; its first window stops at `maxItems` rows instead.
+ */
+const TEAM_SESSION_HISTORY_PAGE_POLICY: ThreadHistoryPagePolicy = {
+  ...THREAD_HISTORY_PAGE_POLICY,
+  maxTurnItems: THREAD_HISTORY_PAGE_POLICY.maxItems,
+};
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;
 
@@ -663,7 +673,11 @@ export function buildBoundedThreadProjection(input: {
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
 }): BoundedProjectionResult {
-  const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
+  const policy =
+    input.policy ??
+    ((input.projection.thread.tags ?? []).includes(TEAM_SESSION_THREAD_TAG)
+      ? TEAM_SESSION_HISTORY_PAGE_POLICY
+      : THREAD_HISTORY_PAGE_POLICY);
   const threadId = input.projection.thread.id;
   const runOrdinals = new Map(input.projection.runs.map((run) => [run.id, run.ordinal]));
   let latestTodoList: (typeof input.projection.plans)[number] | undefined;
