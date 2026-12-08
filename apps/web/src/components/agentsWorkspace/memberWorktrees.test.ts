@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
+import {
+  memberTaskSettled,
+  releasableMemberWorktree,
+  withWorktreeRemoved,
+  worktreeToReuse,
+} from "./memberWorktrees";
+import type { WorkspaceTask } from "./types";
 import { seedWorkspace } from "./workspaceData";
 
 describe("member worktrees", () => {
@@ -31,5 +37,45 @@ describe("member worktrees", () => {
     expect("worktreeRemoved" in withWorktreeRemoved(marked, agent.id, false).agents[0]!).toBe(
       false,
     );
+  });
+});
+
+describe("a member's branch survives a hand-off (issue #312)", () => {
+  const request = { agentId: "dev" };
+  const task = (status: WorkspaceTask["status"], assignedBy = "dev"): WorkspaceTask =>
+    ({
+      id: `task-${status}-${assignedBy}`,
+      agentId: "other",
+      title: "Work",
+      status,
+      progress: 0,
+      startedAt: "",
+      finishedAt: null,
+      result: "",
+      assignedBy,
+    }) as WorkspaceTask;
+
+  it("is not settled while work it handed on is still open", () => {
+    expect(memberTaskSettled({ tasks: [task("queued")] }, request)).toBe(false);
+    expect(memberTaskSettled({ tasks: [task("running")] }, request)).toBe(false);
+  });
+
+  it("is settled when no work it handed on is still open", () => {
+    expect(memberTaskSettled({ tasks: [] }, request)).toBe(true);
+    expect(memberTaskSettled({ tasks: [task("completed")] }, request)).toBe(true);
+    expect(memberTaskSettled({ tasks: [task("failed")] }, request)).toBe(true);
+    // Work someone else handed out is not this member's, so it does not hold its branch.
+    expect(memberTaskSettled({ tasks: [task("running", "lead")] }, request)).toBe(true);
+  });
+
+  it("keeps the same branch until the task is done, then starts a new one", () => {
+    // A hand-off turn leaves the task open: the report-back turn must stay on its branch.
+    expect(
+      worktreeToReuse({ keptWorktree: { path: "p", finished: false } }, false),
+    ).toBeUndefined();
+    // A finished task gets a new branch on the next turn, or a new session.
+    expect(worktreeToReuse({ keptWorktree: { path: "p", finished: true } }, false)).toBe("p");
+    expect(worktreeToReuse({ keptWorktree: { path: "p", finished: false } }, true)).toBe("p");
+    expect(worktreeToReuse({}, false)).toBeUndefined();
   });
 });
