@@ -301,6 +301,41 @@ describe("interrupt turn", () => {
     }),
   );
 
+  it.effect("carries the reason the team chat gives, and none for the user's Stop", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const interrupt = (reason?: string) =>
+        h.commands.interruptTurn.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            threadId: THREAD_ID,
+            runId: RunId.make("running-run"),
+            ...(reason === undefined ? {} : { reason }),
+          },
+        });
+      const withReason = yield* Effect.forkChild(
+        interrupt("Ended by the team chat after team_silent"),
+        {
+          startImmediately: true,
+        },
+      );
+      const first = yield* Queue.take(h.requests);
+      expect(first.command).toMatchObject({
+        type: "run.interrupt",
+        reason: "Ended by the team chat after team_silent",
+      });
+      yield* Deferred.succeed(first.reply, { sequence: 1 });
+      yield* Fiber.join(withReason);
+
+      const userStop = yield* Effect.forkChild(interrupt(), { startImmediately: true });
+      const second = yield* Queue.take(h.requests);
+      expect(second.command).toMatchObject({ type: "run.interrupt" });
+      expect(second.command).not.toHaveProperty("reason");
+      yield* Deferred.succeed(second.reply, { sequence: 2 });
+      yield* Fiber.join(userStop);
+    }),
+  );
+
   // Mirrors the thread state's handler: the lookup runs in the thread's scope and is joined.
   const stopWithBlockedLookup = Effect.fn("stopWithBlockedLookup")(function* () {
     const threadScope = yield* Scope.make();

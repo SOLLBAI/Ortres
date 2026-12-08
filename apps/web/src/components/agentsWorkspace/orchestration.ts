@@ -136,6 +136,19 @@ function tickAgent(
   };
 }
 
+/** A team task is handed out, queued, or planned by a manager; only a real reply settles it. */
+function isTeamTask(task: WorkspaceTask): boolean {
+  return (
+    task.queue !== undefined ||
+    task.assignedBy !== undefined ||
+    task.parentTaskId !== undefined ||
+    task.supersedes !== undefined ||
+    task.dependsOn !== undefined ||
+    task.expectedOutput !== undefined ||
+    task.parentTodoId !== undefined
+  );
+}
+
 export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceState {
   const events = [...state.events];
   let changed = false;
@@ -164,12 +177,13 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
   });
   const tasks = state.tasks.map((task) => {
     const agent = agents.find((candidate) => candidate.id === task.agentId);
-    // A handed-out task runs in the member's session, which settles it; the member's status from
-    // an earlier run must not fail it before its session starts.
+    // A handed-out or queued task runs in a member's session, which settles it; the agent's status
+    // from an earlier or later run must not move it.
     if (
       agent === undefined ||
       isAgentInDeletedGroup(state, agent) ||
-      task.assignedBy !== undefined ||
+      sessionDriven.has(agent.id) ||
+      isTeamTask(task) ||
       (task.status !== "running" && task.status !== "queued")
     ) {
       return task;

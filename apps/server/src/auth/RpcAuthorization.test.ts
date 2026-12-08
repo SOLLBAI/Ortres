@@ -94,6 +94,12 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });
 
+  it("keeps harness discovery behind provider management because it exposes home paths", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.serverDiscoverHarnesses)).toBe(
+      AuthProvidersManageScope,
+    );
+  });
+
   it("rejects unknown RPC method names", () => {
     for (const method of ["server.notRegistered", "toString", "constructor"]) {
       expect(() => requiredScopeForRpcMethod(method)).toThrow(
