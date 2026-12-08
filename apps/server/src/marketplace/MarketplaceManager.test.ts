@@ -505,3 +505,197 @@ describe("MarketplaceManager health", () => {
     ),
   );
 });
+
+describe("MarketplaceManager required credentials", () => {
+  it.effect("refuses to install an integration without its required token", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        const error = yield* Effect.flip(
+          marketplace.install({
+            ...installInput,
+            itemId: "integration:github",
+            credentials: [],
+          }),
+        );
+        assert.match(error.detail, /Missing required credential/);
+        assert.isUndefined(
+          (yield* marketplace.list()).items.find((item) => item.id === "integration:github")
+            ?.installation,
+        );
+      }),
+    ),
+  );
+
+  it.effect("refuses to install an MCP server without its required env", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        const error = yield* Effect.flip(
+          marketplace.install({ ...installInput, itemId: "mcp:github", credentials: [] }),
+        );
+        assert.match(error.detail, /Missing required credential/);
+      }),
+    ),
+  );
+
+  it.effect("allows installing an MCP server with no required env", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* marketplace.install({ ...installInput, itemId: "mcp:memory" });
+        assert.equal(installationOf(yield* marketplace.list(), "mcp:memory")?.health, "ready");
+      }),
+    ),
+  );
+});
+
+describe("MarketplaceManager credential clearing", () => {
+  it.effect("removes a credential when configure submits an empty value", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "mcp:github",
+          credentials: [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", value: "initial" }],
+        });
+        assert.isTrue(Option.isSome(yield* secrets.get("marketplace-mcp-github")));
+
+        yield* marketplace.configure({
+          itemId: "mcp:github",
+          configuration: [],
+          credentials: [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", value: "" }],
+        });
+
+        const stored = yield* secrets.get("marketplace-mcp-github");
+        assert.isTrue(Option.isNone(stored));
+        assert.equal(
+          installationOf(yield* marketplace.list(), "mcp:github")?.health,
+          "needs-setup",
+        );
+      }),
+    ),
+  );
+
+  it.effect("keeps a credential when configure submits no entry for it", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "mcp:github",
+          credentials: [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", value: "initial" }],
+        });
+
+        yield* marketplace.configure({
+          itemId: "mcp:github",
+          configuration: [],
+          credentials: [],
+        });
+
+        const stored = yield* secrets.get("marketplace-mcp-github");
+        assert.isTrue(Option.isSome(stored));
+        assert.deepEqual(decodeSecret(Option.getOrThrow(stored)), {
+          GITHUB_PERSONAL_ACCESS_TOKEN: "initial",
+        });
+      }),
+    ),
+  );
+
+  it.effect("lets an integration drop its token and go back to needs-setup", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "integration:github",
+          credentials: [{ key: "token", value: "ghp_test" }],
+        });
+        assert.equal(
+          installationOf(yield* marketplace.list(), "integration:github")?.health,
+          "connected",
+        );
+
+        yield* marketplace.configure({
+          itemId: "integration:github",
+          configuration: [],
+          credentials: [{ key: "token", value: "" }],
+        });
+
+        assert.isTrue(Option.isNone(yield* secrets.get("marketplace-integration-github")));
+        assert.equal(
+          installationOf(yield* marketplace.list(), "integration:github")?.health,
+          "needs-setup",
+        );
+      }),
+    ),
+  );
+});
+
+describe("MarketplaceManager scope enforcement", () => {
+  it.effect("refuses to assign a project scope with no projects selected", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* marketplace.install({ ...installInput, itemId: "mcp:memory" });
+        const error = yield* Effect.flip(
+          marketplace.assign({
+            itemId: "mcp:memory",
+            scope: "project",
+            projectIds: [],
+            agentIds: [],
+          }),
+        );
+        assert.match(error.detail, /Select at least one project/);
+      }),
+    ),
+  );
+
+  it.effect("refuses to assign an agent scope with no agents selected", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* marketplace.install({ ...installInput, itemId: "mcp:memory" });
+        const error = yield* Effect.flip(
+          marketplace.assign({
+            itemId: "mcp:memory",
+            scope: "agent",
+            projectIds: [],
+            agentIds: [],
+          }),
+        );
+        assert.match(error.detail, /Select at least one agent/);
+      }),
+    ),
+  );
+
+  it.effect("accepts a project scope with at least one project", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* marketplace.install({ ...installInput, itemId: "mcp:memory" });
+        yield* marketplace.assign({
+          itemId: "mcp:memory",
+          scope: "project",
+          projectIds: ["proj-1"],
+          agentIds: [],
+        });
+        const installation = installationOf(yield* marketplace.list(), "mcp:memory");
+        assert.equal(installation?.enabled, true);
+      }),
+    ),
+  );
+});

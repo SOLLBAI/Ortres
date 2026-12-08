@@ -1,8 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 
 import {
   compareVersions,
   extensionRoots,
+  make,
   newestExtensions,
   parseExtensionManifest,
 } from "./HarnessDiscovery.ts";
@@ -80,4 +87,68 @@ describe("extensionRoots", () => {
     expect(roots[0]?.root).toBe("C:\\Users\\dev\\.vscode\\extensions");
     expect(roots[3]?.root).toBe("C:\\Users\\dev\\.cursor\\extensions");
   });
+});
+
+describe("harness discovery scan coordination", () => {
+  const emptyResult = {
+    harnesses: [],
+    scannedAt: "1970-01-01T00:00:00.000Z",
+    scannedRoots: ["scan"],
+  };
+
+  it.effect("shares one in-flight scan between concurrent fresh calls", () =>
+    Effect.gen(function* () {
+      const scans = yield* Ref.make(0);
+      const gate = yield* Deferred.make<void>();
+      const discovery = yield* make(
+        Effect.gen(function* () {
+          yield* Ref.update(scans, (count) => count + 1);
+          yield* Deferred.await(gate);
+          return emptyResult;
+        }),
+      );
+
+      const first = yield* Effect.forkChild(discovery.discover({ fresh: true }));
+      const second = yield* Effect.forkChild(discovery.discover({ fresh: true }));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(gate, undefined);
+      const results = yield* Effect.all([Fiber.join(first), Fiber.join(second)]);
+
+      expect(yield* Ref.get(scans)).toBe(1);
+      expect(results[0]).toBe(results[1]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("rate-limits fresh scans while keeping the ordinary cache", () =>
+    Effect.gen(function* () {
+      const scans = yield* Ref.make(0);
+      const discovery = yield* make(
+        Effect.gen(function* () {
+          const scan = yield* Ref.get(scans);
+          yield* Ref.set(scans, scan + 1);
+          return { ...emptyResult, scannedRoots: [`scan-${scan}`] };
+        }),
+      );
+
+      const first = yield* discovery.discover({ fresh: true });
+      expect(yield* discovery.discover({ fresh: true })).toBe(first);
+      expect(yield* Ref.get(scans)).toBe(1);
+
+      yield* TestClock.adjust("4 seconds");
+      expect(yield* discovery.discover({ fresh: true })).toBe(first);
+      expect(yield* Ref.get(scans)).toBe(1);
+
+      yield* TestClock.adjust("1 second");
+      const rescanned = yield* discovery.discover({ fresh: true });
+      expect(rescanned).not.toBe(first);
+      expect(yield* Ref.get(scans)).toBe(2);
+
+      expect(yield* discovery.discover({})).toBe(rescanned);
+      expect(yield* Ref.get(scans)).toBe(2);
+
+      yield* TestClock.adjust("30 seconds");
+      yield* discovery.discover({});
+      expect(yield* Ref.get(scans)).toBe(3);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

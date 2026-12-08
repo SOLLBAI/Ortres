@@ -76,6 +76,23 @@ export function withKeptWorktree(
 }
 
 /**
+ * Whether a member's task is done for good after a turn: the turn handed no work on, and nothing it
+ * handed out is still open. Until then its worktree must stay on the same branch, so its report-back
+ * turn still holds the member's own commits and can merge a teammate's branch into them. Starting a
+ * new branch from the project folder first would lose that work.
+ */
+export function memberTaskSettled(
+  state: Pick<AgentsWorkspaceState, "tasks">,
+  request: Pick<WorkspaceGroupRequest, "agentId">,
+): boolean {
+  return !state.tasks.some(
+    (task) =>
+      task.assignedBy === request.agentId &&
+      (task.status === "queued" || task.status === "running"),
+  );
+}
+
+/**
  * The kept worktree a member's turn starts a new branch in: on a new session, or on the same
  * session after its last task finished. Undefined when the member keeps none.
  */

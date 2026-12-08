@@ -39,7 +39,7 @@ import { visibleWorkspaceState } from "./teamDeletion";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { CreateTeamForm } from "./CreateTeamForm";
-import { ROLE_COLORS, type WorkspaceAgent } from "./types";
+import { EXECUTION_MODE_LABELS, ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { draftAgentFromDescription, executionModeOptions, roleTemplates } from "./workspaceData";
 import { findWorkspaceTemplate } from "./workspaceTemplates";
 
@@ -731,12 +731,14 @@ export function CreateWorkspaceFrame({
                         }}
                       >
                         <SelectTrigger size="sm">
-                          <SelectValue>{draft.executionMode}</SelectValue>
+                          <SelectValue>
+                            {messages(EXECUTION_MODE_LABELS[draft.executionMode])}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectPopup>
                           {executionModeOptions.map((mode) => (
                             <SelectItem key={mode} value={mode}>
-                              {mode}
+                              {messages(EXECUTION_MODE_LABELS[mode])}
                             </SelectItem>
                           ))}
                         </SelectPopup>
