@@ -1,6 +1,6 @@
 import type { EnvironmentId, MarketplaceItem } from "@t3tools/contracts";
 import { BotIcon, Settings2Icon, SquarePenIcon, Trash2Icon } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "../ui/button";
@@ -11,8 +11,10 @@ import { Textarea } from "../ui/textarea";
 import {
   AGENT_STATUS_LABELS,
   AGENT_STATUS_TONES,
+  TASK_STATUS_LABELS,
   type AgentStatus,
   type WorkspaceAgent,
+  type WorkspaceTask,
 } from "./types";
 import { AvatarPicker } from "./AvatarPicker";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
@@ -33,7 +35,7 @@ interface AgentInspectorProps {
   tasks: ReadonlyArray<{
     id: string;
     title: string;
-    status: string;
+    status: WorkspaceTask["status"];
     progress: number;
     result: string;
   }>;
@@ -44,7 +46,11 @@ interface AgentInspectorProps {
   onUpdate: (patch: Partial<WorkspaceAgent>) => void;
 }
 
-const TABS: ReadonlyArray<{ id: InspectorTab; label: string; icon: typeof BotIcon }> = [
+const TABS: ReadonlyArray<{
+  id: InspectorTab;
+  label: string;
+  icon: typeof BotIcon;
+}> = [
   { id: "context", label: msg("Instructions"), icon: SquarePenIcon },
   { id: "tasks", label: msg("Tasks"), icon: BotIcon },
   { id: "settings", label: msg("Settings"), icon: Settings2Icon },
@@ -98,6 +104,7 @@ function uniqueOptions(ids: ReadonlyArray<string>): ReadonlyArray<MultiSelectOpt
 
 export function AgentInspector(props: AgentInspectorProps) {
   const gt = useGT();
+  const messages = useMessages();
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [avatarDraft, setAvatarDraft] = useState<string | undefined>(undefined);
 
@@ -225,7 +232,7 @@ export function AgentInspector(props: AgentInspectorProps) {
                 className="size-1.5 rounded-full"
                 style={{ backgroundColor: AGENT_STATUS_TONES[agent.status] }}
               />
-              {AGENT_STATUS_LABELS[agent.status]}
+              {messages(AGENT_STATUS_LABELS[agent.status])}
             </span>
           ) : null}
         </div>
@@ -270,7 +277,7 @@ export function AgentInspector(props: AgentInspectorProps) {
               onClick={() => props.onTabChange(tab.id)}
             >
               <tab.icon className="size-3" />
-              {tab.label}
+              {messages(tab.label)}
             </button>
           ))}
         </nav>
@@ -314,7 +321,7 @@ export function AgentInspector(props: AgentInspectorProps) {
                     <div className="flex items-center justify-between gap-2 text-2xs">
                       <span className="truncate text-muted-foreground">{task.title}</span>
                       <span className="shrink-0 text-4xs uppercase tracking-wider text-muted-foreground">
-                        {task.status}
+                        {messages(TASK_STATUS_LABELS[task.status])}
                       </span>
                     </div>
                     <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
