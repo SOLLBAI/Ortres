@@ -64,6 +64,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as HostResources from "../resourceMonitor/HostResources.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
@@ -690,6 +691,8 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+  readonly maxLiveSessions?: number;
+  readonly hostMemory?: Ref.Ref<{ availableMemoryBytes: number; totalMemoryBytes: number }>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -774,6 +777,7 @@ function layerTest(input: {
     ProviderSessionManager.layerWithOptions({
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
+      ...(input.maxLiveSessions === undefined ? {} : { maxLiveSessions: input.maxLiveSessions }),
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -789,6 +793,23 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
+          ...(input.hostMemory === undefined
+            ? []
+            : [
+                Layer.succeed(
+                  HostResources.HostResources,
+                  HostResources.HostResources.of({
+                    read: Ref.get(input.hostMemory).pipe(
+                      Effect.map((memory) => ({
+                        ...memory,
+                        sampledAt: 0,
+                        cpuUtilization: null,
+                        cpuCount: 1,
+                      })),
+                    ),
+                  }),
+                ),
+              ]),
         ),
       ),
     ),
@@ -2107,7 +2128,7 @@ it.effect(
 
 it.effect.each([
   { resume: "native resume", supportsNativeResume: true, minutes: 2 },
-  { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
+  { resume: "no native resume", supportsNativeResume: false, minutes: 5 },
 ])(
   "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
   ({ supportsNativeResume, minutes }) =>
@@ -6321,5 +6342,171 @@ it.effect("ProviderSessionManagerV2 gives a delegated child its project's device
       delegatedBy: ThreadId.make("thread-provider-session-manager-parent"),
     });
     assert.isTrue(child?.capabilities?.has("device"));
+  }),
+);
+
+const GiB = 1024 * 1024 * 1024;
+
+const openAdmissionThreads = (threadIds: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const eventSink = yield* EventSink.EventSinkV2;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const now = yield* DateTime.now;
+    const ids = threadIds.map((id) => ThreadId.make(id));
+    yield* eventSink.write({
+      events: yield* Effect.forEach(ids, (threadId) =>
+        makeThreadCreatedEvent({ idAllocator, threadId, now }),
+      ),
+    });
+    return yield* Effect.forEach(ids, (threadId) =>
+      idAllocator.allocate
+        .providerSession({ providerInstanceId: modelSelection.instanceId, threadId })
+        .pipe(Effect.map((providerSessionId) => ({ threadId, providerSessionId }))),
+    );
+  });
+
+it.effect("ProviderSessionManagerV2 queues an open at the process cap instead of spawning", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first, second] = yield* openAdmissionThreads([
+        "thread-admission-cap-a",
+        "thread-admission-cap-b",
+      ]);
+      if (first === undefined || second === undefined) return assert.fail("threads missing");
+      const runtime = yield* manager.open({ ...first, modelSelection, runtimePolicy });
+      // A turn in flight keeps the first process from being evicted.
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const runId = idAllocator.derive.run({ threadId: first.threadId, ordinal: 1 });
+      yield* runtime.startTurn({
+        appThread: (yield* projectionStore.getThreadProjection(first.threadId)).thread,
+        threadId: first.threadId,
+        runId,
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+        rootNodeId: idAllocator.derive.rootNode({ runId }),
+        providerThread: makeProviderThread({
+          idAllocator,
+          threadId: first.threadId,
+          providerSessionId: first.providerSessionId,
+          now,
+        }),
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: yield* idAllocator.allocate.message({ threadId: first.threadId, ordinal: 1 }),
+          text: "turn",
+          attachments: [],
+        },
+        modelSelection,
+        runtimePolicy,
+      });
+      const waiting = yield* Deferred.make<void>();
+      const opening = yield* manager
+        .open({
+          ...second,
+          modelSelection,
+          runtimePolicy,
+          onWaitingForCapacity: Deferred.succeed(waiting, undefined).pipe(Effect.asVoid),
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(waiting);
+      assert.equal((yield* Ref.get(state)).openCount, 1);
+      assert.isFalse(yield* manager.isLive(second.providerSessionId));
+
+      yield* manager.close(first.providerSessionId);
+      yield* Fiber.join(opening);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+      assert.isTrue(yield* manager.isLive(second.providerSessionId));
+    }).pipe(Effect.provide(layerTest({ state, maxLiveSessions: 1 })));
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 evicts an idle process to admit a new one", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first, second] = yield* openAdmissionThreads([
+        "thread-admission-evict-a",
+        "thread-admission-evict-b",
+      ]);
+      if (first === undefined || second === undefined) return assert.fail("threads missing");
+      yield* manager.open({ ...first, modelSelection, runtimePolicy });
+      yield* manager.open({ ...second, modelSelection, runtimePolicy });
+      assert.isFalse(yield* manager.isLive(first.providerSessionId));
+      assert.isTrue(yield* manager.isLive(second.providerSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+    }).pipe(Effect.provide(layerTest({ state, maxLiveSessions: 1 })));
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 waits for free memory before starting another harness", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const hostMemory = yield* Ref.make({
+      availableMemoryBytes: 1 * GiB,
+      totalMemoryBytes: 16 * GiB,
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first, second] = yield* openAdmissionThreads([
+        "thread-admission-memory-a",
+        "thread-admission-memory-b",
+      ]);
+      if (first === undefined || second === undefined) return assert.fail("threads missing");
+      // The first harness always starts, even on a full machine.
+      yield* manager.open({ ...first, modelSelection, runtimePolicy });
+      // Host memory is sampled in the background while a harness runs.
+      yield* TestClock.adjust("5 seconds");
+      const waiting = yield* Deferred.make<void>();
+      const opening = yield* manager
+        .open({
+          ...second,
+          modelSelection,
+          runtimePolicy,
+          onWaitingForCapacity: Deferred.succeed(waiting, undefined).pipe(Effect.asVoid),
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(waiting);
+      assert.equal((yield* Ref.get(state)).openCount, 1);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+      yield* Ref.set(hostMemory, { availableMemoryBytes: 8 * GiB, totalMemoryBytes: 16 * GiB });
+      // The next sample and the waiter's recheck both land within this window.
+      yield* TestClock.adjust("30 seconds");
+      yield* Fiber.join(opening);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(
+      Effect.provide(
+        layerTest({ state, hostMemory, hasPendingBackgroundWork: Effect.succeed(true) }),
+      ),
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 releases idle sessions right away under memory pressure", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const hostMemory = yield* Ref.make({
+      availableMemoryBytes: 8 * GiB,
+      totalMemoryBytes: 16 * GiB,
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first] = yield* openAdmissionThreads(["thread-admission-pressure-a"]);
+      if (first === undefined) return assert.fail("thread missing");
+      yield* manager.open({ ...first, modelSelection, runtimePolicy });
+      yield* TestClock.adjust("15 seconds");
+      assert.isTrue(yield* manager.isLive(first.providerSessionId));
+
+      yield* Ref.set(hostMemory, { availableMemoryBytes: 1 * GiB, totalMemoryBytes: 16 * GiB });
+      yield* TestClock.adjust("15 seconds");
+      assert.isFalse(yield* manager.isLive(first.providerSessionId));
+    }).pipe(Effect.provide(layerTest({ state, hostMemory })));
   }),
 );

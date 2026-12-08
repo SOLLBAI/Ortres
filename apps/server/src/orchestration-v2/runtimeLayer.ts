@@ -1,3 +1,4 @@
+import * as HostResources from "../resourceMonitor/HostResources.ts";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
@@ -166,6 +167,8 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       ProjectionStore.layer,
       ProviderInstallationGate.layer,
       layerTeamWorkspacesProvided,
+      // Admission control reads free memory; the layer is memoized with the diagnostics one.
+      HostResources.layer,
     ),
   ),
 );
