@@ -13887,5 +13887,7 @@
   "412ff4777a1956aa": "This session can view the workspace but cannot change it. Saving needs the orchestrate permission.",
   "e69c99ec00ccea2d": "Changes are not being saved.",
   "033233e980984bc4": "Retry saving",
-  "2a9552b3024529ff": "This workflow cannot be edited in this session."
+  "2a9552b3024529ff": "This workflow cannot be edited in this session.",
+  "a6a93f4f87b42a9e": "此工作树有未提交的更改：",
+  "61d2c718eaaedd4e": "仍要删除并丢失这些更改吗？分支和提交会保留。"
 }
