@@ -6437,7 +6437,22 @@ it.effect("ProviderSessionManagerV2 evicts an idle process to admit a new one", 
       ]);
       if (first === undefined || second === undefined) return assert.fail("threads missing");
       yield* manager.open({ ...first, modelSelection, runtimePolicy });
-      yield* manager.open({ ...second, modelSelection, runtimePolicy });
+      // A session just opened is about to start its turn: the next open waits instead of closing it.
+      const waiting = yield* Deferred.make<void>();
+      const opening = yield* manager
+        .open({
+          ...second,
+          modelSelection,
+          runtimePolicy,
+          onWaitingForCapacity: Deferred.succeed(waiting, undefined).pipe(Effect.asVoid),
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(waiting);
+      assert.isTrue(yield* manager.isLive(first.providerSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+      yield* TestClock.adjust("75 seconds");
+      yield* Fiber.join(opening);
       assert.isFalse(yield* manager.isLive(first.providerSessionId));
       assert.isTrue(yield* manager.isLive(second.providerSessionId));
       assert.equal((yield* Ref.get(state)).closeCount, 1);
@@ -6506,6 +6521,9 @@ it.effect("ProviderSessionManagerV2 releases idle sessions right away under memo
 
       yield* Ref.set(hostMemory, { availableMemoryBytes: 1 * GiB, totalMemoryBytes: 16 * GiB });
       yield* TestClock.adjust("15 seconds");
+      // Still inside the grace after its open.
+      assert.isTrue(yield* manager.isLive(first.providerSessionId));
+      yield* TestClock.adjust("45 seconds");
       assert.isFalse(yield* manager.isLive(first.providerSessionId));
     }).pipe(Effect.provide(layerTest({ state, hostMemory })));
   }),

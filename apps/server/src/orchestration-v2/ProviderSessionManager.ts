@@ -88,6 +88,8 @@ const ADMISSION_RECHECK_MS = 15 * 1000;
 /** Past this a queued open starts anyway: a busy session waiting on the queued one must not deadlock. */
 const ADMISSION_MEMORY_MAX_WAIT_MS = 5 * 60 * 1000;
 const HOST_MEMORY_SAMPLE_MS = 5 * 1000;
+/** A session opened or active this recently is about to start its turn, so admission keeps it. */
+const EVICTION_GRACE_MS = 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 
 /** Operators tune these from the environment; a malformed value keeps the default. */
@@ -373,6 +375,8 @@ interface IdleTimer {
   /** Bumped by every activity; an idle release only proceeds for the generation it observed. */
   generation: number;
   deadlineMs: number;
+  /** Last open or activity: a session between its open and its first turn looks idle but is not. */
+  activeAtMs: number;
   /** One sleeper per session that wakes at the deadline; activity moves the deadline, not the fiber. */
   fiber: Fiber.Fiber<void, never> | null;
 }
@@ -1890,7 +1894,8 @@ export const layerWithOptions = (
         }
         const idle = entry.idle;
         idle.generation += 1;
-        idle.deadlineMs = (yield* Clock.currentTimeMillis) + idleTimeoutFor(entry.runtime);
+        idle.activeAtMs = yield* Clock.currentTimeMillis;
+        idle.deadlineMs = idle.activeAtMs + idleTimeoutFor(entry.runtime);
         if (options?.providerActivity === true && entry.pinnedSinceMs !== null) {
           yield* Ref.update(sessions, (latest) => {
             const latestEntry = latest.get(key);
@@ -1916,10 +1921,12 @@ export const layerWithOptions = (
 
       const processKeyOf = (entry: LiveSessionEntry) =>
         entry.runtime.sharedProcessKey ?? `session:${entry.runtime.providerSessionId}`;
-      const isEvictable = (entry: LiveSessionEntry) =>
-        entry.busyTurns.size === 0 && entry.pinnedSinceMs === null;
+      const isEvictable = (entry: LiveSessionEntry, nowMs: number) =>
+        entry.busyTurns.size === 0 &&
+        entry.pinnedSinceMs === null &&
+        nowMs - entry.idle.activeAtMs >= EVICTION_GRACE_MS;
       /** Idle processes, oldest first; a shared process is idle only when all its sessions are. */
-      const idleProcesses = (entries: ReadonlyArray<LiveSessionEntry>) => {
+      const idleProcesses = (entries: ReadonlyArray<LiveSessionEntry>, nowMs: number) => {
         const groups = new Map<string, Array<LiveSessionEntry>>();
         for (const entry of entries) {
           const group = groups.get(processKeyOf(entry));
@@ -1927,7 +1934,7 @@ export const layerWithOptions = (
           else group.push(entry);
         }
         return [...groups.values()]
-          .filter((group) => group.every(isEvictable))
+          .filter((group) => group.every((entry) => isEvictable(entry, nowMs)))
           .sort(
             (left, right) =>
               Math.min(...left.map((entry) => entry.openedAtMs)) -
@@ -2042,8 +2049,9 @@ export const layerWithOptions = (
             }
             return attempt.ticket;
           }
-          const evictable = yield* Effect.findFirst(idleProcesses(attempt.entries), (group) =>
-            hasNoPendingWork(group),
+          const evictable = yield* Effect.findFirst(
+            idleProcesses(attempt.entries, yield* Clock.currentTimeMillis),
+            (group) => hasNoPendingWork(group),
           ).pipe(Effect.map(Option.getOrUndefined));
           if (evictable !== undefined) {
             yield* releaseProcess(evictable, "Released to make room for another provider session.");
@@ -2075,7 +2083,10 @@ export const layerWithOptions = (
         const host = yield* readHostMemory;
         hostMemory.latest = host;
         if (!SessionAdmission.underMemoryPressure(host)) return;
-        const idle = yield* Effect.filter(idleProcesses(entries), hasNoPendingWork);
+        const idle = yield* Effect.filter(
+          idleProcesses(entries, yield* Clock.currentTimeMillis),
+          hasNoPendingWork,
+        );
         if (idle.length === 0) return;
         yield* Effect.logWarning("orchestration-v2.driver-session.memory-pressure-release", {
           availableMemoryBytes: host?.availableMemoryBytes ?? null,
@@ -3653,6 +3664,7 @@ export const layerWithOptions = (
                   ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
                 >(new Map());
                 const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
+                const openedAtMs = yield* Clock.currentTimeMillis;
                 const entry: LiveSessionEntry = {
                   attachedThreadIds: new Set([input.threadId]),
                   loadedProviderThreadKeyByThread: new Map(),
@@ -3670,10 +3682,10 @@ export const layerWithOptions = (
                   eventSubscribers,
                   requestEventPermit: yield* Semaphore.make(1),
                   scope: sessionScope,
-                  idle: { generation: 0, deadlineMs: 0, fiber: null },
+                  idle: { generation: 0, deadlineMs: 0, activeAtMs: openedAtMs, fiber: null },
                   busyTurns: new Set(),
                   pinnedSinceMs: null,
-                  openedAtMs: yield* Clock.currentTimeMillis,
+                  openedAtMs,
                   idleThreadUnloads: new Map(),
                 };
                 yield* Ref.update(sessions, (current) => {

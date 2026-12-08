@@ -29,6 +29,32 @@ export interface WorkingMember {
   readonly stopping: boolean;
 }
 
+interface WorkingRow extends WorkingMember {
+  readonly requestIds: ReadonlyArray<string>;
+}
+
+/**
+ * One row per member: a message sent while the member works queues behind its run on the same
+ * session, so it is the same work, and Stop ends all of it.
+ */
+export function workingRows(working: ReadonlyArray<WorkingMember>): ReadonlyArray<WorkingRow> {
+  const rows = new Map<string, WorkingRow>();
+  for (const member of working) {
+    const row = rows.get(member.agent.id);
+    rows.set(
+      member.agent.id,
+      row === undefined
+        ? { ...member, requestIds: [member.requestId] }
+        : {
+            ...row,
+            stopping: row.stopping && member.stopping,
+            requestIds: [...row.requestIds, member.requestId],
+          },
+    );
+  }
+  return [...rows.values()];
+}
+
 /**
  * The member's latest step, from its live session: a long run shows what it is doing and that it
  * is still going (the step count grows), not only "is working…".
@@ -70,18 +96,19 @@ export function WorkingMembersBar({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
-  if (working.length === 0) return null;
-  const hidden = expanded ? 0 : Math.max(0, working.length - FOLDED_ROWS);
-  const foldable = working.length > FOLDED_ROWS;
+  const rows = workingRows(working);
+  if (rows.length === 0) return null;
+  const hidden = expanded ? 0 : Math.max(0, rows.length - FOLDED_ROWS);
+  const foldable = rows.length > FOLDED_ROWS;
   return (
     <div className="mb-2">
       <ul
         aria-label={gt("Working now")}
         className={cn("grid gap-1", expanded && "max-h-56 overflow-y-auto")}
       >
-        {working
-          .slice(0, working.length - hidden)
-          .map(({ requestId, agent, isManager, stopping }) => (
+        {rows
+          .slice(0, rows.length - hidden)
+          .map(({ requestId, requestIds, agent, isManager, stopping }) => (
             <li
               key={requestId}
               className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 py-1 ps-1.5 pe-1 text-3xs"
@@ -125,7 +152,9 @@ export function WorkingMembersBar({
                 variant="outline"
                 disabled={stopping}
                 aria-label={gt("Stop {name}", { name: agent.name })}
-                onClick={() => onStop(requestId)}
+                onClick={() => {
+                  for (const id of requestIds) onStop(id);
+                }}
               >
                 <SquareIcon className="size-3 fill-current" />
                 <T>Stop</T>
