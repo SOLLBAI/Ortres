@@ -500,6 +500,35 @@ describe("thread execution presentation", () => {
     ).toBeUndefined();
   });
 
+  it("labels a run whose harness waits for memory before it starts", () => {
+    const openRun = {
+      ...run("run-capacity", 1, "starting"),
+      activeAttemptId: RunAttemptId.make("attempt-capacity"),
+      waitingForCapacity: true as const,
+    };
+    const session = {
+      id: ProviderSessionId.make("session-capacity"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: openRun.providerInstanceId,
+      status: "running" as const,
+      startupPhase: "connecting",
+      cwd: "/repo",
+      model: null,
+      capabilities: {} as never,
+      createdAt: now,
+      updatedAt: now,
+      lastError: null,
+    };
+    const waiting = { ...v2Projection, runs: [openRun], providerSessions: [session] };
+    expect(deriveThreadActivityRun(waiting)?.providerStartingLabel).toBe(
+      "Waiting for memory to start Claude",
+    );
+    const { waitingForCapacity: _, ...admitted } = openRun;
+    expect(deriveThreadActivityRun({ ...waiting, runs: [admitted] })?.providerStartingLabel).toBe(
+      "Connecting to Claude",
+    );
+  });
+
   it("presents a held queue as the stopped run instead of queued work", () => {
     const interrupted = { ...run("run-interrupted", 1, "interrupted"), completedAt: now };
     const held = { ...run("run-held", 2, "queued"), queueHeld: true };

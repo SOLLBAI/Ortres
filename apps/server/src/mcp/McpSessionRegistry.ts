@@ -118,7 +118,8 @@ const providerSessionOf = (record: CredentialRecord) =>
   record.kind === "mcp" ? record.scope.thread.providerSessionId : record.caller.providerSessionId;
 
 interface RegistryState {
-  readonly records: ReadonlyMap<string, CredentialRecord>;
+  /** Mutated in place only inside the ref's update, so resolving a token does not copy every record. */
+  readonly records: Map<string, CredentialRecord>;
 }
 
 export interface McpSessionRegistryOptions {
@@ -277,13 +278,12 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         alive.wallMs > record.expiresAt;
       if (idleMs(record.lastAlive, alive) > livenessWindowMs || absoluteExpired) {
         if (absoluteExpired) return [undefined, { records }] as const;
-        const next = new Map(records);
-        next.set(tokenHash, { ...record, expired: true });
-        return [undefined, { records: next }] as const;
+        records.set(tokenHash, { ...record, expired: true });
+        return [undefined, { records }] as const;
       }
-      const next = new Map(records);
-      next.set(tokenHash, { ...record, lastAlive: alive });
-      return [record as Extract<CredentialRecord, { kind: K }>, { records: next }] as const;
+      // Every MCP call resolves its token; refreshing liveness must stay O(1).
+      records.set(tokenHash, { ...record, lastAlive: alive });
+      return [record as Extract<CredentialRecord, { kind: K }>, { records }] as const;
     });
   });
 

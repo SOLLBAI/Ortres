@@ -366,6 +366,16 @@ export const OpenCodeDriver: ProviderDriver<
               Effect.andThen(cachedMaintenance({ fresh: true })),
             )
           : cachedMaintenance();
+    const gateway = yield* makeOpenCodeGatewaySource(instanceId);
+    // Sessions, text generation and status probes share one pooled 1.x `serve`.
+    const serverOwner = yield* OpenCodeServerOwner.make({
+      binaryPath: effectiveConfig.binaryPath,
+      directory: host.paths.cwd,
+      ...(effectiveConfig.serverPassword ? { serverPassword: effectiveConfig.serverPassword } : {}),
+      environment: processEnv,
+      prepareEnvironment: gateway.forProcess,
+      environmentKey: gateway.processKey,
+    });
     const openCodeV1Adapter = yield* OpenCodeAdapterV2.OpenCodeAdapterV2Driver.create({
       instanceId,
       displayName,
@@ -374,6 +384,7 @@ export const OpenCodeDriver: ProviderDriver<
       enabled,
       config: effectiveConfig,
     }).pipe(
+      Effect.provideService(OpenCodeServerOwner.OpenCodeServerOwner, serverOwner),
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
@@ -384,7 +395,6 @@ export const OpenCodeDriver: ProviderDriver<
           }),
       ),
     );
-    const gateway = yield* makeOpenCodeGatewaySource(instanceId);
     const openCode2Server = yield* OpenCode2Server.make({
       binaryPath: effectiveConfig.binaryPath,
       serverUrl: effectiveConfig.serverUrl,
@@ -480,14 +490,6 @@ export const OpenCodeDriver: ProviderDriver<
           return workspace;
         }).pipe(Effect.scoped),
       );
-    const serverOwner = yield* OpenCodeServerOwner.make({
-      binaryPath: effectiveConfig.binaryPath,
-      directory: host.paths.cwd,
-      ...(effectiveConfig.serverPassword ? { serverPassword: effectiveConfig.serverPassword } : {}),
-      environment: processEnv,
-      prepareEnvironment: gateway.forProcess,
-      environmentKey: gateway.processKey,
-    });
     const textGeneration = selectOpenCodeRuntimeTextGeneration(
       resolveRuntime,
       yield* makeOpenCodeTextGeneration(effectiveConfig).pipe(

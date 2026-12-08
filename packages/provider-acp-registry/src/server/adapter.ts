@@ -199,6 +199,13 @@ function makeAcpRegistryRuntime(
     });
 }
 
+/**
+ * Registry agents verified to run many `session/new` sessions on one connection, so their
+ * sessions share one process per launch config. Empty until an agent is verified: sharing
+ * drops traffic for sessions the agent never named (subagent child sessions).
+ */
+const MULTI_SESSION_ACP_AGENT_IDS: ReadonlySet<string> = new Set();
+
 const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
 ) => initializeResult.agentInfo?.name === "hermes-agent";
@@ -408,6 +415,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           alwaysSetModel: true,
         }),
     mcpOverHttp: useHttpMcpServers,
+    ...(MULTI_SESSION_ACP_AGENT_IDS.has(registryAgentId)
+      ? { supportsMultipleSessionsPerProcess: true }
+      : {}),
     makeRuntime:
       options.makeRuntime ??
       makeAcpRegistryRuntime(runtimeOptions, catalog, isCline ? () => clineThinking : undefined),

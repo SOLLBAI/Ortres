@@ -4968,14 +4968,14 @@ describe("OpenCodeAdapterV2", () => {
       } as unknown as OpencodeClient;
       const unused = (operation: string) => () => Effect.die(`${operation} is not used`);
       const runtime: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
-        startOpenCodeServerProcess: unused("startOpenCodeServerProcess"),
-        connectToOpenCodeServer: () =>
+        startOpenCodeServerProcess: () =>
           Effect.succeed({
             url: "test://opencode",
             version: "test",
-            exitCode: null,
-            external: true,
+            isRunning: Effect.succeed(true),
+            exitCode: Effect.never,
           }),
+        connectToOpenCodeServer: unused("connectToOpenCodeServer"),
         runOpenCodeCommand: unused("runOpenCodeCommand"),
         createOpenCodeSdkClient: () => fakeClient,
         loadOpenCodeInventory: unused("loadOpenCodeInventory"),

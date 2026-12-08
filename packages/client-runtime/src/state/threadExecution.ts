@@ -130,6 +130,8 @@ function providerStartingPhase(phase: string | undefined, provider: string) {
       return msg("Resuming {provider} session", { provider });
     case "connecting":
       return msg("Connecting to {provider}", { provider });
+    case "capacity":
+      return msg("Waiting for memory to start {provider}", { provider });
     default:
       return msg("Starting {provider}", { provider });
   }
@@ -205,7 +207,8 @@ function summarizeThreadRun(
   const session = projection.providerSessions.findLast(
     (candidate) => candidate.providerInstanceId === run.providerInstanceId,
   );
-  const phase = startupPhaseFor(projection, session);
+  // A run waiting for capacity has no session of its own yet; an older session's phase is stale.
+  const phase = run.waitingForCapacity === true ? "capacity" : startupPhaseFor(projection, session);
   return {
     runId: run.id,
     status: run.status,

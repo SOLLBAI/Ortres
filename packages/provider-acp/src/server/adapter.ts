@@ -243,6 +243,8 @@ export interface AcpAdapterV2RuntimeInput {
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  /** Set when sessions share agent processes; the runtime factory passes it to the runtime. */
+  readonly sharedProcesses?: AcpSessionRuntime.AcpSharedProcessPool;
   readonly resumeSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
@@ -488,6 +490,12 @@ export interface AcpAdapterV2Flavor {
       }
     | undefined;
   readonly withRuntimeStartup?: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /**
+   * The agent hosts many `session/new` sessions on one connection, so sessions of one launch
+   * config share an agent process. Off unless the agent is known to handle it: the shared
+   * connection routes by session id, so traffic for child sessions it never named is dropped.
+   */
+  readonly supportsMultipleSessionsPerProcess?: boolean;
   readonly makeRuntime: (
     input: AcpAdapterV2RuntimeInput,
   ) => Effect.Effect<
@@ -1056,7 +1064,7 @@ function negotiatedCapabilities(
   };
 }
 
-interface AcpMcpContext {
+export interface AcpMcpContext {
   readonly servers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -1098,12 +1106,13 @@ const writeAcpMcpCallLauncher = Effect.fn("AcpAdapterV2.writeAcpMcpCallLauncher"
   );
 });
 
-function acpMcpContext(
+export function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
   mcpOverHttp: boolean | undefined,
   deferMcpTools: boolean | undefined,
   callLauncher: string | undefined,
+  sharedProcess = false,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
@@ -1122,7 +1131,14 @@ function acpMcpContext(
         ],
       },
     ],
-    acpServers: [{ type: "acp", name: "t3-code", serverId: "t3-code" }],
+    // A connection shared by several sessions routes `mcp/connect` to the thread's bridge by id.
+    acpServers: [
+      {
+        type: "acp",
+        name: "t3-code",
+        serverId: sharedProcess ? `t3-code:${session.threadId}` : "t3-code",
+      },
+    ],
     httpServers:
       mcpOverHttp === true
         ? [
@@ -2109,11 +2125,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           .read(threadId)
           .pipe(
             Effect.map((session) =>
-              acpMcpContext(session, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
+              acpMcpContext(
+                session,
+                self,
+                flavor.mcpOverHttp,
+                flavor.deferMcpTools,
+                callLauncher,
+                flavor.supportsMultipleSessionsPerProcess === true,
+              ),
             ),
           );
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
+  const sharedProcesses =
+    flavor.supportsMultipleSessionsPerProcess === true
+      ? AcpSessionRuntime.makeSharedProcessPool(`acp:${options.instanceId}`)
+      : undefined;
 
   const readCapabilities = Effect.gen(function* () {
     if (flavor.supportsNativeGoals === undefined) return flavor.capabilities;
@@ -2936,9 +2963,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
-            ...(mcpContext.processEnvironment === undefined
-              ? {}
-              : { processEnvironment: mcpContext.processEnvironment }),
+            // A shared process serves many threads, so the thread's identity and MCP credentials
+            // reach it only through each session's MCP server config, never the process env.
+            ...(sharedProcesses !== undefined
+              ? { sharedProcesses }
+              : mcpContext.processEnvironment === undefined
+                ? {}
+                : { processEnvironment: mcpContext.processEnvironment }),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: flavor.interruptPromptOnCancel ?? false,
             clientCapabilities: {
@@ -11261,6 +11292,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ),
           ),
         };
+        if (sharedProcesses !== undefined) {
+          // Read live: a restart with other launch arguments moves the session to another process.
+          Object.defineProperty(sessionRuntime, "sharedProcessKey", {
+            enumerable: true,
+            get: () => (runtimeScope === undefined ? undefined : runtime.sharedProcessKey),
+          });
+        }
         return sessionRuntime;
       },
       (effect, input) =>

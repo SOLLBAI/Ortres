@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as InferenceGateway from "@t3tools/provider-core/server/inferenceGateway";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
@@ -102,6 +102,10 @@ export interface OpenCodeGatewaySource {
     environment: NodeJS.ProcessEnv,
     mcpSession: McpProviderSessionConfig | undefined,
   ) => Effect.Effect<NodeJS.ProcessEnv>;
+  /** While the scope is open, attributes a shared process's requests by the session id they name. */
+  readonly attributeSessions: (
+    threadOf: (harnessSessionId: string) => ThreadId | undefined,
+  ) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 export const unmanagedOpenCodeGatewaySource: OpenCodeGatewaySource = {
@@ -109,6 +113,7 @@ export const unmanagedOpenCodeGatewaySource: OpenCodeGatewaySource = {
   forProcess: Effect.succeed,
   processKey: Effect.succeed(""),
   forSession: Effect.succeed,
+  attributeSessions: () => Effect.void,
 };
 
 /** Without T3's gateway service (tests, other hosts) OpenCode runs unmanaged. */
@@ -135,6 +140,7 @@ export const makeOpenCodeGatewaySource = Effect.fn("makeOpenCodeGatewaySource")(
         ? withOpenCodeGateway(environment, { server, credential })
         : environment;
     }),
+    attributeSessions: (threadOf) => gateway.attributeSessions(instanceId, threadOf),
   } satisfies OpenCodeGatewaySource;
 });
 

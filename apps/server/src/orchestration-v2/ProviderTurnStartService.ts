@@ -321,7 +321,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
-    const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
+    yield* GitWorkflowService.GitWorkflowService;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     // Optional so orchestration test runtimes need no probe layer; the server always provides it.
     const inferenceServers = yield* Effect.serviceOption(
@@ -567,7 +567,7 @@ export const layer: Layer.Layer<
             } satisfies OrchestrationV2DomainEvent;
           }),
         );
-        const written = yield* eventSink.writeIfRunCurrent({
+        yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
           activeAttemptId: attempt.id,
@@ -1046,12 +1046,41 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      // Shown until the run's next update, which every later writer derives from `run` without it.
+      const markWaitingForCapacity = Effect.gen(function* () {
+        yield* eventSink.writeIfRunCurrent({
+          threadId: projection.thread.id,
+          runId: run.id,
+          activeAttemptId: attempt.id,
+          expectedStatus: "starting",
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+              type: "run.updated",
+              threadId: projection.thread.id,
+              runId: run.id,
+              nodeId: rootNode.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...run, waitingForCapacity: true },
+            },
+          ],
+        });
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not mark the run as waiting for capacity.", {
+            runId: run.id,
+            cause,
+          }),
+        ),
+      );
       const sessionResult = yield* Effect.result(
         providerSessions.open({
           threadId: projection.thread.id,
           providerSessionId,
           modelSelection: run.modelSelection,
           runtimePolicy: resolvedRuntimePolicy,
+          onWaitingForCapacity: markWaitingForCapacity,
           ...(existingSessionProjection === undefined
             ? {}
             : { resumeFromSession: existingSessionProjection }),
