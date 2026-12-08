@@ -1,6 +1,7 @@
 import type {
   EnvironmentId,
   MarketplaceCategory,
+  MarketplaceCredentialField,
   MarketplaceInstallScope,
   MarketplaceInstallation,
   MarketplaceItem,
@@ -68,6 +69,7 @@ export interface MarketplaceInstallDialogState {
   readonly projectIds: string[];
   readonly agentIds: string[];
   readonly credentials: Record<string, string>;
+  readonly clearedCredentialKeys: ReadonlySet<string>;
   readonly error: string | null;
   readonly submitting: boolean;
 }
@@ -79,6 +81,7 @@ export function createInstallDialog(item: MarketplaceItem): MarketplaceInstallDi
     projectIds: [...(item.installation?.projectIds ?? [])],
     agentIds: [...(item.installation?.agentIds ?? [])],
     credentials: {},
+    clearedCredentialKeys: new Set<string>(),
     error: null,
     submitting: false,
   };
@@ -94,11 +97,77 @@ export function setInstallDialogBusy(
   return { ...current, submitting: busy, error };
 }
 
+/**
+ * Returns the credential field keys that are marked required but have no value in the form.
+ * Used to block install/submit until the user fills every required credential.
+ */
+export function missingRequiredCredentials(
+  fields: ReadonlyArray<MarketplaceCredentialField>,
+  credentials: Record<string, string>,
+): ReadonlyArray<string> {
+  return fields
+    .filter((field) => field.required && (credentials[field.key] ?? "").trim() === "")
+    .map((field) => field.key);
+}
+
+/**
+ * A scope is only meaningful with at least one selection: "project" needs a project,
+ * "agent" needs an agent. "global" is always valid.
+ */
+export function hasValidScopeSelection(
+  scope: MarketplaceInstallScope,
+  projectIds: ReadonlyArray<string>,
+  agentIds: ReadonlyArray<string>,
+): boolean {
+  if (scope === "project") return projectIds.length > 0;
+  if (scope === "agent") return agentIds.length > 0;
+  return true;
+}
+
+/**
+ * The credential keys the form should display as already saved. These come from the
+ * installation record; the actual secret values are never sent back to the client.
+ */
+export function configuredCredentialKeysOf(item: MarketplaceItem): ReadonlyArray<string> {
+  return item.installation?.configuredCredentialKeys ?? [];
+}
+
+/**
+ * Toggles a credential key in the cleared set. The server removes a saved secret only
+ * when the form submits with the key in this set.
+ */
+export function toggleClearedCredentialKey(
+  current: MarketplaceInstallDialogState | null,
+  key: string,
+): MarketplaceInstallDialogState | null {
+  if (current === null) return current;
+  const next = new Set(current.clearedCredentialKeys);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  return { ...current, clearedCredentialKeys: next };
+}
+
 export function finishInstallDialog(
   current: MarketplaceInstallDialogState | null,
   itemId: string,
 ): MarketplaceInstallDialogState | null {
   return current !== null && current.item.id === itemId ? null : current;
+}
+
+/**
+ * Whether the install/configure button should be enabled. It is disabled while the
+ * form is submitting, the target is unknown, the user lacks operate permission, or the
+ * form is missing required credentials / scope selections.
+ */
+export function canSubmitInstall(
+  current: MarketplaceInstallDialogState | null,
+  canOperate: boolean,
+  fields: ReadonlyArray<MarketplaceCredentialField>,
+): boolean {
+  if (current === null || !canOperate || current.submitting) return false;
+  if (missingRequiredCredentials(fields, current.credentials).length > 0) return false;
+  if (!hasValidScopeSelection(current.scope, current.projectIds, current.agentIds)) return false;
+  return true;
 }
 
 export function withItemBusy(
