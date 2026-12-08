@@ -318,7 +318,7 @@ export function CreateTeamForm({
                         <span className="block truncate text-3xs text-muted-foreground">
                           {info.detail}
                           {info.skills > 0
-                            ? ` · ${gt("{count} skills", { count: info.skills })}`
+                            ? ` · ${gt("{count, plural, one {{count} skill} other {{count} skills}}", { count: info.skills })}`
                             : ""}
                           {info.mcp > 0 ? ` · ${gt("{count} MCP", { count: info.mcp })}` : ""}
                         </span>
@@ -408,12 +408,15 @@ export function CreateTeamForm({
           ) : problems.includes("missing-deputy") ? (
             gt("Add an AI member to be your manager.")
           ) : (
-            gt("{count} AI members · you lead, {manager} is the manager.", {
-              count: members.length,
-              manager: members.find((member) => member.key === effectiveDeputy)
-                ? describe(members.find((member) => member.key === effectiveDeputy)!).name
-                : "",
-            })
+            gt(
+              "{count, plural, one {{count} AI member} other {{count} AI members}} · you lead, {manager} is the manager.",
+              {
+                count: members.length,
+                manager: members.find((member) => member.key === effectiveDeputy)
+                  ? describe(members.find((member) => member.key === effectiveDeputy)!).name
+                  : "",
+              },
+            )
           )}
         </span>
         <Button size="sm" disabled={problems.length > 0 || submitting} onClick={create}>
