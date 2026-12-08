@@ -1,5 +1,6 @@
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  type EnvironmentId,
   type MarketplaceCredentialField,
   type MarketplaceInstallScope,
   type MarketplaceItem,
@@ -57,6 +58,12 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironments } from "~/state/environments";
 import { useProjects } from "~/state/entities";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { lastUsedProjectKeySchema } from "~/hooks/useHandleNewThread";
+import {
+  AGENTS_WORKSPACE_PROJECT_STORAGE_KEY,
+  resolveAgentsWorkspaceProject,
+} from "~/components/agentsWorkspace/agentsProjectSelection";
 import { AgentAssetsLibrary } from "../settings/AgentAssetsSettings";
 import { usePrimaryEnvironmentId, useEnvironmentProviders } from "~/state/environments";
 import { cn } from "~/lib/utils";
@@ -81,6 +88,7 @@ import {
   marketplaceAgentOptions,
   marketplaceProjectOptions,
   notifyMarketplaceUpdated,
+  resolveMarketplaceEnvironmentId,
   searchSuggestions,
   setInstallDialogBusy,
   statusLabel,
@@ -113,7 +121,22 @@ export function MarketplacePage() {
   const projects = useProjects();
   const providersByEnvironment = useEnvironmentProviders();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const environmentId = primaryEnvironmentId ?? environments[0]?.environmentId ?? null;
+  // Default to the project the Agents page reads, so an install lands where its catalog looks.
+  const [agentsProjectKey] = useLocalStorage(
+    AGENTS_WORKSPACE_PROJECT_STORAGE_KEY,
+    null,
+    lastUsedProjectKeySchema,
+  );
+  const activeProject = resolveAgentsWorkspaceProject(projects, agentsProjectKey);
+  const [chosenEnvironmentId, setChosenEnvironmentId] = useState<EnvironmentId | null>(null);
+  const environmentId = resolveMarketplaceEnvironmentId({
+    machines: environments,
+    chosenEnvironmentId,
+    projectEnvironmentId: activeProject?.environmentId ?? null,
+    primaryEnvironmentId,
+  });
+  const environmentLabel =
+    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   const canOperate = useAtomValue(
     serverEnvironment.installMarketplaceItem.permissionAtom(environmentId),
   );
@@ -153,6 +176,17 @@ export function MarketplacePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busyItemIds, setBusyItemIds] = useState<ReadonlySet<string>>(() => new Set());
   const [installDialog, setInstallDialog] = useState<MarketplaceInstallDialogState | null>(null);
+
+  // The snapshot and any open dialog belong to the previous machine, so switching starts clean.
+  const chooseEnvironment = (next: EnvironmentId) => {
+    if (next === environmentId) return;
+    setChosenEnvironmentId(next);
+    setInstallDialog(null);
+    setSelectedId(null);
+    setSnapshot(null);
+    setError(null);
+    setLoading(true);
+  };
 
   const setItemBusy = (itemId: string, busy: boolean) => {
     setBusyItemIds((current) => withItemBusy(current, itemId, busy));
@@ -335,7 +369,12 @@ export function MarketplacePage() {
         toastManager.add({
           type: "success",
           title: gt("Resource updated"),
-          description: gt("Assignment and configuration were saved."),
+          description:
+            environmentLabel === null
+              ? gt("Assignment and configuration were saved.")
+              : gt("Assignment and configuration were saved on {machine}.", {
+                  machine: environmentLabel,
+                }),
         });
       } else {
         const result = await installCommand({ environmentId, input });
@@ -348,7 +387,13 @@ export function MarketplacePage() {
         toastManager.add({
           type: "success",
           title: gt("Installed"),
-          description: gt("{name} is now available.", { name: item.name }),
+          description:
+            environmentLabel === null
+              ? gt("{name} is now available.", { name: item.name })
+              : gt("{name} is now available on {machine}.", {
+                  name: item.name,
+                  machine: environmentLabel,
+                }),
         });
       }
       setInstallDialog((current) => finishInstallDialog(current, itemId));
@@ -624,6 +669,33 @@ export function MarketplacePage() {
                           ? gt("Resources with a newer catalog version.")
                           : m(MARKETPLACE_CATEGORY_DESCRIPTIONS[category ?? "integration"])}
                   </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted-foreground">
+                    <span>{gt("Installing on")}</span>
+                    {environments.length === 0 ? (
+                      <span className="font-medium text-foreground">
+                        {gt("No machines connected")}
+                      </span>
+                    ) : (
+                      <Select
+                        value={environmentId ?? undefined}
+                        onValueChange={(value) => chooseEnvironment(value as EnvironmentId)}
+                      >
+                        <SelectTrigger size="xs" className="w-52">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {environments.map((environment) => (
+                            <SelectItem
+                              key={environment.environmentId}
+                              value={environment.environmentId}
+                            >
+                              {environment.label}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    )}
+                  </div>
                 </div>
                 <div className="flex w-full flex-col gap-2 md:w-auto md:min-w-96">
                   <div className="relative">
