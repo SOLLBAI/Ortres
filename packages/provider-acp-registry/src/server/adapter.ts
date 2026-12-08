@@ -150,10 +150,26 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   });
 }
 
+/**
+ * The `--thinking` level a runtime launches with, read from the selection of the session that
+ * spawns it. Nothing is remembered on the provider instance, so two threads on one instance can
+ * run at different levels.
+ */
+export function clineThinkingForSelection(
+  selection: ModelSelection | null,
+  defaultThinking: string,
+): string {
+  const raw = selection?.options?.find((option) => option.id === CLINE_THINKING_OPTION_ID)?.value;
+  if (typeof raw !== "string" || raw === "default") return defaultThinking;
+  return CLINE_THINKING_LEVELS.includes(raw as (typeof CLINE_THINKING_LEVELS)[number])
+    ? raw
+    : defaultThinking;
+}
+
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
-  clineThinking?: () => string,
+  clineThinking?: (selection: ModelSelection) => string,
 ) {
   return (
     input: AcpAdapterV2RuntimeInput,
@@ -167,7 +183,7 @@ function makeAcpRegistryRuntime(
       const settings =
         clineThinking === undefined
           ? options.settings
-          : { ...options.settings, thinking: clineThinking() };
+          : { ...options.settings, thinking: clineThinking(input.modelSelection) };
       const resolved = yield* catalog.resolve(settings, input.cwd, options.environment).pipe(
         Effect.mapError(
           (cause) =>
@@ -225,14 +241,8 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     displayName: options.displayName,
   });
   const clineDefaultThinking = options.settings.thinking;
-  let clineThinking = clineDefaultThinking;
-  const readClineThinking = (selection: ModelSelection | null): string => {
-    const raw = selection?.options?.find((option) => option.id === CLINE_THINKING_OPTION_ID)?.value;
-    if (typeof raw !== "string" || raw === "default") return clineDefaultThinking;
-    return CLINE_THINKING_LEVELS.includes(raw as (typeof CLINE_THINKING_LEVELS)[number])
-      ? raw
-      : clineDefaultThinking;
-  };
+  const readClineThinking = (selection: ModelSelection | null): string =>
+    clineThinkingForSelection(selection, clineDefaultThinking);
   const startupKey = isLocalAcpSource(options.settings.source)
     ? `local:${options.instanceId}`
     : registryAgentId;
@@ -339,9 +349,6 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           // `--thinking` is a launch flag, so picking a level restarts the runtime and the
           // generic ACP option loop must not try to send this synthetic id.
           ownedModelOptionIds: [CLINE_THINKING_OPTION_ID],
-          prepareRuntimeSelection: (selection: ModelSelection) => {
-            clineThinking = readClineThinking(selection);
-          },
           selectionRequiresRuntimeRestart: (previous: ModelSelection, next: ModelSelection) =>
             readClineThinking(previous) !== readClineThinking(next),
         }
@@ -421,7 +428,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       : {}),
     makeRuntime:
       options.makeRuntime ??
-      makeAcpRegistryRuntime(runtimeOptions, catalog, isCline ? () => clineThinking : undefined),
+      makeAcpRegistryRuntime(runtimeOptions, catalog, isCline ? readClineThinking : undefined),
     ...(runtimeCoordinator === undefined
       ? {}
       : {

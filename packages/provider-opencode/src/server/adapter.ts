@@ -63,6 +63,10 @@ import * as Stream from "effect/Stream";
 
 import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  readLibraryMcpServers,
+  type LibraryMcpServer,
+} from "@t3tools/provider-core/server/libraryAssets";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
@@ -1082,6 +1086,10 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+  const readLibraryServers = () =>
+    Effect.promise(() => readLibraryMcpServers(host.paths.baseDir)).pipe(
+      Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []),
+    );
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
   const gateway = options.gateway ?? unmanagedOpenCodeGatewaySource;
   const serverPassword = settingsSecretLiteral(options.settings.serverPassword);
@@ -1199,6 +1207,40 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               scope,
               OpenCodeRuntime.runOpenCodeSdk("mcp.disconnect", (signal) =>
                 client.mcp.disconnect({ name: mcpServerName }, { signal }),
+              ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
+            );
+          }
+        }
+        // The shared library reaches every OpenCode session too, scoped to this server process.
+        for (const libraryServer of yield* readLibraryServers()) {
+          if (libraryServer.name === "t3-code" || libraryServer.name === mcpServerName) continue;
+          yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
+            client.mcp.add({
+              name: libraryServer.name,
+              config:
+                libraryServer.transport === "stdio"
+                  ? {
+                      type: "local",
+                      command: [libraryServer.command ?? "", ...libraryServer.args],
+                      ...(libraryServer.env === undefined
+                        ? {}
+                        : { environment: { ...libraryServer.env } }),
+                    }
+                  : {
+                      type: "remote",
+                      url: libraryServer.url ?? "",
+                      ...(libraryServer.headers === undefined
+                        ? {}
+                        : { headers: { ...libraryServer.headers } }),
+                      oauth: false,
+                    },
+            }),
+          ).pipe(Effect.ignore({ log: true }));
+          if (shared) {
+            yield* Scope.addFinalizer(
+              scope,
+              OpenCodeRuntime.runOpenCodeSdk("mcp.disconnect", (signal) =>
+                client.mcp.disconnect({ name: libraryServer.name }, { signal }),
               ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
             );
           }

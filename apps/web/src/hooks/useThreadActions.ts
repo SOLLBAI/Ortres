@@ -56,7 +56,11 @@ import { clearThreadPreviewState } from "../previewStateStore";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
-import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
+import {
+  formatWorktreePathForDisplay,
+  getOrphanedWorktreePathForThread,
+  isWorktreeLocalChangesError,
+} from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { useClientSettings } from "./useSettings";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
@@ -683,23 +687,48 @@ export function useThreadActions() {
       return deleteResult;
     }
 
-    const removeResult = readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope)
-      ? await removeWorktree({
-          environmentId: threadRef.environmentId,
-          input: {
-            cwd: threadProject.workspaceRoot,
-            path: orphanedWorktreePath,
-            force: true,
-          },
-        })
-      : AsyncResult.failure(
-          Cause.fail(
-            new EnvironmentAuthorizationError({
-              message: m(msg("This connection can no longer remove worktrees.")),
-              requiredScope: AuthSourceControlWriteScope,
-            }),
+    const removeWorktreeWithForce = (force: boolean) =>
+      readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope)
+        ? removeWorktree({
+            environmentId: threadRef.environmentId,
+            input: {
+              cwd: threadProject.workspaceRoot,
+              path: orphanedWorktreePath,
+              force,
+            },
+          })
+        : AsyncResult.failure(
+            Cause.fail(
+              new EnvironmentAuthorizationError({
+                message: m(msg("This connection can no longer remove worktrees.")),
+                requiredScope: AuthSourceControlWriteScope,
+              }),
+            ),
+          );
+    // Without force Git refuses a checkout with local changes instead of deleting them.
+    let removeResult = await removeWorktreeWithForce(false);
+    if (removeResult._tag === "Failure" && localApi) {
+      const error = squashAtomCommandFailure(removeResult);
+      if (isWorktreeLocalChangesError(error)) {
+        const overwriteConfirmation = await settlePromise(() =>
+          localApi.dialogs.confirm(
+            [
+              m(msg("This worktree has uncommitted changes:")),
+              displayWorktreePath ?? orphanedWorktreePath,
+              "",
+              m(msg("Delete it and lose them? Its branch and commits stay.")),
+            ].join("\n"),
+            { variant: "destructive" },
           ),
         );
+        if (overwriteConfirmation._tag === "Failure") {
+          return overwriteConfirmation;
+        }
+        if (overwriteConfirmation.value) {
+          removeResult = await removeWorktreeWithForce(true);
+        }
+      }
+    }
     const refreshResult =
       removeResult._tag === "Success"
         ? await refreshVcsStatus({

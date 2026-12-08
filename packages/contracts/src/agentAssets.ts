@@ -16,7 +16,7 @@ export const AgentAssetSkill = Schema.Struct({
   directory: TrimmedNonEmptyString,
   /** Harness or library that owns the folder, for example `Claude Code`. */
   source: TrimmedNonEmptyString,
-  /** `library` assets are shared with every harness; `project` ones live in one project folder. */
+  /** `library` assets are shared from the app library; `project` ones live in one project folder. */
   origin: Schema.optionalKey(AgentAssetOrigin),
 });
 export type AgentAssetSkill = typeof AgentAssetSkill.Type;

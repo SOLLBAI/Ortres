@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - a one-shot CI check; synchronous Node APIs keep it small.
+// Fails when a web catalog key added since the base still holds its English text. Brand names,
+// product names, technical identifiers and placeholder-only labels may stay English.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+const root = NodePath.resolve(import.meta.dirname, "..");
+const catalogDir = NodePath.join(root, "apps/web/src/i18n/translations");
+const baseRef = process.env.I18N_BASE_REF ?? "8cfec9c5";
+const locales = ["de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
+
+// Words that name a product, protocol or role and read the same in every locale.
+const ALLOWED_WORDS = new Set([
+  "ACP",
+  "AI",
+  "Agent",
+  "Amazon",
+  "Android",
+  "Anthropic",
+  "API",
+  "Avatar",
+  "Backend",
+  "CI",
+  "Claude",
+  "Codex",
+  "DevOps",
+  "Electron",
+  "Frontend",
+  "GitHub",
+  "Global",
+  "GPU",
+  "IDE",
+  "Installation",
+  "JSON",
+  "Linux",
+  "M3",
+  "MCP",
+  "macOS",
+  "max",
+  "Metro",
+  "min",
+  "OpenAI",
+  "Playwright",
+  "PM",
+  "PR",
+  "QA",
+  "React",
+  "SKILL",
+  "SSH",
+  "Stripe",
+  "T3",
+  "Tailscale",
+  "Team",
+  "URL",
+  "Windows",
+  "md",
+]);
+
+// Loanwords a locale spells as English does, so equal text there is a translation.
+const SAME_BY_LOCALE: Record<string, ReadonlySet<string>> = {
+  de: new Set([
+    "Agent",
+    "Designer",
+    "Delegation",
+    "Format: {format}",
+    "Global",
+    "Installation",
+    "Manager",
+    "Parallel: {project}",
+    "Status",
+    "Team",
+    "Transport: {transport}",
+    "Version: {version}",
+  ]),
+  fr: new Set([
+    "Agent",
+    "Angle",
+    "Communication",
+    "Designer",
+    "Documentation",
+    "Instructions",
+    "Placement",
+    "Source",
+    "Urgent",
+    "agents",
+    "source",
+  ]),
+  "pt-BR": new Set(["Designer", "Global", "Status"]),
+  es: new Set(["Plan"]),
+  sv: new Set([
+    "Backend Platform Agent",
+    "Designer",
+    "Delegation",
+    "Format: {format}",
+    "Global",
+    "Installation",
+    "Status",
+    "Tag: {tag}",
+    "Transport: {transport}",
+    "Version: {version}",
+  ]),
+};
+
+const readJson = (file: string) =>
+  JSON.parse(NodeFS.readFileSync(file, "utf8")) as Record<string, unknown>;
+const englishWords = (value: unknown) =>
+  JSON.stringify(value)
+    .replace(/\{[^}]*\}/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .match(/[A-Za-z]+/g) ?? [];
+
+const mayStayEnglish = (value: unknown) => {
+  const words = englishWords(value);
+  return words.every((word) => ALLOWED_WORDS.has(word));
+};
+
+const baseCatalog = NodeChildProcess.spawnSync(
+  "git",
+  ["show", `${baseRef}:apps/web/src/i18n/translations/en.json`],
+  { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+);
+if (baseCatalog.status !== 0) {
+  console.error(
+    `Could not read en.json at ${baseRef}. Set I18N_BASE_REF to a ref this checkout has.\n${baseCatalog.stderr}`,
+  );
+  process.exit(1);
+}
+const base: Record<string, unknown> = JSON.parse(baseCatalog.stdout);
+const source = readJson(NodePath.join(catalogDir, "en.json"));
+const newKeys = Object.keys(source).filter((key) => !Object.hasOwn(base, key));
+
+const problems: string[] = [];
+for (const locale of locales) {
+  const catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
+  for (const key of newKeys) {
+    const english = source[key];
+    if (JSON.stringify(catalog[key]) !== JSON.stringify(english)) continue;
+    if (mayStayEnglish(english)) continue;
+    if (typeof english === "string" && SAME_BY_LOCALE[locale]?.has(english)) continue;
+    problems.push(`${locale}.json: ${key} ${JSON.stringify(english)} is still English`);
+  }
+}
+
+if (problems.length > 0) {
+  console.error(problems.join("\n"));
+  console.error(
+    `\n${problems.length} new key(s) are untranslated. Translate them in every locale, or add a brand/technical word to ALLOWED_WORDS in scripts/i18n-new-key-check.ts.`,
+  );
+  process.exitCode = 1;
+} else {
+  const count = newKeys.length;
+  console.log(`All ${count} web keys added since ${baseRef} are translated (or may stay English).`);
+}

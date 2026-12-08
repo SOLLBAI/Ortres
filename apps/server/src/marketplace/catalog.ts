@@ -7,25 +7,19 @@ import type {
 } from "@t3tools/contracts";
 
 const DESKTOP_PLATFORMS = ["macOS", "Windows", "Linux"] as const;
-const MCP_HARNESSES = ["Nexus app library", "MCP-compatible agents"] as const;
-const SKILL_HARNESSES = [
-  "Claude Code",
-  "Codex",
-  "Cursor",
-  "Antigravity",
-  "Nexus app library",
-] as const;
+const MCP_HARNESSES = ["Claude Code", "Codex", "Cursor", "OpenCode", "Muse", "ACP agents"] as const;
+const SKILL_HARNESSES = ["Claude Code"] as const;
 
 const mcpCompatibility = {
   platforms: [...DESKTOP_PLATFORMS],
   harnesses: [...MCP_HARNESSES],
-  notes: "Requires the package runner named by the install command.",
+  notes: "Injected into Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agent sessions.",
 } as const;
 
 const skillCompatibility = {
   platforms: [...DESKTOP_PLATFORMS],
   harnesses: [...SKILL_HARNESSES],
-  notes: "Installed into the shared app skill library and linked into compatible harnesses.",
+  notes: "Installed into the shared app skill library and linked into Claude Code sessions.",
 } as const;
 
 const agentCompatibility = {

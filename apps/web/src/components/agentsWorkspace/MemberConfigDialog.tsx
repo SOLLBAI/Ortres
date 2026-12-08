@@ -30,7 +30,6 @@ import { Textarea } from "../ui/textarea";
 import type { ProviderOption } from "./agentForm";
 import { AvatarPicker } from "./AvatarPicker";
 import { ModelPicker } from "./ModelPicker";
-import { AgentAvatar } from "./WorkspaceChrome";
 import type { TeamMemberEntry, TeamMemberSettings } from "./teamDraft";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 
@@ -206,22 +205,13 @@ function MemberConfigDialogContent({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          \n{" "}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-3 sm:col-span-2">
-              <div className="flex items-center gap-3">
-                <AgentAvatar
-                  name={values.name ?? "Member"}
-                  color={values.color ?? ROLE_COLORS[0]!}
-                  avatar={values.avatar}
-                  size="lg"
-                />
-                <div className="min-w-0">
-                  <p className="text-xs font-medium">{values.name ?? gt("New member")}</p>
-                  <p className="text-3xs text-muted-foreground">
-                    {values.role?.trim() || gt("No role yet")}
-                  </p>
-                </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium">{values.name ?? gt("New member")}</p>
+                <p className="text-3xs text-muted-foreground">
+                  {values.role?.trim() || gt("No role yet")}
+                </p>
               </div>
               <div className="grid gap-1">
                 <span className={LABEL_CLASS}>
@@ -432,7 +422,6 @@ function MemberConfigDialogContent({
               )}
             </div>
           </div>
-          \n{" "}
         </DialogPanel>
         <DialogFooter>
           <Button size="sm" variant="ghost-muted" onClick={() => onOpenChange(false)}>
