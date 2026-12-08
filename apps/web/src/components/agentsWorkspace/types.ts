@@ -269,6 +269,16 @@ export interface WorkspaceGroupRequest {
   readonly attempt?: number;
   /** The models this request has run on, once it was moved to a backup (see stoppedRecovery). */
   readonly triedModels?: ReadonlyArray<string>;
+  /**
+   * The member's own model and session before this request moved it to a backup. The member
+   * returns to them when the request settles, unless the user picked another model meanwhile.
+   */
+  readonly backupFrom?: {
+    readonly instanceId: string;
+    readonly label: string;
+    readonly model: string;
+    readonly threadId?: string;
+  };
   /** The user pressed Stop: the run ends as stopped, without continuing or a take-over. */
   readonly stopRequested?: boolean;
   /** This turn took over a stopped member's work and should hand it on, not do it. */

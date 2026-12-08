@@ -35,6 +35,7 @@ import {
 import { cn } from "~/lib/utils";
 import { isImageAvatar } from "./avatar";
 import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
+import { backupModelBadge } from "./stoppedRecovery";
 import type { ProviderOption } from "./agentForm";
 import { edgeLanes, routeEdge, type Box } from "./workflowEdgeRoute";
 
@@ -116,6 +117,7 @@ function AgentCard({
   childCount,
   dependencies,
   modelLabel,
+  backup,
 }: {
   agent: WorkspaceAgent;
   active: boolean;
@@ -124,6 +126,8 @@ function AgentCard({
   childCount: number;
   dependencies: number;
   modelLabel: string;
+  /** The backup model it runs on now, and its own model to return to after this request. */
+  backup?: { readonly model: string; readonly original: string } | undefined;
   onOpen: () => void;
   onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   onConnectStart: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -224,6 +228,17 @@ function AgentCard({
                 {dependencies}
               </span>
               <span className="truncate">{modelLabel || agentHarnessLabel(agent)}</span>
+              {backup === undefined ? null : (
+                <span
+                  aria-label={gt(
+                    "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
+                    { backup: backup.model, original: backup.original },
+                  )}
+                  className="shrink-0 rounded bg-warning/15 px-1 text-4xs font-medium uppercase tracking-wider text-warning"
+                >
+                  <T>Backup</T>
+                </span>
+              )}
             </span>
             <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/node:opacity-100 group-focus-within/node:opacity-100 pointer-coarse:opacity-100">
               <button
@@ -971,6 +986,7 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                 agent.providerInstanceId,
                 agent.model,
               )}
+              backup={backupModelBadge(view, agent.id)}
               connectSource={connectSource === agent.id}
               onConnectStart={(event) => {
                 event.stopPropagation();

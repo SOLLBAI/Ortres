@@ -275,6 +275,47 @@ describe("session-backed group requests", () => {
     expect(started.agents[0]?.threadId).toBe("thread-1");
   });
 
+  it("returns a member to its own model once the request it recovered on a backup settles", () => {
+    const started = sessionState();
+    const onBackup: AgentsWorkspaceState = {
+      ...started,
+      agents: started.agents.map((candidate) => ({
+        ...candidate,
+        providerInstanceId: "codex",
+        providerLabel: "Codex",
+        model: "gpt-5",
+        threadId: "thread-backup",
+      })),
+      groupRequests: (started.groupRequests ?? []).map((request) => ({
+        ...request,
+        triedModels: ["kilo\u0000opus", "codex\u0000gpt-5"],
+        backupFrom: {
+          instanceId: "kilo",
+          label: "Kilo",
+          model: "opus",
+          threadId: "thread-1",
+        },
+        threadId: "thread-backup",
+      })),
+    };
+    const settled = settleGroupRequest(onBackup, {
+      requestId: "req-1",
+      succeeded: true,
+      text: "Done",
+      at: LATER,
+      newId: () => "final-1",
+    });
+    expect(settled.agents[0]).toMatchObject({
+      providerInstanceId: "kilo",
+      providerLabel: "Kilo",
+      model: "opus",
+      threadId: "thread-1",
+    });
+    expect(settled.agents[0]?.pastSessions?.map((session) => session.threadId)).toEqual([
+      "thread-backup",
+    ]);
+  });
+
   it("is not finished by the simulation: no fake progress and no echoed answer", () => {
     let current = sessionState();
     for (let index = 0; index < 40; index += 1) {

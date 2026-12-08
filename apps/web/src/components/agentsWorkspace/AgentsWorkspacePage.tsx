@@ -53,6 +53,7 @@ import {
   resolveAgentsWorkspaceProject,
 } from "./agentsProjectSelection";
 import { modelLabelForSlug } from "./agentModelLabels";
+import { backupModelBadge } from "./stoppedRecovery";
 import { canChangeAgentModel } from "./agentModelLock";
 import { TeamSessionPane } from "./TeamSessionPane";
 import { useSessionOpening } from "./useSessionOpening";
@@ -925,6 +926,7 @@ function AgentsWorkspaceLayout({
                   )}
                   models={sessionModel?.models ?? []}
                   modelLocked={readOnly || (sessionModel?.locked ?? false)}
+                  backup={backupModelBadge(state, viewedSession.id)}
                   onModelChange={(model) =>
                     readOnly
                       ? { changed: false, reason: "busy" }

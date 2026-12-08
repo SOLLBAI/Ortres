@@ -14,7 +14,7 @@ import {
   runQueueOps,
   type QueueOp,
 } from "./taskQueue";
-import type { RunFailure } from "./stoppedRecovery";
+import { releaseBackupModel, type RunFailure } from "./stoppedRecovery";
 import { retireSession } from "./retiredSessions";
 import { isGroupDeleted } from "./teamDeletion";
 import {
@@ -1710,11 +1710,15 @@ export function settleGroupRequest(
         };
       }
       if (candidate.id !== request.agentId) return candidate;
-      const settled = {
-        ...candidate,
-        status,
-        progress: input.succeeded ? 100 : candidate.progress,
-      };
+      const settled = releaseBackupModel(
+        {
+          ...candidate,
+          status,
+          progress: input.succeeded ? 100 : candidate.progress,
+        },
+        request,
+        input.at,
+      );
       // Even a workflow the deputy drew itself is told back on its next turn: what was applied
       // can differ from what it wrote (a node for the user dropped, labels and new prompts).
       return settled;
