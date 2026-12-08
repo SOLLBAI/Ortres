@@ -149,6 +149,23 @@ function parseCredentials(input: ReadonlyArray<{ readonly key: string; readonly 
   return values;
 }
 
+/**
+ * Split the configure input into values to set and keys to clear. A credential submitted
+ * with an empty value means "remove the saved secret for this key", not "leave it alone".
+ */
+function splitConfigureCredentials(
+  input: ReadonlyArray<{ readonly key: string; readonly value: string }>,
+) {
+  const set: Record<string, string> = {};
+  const clear = new Set<string>();
+  for (const entry of input) {
+    const value = entry.value.trim();
+    if (value === "") clear.add(entry.key);
+    else set[entry.key] = value;
+  }
+  return { set, clear };
+}
+
 type JsonFileRead =
   | { readonly kind: "missing" }
   | { readonly kind: "invalid"; readonly reason: string }
@@ -1044,17 +1061,19 @@ const make = (options: ManagerOptions = {}) =>
         let tools: StoredInstallation["tools"] = [];
 
         if (item.category === "integration") {
-          const token = credentials.token;
-          if (token !== undefined) {
-            const checked = yield* runIntegrationTest(item, token);
-            yield* saveSecret(item.id, credentials);
-            health = "connected";
-            healthMessage = checked.message;
-            accountLabel = checked.accountLabel;
-          } else {
-            health = "needs-setup";
-            healthMessage = "Add a credential to connect this integration.";
+          const required = item.integration?.credentials.filter((field) => field.required) ?? [];
+          const missing = required.filter((field) => credentials[field.key] === undefined);
+          if (missing.length > 0) {
+            return yield* new MarketplaceError({
+              detail: `Missing required credential: ${missing.map((field) => field.label).join(", ")}.`,
+            });
           }
+          const token = credentials.token;
+          const checked = yield* runIntegrationTest(item, token);
+          yield* saveSecret(item.id, credentials);
+          health = "connected";
+          healthMessage = checked.message;
+          accountLabel = checked.accountLabel;
         }
 
         if (item.category === "mcp") {
@@ -1062,20 +1081,19 @@ const make = (options: ManagerOptions = {}) =>
           // without env and leaving a previously connected server broken.
           const storedSecret = yield* readSecret(item.id);
           credentials = storedSecret === null ? credentials : { ...storedSecret, ...credentials };
+          const required = item.mcp?.requiredEnv.filter((field) => field.required) ?? [];
+          const missing = required.filter((field) => credentials[field.key] === undefined);
+          if (missing.length > 0) {
+            return yield* new MarketplaceError({
+              detail: `Missing required credential: ${missing.map((field) => field.label).join(", ")}.`,
+            });
+          }
           if (Object.keys(credentials).length > 0) {
             yield* saveSecret(item.id, credentials);
           }
           yield* withLibraryWrite(() => writeMcpServer(item, credentials, true));
-          const missing = item.mcp?.requiredEnv.filter(
-            (field) => field.required && credentials[field.key] === undefined,
-          );
-          if ((missing?.length ?? 0) > 0) {
-            health = "needs-setup";
-            healthMessage = `Missing ${missing?.map((field) => field.label).join(", ")}.`;
-          } else {
-            health = "ready";
-            healthMessage = "Configuration saved. Test the server to discover tools.";
-          }
+          health = "ready";
+          healthMessage = "Configuration saved. Test the server to discover tools.";
         }
 
         if (item.category === "skill") {
@@ -1122,27 +1140,35 @@ const make = (options: ManagerOptions = {}) =>
             detail: "Install this resource before configuring it.",
           });
         }
-        const provided = parseCredentials(input.credentials);
+        const { set, clear } = splitConfigureCredentials(input.credentials);
         const storedSecret = yield* readSecret(item.id);
-        const credentials =
-          storedSecret === null ? { ...provided } : { ...storedSecret, ...provided };
+        const baseSecret = storedSecret === null ? {} : { ...storedSecret };
+        for (const key of clear) delete baseSecret[key];
+        const credentials = { ...baseSecret, ...set };
         let health = current.health;
         let healthMessage = current.healthMessage;
         let accountLabel = current.accountLabel;
         let lastCheckedAt = current.lastCheckedAt;
 
         if (item.category === "integration") {
-          if (provided.token === undefined) {
+          const token = set.token;
+          if (token === undefined && clear.has("token") === false) {
             return yield* new MarketplaceError({
               detail: "Enter a new credential to reconnect this integration.",
             });
           }
-          const checked = yield* runIntegrationTest(item, provided.token);
+          if (token !== undefined) {
+            const checked = yield* runIntegrationTest(item, token);
+            health = "connected";
+            healthMessage = checked.message;
+            accountLabel = checked.accountLabel;
+            lastCheckedAt = nowIso();
+          } else if (clear.has("token")) {
+            health = "needs-setup";
+            healthMessage = "Add a credential to connect this integration.";
+            accountLabel = null;
+          }
           yield* saveSecret(item.id, credentials);
-          health = "connected";
-          healthMessage = checked.message;
-          accountLabel = checked.accountLabel;
-          lastCheckedAt = nowIso();
         } else if (item.category === "mcp") {
           yield* saveSecret(item.id, credentials);
           yield* withLibraryWrite(() => writeMcpServer(item, credentials, current.enabled));
@@ -1193,6 +1219,16 @@ const make = (options: ManagerOptions = {}) =>
         const current = yield* readInstallation(input.itemId);
         if (current === undefined) {
           return yield* new MarketplaceError({ detail: "This resource is not installed." });
+        }
+        if (input.scope === "project" && input.projectIds.length === 0) {
+          return yield* new MarketplaceError({
+            detail: "Select at least one project for this scope.",
+          });
+        }
+        if (input.scope === "agent" && input.agentIds.length === 0) {
+          return yield* new MarketplaceError({
+            detail: "Select at least one agent for this scope.",
+          });
         }
         return yield* saveUpdatedState(input.itemId, (stored) =>
           stored === undefined
