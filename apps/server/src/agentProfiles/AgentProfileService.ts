@@ -69,6 +69,7 @@ interface PublishedSnapshot {
   readonly seq: number;
   readonly snapshot: AgentProfileSnapshot;
   readonly retired: ReadonlySet<string>;
+  readonly retiredCorrupt: boolean;
   /** Profile and issue files, the count the cap applies to. */
   readonly fileCount: number;
 }
@@ -145,16 +146,16 @@ const fileSize = (filePath: string): number | null => {
 
 const readRetiredIds = Effect.fn(function* (directory: string) {
   const raw = readThemeFileGuarded(`${directory}/${RETIRED_IDS_FILE}`, MAX_RETIRED_IDS_BYTES);
-  if (raw === null || raw.trim() === "") return new Set<string>();
+  if (raw === null || raw.trim() === "") return { retired: new Set<string>(), corrupt: false };
   const decoded = decodeRetiredIdsExit(raw);
   if (decoded._tag === "Failure") {
     yield* Effect.logWarning("ignoring unreadable retired agent profile ids", {
       path: `${directory}/${RETIRED_IDS_FILE}`,
       detail: Cause.pretty(decoded.cause),
     });
-    return new Set<string>();
+    return { retired: new Set<string>(), corrupt: true };
   }
-  return new Set(decoded.value);
+  return { retired: new Set(decoded.value), corrupt: false };
 });
 
 const readAgentProfiles = Effect.fn(function* (
@@ -165,7 +166,7 @@ const readAgentProfiles = Effect.fn(function* (
   const entries = yield* Effect.catch(fs.readDirectory(directory), (error) =>
     Effect.as(error.reason._tag === "NotFound" ? onPathMissing : Effect.void, []),
   );
-  const retired = yield* readRetiredIds(directory);
+  const { retired, corrupt: retiredCorrupt } = yield* readRetiredIds(directory);
   const profiles: Array<StoredAgentProfile> = [];
   const issues: Array<AgentProfileIssue> = [];
   let fileCount = 0;
@@ -215,6 +216,7 @@ const readAgentProfiles = Effect.fn(function* (
   return {
     snapshot: { profiles, issues, directory },
     retired,
+    retiredCorrupt,
     fileCount: Math.min(fileCount, AGENT_PROFILE_MAX_COUNT),
   };
 });
@@ -243,6 +245,7 @@ const make = Effect.gen(function* () {
     seq: 0,
     snapshot: { profiles: [], issues: [], directory: agentProfilesDir },
     retired: new Set(),
+    retiredCorrupt: false,
     fileCount: 0,
   });
   const pathMissing = yield* Ref.make(false);
@@ -254,20 +257,49 @@ const make = Effect.gen(function* () {
 
   const refresh = refreshSemaphore.withPermits(1)(
     Effect.gen(function* () {
+      const previous = yield* Ref.get(published);
       const read = yield* readAgentProfiles(agentProfilesDir, Ref.set(pathMissing, true)).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
       );
+      // Detect profiles whose files were deleted outside the service (manual file delete,
+      // OS cleanup, etc.). Their ids must be retired so a later create cannot reuse them.
+      const previouslyKnown = new Set<string>([
+        ...previous.snapshot.profiles.map((profile) => profile.id),
+        ...previous.snapshot.issues.map((issue) => issue.id),
+      ]);
+      const currentlyKnown = new Set<string>([
+        ...read.snapshot.profiles.map((profile) => profile.id),
+        ...read.snapshot.issues.map((issue) => issue.id),
+      ]);
+      const manuallyDeleted = [...previouslyKnown].filter(
+        (id) => !currentlyKnown.has(id) && !read.retired.has(id),
+      );
+      let retired = read.retired;
+      if (manuallyDeleted.length > 0 && !read.retiredCorrupt) {
+        const updatedRetired = new Set([...retired, ...manuallyDeleted]);
+        const contents = yield* encodeRetiredIds([...updatedRetired].toSorted()).pipe(
+          Effect.mapError(unavailable()),
+        );
+        yield* writeAtomically(`${agentProfilesDir}/${RETIRED_IDS_FILE}`, contents).pipe(
+          Effect.mapError(unavailable()),
+        );
+        retired = updatedRetired;
+      }
       const [changed, next] = yield* Ref.modify(
         published,
         (previous): readonly [readonly [boolean, PublishedSnapshot], PublishedSnapshot] => {
           if (
             Equal.equals(previous.snapshot, read.snapshot) &&
-            sameIds(previous.retired, read.retired) &&
+            sameIds(previous.retired, retired) &&
             previous.fileCount === read.fileCount
           ) {
             return [[false, previous], previous];
           }
-          const updated: PublishedSnapshot = { seq: previous.seq + 1, ...read };
+          const updated: PublishedSnapshot = {
+            seq: previous.seq + 1,
+            ...read,
+            retired,
+          };
           return [[true, updated], updated];
         },
       );
@@ -437,14 +469,25 @@ const make = Effect.gen(function* () {
         if (stored !== undefined && stored.file.archivedAt === null) {
           return yield* new AgentProfileError({ reason: "not-archived", profileId: id });
         }
-        // Retire the id first, so a failed removal never frees it for reuse.
+        // Retire the id first, so a failed removal never frees it for reuse. Preserve a
+        // corrupt retired list on disk instead of wiping it: the bytes may be recoverable.
         if (!retired.has(id)) {
-          const contents = yield* encodeRetiredIds([...retired, id].toSorted()).pipe(
-            Effect.mapError(unavailable(id)),
+          const retiredRaw = readThemeFileGuarded(
+            `${agentProfilesDir}/${RETIRED_IDS_FILE}`,
+            MAX_RETIRED_IDS_BYTES,
           );
-          yield* writeAtomically(`${agentProfilesDir}/${RETIRED_IDS_FILE}`, contents).pipe(
-            Effect.mapError(unavailable(id)),
-          );
+          const corrupt =
+            retiredRaw !== null &&
+            retiredRaw.trim() !== "" &&
+            decodeRetiredIdsExit(retiredRaw)._tag === "Failure";
+          if (!corrupt) {
+            const contents = yield* encodeRetiredIds([...retired, id].toSorted()).pipe(
+              Effect.mapError(unavailable(id)),
+            );
+            yield* writeAtomically(`${agentProfilesDir}/${RETIRED_IDS_FILE}`, contents).pipe(
+              Effect.mapError(unavailable(id)),
+            );
+          }
         }
         yield* fs.remove(pathFor(id), { force: true }).pipe(Effect.mapError(unavailable(id)));
         yield* refresh;
@@ -488,7 +531,9 @@ const make = Effect.gen(function* () {
       return Stream.unwrap(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(changes);
-          const current = yield* refresh;
+          // Read the already-published snapshot instead of rescanning the folder
+          // synchronously, which would block the stream on a large profile directory.
+          const current = yield* Ref.get(published);
           return Stream.concat(
             Stream.make(current.snapshot),
             Stream.fromSubscription(subscription).pipe(
