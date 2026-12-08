@@ -12,7 +12,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { AcpRegistrySettings } from "../settings.ts";
+import { AcpRegistrySettings, isLocalAcpSource } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
@@ -368,13 +368,12 @@ function baseSnapshot(
     readonly probeError?: AcpRegistryOperationError;
   },
 ): ServerProvider {
-  const iconUrl =
-    input.settings.source === "local"
-      ? null
-      : (resolveOfficialAcpRegistryIconUrl(input.probe?.probe.icon) ??
-        officialAcpRegistryIconUrlForAgentId(input.settings.agentId));
+  const iconUrl = isLocalAcpSource(input.settings.source)
+    ? null
+    : (resolveOfficialAcpRegistryIconUrl(input.probe?.probe.icon) ??
+      officialAcpRegistryIconUrlForAgentId(input.settings.agentId));
   const clineThinking = isClineAcpRegistryAgent({
-    agentId: input.settings.source === "local" ? "" : input.settings.agentId,
+    agentId: isLocalAcpSource(input.settings.source) ? "" : input.settings.agentId,
     command: input.settings.commandPath,
     args: input.settings.commandArgs,
     displayName: input.displayName,
@@ -401,7 +400,7 @@ function baseSnapshot(
         input.installed &&
         (input.probe
           ? input.probe.probe.authMethods.length > 0
-          : input.settings.source === "local"
+          : isLocalAcpSource(input.settings.source)
             ? (input.probeError?.authMethods?.length ?? 0) > 0
             : input.settings.agentId.length > 0),
     },
@@ -567,10 +566,9 @@ export function buildCheckedAcpRegistrySnapshot(
       ? { documentationUrl: input.inspection.documentationUrl }
       : {}),
     installed: readiness.installed,
-    version:
-      input.settings.source === "local"
-        ? (input.probe?.probe.agentVersion ?? readiness.version)
-        : readiness.version,
+    version: isLocalAcpSource(input.settings.source)
+      ? (input.probe?.probe.agentVersion ?? readiness.version)
+      : readiness.version,
     // Failed discovery is a warning: an installed agent may still run real turns.
     status: probeFailed ? "warning" : readiness.status,
     auth: input.probe
@@ -755,7 +753,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     };
     const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
     const clineThinking = isClineAcpRegistryAgent({
-      agentId: effectiveConfig.source === "local" ? "" : effectiveConfig.agentId,
+      agentId: isLocalAcpSource(effectiveConfig.source) ? "" : effectiveConfig.agentId,
       command: effectiveConfig.commandPath,
       args: effectiveConfig.commandArgs,
       displayName,
@@ -940,7 +938,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         isAcpRegistryCacheValid(
           cached,
           baseSnapshot.version,
-          effectiveConfig.source === "local",
+          isLocalAcpSource(effectiveConfig.source),
           now,
         )
       ) {
@@ -952,7 +950,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       const remember = Effect.fn("AcpRegistryDriver.rememberEnrichment")(function* (
         enriched: ServerProvider,
       ) {
-        if (effectiveConfig.source === "local" && enriched.status === "ready") {
+        if (isLocalAcpSource(effectiveConfig.source) && enriched.status === "ready") {
           yield* Ref.set(reportedLocalVersion, enriched.version);
         }
         if (enriched.status === "ready") {
@@ -1015,7 +1013,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         const publishEnrichment = (
           Option.isSome(runtimeCoordinator)
             ? runtimeCoordinator.value.runBackgroundProbe(
-                effectiveConfig.source === "local"
+                isLocalAcpSource(effectiveConfig.source)
                   ? `local:${instanceId}`
                   : effectiveConfig.agentId,
                 enrichment,

@@ -158,6 +158,10 @@ export function resourceMonitorExecutableName(platform: typeof BuildPlatform.Typ
   return platform === "win" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 }
 
+export function agentHostExecutableName(platform: typeof BuildPlatform.Type): string {
+  return platform === "win" ? "m3-agent-host.exe" : "m3-agent-host";
+}
+
 const PLATFORM_CONFIG: Record<typeof BuildPlatform.Type, PlatformConfig> = {
   mac: {
     cliFlag: "--mac",
@@ -989,6 +993,9 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz.sha256",
   "!apps/desktop/prod-resources/remote-runtime",
   "!apps/desktop/prod-resources/remote-runtime/**/*",
+  // Shipped as an extra resource; keep the ~10 MB binary out of app.asar.
+  "!apps/desktop/prod-resources/agent-host",
+  "!apps/desktop/prod-resources/agent-host/**/*",
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
 ] as const;
@@ -1095,6 +1102,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
+  },
+  {
+    from: "apps/desktop/prod-resources/agent-host",
+    to: "agent-host",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2302,19 +2313,29 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
   }
 });
 
-export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (input: {
+interface NativeBinaryStageInput {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
   readonly platform: typeof BuildPlatform.Type;
   readonly arch: typeof BuildArch.Type;
   readonly verbose: boolean;
-}) {
+}
+
+/** Build (or reuse) a `native/<crate>` Rust binary and stage it under `resources/<crate>/`. */
+const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
+  input: NativeBinaryStageInput & {
+    readonly crate: string;
+    readonly executableName: string;
+    readonly label: string;
+    readonly reuseEnv: string;
+  },
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, "native/resource-monitor/Cargo.toml");
-  const executableName = resourceMonitorExecutableName(input.platform);
+  const manifestPath = path.join(input.repoRoot, `native/${input.crate}/Cargo.toml`);
+  const executableName = input.executableName;
   const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
-  const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
+  const reuseResourceMonitor = yield* Config.Boolean(input.reuseEnv).pipe(
     Config.withDefault(false),
   );
   const builtBinaries: string[] = [];
@@ -2336,7 +2357,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
           shell: spawnCommand.shell,
         }),
         {
-          label: `cargo build resource monitor (${rustTarget})`,
+          label: `cargo build ${input.label} (${rustTarget})`,
           verbose: input.verbose,
         },
       );
@@ -2344,7 +2365,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 
     const binaryPath = path.join(
       input.repoRoot,
-      "native/resource-monitor/target",
+      `native/${input.crate}/target`,
       rustTarget,
       "release",
       executableName,
@@ -2358,12 +2379,12 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
       });
     }
     if (reuseResourceMonitor) {
-      yield* Effect.log(`[desktop-artifact] Reusing cached resource monitor (${rustTarget}).`);
+      yield* Effect.log(`[desktop-artifact] Reusing cached ${input.label} (${rustTarget}).`);
     }
     builtBinaries.push(binaryPath);
   }
 
-  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
+  const destinationDirectory = path.join(input.stageResourcesDir, input.crate);
   const destinationPath = path.join(destinationDirectory, executableName);
   yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
   yield* fs.makeDirectory(destinationDirectory, { recursive: true });
@@ -2374,7 +2395,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
     yield* runCommand(
       ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
       {
-        label: "lipo resource monitor universal binary",
+        label: `lipo ${input.label} universal binary`,
         verbose: input.verbose,
       },
     );
@@ -2383,6 +2404,31 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   if (input.platform !== "win") {
     yield* fs.chmod(destinationPath, 0o755);
   }
+});
+
+export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (
+  input: NativeBinaryStageInput,
+) {
+  yield* stageNativeBinary({
+    ...input,
+    crate: "resource-monitor",
+    executableName: resourceMonitorExecutableName(input.platform),
+    label: "resource monitor",
+    reuseEnv: "T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR",
+  });
+});
+
+/** The native multi-session ACP agent host, resolved by the `m3-native` provider flavor. */
+export const stageAgentHost = Effect.fn("stageAgentHost")(function* (
+  input: NativeBinaryStageInput,
+) {
+  yield* stageNativeBinary({
+    ...input,
+    crate: "agent-host",
+    executableName: agentHostExecutableName(input.platform),
+    label: "agent host",
+    reuseEnv: "T3CODE_DESKTOP_REUSE_AGENT_HOST",
+  });
 });
 
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
@@ -3796,6 +3842,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
   yield* stageResourceMonitor({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageAgentHost({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,

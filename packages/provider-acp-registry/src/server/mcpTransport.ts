@@ -14,6 +14,10 @@ const COMMAND_CODE_ENTRY_POINTS = [
  * executable path splits at the space.
  */
 export function prefersHttpMcpTransport(settings: AcpRegistrySettings): boolean {
+  // The native agent host only connects to HTTP MCP servers (rmcp streamable HTTP).
+  if (settings.source === "m3-native") {
+    return true;
+  }
   if (settings.source !== "local") {
     return false;
   }

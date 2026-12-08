@@ -7,7 +7,7 @@ export type AcpRegistryDistributionPreference = typeof AcpRegistryDistributionPr
 
 export const AcpRegistrySettings = makeProviderSettingsSchema(
   {
-    source: Schema.Literals(["registry", "local"]).pipe(
+    source: Schema.Literals(["registry", "local", "m3-native"]).pipe(
       Schema.withDecodingDefault(Effect.succeed("registry")),
       Schema.annotateKey({
         title: "ACP source",
@@ -16,6 +16,7 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
           options: [
             { value: "registry", label: "ACP Registry" },
             { value: "local", label: "Local command" },
+            { value: "m3-native", label: "M3 Native (bundled agent host)" },
           ],
         },
       }),
@@ -88,3 +89,11 @@ export const AcpRegistrySettings = makeProviderSettingsSchema(
   },
 );
 export type AcpRegistrySettings = typeof AcpRegistrySettings.Type;
+
+/**
+ * Sources that launch a fixed executable instead of an ACP Registry agent: a user-configured
+ * command (`local`) or the bundled native agent host (`m3-native`).
+ */
+export function isLocalAcpSource(source: AcpRegistrySettings["source"]): boolean {
+  return source !== "registry";
+}
