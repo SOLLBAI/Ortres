@@ -146,3 +146,44 @@ it("keeps the previous model when the agent starts working mid-pick", async () =
     .element(page.getByText("Model can only be changed while this agent is idle."))
     .toBeVisible();
 });
+
+it("puts the model picker under the Team chat button, not in the header", async () => {
+  await using _screen = await render(
+    <TeamSessionPane
+      agent={agent}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus"]}
+      modelLocked={false}
+      onModelChange={() => ({ changed: true })}
+    />,
+  );
+  const teamChat = page.getByRole("button", { name: "Team chat" });
+  const picker = page.getByRole("combobox", { name: "Model" });
+  await expect.element(picker).toBeVisible();
+  const teamChatBottom = teamChat.element().getBoundingClientRect().bottom;
+  expect(picker.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(teamChatBottom);
+});
+it("names a member's model the way the picker does instead of showing the raw slug", async () => {
+  await using _screen = await render(
+    <TeamSessionPane
+      agent={{ ...agent, model: "11/deepseek/deepseek-v4.1-flash-1017-free" }}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={[
+        {
+          slug: "11/deepseek/deepseek-v4.1-flash-1017-free",
+          name: "Tokenrouter1/deepseek/deepseek-v4.1-flash-1017-free",
+          isCustom: false,
+        },
+      ]}
+      modelLocked={false}
+      onModelChange={() => ({ changed: true })}
+    />,
+  );
+  await expect
+    .element(page.getByText("Tokenrouter1/deepseek/deepseek-v4.1-flash-1017-free"))
+    .toBeVisible();
+});

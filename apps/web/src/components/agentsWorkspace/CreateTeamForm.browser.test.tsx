@@ -70,6 +70,21 @@ it("keeps the add-member controls inside the Members section, after the list and
   expect(document.body.textContent).not.toContain("Add an existing agent or a harness below");
 });
 
+it("shows an existing agent's provider name rather than its stale harness label", async () => {
+  await page.viewport(720, 1100);
+  const cline = {
+    ...createAgent({ name: "Agent A Test", role: "Project Manager" }),
+    providerLabel: "Cline",
+    harness: "ACP",
+  };
+  await using _screen = await renderForm([cline]);
+
+  await userEvent.click(page.getByRole("checkbox", { name: /Agent A Test/ }));
+
+  await expect.element(page.getByText(/Project Manager · Cline/).first()).toBeVisible();
+  await expect.element(page.getByText(/Project Manager · ACP/)).not.toBeInTheDocument();
+});
+
 it("adds a harness with Enter and lists it above the add controls", async () => {
   await page.viewport(720, 1100);
   await using _screen = await renderForm([]);
