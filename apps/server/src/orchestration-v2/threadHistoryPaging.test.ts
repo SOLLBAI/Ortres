@@ -308,6 +308,31 @@ describe("threadHistoryPaging", () => {
     );
   });
 
+  it("sends a team member's session from its latest rows, not whole turns", () => {
+    const turn = Array.from({ length: 180 }, (_, index) => makeRow(index));
+    turn[0] = {
+      ...turn[0]!,
+      item: {
+        ...turn[0]!.item,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        messageId: MessageId.make("hand-off"),
+        text: "Fix the issue",
+        attachments: [],
+      },
+    } as OrchestrationV2ProjectedTurnItem;
+    const chat = makeProjection(turn);
+    const member = { ...chat, thread: { ...chat.thread, tags: ["agents-team-session"] } };
+
+    const whole = buildBoundedThreadProjection({ projection: chat, snapshotSequence: 1 });
+    expect(whole.projection.visibleTurnItems).toHaveLength(180);
+    const latest = buildBoundedThreadProjection({ projection: member, snapshotSequence: 1 });
+    expect(latest.projection.visibleTurnItems).toHaveLength(THREAD_HISTORY_PAGE_POLICY.maxItems);
+    expect(latest.hasMoreHistory).toBe(true);
+  });
+
   it("keeps background turns with user turns, with main's 150-turn fan-out ceiling", () => {
     const items = Array.from({ length: 161 }, (_, turn) => {
       const row = makeRow(turn * 2);
