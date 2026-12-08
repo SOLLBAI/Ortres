@@ -724,6 +724,10 @@ describe("sessionTurnOutcome", () => {
     expect(fresh?.sessionRosterKey).toBeUndefined();
     expect(fresh?.sessionTagged).toBeUndefined();
     expect(fresh?.worktreeRemoved).toBeUndefined();
+    // The session it left is kept, with what it was doing there, to archive once idle.
+    expect(fresh?.pastSessions).toEqual([
+      { threadId: "old", task: known.agents[0]!.currentTask, endedAt: AT },
+    ]);
     const same = startGroupRequest(known, {
       groupId: "team",
       agentId: "backend",
@@ -733,6 +737,7 @@ describe("sessionTurnOutcome", () => {
       threadId: "old",
     }).agents[0];
     expect(same).toMatchObject({ threadId: "old", sessionRosterKey: "key", sessionTagged: true });
+    expect(same?.pastSessions).toBeUndefined();
   });
 
   it("reads the run's team_handoff tool calls, whatever the harness calls the tool", () => {

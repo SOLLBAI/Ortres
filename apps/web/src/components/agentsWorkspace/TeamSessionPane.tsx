@@ -4,7 +4,14 @@ import { shouldShowLoadEarlierControl } from "@t3tools/client-runtime/state/thre
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
-import { ArrowLeftIcon, EyeIcon, MessagesSquareIcon, SquareIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ChevronDownIcon,
+  EyeIcon,
+  HistoryIcon,
+  MessagesSquareIcon,
+  SquareIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { useThreadHistory, useThreadProjection } from "~/state/entities";
@@ -13,12 +20,14 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import type { MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuItemDetail, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import type { AgentModelChange } from "./agentModelLock";
 import { modelOptionTriggerLabel } from "./agentModelLabels";
 import type { AgentModelOption } from "./agentForm";
 import { MemberRequests } from "./MemberRequests";
 import { ModelPicker } from "./ModelPicker";
-import type { AgentStatus } from "./types";
+import { pastSessionsNewestFirst } from "./retiredSessions";
+import type { AgentStatus, WorkspacePastSession } from "./types";
 import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
 
 /**
@@ -38,6 +47,24 @@ function sessionModelLabel(models: ReadonlyArray<AgentModelOption | string>, slu
 const NO_ATTACHMENT_URLS: ReadonlyMap<string, string> = new Map();
 const noAttachmentUrls = () => NO_ATTACHMENT_URLS;
 const ignore = () => {};
+
+const SESSION_TIME = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+/** A task's first line, cut short for the session picker. */
+function shortTask(task: string): string {
+  const line = task.trim().split("\n", 1)[0] ?? "";
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+}
+
+function sessionEndedLabel(endedAt: string): string {
+  const time = Date.parse(endedAt);
+  return Number.isFinite(time) ? SESSION_TIME.format(time) : "";
+}
 
 /**
  * A team member's session in the page's main pane, drawn like a chat with an agent but
@@ -62,6 +89,8 @@ export function TeamSessionPane({
     readonly status: AgentStatus;
     readonly providerLabel: string;
     readonly model: string;
+    /** Sessions it left for new ones; each can be opened here, read-only. */
+    readonly pastSessions?: ReadonlyArray<WorkspacePastSession> | undefined;
   };
   environmentId: string;
   cwd: string | undefined;
@@ -78,7 +107,17 @@ export function TeamSessionPane({
 }) {
   const gt = useGT();
   const [refused, setRefused] = useState(false);
-  const ref = scopeThreadRef(environmentId as EnvironmentId, agent.threadId as ThreadId);
+  const pastSessions = pastSessionsNewestFirst(agent);
+  /** An earlier session opened from the picker; null shows the current one. */
+  const [shownPast, setShownPast] = useState<WorkspacePastSession | null>(null);
+  const past =
+    shownPast !== null && pastSessions.some((session) => session.threadId === shownPast.threadId)
+      ? shownPast
+      : null;
+  const ref = scopeThreadRef(
+    environmentId as EnvironmentId,
+    (past?.threadId ?? agent.threadId) as ThreadId,
+  );
   const thread = useThreadProjection(ref);
   // Only the latest part of the session loads at first; earlier turns load on demand.
   const history = useThreadHistory(ref);
@@ -155,7 +194,40 @@ export function TeamSessionPane({
           {gt("{name}'s session", { name: agent.name })}
         </span>
         <span className="truncate text-4xs text-muted-foreground">{agent.role}</span>
-        <span className="ms-auto inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-4xs text-muted-foreground">
+        {pastSessions.length === 0 ? null : (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="ms-auto"
+                  aria-label={gt("Sessions of {name}", { name: agent.name })}
+                />
+              }
+            >
+              <HistoryIcon className="size-3.5" />
+              {past === null ? <T>Current session</T> : <T>Earlier session</T>}
+              <ChevronDownIcon className="size-3" />
+            </MenuTrigger>
+            <MenuPopup align="end" className="max-w-80">
+              <MenuItem onClick={() => setShownPast(null)}>
+                <MenuItemLabel>{gt("Current session")}</MenuItemLabel>
+              </MenuItem>
+              {pastSessions.map((session) => (
+                <MenuItem key={session.threadId} onClick={() => setShownPast(session)}>
+                  <MenuItemLabel>
+                    {session.task.trim() === "" ? gt("Earlier session") : shortTask(session.task)}
+                  </MenuItemLabel>
+                  <MenuItemDetail>{sessionEndedLabel(session.endedAt)}</MenuItemDetail>
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
+        )}
+        <span
+          className={`${pastSessions.length === 0 ? "ms-auto " : ""}inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-4xs text-muted-foreground`}
+        >
           <EyeIcon className="size-3" />
           <T>Read-only</T>
         </span>
@@ -170,6 +242,7 @@ export function TeamSessionPane({
       ) : (
         // `data-chat-canvas` gives the timeline the gutters it has in a thread's own chat.
         <div
+          key={ref.threadId}
           data-chat-canvas
           className="flex min-h-0 flex-1 flex-col [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
         >
@@ -184,42 +257,60 @@ export function TeamSessionPane({
             onFileOpen={ignore}
             renderHtmlRender={() => null}
           >
-            {() => (
-              // Where the composer would be: this session is watched here, not chatted with.
-              <div className="chat-composer-lane shrink-0 pb-3">
-                <MemberRequests
-                  className="chat-content-lane mb-2"
-                  environmentId={environmentId}
-                  threadId={agent.threadId}
-                  agentName={agent.name}
-                />
-                <div className="chat-content-lane flex flex-col gap-2 rounded-xl border border-dashed border-border bg-muted/40 px-3 py-2 text-3xs text-muted-foreground">
-                  <div className="flex items-center gap-2">
-                    <EyeIcon className="size-3.5 shrink-0" />
-                    <span className="min-w-0 flex-1">
-                      {gt("Read-only. Message @{name} from the team chat.", { name: agent.name })}
+            {() =>
+              past !== null ? (
+                // An earlier session: only its record, nothing that acts on the member now.
+                <div className="chat-composer-lane shrink-0 pb-3">
+                  <div className="chat-content-lane flex items-center gap-2 rounded-xl border border-dashed border-border bg-muted/40 px-3 py-2 text-3xs text-muted-foreground">
+                    <HistoryIcon className="size-3.5 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">
+                      {gt("Earlier session of {name}, ended {time}.", {
+                        name: agent.name,
+                        time: sessionEndedLabel(past.endedAt),
+                      })}
                     </span>
-                    {running === undefined ? null : (
-                      <Button
-                        size="xs"
-                        variant="destructive"
-                        disabled={running.stopping}
-                        aria-label={gt("Stop {name}", { name: agent.name })}
-                        onClick={running.onStop}
-                      >
-                        <SquareIcon className="size-3 fill-current" />
-                        {running.stopping ? <T>Stopping…</T> : <T>Stop</T>}
-                      </Button>
-                    )}
-                    <Button size="xs" variant="outline" onClick={onBack}>
-                      <MessagesSquareIcon className="size-3.5" />
-                      <T>Team chat</T>
+                    <Button size="xs" variant="outline" onClick={() => setShownPast(null)}>
+                      <T>Current session</T>
                     </Button>
                   </div>
-                  {modelBar}
                 </div>
-              </div>
-            )}
+              ) : (
+                // Where the composer would be: this session is watched here, not chatted with.
+                <div className="chat-composer-lane shrink-0 pb-3">
+                  <MemberRequests
+                    className="chat-content-lane mb-2"
+                    environmentId={environmentId}
+                    threadId={agent.threadId}
+                    agentName={agent.name}
+                  />
+                  <div className="chat-content-lane flex flex-col gap-2 rounded-xl border border-dashed border-border bg-muted/40 px-3 py-2 text-3xs text-muted-foreground">
+                    <div className="flex items-center gap-2">
+                      <EyeIcon className="size-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1">
+                        {gt("Read-only. Message @{name} from the team chat.", { name: agent.name })}
+                      </span>
+                      {running === undefined ? null : (
+                        <Button
+                          size="xs"
+                          variant="destructive"
+                          disabled={running.stopping}
+                          aria-label={gt("Stop {name}", { name: agent.name })}
+                          onClick={running.onStop}
+                        >
+                          <SquareIcon className="size-3 fill-current" />
+                          {running.stopping ? <T>Stopping…</T> : <T>Stop</T>}
+                        </Button>
+                      )}
+                      <Button size="xs" variant="outline" onClick={onBack}>
+                        <MessagesSquareIcon className="size-3.5" />
+                        <T>Team chat</T>
+                      </Button>
+                    </div>
+                    {modelBar}
+                  </div>
+                </div>
+              )
+            }
           </ReadOnlyThreadTimeline>
         </div>
       )}

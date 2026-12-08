@@ -38,6 +38,8 @@ export interface WorkspaceAgent {
   readonly keptWorktree?: { readonly path: string; readonly finished: boolean };
   /** Its session thread carries the team tag, so the chat page's sidebar leaves it out. */
   readonly sessionTagged?: boolean;
+  /** Sessions it left for a new one, oldest first; archived once idle (see retiredSessions). */
+  readonly pastSessions?: ReadonlyArray<WorkspacePastSession>;
   /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */
   readonly pendingReplies?: ReadonlyArray<{ readonly fromName: string; readonly text: string }>;
   /**
@@ -236,6 +238,16 @@ export interface WorkspaceMessage {
 }
 
 /** A group-channel request whose single final answer is still outstanding. */
+/** A session a member left when a new task (or a recovery) started a new one. */
+export interface WorkspacePastSession {
+  readonly threadId: string;
+  /** What it was working on in that session. */
+  readonly task: string;
+  readonly endedAt: string;
+  /** Set once the thread is archived, which also closes its provider session. */
+  readonly archivedAt?: string;
+}
+
 export interface WorkspaceGroupRequest {
   readonly id: string;
   readonly groupId: string;

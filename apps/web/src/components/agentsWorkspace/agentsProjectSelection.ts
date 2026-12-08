@@ -37,9 +37,7 @@ export function resolveAgentsWorkspaceProject<T extends AgentsWorkspaceProject>(
   const active = projects.filter((project) => project.archivedAt == null);
   const pool = active.length > 0 ? active : projects;
   if (rememberedKey !== null) {
-    const remembered = pool.find(
-      (project) => agentsWorkspaceProjectKey(project) === rememberedKey,
-    );
+    const remembered = pool.find((project) => agentsWorkspaceProjectKey(project) === rememberedKey);
     if (remembered !== undefined) return remembered;
   }
   return pool[0] ?? null;

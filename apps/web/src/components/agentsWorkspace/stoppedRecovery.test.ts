@@ -280,6 +280,24 @@ describe("a member whose session grew too long for its model", () => {
     ).toBeNull();
   });
 
+  it("keeps the session a fresh start leaves as a past one, but not one it continues in", () => {
+    const resume = (kind: "fresh" | "continue") =>
+      resumeStoppedRequest(stateWith({ text: "Fix the parser" }), {
+        requestId: "req",
+        step: { kind },
+        status: "failed",
+        at: AT,
+        turnMessageId: "turn-2",
+        threadId: "thread-new",
+        newId: () => "note",
+      });
+    expect(resume("fresh")?.agent).toMatchObject({
+      threadId: "thread-new",
+      pastSessions: [{ threadId: "thread-3", task: "Fix the parser", endedAt: AT }],
+    });
+    expect(resume("continue")?.agent.pastSessions).toBeUndefined();
+  });
+
   it("compacts a provider error once before giving up when continuing is off", () => {
     const step = recoveryStep({
       group: { ...team, retryStopped: 0, backupModels: [] },

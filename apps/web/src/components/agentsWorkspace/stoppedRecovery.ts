@@ -8,6 +8,7 @@
 import { msg } from "gt-react";
 
 import { managerSettings } from "./managerPackage";
+import { retireSession } from "./retiredSessions";
 import type {
   AgentsWorkspaceState,
   WorkspaceAgent,
@@ -181,7 +182,13 @@ export function resumeStoppedRequest(
   const threadId = newSession ? input.threadId : (request.threadId ?? agent.threadId);
   if (threadId === undefined) return null;
 
-  const { sessionRosterKey: _roster, sessionTagged: _tagged, ...withoutSession } = agent;
+  const { sessionRosterKey: _roster, sessionTagged: _tagged, ...withoutRoster } = agent;
+  // The session it leaves is kept as a past one, archived once nothing runs in it.
+  const withoutSession = retireSession(withoutRoster, {
+    threadId: agent.threadId === threadId ? undefined : agent.threadId,
+    task: request.text,
+    at: input.at,
+  });
   const movedAgent: WorkspaceAgent =
     step.kind === "switch"
       ? {

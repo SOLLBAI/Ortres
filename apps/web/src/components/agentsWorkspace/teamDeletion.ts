@@ -100,9 +100,13 @@ export function purgedSessionThreadIds(
       .filter((group) => expired.has(group.id) && group.deleteSessions === true)
       .map((group) => group.id),
   );
+  // Its members' earlier sessions go with their current ones.
   return state.agents.flatMap((agent) =>
-    agent.groupId !== null && withSessions.has(agent.groupId) && agent.threadId !== undefined
-      ? [agent.threadId]
+    agent.groupId !== null && withSessions.has(agent.groupId)
+      ? [
+          ...(agent.threadId === undefined ? [] : [agent.threadId]),
+          ...(agent.pastSessions ?? []).map((session) => session.threadId),
+        ]
       : [],
   );
 }

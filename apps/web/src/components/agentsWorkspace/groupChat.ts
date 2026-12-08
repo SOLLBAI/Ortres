@@ -15,6 +15,7 @@ import {
   type QueueOp,
 } from "./taskQueue";
 import type { RunFailure } from "./stoppedRecovery";
+import { retireSession } from "./retiredSessions";
 import { isGroupDeleted } from "./teamDeletion";
 import {
   applyMermaidWorkflow,
@@ -113,7 +114,15 @@ export function startGroupRequest(
         worktreeRemoved: _removed,
         ...fresh
       } = kept;
-      const rest = input.newSession === true ? fresh : kept;
+      // The session it leaves is kept as a past one, archived once nothing runs in it.
+      const rest =
+        input.newSession === true
+          ? retireSession(fresh, {
+              threadId: candidate.threadId === input.threadId ? undefined : candidate.threadId,
+              task: candidate.currentTask,
+              at: input.at,
+            })
+          : kept;
       return {
         ...rest,
         status: "idle" as const,

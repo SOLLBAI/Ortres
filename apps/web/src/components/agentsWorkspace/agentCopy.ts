@@ -8,6 +8,7 @@ type AgentConfiguration = Omit<
   | "threadId"
   | "sessionRosterKey"
   | "sessionTagged"
+  | "pastSessions"
   | "worktreeRemoved"
   | "pendingReplies"
   | "reportedTaskIds"
@@ -21,6 +22,7 @@ function withoutLinks(agent: WorkspaceAgent): AgentConfiguration {
     threadId: _threadId,
     sessionRosterKey: _sessionRosterKey,
     sessionTagged: _sessionTagged,
+    pastSessions: _pastSessions,
     worktreeRemoved: _worktreeRemoved,
     pendingReplies: _pendingReplies,
     reportedTaskIds: _reportedTaskIds,
@@ -32,6 +34,7 @@ function withoutLinks(agent: WorkspaceAgent): AgentConfiguration {
   void _threadId;
   void _sessionRosterKey;
   void _sessionTagged;
+  void _pastSessions;
   void _worktreeRemoved;
   void _pendingReplies;
   void _reportedTaskIds;
