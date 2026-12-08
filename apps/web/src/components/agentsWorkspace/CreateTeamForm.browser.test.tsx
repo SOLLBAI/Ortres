@@ -152,6 +152,21 @@ it("edits a member's role, description and instructions before creating the team
   expect(member?.instructions).toBe("Prefer small migrations.");
 });
 
+it("shows no stray newline and one avatar preview in the edit dialog", async () => {
+  await page.viewport(720, 1100);
+  const alice = createAgent({ name: "Alice", role: "Engineer" });
+  await using _screen = await renderForm([alice]);
+
+  await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
+  await userEvent.click(page.getByRole("button", { name: "Edit Alice" }));
+
+  const dialog = page.getByRole("dialog", { name: "Edit Alice" });
+  await expect.element(dialog).toBeVisible();
+  expect(dialog.element().textContent).not.toContain("\\n");
+  // Only the avatar picker previews the member; the emoji buttons are size-7.
+  expect(dialog.element().querySelectorAll(".size-11")).toHaveLength(1);
+});
+
 it("shows a member's model as the picker does and keeps a long model name inside its column", async () => {
   await page.viewport(720, 1100);
   // From the app: Kilo's free model is stored as "11/deepseek/…" and the picker names it
