@@ -57,6 +57,7 @@ import {
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   resolveEnvironmentMachineKind,
+  TEAM_SESSION_THREAD_TAG,
 } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -577,6 +578,7 @@ function OpenCommandPaletteDialog(props: {
   const delegatedUnderParent = useDelegatedUnderParent();
   const threads = useVisibleThreadShells().filter(
     (thread) =>
+      !(thread.tags?.includes(TEAM_SESSION_THREAD_TAG) ?? false) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,

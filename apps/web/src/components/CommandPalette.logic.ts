@@ -28,6 +28,7 @@ import {
   type KeybindingCommand,
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
+  TEAM_SESSION_THREAD_TAG,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
@@ -434,6 +435,7 @@ export type BuildThreadActionItemsThread = Pick<
     >
   > & {
     updatedAt: string;
+    tags?: ReadonlyArray<string> | undefined;
   };
 
 export function buildThreadActionItems<TThread extends BuildThreadActionItemsThread>(
@@ -458,6 +460,8 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   const visibleThreads = input.threads.filter(
     (thread) =>
       thread.archivedAt === null &&
+      // Team members' sessions open from the Agents page, as in the sidebar.
+      !(thread.tags?.includes(TEAM_SESSION_THREAD_TAG) ?? false) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,
