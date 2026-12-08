@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -24,6 +25,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { GlobalFlag } from "effect/cli";
+import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { withThreadTools } from "../src/cli/thread.ts";
@@ -38,6 +40,7 @@ const { values: flags } = NodeUtil.parseArgs({
     "settle-seconds": { type: "string", default: "30" },
     "sample-ms": { type: "string", default: "2000" },
     out: { type: "string" },
+    harness: { type: "string", default: "fake-acp" },
   },
 });
 const threads = Number(flags.threads);
@@ -45,6 +48,7 @@ const launchConcurrency = Number(flags["launch-concurrency"]);
 const turnSeconds = Number(flags["turn-seconds"]);
 const chunkMs = Number(flags["chunk-ms"]);
 const cores = NodeOS.cpus().length;
+const harness = flags.harness;
 
 class FleetError extends Schema.TaggedError<FleetError>()("FleetError", {
   message: Schema.String,
@@ -183,6 +187,7 @@ interface PhaseStats {
   peakProcessesByBucket: Record<string, number>;
   cpuPercentSum: number;
   peakCpuPercent: number;
+  peakActiveStreams: number;
 }
 const emptyStats = (): PhaseStats => ({
   samples: 0,
@@ -191,9 +196,25 @@ const emptyStats = (): PhaseStats => ({
   peakProcessesByBucket: {},
   cpuPercentSum: 0,
   peakCpuPercent: 0,
+  peakActiveStreams: 0,
 });
 
-const makeSampler = Effect.fn("fleet.makeSampler")(function* (rootPid: number) {
+const LlmStats = Schema.Struct({
+  streams: Schema.Number,
+  active: Schema.Number,
+  completed: Schema.Number,
+});
+const readLlmStats = (url: string) =>
+  HttpClient.HttpClient.pipe(
+    Effect.flatMap((http) => http.get(url)),
+    Effect.flatMap((response) => response.text),
+    Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(LlmStats))),
+  );
+
+const makeSampler = Effect.fn("fleet.makeSampler")(function* (
+  rootPid: number,
+  llmStatsUrl: string | undefined,
+) {
   const phase = yield* Ref.make("idle");
   const phases = new Map<string, PhaseStats>();
   let previous: { at: number; cpu: Map<number, number> } | undefined;
@@ -230,10 +251,16 @@ const makeSampler = Effect.fn("fleet.makeSampler")(function* (rootPid: number) {
       stats.peakCpuPercent = Math.max(stats.peakCpuPercent, percent);
     }
     previous = { at, cpu };
+    let streams = "";
+    if (llmStatsUrl !== undefined) {
+      const llm = yield* readLlmStats(llmStatsUrl);
+      stats.peakActiveStreams = Math.max(stats.peakActiveStreams, llm.active);
+      streams = ` llm-open=${llm.active} llm-done=${llm.completed}`;
+    }
     const buckets = Object.entries(counts)
       .map(([bucket, count]) => `${bucket}=${count}x${mb(memory[bucket] ?? 0)}MB`)
       .join(" ");
-    yield* Console.error(`[${name}] total=${total}MB cpu=${percent ?? "-"}% ${buckets}`);
+    yield* Console.error(`[${name}] total=${total}MB cpu=${percent ?? "-"}% ${buckets}${streams}`);
   }).pipe(Effect.catch((error) => Console.error(`sample failed: ${error.message}`)));
   return { phase, phases, sample };
 });
@@ -264,35 +291,60 @@ const program = Effect.gen(function* () {
     ["-c", "user.email=fleet@t3.codes", "-c", "user.name=fleet", "commit", "-qm", "init"],
     { cwd: project },
   );
-  yield* fs.writeFileString(
-    path.join(baseDir, "userdata/settings.json"),
-    encodeJson({
-      providerInstances: {
-        fleet: {
-          driver: "acpRegistry",
-          config: {
-            source: "local",
-            commandPath: node,
-            commandArgs: [path.join(repoRoot, "scripts/perf/fake-acp-agent.mjs")],
-            customModels: ["fleet-fake"],
-          },
-        },
-      },
-    }),
-  );
-
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(hostEnvironment)) {
     if (value !== undefined && key !== "T3CODE_HOME") env[key] = value;
   }
+  const turnEnv = {
+    FLEET_CHUNK_MS: `${chunkMs}`,
+    FLEET_CHUNKS: `${Math.round((turnSeconds * 1000) / chunkMs)}`,
+  };
   Object.assign(env, {
     HOME: root,
     USERPROFILE: root,
     T3CODE_DEV_SEED: "0",
     OTEL_SDK_DISABLED: "true",
-    FLEET_CHUNK_MS: `${chunkMs}`,
-    FLEET_CHUNKS: `${Math.round((turnSeconds * 1000) / chunkMs)}`,
+    ...turnEnv,
   });
+
+  let instance: Record<string, unknown>;
+  let llmStatsUrl: string | undefined;
+  if (harness === "m3-native") {
+    // The native host calls an LLM, so a fake OpenAI server streams its turns. It runs outside
+    // the server's process tree and is not counted.
+    const llm = yield* spawner.spawn(
+      ChildProcess.make(node, [path.join(repoRoot, "scripts/perf/fake-llm.mjs")], {
+        env: { ...env, ...turnEnv },
+        extendEnv: false,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+      }),
+    );
+    yield* Effect.addFinalizer(() => llm.kill().pipe(Effect.ignore));
+    const llmPort = yield* llm.stdout.pipe(Stream.decodeText(), Stream.splitLines, Stream.runHead);
+    if (Option.isNone(llmPort)) return yield* new FleetError({ message: "fake LLM did not start" });
+    llmStatsUrl = `http://127.0.0.1:${llmPort.value.trim()}/stats`;
+    Object.assign(env, {
+      M3_AGENT_PROVIDER: "openai",
+      M3_AGENT_BASE_URL: `http://127.0.0.1:${llmPort.value.trim()}/v1`,
+      M3_AGENT_API_KEY: "sk-fleet",
+      M3_AGENT_MODEL: "fleet-fake",
+      M3_AGENT_HOME: path.join(root, "agent-host"),
+    });
+    instance = { source: "m3-native", customModels: ["fleet-fake"] };
+  } else {
+    instance = {
+      source: "local",
+      commandPath: node,
+      commandArgs: [path.join(repoRoot, "scripts/perf/fake-acp-agent.mjs")],
+      customModels: ["fleet-fake"],
+    };
+  }
+  yield* fs.writeFileString(
+    path.join(baseDir, "userdata/settings.json"),
+    encodeJson({ providerInstances: { fleet: { driver: "acpRegistry", config: instance } } }),
+  );
 
   // Run from the temp dir: the server's PowerShell children can drop caches into their cwd.
   const bin = path.join(serverDir, "src/bin.ts");
@@ -342,7 +394,7 @@ const program = Effect.gen(function* () {
     env,
   });
 
-  const sampler = yield* makeSampler(serverPid);
+  const sampler = yield* makeSampler(serverPid, llmStatsUrl);
   yield* sampler.sample.pipe(
     Effect.repeat(Schedule.spaced(Duration.millis(Number(flags["sample-ms"])))),
     Effect.forkScoped,
@@ -387,14 +439,18 @@ const program = Effect.gen(function* () {
   ).pipe(Effect.provideService(GlobalFlag.LogLevel, Option.none()));
 
   yield* Ref.set(sampler.phase, "running");
-  const runningMs = Math.max(0, (turnSeconds - fleet.launchSeconds - 5) * 1000);
-  yield* Effect.sleep(Duration.millis(Math.min(runningMs, 60_000)));
+  if (llmStatsUrl === undefined) {
+    yield* Effect.sleep(Duration.seconds(Math.max(0, turnSeconds - fleet.launchSeconds - 5)));
+  } else {
+    // Sessions start after their launch returns, so the end of the turns comes from the LLM.
+    yield* readLlmStats(llmStatsUrl).pipe(
+      Effect.filterOrFail((llm) => llm.completed >= fleet.launched),
+      Effect.retry({ schedule: Schedule.spaced(Duration.seconds(5)), times: turnSeconds }),
+      Effect.ignore,
+    );
+  }
   yield* Ref.set(sampler.phase, "after");
-  yield* Effect.sleep(
-    Duration.millis(
-      Math.max(0, runningMs - 60_000) + 5000 + Number(flags["settle-seconds"]) * 1000,
-    ),
-  );
+  yield* Effect.sleep(Duration.seconds(Number(flags["settle-seconds"])));
 
   const phases = Object.fromEntries(
     [...sampler.phases].map(([name, stats]) => [
@@ -405,34 +461,44 @@ const program = Effect.gen(function* () {
         peakCpuPercent: stats.peakCpuPercent,
         peakByBucketMB: stats.peakByBucketMB,
         peakProcessesByBucket: stats.peakProcessesByBucket,
+        ...(llmStatsUrl === undefined ? {} : { peakActiveStreams: stats.peakActiveStreams }),
       },
     ]),
   );
-  const running = sampler.phases.get("running") ?? sampler.phases.get("launch");
+  const launch = sampler.phases.get("launch") ?? emptyStats();
+  const running = sampler.phases.get("running") ?? emptyStats();
+  const peakTotalMB = Math.max(launch.peakTotalMB, running.peakTotalMB);
   const memoryBudgetMB = budget.baseMB + budget.perRunningThreadMB * threads;
-  const avgRunningCpu =
-    running === undefined || running.samples === 0
-      ? undefined
-      : running.cpuPercentSum / running.samples;
+  const avgRunningCpu = running.samples === 0 ? null : running.cpuPercentSum / running.samples;
   const report = yield* encodePretty({
+    harness,
     threads,
     launchConcurrency,
     turnSeconds,
     cores,
     ...fleet,
+    ...(llmStatsUrl === undefined ? {} : { llm: yield* readLlmStats(llmStatsUrl) }),
     phases,
     budget: {
       memoryBudgetMB,
-      memoryOk: running !== undefined && running.peakTotalMB <= memoryBudgetMB,
+      peakTotalMB,
+      memoryOk: peakTotalMB <= memoryBudgetMB,
       cpuBudgetPercent: budget.cpuPercent,
-      cpuOk: avgRunningCpu !== undefined && avgRunningCpu <= budget.cpuPercent,
+      cpuOk: avgRunningCpu !== null && avgRunningCpu <= budget.cpuPercent,
     },
   });
   yield* Console.log(report);
   if (flags.out !== undefined) yield* fs.writeFileString(flags.out, `${report}\n`);
 }).pipe(
   Effect.scoped,
-  Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
+  Effect.provide(
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      NetService.layer,
+      NodeHttpClient.layerUndici,
+    ),
+  ),
 );
 
 NodeRuntime.runMain(program);
