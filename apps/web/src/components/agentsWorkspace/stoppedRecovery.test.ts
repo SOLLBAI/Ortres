@@ -4,12 +4,14 @@ import {
   COMPACTED_STATUS,
   continueTurnText,
   failureKey,
+  holdInterruptedRequest,
   recoveryStep,
   resumeStoppedRequest,
   sessionLooksTooLong,
   shouldNudgeUnfinished,
   unfinishedReason,
 } from "./stoppedRecovery";
+import { interruptedMembers } from "./groupChat";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -344,5 +346,24 @@ describe("a member whose session grew too long for its model", () => {
     expect(
       continueTurnText({ status: COMPACTED_STATUS, task: "t", workSoFar: "", newSession: false }),
     ).toContain("compacted because it grew too long");
+  });
+});
+
+describe("a member the user stopped", () => {
+  it("waits for Continue or Dismiss instead of ending", () => {
+    const held = holdInterruptedRequest(stateWith({ stopRequested: true }), {
+      requestId: "req",
+      status: "interrupted",
+      workSoFar: "x = 2",
+      worktree: undefined,
+      at: AT,
+      newId: ids(),
+    });
+    expect(held.groupRequests?.[0]).toMatchObject({
+      status: "running",
+      interrupted: { status: "interrupted", workSoFar: "x = 2" },
+    });
+    expect(held.groupRequests?.[0]?.stopRequested).toBeUndefined();
+    expect(interruptedMembers(held, team).map((member) => member.requestId)).toEqual(["req"]);
   });
 });

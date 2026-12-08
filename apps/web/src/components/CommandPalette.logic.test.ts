@@ -184,6 +184,21 @@ describe("buildThreadActionItems", () => {
     expect(runThread).toHaveBeenCalledWith(remote);
   });
 
+  it("leaves out team members' sessions, as the sidebar does", () => {
+    const chat = makeThread();
+    const member = {
+      ...makeThread({ id: ThreadId.make("member") }),
+      tags: ["agents-team-session"],
+    };
+    const items = buildThreadActionItems({
+      threads: [chat, member],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => {},
+    });
+    expect(items.map((item) => item.threadRef?.threadId)).toEqual([chat.id]);
+  });
+
   it("ranks thread title matches ahead of contextual project-name matches", () => {
     const threadItems = buildThreadActionItems({
       threads: [

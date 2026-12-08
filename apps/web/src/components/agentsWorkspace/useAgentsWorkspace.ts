@@ -1902,6 +1902,28 @@ export function useAgentsWorkspace(input: {
         );
         return;
       }
+      // Stopped by the user: the run waits for Continue or Dismiss instead of ending.
+      if (
+        !outcome.succeeded &&
+        outcome.status !== undefined &&
+        running?.stopRequested === true &&
+        running.interrupted === undefined &&
+        waitsForContinue(outcome.status, outcome.failure)
+      ) {
+        const held = holdInterruptedRequest(current, {
+          requestId,
+          status: outcome.status,
+          workSoFar: outcome.workSoFar ?? outcome.text,
+          worktree: stoppedWorktree,
+          at: nowIso(),
+          newId,
+        });
+        if (held !== current) {
+          stateRef.current = held;
+          setState(held);
+        }
+        return;
+      }
       if (
         !outcome.succeeded &&
         outcome.status !== undefined &&

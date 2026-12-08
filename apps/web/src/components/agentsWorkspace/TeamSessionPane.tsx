@@ -1,12 +1,16 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { shouldShowLoadEarlierControl } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
 import { ArrowLeftIcon, EyeIcon, MessagesSquareIcon, SquareIcon } from "lucide-react";
 import { useState } from "react";
 
-import { useThreadProjection } from "~/state/entities";
+import { useThreadHistory, useThreadProjection } from "~/state/entities";
+import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
+import type { MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 import { Button } from "../ui/button";
 import type { AgentModelChange } from "./agentModelLock";
@@ -76,6 +80,30 @@ export function TeamSessionPane({
   const [refused, setRefused] = useState(false);
   const ref = scopeThreadRef(environmentId as EnvironmentId, agent.threadId as ThreadId);
   const thread = useThreadProjection(ref);
+  // Only the latest part of the session loads at first; earlier turns load on demand.
+  const history = useThreadHistory(ref);
+  const loadEarlier = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    label: "load earlier thread history",
+    reportFailure: false,
+  });
+  const historyControls: MessagesTimelineHistoryControls | undefined = shouldShowLoadEarlierControl(
+    history,
+  )
+    ? {
+        hasMoreHistory: history.hasMoreHistory,
+        loading: history.loading,
+        error: history.error,
+        onLoadEarlier: (throughEntryId) => {
+          void loadEarlier({
+            environmentId: ref.environmentId,
+            input: {
+              threadId: ref.threadId,
+              ...(throughEntryId === undefined ? {} : { throughEntryId }),
+            },
+          });
+        },
+      }
+    : undefined;
   const changeModel = (model: string) => {
     if (modelLocked) return;
     setRefused(!onModelChange(model).changed);
@@ -150,7 +178,7 @@ export function TeamSessionPane({
             environmentId={environmentId as EnvironmentId}
             markdownCwd={cwd}
             projection={thread.projection}
-            historyControls={undefined}
+            historyControls={historyControls}
             attachmentUrls={noAttachmentUrls}
             onImageExpand={ignore}
             onFileOpen={ignore}

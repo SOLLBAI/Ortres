@@ -277,8 +277,10 @@ export function holdInterruptedRequest(
     at: input.at,
     visibility: "group",
   };
+  // A run the user stopped waits the same way; Dismiss ends it as stopped.
+  const { stopRequested: _stopped, ...waiting } = request;
   const held: WorkspaceGroupRequest = {
-    ...request,
+    ...waiting,
     interrupted: {
       status: input.status,
       workSoFar: input.workSoFar,
