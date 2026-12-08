@@ -861,8 +861,27 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     ),
     Layer.provideMerge(InferenceDiscovery.layer),
     Layer.provideMerge(HarnessDiscovery.layer),
-    Layer.provideMerge(AgentAssetsScanner.layer.pipe(Layer.provide(ProjectStore.layer))),
-    Layer.provideMerge(MarketplaceManager.layer),
+    // The shared agent library lives under the server's own base dir, so a dev or test server
+    // started with --base-dir never reads or writes the live install's ~/.t3/library.
+    Layer.provideMerge(
+      Layer.unwrap(
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          return AgentAssetsScanner.makeLayer({ dataDirectory: config.baseDir });
+        }),
+      ).pipe(Layer.provide(ProjectStore.layer)),
+    ),
+    Layer.provideMerge(
+      Layer.unwrap(
+        Effect.gen(function* () {
+          const config = yield* ServerConfig.ServerConfig;
+          return MarketplaceManager.layerWithOptions({
+            dataDirectory: config.baseDir,
+            libraryDirectory: config.libraryDir,
+          });
+        }),
+      ),
+    ),
     // Below the marketplace, which turns installed agent templates into profiles; layers memoize
     // by reference, so the runtime layer shares it.
     Layer.provideMerge(AgentProfiles.layer),

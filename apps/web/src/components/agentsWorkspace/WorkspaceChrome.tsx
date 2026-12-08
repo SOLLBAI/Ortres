@@ -1,21 +1,10 @@
-import { msg, useMessages } from "gt-react";
+import { useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { isImageAvatar } from "./avatar";
-import { AGENT_STATUS_TONES, type AgentStatus } from "./types";
-
-const STATUS_MESSAGES: Record<AgentStatus, string> = {
-  idle: msg("Idle"),
-  planning: msg("Planning"),
-  running: msg("Running"),
-  waiting: msg("Waiting"),
-  blocked: msg("Blocked"),
-  completed: msg("Completed"),
-  failed: msg("Failed"),
-  paused: msg("Paused"),
-};
+import { AGENT_STATUS_LABELS, AGENT_STATUS_TONES, type AgentStatus } from "./types";
 
 export function AgentAvatar({
   name,
@@ -90,7 +79,7 @@ export function StatusPill({ status, className }: { status: AgentStatus; classNa
       }}
     >
       <span className="size-1.5 rounded-full" style={{ backgroundColor: tone }} />
-      {messages(STATUS_MESSAGES[status])}
+      {messages(AGENT_STATUS_LABELS[status])}
     </span>
   );
 }

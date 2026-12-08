@@ -2,16 +2,25 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
 import {
+  OrchestratorMcpAgentProfilesInput,
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpThreadWaitResult,
 } from "./orchestratorMcp.ts";
 
+const decodeAgentProfilesInput = Schema.decodeUnknownSync(OrchestratorMcpAgentProfilesInput);
 const decodeDelegateTaskInput = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskInput);
 const decodeDelegateTaskResult = Schema.decodeUnknownSync(OrchestratorMcpDelegateTaskResult);
 const decodeThreadWaitResult = Schema.decodeUnknownSync(OrchestratorMcpThreadWaitResult);
 
 describe("orchestrator MCP contracts", () => {
+  it("lists agent profiles from a linked environment when one is named", () => {
+    expect(
+      decodeAgentProfilesInput({ environmentId: "environment-vps", includeArchived: true }),
+    ).toEqual({ environmentId: "environment-vps", includeArchived: true });
+    expect(decodeAgentProfilesInput({})).toEqual({});
+  });
+
   it("decodes cross-provider delegated task requests and durable results", () => {
     const request = decodeDelegateTaskInput({
       task: "Inspect the workspace and report the result.",

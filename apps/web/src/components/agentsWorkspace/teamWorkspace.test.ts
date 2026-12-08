@@ -81,6 +81,27 @@ describe("addTeamToState", () => {
     expect(reloaded.groups[0]?.leaderId).toBe(team.deputyId);
     expect(reloaded.agents.filter((agent) => agent.groupId === team.group.id)).toHaveLength(2);
   });
+
+  it("adds a second and third team when every agent already belongs to one", () => {
+    const first = buildTeamFromDraft(draft(), [])!;
+    const withFirst = addTeamToState(emptyState(), first.group, first.agents, first.deputyId);
+    // No standalone agents remain: each later team is built from harness members only.
+    const second = buildTeamFromDraft({ ...draft(), name: "Second Team" }, withFirst.agents)!;
+    const withSecond = addTeamToState(withFirst, second.group, second.agents, second.deputyId);
+    const third = buildTeamFromDraft({ ...draft(), name: "Third Team" }, withSecond.agents)!;
+    const all = addTeamToState(withSecond, third.group, third.agents, third.deputyId);
+
+    expect(all.groups.map((group) => group.name)).toEqual([
+      "Dev Team",
+      "Second Team",
+      "Third Team",
+    ]);
+    for (const team of [first, second, third]) {
+      const members = all.agents.filter((agent) => agent.groupId === team.group.id);
+      expect(members).toHaveLength(2);
+      expect(all.groups.find((group) => group.id === team.group.id)?.deputyId).toBe(team.deputyId);
+    }
+  });
 });
 
 function teamWithTwoMembers() {

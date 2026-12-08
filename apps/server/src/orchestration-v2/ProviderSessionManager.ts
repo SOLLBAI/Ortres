@@ -365,8 +365,6 @@ interface LiveSessionEntry {
   readonly idle: IdleTimer;
   readonly busyTurns: ReadonlySet<string>;
   readonly pinnedSinceMs: number | null;
-  /** Eviction order under the live session cap: the oldest process goes first. */
-  readonly openedAtMs: number;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
@@ -1751,6 +1749,41 @@ export const layerWithOptions = (
           ),
         );
 
+      /** Background work or a delivered child still awaiting pickup: closing the session would lose it. */
+      const hasPendingWorkForRelease = Effect.fn("ProviderSessionManager.hasPendingWorkForRelease")(
+        function* (entry: LiveSessionEntry) {
+          const runtime = entry.runtime;
+          const hasBackgroundWork =
+            runtime.hasPendingBackgroundWork === undefined
+              ? false
+              : yield* runtime.hasPendingBackgroundWork;
+          if (hasBackgroundWork) return true;
+          // Closing now would skip the archive of a child whose parent has not taken its result.
+          return Option.isSome(
+            yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
+              delegatedChildArchive(threadId).pipe(
+                Effect.map((child) => child === "awaiting_delivery"),
+              ),
+            ),
+          );
+        },
+      );
+
+      /** Archives delivered children whose idle unloads a release would otherwise skip. */
+      const archiveIdleThreadsForRelease = (entry: LiveSessionEntry) =>
+        Effect.forEach(
+          entry.idleThreadUnloads,
+          ([providerThreadId, pending]) =>
+            unloadIdleThread({
+              providerSessionId: entry.runtime.providerSessionId,
+              threadId: pending.threadId,
+              providerThreadId,
+              generation: pending.generation,
+              archiveOnly: true,
+            }),
+          { discard: true },
+        );
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -1768,20 +1801,9 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const hasPendingWork =
-            (probedRuntime.hasPendingBackgroundWork === undefined
-              ? false
-              : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                )) ||
-            // Closing now would skip the archive of a child whose parent has not taken its result.
-            Option.isSome(
-              yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
-                delegatedChildArchive(threadId).pipe(
-                  Effect.map((child) => child === "awaiting_delivery"),
-                ),
-              ),
-            );
+          const hasPendingWork = yield* hasPendingWorkForRelease(entry).pipe(
+            Effect.catchCause(() => Effect.succeed(false)),
+          );
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -1817,18 +1839,7 @@ export const layerWithOptions = (
             });
           }
           // Closing skips the threads' own idle unloads, so archive delivered children first.
-          yield* Effect.forEach(
-            entry.idleThreadUnloads,
-            ([providerThreadId, pending]) =>
-              unloadIdleThread({
-                providerSessionId: input.providerSessionId,
-                threadId: pending.threadId,
-                providerThreadId,
-                generation: pending.generation,
-                archiveOnly: true,
-              }),
-            { discard: true },
-          );
+          yield* archiveIdleThreadsForRelease(entry);
           // Adapter probes yield; guard busyTurns and the idle generation atomically when removing the entry.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
@@ -1925,7 +1936,10 @@ export const layerWithOptions = (
         entry.busyTurns.size === 0 &&
         entry.pinnedSinceMs === null &&
         nowMs - entry.idle.activeAtMs >= EVICTION_GRACE_MS;
-      /** Idle processes, oldest first; a shared process is idle only when all its sessions are. */
+      /**
+       * Idle processes, least recently active first; a shared process is idle only when all its
+       * sessions are, and its last activity is its most recently active session.
+       */
       const idleProcesses = (entries: ReadonlyArray<LiveSessionEntry>, nowMs: number) => {
         const groups = new Map<string, Array<LiveSessionEntry>>();
         for (const entry of entries) {
@@ -1933,39 +1947,60 @@ export const layerWithOptions = (
           if (group === undefined) groups.set(processKeyOf(entry), [entry]);
           else group.push(entry);
         }
+        const lastActiveMs = (group: ReadonlyArray<LiveSessionEntry>) =>
+          Math.max(...group.map((entry) => entry.idle.activeAtMs));
         return [...groups.values()]
           .filter((group) => group.every((entry) => isEvictable(entry, nowMs)))
-          .sort(
-            (left, right) =>
-              Math.min(...left.map((entry) => entry.openedAtMs)) -
-              Math.min(...right.map((entry) => entry.openedAtMs)),
-          );
+          .sort((left, right) => lastActiveMs(left) - lastActiveMs(right));
       };
-      // Evicting would cut off background work the idle timer is deliberately keeping alive.
+      // Evicting would cut off background work, or a child whose archive has not happened yet.
       const hasNoPendingWork = (group: ReadonlyArray<LiveSessionEntry>) =>
         Effect.forEach(group, (entry) =>
-          entry.runtime.hasPendingBackgroundWork === undefined
-            ? Effect.succeed(false)
-            : entry.runtime.hasPendingBackgroundWork.pipe(Effect.orElseSucceed(() => true)),
+          hasPendingWorkForRelease(entry).pipe(Effect.orElseSucceed(() => true)),
         ).pipe(Effect.map((pending) => !pending.includes(true)));
-      const releaseProcess = (group: ReadonlyArray<LiveSessionEntry>, detail: string) =>
-        Effect.forEach(
+      /**
+       * Releases one idle process group unless a session gained work since the snapshot. Closing
+       * can take up to 30 s per session, so each victim is re-probed and guarded by its own idle
+       * generation: a session that started a turn or background work meanwhile is kept.
+       */
+      const releaseProcess = Effect.fn("ProviderSessionManager.releaseProcess")(function* (
+        group: ReadonlyArray<LiveSessionEntry>,
+        detail: string,
+      ) {
+        if (!(yield* hasNoPendingWork(group))) return false;
+        let released = false;
+        yield* Effect.forEach(
           group,
-          (entry) =>
-            releaseEntry({
-              providerSessionId: entry.runtime.providerSessionId,
-              reason: "idle_timeout",
-              detail,
-            }).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("orchestration-v2.driver-session.capacity-release-failed", {
-                  providerSessionId: entry.runtime.providerSessionId,
-                  cause,
-                }),
-              ),
-            ),
+          (entry) => {
+            const generation = entry.idle.generation;
+            return hasPendingWorkForRelease(entry).pipe(
+              Effect.orElseSucceed(() => true),
+              Effect.flatMap((pending) => {
+                if (pending) return Effect.void;
+                released = true;
+                return archiveIdleThreadsForRelease(entry).pipe(
+                  Effect.andThen(
+                    releaseEntry({
+                      providerSessionId: entry.runtime.providerSessionId,
+                      reason: "idle_timeout",
+                      detail,
+                      onlyIfIdleGeneration: generation,
+                    }),
+                  ),
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("orchestration-v2.driver-session.capacity-release-failed", {
+                      providerSessionId: entry.runtime.providerSessionId,
+                      cause,
+                    }),
+                  ),
+                );
+              }),
+            );
+          },
           { concurrency: 1, discard: true },
         );
+        return released;
+      });
 
       interface AdmissionTicket {
         readonly bytes: number;
@@ -2024,8 +2059,8 @@ export const layerWithOptions = (
       });
 
       // Opening a harness waits until memory (and the operator's process cap) allows another
-      // process. While it waits, it releases idle processes oldest first; a session with a turn in
-      // flight or pinned background work is never evicted.
+      // process. While it waits, it releases idle processes least recently active first; a session
+      // with a turn in flight or pinned background work is never evicted.
       const admit = Effect.fn("ProviderSessionManager.admit")(function* (input: {
         readonly instanceId: ProviderInstanceId;
         readonly driver: string;
@@ -2049,14 +2084,18 @@ export const layerWithOptions = (
             }
             return attempt.ticket;
           }
-          const evictable = yield* Effect.findFirst(
-            idleProcesses(attempt.entries, yield* Clock.currentTimeMillis),
-            (group) => hasNoPendingWork(group),
-          ).pipe(Effect.map(Option.getOrUndefined));
-          if (evictable !== undefined) {
-            yield* releaseProcess(evictable, "Released to make room for another provider session.");
-            continue;
+          // Try each idle process, least recently active first; one that gained work since the
+          // snapshot is kept, and the next is considered.
+          let released = false;
+          for (const group of idleProcesses(attempt.entries, yield* Clock.currentTimeMillis)) {
+            if (
+              yield* releaseProcess(group, "Released to make room for another provider session.")
+            ) {
+              released = true;
+              break;
+            }
           }
+          if (released) continue;
           if (!notified) {
             notified = true;
             yield* Effect.logWarning("orchestration-v2.driver-session.waiting-for-capacity", {
@@ -3685,7 +3724,6 @@ export const layerWithOptions = (
                   idle: { generation: 0, deadlineMs: 0, activeAtMs: openedAtMs, fiber: null },
                   busyTurns: new Set(),
                   pinnedSinceMs: null,
-                  openedAtMs,
                   idleThreadUnloads: new Map(),
                 };
                 yield* Ref.update(sessions, (current) => {

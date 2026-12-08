@@ -43,13 +43,13 @@ function AssetPath({ children }: { children: string }) {
   return <p className="truncate font-mono text-2xs text-muted-foreground/60">{children}</p>;
 }
 
-/** Library assets are shared with every harness; project ones only apply inside that project. */
+/** The app library is shared across harnesses; project assets only apply inside that project. */
 function OriginBadge({ origin, source }: { origin: string | undefined; source: string }) {
   return origin === "project" ? (
     <Badge variant="outline">{source}</Badge>
   ) : (
     <Badge variant="secondary">
-      <T>Shared · all harnesses</T>
+      <T>Shared · app library</T>
     </Badge>
   );
 }
@@ -185,8 +185,9 @@ export function AgentAssetsSettingsPanel() {
 }
 
 /**
- * Every skill and MCP server the app knows about: the shared library (installed once, injected
- * into every harness session) plus each project's own `.claude/skills` and `.mcp.json`.
+ * Every skill and MCP server the app knows about: the shared library (MCP servers injected
+ * into every supported harness session, skills linked into Claude Code) plus each project's own
+ * `.claude/skills` and `.mcp.json`.
  * Used by Settings and by Marketplace > Installed.
  */
 export function AgentAssetsLibrary({ environmentId }: { environmentId: EnvironmentId | null }) {
@@ -348,9 +349,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
           <EmptyLibrary
             icon={<PuzzleIcon aria-hidden className="size-4" />}
             title={gt("No skills installed")}
-            hint={gt(
-              "Skills you import live in the app library and are shared with every harness.",
-            )}
+            hint={gt("Skills you import live in the app library and are linked into Claude Code.")}
             path={result.libraryPath}
           />
         ) : (
@@ -393,7 +392,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
             icon={<ServerIcon aria-hidden className="size-4" />}
             title={gt("No MCP servers installed")}
             hint={gt(
-              "Install MCP servers from the Marketplace or add them to mcp.json in the app library; every harness gets them.",
+              "Install MCP servers from the Marketplace or add them to mcp.json in the app library; they reach Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agents.",
             )}
             path={result.libraryPath}
           />
