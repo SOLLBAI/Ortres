@@ -201,8 +201,8 @@ function makeAcpRegistryRuntime(
 
 /**
  * Registry agents verified to run many `session/new` sessions on one connection, so their
- * sessions share one process per launch config. Empty until an agent is verified: sharing
- * drops traffic for sessions the agent never named (subagent child sessions).
+ * sessions share processes. Sharing drops traffic for sessions the agent never named; Kilo
+ * (matched by `isKilo`) reports only the sessions ACP opened, never its subagents'.
  */
 const MULTI_SESSION_ACP_AGENT_IDS: ReadonlySet<string> = new Set();
 
@@ -308,8 +308,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   // Copilot CLI 1.0.105 rejects stdio MCP servers from the client, and Command Code cannot
   // start the stdio bridge on Windows (it spawns MCP commands through cmd.exe, which splits
   // the unquoted "M3 Code (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
+  // Kilo takes it too: an HTTP server needs no bridge process per session.
   const useHttpMcpServers =
-    copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
+    copilotRouting !== undefined || isKilo || prefersHttpMcpTransport(options.settings);
   const flavor: AcpAdapterV2Flavor = {
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
@@ -415,7 +416,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           alwaysSetModel: true,
         }),
     mcpOverHttp: useHttpMcpServers,
-    ...(MULTI_SESSION_ACP_AGENT_IDS.has(registryAgentId)
+    ...(MULTI_SESSION_ACP_AGENT_IDS.has(registryAgentId) || isKilo
       ? { supportsMultipleSessionsPerProcess: true }
       : {}),
     makeRuntime:

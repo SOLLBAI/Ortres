@@ -1703,8 +1703,16 @@ interface AcpSharedProcess {
   readonly router: AcpSessionRouter;
   readonly connection: AcpConnection;
   readonly initializeStateRef: Ref.Ref<AcpInitializeState>;
+  /** Live sessions per working directory. */
+  readonly directories: Map<string, number>;
   sessions: number;
 }
+
+/**
+ * Sessions one shared process holds at most, so a crash or a slow event loop reaches a bounded
+ * number of threads.
+ */
+const MAX_SESSIONS_PER_SHARED_PROCESS = 200;
 
 // Hashed: the launch environment can hold credentials.
 function sharedProcessKeyOf(label: string, options: AcpSessionRuntimeOptions): string {
@@ -1712,29 +1720,51 @@ function sharedProcessKeyOf(label: string, options: AcpSessionRuntimeOptions): s
   return `${label}:${NodeCrypto.createHash("sha256").update(launch).digest("hex").slice(0, 16)}`;
 }
 
+// Case-folded everywhere: on Windows one directory has many spellings, and elsewhere folding
+// only ever moves a session to another process, never two of one directory together.
+function sharedProcessDirectoryKey(cwd: string): string {
+  return NodePath.resolve(cwd).toLowerCase();
+}
+
 /**
- * One agent process per launch config, shared by refcount across the sessions of an
- * instance. `label` keeps keys of different instances apart.
+ * Agent processes per launch config, shared by refcount; `label` keeps instances apart. Kilo
+ * keeps MCP servers per working directory by name, so two sessions of one directory would replace
+ * each other's servers: a process never holds two sessions of one directory.
  */
 export function makeSharedProcessPool(label: string): AcpSharedProcessPool {
-  const processes = new Map<string, AcpSharedProcess>();
+  const processes = new Map<string, Array<AcpSharedProcess>>();
+  let opened = 0;
   const lock = Semaphore.makeUnsafe(1);
-  const stop = (shared: AcpSharedProcess) =>
+  const forget = (launchKey: string, shared: AcpSharedProcess) => {
+    const remaining = (processes.get(launchKey) ?? []).filter((entry) => entry !== shared);
+    if (remaining.length === 0) processes.delete(launchKey);
+    else processes.set(launchKey, remaining);
+  };
+  const stop = (launchKey: string, shared: AcpSharedProcess) =>
     Effect.suspend(() => {
-      if (processes.get(shared.key) === shared) processes.delete(shared.key);
+      forget(launchKey, shared);
       return Scope.close(shared.scope, Exit.void);
     });
-  const open = Effect.fnUntraced(function* (key: string, options: AcpSessionRuntimeOptions) {
-    const existing = processes.get(key);
+  const open = Effect.fnUntraced(function* (
+    launchKey: string,
+    directory: string,
+    options: AcpSessionRuntimeOptions,
+  ) {
+    const existing = (processes.get(launchKey) ?? []).find(
+      (entry) =>
+        !entry.directories.has(directory) && entry.sessions < MAX_SESSIONS_PER_SHARED_PROCESS,
+    );
     if (existing !== undefined) return existing;
+    const key = `${launchKey}#${++opened}`;
     const scope = yield* Scope.make();
     const router = makeAcpSessionRouter();
+    let shared: AcpSharedProcess | undefined;
     const connection = yield* spawnAcpConnection(options, {
       scope,
       onStderrFailure: router.terminate,
       onTermination: (error) =>
         Effect.sync(() => {
-          if (processes.get(key)?.scope === scope) processes.delete(key);
+          if (shared !== undefined) forget(launchKey, shared);
         }).pipe(Effect.andThen(router.terminate(error))),
       ...router.connectionCallbacks,
     }).pipe(
@@ -1743,15 +1773,16 @@ export function makeSharedProcessPool(label: string): AcpSharedProcessPool {
       Effect.onError(() => Scope.close(scope, Exit.void)),
     );
     yield* router.install(connection.acp);
-    const shared: AcpSharedProcess = {
+    shared = {
       key,
       scope,
       router,
       connection,
       initializeStateRef: yield* Ref.make<AcpInitializeState>({ _tag: "NotStarted" }),
+      directories: new Map(),
       sessions: 0,
     };
-    processes.set(key, shared);
+    processes.set(launchKey, [...(processes.get(launchKey) ?? []), shared]);
     return shared;
   });
   return {
@@ -1760,25 +1791,41 @@ export function makeSharedProcessPool(label: string): AcpSharedProcessPool {
       scope: Scope.Scope,
       callbacks: AcpRoutedSessionCallbacks,
     ) {
-      const key = sharedProcessKeyOf(label, options);
-      const shared = yield* lock.withPermits(1)(open(key, options));
+      const launchKey = sharedProcessKeyOf(label, options);
+      const directory = sharedProcessDirectoryKey(options.cwd);
+      const shared = yield* lock.withPermits(1)(
+        open(launchKey, directory, options).pipe(
+          Effect.tap((entry) =>
+            Effect.sync(() => {
+              // Counted under the lock, so a concurrent session of the same directory moves on.
+              entry.sessions += 1;
+              entry.directories.set(directory, (entry.directories.get(directory) ?? 0) + 1);
+            }),
+          ),
+        ),
+      );
       const route = shared.router.register(callbacks);
-      shared.sessions += 1;
       yield* Scope.addFinalizer(
         scope,
         route.release.pipe(
           Effect.andThen(
-            Effect.suspend(() => {
-              shared.sessions -= 1;
-              return shared.sessions === 0 ? stop(shared) : Effect.void;
-            }),
+            // Under the lock, so no session joins a process that is stopping.
+            lock.withPermits(1)(
+              Effect.suspend(() => {
+                shared.sessions -= 1;
+                const left = (shared.directories.get(directory) ?? 1) - 1;
+                if (left <= 0) shared.directories.delete(directory);
+                else shared.directories.set(directory, left);
+                return shared.sessions === 0 ? stop(launchKey, shared) : Effect.void;
+              }),
+            ),
           ),
         ),
       );
       return {
         ...shared.connection,
         route,
-        sharedProcessKey: key,
+        sharedProcessKey: shared.key,
         initializeStateRef: shared.initializeStateRef,
       };
     }),
