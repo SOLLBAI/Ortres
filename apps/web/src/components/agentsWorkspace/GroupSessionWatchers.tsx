@@ -24,6 +24,8 @@ type Settle = (
     queueOps?: ReadonlyArray<QueueOp>;
     overstepped?: boolean;
     stopRun?: boolean;
+    /** Why the team chat ended the run, for the session's interrupt label. */
+    stopReason?: string;
     worktreePath?: string | null;
     worktreeBranch?: string | null;
     /** The provider error that stopped the run. */
@@ -117,6 +119,7 @@ function GroupSessionWatcher({
         queueOps: outcome.queueOps,
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
+        ...(outcome.stopReason === undefined ? {} : { stopReason: outcome.stopReason }),
         worktreePath,
         text:
           outcome.text ||

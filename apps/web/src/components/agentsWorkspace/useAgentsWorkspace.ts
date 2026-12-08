@@ -80,6 +80,7 @@ import {
   settleGroupRequest,
   standaloneTurnText,
   startGroupRequest,
+  teamChatStopReason,
   type DeferredTurn,
   type InboxOptions,
   type InboxTurn,
@@ -1844,6 +1845,8 @@ export function useAgentsWorkspace(input: {
         overstepped?: boolean;
         /** The run is looping: settle it, then stop it in its session. */
         stopRun?: boolean;
+        /** Why the team chat ends the run; absent for the user's Stop. */
+        stopReason?: string;
         /** The worktree the session ran in, removed once a member's task is done. */
         worktreePath?: string | null;
         worktreeBranch?: string | null;
@@ -1860,10 +1863,14 @@ export function useAgentsWorkspace(input: {
         if (looping?.threadId !== undefined) {
           // Settled first (below), so the run's "interrupted" end is not taken for a failure.
           const threadId = looping.threadId;
+          const reason = teamChatStopReason(outcome);
           queueMicrotask(() => {
             void interruptThreadTurnRef.current({
               environmentId: hookInput.environmentId as never,
-              input: { threadId: threadId as never },
+              input: {
+                threadId: threadId as never,
+                ...(reason === undefined ? {} : { reason }),
+              },
             });
           });
         }

@@ -993,6 +993,8 @@ export type SessionTurnOutcome =
       readonly overstepped?: true;
       /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
       readonly stopRun?: true;
+      /** What the session shows where the run was ended; only set with `stopRun`. */
+      readonly stopReason?: string;
     }
   | {
       readonly kind: "failed";
@@ -1035,6 +1037,23 @@ function answeringRun(
 }
 
 const SESSION_RUN_FAILED = new Set(["failed", "interrupted", "cancelled", "rolled_back"]);
+
+/**
+ * Why the team chat ends a run it did not get an answer from. The session shows it where the run
+ * ended; without a reason the server names the user's Stop.
+ */
+export const TEAM_SILENT_STOP_REASON = "Ended by the team chat after team_silent";
+export const WORK_AFTER_HANDOFF_STOP_REASON =
+  "Ended by the team chat: kept working after handing off";
+export const RECOVERY_STOP_REASON = "Stopped for recovery";
+
+/** The reason an app-sent interrupt carries; undefined means the user pressed Stop. */
+export function teamChatStopReason(outcome: {
+  readonly stopRun?: boolean;
+  readonly stopReason?: string | undefined;
+}): string | undefined {
+  return outcome.stopRun === true ? (outcome.stopReason ?? RECOVERY_STOP_REASON) : undefined;
+}
 
 // Harnesses name MCP tools differently: "t3-code.team_handoff", "mcp__t3-code__team_handoff",
 // and Kilo's "t3-code_team_handoff".
@@ -1226,6 +1245,7 @@ export function sessionTurnOutcome(
       silent: true,
       queueOps,
       stopRun: true,
+      stopReason: TEAM_SILENT_STOP_REASON,
       ...overstepped,
     };
   }
@@ -1243,6 +1263,7 @@ export function sessionTurnOutcome(
       silent: runIsSilent(view, run.id),
       queueOps,
       stopRun: true,
+      stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
       ...overstepped,
     };
   }
