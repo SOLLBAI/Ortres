@@ -34,7 +34,7 @@ import {
 } from "./types";
 import { cn } from "~/lib/utils";
 import { isImageAvatar } from "./avatar";
-import { modelLabelForSlug } from "./agentModelLabels";
+import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
 import type { ProviderOption } from "./agentForm";
 import { edgeLanes, routeEdge, type Box } from "./workflowEdgeRoute";
 
@@ -223,9 +223,9 @@ function AgentCard({
                 <GaugeIcon className="size-3" />
                 {dependencies}
               </span>
-              <span className="truncate">{modelLabel || agent.harness}</span>
+              <span className="truncate">{modelLabel || agentHarnessLabel(agent)}</span>
             </span>
-            <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/node:opacity-100">
+            <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/node:opacity-100 group-focus-within/node:opacity-100 pointer-coarse:opacity-100">
               <button
                 type="button"
                 data-no-drag
@@ -260,7 +260,7 @@ function AgentCard({
         data-no-drag
         data-connect-handle
         aria-label={gt("Connect from {agent}", { agent: agent.name })}
-        className="absolute -right-2 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground opacity-0 transition-opacity hover:opacity-100 group-hover/node:opacity-100"
+        className="absolute -right-2 top-1/2 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-border bg-card text-muted-foreground opacity-0 transition-opacity hover:opacity-100 focus-visible:opacity-100 group-hover/node:opacity-100 pointer-coarse:opacity-100"
         onPointerDown={onConnectStart}
       >
         <span className="size-1.5 rounded-full" style={{ backgroundColor: agent.color }} />
@@ -310,6 +310,8 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
       startX: number;
       startY: number;
       moved: boolean;
+      /** A touch tap on an already selected node opens it: double-click is not a touch gesture. */
+      openOnTap: boolean;
     } | null>(null);
     // Writing every pointer move to the workspace re-renders the whole page and persists it, which
     // made dragging lag and jump. Move a local preview instead and commit once on release.
@@ -317,11 +319,24 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
       null,
     );
     const [panPreview, setPanPreview] = useState<{ x: number; y: number } | null>(null);
+    const [pinchPreview, setPinchPreview] = useState<{
+      x: number;
+      y: number;
+      zoom: number;
+    } | null>(null);
     const panRef = useRef<{
       x: number;
       y: number;
       startClientX: number;
       startClientY: number;
+    } | null>(null);
+    /** Live touch points, so two fingers pinch instead of panning or dragging a node. */
+    const touchPointsRef = useRef(new Map<number, { x: number; y: number }>());
+    const pinchRef = useRef<{
+      startDistance: number;
+      startZoom: number;
+      anchorX: number;
+      anchorY: number;
     } | null>(null);
 
     const view = useMemo(() => {
@@ -335,11 +350,13 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
                 : agent,
             );
       const viewport =
-        panPreview === null
-          ? base.viewport
-          : { ...base.viewport, x: panPreview.x, y: panPreview.y };
+        pinchPreview !== null
+          ? { ...base.viewport, ...pinchPreview }
+          : panPreview === null
+            ? base.viewport
+            : { ...base.viewport, x: panPreview.x, y: panPreview.y };
       return { ...base, agents, viewport };
-    }, [dragPreview, panPreview, props.state]);
+    }, [dragPreview, panPreview, pinchPreview, props.state]);
 
     const collapsedGroups = useMemo(
       () => view.groups.filter((group) => group.collapsed).map((group) => group.id),
@@ -454,6 +471,9 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         return;
       }
       props.onSelect(agent.id, event.shiftKey);
+      if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
       dragRef.current = {
         id: agent.id,
         startClientX: event.clientX,
@@ -461,11 +481,65 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         startX: agent.x,
         startY: agent.y,
         moved: false,
+        openOnTap: event.pointerType === "touch" && props.selectedIds.has(agent.id),
       };
+    };
+
+    const touchPair = () => {
+      const points = [...touchPointsRef.current.values()];
+      return points.length >= 2 ? { a: points[0]!, b: points[1]! } : null;
+    };
+
+    /** Two fingers: keep the world point under their midpoint and scale around it. */
+    const startPinch = () => {
+      const rect = containerRef.current?.getBoundingClientRect() ?? null;
+      const pair = touchPair();
+      if (rect === null || pair === null) return;
+      const distance = Math.hypot(pair.b.x - pair.a.x, pair.b.y - pair.a.y);
+      if (distance < 4) return;
+      const midX = (pair.a.x + pair.b.x) / 2;
+      const midY = (pair.a.y + pair.b.y) / 2;
+      pinchRef.current = {
+        startDistance: distance,
+        startZoom: view.viewport.zoom,
+        anchorX: (midX - rect.left - view.viewport.x) / view.viewport.zoom,
+        anchorY: (midY - rect.top - view.viewport.y) / view.viewport.zoom,
+      };
+      // A second finger replaces whatever the first was dragging, panning or selecting.
+      dragRef.current = null;
+      panRef.current = null;
+      setDragPreview(null);
+      setPanPreview(null);
+      setWire(null);
+      setMarquee(null);
+    };
+
+    const updatePinch = () => {
+      const pinch = pinchRef.current;
+      const rect = containerRef.current?.getBoundingClientRect() ?? null;
+      const pair = touchPair();
+      if (pinch === null || rect === null || pair === null) return;
+      const distance = Math.hypot(pair.b.x - pair.a.x, pair.b.y - pair.a.y);
+      if (distance < 1) return;
+      const zoom = clamp(pinch.startZoom * (distance / pinch.startDistance), MIN_ZOOM, MAX_ZOOM);
+      const midX = (pair.a.x + pair.b.x) / 2;
+      const midY = (pair.a.y + pair.b.y) / 2;
+      setPinchPreview({
+        zoom,
+        x: midX - rect.left - pinch.anchorX * zoom,
+        y: midY - rect.top - pinch.anchorY * zoom,
+      });
     };
 
     useEffect(() => {
       const onMove = (event: PointerEvent) => {
+        if (event.pointerType === "touch" && touchPointsRef.current.has(event.pointerId)) {
+          touchPointsRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        }
+        if (pinchRef.current !== null) {
+          updatePinch();
+          return;
+        }
         if (dragRef.current) {
           const drag = dragRef.current;
           const dx = (event.clientX - drag.startClientX) / view.viewport.zoom;
@@ -495,7 +569,16 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         }
       };
       const onUp = (event: PointerEvent) => {
-        if (dragRef.current !== null && dragPreview !== null) {
+        if (event.pointerType === "touch") touchPointsRef.current.delete(event.pointerId);
+        if (pinchRef.current !== null) {
+          const preview = pinchPreview;
+          pinchRef.current = null;
+          if (preview !== null) props.onSetViewport(preview);
+          setPinchPreview(null);
+          return;
+        }
+        const drag = dragRef.current;
+        if (drag !== null && dragPreview !== null) {
           props.onMoveAgent(dragPreview.id, Math.round(dragPreview.x), Math.round(dragPreview.y));
         }
         if (panRef.current !== null && panPreview !== null) {
@@ -505,6 +588,10 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         panRef.current = null;
         setDragPreview(null);
         setPanPreview(null);
+        if (drag !== null && !drag.moved && drag.openOnTap) {
+          props.onOpenAgent(drag.id);
+          return;
+        }
         if (wire) {
           const target = document
             .elementsFromPoint(event.clientX, event.clientY)
@@ -535,18 +622,61 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
           setMarquee(null);
         }
       };
+      // The browser took the gesture (scroll, system back, a lost touch): drop every provisional
+      // drag, pan, wire, marquee and pinch so a later pointerup cannot commit a stale move.
+      const onCancel = (event: PointerEvent) => {
+        if (event.pointerType === "touch") touchPointsRef.current.delete(event.pointerId);
+        dragRef.current = null;
+        panRef.current = null;
+        pinchRef.current = null;
+        setDragPreview(null);
+        setPanPreview(null);
+        setPinchPreview(null);
+        setWire(null);
+        setMarquee(null);
+      };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
       return () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
       };
-    }, [agentById, dragPreview, marquee, panPreview, props, view, visibleAgents, wire]);
+    }, [
+      agentById,
+      dragPreview,
+      marquee,
+      panPreview,
+      pinchPreview,
+      props,
+      view,
+      visibleAgents,
+      wire,
+    ]);
 
     const onBackgroundPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
       if ((event.target as HTMLElement).closest("[data-agent-node]")) return;
+      if (event.pointerType === "touch") {
+        // One finger on empty canvas pans; a tap still clears the selection.
+        event.preventDefault();
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        panRef.current = {
+          x: view.viewport.x,
+          y: view.viewport.y,
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+        };
+        if (!event.shiftKey) props.onClearSelection();
+        return;
+      }
       if (event.button === 1 || spaceDown) {
         event.preventDefault();
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }
         panRef.current = {
           x: view.viewport.x,
           y: view.viewport.y,
@@ -556,6 +686,9 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         return;
       }
       if (event.button !== 0) return;
+      if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
       const start = screenToWorld(event.clientX, event.clientY);
       setMarquee({
         startX: start.x,
@@ -565,6 +698,21 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         additive: event.shiftKey,
       });
       if (!event.shiftKey) props.onClearSelection();
+    };
+
+    // Capture phase, so a second finger still starts a pinch when it lands on a link or a node.
+    const onCanvasPointerDownCapture = (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType !== "touch") return;
+      touchPointsRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (touchPointsRef.current.size >= 2) {
+        event.preventDefault();
+        event.stopPropagation();
+        startPinch();
+        return;
+      }
+      if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
     };
 
     useEffect(() => {
@@ -602,7 +750,8 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
     return (
       <div
         ref={containerRef}
-        className="relative min-h-0 flex-1 overflow-hidden bg-background"
+        className="relative min-h-0 flex-1 touch-none overflow-hidden bg-background"
+        onPointerDownCapture={onCanvasPointerDownCapture}
         onPointerDown={onBackgroundPointerDown}
       >
         <div
@@ -857,7 +1006,7 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         ) : null}
 
         <div className="pointer-events-none absolute bottom-3 left-3 rounded-md border border-border bg-muted/60 px-2 py-1 text-3xs text-muted-foreground backdrop-blur">
-          {gt("Drag to select · Space or middle-drag to pan · Wheel to zoom")}
+          {gt("Drag to select · Space or middle-drag to pan · Wheel or pinch to zoom")}
         </div>
       </div>
     );

@@ -138,6 +138,7 @@ function tickAgent(
 
 export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceState {
   const events = [...state.events];
+  let changed = false;
   const completedAgents: string[] = [];
   const startedAgents: string[] = [];
   // An agent working a request in a real harness session is settled by that session, not here.
@@ -147,8 +148,16 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
       .map((request) => request.agentId),
   );
   const agents = state.agents.map((agent) => {
-    if (isAgentInDeletedGroup(state, agent) || sessionDriven.has(agent.id)) return agent;
+    // A standalone agent works only in its own harness session; never simulate its progress.
+    if (
+      agent.groupId === null ||
+      isAgentInDeletedGroup(state, agent) ||
+      sessionDriven.has(agent.id)
+    ) {
+      return agent;
+    }
     const result = tickAgent(agent, dependenciesOf(state, agent.id));
+    if (result.agent !== agent) changed = true;
     if (result.completed) completedAgents.push(agent.id);
     if (result.started) startedAgents.push(agent.id);
     return result.agent;
@@ -170,6 +179,8 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
           : agent.status === "blocked" || agent.status === "failed"
             ? "failed"
             : task.status;
+    if (nextStatus === task.status && agent.progress === task.progress) return task;
+    changed = true;
     return {
       ...task,
       status: nextStatus,
@@ -185,6 +196,7 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
   for (const id of completedAgents) {
     const agent = agents.find((candidate) => candidate.id === id);
     if (agent) {
+      changed = true;
       events.push({
         id: newId(),
         at: nowIso(),
@@ -197,6 +209,7 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
   for (const id of startedAgents) {
     const agent = agents.find((candidate) => candidate.id === id);
     if (agent) {
+      changed = true;
       events.push({
         id: newId(),
         at: nowIso(),
@@ -206,12 +219,9 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
       });
     }
   }
-  const hasActivity = agents.some(
-    (agent) =>
-      !isAgentInDeletedGroup(state, agent) &&
-      ["running", "planning", "waiting", "blocked"].includes(agent.status),
-  );
-  if (!hasActivity && events === state.events) return state;
+  // Nothing actually moved (often a member is mid-run in a session the server settles), so keep
+  // the same object: a fresh one every 550 ms re-rendered the workspace and reset the save timer.
+  if (!changed) return state;
   return { ...state, agents, tasks, events: events.slice(-200), updatedAt: nowIso() };
 }
 

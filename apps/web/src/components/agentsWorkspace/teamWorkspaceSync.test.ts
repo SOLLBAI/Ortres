@@ -7,7 +7,7 @@ import {
   applyWorkflowProposal,
   managerTurnRunning,
   mergeTeamWorkspaceFromServer,
-  newerWorkspace,
+  resolveWorkspaceOnLoad,
 } from "./teamWorkspaceSync";
 
 const group: WorkspaceGroup = {
@@ -94,65 +94,92 @@ describe("mergeTeamWorkspaceFromServer", () => {
     expect(merged.tasks[0]).toMatchObject({ status: "running", progress: 60 });
     expect(merged.proposals).toHaveLength(1);
   });
-});
 
-describe("mergeTeamWorkspaceFromServer conflict merge", () => {
-  it("keeps messages from both clients, oldest first", () => {
+  it("does not restore what the user deleted or decided", () => {
     const local = state({
-      messages: {
-        "team-1": [
-          { id: "m1", role: "user", text: "one", at: "2026-12-05T00:00:01.000Z" },
-          { id: "m3", role: "agent", text: "three", at: "2026-12-05T00:00:03.000Z" },
-        ],
+      tombstones: {
+        agents: ["gone"],
+        groups: ["team-2"],
+        edges: ["e-gone"],
+        proposals: ["p1"],
       },
     });
+    const [manager, worker] = local.agents;
     const remote = state({
-      messages: {
-        "team-1": [
-          { id: "m1", role: "user", text: "one", at: "2026-12-05T00:00:01.000Z" },
-          { id: "m2", role: "agent", text: "two", at: "2026-12-05T00:00:02.000Z" },
-        ],
-      },
+      agents: [
+        ...local.agents,
+        { ...createAgent({ name: "Gone", groupId: "team-2" }), id: "gone" },
+      ],
+      groups: [
+        group,
+        { id: "team-2", name: "Gone team", color: "#000", leaderId: "gone", collapsed: false },
+      ],
+      edges: [
+        edge(manager!.id, worker!.id),
+        edge(manager!.id, "gone"),
+        { ...edge(manager!.id, worker!.id), id: "e-gone" },
+      ],
+      proposals: [
+        {
+          id: "p1",
+          kind: "tasks",
+          createdBy: manager!.id,
+          createdAt: local.updatedAt,
+          summary: "Decided",
+          signature: "sig",
+          tasks: [],
+        },
+      ],
     });
-    const merged = mergeTeamWorkspaceFromServer(local, remote);
-    expect(merged.messages["team-1"]?.map((message) => message.id)).toEqual(["m1", "m2", "m3"]);
+    const merged = mergeTeamWorkspaceFromServer(local, remote, new Set(["team-1"]));
+    expect(merged.agents.map((agent) => agent.id)).not.toContain("gone");
+    expect(merged.groups.map((candidate) => candidate.id)).not.toContain("team-2");
+    expect(merged.edges.map((candidate) => candidate.id)).not.toContain("e-gone");
+    expect(merged.edges.map((candidate) => candidate.id)).not.toContain(
+      edge(manager!.id, "gone").id,
+    );
+    expect(merged.proposals).toHaveLength(0);
   });
 
-  it("keeps a request once either client has its terminal answer", () => {
-    const base = {
-      groupId: "team-1",
-      agentId: "m",
-      messageId: "msg",
-      text: "do it",
-      createdAt: "2026-12-05T00:00:00.000Z",
+  it("keeps another team's links and deletions while syncing the manager's team", () => {
+    const manager = createAgent({ name: "Manager", groupId: "team-1" });
+    const worker = createAgent({ name: "Worker", groupId: "team-1" });
+    const otherA = createAgent({ name: "Other A", groupId: "team-2" });
+    const otherB = createAgent({ name: "Other B", groupId: "team-2" });
+    const editedLink: WorkspaceEdge = {
+      id: "other-edited",
+      source: otherA.id,
+      target: otherB.id,
+      kind: "communication",
+      condition: "always",
     };
     const local = state({
-      groupRequests: [{ ...base, id: "r1", status: "running" }],
+      agents: [manager, worker, otherA, otherB],
+      groups: [
+        group,
+        { id: "team-2", name: "Other", color: "#000", leaderId: otherA.id, collapsed: false },
+      ],
+      edges: [editedLink],
     });
     const remote = state({
-      groupRequests: [{ ...base, id: "r1", status: "done" }],
+      agents: [
+        manager,
+        worker,
+        otherA,
+        otherB,
+        { ...createAgent({ name: "Restored", groupId: "team-2" }), id: "restored" },
+      ],
+      groups: [
+        group,
+        { id: "team-2", name: "Other", color: "#000", leaderId: otherA.id, collapsed: false },
+      ],
+      edges: [{ ...editedLink, kind: "delegation" }, edge(manager.id, worker.id)],
     });
-    expect(mergeTeamWorkspaceFromServer(local, remote).groupRequests?.[0]?.status).toBe("done");
-  });
-
-  it("keeps a finished task from the client that settled it", () => {
-    const task = {
-      id: "task-1",
-      agentId: "w",
-      title: "Work",
-      progress: 0,
-      startedAt: "2026-12-05T00:00:00.000Z",
-      finishedAt: null,
-      result: "",
-    };
-    const local = state({
-      tasks: [{ ...task, status: "running", progress: 60 }],
-    });
-    const remote = state({
-      tasks: [{ ...task, status: "completed", progress: 100, result: "done" }],
-    });
-    const merged = mergeTeamWorkspaceFromServer(local, remote);
-    expect(merged.tasks[0]).toMatchObject({ status: "completed", progress: 100, result: "done" });
+    const merged = mergeTeamWorkspaceFromServer(local, remote, new Set(["team-1"]));
+    expect(merged.agents.map((agent) => agent.id)).not.toContain("restored");
+    expect(merged.edges).toContainEqual(editedLink);
+    expect(merged.edges).toContainEqual(edge(manager.id, worker.id));
+    expect(merged.edges).not.toContainEqual({ ...editedLink, kind: "delegation" });
   });
 });
 
@@ -212,12 +239,47 @@ describe("saving while the team works", () => {
       managerTurnRunning(state({ groupRequests: [{ ...request("m"), status: "done" }] })),
     ).toBe(false);
   });
+});
 
-  it("opens this browser's copy when it is newer than the server's", () => {
-    const older = state({ updatedAt: "2026-12-05T06:44:00.000Z" });
-    const newer = state({ updatedAt: "2026-12-05T07:30:00.000Z" });
-    expect(newerWorkspace(newer, older)).toBe(newer);
-    expect(newerWorkspace(older, newer)).toBe(newer);
-    expect(newerWorkspace(state({ updatedAt: "not a date" }), older)).toBe(older);
+describe("resolveWorkspaceOnLoad", () => {
+  it("opens the server's workspace when this browser has no local copy", () => {
+    const local = state({ agents: [] });
+    const server = state({ agents: [createAgent({ name: "Real Manager" })] });
+    const resolved = resolveWorkspaceOnLoad(
+      { state: local, pendingLocalEdits: false },
+      { status: "ok", state: server },
+    );
+    expect(resolved.state).toBe(server);
+    expect(resolved.savingEnabled).toBe(true);
+  });
+
+  it("does not enable saving when the server read fails", () => {
+    const local = state();
+    const resolved = resolveWorkspaceOnLoad(
+      { state: local, pendingLocalEdits: false },
+      { status: "failed" },
+    );
+    expect(resolved.state).toBe(local);
+    expect(resolved.savingEnabled).toBe(false);
+  });
+
+  it("keeps a local copy with unconfirmed edits instead of the server copy", () => {
+    const local = state({ agents: [] });
+    const server = state();
+    const resolved = resolveWorkspaceOnLoad(
+      { state: local, pendingLocalEdits: true },
+      { status: "ok", state: server },
+    );
+    expect(resolved.state).toBe(local);
+  });
+
+  it("opens the local starter team only while the server has no copy", () => {
+    const local = state({ agents: [] });
+    const resolved = resolveWorkspaceOnLoad(
+      { state: local, pendingLocalEdits: false },
+      { status: "empty" },
+    );
+    expect(resolved.state).toBe(local);
+    expect(resolved.savingEnabled).toBe(true);
   });
 });

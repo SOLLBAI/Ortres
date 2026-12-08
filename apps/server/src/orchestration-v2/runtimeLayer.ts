@@ -152,6 +152,9 @@ const layerCommandOutputHubProvided = CommandOutputHub.layer.pipe(
   Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer)),
 );
 
+const layerTeamWorkspacesProvided = TeamWorkspaces.layer.pipe(
+  Layer.provide(layerEventInfrastructure),
+);
 const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -162,6 +165,7 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       layerProviderEventIngestorProvided,
       ProjectionStore.layer,
       ProviderInstallationGate.layer,
+      layerTeamWorkspacesProvided,
     ),
   ),
 );
@@ -349,9 +353,6 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
 // The task list reads and writes only SQLite and the random id source, so it needs no
 // orchestration dependency of its own; the migration runs with the shared database.
 const layerTaskListProvided = TaskList.layer.pipe(Layer.provide(layerEventInfrastructure));
-const layerTeamWorkspacesProvided = TeamWorkspaces.layer.pipe(
-  Layer.provide(layerEventInfrastructure),
-);
 const layerScratchThreadPromotionProvided = ScratchThreadPromotion.layer.pipe(
   Layer.provide(
     Layer.mergeAll(

@@ -4,13 +4,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // Every write carries the revision it was based on. A stale writer is rejected instead of
-  // replacing a newer document, so two tabs cannot silently lose each other's team edits.
-  yield* sql`
-    ALTER TABLE agent_team_workspaces
-    ADD COLUMN revision INTEGER NOT NULL DEFAULT 0
-  `;
-
   // One lease per group request. Only its holder may dispatch or settle the request, so two
   // clients showing the same team cannot run the same turn twice.
   yield* sql`

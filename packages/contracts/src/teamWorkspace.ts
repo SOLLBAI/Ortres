@@ -38,28 +38,30 @@ export const TeamWorkspaceSaveInput = Schema.Struct({
   projectId: ProjectId,
   /** Serialized AgentsWorkspaceState. Kept opaque to the server. */
   state: Schema.String.check(Schema.isMaxLength(2_000_000)),
-  /**
-   * The server revision this save is based on. Omit on the first save of a new workspace. When it
-   * is behind, the save is rejected and the current document is returned so the client can merge.
-   */
-  revision: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TeamWorkspaceSaveInput = typeof TeamWorkspaceSaveInput.Type;
 
 export const TeamWorkspaceResult = Schema.Struct({
   state: Schema.NullOr(Schema.String),
   updatedAt: Schema.NullOr(IsoDateTime),
-  /** The stored revision; a save may only write the revision it last read. */
-  revision: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  /** A stale save was rejected; `state` is the newer server document to merge and retry from. */
-  conflict: Schema.optional(Schema.Boolean),
   /**
    * Conversations whose returned messages are a bounded tail: older messages exist on the server
    * and can be read with a `messagesWindow` request.
    */
   olderMessages: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * Only for a `messagesWindow` request: that conversation's page, with no workspace document.
+   */
+  messages: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.Unknown))),
 });
 export type TeamWorkspaceResult = typeof TeamWorkspaceResult.Type;
+
+/** A save acknowledges its revision; the document stays on the server. */
+export const TeamWorkspaceSaveResult = Schema.Struct({
+  updatedAt: IsoDateTime,
+  revision: Schema.String,
+});
+export type TeamWorkspaceSaveResult = typeof TeamWorkspaceSaveResult.Type;
 
 /**
  * A lease on one group request. The lease holder is the only client that may dispatch or settle

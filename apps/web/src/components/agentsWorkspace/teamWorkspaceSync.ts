@@ -2,203 +2,270 @@ import type {
   AgentsWorkspaceState,
   WorkspaceAgent,
   WorkspaceGroup,
-  WorkspaceGroupRequest,
-  WorkspaceMessage,
-  WorkspaceTask,
+  WorkspaceProposal,
+  WorkspaceTombstones,
 } from "./types";
 
+const uniqueIds = (ids: ReadonlyArray<string> | undefined): ReadonlyArray<string> => [
+  ...new Set(ids ?? []),
+];
+
+function mergeIds(
+  left: ReadonlyArray<string> | undefined,
+  right: ReadonlyArray<string> | undefined,
+): ReadonlyArray<string> {
+  return uniqueIds([...(left ?? []), ...(right ?? [])]);
+}
+
+function cleanTombstones(tombstones: {
+  agents: ReadonlyArray<string>;
+  groups: ReadonlyArray<string>;
+  edges: ReadonlyArray<string>;
+  proposals: ReadonlyArray<string>;
+}): WorkspaceTombstones | undefined {
+  if (
+    tombstones.agents.length === 0 &&
+    tombstones.groups.length === 0 &&
+    tombstones.edges.length === 0 &&
+    tombstones.proposals.length === 0
+  ) {
+    return undefined;
+  }
+  return {
+    ...(tombstones.agents.length === 0 ? {} : { agents: tombstones.agents }),
+    ...(tombstones.groups.length === 0 ? {} : { groups: tombstones.groups }),
+    ...(tombstones.edges.length === 0 ? {} : { edges: tombstones.edges }),
+    ...(tombstones.proposals.length === 0 ? {} : { proposals: tombstones.proposals }),
+  };
+}
+
 /**
- * Whether a team manager's turn is running. Only its MCP tools (task plans, workflow apply)
- * write the server's copy during a turn, so a browser save must merge with that copy first.
+ * Remembers ids the user deleted or decided, so a stale server copy merged after a manager's
+ * turn cannot restore a deleted agent or group, a removed link or a decided proposal.
  */
+export function addTombstones(
+  state: AgentsWorkspaceState,
+  add: WorkspaceTombstones,
+): AgentsWorkspaceState {
+  const current = state.tombstones ?? {};
+  const next = cleanTombstones({
+    agents: mergeIds(current.agents, add.agents),
+    groups: mergeIds(current.groups, add.groups),
+    edges: mergeIds(current.edges, add.edges),
+    proposals: mergeIds(current.proposals, add.proposals),
+  });
+  if (next === undefined) return state;
+  return { ...state, tombstones: next };
+}
+
+/**
+ * The teams whose manager turn is running. Only their MCP tools (task plans, workflow apply)
+ * write the server's copy during a turn, so a browser save must merge those teams first.
+ */
+export function managerTurnGroupIds(
+  state: Pick<AgentsWorkspaceState, "groups" | "groupRequests">,
+): ReadonlySet<string> {
+  const running = new Set<string>();
+  for (const request of state.groupRequests ?? []) {
+    if (request.status !== "running" || request.interrupted !== undefined) continue;
+    const group = state.groups.find((candidate) => candidate.id === request.groupId);
+    if (
+      group !== undefined &&
+      (group.deputyId === request.agentId || group.leaderId === request.agentId)
+    ) {
+      running.add(request.groupId);
+    }
+  }
+  return running;
+}
+
 export function managerTurnRunning(
   state: Pick<AgentsWorkspaceState, "groups" | "groupRequests">,
 ): boolean {
-  return (state.groupRequests ?? []).some(
-    (request) =>
-      request.status === "running" &&
-      state.groups.some(
-        (group) =>
-          group.id === request.groupId &&
-          (group.deputyId === request.agentId || group.leaderId === request.agentId),
-      ),
-  );
+  return managerTurnGroupIds(state).size > 0;
 }
 
 /**
- * The copy to open with: the server's, unless this browser saved a newer one that never reached
- * it (the app closed mid-save, or the server was unreachable), so reopening never rolls back.
+ * The server's reply to the first read. "failed" covers both a rejected read and a document this
+ * client cannot parse; neither may be replaced by a browser copy.
  */
-export function newerWorkspace(
-  local: AgentsWorkspaceState,
-  remote: AgentsWorkspaceState,
-): AgentsWorkspaceState {
-  const localAt = Date.parse(local.updatedAt);
-  const remoteAt = Date.parse(remote.updatedAt);
-  return Number.isFinite(localAt) && Number.isFinite(remoteAt) && localAt > remoteAt
-    ? local
-    : remote;
-}
+export type FirstServerRead =
+  | { readonly status: "failed" }
+  | { readonly status: "empty" }
+  | { readonly status: "ok"; readonly state: AgentsWorkspaceState };
 
-function messageTime(message: WorkspaceMessage): number {
-  const at = Date.parse(message.at);
-  return Number.isFinite(at) ? at : 0;
-}
-
-/** Every message either side holds, once, oldest first: two tabs never drop each other's chat. */
-function mergeMessageLists(
-  local: ReadonlyArray<WorkspaceMessage>,
-  remote: ReadonlyArray<WorkspaceMessage>,
-): ReadonlyArray<WorkspaceMessage> {
-  const remoteIds = new Set(remote.map((message) => message.id));
-  const all = [...remote, ...local.filter((message) => !remoteIds.has(message.id))];
-  return all.sort((left, right) => messageTime(left) - messageTime(right));
-}
-
-function mergeMessages(
-  local: AgentsWorkspaceState["messages"],
-  remote: AgentsWorkspaceState["messages"],
-): AgentsWorkspaceState["messages"] {
-  const merged: Record<string, ReadonlyArray<WorkspaceMessage>> = {};
-  for (const conversationId of new Set([...Object.keys(remote), ...Object.keys(local)])) {
-    merged[conversationId] = mergeMessageLists(
-      local[conversationId] ?? [],
-      remote[conversationId] ?? [],
-    );
-  }
-  return merged;
-}
-
-const REQUEST_STATUS_RANK: Record<WorkspaceGroupRequest["status"], number> = {
-  running: 0,
-  failed: 1,
-  done: 2,
-};
-
-const TASK_STATUS_RANK: Record<WorkspaceTask["status"], number> = {
-  queued: 0,
-  running: 1,
-  failed: 2,
-  stopped: 2,
-  completed: 3,
-};
-
-/** Requests either side holds; a terminal state (done or failed) beats a stale running one. */
-function mergeGroupRequests(
-  local: ReadonlyArray<WorkspaceGroupRequest> | undefined,
-  remote: ReadonlyArray<WorkspaceGroupRequest> | undefined,
-): ReadonlyArray<WorkspaceGroupRequest> | undefined {
-  if (local === undefined && remote === undefined) return undefined;
-  const localById = new Map((local ?? []).map((request) => [request.id, request]));
-  const remoteById = new Map((remote ?? []).map((request) => [request.id, request]));
-  const merged: WorkspaceGroupRequest[] = [];
-  for (const id of new Set([...remoteById.keys(), ...localById.keys()])) {
-    const current = localById.get(id);
-    const incoming = remoteById.get(id);
-    if (current === undefined) {
-      if (incoming !== undefined) merged.push(incoming);
-    } else if (incoming === undefined) {
-      merged.push(current);
-    } else {
-      merged.push(
-        REQUEST_STATUS_RANK[incoming.status] > REQUEST_STATUS_RANK[current.status]
-          ? incoming
-          : current,
-      );
-    }
-  }
-  return merged;
-}
-
-/** Tasks either side holds; a completed task beats a running copy, a running one beats queued. */
-function mergeTasks(
-  local: ReadonlyArray<WorkspaceTask>,
-  remote: ReadonlyArray<WorkspaceTask>,
-): ReadonlyArray<WorkspaceTask> {
-  const localById = new Map(local.map((task) => [task.id, task]));
-  const remoteById = new Map(remote.map((task) => [task.id, task]));
-  const merged: WorkspaceTask[] = [];
-  for (const id of new Set([...localById.keys(), ...remoteById.keys()])) {
-    const current = localById.get(id);
-    const incoming = remoteById.get(id);
-    if (current === undefined) {
-      if (incoming !== undefined) merged.push(incoming);
-    } else if (incoming === undefined) {
-      merged.push(current);
-    } else {
-      merged.push(
-        TASK_STATUS_RANK[incoming.status] > TASK_STATUS_RANK[current.status] ? incoming : current,
-      );
-    }
-  }
-  return merged;
+/**
+ * Picks the workspace to open with on the first load. The server copy is the source of truth, so
+ * a browser with no local copy, a stale copy or an old-format document never overwrites it; only
+ * a local copy holding unconfirmed edits may win, and then it is uploaded rather than replaced.
+ */
+export function resolveWorkspaceOnLoad(
+  local: { readonly state: AgentsWorkspaceState; readonly pendingLocalEdits: boolean },
+  server: FirstServerRead,
+): { readonly state: AgentsWorkspaceState; readonly savingEnabled: boolean } {
+  if (server.status === "failed") return { state: local.state, savingEnabled: false };
+  if (server.status === "empty") return { state: local.state, savingEnabled: true };
+  return {
+    state: local.pendingLocalEdits ? local.state : server.state,
+    savingEnabled: true,
+  };
 }
 
 /**
- * Merges the server document into the open workspace. The manager owns the graph and approvals,
- * the browser owns live statuses; chat, requests and tasks are unioned so a stale save drops
- * neither client's answer or edit.
+ * Takes only the working teams from the server. Everything else and any tombstoned id stay as the
+ * browser has them, so a stale copy cannot restore a deleted agent or team, revert another team's
+ * link edit, or bring back a decided proposal.
  */
 export function mergeTeamWorkspaceFromServer(
   local: AgentsWorkspaceState,
   remote: AgentsWorkspaceState,
+  scopeGroupIds?: ReadonlySet<string>,
 ): AgentsWorkspaceState {
+  const scoped = scopeGroupIds === undefined ? null : scopeGroupIds;
+  const inScopeGroup = (groupId: string | null | undefined): boolean =>
+    groupId != null && (scoped === null || scoped.has(groupId));
+
+  const tombstones = {
+    agents: new Set(mergeIds(local.tombstones?.agents, remote.tombstones?.agents)),
+    groups: new Set(mergeIds(local.tombstones?.groups, remote.tombstones?.groups)),
+    edges: new Set(mergeIds(local.tombstones?.edges, remote.tombstones?.edges)),
+    proposals: new Set(mergeIds(local.tombstones?.proposals, remote.tombstones?.proposals)),
+  };
+
   const localAgents = new Map(local.agents.map((agent) => [agent.id, agent]));
-  const mergedAgents: WorkspaceAgent[] = remote.agents.map((remoteAgent) => {
+  const mergedAgents: WorkspaceAgent[] = [];
+  const mergedAgentIds = new Set<string>();
+  const addAgent = (agent: WorkspaceAgent) => {
+    if (tombstones.agents.has(agent.id) || mergedAgentIds.has(agent.id)) return;
+    if (agent.groupId !== null && tombstones.groups.has(agent.groupId)) return;
+    mergedAgents.push(agent);
+    mergedAgentIds.add(agent.id);
+  };
+  for (const remoteAgent of remote.agents) {
+    if (scoped !== null && !inScopeGroup(remoteAgent.groupId)) continue;
+    if (tombstones.agents.has(remoteAgent.id)) continue;
     const current = localAgents.get(remoteAgent.id);
-    if (current === undefined) return remoteAgent;
-    return {
-      ...current,
-      role: remoteAgent.role,
-      instructions: remoteAgent.instructions,
-      parentId: remoteAgent.parentId,
-      x: remoteAgent.x,
-      y: remoteAgent.y,
-    };
-  });
-  const remoteIds = new Set(mergedAgents.map((agent) => agent.id));
-  for (const agent of local.agents) {
-    if (!remoteIds.has(agent.id)) mergedAgents.push(agent);
+    addAgent(
+      current === undefined
+        ? remoteAgent
+        : {
+            ...current,
+            role: remoteAgent.role,
+            instructions: remoteAgent.instructions,
+            parentId: remoteAgent.parentId,
+            x: remoteAgent.x,
+            y: remoteAgent.y,
+          },
+    );
   }
+  for (const agent of local.agents) addAgent(agent);
 
   const localGroups = new Map(local.groups.map((group) => [group.id, group]));
-  const mergedGroups: WorkspaceGroup[] = remote.groups.map((remoteGroup) => {
+  const mergedGroups: WorkspaceGroup[] = [];
+  const mergedGroupIds = new Set<string>();
+  const addGroup = (group: WorkspaceGroup) => {
+    if (tombstones.groups.has(group.id) || mergedGroupIds.has(group.id)) return;
+    mergedGroups.push(group);
+    mergedGroupIds.add(group.id);
+  };
+  for (const remoteGroup of remote.groups) {
+    if (scoped !== null && !inScopeGroup(remoteGroup.id)) continue;
+    if (tombstones.groups.has(remoteGroup.id)) continue;
     const current = localGroups.get(remoteGroup.id);
-    return current === undefined
-      ? remoteGroup
-      : {
-          ...current,
-          name: remoteGroup.name,
-          ...(remoteGroup.description === undefined
-            ? {}
-            : { description: remoteGroup.description }),
-          ...(remoteGroup.requireApproval === undefined
-            ? {}
-            : { requireApproval: remoteGroup.requireApproval }),
-        };
-  });
-  const remoteGroupIds = new Set(mergedGroups.map((group) => group.id));
-  for (const group of local.groups) {
-    if (!remoteGroupIds.has(group.id)) mergedGroups.push(group);
+    addGroup(
+      current === undefined
+        ? remoteGroup
+        : {
+            ...current,
+            name: remoteGroup.name,
+            ...(remoteGroup.description === undefined
+              ? {}
+              : { description: remoteGroup.description }),
+            ...(remoteGroup.requireApproval === undefined
+              ? {}
+              : { requireApproval: remoteGroup.requireApproval }),
+          },
+    );
   }
+  for (const group of local.groups) addGroup(group);
 
-  const remoteProposalIds = new Set((remote.proposals ?? []).map((proposal) => proposal.id));
-  const proposals = [
-    ...(remote.proposals ?? []),
-    ...(local.proposals ?? []).filter((proposal) => !remoteProposalIds.has(proposal.id)),
+  // A manager replaces its team's links, so those come from the server. Other teams keep the
+  // browser's links, which include edits made while the manager was working.
+  const scopedAgentIds = new Set(
+    mergedAgents.filter((agent) => inScopeGroup(agent.groupId)).map((agent) => agent.id),
+  );
+  const liveAgents = new Set(mergedAgents.map((agent) => agent.id));
+  const inScopedGraph = (edge: { readonly source: string; readonly target: string }): boolean =>
+    scoped !== null && (scopedAgentIds.has(edge.source) || scopedAgentIds.has(edge.target));
+  const edges = [
+    ...(scoped === null
+      ? []
+      : local.edges.filter(
+          (edge) =>
+            !inScopedGraph(edge) && liveAgents.has(edge.source) && liveAgents.has(edge.target),
+        )),
+    ...remote.edges.filter(
+      (edge) =>
+        (scoped === null || inScopedGraph(edge)) &&
+        liveAgents.has(edge.source) &&
+        liveAgents.has(edge.target) &&
+        !tombstones.edges.has(edge.id) &&
+        !tombstones.agents.has(edge.source) &&
+        !tombstones.agents.has(edge.target),
+    ),
   ];
 
-  const groupRequests = mergeGroupRequests(local.groupRequests, remote.groupRequests);
+  // A task the manager created appears; a task the browser is running keeps its live progress.
+  const localTaskIds = new Set(local.tasks.map((task) => task.id));
+  const tasks = [
+    ...local.tasks.filter((task) => liveAgents.has(task.agentId)),
+    ...remote.tasks.filter(
+      (task) =>
+        !localTaskIds.has(task.id) &&
+        liveAgents.has(task.agentId) &&
+        (scoped === null || scopedAgentIds.has(task.agentId)),
+    ),
+  ];
+
+  // Proposals the user decided stay gone, and only a working team's manager adds new ones.
+  const liveProposals = (proposal: WorkspaceProposal): boolean =>
+    !tombstones.proposals.has(proposal.id) && liveAgents.has(proposal.createdBy);
+  const proposals = (local.proposals ?? []).filter(liveProposals);
+  const knownProposalIds = new Set(proposals.map((proposal) => proposal.id));
+  for (const proposal of remote.proposals ?? []) {
+    if (
+      knownProposalIds.has(proposal.id) ||
+      !liveProposals(proposal) ||
+      (scoped !== null && !scopedAgentIds.has(proposal.createdBy))
+    ) {
+      continue;
+    }
+    proposals.push(proposal);
+    knownProposalIds.add(proposal.id);
+  }
+
+  const localAt = Date.parse(local.updatedAt);
+  const remoteAt = Date.parse(remote.updatedAt);
+  const updatedAt =
+    Number.isFinite(localAt) && Number.isFinite(remoteAt) && localAt > remoteAt
+      ? local.updatedAt
+      : remote.updatedAt;
+  const nextTombstones = cleanTombstones({
+    agents: [...tombstones.agents],
+    groups: [...tombstones.groups],
+    edges: [...tombstones.edges],
+    proposals: [...tombstones.proposals],
+  });
+
   return {
     ...local,
     agents: mergedAgents,
-    edges: remote.edges,
+    edges,
     groups: mergedGroups,
-    tasks: mergeTasks(local.tasks, remote.tasks),
-    messages: mergeMessages(local.messages, remote.messages),
-    ...(groupRequests === undefined ? {} : { groupRequests }),
+    tasks,
     proposals,
-    updatedAt: remote.updatedAt,
+    updatedAt,
+    ...(nextTombstones === undefined ? {} : { tombstones: nextTombstones }),
   };
 }
 

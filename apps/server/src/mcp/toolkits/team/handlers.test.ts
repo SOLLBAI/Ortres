@@ -6,6 +6,7 @@ import {
   type TeamWorkspaceGetInput,
   type TeamWorkspaceResult,
   type TeamWorkspaceSaveInput,
+  type TeamWorkspaceSaveResult,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
+import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
 import { type TeamDocument, type TeamDocumentAgent } from "../../../team/teamDocument.ts";
@@ -56,7 +58,7 @@ const agent = (id: string, name: string, threadId: string | undefined): TeamDocu
   parentId: id === "m" ? null : "m",
   groupId: "team-1",
   ...(threadId === undefined ? {} : { threadId }),
-  instructions: "",
+  instructions: id === "m" ? "Manage the team." : id === "w" ? "Build the backend." : "",
   maxDelegationDepth: 3,
   executionMode: "manual",
   x: 0,
@@ -95,7 +97,7 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocu
       ),
     save: (input: TeamWorkspaceSaveInput) =>
       Ref.set(state, input.state).pipe(
-        Effect.as({ state: input.state, updatedAt: at } satisfies TeamWorkspaceResult),
+        Effect.as({ updatedAt: at, revision: at } satisfies TeamWorkspaceSaveResult),
       ),
     claimRequest: () => Effect.succeed({ claimed: true }),
     releaseRequest: () => Effect.succeed({ released: true }),
@@ -106,6 +108,7 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocu
     Layer.mock(TaskService.TaskService)({
       list: () => Effect.succeed({ tasks: [] }),
     }),
+    Layer.mock(IssueService.IssueService)({}),
   );
   const toolkit = yield* TeamToolkit.pipe(
     Effect.provide(
@@ -136,10 +139,17 @@ describe("team MCP tools", () => {
       expect(result).toMatchObject({
         role: "manager",
         team: { id: "team-1", managerId: "m" },
-        allowedContacts: { m: ["w", "o"], w: [], o: [] },
+        allowedContacts: { m: ["w", "o"], w: ["m"], o: [] },
       });
       expect(result.members?.map((member: { id: string }) => member.id)).toEqual(["m", "w", "o"]);
       expect(result.workflowMermaid).toContain("Manager");
+      expect(
+        result.members?.find((member: { id: string }) => member.id === "m")?.instructions,
+      ).toBe("Manage the team.");
+      expect(
+        result.members?.find((member: { id: string }) => member.id === "w")?.instructions,
+      ).toBe("Build the backend.");
+      expect(result.workflowNodeIds).toEqual({ m: "manager", w: "worker", o: "other" });
     }),
   );
 
@@ -149,12 +159,13 @@ describe("team MCP tools", () => {
       const result = yield* harness.call("t3_team_context", {}, WORKER_THREAD_ID);
       expect(result).toMatchObject({
         role: "member",
-        member: { id: "w" },
-        allowedContacts: { w: [] },
+        member: { id: "w", instructions: "Build the backend." },
+        allowedContacts: { w: ["m"] },
         managerId: "m",
       });
       expect(result).not.toHaveProperty("members");
       expect(result).not.toHaveProperty("workflowMermaid");
+      expect(result).not.toHaveProperty("workflowNodeIds");
     }),
   );
 
@@ -258,6 +269,44 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("a link's changed cap or condition is applied, not reported unchanged", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const baseline = `flowchart LR
+        m["Manager"] -->|delegates| w["Worker"]`;
+      expect(yield* harness.call("t3_team_workflow_apply", { mermaid: baseline })).toMatchObject({
+        status: "applied",
+      });
+
+      // Only the cap changes, so the old source>target>kind key called this "already matches".
+      const capped = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: `flowchart LR
+          m["Manager"] -->|delegates max 3| w["Worker"]`,
+      });
+      expect(capped).toMatchObject({ status: "applied" });
+      expect((yield* harness.read()).edges).toMatchObject([
+        { source: "m", target: "w", condition: "always", maxLoops: 3 },
+      ]);
+
+      // Only the condition changes.
+      const conditional = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: `flowchart LR
+          m["Manager"] -->|delegates on failure, max 3| w["Worker"]`,
+      });
+      expect(conditional).toMatchObject({ status: "applied" });
+      expect((yield* harness.read()).edges).toMatchObject([
+        { source: "m", target: "w", condition: "failure", maxLoops: 3 },
+      ]);
+
+      // Applying the same code again is unchanged now.
+      const again = yield* harness.call("t3_team_workflow_apply", {
+        mermaid: `flowchart LR
+          m["Manager"] -->|delegates on failure, max 3| w["Worker"]`,
+      });
+      expect(again).toMatchObject({ status: "unchanged" });
+    }),
+  );
+
   it.effect("a non-member thread cannot read a team", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -268,6 +317,43 @@ describe("team MCP tools", () => {
       )) as unknown as { readonly code: string; readonly message: string };
       expect(error).toMatchObject({ code: "invalid_request" });
       expect(error.message).toContain("not a member of a team");
+    }),
+  );
+
+  it.effect("team_handoff refuses a non-member thread instead of claiming it queued", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const error = (yield* harness.call(
+        "team_handoff",
+        { tasks: [{ to: "Worker", task: "Do the work." }] },
+        ThreadId.make("outsider"),
+      )) as unknown as { readonly code: string; readonly message: string };
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toContain("not a member of a team");
+      expect(error.message).toContain("did nothing");
+    }),
+  );
+
+  it.effect("team_queue_add refuses a member who is not the manager", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const error = (yield* harness.call(
+        "team_queue_add",
+        { tasks: [{ key: "next", task: "Do the work." }] },
+        WORKER_THREAD_ID,
+      )) as unknown as { readonly code: string; readonly message: string };
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toBe("Only the team manager can queue tasks.");
+    }),
+  );
+
+  it.effect("the manager can still queue tasks", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const result = yield* harness.call("team_queue_add", {
+        tasks: [{ key: "next", task: "Do the work." }],
+      });
+      expect(result.message).toContain("go in the queue");
     }),
   );
 });

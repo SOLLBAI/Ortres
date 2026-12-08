@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { createAgent, draftAgentFromDescription, seedWorkspace } from "./workspaceData";
+import {
+  createAgent,
+  draftAgentFromDescription,
+  parseWorkspaceState,
+  seedWorkspace,
+} from "./workspaceData";
 
 describe("agent workspace data", () => {
   it("drafts a specialist from a description", () => {
@@ -28,5 +33,16 @@ describe("agent workspace data", () => {
     const agent = createAgent({ name: "Reviewer", avatar: "🦊" });
     expect(agent.avatar).toBe("🦊");
     expect(createAgent({ name: "Reviewer" }).avatar).toBeUndefined();
+  });
+
+  it("parses an old-format server document without falling back to the seed", () => {
+    const parsed = parseWorkspaceState(
+      JSON.stringify({ projectId: "project", agents: [{ id: "a" }], edges: [] }),
+      "project",
+    );
+    expect(parsed).not.toBeNull();
+    expect(parsed?.agents).toHaveLength(1);
+    expect(parsed?.groups).toEqual([]);
+    expect(parsed?.messages).toEqual({});
   });
 });

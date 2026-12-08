@@ -1,6 +1,7 @@
 import type {
   EnvironmentId,
   MarketplaceCategory,
+  MarketplaceInstallScope,
   MarketplaceInstallation,
   MarketplaceItem,
 } from "@t3tools/contracts";
@@ -60,6 +61,57 @@ export function installedMarketplaceItems(
 }
 
 export const MARKETPLACE_UPDATED_EVENT = "nexus:marketplace-updated";
+
+export interface MarketplaceInstallDialogState {
+  readonly item: MarketplaceItem;
+  readonly scope: MarketplaceInstallScope;
+  readonly projectIds: string[];
+  readonly agentIds: string[];
+  readonly credentials: Record<string, string>;
+  readonly error: string | null;
+  readonly submitting: boolean;
+}
+
+export function createInstallDialog(item: MarketplaceItem): MarketplaceInstallDialogState {
+  return {
+    item,
+    scope: item.installation?.scope ?? "global",
+    projectIds: [...(item.installation?.projectIds ?? [])],
+    agentIds: [...(item.installation?.agentIds ?? [])],
+    credentials: {},
+    error: null,
+    submitting: false,
+  };
+}
+
+export function setInstallDialogBusy(
+  current: MarketplaceInstallDialogState | null,
+  itemId: string,
+  busy: boolean,
+  error: string | null = null,
+): MarketplaceInstallDialogState | null {
+  if (current === null || current.item.id !== itemId) return current;
+  return { ...current, submitting: busy, error };
+}
+
+export function finishInstallDialog(
+  current: MarketplaceInstallDialogState | null,
+  itemId: string,
+): MarketplaceInstallDialogState | null {
+  return current !== null && current.item.id === itemId ? null : current;
+}
+
+export function withItemBusy(
+  current: ReadonlySet<string>,
+  itemId: string,
+  busy: boolean,
+): ReadonlySet<string> {
+  if (current.has(itemId) === busy) return current;
+  const next = new Set(current);
+  if (busy) next.add(itemId);
+  else next.delete(itemId);
+  return next;
+}
 
 export function notifyMarketplaceUpdated(): void {
   window.dispatchEvent(new Event(MARKETPLACE_UPDATED_EVENT));
@@ -215,7 +267,11 @@ export function dependencyInstallToast(
         { count: failed.length },
       ),
     ),
-    description: failed.map((result) => `${result.label}: ${result.error}`).join("; "),
+    description: failed
+      .map((result) =>
+        resolve(msg("{label}: {error}", { label: result.label, error: result.error ?? "" })),
+      )
+      .join("; "),
   };
 }
 
@@ -264,23 +320,28 @@ export function statusLabel(installation: MarketplaceInstallation): string {
   }
 }
 
-export function installedScopeLabel(installation: MarketplaceInstallation): string {
+export function installedScopeLabel(
+  installation: MarketplaceInstallation,
+  resolve: MessageResolver = m,
+): string {
   switch (installation.scope) {
     case "global":
-      return msg("Global");
+      return resolve(msg("Global"));
     case "project":
       return installation.projectIds.length === 0
-        ? msg("Project")
-        : msg("{count} project{suffix}", {
-            count: installation.projectIds.length,
-            suffix: installation.projectIds.length === 1 ? "" : "s",
-          });
+        ? resolve(msg("Project"))
+        : resolve(
+            msg("{count, plural, one {{count} project} other {{count} projects}}", {
+              count: installation.projectIds.length,
+            }),
+          );
     case "agent":
       return installation.agentIds.length === 0
-        ? msg("Agent-specific")
-        : msg("{count} agent{suffix}", {
-            count: installation.agentIds.length,
-            suffix: installation.agentIds.length === 1 ? "" : "s",
-          });
+        ? resolve(msg("Agent-specific"))
+        : resolve(
+            msg("{count, plural, one {{count} agent} other {{count} agents}}", {
+              count: installation.agentIds.length,
+            }),
+          );
   }
 }

@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 
 import { useThreadProjection } from "~/state/entities";
 import { sessionTurnOutcome, type TeamHandoff } from "./groupChat";
+import type { RunFailure } from "./stoppedRecovery";
 import type { QueueOp } from "./taskQueue";
 import type { WorkspaceGroupRequest } from "./types";
 
@@ -18,11 +19,15 @@ type Settle = (
     status?: string;
     turnMessageId?: string;
     handoffs?: ReadonlyArray<TeamHandoff>;
+    refusedHandoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
     overstepped?: boolean;
     stopRun?: boolean;
     worktreePath?: string | null;
+    worktreeBranch?: string | null;
+    /** The provider error that stopped the run. */
+    failure?: RunFailure;
   },
 ) => void;
 
@@ -75,6 +80,7 @@ function GroupSessionWatcher({
           takeover: request.takeover === true,
         });
   const worktreePath = thread?.projection.thread.worktreePath ?? null;
+  const worktreeBranch = thread?.projection.thread.branch ?? null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the session lives on the server; its end is copied into the team chat once
   useEffect(() => {
@@ -106,6 +112,7 @@ function GroupSessionWatcher({
         succeeded: true,
         turnMessageId: request.turnMessageId,
         handoffs: outcome.handoffs,
+        refusedHandoffs: outcome.refusedHandoffs,
         silent: outcome.silent,
         queueOps: outcome.queueOps,
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
@@ -125,6 +132,9 @@ function GroupSessionWatcher({
       turnMessageId: request.turnMessageId,
       text: "",
       workSoFar: outcome.text,
+      worktreePath,
+      worktreeBranch,
+      ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
     });
   }, [
     agentName,
@@ -136,6 +146,7 @@ function GroupSessionWatcher({
     request.stopRequested,
     request.threadId,
     request.turnMessageId,
+    worktreeBranch,
     worktreePath,
   ]);
 
