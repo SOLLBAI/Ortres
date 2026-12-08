@@ -177,6 +177,7 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import * as SourceControlRepositoryService from "./sourceControl/SourceControlRepositoryService.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
+import * as HeapTrim from "./observability/HeapTrim.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -1489,6 +1490,7 @@ const layerMakeServer = Layer.unwrap(
       layerProjectSettingsOverrideSweep,
       layerBackgroundShellPathRefresh,
       HeapSnapshot.layer,
+      HeapTrim.layer,
     );
 
     return layerServerApplication.pipe(

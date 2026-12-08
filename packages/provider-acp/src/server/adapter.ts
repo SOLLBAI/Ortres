@@ -80,6 +80,7 @@ import {
 } from "@t3tools/shared/toolActivity";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { acpTextFlushIntervalMs } from "./textFlushInterval.ts";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -212,7 +213,8 @@ function sendPromptWhenIdle<A>(
  * Emit first chunks and segment-close events immediately; coalesce later chunks into full-text snapshots.
  * This avoids quadratic output; scheduled flushes can run late under host load.
  */
-const ACP_TEXT_FLUSH_INTERVAL: Duration.Input = "50 millis";
+// Pending flushes approximate the open text streams across this process.
+let pendingAcpTextFlushes = 0;
 // Subagent messages are stored as finished, so they skip the server's paragraph
 // throttle and every snapshot is persisted. Match that throttle's 400 ms cadence.
 const ACP_SUBAGENT_TEXT_FLUSH_INTERVAL: Duration.Input = "400 millis";
@@ -3426,7 +3428,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         /**
          * Publishes a text change. A segment's first text emits at once so
          * live output starts immediately; later changes coalesce into one
-         * snapshot per ACP_TEXT_FLUSH_INTERVAL. Closing the segment emits its
+         * snapshot per flush interval (50 ms, longer with many streams). Closing the segment emits its
          * final text and makes a pending flush a no-op.
          */
         const publishTextSegment = Effect.fnUntraced(function* (
@@ -3438,8 +3440,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (!segment.emitted) return yield* emitTextSegment(context, kind, false);
           if (segment.dirty) return;
           segment.dirty = true;
+          pendingAcpTextFlushes += 1;
           yield* emitTextSegment(context, kind, false, segment).pipe(
-            Effect.delay(ACP_TEXT_FLUSH_INTERVAL),
+            Effect.delay(Duration.millis(acpTextFlushIntervalMs(pendingAcpTextFlushes))),
+            Effect.ensuring(
+              Effect.sync(() => {
+                pendingAcpTextFlushes -= 1;
+              }),
+            ),
             Effect.forkIn(sessionScope),
           );
         });
