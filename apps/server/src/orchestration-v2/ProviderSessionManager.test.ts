@@ -6528,3 +6528,167 @@ it.effect("ProviderSessionManagerV2 releases idle sessions right away under memo
     }).pipe(Effect.provide(layerTest({ state, hostMemory })));
   }),
 );
+
+it.effect(
+  "ProviderSessionManagerV2 keeps a session that becomes busy while its eviction is probed",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const probeStarted = yield* Deferred.make<void>();
+      const resumeProbe = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const [first, second] = yield* openAdmissionThreads([
+          "thread-admission-busy-a",
+          "thread-admission-busy-b",
+        ]);
+        if (first === undefined || second === undefined) return assert.fail("threads missing");
+        const runtime = yield* manager.open({ ...first, modelSelection, runtimePolicy });
+        yield* TestClock.adjust("75 seconds");
+
+        const opening = yield* manager
+          .open({
+            ...second,
+            modelSelection,
+            runtimePolicy,
+            onWaitingForCapacity: Effect.void,
+          })
+          .pipe(Effect.forkChild);
+        // The eviction snapshot has this session idle and is probing it for background work.
+        yield* Deferred.await(probeStarted);
+        // Its turn starts after the snapshot was taken, while the probe is still yielding.
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const runId = idAllocator.derive.run({ threadId: first.threadId, ordinal: 1 });
+        yield* runtime.startTurn({
+          appThread: (yield* projectionStore.getThreadProjection(first.threadId)).thread,
+          threadId: first.threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread: makeProviderThread({
+            idAllocator,
+            threadId: first.threadId,
+            providerSessionId: first.providerSessionId,
+            now,
+          }),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: yield* idAllocator.allocate.message({
+              threadId: first.threadId,
+              ordinal: 1,
+            }),
+            text: "turn",
+            attachments: [],
+          },
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* Deferred.succeed(resumeProbe, undefined);
+        yield* TestClock.adjust("1 second");
+
+        assert.isTrue(yield* manager.isLive(first.providerSessionId));
+        assert.isFalse(yield* manager.isLive(second.providerSessionId));
+        assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+        yield* manager.close(first.providerSessionId);
+        yield* Fiber.join(opening);
+        assert.isTrue(yield* manager.isLive(second.providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            maxLiveSessions: 1,
+            idleTimeoutMs: 10 * 60 * 1000,
+            hasPendingBackgroundWork: Deferred.succeed(probeStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(resumeProbe)),
+              Effect.as(false),
+            ),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect("ProviderSessionManagerV2 keeps a session with pending background work at the cap", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const pending = yield* Ref.make(true);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first, second] = yield* openAdmissionThreads([
+        "thread-admission-background-a",
+        "thread-admission-background-b",
+      ]);
+      if (first === undefined || second === undefined) return assert.fail("threads missing");
+      yield* manager.open({ ...first, modelSelection, runtimePolicy });
+      yield* TestClock.adjust("75 seconds");
+
+      const waiting = yield* Deferred.make<void>();
+      const opening = yield* manager
+        .open({
+          ...second,
+          modelSelection,
+          runtimePolicy,
+          onWaitingForCapacity: Deferred.succeed(waiting, undefined).pipe(Effect.asVoid),
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(waiting);
+      assert.isTrue(yield* manager.isLive(first.providerSessionId));
+      assert.isFalse(yield* manager.isLive(second.providerSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+      // Its background task ends; the next capacity recheck evicts it and admits the new session.
+      yield* Ref.set(pending, false);
+      yield* TestClock.adjust("15 seconds");
+      yield* Fiber.join(opening);
+      assert.isFalse(yield* manager.isLive(first.providerSessionId));
+      assert.isTrue(yield* manager.isLive(second.providerSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          maxLiveSessions: 1,
+          idleTimeoutMs: 10 * 60 * 1000,
+          hasPendingBackgroundWork: Ref.get(pending),
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 evicts the least recently active session at the cap", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first, second, third] = yield* openAdmissionThreads([
+        "thread-admission-activity-a",
+        "thread-admission-activity-b",
+        "thread-admission-activity-c",
+      ]);
+      if (first === undefined || second === undefined || third === undefined) {
+        return assert.fail("threads missing");
+      }
+      yield* manager.open({ ...first, modelSelection, runtimePolicy });
+      yield* TestClock.adjust("40 seconds");
+      yield* manager.open({ ...second, modelSelection, runtimePolicy });
+      // Both have been idle past the eviction grace, but the first session was used more recently.
+      yield* TestClock.adjust("110 seconds");
+      yield* manager.open({ ...first, modelSelection, runtimePolicy });
+
+      yield* manager.open({ ...third, modelSelection, runtimePolicy });
+      assert.isTrue(yield* manager.isLive(first.providerSessionId));
+      assert.isFalse(yield* manager.isLive(second.providerSessionId));
+      assert.isTrue(yield* manager.isLive(third.providerSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+    }).pipe(
+      Effect.provide(layerTest({ state, maxLiveSessions: 2, idleTimeoutMs: 10 * 60 * 1000 })),
+    );
+  }),
+);

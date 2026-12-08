@@ -197,8 +197,8 @@ export function adoptPastSessions(
 }
 
 /** A member's past sessions, newest first, for the session pane's picker. */
-export function pastSessionsNewestFirst(
-  agent: Pick<WorkspaceAgent, "pastSessions">,
-): ReadonlyArray<WorkspacePastSession> {
+export function pastSessionsNewestFirst(agent: {
+  readonly pastSessions?: ReadonlyArray<WorkspacePastSession> | undefined;
+}): ReadonlyArray<WorkspacePastSession> {
   return [...(agent.pastSessions ?? [])].sort((a, b) => b.endedAt.localeCompare(a.endedAt));
 }

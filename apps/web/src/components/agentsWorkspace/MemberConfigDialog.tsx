@@ -6,6 +6,15 @@ import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import {
+  capabilityEntries,
+  enabledMcpTools,
+  isToolOfServer,
+  mcpToolKey,
+  parseMcpToolKey,
+  type CapabilityEntry,
+} from "./capabilitySelection";
+import { CapabilityRow } from "./CapabilityRow";
+import {
   Dialog,
   DialogDescription,
   DialogFooter,
@@ -15,14 +24,12 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import type { ProviderOption } from "./agentForm";
 import { AvatarPicker } from "./AvatarPicker";
 import { ModelPicker } from "./ModelPicker";
-import { AgentAvatar } from "./WorkspaceChrome";
 import type { TeamMemberEntry, TeamMemberSettings } from "./teamDraft";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 
@@ -83,6 +90,7 @@ export function MemberConfigDialog({
   agents,
   providerOptions,
   marketplaceItems,
+  projectId = null,
   onSave,
 }: {
   open: boolean;
@@ -91,6 +99,8 @@ export function MemberConfigDialog({
   agents: ReadonlyArray<WorkspaceAgent>;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
+  /** The project whose scoped marketplace installs apply. */
+  projectId?: string | null;
   onSave: (settings: TeamMemberSettings) => void;
 }) {
   if (entry === null) return null;
@@ -102,6 +112,7 @@ export function MemberConfigDialog({
       agents={agents}
       providerOptions={providerOptions}
       marketplaceItems={marketplaceItems}
+      projectId={projectId}
       onSave={onSave}
     />
   );
@@ -114,6 +125,7 @@ function MemberConfigDialogContent({
   agents,
   providerOptions,
   marketplaceItems,
+  projectId = null,
   onSave,
 }: {
   open: boolean;
@@ -122,6 +134,7 @@ function MemberConfigDialogContent({
   agents: ReadonlyArray<WorkspaceAgent>;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
+  projectId?: string | null;
   onSave: (settings: TeamMemberSettings) => void;
 }) {
   const gt = useGT();
@@ -130,16 +143,50 @@ function MemberConfigDialogContent({
   );
   const update = (patch: TeamMemberSettings) => setValues((current) => ({ ...current, ...patch }));
   const provider = providerOptions.find((option) => option.id === values.providerInstanceId);
-  const skills = installedMarketplaceItems(marketplaceItems, "skill");
-  const mcpServers = installedMarketplaceItems(marketplaceItems, "mcp");
-  const integrations = installedMarketplaceItems(marketplaceItems, "integration");
-  const knownSkills = new Set([...skills.map((item) => item.name), ...(values.skills ?? [])]);
+  const scope = {
+    projectId,
+    agentId: entry.kind === "existing" ? entry.agentId : null,
+  };
+  const installedSkills = installedMarketplaceItems(marketplaceItems, "skill", scope);
+  const installedMcpServers = installedMarketplaceItems(marketplaceItems, "mcp", scope);
+  const installedIntegrations = installedMarketplaceItems(marketplaceItems, "integration", scope);
+  const skillEntries = capabilityEntries(
+    installedSkills.map((item) => ({ id: item.name, label: item.name })),
+    values.skills ?? [],
+  );
+  const mcpServerEntries = capabilityEntries(
+    installedMcpServers.map((item) => ({ id: item.id, label: item.name })),
+    values.mcpServers ?? [],
+  );
+  const integrationEntries = capabilityEntries(
+    installedIntegrations.map((item) => ({ id: item.id, label: item.name })),
+    values.integrations ?? [],
+  );
+  const orphanToolEntries = capabilityEntries(
+    [],
+    (values.mcpTools ?? []).filter((key) => {
+      const parts = parseMcpToolKey(key);
+      return parts === null || !(values.mcpServers ?? []).includes(parts.serverId);
+    }),
+  );
   const toggleSkill = (name: string, checked: boolean) =>
     update({ skills: listWith(values.skills, name, checked) });
-  const toggleMcp = (id: string, checked: boolean) =>
-    update({ mcpServers: listWith(values.mcpServers, id, checked) });
-  const toggleMcpTool = (name: string, checked: boolean) =>
-    update({ mcpTools: listWith(values.mcpTools, name, checked) });
+  const toggleMcp = (item: MarketplaceItem, checked: boolean) =>
+    update({
+      mcpServers: listWith(values.mcpServers, item.id, checked),
+      mcpTools: checked
+        ? values.mcpTools
+        : (values.mcpTools ?? []).filter((key) => !isToolOfServer(key, item.id)),
+    });
+  const toggleMcpServerId = (id: string, checked: boolean) =>
+    update({
+      mcpServers: listWith(values.mcpServers, id, checked),
+      mcpTools: checked
+        ? values.mcpTools
+        : (values.mcpTools ?? []).filter((key) => !isToolOfServer(key, id)),
+    });
+  const toggleMcpTool = (key: string, checked: boolean) =>
+    update({ mcpTools: listWith(values.mcpTools, key, checked) });
   const toggleIntegration = (id: string, checked: boolean) =>
     update({ integrations: listWith(values.integrations, id, checked) });
 
@@ -158,22 +205,13 @@ function MemberConfigDialogContent({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          \n{" "}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-3 sm:col-span-2">
-              <div className="flex items-center gap-3">
-                <AgentAvatar
-                  name={values.name ?? "Member"}
-                  color={values.color ?? ROLE_COLORS[0]!}
-                  avatar={values.avatar}
-                  size="lg"
-                />
-                <div className="min-w-0">
-                  <p className="text-xs font-medium">{values.name ?? gt("New member")}</p>
-                  <p className="text-3xs text-muted-foreground">
-                    {values.role?.trim() || gt("No role yet")}
-                  </p>
-                </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium">{values.name ?? gt("New member")}</p>
+                <p className="text-3xs text-muted-foreground">
+                  {values.role?.trim() || gt("No role yet")}
+                </p>
               </div>
               <div className="grid gap-1">
                 <span className={LABEL_CLASS}>
@@ -303,21 +341,17 @@ function MemberConfigDialogContent({
             <CapabilityList
               title={gt("Skills")}
               empty={gt("No installed skills")}
-              items={[...knownSkills].map((name) => ({
-                id: name,
-                label: name,
-                checked: (values.skills ?? []).includes(name),
-                onChange: (checked) => toggleSkill(name, checked),
+              items={skillEntries.map((entry) => ({
+                ...entry,
+                onChange: (checked) => toggleSkill(entry.id, checked),
               }))}
             />
             <CapabilityList
               title={gt("Integrations")}
               empty={gt("No installed integrations")}
-              items={integrations.map((item) => ({
-                id: item.id,
-                label: item.name,
-                checked: (values.integrations ?? []).includes(item.id),
-                onChange: (checked) => toggleIntegration(item.id, checked),
+              items={integrationEntries.map((entry) => ({
+                ...entry,
+                onChange: (checked) => toggleIntegration(entry.id, checked),
               }))}
             />
 
@@ -325,47 +359,69 @@ function MemberConfigDialogContent({
               <span className={LABEL_CLASS}>
                 <T>MCP servers and tools</T>
               </span>
-              {mcpServers.length === 0 ? (
+              {mcpServerEntries.length === 0 && orphanToolEntries.length === 0 ? (
                 <p className="text-2xs text-muted-foreground">
                   <T>No installed MCP servers</T>
                 </p>
               ) : (
-                mcpServers.map((item) => {
-                  const selected = (values.mcpServers ?? []).includes(item.id);
-                  const tools = (item.installation?.tools ?? []).filter((tool) => tool.enabled);
-                  return (
-                    <div key={item.id} className="rounded-lg border border-border/60 p-2">
-                      <label className="flex items-center gap-2 text-xs">
-                        <Checkbox
-                          checked={selected}
-                          onCheckedChange={(checked) => toggleMcp(item.id, checked === true)}
+                <>
+                  {mcpServerEntries.map((entry) => {
+                    const item = installedMcpServers.find((candidate) => candidate.id === entry.id);
+                    const toolEntries =
+                      item === undefined
+                        ? []
+                        : capabilityEntries(
+                            enabledMcpTools(item).map((tool) => ({
+                              id: mcpToolKey(item.id, tool.name),
+                              label: tool.name,
+                            })),
+                            (values.mcpTools ?? []).filter((key) => isToolOfServer(key, item.id)),
+                          );
+                    return (
+                      <div key={entry.id} className="rounded-lg border border-border/60 p-2">
+                        <CapabilityRow
+                          entry={entry}
+                          onChange={(checked) =>
+                            item === undefined
+                              ? toggleMcpServerId(entry.id, checked)
+                              : toggleMcp(item, checked)
+                          }
                         />
-                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                        <span className="text-3xs text-muted-foreground">{tools.length}</span>
-                      </label>
-                      {selected
-                        ? tools.map((tool) => (
-                            <label
-                              key={tool.name}
-                              className="ms-5 mt-1 flex items-center gap-2 text-3xs text-muted-foreground"
-                            >
-                              <Checkbox
-                                checked={(values.mcpTools ?? []).includes(tool.name)}
-                                onCheckedChange={(checked) =>
-                                  toggleMcpTool(tool.name, checked === true)
-                                }
-                              />
-                              <span className="truncate">{tool.name}</span>
-                            </label>
-                          ))
-                        : null}
+                        {entry.checked && !entry.unavailable
+                          ? toolEntries.map((tool) => (
+                              <div key={tool.id} className="ms-5 mt-1">
+                                <CapabilityRow
+                                  compact
+                                  entry={tool}
+                                  onChange={(checked) => toggleMcpTool(tool.id, checked)}
+                                />
+                              </div>
+                            ))
+                          : null}
+                      </div>
+                    );
+                  })}
+                  {orphanToolEntries.length === 0 ? null : (
+                    <div className="pt-1">
+                      <span className={LABEL_CLASS}>
+                        <T>Unavailable tools</T>
+                      </span>
+                      {orphanToolEntries.map((entry) => (
+                        <CapabilityRow
+                          key={entry.id}
+                          entry={{
+                            ...entry,
+                            label: parseMcpToolKey(entry.id)?.toolName ?? entry.label,
+                          }}
+                          onChange={(checked) => toggleMcpTool(entry.id, checked)}
+                        />
+                      ))}
                     </div>
-                  );
-                })
+                  )}
+                </>
               )}
             </div>
           </div>
-          \n{" "}
         </DialogPanel>
         <DialogFooter>
           <Button size="sm" variant="ghost-muted" onClick={() => onOpenChange(false)}>
@@ -388,12 +444,7 @@ function CapabilityList({
 }: {
   title: string;
   empty: string;
-  items: ReadonlyArray<{
-    id: string;
-    label: string;
-    checked: boolean;
-    onChange: (checked: boolean) => void;
-  }>;
+  items: ReadonlyArray<CapabilityEntry & { onChange: (checked: boolean) => void }>;
 }) {
   return (
     <div className="grid content-start gap-1">
@@ -403,13 +454,7 @@ function CapabilityList({
       ) : (
         <div className="grid gap-0.5">
           {items.map((item) => (
-            <label key={item.id} className="flex items-center gap-2 text-xs">
-              <Checkbox
-                checked={item.checked}
-                onCheckedChange={(checked) => item.onChange(checked === true)}
-              />
-              <span className="truncate">{item.label}</span>
-            </label>
+            <CapabilityRow key={item.id} entry={item} onChange={item.onChange} />
           ))}
         </div>
       )}

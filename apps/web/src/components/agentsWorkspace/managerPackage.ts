@@ -46,7 +46,8 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   takeOverStopped: true,
   managerInvolvement: "balanced",
   memberWorktrees: true,
-  newSessionPerTask: true,
+  // A member keeps one session across tasks; a session grown too long is compacted, then restarted.
+  newSessionPerTask: false,
   retryStopped: 0,
   backupModels: [],
   requireApproval: false,

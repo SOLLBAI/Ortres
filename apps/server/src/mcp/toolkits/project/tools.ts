@@ -159,7 +159,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     agentProfile: Schema.optional(
       AgentProfileId.annotate({
         description:
-          "Agent profile id from `t3_agent_profiles`. The thread starts under that profile. An unknown or archived profile is refused; the thread is not started.",
+          "Agent profile id from `t3_agent_profiles` in the same environment. The thread starts under that profile. An unknown or archived profile is refused; the thread is not started.",
       }),
     ),
     message: Schema.optional(
@@ -209,7 +209,7 @@ const AgentProfilesTool = Tool.make("t3_agent_profiles", {
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   description:
-    "List the agent profiles a thread can start as. Pass an `id` as `t3_thread_launch` `agentProfile`. Instructions stay on the server.",
+    "List the agent profiles a thread can start as. Pass an `id` as `t3_thread_launch` `agentProfile`. Pass `environmentId` to list a linked environment's profiles; use one of its ids when launching there. Instructions stay on the server.",
   parameters: OrchestratorMcpAgentProfilesInput,
   dependencies: [McpInvocationContext.McpInvocationContext, AgentProfiles.AgentProfileService],
 })

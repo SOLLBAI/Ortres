@@ -120,3 +120,31 @@ export function groupBatchDeadline(
     .reduce<number | null>((latest, at) => (latest === null || at > latest ? at : latest), null);
   return lastAt === null ? null : lastAt + replyDelaySeconds(group) * 1000;
 }
+
+/** The new wait for one waiting batch after its team's reply delay changed. */
+export interface BatchWait {
+  readonly groupId: string;
+  readonly agentId: string;
+  /** Sends now when not positive; otherwise how long from `now` the batch waits. */
+  readonly delayMs: number;
+}
+
+/**
+ * Re-times a team's waiting batches from each batch's own deadline after its reply delay
+ * changed. Empty when nothing is waiting. A lower delay (including "right away") can make a
+ * batch overdue, which reads as `delayMs <= 0`.
+ */
+export function rescheduleWaits(
+  state: AgentsWorkspaceState,
+  groupId: string,
+  delaySeconds: number,
+  now: number,
+): ReadonlyArray<BatchWait> {
+  return pendingBatches(state)
+    .filter((batch) => batch.groupId === groupId)
+    .map((batch) => ({
+      groupId: batch.groupId,
+      agentId: batch.agentId,
+      delayMs: batchDeadline(batch.lastAt, delaySeconds) - now,
+    }));
+}

@@ -1,5 +1,6 @@
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  type EnvironmentId,
   type MarketplaceCredentialField,
   type MarketplaceInstallScope,
   type MarketplaceItem,
@@ -57,6 +58,12 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironments } from "~/state/environments";
 import { useProjects } from "~/state/entities";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { lastUsedProjectKeySchema } from "~/hooks/useHandleNewThread";
+import {
+  AGENTS_WORKSPACE_PROJECT_STORAGE_KEY,
+  resolveAgentsWorkspaceProject,
+} from "~/components/agentsWorkspace/agentsProjectSelection";
 import { AgentAssetsLibrary } from "../settings/AgentAssetsSettings";
 import { usePrimaryEnvironmentId, useEnvironmentProviders } from "~/state/environments";
 import { cn } from "~/lib/utils";
@@ -68,19 +75,24 @@ import {
   MARKETPLACE_SECTION_LABELS,
   agentTemplateDependencies,
   allTags,
+  canSubmitInstall,
   categoryOf,
   createInstallDialog,
   dependencyInstallToast,
   filterMarketplaceItems,
   finishInstallDialog,
+  hasValidScopeSelection,
   installedItems,
   installedScopeLabel,
+  missingRequiredCredentials,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
   notifyMarketplaceUpdated,
+  resolveMarketplaceEnvironmentId,
   searchSuggestions,
   setInstallDialogBusy,
   statusLabel,
+  toggleClearedCredentialKey,
   updateItems,
   withItemBusy,
   type MarketplaceInstallDialogState,
@@ -109,7 +121,22 @@ export function MarketplacePage() {
   const projects = useProjects();
   const providersByEnvironment = useEnvironmentProviders();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const environmentId = primaryEnvironmentId ?? environments[0]?.environmentId ?? null;
+  // Default to the project the Agents page reads, so an install lands where its catalog looks.
+  const [agentsProjectKey] = useLocalStorage(
+    AGENTS_WORKSPACE_PROJECT_STORAGE_KEY,
+    null,
+    lastUsedProjectKeySchema,
+  );
+  const activeProject = resolveAgentsWorkspaceProject(projects, agentsProjectKey);
+  const [chosenEnvironmentId, setChosenEnvironmentId] = useState<EnvironmentId | null>(null);
+  const environmentId = resolveMarketplaceEnvironmentId({
+    machines: environments,
+    chosenEnvironmentId,
+    projectEnvironmentId: activeProject?.environmentId ?? null,
+    primaryEnvironmentId,
+  });
+  const environmentLabel =
+    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   const canOperate = useAtomValue(
     serverEnvironment.installMarketplaceItem.permissionAtom(environmentId),
   );
@@ -149,6 +176,17 @@ export function MarketplacePage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busyItemIds, setBusyItemIds] = useState<ReadonlySet<string>>(() => new Set());
   const [installDialog, setInstallDialog] = useState<MarketplaceInstallDialogState | null>(null);
+
+  // The snapshot and any open dialog belong to the previous machine, so switching starts clean.
+  const chooseEnvironment = (next: EnvironmentId) => {
+    if (next === environmentId) return;
+    setChosenEnvironmentId(next);
+    setInstallDialog(null);
+    setSelectedId(null);
+    setSnapshot(null);
+    setError(null);
+    setLoading(true);
+  };
 
   const setItemBusy = (itemId: string, busy: boolean) => {
     setBusyItemIds((current) => withItemBusy(current, itemId, busy));
@@ -230,6 +268,8 @@ export function MarketplacePage() {
           ? installTarget.mcp.requiredEnv
           : [];
 
+  const canSubmit = canSubmitInstall(installDialog, canOperate, credentialFields);
+
   const openInstall = (item: MarketplaceItem) => {
     setInstallDialog(createInstallDialog(item));
   };
@@ -255,10 +295,35 @@ export function MarketplacePage() {
     if (environmentId === null || installDialog === null || !canOperate) return;
     const item = installDialog.item;
     const itemId = item.id;
+    const fields = credentialFields;
+    const missing = missingRequiredCredentials(fields, installDialog.credentials);
+    if (missing.length > 0) {
+      setInstallDialog((current) =>
+        setInstallDialogBusy(current, itemId, false, gt("Fill in the required credentials.")),
+      );
+      return;
+    }
+    if (
+      !hasValidScopeSelection(installDialog.scope, installDialog.projectIds, installDialog.agentIds)
+    ) {
+      setInstallDialog((current) =>
+        setInstallDialogBusy(
+          current,
+          itemId,
+          false,
+          gt("Select at least one {scope}.", { scope: installDialog.scope }),
+        ),
+      );
+      return;
+    }
     setInstallDialog((current) => setInstallDialogBusy(current, itemId, true));
     const credentialEntries = Object.entries(installDialog.credentials)
       .filter(([, value]) => value.trim() !== "")
       .map(([key, value]) => ({ key, value: value.trim() }));
+    const clearedEntries = [...installDialog.clearedCredentialKeys].map((key) => ({
+      key,
+      value: "",
+    }));
     const installed = item.installation !== null;
     const input = {
       itemId,
@@ -271,13 +336,13 @@ export function MarketplacePage() {
 
     try {
       if (installed) {
-        if (credentialEntries.length > 0) {
+        if (credentialEntries.length > 0 || clearedEntries.length > 0) {
           const configured = await configureCommand({
             environmentId,
             input: {
               itemId,
               configuration: [],
-              credentials: credentialEntries,
+              credentials: [...credentialEntries, ...clearedEntries],
             },
           });
           if (configured._tag !== "Success") {
@@ -304,7 +369,12 @@ export function MarketplacePage() {
         toastManager.add({
           type: "success",
           title: gt("Resource updated"),
-          description: gt("Assignment and configuration were saved."),
+          description:
+            environmentLabel === null
+              ? gt("Assignment and configuration were saved.")
+              : gt("Assignment and configuration were saved on {machine}.", {
+                  machine: environmentLabel,
+                }),
         });
       } else {
         const result = await installCommand({ environmentId, input });
@@ -317,7 +387,13 @@ export function MarketplacePage() {
         toastManager.add({
           type: "success",
           title: gt("Installed"),
-          description: gt("{name} is now available.", { name: item.name }),
+          description:
+            environmentLabel === null
+              ? gt("{name} is now available.", { name: item.name })
+              : gt("{name} is now available on {machine}.", {
+                  name: item.name,
+                  machine: environmentLabel,
+                }),
         });
       }
       setInstallDialog((current) => finishInstallDialog(current, itemId));
@@ -593,6 +669,33 @@ export function MarketplacePage() {
                           ? gt("Resources with a newer catalog version.")
                           : m(MARKETPLACE_CATEGORY_DESCRIPTIONS[category ?? "integration"])}
                   </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-muted-foreground">
+                    <span>{gt("Installing on")}</span>
+                    {environments.length === 0 ? (
+                      <span className="font-medium text-foreground">
+                        {gt("No machines connected")}
+                      </span>
+                    ) : (
+                      <Select
+                        value={environmentId ?? undefined}
+                        onValueChange={(value) => chooseEnvironment(value as EnvironmentId)}
+                      >
+                        <SelectTrigger size="xs" className="w-52">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {environments.map((environment) => (
+                            <SelectItem
+                              key={environment.environmentId}
+                              value={environment.environmentId}
+                            >
+                              {environment.label}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    )}
+                  </div>
                 </div>
                 <div className="flex w-full flex-col gap-2 md:w-auto md:min-w-96">
                   <div className="relative">
@@ -731,8 +834,9 @@ export function MarketplacePage() {
                 </>
               )}
               {section === "installed" ? (
-                // Everything installed outside the catalog too: the shared library (used by every
-                // harness) and each project's own skills and MCP servers.
+                // Everything installed outside the catalog too: the shared library (MCP servers
+                // reach every supported harness; skills link into Claude Code) and each project's
+                // own skills and MCP servers.
                 <div className="space-y-4">
                   <div className="space-y-1">
                     <h2 className="text-lg font-semibold tracking-tight">
@@ -740,7 +844,7 @@ export function MarketplacePage() {
                     </h2>
                     <p className="max-w-2xl text-sm text-muted-foreground">
                       {gt(
-                        "Install once and every harness gets it. Project skills and MCP servers only apply inside their project.",
+                        "Install once: MCP servers reach Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agents, and skills link into Claude Code. Project skills and MCP servers only apply inside their project.",
                       )}
                     </p>
                   </div>
@@ -1223,27 +1327,80 @@ export function MarketplacePage() {
           )}
           <ScrollArea className="max-h-[70vh]">
             <div className="space-y-4">
-              {credentialFields.map((field) => (
-                <label key={field.key} className="block space-y-1.5">
-                  <span className="text-sm font-medium">{field.label}</span>
-                  {field.description === null ? null : (
-                    <span className="block text-xs text-muted-foreground">{field.description}</span>
-                  )}
-                  <Input
-                    type={field.secret ? "password" : "text"}
-                    value={installDialog?.credentials[field.key] ?? ""}
-                    onChange={(event) =>
-                      updateInstallDialog({
-                        credentials: {
-                          ...installDialog?.credentials,
-                          [field.key]: event.target.value,
-                        },
-                      })
-                    }
-                    placeholder={field.placeholder ?? undefined}
-                  />
-                </label>
-              ))}
+              {credentialFields.map((field) => {
+                const configured = (
+                  installTarget?.installation?.configuredCredentialKeys ?? []
+                ).includes(field.key);
+                const isCleared = installDialog?.clearedCredentialKeys.has(field.key) ?? false;
+                return (
+                  <label key={field.key} className="block space-y-1.5">
+                    <span className="text-sm font-medium">
+                      {field.label}
+                      {configured ? (
+                        <span className="ml-1.5 inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                          {gt("Saved")}
+                        </span>
+                      ) : null}
+                      {isCleared ? (
+                        <span className="ml-1.5 inline-flex items-center rounded bg-destructive/10 px-1.5 py-0.5 text-xs text-destructive">
+                          {gt("Will be removed")}
+                        </span>
+                      ) : null}
+                    </span>
+                    {field.description === null ? null : (
+                      <span className="block text-xs text-muted-foreground">
+                        {field.description}
+                      </span>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <Input
+                        type={field.secret ? "password" : "text"}
+                        value={installDialog?.credentials[field.key] ?? ""}
+                        onChange={(event) =>
+                          updateInstallDialog({
+                            credentials: {
+                              ...installDialog?.credentials,
+                              [field.key]: event.target.value,
+                            },
+                          })
+                        }
+                        placeholder={
+                          configured && (installDialog?.credentials[field.key] ?? "") === ""
+                            ? gt("Leave blank to keep the saved value")
+                            : (field.placeholder ?? undefined)
+                        }
+                      />
+                      {configured && !isCleared ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInstallDialog((current) =>
+                              toggleClearedCredentialKey(current, field.key),
+                            )
+                          }
+                          className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          aria-label={gt("Remove {label}", { label: field.label })}
+                        >
+                          <XIcon className="size-3.5" />
+                        </button>
+                      ) : isCleared ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInstallDialog((current) =>
+                              toggleClearedCredentialKey(current, field.key),
+                            )
+                          }
+                          className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                          aria-label={gt("Keep {label}", { label: field.label })}
+                        >
+                          <CheckIcon className="size-3.5" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </label>
+                );
+              })}
 
               <div className="space-y-2">
                 <label className="text-sm font-medium">{gt("Scope")}</label>
@@ -1329,12 +1486,7 @@ export function MarketplacePage() {
             <Button variant="outline" onClick={() => setInstallDialog(null)}>
               {gt("Cancel")}
             </Button>
-            <Button
-              disabled={
-                installDialog?.submitting !== false || installTarget === null || !canOperate
-              }
-              onClick={() => void submitInstall()}
-            >
+            <Button disabled={canSubmit === false} onClick={() => void submitInstall()}>
               {installDialog?.submitting === true ? (
                 <RefreshCcwIcon className="size-3.5 animate-spin" />
               ) : (

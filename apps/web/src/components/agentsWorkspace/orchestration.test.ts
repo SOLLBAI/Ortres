@@ -73,6 +73,69 @@ describe("agent orchestration", () => {
     expect(next.tasks[0]).toMatchObject({ status: "queued", result: "" });
   });
 
+  it("leaves queued team tasks alone when the manager's own turn ends", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const manager = state.agents.find((agent) => agent.role === "Project Manager")!;
+    // The manager's run has settled; nothing is running and no member took the queued tasks.
+    const settledManager = { ...manager, status: "completed" as const, progress: 100 };
+    const tasks = ["issue-286", "issue-287", "issue-288"].map((key, index) => ({
+      id: `task-${index}`,
+      agentId: manager.id,
+      title: `Fix ${key}`,
+      status: "queued" as const,
+      progress: 0,
+      startedAt: "2026-12-06T12:51:53.000Z",
+      finishedAt: null,
+      result: "",
+      assignedBy: manager.id,
+      queue: { groupId: manager.groupId!, key },
+    }));
+
+    const next = orchestrationTick({
+      ...state,
+      agents: state.agents.map((agent) => (agent.id === manager.id ? settledManager : agent)),
+      tasks,
+      groupRequests: [],
+    });
+
+    expect(next.tasks).toHaveLength(3);
+    for (const task of next.tasks) {
+      expect(task).toMatchObject({
+        status: "queued",
+        progress: 0,
+        result: "",
+        finishedAt: null,
+      });
+    }
+  });
+
+  it("leaves a queued task with no member yet even if its agent looks completed", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const manager = state.agents.find((agent) => agent.role === "Project Manager")!;
+    const queued = {
+      id: "task-unassigned",
+      agentId: manager.id,
+      title: "Fix issue #295",
+      status: "queued" as const,
+      progress: 0,
+      startedAt: "2026-12-06T12:51:53.000Z",
+      finishedAt: null,
+      result: "",
+      queue: { groupId: manager.groupId!, key: "issue-295" },
+    };
+
+    const next = orchestrationTick({
+      ...state,
+      agents: state.agents.map((agent) =>
+        agent.id === manager.id ? { ...agent, status: "completed" as const, progress: 100 } : agent,
+      ),
+      tasks: [queued],
+      groupRequests: [],
+    });
+
+    expect(next.tasks[0]).toMatchObject({ status: "queued", progress: 0, result: "" });
+  });
+
   it("pauses and resumes running work", () => {
     const state = seedWorkspace("project", "/workspace");
     const started = startAgents(state, [state.agents[0]!.id]);

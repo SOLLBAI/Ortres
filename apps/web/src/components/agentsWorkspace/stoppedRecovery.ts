@@ -182,6 +182,16 @@ export function resumeStoppedRequest(
   const threadId = newSession ? input.threadId : (request.threadId ?? agent.threadId);
   if (threadId === undefined) return null;
 
+  // The first switch keeps the member's own model and session, so the request can return to them.
+  const backupFrom =
+    step.kind === "switch" && request.backupFrom === undefined
+      ? {
+          instanceId: agent.providerInstanceId,
+          label: agent.providerLabel,
+          model: agent.model,
+          ...(agent.threadId === undefined ? {} : { threadId: agent.threadId }),
+        }
+      : undefined;
   const { sessionRosterKey: _roster, sessionTagged: _tagged, ...withoutRoster } = agent;
   // The session it leaves is kept as a past one, archived once nothing runs in it.
   const withoutSession = retireSession(withoutRoster, {
@@ -219,6 +229,7 @@ export function resumeStoppedRequest(
     ...(step.kind === "switch"
       ? { triedModels: [...tried, modelKey(step.instanceId, step.model)] }
       : {}),
+    ...(backupFrom === undefined ? {} : { backupFrom }),
   };
   const note: WorkspaceMessage = {
     id: input.newId(),
@@ -247,6 +258,92 @@ export function resumeStoppedRequest(
     group,
     request: resumed,
     newSession,
+  };
+}
+
+/**
+ * The member back on its own model after the request that moved it to a backup settled. Its own
+ * session is its current one again, and the session the backup ran in becomes a past one. A model
+ * the user picked themselves after the switch is kept, since that is a deliberate choice.
+ */
+export function releaseBackupModel(
+  agent: WorkspaceAgent,
+  request: Pick<WorkspaceGroupRequest, "backupFrom" | "triedModels" | "text">,
+  at: string,
+): WorkspaceAgent {
+  const original = request.backupFrom;
+  if (original === undefined) return agent;
+  const lastTried = request.triedModels?.at(-1);
+  if (lastTried !== undefined && lastTried !== modelKey(agent.providerInstanceId, agent.model)) {
+    return agent;
+  }
+  const { sessionRosterKey: _roster, ...withoutRoster } = agent;
+  const backupThread =
+    original.threadId === undefined || agent.threadId === original.threadId
+      ? undefined
+      : agent.threadId;
+  const leftBackup =
+    backupThread === undefined
+      ? withoutRoster
+      : retireSession(withoutRoster, { threadId: backupThread, task: request.text, at });
+  // Its own session may have been retired when the backup started; it is current again.
+  const pastSessions = (leftBackup.pastSessions ?? []).filter(
+    (session) => session.threadId !== original.threadId,
+  );
+  const { pastSessions: _past, ...withoutPast } = leftBackup;
+  return {
+    ...withoutPast,
+    providerInstanceId: original.instanceId,
+    providerLabel: original.label,
+    model: original.model,
+    ...(original.threadId === undefined ? {} : { threadId: original.threadId }),
+    ...(pastSessions.length === 0 ? {} : { pastSessions }),
+  };
+}
+
+/**
+ * The backup a running request keeps a member on, with the member's own model to return to, or
+ * null when it is on its own model. Used to show that a member runs on a backup.
+ */
+export function backupInUse(
+  state: AgentsWorkspaceState,
+  agentId: string,
+): {
+  readonly backup: { readonly label: string; readonly model: string };
+  readonly original: { readonly label: string; readonly model: string };
+} | null {
+  const request = (state.groupRequests ?? []).find(
+    (candidate) =>
+      candidate.agentId === agentId &&
+      candidate.status === "running" &&
+      candidate.backupFrom !== undefined,
+  );
+  if (request?.backupFrom === undefined) return null;
+  const agent = state.agents.find((candidate) => candidate.id === agentId);
+  if (agent === undefined) return null;
+  const lastTried = request.triedModels?.at(-1);
+  if (lastTried !== undefined && lastTried !== modelKey(agent.providerInstanceId, agent.model)) {
+    return null;
+  }
+  return {
+    backup: { label: agent.providerLabel, model: agent.model },
+    original: { label: request.backupFrom.label, model: request.backupFrom.model },
+  };
+}
+
+/**
+ * What a member's badge shows while it runs on a backup: the backup model and its own model to
+ * return to, or undefined when it is on its own model.
+ */
+export function backupModelBadge(
+  state: AgentsWorkspaceState,
+  agentId: string,
+): { readonly model: string; readonly original: string } | undefined {
+  const inUse = backupInUse(state, agentId);
+  if (inUse === null) return undefined;
+  return {
+    model: `${inUse.backup.label} · ${inUse.backup.model}`,
+    original: `${inUse.original.label} · ${inUse.original.model}`,
   };
 }
 

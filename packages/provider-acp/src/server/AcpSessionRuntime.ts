@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as Cause from "effect/Cause";
@@ -1716,7 +1717,10 @@ const MAX_SESSIONS_PER_SHARED_PROCESS = 200;
 
 // Hashed: the launch environment can hold credentials.
 function sharedProcessKeyOf(label: string, options: AcpSessionRuntimeOptions): string {
-  const launch = JSON.stringify([options.spawn, options.clientCapabilities, options.clientInfo]);
+  // The spawn's cwd is the first session's directory; sessions carry their own, so it is no part
+  // of what a process is. Keyed on it, every worktree got a process of its own.
+  const { cwd: _cwd, ...spawn } = options.spawn;
+  const launch = JSON.stringify([spawn, options.clientCapabilities, options.clientInfo]);
   return `${label}:${NodeCrypto.createHash("sha256").update(launch).digest("hex").slice(0, 16)}`;
 }
 
@@ -1759,7 +1763,11 @@ export function makeSharedProcessPool(label: string): AcpSharedProcessPool {
     const scope = yield* Scope.make();
     const router = makeAcpSessionRouter();
     let shared: AcpSharedProcess | undefined;
-    const connection = yield* spawnAcpConnection(options, {
+    // Started outside any session's directory: on Windows a process holds its cwd open, which
+    // would keep a member's worktree from being removed for as long as the process lives.
+    const neutral = NodeOS.tmpdir();
+    const launch = { ...options, cwd: neutral, spawn: { ...options.spawn, cwd: neutral } };
+    const connection = yield* spawnAcpConnection(launch, {
       scope,
       onStderrFailure: router.terminate,
       onTermination: (error) =>
@@ -2625,15 +2633,19 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     activationOptions?: AcpSessionActivationOptions,
   ): ReadonlyArray<EffectAcpSchema.McpServer> => {
     const mcpCapabilities = initializeResult.agentCapabilities?.mcpCapabilities;
+    const mcpServers = activationOptions?.mcpServers ?? options.mcpServers ?? [];
+    // The app's own server may use a richer transport; every other stdio server (the shared
+    // library's) still travels in the standard list beside it.
+    const stdioServers = mcpServers.filter((server) => server.name !== "t3-code");
     const acpServers = activationOptions?.acpMcpServers ?? options.acpMcpServers ?? [];
     if (mcpCapabilities?.acp === true && acpServers.length > 0) {
-      return acpServers;
+      return [...acpServers, ...stdioServers];
     }
     const httpServers = activationOptions?.httpMcpServers ?? options.httpMcpServers ?? [];
     if (mcpCapabilities?.http === true && httpServers.length > 0) {
-      return httpServers;
+      return [...httpServers, ...stdioServers];
     }
-    return activationOptions?.mcpServers ?? options.mcpServers ?? [];
+    return mcpServers;
   };
 
   const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
