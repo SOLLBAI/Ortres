@@ -51,6 +51,9 @@ process.stdin.on("data", (data) => {
 });
 `;
 
+// Any existing directory other than the default `process.cwd()`.
+const OTHER_DIRECTORY = import.meta.dirname;
+
 /** Real spawns, counted. */
 const countingSpawner = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -71,12 +74,13 @@ const openSession = (
   scope: Scope.Scope,
   spawnerLayer: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>,
   sharedProcesses: AcpSessionRuntime.AcpSharedProcessPool | undefined,
+  cwd: string = process.cwd(),
 ) =>
   Effect.gen(function* () {
     const context = yield* Layer.buildWithScope(
       AcpSessionRuntime.layer({
         spawn: { command: process.execPath, args: ["-e", AGENT] },
-        cwd: process.cwd(),
+        cwd,
         clientInfo: { name: "t3-code-test", version: "0.0.0" },
         ...(sharedProcesses === undefined ? {} : { sharedProcesses }),
       }).pipe(Layer.provide(Layer.merge(spawnerLayer, SecureRandom.layerWebCrypto))),
@@ -133,7 +137,7 @@ describe("AcpSessionRuntime shared process", () => {
       const scopeA = yield* Scope.make();
       const scopeB = yield* Scope.make();
       const a = yield* openSession(scopeA, counter.layer, pool);
-      const b = yield* openSession(scopeB, counter.layer, pool);
+      const b = yield* openSession(scopeB, counter.layer, pool, OTHER_DIRECTORY);
 
       expect(counter.spawns()).toBe(1);
       expect(a.sessionId).not.toBe(b.sessionId);
@@ -162,6 +166,24 @@ describe("AcpSessionRuntime shared process", () => {
       yield* openSession(scopeC, counter.layer, pool);
       expect(counter.spawns()).toBe(2);
       yield* Scope.close(scopeC, Exit.void);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("never puts two sessions of one directory on the same process", () =>
+    Effect.gen(function* () {
+      const counter = yield* countingSpawner;
+      const pool = AcpSessionRuntime.makeSharedProcessPool("test");
+      const scope = yield* Scope.make();
+      const first = yield* openSession(scope, counter.layer, pool);
+      const sameDirectory = yield* openSession(scope, counter.layer, pool);
+      expect(counter.spawns()).toBe(2);
+      expect(sameDirectory.runtime.sharedProcessKey).not.toBe(first.runtime.sharedProcessKey);
+
+      // Another directory joins the first process.
+      const elsewhere = yield* openSession(scope, counter.layer, pool, OTHER_DIRECTORY);
+      expect(counter.spawns()).toBe(2);
+      expect(elsewhere.runtime.sharedProcessKey).toBe(first.runtime.sharedProcessKey);
+      yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
