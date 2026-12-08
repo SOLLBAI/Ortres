@@ -1131,8 +1131,12 @@ function AgentsWorkspaceLayout({
                 tasks={conversationTasks}
                 events={conversationEvents}
                 environmentId={project.environmentId}
+                projectId={project.id}
                 providerOptions={providerOptions}
                 marketplaceItems={marketplace.items}
+                marketplaceError={marketplace.error}
+                marketplaceLoading={marketplace.loading}
+                onRetryMarketplace={marketplace.refresh}
                 inspectorTab={workspace.inspectorTab}
                 inspectorAgent={isGroup ? leader : agent}
                 tab={overviewTab}

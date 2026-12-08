@@ -54,6 +54,7 @@ export function CreateTeamForm({
   agents,
   providerOptions,
   marketplaceItems,
+  projectId = null,
   parentId,
   initialName,
   initialDescription,
@@ -65,6 +66,8 @@ export function CreateTeamForm({
   agents: ReadonlyArray<WorkspaceAgent>;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
+  /** The project whose scoped marketplace installs apply. */
+  projectId?: string | null;
   parentId: string | null;
   initialName: string;
   initialDescription: string;
@@ -434,6 +437,7 @@ export function CreateTeamForm({
         agents={agents}
         providerOptions={providerOptions}
         marketplaceItems={marketplaceItems}
+        projectId={projectId}
         onSave={(settings) => {
           if (editingKey !== null) updateMemberSettings(editingKey, settings);
         }}

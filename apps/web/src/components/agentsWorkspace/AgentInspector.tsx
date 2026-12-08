@@ -19,6 +19,13 @@ import {
 import { AvatarPicker } from "./AvatarPicker";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
+import {
+  capabilityEntries,
+  enabledMcpTools,
+  isToolOfServer,
+  mcpToolKey,
+  parseMcpToolKey,
+} from "./capabilitySelection";
 import { ModelPicker } from "./ModelPicker";
 import { MultiSelectPicker, type MultiSelectOption } from "./MultiSelectPicker";
 import type { InspectorTab } from "./useAgentsWorkspace";
@@ -32,6 +39,13 @@ interface AgentInspectorProps {
   tab: InspectorTab;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
+  /** The project whose scoped marketplace installs apply; null when the panel has no project. */
+  projectId?: string | null;
+  /** A failed catalog read, shown in place of the capability pickers so it can be retried. */
+  marketplaceError?: string | null;
+  /** The catalog is still loading; the pickers would otherwise look empty. */
+  marketplaceLoading?: boolean;
+  onRetryMarketplace?: (() => void) | undefined;
   tasks: ReadonlyArray<{
     id: string;
     title: string;
@@ -132,24 +146,39 @@ export function AgentInspector(props: AgentInspectorProps) {
   const provider = props.providerOptions.find((option) => option.id === agent.providerInstanceId);
   // Older saved tabs (chat, worktree, files) are gone; they open on the instructions.
   const activeTab = TABS.some((candidate) => candidate.id === props.tab) ? props.tab : "context";
-  const marketplaceSkills = installedMarketplaceItems(props.marketplaceItems, "skill");
-  const marketplaceMcpServers = installedMarketplaceItems(props.marketplaceItems, "mcp");
-  const marketplaceIntegrations = installedMarketplaceItems(props.marketplaceItems, "integration");
-
-  const skillOptions = marketplaceSkills.map((item) => ({ id: item.name, label: item.name }));
-  const mcpServerOptions = marketplaceMcpServers.map((item) => ({
-    id: item.id,
-    label: item.name,
-  }));
-  const mcpToolOptions = uniqueOptions(
-    marketplaceMcpServers.flatMap((item) =>
-      (item.installation?.tools ?? []).filter((tool) => tool.enabled).map((tool) => tool.name),
-    ),
+  const scope = { projectId: props.projectId ?? null, agentId: agent.id };
+  const marketplaceSkills = installedMarketplaceItems(props.marketplaceItems, "skill", scope);
+  const marketplaceMcpServers = installedMarketplaceItems(props.marketplaceItems, "mcp", scope);
+  const marketplaceIntegrations = installedMarketplaceItems(
+    props.marketplaceItems,
+    "integration",
+    scope,
   );
-  const integrationOptions = marketplaceIntegrations.map((item) => ({
-    id: item.id,
-    label: item.name,
-  }));
+
+  const skillOptions = capabilityEntries(
+    marketplaceSkills.map((item) => ({ id: item.name, label: item.name })),
+    agent.skills,
+  );
+  const mcpServerOptions = capabilityEntries(
+    marketplaceMcpServers.map((item) => ({ id: item.id, label: item.name })),
+    agent.mcpServers ?? [],
+  );
+  const availableToolOptions = marketplaceMcpServers.flatMap((item) =>
+    enabledMcpTools(item).map((tool) => ({
+      id: mcpToolKey(item.id, tool.name),
+      label: tool.name,
+    })),
+  );
+  const mcpToolOptions = capabilityEntries(availableToolOptions, agent.mcpTools ?? []).map(
+    (entry) => ({
+      ...entry,
+      label: entry.unavailable ? (parseMcpToolKey(entry.id)?.toolName ?? entry.id) : entry.label,
+    }),
+  );
+  const integrationOptions = capabilityEntries(
+    marketplaceIntegrations.map((item) => ({ id: item.id, label: item.name })),
+    agent.integrations ?? [],
+  );
   // The harness's tools, plus whatever this agent already has, so older saved values still show.
   const toolOptions = uniqueOptions([
     ...roleTemplates.flatMap((template) => template.tools),
@@ -160,7 +189,7 @@ export function AgentInspector(props: AgentInspectorProps) {
     marketplaceMcpServers
       .find((item) => item.id === serverId)
       ?.installation?.tools?.filter((tool) => tool.enabled)
-      .map((tool) => tool.name) ?? [];
+      .map((tool) => mcpToolKey(serverId, tool.name)) ?? [];
 
   const saveAvatar = (next: string | undefined) => {
     props.onUpdate({ avatar: next });
@@ -419,56 +448,82 @@ export function AgentInspector(props: AgentInspectorProps) {
                     triggerLabel={gt("Tools")}
                   />
                 </CaptionField>
-                <CaptionField label={gt("Skills")}>
-                  <MultiSelectPicker
-                    options={skillOptions}
-                    selected={agent.skills}
-                    onChange={(skills) => props.onUpdate({ skills: [...skills] })}
-                    placeholder={gt("None installed")}
-                    triggerLabel={gt("Skills")}
-                  />
-                </CaptionField>
-                <CaptionField label={gt("MCP servers")}>
-                  <MultiSelectPicker
-                    options={mcpServerOptions}
-                    selected={agent.mcpServers ?? []}
-                    onChange={(servers) => {
-                      const kept = new Set(servers);
-                      // Tools of servers that were just removed go with them.
-                      const dropped = new Set(
-                        kept.size === 0
-                          ? []
-                          : (agent.mcpServers ?? [])
-                              .filter((id) => !kept.has(id))
-                              .flatMap((id) => mcpToolsOf(id)),
-                      );
-                      props.onUpdate({
-                        mcpServers: [...servers],
-                        mcpTools: (agent.mcpTools ?? []).filter((tool) => !dropped.has(tool)),
-                      });
-                    }}
-                    placeholder={gt("None installed")}
-                    triggerLabel={gt("MCP servers")}
-                  />
-                </CaptionField>
-                <CaptionField label={gt("MCP tools")}>
-                  <MultiSelectPicker
-                    options={mcpToolOptions}
-                    selected={agent.mcpTools ?? []}
-                    onChange={(tools) => props.onUpdate({ mcpTools: [...tools] })}
-                    placeholder={gt("None installed")}
-                    triggerLabel={gt("MCP tools")}
-                  />
-                </CaptionField>
-                <CaptionField label={gt("Integrations")}>
-                  <MultiSelectPicker
-                    options={integrationOptions}
-                    selected={agent.integrations ?? []}
-                    onChange={(integrations) => props.onUpdate({ integrations: [...integrations] })}
-                    placeholder={gt("None connected")}
-                    triggerLabel={gt("Integrations")}
-                  />
-                </CaptionField>
+                {props.marketplaceError != null ? (
+                  <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-2.5">
+                    <p role="alert" className="text-2xs text-destructive">
+                      {props.marketplaceError}
+                    </p>
+                    {props.onRetryMarketplace === undefined ? null : (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="mt-2"
+                        onClick={props.onRetryMarketplace}
+                      >
+                        <T>Retry</T>
+                      </Button>
+                    )}
+                  </div>
+                ) : props.marketplaceLoading === true ? (
+                  <p className="text-2xs text-muted-foreground">
+                    <T>Loading installed skills and MCP servers…</T>
+                  </p>
+                ) : (
+                  <>
+                    <CaptionField label={gt("Skills")}>
+                      <MultiSelectPicker
+                        options={skillOptions}
+                        selected={agent.skills}
+                        onChange={(skills) => props.onUpdate({ skills: [...skills] })}
+                        placeholder={gt("None installed")}
+                        triggerLabel={gt("Skills")}
+                      />
+                    </CaptionField>
+                    <CaptionField label={gt("MCP servers")}>
+                      <MultiSelectPicker
+                        options={mcpServerOptions}
+                        selected={agent.mcpServers ?? []}
+                        onChange={(servers) => {
+                          const kept = new Set(servers);
+                          // Tools of servers that were just removed go with them, even when the
+                          // server itself is no longer in the marketplace.
+                          const removed = (agent.mcpServers ?? []).filter((id) => !kept.has(id));
+                          props.onUpdate({
+                            mcpServers: [...servers],
+                            mcpTools: (agent.mcpTools ?? []).filter(
+                              (tool) =>
+                                !removed.some(
+                                  (id) => isToolOfServer(tool, id) || mcpToolsOf(id).includes(tool),
+                                ),
+                            ),
+                          });
+                        }}
+                        placeholder={gt("None installed")}
+                        triggerLabel={gt("MCP servers")}
+                      />
+                    </CaptionField>
+                    <CaptionField label={gt("MCP tools")}>
+                      <MultiSelectPicker
+                        options={mcpToolOptions}
+                        selected={agent.mcpTools ?? []}
+                        onChange={(tools) => props.onUpdate({ mcpTools: [...tools] })}
+                        placeholder={gt("None installed")}
+                        triggerLabel={gt("MCP tools")}
+                      />
+                    </CaptionField>
+                    <CaptionField label={gt("Integrations")}>
+                      <MultiSelectPicker
+                        options={integrationOptions}
+                        selected={agent.integrations ?? []}
+                        onChange={(integrations) =>
+                          props.onUpdate({ integrations: [...integrations] })
+                        }
+                        placeholder={gt("None connected")}
+                        triggerLabel={gt("Integrations")}
+                      />
+                    </CaptionField>
+                  </>
+                )}
               </section>
             </div>
           ) : null}

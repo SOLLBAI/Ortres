@@ -18,7 +18,6 @@ import { cn } from "~/lib/utils";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { useCloseAppModal } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
-import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
@@ -33,6 +32,15 @@ import {
   providerSwitchPatch,
   type AgentDraft,
 } from "./agentForm";
+import {
+  capabilityEntries,
+  enabledMcpTools,
+  isToolOfServer,
+  mcpToolKey,
+  parseMcpToolKey,
+  type CapabilityEntry,
+} from "./capabilitySelection";
+import { CapabilityRow } from "./CapabilityRow";
 import { useAgentsWorkspaceContext } from "./AgentsWorkspaceContext";
 import { agentFooterState } from "./agentFooter";
 import { visibleWorkspaceState } from "./teamDeletion";
@@ -82,7 +90,7 @@ export function CreateWorkspaceFrame({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { workspace, providerOptions, marketplace, selectConversation } =
+  const { workspace, project, providerOptions, marketplace, selectConversation } =
     useAgentsWorkspaceContext();
   const visibleState = visibleWorkspaceState(workspace.state);
   const editingAgent =
@@ -143,9 +151,34 @@ export function CreateWorkspaceFrame({
   }, [providerOptions]);
   /* oxlint-enable t3code/no-unreasoned-state-sync, react/set-state-in-effect */
 
-  const installedSkills = installedMarketplaceItems(marketplace.items, "skill");
-  const installedMcpServers = installedMarketplaceItems(marketplace.items, "mcp");
-  const installedIntegrations = installedMarketplaceItems(marketplace.items, "integration");
+  const scope = { projectId: project.id, agentId: editingAgent?.id ?? null };
+  const installedSkills = installedMarketplaceItems(marketplace.items, "skill", scope);
+  const installedMcpServers = installedMarketplaceItems(marketplace.items, "mcp", scope);
+  const installedIntegrations = installedMarketplaceItems(marketplace.items, "integration", scope);
+
+  const skillEntries = capabilityEntries(
+    installedSkills.map((item) => ({ id: item.name, label: item.name })),
+    draft.skills
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean),
+  );
+  const mcpServerEntries = capabilityEntries(
+    installedMcpServers.map((item) => ({ id: item.id, label: item.name })),
+    draft.mcpServers,
+  );
+  const integrationEntries = capabilityEntries(
+    installedIntegrations.map((item) => ({ id: item.id, label: item.name })),
+    draft.integrations,
+  );
+  // Tool assignments whose server is no longer assigned (or no longer parses) still need a way out.
+  const orphanToolEntries = capabilityEntries(
+    [],
+    draft.mcpTools.filter((key) => {
+      const parts = parseMcpToolKey(key);
+      return parts === null || !draft.mcpServers.includes(parts.serverId);
+    }),
+  );
 
   const stepIndex = STEPS.findIndex((entry) => entry.id === step);
   const footerState = agentFooterState(stepIndex, STEPS.length);
@@ -205,24 +238,30 @@ export function CreateWorkspaceFrame({
   };
 
   const toggleMcpServer = (item: MarketplaceItem, checked: boolean) => {
-    const serverTools = (item.installation?.tools ?? [])
-      .filter((tool) => tool.enabled)
-      .map((tool) => tool.name);
+    const serverTools = enabledMcpTools(item).map((tool) => mcpToolKey(item.id, tool.name));
     update({
       mcpServers: checked
         ? [...new Set([...draft.mcpServers, item.id])]
         : draft.mcpServers.filter((id) => id !== item.id),
       mcpTools: checked
         ? [...new Set([...draft.mcpTools, ...serverTools])]
-        : draft.mcpTools.filter((name) => !serverTools.includes(name)),
+        : draft.mcpTools.filter((key) => !isToolOfServer(key, item.id)),
     });
   };
 
-  const toggleMcpTool = (name: string, checked: boolean) => {
+  const toggleMcpServerId = (id: string, checked: boolean) => {
+    update({
+      mcpServers: checked
+        ? [...new Set([...draft.mcpServers, id])]
+        : draft.mcpServers.filter((serverId) => serverId !== id),
+    });
+  };
+
+  const toggleMcpTool = (key: string, checked: boolean) => {
     update({
       mcpTools: checked
-        ? [...new Set([...draft.mcpTools, name])]
-        : draft.mcpTools.filter((tool) => tool !== name),
+        ? [...new Set([...draft.mcpTools, key])]
+        : draft.mcpTools.filter((tool) => tool !== key),
     });
   };
 
@@ -408,6 +447,7 @@ export function CreateWorkspaceFrame({
             agents={visibleState.agents}
             providerOptions={providerOptions}
             marketplaceItems={marketplace.items}
+            projectId={project.id}
             parentId={parentId ?? null}
             initialName={template?.kind === "team" ? messages(template.name) : ""}
             initialDescription={template?.kind === "team" ? messages(template.description) : ""}
@@ -629,78 +669,110 @@ export function CreateWorkspaceFrame({
               ) : null}
 
               {step === "skills" ? (
-                <div className="mx-auto grid max-w-3xl gap-3 md:grid-cols-3">
-                  <CapabilityColumn
-                    title={gt("Skills")}
-                    empty={gt("No installed skills")}
-                    items={installedSkills.map((item) => ({
-                      id: item.id,
-                      label: item.name,
-                      checked: draft.skills
-                        .split(",")
-                        .map((value) => value.trim())
-                        .includes(item.name),
-                      onChange: (checked) => toggleSkill(item.name, checked),
-                    }))}
-                  />
-                  <div className="min-w-0 space-y-1">
-                    <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                      <T>MCP servers</T>
+                marketplace.error !== null ? (
+                  <div className="mx-auto max-w-3xl rounded-lg border border-destructive/40 bg-destructive/5 p-3">
+                    <p role="alert" className="text-xs text-destructive">
+                      {marketplace.error}
                     </p>
-                    {installedMcpServers.length === 0 ? (
-                      <div className="space-y-1">
-                        <p className="text-2xs text-muted-foreground">
-                          <T>No installed MCP servers</T>
-                        </p>
-                        <MarketplaceLink />
-                      </div>
-                    ) : (
-                      installedMcpServers.map((item) => {
-                        const checked = draft.mcpServers.includes(item.id);
-                        const tools = (item.installation?.tools ?? []).filter(
-                          (tool) => tool.enabled,
-                        );
-                        return (
-                          <div key={item.id}>
-                            <label className="flex items-center gap-2 rounded-md px-1 py-1 text-xs">
-                              <Checkbox
-                                checked={checked}
-                                onCheckedChange={(value) => toggleMcpServer(item, value)}
-                              />
-                              <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                              <span className="text-3xs text-muted-foreground">{tools.length}</span>
-                            </label>
-                            {checked
-                              ? tools.map((tool) => (
-                                  <label
-                                    key={tool.name}
-                                    className="ms-6 flex items-center gap-2 rounded-md px-1 py-0.5 text-2xs text-muted-foreground"
-                                  >
-                                    <Checkbox
-                                      checked={draft.mcpTools.includes(tool.name)}
-                                      onCheckedChange={(value) => toggleMcpTool(tool.name, value)}
-                                    />
-                                    <span className="truncate">{tool.name}</span>
-                                  </label>
-                                ))
-                              : null}
-                          </div>
-                        );
-                      })
-                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mt-2"
+                      onClick={() => marketplace.refresh()}
+                    >
+                      <T>Retry</T>
+                    </Button>
                   </div>
-                  <CapabilityColumn
-                    title={gt("Integrations")}
-                    empty={gt("No connected integrations")}
-                    emptyAction={<MarketplaceLink />}
-                    items={installedIntegrations.map((item) => ({
-                      id: item.id,
-                      label: item.name,
-                      checked: draft.integrations.includes(item.id),
-                      onChange: (checked) => toggleIntegration(item.id, checked),
-                    }))}
-                  />
-                </div>
+                ) : marketplace.loading ? (
+                  <p className="mx-auto max-w-3xl text-xs text-muted-foreground">
+                    <T>Loading installed resources…</T>
+                  </p>
+                ) : (
+                  <div className="mx-auto grid max-w-3xl gap-3 md:grid-cols-3">
+                    <CapabilityColumn
+                      title={gt("Skills")}
+                      empty={gt("No installed skills")}
+                      items={skillEntries.map((entry) => ({
+                        ...entry,
+                        onChange: (checked) => toggleSkill(entry.id, checked),
+                      }))}
+                    />
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                        <T>MCP servers</T>
+                      </p>
+                      {mcpServerEntries.length === 0 && orphanToolEntries.length === 0 ? (
+                        <div className="space-y-1">
+                          <p className="text-2xs text-muted-foreground">
+                            <T>No installed MCP servers</T>
+                          </p>
+                          <MarketplaceLink />
+                        </div>
+                      ) : (
+                        mcpServerEntries.map((entry) => {
+                          const item = installedMcpServers.find(
+                            (candidate) => candidate.id === entry.id,
+                          );
+                          const tools =
+                            item === undefined
+                              ? []
+                              : capabilityEntries(
+                                  enabledMcpTools(item).map((tool) => ({
+                                    id: mcpToolKey(item.id, tool.name),
+                                    label: tool.name,
+                                  })),
+                                  draft.mcpTools.filter((key) => isToolOfServer(key, item.id)),
+                                );
+                          return (
+                            <div key={entry.id}>
+                              <CapabilityRow
+                                entry={entry}
+                                onChange={(checked) =>
+                                  item === undefined
+                                    ? toggleMcpServerId(entry.id, checked)
+                                    : toggleMcpServer(item, checked)
+                                }
+                              />
+                              {entry.checked && !entry.unavailable
+                                ? tools.map((tool) => (
+                                    <div key={tool.id} className="ms-6">
+                                      <CapabilityRow
+                                        entry={tool}
+                                        onChange={(checked) => toggleMcpTool(tool.id, checked)}
+                                      />
+                                    </div>
+                                  ))
+                                : null}
+                            </div>
+                          );
+                        })
+                      )}
+                      {orphanToolEntries.length === 0 ? null : (
+                        <div className="pt-1">
+                          <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                            <T>Unavailable tools</T>
+                          </p>
+                          {orphanToolEntries.map((entry) => (
+                            <CapabilityRow
+                              key={entry.id}
+                              entry={entry}
+                              onChange={(checked) => toggleMcpTool(entry.id, checked)}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <CapabilityColumn
+                      title={gt("Integrations")}
+                      empty={gt("No connected integrations")}
+                      emptyAction={<MarketplaceLink />}
+                      items={integrationEntries.map((entry) => ({
+                        ...entry,
+                        onChange: (checked) => toggleIntegration(entry.id, checked),
+                      }))}
+                    />
+                  </div>
+                )
               ) : null}
 
               {step === "behaviour" ? (
@@ -951,12 +1023,7 @@ function CapabilityColumn({
   title: string;
   empty: string;
   emptyAction?: ReactNode;
-  items: ReadonlyArray<{
-    id: string;
-    label: string;
-    checked: boolean;
-    onChange: (checked: boolean) => void;
-  }>;
+  items: ReadonlyArray<CapabilityEntry & { onChange: (checked: boolean) => void }>;
 }) {
   return (
     <div className="min-w-0 space-y-1">
@@ -969,12 +1036,7 @@ function CapabilityColumn({
           {emptyAction}
         </div>
       ) : (
-        items.map((item) => (
-          <label key={item.id} className="flex items-center gap-2 rounded-md px-1 py-1 text-xs">
-            <Checkbox checked={item.checked} onCheckedChange={item.onChange} />
-            <span className="truncate">{item.label}</span>
-          </label>
-        ))
+        items.map((item) => <CapabilityRow key={item.id} entry={item} onChange={item.onChange} />)
       )}
     </div>
   );
