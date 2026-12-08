@@ -16,10 +16,13 @@ import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3too
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
+import { useUiStateStore } from "../uiStateStore";
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
@@ -90,6 +93,9 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
     environmentId: EnvironmentId,
     threadId: ThreadId,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>;
+  /** When set, only this many running threads per environment stay open: the latest visited. */
+  readonly maxRunning?: number;
+  readonly lastVisitedAtom?: Atom.Atom<Readonly<Record<string, string>>>;
 }) {
   const runningThreadIdsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyArray<ThreadId> = [];
@@ -103,13 +109,36 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
     }).pipe(Atom.withLabel(`web-running-thread-ids:${environmentId}`));
   });
 
+  const keptRunningThreadIdsAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previous: ReadonlyArray<ThreadId> = [];
+    return Atom.make((get) => {
+      const running = get(runningThreadIdsAtom(environmentId));
+      const max = input.maxRunning;
+      if (max === undefined || running.length <= max) return running;
+      const visited = input.lastVisitedAtom === undefined ? {} : get(input.lastVisitedAtom);
+      const visitedAt = (threadId: ThreadId) =>
+        visited[scopedThreadKey(scopeThreadRef(environmentId, threadId))] ?? "";
+      const kept = running
+        .map((threadId, order) => ({ threadId, order, at: visitedAt(threadId) }))
+        .toSorted((a, b) => (a.at === b.at ? a.order - b.order : a.at < b.at ? 1 : -1))
+        .slice(0, max)
+        .map((entry) => entry.threadId)
+        .toSorted();
+      if (arrayElementsEqual(previous, kept)) return previous;
+      previous = kept;
+      return kept;
+    }).pipe(Atom.withLabel(`web-kept-running-thread-ids:${environmentId}`));
+  });
+
   return Atom.make((get): KeptThreads => {
     const previous = Option.getOrUndefined(get.self<KeptThreads>());
     const kept = new Map<EnvironmentId, ReadonlySet<ThreadId>>();
     for (const environmentId of get(input.environmentIdsAtom)) {
-      const threadIds = new Set(get(runningThreadIdsAtom(environmentId)));
+      const threadIds = new Set(get(keptRunningThreadIdsAtom(environmentId)));
+      const running = new Set(get(runningThreadIdsAtom(environmentId)));
       for (const threadId of previous?.get(environmentId) ?? []) {
-        if (threadIds.has(threadId)) continue;
+        // A thread past the cap that is still running drops; one that stopped is held below.
+        if (threadIds.has(threadId) || running.has(threadId)) continue;
         const stateAtom = input.stateAtom(environmentId, threadId);
         // A get dependency would hold stopped streams open until another change rebuilds this atom.
         if (isDetailDone(get.once(stateAtom))) continue;
@@ -125,10 +154,24 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
   }).pipe(Atom.withLabel("web-running-thread-keep-alive"));
 }
 
+const threadLastVisitedAtom = Atom.make((get) => {
+  get.addFinalizer(
+    useUiStateStore.subscribe((state, prior) => {
+      if (state.threadLastVisitedAtById !== prior.threadLastVisitedAtById) {
+        get.setSelf(state.threadLastVisitedAtById);
+      }
+    }),
+  );
+  return useUiStateStore.getState().threadLastVisitedAtById;
+}).pipe(Atom.withLabel("web-thread-last-visited"));
+
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   environmentIdsAtom: Atom.map(environmentCatalog.catalogValueAtom, (catalog) => [
     ...enabledEnvironmentIds(catalog),
   ]),
   threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
+  // Each open detail stream costs renderer memory, so 1000 running threads keep only these warm.
+  maxRunning: 3,
+  lastVisitedAtom: threadLastVisitedAtom,
 });
