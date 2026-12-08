@@ -67,6 +67,7 @@ import {
   chainAbove,
   handoffTurnText,
   markStopRequested,
+  preparedTurn,
   repliesTurnText,
   inboxTurn,
   isAgentBusy,
@@ -1265,6 +1266,36 @@ export function useAgentsWorkspace(input: {
         });
         turnText = turn.text;
         rosterKey = turn.rosterKey;
+      }
+      // Stop can arrive while the turn's worktree is released or made, before there is any run
+      // to interrupt: the request must not start then.
+      const prepared = preparedTurn(stateRef.current, input.requestId);
+      if (prepared.kind !== "start") {
+        if (prepared.kind === "stop") {
+          setState((latest) =>
+            settleGroupRequest(latest, {
+              requestId: input.requestId,
+              succeeded: false,
+              text: msg("Stopped before it started."),
+              status: "interrupted",
+              at: nowIso(),
+              newId,
+            }),
+          );
+        }
+        if (firstTurn) {
+          // Its session was never created, so the link must not be kept: the next request
+          // makes a fresh one instead of starting a turn on a thread that is not there.
+          setState((latest) => ({
+            ...latest,
+            agents: latest.agents.map((candidate) =>
+              candidate.id === agent.id && candidate.threadId === threadId
+                ? withoutThread(candidate)
+                : candidate,
+            ),
+          }));
+        }
+        return;
       }
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,

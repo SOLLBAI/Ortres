@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { msg } from "gt-react";
 
@@ -7,6 +7,8 @@ import {
   inboxTurn,
   isGroupVisibleMessage,
   latestSessionStep,
+  markStopRequested,
+  preparedTurn,
   RECOVERY_STOP_REASON,
   sessionTurnOutcome,
   sessionTurnText,
@@ -1364,5 +1366,69 @@ describe("standalone agent requests", () => {
     expect(text).toContain("@Solo");
     expect(text).toContain("The user writes to you from your chat.");
     expect(text).not.toContain("team chat");
+  });
+});
+
+describe("preparedTurn", () => {
+  /** What `deliverGroupTurn` does right before it would call the session's startTurn. */
+  const deliverPrepared = (
+    current: AgentsWorkspaceState,
+    startTurn: () => void,
+  ): "started" | "stopped" | "settled" => {
+    const prepared = preparedTurn(current, "req-1");
+    if (prepared.kind === "settled") return "settled";
+    if (prepared.kind === "stop") return "stopped";
+    startTurn();
+    return "started";
+  };
+
+  it("starts a request that is still running and not stopped", () => {
+    const startTurn = vi.fn();
+    expect(deliverPrepared(startedState(), startTurn)).toBe("started");
+    expect(startTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start a request stopped while its worktree was being made", () => {
+    const startTurn = vi.fn();
+    // Stop is pressed while the worktree awaits; delivery reads the current state afterwards.
+    const stopped = markStopRequested(startedState(), "req-1");
+
+    expect(deliverPrepared(stopped, startTurn)).toBe("stopped");
+    expect(startTurn).not.toHaveBeenCalled();
+  });
+
+  it("skips startTurn when Stop lands during the worktree await", async () => {
+    let resolveWorktree!: () => void;
+    const worktree = new Promise<void>((resolve) => {
+      resolveWorktree = resolve;
+    });
+    let current = startedState();
+    const startTurn = vi.fn();
+    const delivery = (async () => {
+      await worktree;
+      if (preparedTurn(current, "req-1").kind === "start") startTurn();
+    })();
+
+    // The user presses Stop while the worktree is still being created.
+    current = markStopRequested(current, "req-1");
+    resolveWorktree();
+    await delivery;
+
+    expect(startTurn).not.toHaveBeenCalled();
+  });
+
+  it("leaves a request another client already settled alone", () => {
+    const startTurn = vi.fn();
+    const settled = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      text: "Stopped.",
+      at: LATER,
+      newId: () => "final-stopped",
+    });
+
+    expect(deliverPrepared(settled, startTurn)).toBe("settled");
+    expect(deliverPrepared(state(), startTurn)).toBe("settled");
+    expect(startTurn).not.toHaveBeenCalled();
   });
 });
