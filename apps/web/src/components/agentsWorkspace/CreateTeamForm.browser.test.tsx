@@ -116,6 +116,19 @@ it("keeps advanced manager settings collapsed with a one-line summary", async ()
   await expect.element(page.getByText("Each member works in its own git worktree")).toBeVisible();
 });
 
+it("reads one AI member, not one AI members, for a team with a single member", async () => {
+  await page.viewport(720, 1100);
+  const alice = createAgent({ name: "Alice", role: "Engineer" });
+  await using _screen = await renderForm([alice]);
+
+  await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
+
+  await expect
+    .element(page.getByText("1 AI member · you lead, Alice is the manager."))
+    .toBeVisible();
+  await expect.element(page.getByText(/1 AI members/)).not.toBeInTheDocument();
+});
+
 it("edits a member's role, description and instructions before creating the team", async () => {
   await page.viewport(720, 1100);
   const alice = createAgent({ name: "Alice", role: "Engineer" });

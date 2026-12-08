@@ -378,7 +378,7 @@ function AgentsWorkspaceLayout({
         id: group.id,
         name: group.name,
         avatar: group.avatar,
-        subtitle: `${groupMembers.length} ${gt("members")} • ${taskCount} ${gt("tasks")}`,
+        subtitle: `${gt("{count, plural, one {{count} member} other {{count} members}}", { count: groupMembers.length })} • ${gt("{count, plural, one {{count} task} other {{count} tasks}}", { count: taskCount })}`,
         color: group.color,
         status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
@@ -425,7 +425,7 @@ function AgentsWorkspaceLayout({
           id: group.id,
           name: group.name,
           avatar: group.avatar,
-          subtitle: `${groupMembers.length} ${gt("members")} • ${taskCount} ${gt("tasks")}`,
+          subtitle: `${gt("{count, plural, one {{count} member} other {{count} members}}", { count: groupMembers.length })} • ${gt("{count, plural, one {{count} task} other {{count} tasks}}", { count: taskCount })}`,
           color: group.color,
           status: teamStatus(groupMembers),
           favorite: group.favorite ?? false,
@@ -803,7 +803,7 @@ function AgentsWorkspaceLayout({
                   </div>
                   <p className="truncate text-3xs text-muted-foreground">
                     {isGroup
-                      ? `${members.length} ${gt("members")} • ${
+                      ? `${gt("{count, plural, one {{count} member} other {{count} members}}", { count: members.length })} • ${
                           workflowScope.edges.length > 0 ? gt("Structured Team") : gt("Team")
                         }`
                       : `${agent?.role ?? ""} • ${agent?.providerLabel ?? ""}`}
