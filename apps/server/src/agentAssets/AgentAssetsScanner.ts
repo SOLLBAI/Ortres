@@ -16,6 +16,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import {
+  marketplaceInstallationAppliesToSession,
+  readMarketplaceMcpInstallations,
+  type MarketplaceMcpSessionScope,
+} from "../marketplace/mcpScope.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import {
   importLibrarySkill,
@@ -464,24 +469,37 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
+export interface LibraryMcpServerSelection {
+  readonly servers: Record<string, LibraryMcpServerConfig>;
+  /** `mcp__<server>__<tool>` names Marketplace has turned off for the session's scope. */
+  readonly disallowedTools: ReadonlyArray<string>;
+}
+
 /**
- * The shared library's enabled MCP servers, keyed by name. Every harness session gets these, so
- * a server installed once (Marketplace or Settings) works everywhere without per-harness setup.
+ * The shared library's enabled MCP servers, keyed by name, filtered to what the Marketplace allows
+ * this session: a server scoped to another project or agent is left out, and its turned-off tools
+ * are named so the harness can block them. Every harness session gets these, so a server installed
+ * once (Marketplace or Settings) works everywhere without per-harness setup.
  */
-export async function readLibraryMcpServerConfigs(
+export async function readLibraryMcpServerSelection(
   dataDirectory: string,
-): Promise<Record<string, LibraryMcpServerConfig>> {
+  sessionScope?: MarketplaceMcpSessionScope,
+): Promise<LibraryMcpServerSelection> {
   const contents = await readFileOrNull(NodePath.join(dataDirectory, "library", MCP_FILE_NAME));
-  if (contents === null) return {};
+  if (contents === null) return { servers: {}, disallowedTools: [] };
   let parsed: unknown;
   try {
     parsed = JSON.parse(contents);
   } catch {
-    return {};
+    return { servers: {}, disallowedTools: [] };
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { servers: {}, disallowedTools: [] };
+  }
   const record = parsed as Record<string, unknown>;
+  const installations = await readMarketplaceMcpInstallations(dataDirectory);
   const servers: Record<string, LibraryMcpServerConfig> = {};
+  const disallowedTools: string[] = [];
   for (const group of [record.mcpServers, record.mcp, record.servers]) {
     if (group === null || typeof group !== "object" || Array.isArray(group)) continue;
     for (const [name, raw] of Object.entries(group)) {
@@ -489,6 +507,13 @@ export async function readLibraryMcpServerConfigs(
         continue;
       const entry = raw as Record<string, unknown>;
       if (entry.disabled === true) continue;
+      const installation = installations.get(name);
+      if (installation !== undefined) {
+        if (!marketplaceInstallationAppliesToSession(installation, sessionScope)) continue;
+        for (const tool of installation.disabledTools) {
+          disallowedTools.push(`mcp__${name}__${tool}`);
+        }
+      }
       const headers = stringRecord(entry.headers);
       const env = stringRecord(entry.env);
       const url = typeof entry.url === "string" ? entry.url.trim() : "";
@@ -508,7 +533,7 @@ export async function readLibraryMcpServerConfigs(
       }
     }
   }
-  return servers;
+  return { servers, disallowedTools };
 }
 
 /**
