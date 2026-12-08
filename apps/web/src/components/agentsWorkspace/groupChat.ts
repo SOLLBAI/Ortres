@@ -830,16 +830,27 @@ export function workingMembers(
   });
 }
 
-/** Members whose runs were interrupted and wait for the user to press Continue. */
+/**
+ * Members whose runs were interrupted and wait for the user to press Continue, one row per
+ * member: `requestId` is its latest held request, `requestIds` all of them, oldest first.
+ */
 export function interruptedMembers(
   state: Pick<AgentsWorkspaceState, "agents" | "groupRequests">,
   group: Pick<WorkspaceGroup, "id">,
-): ReadonlyArray<{ readonly requestId: string; readonly agent: WorkspaceAgent }> {
-  return (state.groupRequests ?? []).flatMap((request) => {
-    if (request.groupId !== group.id || request.status !== "running") return [];
-    if (request.interrupted === undefined || request.stopRequested === true) return [];
-    const agent = state.agents.find((candidate) => candidate.id === request.agentId);
-    return agent === undefined ? [] : [{ requestId: request.id, agent }];
+): ReadonlyArray<{
+  readonly requestId: string;
+  readonly requestIds: ReadonlyArray<string>;
+  readonly agent: WorkspaceAgent;
+}> {
+  const byAgent = new Map<string, Array<string>>();
+  for (const request of state.groupRequests ?? []) {
+    if (request.groupId !== group.id || request.status !== "running") continue;
+    if (request.interrupted === undefined || request.stopRequested === true) continue;
+    byAgent.set(request.agentId, [...(byAgent.get(request.agentId) ?? []), request.id]);
+  }
+  return [...byAgent].flatMap(([agentId, requestIds]) => {
+    const agent = state.agents.find((candidate) => candidate.id === agentId);
+    return agent === undefined ? [] : [{ requestId: requestIds.at(-1)!, requestIds, agent }];
   });
 }
 
