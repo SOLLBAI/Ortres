@@ -120,6 +120,12 @@ function sessionRun(
       };
 }
 
+const teamSubtitle = (gt: ReturnType<typeof useGT>, memberCount: number, taskCount: number) =>
+  gt(
+    "{memberCount, plural, one {{memberCount} member} other {{memberCount} members}} • {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}",
+    { memberCount, taskCount },
+  );
+
 export function AgentsWorkspacePage({
   requestedConversation = null,
 }: {
@@ -378,7 +384,7 @@ function AgentsWorkspaceLayout({
         id: group.id,
         name: group.name,
         avatar: group.avatar,
-        subtitle: `${groupMembers.length} ${gt("members")} • ${taskCount} ${gt("tasks")}`,
+        subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
         color: group.color,
         status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
@@ -425,7 +431,7 @@ function AgentsWorkspaceLayout({
           id: group.id,
           name: group.name,
           avatar: group.avatar,
-          subtitle: `${groupMembers.length} ${gt("members")} • ${taskCount} ${gt("tasks")}`,
+          subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
           color: group.color,
           status: teamStatus(groupMembers),
           favorite: group.favorite ?? false,
@@ -803,9 +809,14 @@ function AgentsWorkspaceLayout({
                   </div>
                   <p className="truncate text-3xs text-muted-foreground">
                     {isGroup
-                      ? `${members.length} ${gt("members")} • ${
-                          workflowScope.edges.length > 0 ? gt("Structured Team") : gt("Team")
-                        }`
+                      ? gt(
+                          "{count, plural, one {{count} member} other {{count} members}} • {kind}",
+                          {
+                            count: members.length,
+                            kind:
+                              workflowScope.edges.length > 0 ? gt("Structured Team") : gt("Team"),
+                          },
+                        )
                       : `${agent?.role ?? ""} • ${agent?.providerLabel ?? ""}`}
                   </p>
                 </div>
