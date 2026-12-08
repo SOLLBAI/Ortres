@@ -164,9 +164,12 @@ export function orchestrationTick(state: AgentsWorkspaceState): AgentsWorkspaceS
   });
   const tasks = state.tasks.map((task) => {
     const agent = agents.find((candidate) => candidate.id === task.agentId);
+    // A handed-out task runs in the member's session, which settles it; the member's status from
+    // an earlier run must not fail it before its session starts.
     if (
       agent === undefined ||
       isAgentInDeletedGroup(state, agent) ||
+      task.assignedBy !== undefined ||
       (task.status !== "running" && task.status !== "queued")
     ) {
       return task;

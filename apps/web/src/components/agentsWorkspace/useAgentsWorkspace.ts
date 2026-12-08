@@ -1372,6 +1372,10 @@ export function useAgentsWorkspace(input: {
       reportsTaskIds?: ReadonlyArray<string> | undefined;
     }) => {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
+      // One client runs each request. If another tab holds the lease, it already dispatched it.
+      // Claimed before reading state: a manager's hand-offs are sent together, and a snapshot read
+      // before this wait would overwrite the requests the others started meanwhile.
+      if (!(await claimGroupRequest(requestId))) return;
       const at = nowIso();
       const current = stateRef.current;
       // The user writing to a member whose hand-off failed puts it back on that task.
@@ -1406,8 +1410,6 @@ export function useAgentsWorkspace(input: {
         managerSettings(group).newSessionPerTask;
       const firstTurn = agent.threadId === undefined || newTaskSession;
       const threadId = newTaskSession ? newThreadId() : (agent.threadId ?? newThreadId());
-      // One client runs each request. If another tab holds the lease, it already dispatched it.
-      if (!(await claimGroupRequest(requestId))) return;
       const turnMessageId = newMessageId();
       const next = startGroupRequest(current, {
         ...input,
