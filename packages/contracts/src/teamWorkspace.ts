@@ -3,6 +3,12 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime, ProjectId } from "./baseSchemas.ts";
 
 /**
+ * Tag on the harness threads that team members run in. The chat page's sidebar leaves them out,
+ * and a restart never continues them on its own: the team resumes its members with Continue.
+ */
+export const TEAM_SESSION_THREAD_TAG = "agents-team-session";
+
+/**
  * The Agents workspace document for one project. It is stored as one row so a
  * browser can hand the whole team graph to the server atomically; future team
  * tools can normalize rows out of it without changing the client contract.

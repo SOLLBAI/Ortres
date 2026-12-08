@@ -9,6 +9,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   isOrchestrationV2WorkActive,
+  TEAM_SESSION_THREAD_TAG,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -1089,6 +1090,10 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // A team member's run belongs to its team, which resumes it with Continue.
+  const isTeamSession = (thread: { readonly tags?: ReadonlyArray<string> | undefined }) =>
+    thread.tags?.includes(TEAM_SESSION_THREAD_TAG) === true;
+
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
     trigger: "startup" | "shutdown",
   ) {
@@ -1125,6 +1130,7 @@ export const make = Effect.gen(function* () {
           );
           const enabled =
             continueAfterRestart !== null &&
+            !isTeamSession(projection.thread) &&
             resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
               .continueThreadsAfterServerUpdate;
           const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
@@ -1198,6 +1204,7 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const projection = yield* projections.getRuntimeRecoveryProjection(threadId);
           if (
+            isTeamSession(projection.thread) ||
             !resolveProjectSettings(enabled, projection.thread.projectId).settings
               .continueThreadsAfterServerUpdate
           )
