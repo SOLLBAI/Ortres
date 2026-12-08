@@ -222,6 +222,8 @@ export interface InterruptThreadTurnInput extends ThreadCommandInput {
   readonly runId?: RunId;
   readonly subagentId?: NodeId;
   readonly turnId?: string;
+  /** Shown in the session where the run ended; absent means a person pressed Stop. */
+  readonly reason?: string;
 }
 
 export interface RespondToThreadApprovalInput extends ThreadCommandInput {
@@ -983,6 +985,7 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
         type: "thread.stop",
         commandId: yield* allocateCommandId(input),
         threadId,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
       });
     }
   }
@@ -1033,6 +1036,7 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
     threadId,
     runId,
     holdQueue: true,
+    ...(input.reason === undefined ? {} : { reason: input.reason }),
   });
 });
 
