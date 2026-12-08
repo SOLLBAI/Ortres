@@ -63,7 +63,11 @@ function detail(id: string, status: Status, overrides: Partial<EnvironmentThread
   });
 }
 
-function makeHarness() {
+function makeHarness(
+  cap:
+    | { readonly maxRunning: number; readonly visited: Record<string, string> }
+    | undefined = undefined,
+) {
   const tasks: Array<() => void> = [];
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
@@ -91,10 +95,14 @@ function makeHarness() {
     keys.add(key);
     return states(key);
   };
+  const lastVisitedAtom = Atom.make<Readonly<Record<string, string>>>(cap?.visited ?? {}).pipe(
+    Atom.keepAlive,
+  );
   const keepAlive = createRunningThreadKeepAliveAtom({
     environmentIdsAtom: environmentIds,
     threadsAtom: threads,
     stateAtom,
+    ...(cap === undefined ? {} : { maxRunning: cap.maxRunning, lastVisitedAtom }),
   });
   registry.mount(keepAlive);
   return {
@@ -103,6 +111,7 @@ function makeHarness() {
     threads,
     stateAtom,
     keepAlive,
+    lastVisitedAtom,
     openStreams: () => {
       flush();
       return [...keys].filter((key) => registry.getNodes().has(states(key))).toSorted();
@@ -149,6 +158,34 @@ describe("createRunningThreadKeepAliveAtom", () => {
     expect(h.openStreams()).toEqual(["local:b"]);
     h.registry.set(h.stateAtom(LOCAL, "b"), detail("b", "idle"));
     expect(h.openStreams()).toEqual([]);
+  });
+
+  it("keeps only the latest visited running threads past the cap", () => {
+    const h = makeHarness({
+      maxRunning: 2,
+      visited: { "local:b": "2026-01-02T00:00:00.000Z", "local:c": "2026-01-03T00:00:00.000Z" },
+    });
+    h.registry.set(h.threads(LOCAL), [
+      shell("a", "running"),
+      shell("b", "running"),
+      shell("c", "running"),
+    ]);
+    expect(h.openStreams()).toEqual(["local:b", "local:c"]);
+
+    h.registry.set(h.lastVisitedAtom, {
+      "local:a": "2026-01-04T00:00:00.000Z",
+      "local:b": "2026-01-02T00:00:00.000Z",
+      "local:c": "2026-01-03T00:00:00.000Z",
+    });
+    expect(h.openStreams()).toEqual(["local:a", "local:c"]);
+
+    h.registry.set(h.stateAtom(LOCAL, "c"), detail("c", "running"));
+    h.registry.set(h.threads(LOCAL), [
+      shell("a", "running"),
+      shell("b", "running"),
+      shell("c", "idle"),
+    ]);
+    expect(h.openStreams()).toEqual(["local:a", "local:b", "local:c"]);
   });
 
   it("follows environments that connect and go away", () => {
