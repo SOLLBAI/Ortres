@@ -1,0 +1,21 @@
+[package]
+name = "t3-acp-mcp-bridge"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Native stdio-to-HTTP MCP bridge that ACP agents spawn per session"
+
+[[bin]]
+name = "t3-acp-mcp-bridge"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1.0.150", features = ["preserve_order", "arbitrary_precision"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+panic = "abort"
+strip = true
