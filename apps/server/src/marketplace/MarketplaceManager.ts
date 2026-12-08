@@ -74,6 +74,8 @@ interface MarketplaceState {
 interface ManagerOptions {
   readonly homeDirectory?: string;
   readonly dataDirectory?: string;
+  /** The shared library directory; takes precedence over `dataDirectory` when given. */
+  readonly libraryDirectory?: string;
 }
 
 interface IntegrationCheck {
@@ -84,14 +86,18 @@ interface IntegrationCheck {
 const EMPTY_STATE: MarketplaceState = { version: 1, installations: {} };
 
 function dataDirectoryOf(options: ManagerOptions): string {
-  return (
-    options.dataDirectory ??
-    process.env.T3CODE_HOME?.trim() ??
-    NodePath.join(options.homeDirectory ?? NodeOS.homedir(), ".t3")
-  );
+  const configured = options.dataDirectory?.trim();
+  if (configured !== undefined && configured !== "") return configured;
+  // An empty T3CODE_HOME is a server started without one: fall back, never use a cwd-relative path.
+  const fromEnv = process.env.T3CODE_HOME?.trim();
+  return fromEnv !== undefined && fromEnv !== ""
+    ? fromEnv
+    : NodePath.join(options.homeDirectory ?? NodeOS.homedir(), ".t3");
 }
 
 function libraryDirectoryOf(options: ManagerOptions): string {
+  const configured = options.libraryDirectory?.trim();
+  if (configured !== undefined && configured !== "") return configured;
   return NodePath.join(dataDirectoryOf(options), "library");
 }
 
@@ -1493,5 +1499,3 @@ const make = (options: ManagerOptions = {}) =>
 
 export const layerWithOptions = (options: ManagerOptions = {}) =>
   Layer.effect(MarketplaceManager, make(options));
-
-export const layer = layerWithOptions();
