@@ -130,6 +130,7 @@ import {
   batchDeadline,
   pendingBatches,
   queueBatchedMessage,
+  rescheduleWaits,
   unsendWaitingMessage,
   replyDelaySeconds,
 } from "./replyBatching";
@@ -969,16 +970,6 @@ export function useAgentsWorkspace(input: {
     );
   }, []);
 
-  const updateGroup = useCallback((id: string, patch: Partial<WorkspaceGroup>) => {
-    setState((current) =>
-      enforceTeamManagers({
-        ...current,
-        groups: current.groups.map((group) => (group.id === id ? { ...group, ...patch } : group)),
-        updatedAt: nowIso(),
-      }),
-    );
-  }, []);
-
   /**
    * Soft-deletes the team; its members stay attached until the undo window ends. With
    * `deleteSessions`, the purge also deletes its members' session threads.
@@ -1655,6 +1646,41 @@ export function useAgentsWorkspace(input: {
       }
     },
     [flushGroupBatch],
+  );
+
+  /**
+   * Re-arms a team's waiting messages from their own deadlines after its reply delay changed, so
+   * the countdown and the timer agree. A shorter delay (including "right away") sends now.
+   */
+  const rescheduleGroupBatches = useCallback(
+    (groupId: string, delaySeconds: number) => {
+      for (const wait of rescheduleWaits(stateRef.current, groupId, delaySeconds, Date.now())) {
+        if (wait.delayMs <= 0) flushGroupBatch(wait.groupId, wait.agentId);
+        else scheduleGroupBatch(wait.groupId, wait.agentId, wait.delayMs);
+      }
+    },
+    [flushGroupBatch, scheduleGroupBatch],
+  );
+
+  const updateGroup = useCallback(
+    (id: string, patch: Partial<WorkspaceGroup>) => {
+      setState((current) =>
+        enforceTeamManagers({
+          ...current,
+          groups: current.groups.map((group) => (group.id === id ? { ...group, ...patch } : group)),
+          updatedAt: nowIso(),
+        }),
+      );
+      // Every caller that can change the delay goes through here, so waiting messages are
+      // re-timed in one place rather than at each control.
+      if (patch.replyDelaySeconds !== undefined) {
+        rescheduleGroupBatches(
+          id,
+          replyDelaySeconds({ replyDelaySeconds: patch.replyDelaySeconds }),
+        );
+      }
+    },
+    [rescheduleGroupBatches],
   );
 
   // Messages left waiting by a reload go out when their wait ends (right away if it already has).
