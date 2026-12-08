@@ -16,6 +16,7 @@ import {
   ChatAttachmentId,
   ComposerContextId,
   type ChatAttachment,
+  type AgentProfileId,
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -4260,4 +4261,41 @@ it.effect("replays an accepted send after the project disables the instance", ()
       assert.fail(`expected ThreadManagementProviderInstanceDisabledError, got ${fresh._tag}`);
     }
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
+});
+
+it.effect("relaunching a reused empty thread without a profile clears the old one", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const threadId = ThreadId.make("thread:launch:clear-agent-profile");
+    const previousProfile = "reviewer" as AgentProfileId;
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("command:launch:clear-agent-profile:create"),
+      threadId,
+      projectId,
+      title: "Profiled thread",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      agentProfileId: previousProfile,
+      createdBy: "user",
+      creationSource: "web",
+    });
+
+    const launched = yield* launches.launch({
+      ...launchInput({
+        command: "command:launch:clear-agent-profile",
+        thread: threadId,
+        message: "Hello without a profile",
+      }),
+      reuseExistingThread: true,
+    });
+
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+    assert.equal(projection.thread.agentProfileId, undefined);
+  }).pipe(Effect.provide(harness.layer));
 });
