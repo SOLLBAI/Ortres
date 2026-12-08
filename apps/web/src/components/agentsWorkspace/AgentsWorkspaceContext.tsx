@@ -67,11 +67,29 @@ export function AgentsWorkspaceProvider({
       input: { cwd: project.workspaceRoot },
     }),
   );
+  // Providers whose harness offers `/compact`, as the composer reads it.
+  const compactingInstances = useMemo(
+    () =>
+      new Set(
+        providerInstanceEntriesFor(providers, settings, project.id)
+          .filter((entry) =>
+            entry.snapshot.slashCommands.some((command) => command.name === "compact"),
+          )
+          .map((entry) => entry.instanceId as string),
+      ),
+    [providers, project.id, settings],
+  );
+  const canCompact = useCallback(
+    (instanceId: string) => compactingInstances.has(instanceId),
+    [compactingInstances],
+  );
   const workspace = useAgentsWorkspace({
     environmentId: project.environmentId,
     projectId: project.id,
     workspaceRoot: project.workspaceRoot,
     isGitRepo: gitStatus.data?.isRepo === true,
+    gitStatusResolved: gitStatus.data !== null || gitStatus.failure !== null,
+    canCompact,
   });
   const marketplace = useMarketplaceCatalog(project.environmentId);
 

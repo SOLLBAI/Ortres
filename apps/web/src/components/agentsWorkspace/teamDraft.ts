@@ -1,6 +1,8 @@
 import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { msg } from "gt-react";
 
+import { layoutWorkflowNodes } from "@t3tools/shared/teamWorkflow";
+
 import { m } from "~/i18n/messages";
 import {
   ROLE_COLORS,
@@ -245,12 +247,26 @@ export function buildTeamFromDraft(
     takeOverStopped: draft.manager?.takeOverStopped ?? MANAGER_DEFAULTS.takeOverStopped,
     managerInvolvement: draft.manager?.managerInvolvement ?? MANAGER_DEFAULTS.managerInvolvement,
     memberWorktrees: draft.manager?.memberWorktrees ?? MANAGER_DEFAULTS.memberWorktrees,
+    newSessionPerTask: draft.manager?.newSessionPerTask ?? MANAGER_DEFAULTS.newSessionPerTask,
     retryStopped: draft.manager?.retryStopped ?? MANAGER_DEFAULTS.retryStopped,
     backupModels: draft.manager?.backupModels ?? MANAGER_DEFAULTS.backupModels,
     favorite: false,
     collapsed: false,
   };
-  return { group, agents: [deputyAgent, ...others], deputyId: deputyAgent.id };
+  // The manager sits in the first column and each member in the next, so a fresh team never
+  // stacks every card at the same canvas position. New teams start below existing work.
+  const members = [deputyAgent, ...others];
+  const origin = {
+    x: 80,
+    y: existingAgents.length === 0 ? 60 : Math.max(...existingAgents.map((agent) => agent.y)) + 220,
+  };
+  const positions = layoutWorkflowNodes(
+    members.map((agent) => agent.id),
+    others.map((agent) => ({ from: deputyAgent.id, to: agent.id })),
+    origin,
+  );
+  const placed = members.map((agent) => ({ ...agent, ...positions.get(agent.id) }));
+  return { group, agents: placed, deputyId: deputyAgent.id };
 }
 
 /** Members added to an existing team report to its deputy (or leader). */

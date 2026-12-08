@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { restoreWorkflow, workflowChanged, workflowSnapshot } from "./workflowDraft";
+import {
+  restoreWorkflow,
+  unlinkWorkflowSelection,
+  workflowChanged,
+  workflowSnapshot,
+} from "./workflowDraft";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceEdge } from "./types";
 
 const agent = (id: string, groupId: string, x = 0) =>
@@ -50,5 +55,32 @@ describe("workflowDraft", () => {
     // The other team's change stays.
     expect(restored.agents[2]?.x).toBe(99);
     expect(restored.edges.map((candidate) => candidate.id).toSorted()).toEqual(["ab", "zz2"]);
+  });
+
+  it("Ctrl+A + Delete + Cancel only touches the open team's links", () => {
+    const before = {
+      ...state(),
+      agents: [agent("a", "team"), agent("b", "team"), agent("z", "other"), agent("y", "other")],
+      edges: [
+        edge("ab", "a", "b"),
+        edge("zy", "z", "y"),
+        // A link that crosses teams belongs to the other team as well.
+        edge("az", "a", "z"),
+      ],
+    } as unknown as AgentsWorkspaceState;
+    const snapshot = workflowSnapshot(before, "team");
+    expect(snapshot.edges.map((candidate) => candidate.id)).toEqual(["ab"]);
+
+    // Ctrl+A is limited to the team's members, so Delete unlinks only the team's own edge.
+    const selected = new Set(
+      before.agents
+        .filter((candidate) => candidate.groupId === "team")
+        .map((candidate) => candidate.id),
+    );
+    const deleted = unlinkWorkflowSelection(before, "team", selected);
+    expect(deleted.edges.map((candidate) => candidate.id).toSorted()).toEqual(["az", "zy"]);
+
+    const restored = restoreWorkflow(deleted, snapshot);
+    expect(restored.edges.map((candidate) => candidate.id).toSorted()).toEqual(["ab", "az", "zy"]);
   });
 });

@@ -68,6 +68,8 @@ export const MarketplaceMcpDetails = Schema.Struct({
   command: Schema.NullOr(TrimmedNonEmptyString),
   args: Schema.Array(Schema.String),
   url: Schema.NullOr(TrimmedNonEmptyString),
+  /** Request headers for a remote server; `${KEY}` is replaced with that credential. */
+  headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   requiredEnv: Schema.Array(MarketplaceCredentialField),
   tools: Schema.Array(MarketplaceTool),
   installInstructions: Schema.NullOr(TrimmedNonEmptyString),
