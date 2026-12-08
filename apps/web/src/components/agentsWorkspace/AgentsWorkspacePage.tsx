@@ -109,10 +109,15 @@ function sessionRun(
   agentId: string,
   stop: (requestId: string) => void,
 ): { readonly stopping: boolean; readonly onStop: () => void } | undefined {
-  const run = working.find((member) => member.agent.id === agentId);
-  return run === undefined
+  const runs = working.filter((member) => member.agent.id === agentId);
+  return runs.length === 0
     ? undefined
-    : { stopping: run.stopping, onStop: () => stop(run.requestId) };
+    : {
+        stopping: runs.every((run) => run.stopping),
+        onStop: () => {
+          for (const run of runs) stop(run.requestId);
+        },
+      };
 }
 
 export function AgentsWorkspacePage({
