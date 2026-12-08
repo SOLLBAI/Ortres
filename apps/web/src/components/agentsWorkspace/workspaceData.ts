@@ -412,6 +412,8 @@ export function loadLocalWorkspace(projectId: string, workspaceRoot: string): Lo
 export function markWorkspacePending(projectId: string, pending: boolean): void {
   if (typeof window === "undefined") return;
   try {
+    // Without a local copy there is nothing to prefer over the server.
+    if (pending && window.localStorage.getItem(storageKey(projectId)) === null) return;
     if (pending) window.localStorage.setItem(pendingKey(projectId), "1");
     else window.localStorage.removeItem(pendingKey(projectId));
   } catch {
@@ -424,7 +426,14 @@ export function saveWorkspace(state: AgentsWorkspaceState): void {
   try {
     window.localStorage.setItem(storageKey(state.projectId), JSON.stringify(state));
   } catch {
-    // A full quota must not take the workspace down; in-memory state stays usable.
+    // A full quota keeps the last copy that fit, which may be days old. Marked pending, it would
+    // replace the server's newer copy on the next open, so drop it and let the server win.
+    try {
+      window.localStorage.removeItem(storageKey(state.projectId));
+      window.localStorage.removeItem(pendingKey(state.projectId));
+    } catch {
+      // In-memory state stays usable.
+    }
   }
 }
 

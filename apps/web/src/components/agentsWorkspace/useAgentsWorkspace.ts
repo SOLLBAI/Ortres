@@ -1302,6 +1302,14 @@ export function useAgentsWorkspace(input: {
           createdAt: at,
         },
       });
+      if (result._tag === "Success" && firstTurn) {
+        // Tagged as soon as it exists, so it stays a team session even if this browser's link to
+        // it is lost before the workspace tags it.
+        void setThreadTagRef.current({
+          environmentId: hookInput.environmentId as never,
+          input: { threadId: threadId as never, tag: TEAM_SESSION_THREAD_TAG, tagged: true },
+        });
+      }
       if (result._tag === "Success" && rosterKey !== undefined) {
         // The session now knows this team; later turns resend it only when it changes.
         setState((latest) => ({
