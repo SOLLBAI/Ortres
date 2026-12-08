@@ -4,8 +4,10 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as AgentProfiles from "./AgentProfileService.ts";
@@ -174,6 +176,72 @@ describe("agent profiles", () => {
           .pipe(Effect.flip);
         assert.instanceOf(unusable, AgentProfiles.AgentProfileNotLaunchableError);
         assert.equal(unusable.reason, "unusable");
+      }),
+    ),
+  );
+
+  it.effect("retires an id when its file is manually deleted, preventing reuse", () =>
+    withAgentProfiles(
+      {},
+      Effect.gen(function* () {
+        const profiles = yield* service;
+        const created = yield* profiles.create(reviewer);
+        yield* profiles.setArchived({ id: created.id, archived: true });
+        yield* profiles.delete(created.id);
+        assert.equal(yield* profiles.find(created.id), undefined);
+
+        // Wipe the retired ids file so the id is no longer recorded as retired,
+        // simulating a manual file delete that bypassed the service.
+        const fs = yield* FileSystem.FileSystem;
+        const { agentProfilesDir } = yield* ServerConfig.ServerConfig;
+        yield* fs.remove(`${agentProfilesDir}/${created.id}.json`, { force: true });
+        yield* fs.remove(`${agentProfilesDir}/.retired-ids.json`, { force: true });
+
+        // A refresh must detect the missing profile and retire its id again.
+        yield* profiles.list;
+
+        const recreated = yield* profiles.create(reviewer);
+        assert.notEqual(recreated.id, created.id);
+      }),
+    ),
+  );
+
+  it.effect("preserves a corrupt retired ids file instead of wiping it", () =>
+    withAgentProfiles(
+      {
+        ".retired-ids.json": "{ not valid json",
+        "good.json": JSON.stringify({ name: "Good", instructions: "ok" }),
+      },
+      Effect.gen(function* () {
+        const profiles = yield* service;
+        // The corrupt retired file is read as empty but preserved on disk.
+        const list = yield* profiles.list;
+        assert.equal(list.profiles.length, 1);
+        assert.equal(list.profiles[0]?.id, "good");
+
+        // Deleting a profile must not overwrite the corrupt retired file.
+        yield* profiles.setArchived({ id: "good" as AgentProfileId, archived: true });
+        yield* profiles.delete("good" as AgentProfileId);
+
+        const fs = yield* FileSystem.FileSystem;
+        const { agentProfilesDir } = yield* ServerConfig.ServerConfig;
+        const raw = yield* fs.readFileString(`${agentProfilesDir}/.retired-ids.json`);
+        assert.equal(raw, "{ not valid json");
+      }),
+    ),
+  );
+
+  it.effect("does not block streamChanges on a synchronous folder rescan", () =>
+    withAgentProfiles(
+      {},
+      Effect.gen(function* () {
+        const profiles = yield* service;
+        // streamChanges must resolve without a blocking refresh; it reads the published
+        // snapshot instead of rescanning the folder.
+        const first = yield* Stream.runHead(profiles.streamChanges).pipe(
+          Effect.map(Option.getOrThrow),
+        );
+        assert.deepEqual(first.profiles, []);
       }),
     ),
   );
