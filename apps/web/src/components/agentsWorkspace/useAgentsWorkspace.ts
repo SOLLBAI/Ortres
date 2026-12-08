@@ -2274,12 +2274,20 @@ export function useAgentsWorkspace(input: {
       const group = input.group;
       // Already-grouped agents are dropped: this flow must never move an agent out of its team.
       const joining = input.agents.filter((agent) => agent.groupId === null);
+      if (joining.length === 0) return;
       const memberIds = new Set(joining.map((agent) => agent.id));
-      setState((current) => addTeamToState(current, group, joining, input.leaderId));
+      // Applied to the ref too, so the save that follows uploads the team just made.
+      const current = stateRef.current;
+      const next = addTeamToState(current, group, joining, input.leaderId);
+      if (next === current) return;
+      stateRef.current = next;
+      setState(next);
       setSelectedIds(new Set(memberIds));
       setActiveAgentId(input.leaderId);
+      // Saved now, like a new agent: a team created on the way out must not outrun the debounce.
+      if (serverReady) void saveNow();
     },
-    [],
+    [saveNow, serverReady],
   );
 
   /**
