@@ -880,6 +880,25 @@ export function markStopRequested(
   };
 }
 
+/**
+ * What a request that has been prepared for its turn does when it reaches `startTurn`: the user
+ * can press Stop while the turn's worktree is released or made, before there is any run to
+ * interrupt. A stopped request must never start; one another client already settled is left alone.
+ */
+export type PreparedTurn =
+  | { readonly kind: "start" }
+  | { readonly kind: "stop" }
+  | { readonly kind: "settled" };
+
+export function preparedTurn(
+  state: Pick<AgentsWorkspaceState, "groupRequests">,
+  requestId: string,
+): PreparedTurn {
+  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === requestId);
+  if (request === undefined || request.status !== "running") return { kind: "settled" };
+  return request.stopRequested === true ? { kind: "stop" } : { kind: "start" };
+}
+
 /** Who a session turn is from, for `sessionTurnText`; undefined when it is the user's message. */
 export function turnHeading(input: {
   readonly fromName: string | undefined;
