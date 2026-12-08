@@ -123,6 +123,7 @@ import {
   flattenSelectChoices,
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
+import { resolveNativeAcpMcpBridge } from "./nativeAcpMcpBridge.ts";
 import {
   t3AcpPromptWithInstructions,
   type T3AcpInstructionState,
@@ -1115,23 +1116,26 @@ export function acpMcpContext(
   deferMcpTools: boolean | undefined,
   callLauncher: string | undefined,
   sharedProcess = false,
+  nativeBridge: string | undefined = undefined,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
   }
+  const bridgeEnv = [
+    { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
+    { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+  ];
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
-      {
-        name: "t3-code",
-        command: self.command,
-        args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
-        env: [
-          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-          { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
-          { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
-        ],
-      },
+      nativeBridge === undefined
+        ? {
+            name: "t3-code",
+            command: self.command,
+            args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+            env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }, ...bridgeEnv],
+          }
+        : { name: "t3-code", command: nativeBridge, args: [], env: bridgeEnv },
     ],
     // A connection shared by several sessions routes `mcp/connect` to the thread's bridge by id.
     acpServers: [
@@ -2118,6 +2122,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
+  const nativeBridge = yield* resolveNativeAcpMcpBridge();
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
@@ -2134,6 +2139,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 flavor.deferMcpTools,
                 callLauncher,
                 flavor.supportsMultipleSessionsPerProcess === true,
+                nativeBridge,
               ),
             ),
           );

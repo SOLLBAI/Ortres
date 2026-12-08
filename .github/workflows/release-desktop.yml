@@ -215,6 +215,13 @@ jobs:
           path: native/agent-host/target/${{ inputs.rust_target }}/release/m3-agent-host${{ inputs.platform == 'win' && '.exe' || '' }}
           key: agent-host-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/agent-host/Cargo.lock', 'native/agent-host/Cargo.toml', 'native/agent-host/src/**') }}
 
+      - name: Cache ACP MCP bridge
+        id: acp_mcp_bridge_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/acp-mcp-bridge/target/${{ inputs.rust_target }}/release/t3-acp-mcp-bridge${{ inputs.platform == 'win' && '.exe' || '' }}
+          key: acp-mcp-bridge-${{ inputs.rust_target }}-${{ hashFiles('.cargo/config.toml', 'native/acp-mcp-bridge/Cargo.lock', 'native/acp-mcp-bridge/Cargo.toml', 'native/acp-mcp-bridge/src/**') }}
+
       - name: Cache Linux capture helpers
         if: inputs.platform == 'linux'
         id: capture_helper_cache
@@ -267,7 +274,7 @@ jobs:
           path: apps
 
       - name: Install cargo-xwin
-        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.agent_host_cache.outputs.cache-hit != 'true')
+        if: inputs.platform == 'win' && (steps.resource_monitor_cache.outputs.cache-hit != 'true' || steps.agent_host_cache.outputs.cache-hit != 'true' || steps.acp_mcp_bridge_cache.outputs.cache-hit != 'true')
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-xwin@0.23.1
@@ -284,6 +291,12 @@ jobs:
         if: steps.agent_host_cache.outputs.cache-hit != 'true'
         shell: bash
         run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/agent-host/Cargo.toml --target "${{ inputs.rust_target }}"
+
+      # Stdio MCP bridge ACP agents spawn per session; the server falls back to Node without it.
+      - name: Build ACP MCP bridge
+        if: steps.acp_mcp_bridge_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: cargo ${{ inputs.platform == 'win' && 'xwin build' || 'build' }} --locked --release --manifest-path native/acp-mcp-bridge/Cargo.toml --target "${{ inputs.rust_target }}"
 
       # Off Windows, scripts/lib/windows-jsign.ts signs through jsign instead of
       # the TrustedSigning PowerShell module.
@@ -578,6 +591,7 @@ jobs:
           pnpm_config_prefer_offline: "true"
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: true
           T3CODE_DESKTOP_REUSE_AGENT_HOST: true
+          T3CODE_DESKTOP_REUSE_ACP_MCP_BRIDGE: true
           T3CODE_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
           T3CODE_DESKTOP_UNTRUSTED_BUNDLE: ${{ inputs.untrusted_bundle }}
           CSC_LINK: ${{ secrets.CSC_LINK }}

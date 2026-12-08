@@ -162,6 +162,10 @@ export function agentHostExecutableName(platform: typeof BuildPlatform.Type): st
   return platform === "win" ? "m3-agent-host.exe" : "m3-agent-host";
 }
 
+export function acpMcpBridgeExecutableName(platform: typeof BuildPlatform.Type): string {
+  return platform === "win" ? "t3-acp-mcp-bridge.exe" : "t3-acp-mcp-bridge";
+}
+
 const PLATFORM_CONFIG: Record<typeof BuildPlatform.Type, PlatformConfig> = {
   mac: {
     cliFlag: "--mac",
@@ -996,6 +1000,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   // Shipped as an extra resource; keep the ~10 MB binary out of app.asar.
   "!apps/desktop/prod-resources/agent-host",
   "!apps/desktop/prod-resources/agent-host/**/*",
+  "!apps/desktop/prod-resources/acp-mcp-bridge",
+  "!apps/desktop/prod-resources/acp-mcp-bridge/**/*",
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
 ] as const;
@@ -1106,6 +1112,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/agent-host",
     to: "agent-host",
+  },
+  {
+    from: "apps/desktop/prod-resources/acp-mcp-bridge",
+    to: "acp-mcp-bridge",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2428,6 +2438,19 @@ export const stageAgentHost = Effect.fn("stageAgentHost")(function* (
     executableName: agentHostExecutableName(input.platform),
     label: "agent host",
     reuseEnv: "T3CODE_DESKTOP_REUSE_AGENT_HOST",
+  });
+});
+
+/** The stdio MCP bridge ACP agents spawn per session; the server falls back to Node without it. */
+export const stageAcpMcpBridge = Effect.fn("stageAcpMcpBridge")(function* (
+  input: NativeBinaryStageInput,
+) {
+  yield* stageNativeBinary({
+    ...input,
+    crate: "acp-mcp-bridge",
+    executableName: acpMcpBridgeExecutableName(input.platform),
+    label: "ACP MCP bridge",
+    reuseEnv: "T3CODE_DESKTOP_REUSE_ACP_MCP_BRIDGE",
   });
 });
 
@@ -3849,6 +3872,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
   yield* stageAgentHost({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageAcpMcpBridge({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,
