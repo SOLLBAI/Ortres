@@ -2,10 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   COMPACTED_STATUS,
+  backupInUse,
   continueTurnText,
   failureKey,
   holdInterruptedRequest,
   recoveryStep,
+  releaseBackupModel,
   resumeStoppedRequest,
   sessionLooksTooLong,
   shouldNudgeUnfinished,
@@ -158,7 +160,91 @@ describe("getting a stopped member going again", () => {
     });
     expect(moved.agent.sessionRosterKey).toBeUndefined();
     expect(moved.request.triedModels).toEqual(["kilo\u0000opus", "codex\u0000gpt-5"]);
+    expect(moved.request.backupFrom).toEqual({
+      instanceId: "kilo",
+      label: "Kilo",
+      model: "opus",
+      threadId: "thread-3",
+    });
     expect(moved.state.messages.team?.[0]?.text).toContain("Codex · gpt-5");
+  });
+
+  it("starts the backup model only for this request and returns to its own model when it settles", () => {
+    const moved = resumeStoppedRequest(stateWith({ attempt: 1 }), {
+      requestId: "req",
+      step: {
+        kind: "switch",
+        instanceId: "codex",
+        label: "Codex",
+        model: "gpt-5",
+        newSession: true,
+      },
+      status: "failed",
+      at: AT,
+      turnMessageId: "turn-3",
+      threadId: "thread-new",
+      newId: ids(),
+    })!;
+    const restored = releaseBackupModel(moved.agent, moved.request, AT);
+    expect(restored).toMatchObject({
+      providerInstanceId: "kilo",
+      providerLabel: "Kilo",
+      model: "opus",
+      threadId: "thread-3",
+    });
+    // The session the backup ran in is kept as a past one; its own session is current again.
+    expect(restored.pastSessions?.map((session) => session.threadId)).toEqual(["thread-new"]);
+    expect(restored.sessionRosterKey).toBeUndefined();
+    // The request is settled, so no badge shows a backup.
+    expect(backupInUse({ ...moved.state, agents: [restored] }, "three")).toBeNull();
+  });
+
+  it("keeps a model the user picked after the switch", () => {
+    const moved = resumeStoppedRequest(stateWith({ attempt: 1 }), {
+      requestId: "req",
+      step: {
+        kind: "switch",
+        instanceId: "codex",
+        label: "Codex",
+        model: "gpt-5",
+        newSession: false,
+      },
+      status: "failed",
+      at: AT,
+      turnMessageId: "turn-3",
+      threadId: undefined,
+      newId: ids(),
+    })!;
+    const picked = { ...moved.agent, providerInstanceId: "kilo", model: "haiku" };
+    expect(releaseBackupModel(picked, moved.request, AT)).toBe(picked);
+  });
+
+  it("shows the backup a running request keeps the member on", () => {
+    const moved = resumeStoppedRequest(stateWith({ attempt: 1 }), {
+      requestId: "req",
+      step: {
+        kind: "switch",
+        instanceId: "codex",
+        label: "Codex",
+        model: "gpt-5",
+        newSession: false,
+      },
+      status: "failed",
+      at: AT,
+      turnMessageId: "turn-3",
+      threadId: undefined,
+      newId: ids(),
+    })!;
+    expect(backupInUse(moved.state, "three")).toEqual({
+      backup: { label: "Codex", model: "gpt-5" },
+      original: { label: "Kilo", model: "opus" },
+    });
+    // A model the user picked is not a backup, so nothing is shown for it.
+    const picked = {
+      ...moved.state,
+      agents: moved.state.agents.map((agent) => ({ ...agent, model: "haiku" })),
+    };
+    expect(backupInUse(picked, "three")).toBeNull();
   });
 
   it("tells a new session the task and what was done so far", () => {
