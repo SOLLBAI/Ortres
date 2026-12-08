@@ -90,6 +90,7 @@ import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { useRetiredTeamSessions } from "./useRetiredTeamSessions";
 import { managerSettings } from "./managerPackage";
 import {
+  recoveryWorktree,
   releasableMemberWorktree,
   withKeptWorktree,
   withWorktreeRemoved,
@@ -1885,14 +1886,8 @@ export function useAgentsWorkspace(input: {
       // A member that stopped mid-run is first told to continue, or moved to a backup model.
       const stoppedAgent = current.agents.find((agent) => agent.id === running?.agentId);
       const stoppedGroup = current.groups.find((group) => group.id === running?.groupId);
-      // A new session for the same work carries on in the member's worktree.
-      const stoppedWorktree =
-        running !== undefined &&
-        outcome.worktreePath !== undefined &&
-        outcome.worktreePath !== null &&
-        releasableMemberWorktree(current, running, outcome.worktreePath, hookInput.workspaceRoot)
-          ? { path: outcome.worktreePath, branch: outcome.worktreeBranch ?? null }
-          : undefined;
+      // A new session for the same work carries on in the worktree the stopped run was using.
+      const stoppedWorktree = recoveryWorktree(outcome, hookInput.workspaceRoot);
       // The session was compacting after it grew too long: continue on it, or on a new session
       // when the compaction failed.
       if (

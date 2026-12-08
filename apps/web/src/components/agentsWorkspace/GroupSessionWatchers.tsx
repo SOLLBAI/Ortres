@@ -118,6 +118,7 @@ function GroupSessionWatcher({
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
         worktreePath,
+        worktreeBranch,
         text:
           outcome.text ||
           (outcome.handoffs.length > 0

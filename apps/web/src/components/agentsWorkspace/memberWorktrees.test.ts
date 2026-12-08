@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
+import { recoveryWorktree, releasableMemberWorktree, withWorktreeRemoved } from "./memberWorktrees";
 import { seedWorkspace } from "./workspaceData";
 
 describe("member worktrees", () => {
@@ -31,5 +31,26 @@ describe("member worktrees", () => {
     expect("worktreeRemoved" in withWorktreeRemoved(marked, agent.id, false).agents[0]!).toBe(
       false,
     );
+  });
+
+  it("carries a stopped run's worktree and branch into its recovery session", () => {
+    expect(
+      recoveryWorktree(
+        { worktreePath: "C:/wt/t3-1234", worktreeBranch: "fix/issue-311" },
+        "C:/repo",
+      ),
+    ).toEqual({ path: "C:/wt/t3-1234", branch: "fix/issue-311" });
+    // Without a recorded branch the session still reuses the worktree it left its edits in.
+    expect(recoveryWorktree({ worktreePath: "C:/wt/t3-1234" }, "C:/repo")).toEqual({
+      path: "C:/wt/t3-1234",
+      branch: null,
+    });
+  });
+
+  it("does not carry a worktree when the run was in the project folder or names none", () => {
+    expect(
+      recoveryWorktree({ worktreePath: "C:/repo", worktreeBranch: "main" }, "C:/repo"),
+    ).toBeUndefined();
+    expect(recoveryWorktree({}, "C:/repo")).toBeUndefined();
   });
 });
