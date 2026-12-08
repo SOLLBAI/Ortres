@@ -7,6 +7,7 @@ import {
   pendingBatches,
   queueBatchedMessage,
   replyDelaySeconds,
+  rescheduleWaits,
   unsendWaitingMessage,
 } from "./replyBatching";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
@@ -107,6 +108,33 @@ describe("pendingBatches", () => {
     expect(sent.groupRequests).toEqual([
       expect.objectContaining({ id: "m2", messageId: "m2", text: batch.text, agentId: "deputy" }),
     ]);
+  });
+});
+
+describe("rescheduleWaits", () => {
+  it("re-times each waiting batch from its own deadline when the delay changes", () => {
+    const queued = queuedTwice();
+    const now = Date.parse(AT2) + 5_000;
+
+    expect(rescheduleWaits(queued, "team", 15, now)).toEqual([
+      { groupId: "team", agentId: "deputy", delayMs: 10_000 },
+    ]);
+    expect(rescheduleWaits(queued, "team", 60, now)).toEqual([
+      { groupId: "team", agentId: "deputy", delayMs: 55_000 },
+    ]);
+  });
+
+  it("makes an overdue batch ready to send now when the delay drops, including right away", () => {
+    const now = Date.parse(AT2) + 5_000;
+    expect(rescheduleWaits(queuedTwice(), "team", 2, now)).toEqual([
+      { groupId: "team", agentId: "deputy", delayMs: -3_000 },
+    ]);
+    expect(rescheduleWaits(queuedTwice(), "team", 0, now)[0]?.delayMs).toBeLessThanOrEqual(0);
+  });
+
+  it("leaves other teams' waiting messages alone", () => {
+    expect(rescheduleWaits(state(), "team", 15, Date.parse(AT2))).toEqual([]);
+    expect(rescheduleWaits(queuedTwice(), "other", 15, Date.parse(AT2))).toEqual([]);
   });
 });
 

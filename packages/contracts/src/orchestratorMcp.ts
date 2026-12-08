@@ -285,6 +285,18 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
 });
 export type OrchestratorMcpCreateThreadRequest = typeof OrchestratorMcpCreateThreadRequest.Type;
 
+/**
+ * A linked environment to act in instead of this one. The tools that take it
+ * forward the call there, where the link's access and the caller's own modes
+ * both apply.
+ */
+export const OrchestratorMcpEnvironmentTarget = Schema.optional(
+  EnvironmentId.annotate({
+    description:
+      "Linked environment to act in. Omit for this one. Ids are then that environment's.",
+  }),
+);
+
 /** One agent profile a thread can start as; its instructions stay on the server. */
 export const OrchestratorMcpAgentProfileSummary = Schema.Struct({
   id: AgentProfileId,
@@ -297,6 +309,7 @@ export const OrchestratorMcpAgentProfileSummary = Schema.Struct({
 export type OrchestratorMcpAgentProfileSummary = typeof OrchestratorMcpAgentProfileSummary.Type;
 
 export const OrchestratorMcpAgentProfilesInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
   includeArchived: Schema.optional(Schema.Boolean).annotate({
     description: "Include archived profiles, which cannot start a thread. Default false.",
   }),
@@ -352,18 +365,6 @@ export type OrchestratorMcpThreadStatus = typeof OrchestratorMcpThreadStatus.Typ
 const OrchestratorMcpProjectTarget = Schema.optional(
   ProjectId.annotate({
     description: "Project to use. Default: your thread's project. Required outside a thread.",
-  }),
-);
-
-/**
- * A linked environment to act in instead of this one. The tools that take it
- * forward the call there, where the link's access and the caller's own modes
- * both apply.
- */
-export const OrchestratorMcpEnvironmentTarget = Schema.optional(
-  EnvironmentId.annotate({
-    description:
-      "Linked environment to act in. Omit for this one. Ids are then that environment's.",
   }),
 );
 

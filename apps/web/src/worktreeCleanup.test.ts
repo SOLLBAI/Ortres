@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "./types";
 import { makeThreadFixture } from "./test-fixtures";
-import { getOrphanedWorktreePathForThread } from "./worktreeCleanup";
+import { getOrphanedWorktreePathForThread, isWorktreeLocalChangesError } from "./worktreeCleanup";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
@@ -87,5 +87,21 @@ describe("getOrphanedWorktreePathForThread", () => {
     ];
     const result = getOrphanedWorktreePathForThread(threads, ThreadId.make("thread-1"));
     expect(result).toBe("/tmp/repo/worktrees/feature-a");
+  });
+});
+
+describe("isWorktreeLocalChangesError", () => {
+  it("recognizes Git's refusal to remove a worktree with local changes", () => {
+    expect(
+      isWorktreeLocalChangesError(
+        new Error(
+          "'/tmp/repo/worktrees/feature' contains modified or untracked files, use --force to delete it",
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  it("leaves other removal failures alone", () => {
+    expect(isWorktreeLocalChangesError(new Error("worktree is locked"))).toBe(false);
   });
 });

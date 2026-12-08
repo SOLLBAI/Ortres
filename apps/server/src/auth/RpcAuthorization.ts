@@ -70,7 +70,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsMutate]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverProbe]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,
-  [WS_METHODS.serverDiscoverHarnesses]: AuthOrchestrationReadScope,
+  // Discovery returns home paths and installed tools, so it is a provider-management read.
+  [WS_METHODS.serverDiscoverHarnesses]: AuthProvidersManageScope,
   [WS_METHODS.serverListAgentAssets]: AuthOrchestrationReadScope,
   [WS_METHODS.marketplaceList]: AuthOrchestrationReadScope,
   [WS_METHODS.marketplaceInstall]: AuthOrchestrationOperateScope,

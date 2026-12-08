@@ -245,6 +245,8 @@ const ACP_PROMPT_ACTIVITY_UPDATES: ReadonlySet<string> = new Set([
 export interface AcpAdapterV2RuntimeInput {
   readonly cwd: string;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  /** The selection the new runtime starts from, so launch flags are per spawn, not per adapter. */
+  readonly modelSelection: ModelSelection;
   readonly extraRoots?: ReadonlyArray<string>;
   readonly mcpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -516,11 +518,6 @@ export interface AcpAdapterV2Flavor {
   /** Values the client shows for options a new session's selection leaves unset. */
   readonly unsetOptionDefaults?: Effect.Effect<NonNullable<ModelSelection["options"]>>;
   readonly resolveModelId?: (selection: ModelSelection) => string | undefined;
-  /**
-   * Agents whose launch arguments encode a model-selection option (Cline's `--thinking`) apply
-   * it here before the runtime starts.
-   */
-  readonly prepareRuntimeSelection?: (selection: ModelSelection) => void;
   /** Whether a changed selection needs a fresh runtime so launch arguments pick it up. */
   readonly selectionRequiresRuntimeRestart?: (
     previous: ModelSelection,
@@ -2392,6 +2389,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy =
           input.runtimePolicy;
+        // A runtime spawns from the selection of the turn that asked for it, never from a
+        // value another thread left behind on the shared provider instance.
+        let latestModelSelection: ModelSelection = input.modelSelection;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
@@ -3014,6 +3014,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
             runtimePolicy: input.runtimePolicy,
+            modelSelection: latestModelSelection,
             ...(input.runtimePolicy.workspace === undefined
               ? {}
               : { extraRoots: input.runtimePolicy.workspace.extraRoots }),
@@ -8299,7 +8300,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         // Read before the session exists: its own config updates replace what the client showed.
         const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
-        flavor.prepareRuntimeSelection?.(input.modelSelection);
         const initialStart = yield* Effect.result(
           startAcpRuntime(input.threadId, input.initialNativeThreadId),
         );
@@ -9793,6 +9793,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
+            latestModelSelection = turnInput.modelSelection;
             const previousSelection = yield* Ref.get(activeSelection);
             const selectionNeedsRestart =
               previousSelection !== null &&
@@ -9801,7 +9802,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 previousSelection,
                 turnInput.modelSelection,
               ) === true;
-            flavor.prepareRuntimeSelection?.(turnInput.modelSelection);
             if (selectionNeedsRestart) yield* Ref.set(runtimeRestartRequired, true);
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
