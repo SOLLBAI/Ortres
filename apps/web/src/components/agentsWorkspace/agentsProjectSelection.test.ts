@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  agentsWorkspaceProjectKey,
-  resolveAgentsWorkspaceProject,
-} from "./agentsProjectSelection";
+import { agentsWorkspaceProjectKey, resolveAgentsWorkspaceProject } from "./agentsProjectSelection";
 
 const project = (
   environmentId: string,

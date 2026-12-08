@@ -87,6 +87,7 @@ import {
 } from "./groupChat";
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
+import { useRetiredTeamSessions } from "./useRetiredTeamSessions";
 import { managerSettings } from "./managerPackage";
 import {
   releasableMemberWorktree,
@@ -547,6 +548,15 @@ export function useAgentsWorkspace(input: {
     },
     [input.environmentId],
   );
+
+  // Sessions members left for new ones are archived once idle and deleted after a while.
+  useRetiredTeamSessions({
+    state,
+    setState,
+    environmentId: input.environmentId,
+    projectId: input.projectId,
+    enabled: serverReady && canOperate,
+  });
 
   // Team members' sessions are real threads; tag each one once so the chat page's sidebar keeps
   // them out (they are watched here). This also tags sessions made before the tag existed.

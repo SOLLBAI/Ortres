@@ -147,6 +147,7 @@ function buildTeamMemberAgent(
       threadId: _threadId,
       sessionRosterKey: _sessionRosterKey,
       sessionTagged: _sessionTagged,
+      pastSessions: _pastSessions,
       worktreeRemoved: _worktreeRemoved,
       pendingReplies: _pendingReplies,
       profileId: _profileId,
@@ -159,6 +160,7 @@ function buildTeamMemberAgent(
     void _threadId;
     void _sessionRosterKey;
     void _sessionTagged;
+    void _pastSessions;
     void _worktreeRemoved;
     void _pendingReplies;
     void _profileId;
