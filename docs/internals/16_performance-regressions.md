@@ -48,6 +48,22 @@ heap, and first-request latency against a fake Anthropic API and the real `claud
 - Test macOS, Windows, and Linux with `--no-agent-scope`: Linux systemd agent scopes mask
   per-process polling paths that other platforms run.
 
+## Fleet load test
+
+`node apps/server/scripts/fleet-metrics.ts --threads N` (run from `apps/server`) starts a throwaway
+server, launches N threads on [`fake-acp-agent.mjs`](../../scripts/perf/fake-acp-agent.mjs) (one
+process can hold many sessions) and samples private memory, process counts and CPU per bucket in
+the idle, launch, running and after phases. `--harness m3-native` runs the bundled Rust host
+instead, against [`fake-llm.mjs`](../../scripts/perf/fake-llm.mjs) (an OpenAI-compatible SSE
+server outside the measured tree that also reports how many streams are open). [`budget.json`](../../scripts/perf/budget.json) sets
+the target: `baseMB + perRunningThreadMB × N` and average CPU while running. It reports only and
+never fails CI. Baseline on 2026-12-08, 200 threads: one agent process plus one `conhost` per
+thread, about one session start per second, 3.5 GB peak against a 2.4 GB budget. With #491,
+#492 and #493 merged, `--harness m3-native --threads 1000 --turn-seconds 720`: all 1000 turns
+streamed at once and finished on one host process, 8% average CPU, 6.2 GB peak (backend 4.6 GB,
+host 1.4 GB) against a 4.8 GB budget. The backend grows most while turns finish and does not
+shrink after them.
+
 ## Persistence and background work invariants
 
 - Event-store sequence cursors and startup recovery candidate selection must seek indexes rather

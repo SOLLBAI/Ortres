@@ -1,0 +1,5 @@
+{
+  "baseMB": 1800,
+  "perRunningThreadMB": 3,
+  "cpuPercent": 60
+}
