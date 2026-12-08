@@ -50,6 +50,29 @@ describe("agent orchestration", () => {
     expect(after.status).toBe("running");
   });
 
+  it("leaves a handed-out task to its session while the member still shows an old failure", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const member = { ...state.agents[1]!, status: "failed" as const };
+    const handedOut = {
+      id: "task-handoff",
+      agentId: member.id,
+      title: "Continue issue #318",
+      status: "queued" as const,
+      progress: 0,
+      startedAt: "2026-12-08T10:21:47.256Z",
+      finishedAt: null,
+      result: "",
+      assignedBy: state.agents[0]!.id,
+      depth: 1,
+    };
+    const next = orchestrationTick({
+      ...state,
+      agents: state.agents.map((agent) => (agent.id === member.id ? member : agent)),
+      tasks: [handedOut],
+    });
+    expect(next.tasks[0]).toMatchObject({ status: "queued", result: "" });
+  });
+
   it("pauses and resumes running work", () => {
     const state = seedWorkspace("project", "/workspace");
     const started = startAgents(state, [state.agents[0]!.id]);
