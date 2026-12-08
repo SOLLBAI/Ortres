@@ -3,6 +3,10 @@ import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import {
+  readLibraryMcpServers,
+  type LibraryMcpServer,
+} from "@t3tools/provider-core/server/libraryAssets";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
   mcpToolPresentation,
@@ -1725,6 +1729,7 @@ function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly stdioMcpServers?: ReadonlyArray<string>;
+  readonly libraryMcpServers?: ReadonlyArray<LibraryMcpServer>;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 }): {
@@ -1733,6 +1738,41 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const libraryServers = Object.fromEntries(
+    (input.libraryMcpServers ?? []).flatMap((server): Array<[string, Schema.Json]> => {
+      // Codex splits override keys on every dot, and these names belong to T3.
+      if (
+        server.name.includes(".") ||
+        server.name === "t3-code" ||
+        server.name === CODEX_T3_DIRECT_MCP_SERVER
+      ) {
+        return [];
+      }
+      if (server.transport === "stdio") {
+        if (server.command === undefined) return [];
+        return [
+          [
+            `mcp_servers.${server.name}`,
+            {
+              command: server.command,
+              args: [...server.args],
+              ...(server.env === undefined ? {} : { env: { ...server.env } }),
+            },
+          ],
+        ];
+      }
+      if (server.url === undefined) return [];
+      return [
+        [
+          `mcp_servers.${server.name}`,
+          {
+            url: server.url,
+            ...(server.headers === undefined ? {} : { http_headers: { ...server.headers } }),
+          },
+        ],
+      ];
+    }),
+  );
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1772,6 +1812,7 @@ function codexThreadRuntimeParams(input: {
               omit_tools_from: ["code_mode", "deferred"],
             },
           }),
+      ...libraryServers,
     },
   };
 }
@@ -2173,6 +2214,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
+  // The shared library is read per thread so a Marketplace change reaches the next thread.
+  const readLibraryServers = () =>
+    Effect.promise(() => readLibraryMcpServers(serverConfig.baseDir)).pipe(
+      Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []),
+    );
   const capabilities = codexCapabilities(adapterOptions.linkedToInferenceServer === true);
   const continuationRequests = adapterOptions.continuationRequests;
 
@@ -8335,14 +8381,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.all([
                 readMcpSession(providerThread.appThreadId),
                 readStdioMcpServers(undefined),
+                readLibraryServers(),
               ]).pipe(
-                Effect.flatMap(([mcpSession, stdioMcpServers]) =>
+                Effect.flatMap(([mcpSession, stdioMcpServers, libraryMcpServers]) =>
                   resumeNativeThread(threadId, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       stdioMcpServers,
+                      libraryMcpServers,
                     }),
                   }),
                 ),
@@ -8516,14 +8564,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.all([
                   mcpSessions.read(threadInput.threadId),
                   readStdioMcpServers(threadInput.runtimePolicy.cwd),
+                  readLibraryServers(),
                 ]),
               ),
-              Effect.flatMap(([mcpSession, stdioMcpServers]) =>
+              Effect.flatMap(([mcpSession, stdioMcpServers, libraryMcpServers]) =>
                 client.request("thread/start", {
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.threadId,
                     mcpSession,
                     stdioMcpServers,
+                    libraryMcpServers,
                     modelSelection: threadInput.modelSelection,
                     runtimePolicy: threadInput.runtimePolicy,
                   }),
@@ -8569,6 +8619,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
                   stdioMcpServers: yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd),
+                  libraryMcpServers: yield* readLibraryServers(),
                   ...(threadInput.modelSelection === undefined
                     ? {}
                     : { modelSelection: threadInput.modelSelection }),
@@ -9557,6 +9608,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     stdioMcpServers: yield* readStdioMcpServers(undefined),
+                    libraryMcpServers: yield* readLibraryServers(),
                   }),
                 });
               }
@@ -9605,6 +9657,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId: threadInput.targetThreadId,
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                   stdioMcpServers: yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd),
+                  libraryMcpServers: yield* readLibraryServers(),
                   ...(threadInput.modelSelection === undefined
                     ? {}
                     : { modelSelection: threadInput.modelSelection }),

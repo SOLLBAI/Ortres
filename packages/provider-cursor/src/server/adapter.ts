@@ -46,6 +46,10 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  readLibraryMcpServers,
+  type LibraryMcpServer,
+} from "@t3tools/provider-core/server/libraryAssets";
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -216,19 +220,34 @@ export function cursorRuntimeAgentPolicy(
 
 export function cursorMcpServers(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
+  libraryServers: ReadonlyArray<LibraryMcpServer> = [],
 ): Record<string, McpServerConfig> | undefined {
-  if (session === undefined) {
-    return undefined;
-  }
-  return {
-    "t3-code": {
+  const servers: Record<string, McpServerConfig> = {};
+  if (session !== undefined) {
+    servers["t3-code"] = {
       type: "http",
       url: session.endpoint,
       headers: {
         Authorization: session.authorizationHeader,
       },
-    },
-  };
+    };
+  }
+  for (const server of libraryServers) {
+    if (server.name === "t3-code") continue;
+    servers[server.name] =
+      server.transport === "stdio"
+        ? {
+            command: server.command ?? "",
+            args: [...server.args],
+            ...(server.env === undefined ? {} : { env: { ...server.env } }),
+          }
+        : {
+            type: server.transport,
+            url: server.url ?? "",
+            ...(server.headers === undefined ? {} : { headers: { ...server.headers } }),
+          };
+  }
+  return Object.keys(servers).length === 0 ? undefined : servers;
 }
 
 function providerSession(input: {
@@ -329,10 +348,11 @@ export function makeCursorAgentOptions(input: {
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly threadId: ThreadId;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
+  readonly libraryMcpServers?: ReadonlyArray<LibraryMcpServer>;
   readonly platform: NodeJS.Platform;
 }): AgentOptions {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
-  const mcpServers = cursorMcpServers(input.mcpSession);
+  const mcpServers = cursorMcpServers(input.mcpSession, input.libraryMcpServers);
   return {
     model: cursorSdkModelSelection(input.modelSelection, input.models, input.sdkModels),
     name: `M3 Code ${input.threadId}`,
@@ -1073,6 +1093,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+  const readLibraryServers = () =>
+    Effect.promise(() => readLibraryMcpServers(host.paths.baseDir)).pipe(
+      Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []),
+    );
   const adapterOptions = options;
   const apiKey = adapterOptions.environment.CURSOR_API_KEY?.trim() || undefined;
 
@@ -2806,6 +2830,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             platform,
             threadId: openInput.threadId,
             mcpSession: yield* mcpSessions.read(openInput.threadId),
+            libraryMcpServers: yield* readLibraryServers(),
           });
           if (
             platform === "win32" &&
@@ -2986,7 +3011,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               runtimePolicy: turnInput.runtimePolicy,
             });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const mcpServers = cursorMcpServers(mcpSession);
+            const mcpServers = cursorMcpServers(mcpSession, yield* readLibraryServers());
             const hasDeviceTools =
               mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
             const known = yield* Ref.get(told);
