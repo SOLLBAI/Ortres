@@ -48,6 +48,16 @@ heap, and first-request latency against a fake Anthropic API and the real `claud
 - Test macOS, Windows, and Linux with `--no-agent-scope`: Linux systemd agent scopes mask
   per-process polling paths that other platforms run.
 
+## Fleet load test
+
+`node apps/server/scripts/fleet-metrics.ts --threads N` (run from `apps/server`) starts a throwaway
+server, launches N threads on [`fake-acp-agent.mjs`](../../scripts/perf/fake-acp-agent.mjs) (one
+process can hold many sessions) and samples private memory, process counts and CPU per bucket in
+the idle, launch, running and after phases. [`budget.json`](../../scripts/perf/budget.json) sets
+the target: `baseMB + perRunningThreadMB × N` and average CPU while running. It reports only and
+never fails CI. Baseline on 2026-12-08, 200 threads: one agent process plus one `conhost` per
+thread, about one session start per second, 3.5 GB peak against a 2.4 GB budget.
+
 ## Persistence and background work invariants
 
 - Event-store sequence cursors and startup recovery candidate selection must seek indexes rather

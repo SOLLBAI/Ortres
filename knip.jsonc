@@ -45,6 +45,8 @@
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
         "knip-schemas.ts",
+        // fleet-metrics.ts starts the fake agent by path.
+        "perf/*.mjs",
         "linux-after-pack.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",
@@ -76,6 +78,7 @@
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",
+        "scripts/fleet-metrics.ts",
         // graphqlgen reads its config.
         "graphql.config.ts",
       ],
