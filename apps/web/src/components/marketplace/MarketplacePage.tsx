@@ -731,8 +731,9 @@ export function MarketplacePage() {
                 </>
               )}
               {section === "installed" ? (
-                // Everything installed outside the catalog too: the shared library (used by every
-                // harness) and each project's own skills and MCP servers.
+                // Everything installed outside the catalog too: the shared library (MCP servers
+                // reach every supported harness; skills link into Claude Code) and each project's
+                // own skills and MCP servers.
                 <div className="space-y-4">
                   <div className="space-y-1">
                     <h2 className="text-lg font-semibold tracking-tight">
@@ -740,7 +741,7 @@ export function MarketplacePage() {
                     </h2>
                     <p className="max-w-2xl text-sm text-muted-foreground">
                       {gt(
-                        "Install once and every harness gets it. Project skills and MCP servers only apply inside their project.",
+                        "Install once: MCP servers reach Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agents, and skills link into Claude Code. Project skills and MCP servers only apply inside their project.",
                       )}
                     </p>
                   </div>

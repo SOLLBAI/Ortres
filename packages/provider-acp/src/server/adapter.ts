@@ -80,6 +80,10 @@ import {
 } from "@t3tools/shared/toolActivity";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  readLibraryMcpServers,
+  type LibraryMcpServer,
+} from "@t3tools/provider-core/server/libraryAssets";
 import { acpTextFlushIntervalMs } from "./textFlushInterval.ts";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
@@ -1109,6 +1113,35 @@ const writeAcpMcpCallLauncher = Effect.fn("AcpAdapterV2.writeAcpMcpCallLauncher"
   );
 });
 
+function libraryAcpMcpServers(servers: ReadonlyArray<LibraryMcpServer>): {
+  readonly stdio: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly http: ReadonlyArray<EffectAcpSchema.McpServer>;
+} {
+  const stdio: EffectAcpSchema.McpServer[] = [];
+  const http: EffectAcpSchema.McpServer[] = [];
+  for (const server of servers) {
+    // The app's own server owns this name; a library entry cannot replace it.
+    if (server.name === "t3-code") continue;
+    if (server.transport === "stdio") {
+      if (server.command === undefined) continue;
+      stdio.push({
+        name: server.name,
+        command: server.command,
+        args: [...server.args],
+        env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value })),
+      });
+    } else if (server.url !== undefined) {
+      http.push({
+        type: server.transport,
+        name: server.name,
+        url: server.url,
+        headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value })),
+      });
+    }
+  }
+  return { stdio, http };
+}
+
 export function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
@@ -1117,9 +1150,11 @@ export function acpMcpContext(
   callLauncher: string | undefined,
   sharedProcess = false,
   nativeBridge: string | undefined = undefined,
+  libraryServers: ReadonlyArray<LibraryMcpServer> = [],
 ): AcpMcpContext {
+  const library = libraryAcpMcpServers(libraryServers);
   if (session === undefined) {
-    return { servers: [], acpServers: [], httpServers: [] };
+    return { servers: library.stdio, acpServers: [], httpServers: library.http };
   }
   const bridgeEnv = [
     { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
@@ -1136,6 +1171,7 @@ export function acpMcpContext(
             env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }, ...bridgeEnv],
           }
         : { name: "t3-code", command: nativeBridge, args: [], env: bridgeEnv },
+      ...library.stdio,
     ],
     // A connection shared by several sessions routes `mcp/connect` to the thread's bridge by id.
     acpServers: [
@@ -1145,11 +1181,11 @@ export function acpMcpContext(
         serverId: sharedProcess ? `t3-code:${session.threadId}` : "t3-code",
       },
     ],
-    httpServers:
-      mcpOverHttp === true
+    httpServers: [
+      ...(mcpOverHttp === true
         ? [
             {
-              type: "http",
+              type: "http" as const,
               name: "t3-code",
               url: session.endpoint,
               headers: [
@@ -1160,7 +1196,9 @@ export function acpMcpContext(
               ],
             },
           ]
-        : [],
+        : []),
+      ...library.http,
+    ],
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
     processEnvironment: {
@@ -2123,26 +2161,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
   const nativeBridge = yield* resolveNativeAcpMcpBridge();
-  const readMcpContext = (threadId: ThreadId | null) =>
-    threadId === null
-      ? Effect.succeed(
-          acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
-        )
-      : mcpSessions
-          .read(threadId)
-          .pipe(
-            Effect.map((session) =>
-              acpMcpContext(
-                session,
-                self,
-                flavor.mcpOverHttp,
-                flavor.deferMcpTools,
-                callLauncher,
-                flavor.supportsMultipleSessionsPerProcess === true,
-                nativeBridge,
-              ),
-            ),
-          );
+  const readMcpContext = Effect.fn("AcpAdapterV2.readMcpContext")(function* (
+    threadId: ThreadId | null,
+  ) {
+    // Library servers are shared with every harness; a failed read just leaves them out.
+    const libraryServers = yield* Effect.promise(() =>
+      readLibraryMcpServers(host.paths.baseDir),
+    ).pipe(Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []));
+    if (threadId === null) {
+      return acpMcpContext(
+        undefined,
+        self,
+        flavor.mcpOverHttp,
+        flavor.deferMcpTools,
+        callLauncher,
+        false,
+        nativeBridge,
+        libraryServers,
+      );
+    }
+    const session = yield* mcpSessions.read(threadId);
+    return acpMcpContext(
+      session,
+      self,
+      flavor.mcpOverHttp,
+      flavor.deferMcpTools,
+      callLauncher,
+      flavor.supportsMultipleSessionsPerProcess === true,
+      nativeBridge,
+      libraryServers,
+    );
+  });
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
   const sharedProcesses =

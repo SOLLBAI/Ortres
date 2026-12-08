@@ -2633,15 +2633,19 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     activationOptions?: AcpSessionActivationOptions,
   ): ReadonlyArray<EffectAcpSchema.McpServer> => {
     const mcpCapabilities = initializeResult.agentCapabilities?.mcpCapabilities;
+    const mcpServers = activationOptions?.mcpServers ?? options.mcpServers ?? [];
+    // The app's own server may use a richer transport; every other stdio server (the shared
+    // library's) still travels in the standard list beside it.
+    const stdioServers = mcpServers.filter((server) => server.name !== "t3-code");
     const acpServers = activationOptions?.acpMcpServers ?? options.acpMcpServers ?? [];
     if (mcpCapabilities?.acp === true && acpServers.length > 0) {
-      return acpServers;
+      return [...acpServers, ...stdioServers];
     }
     const httpServers = activationOptions?.httpMcpServers ?? options.httpMcpServers ?? [];
     if (mcpCapabilities?.http === true && httpServers.length > 0) {
-      return httpServers;
+      return [...httpServers, ...stdioServers];
     }
-    return activationOptions?.mcpServers ?? options.mcpServers ?? [];
+    return mcpServers;
   };
 
   const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {
