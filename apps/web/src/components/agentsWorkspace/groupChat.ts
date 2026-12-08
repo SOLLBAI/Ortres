@@ -1967,9 +1967,9 @@ const mermaidBlock = (code: string) => `\`\`\`mermaid\n${code}\n\`\`\``;
  * parts that changed since, as a short note, and otherwise just the user's message.
  */
 /**
- * How an agent in its own git worktree shares its work. The app makes and removes the worktrees:
- * a member's goes when its task is done (its branch stays) and a fresh one comes with its next
- * task, so no agent creates or removes worktrees itself.
+ * How an agent in its own git worktree shares its work. The app makes and keeps the worktrees: a
+ * member has one worktree, each task starts a new branch in it and its old branches stay, so no
+ * agent creates or removes worktrees itself.
  */
 function worktreeRules(manager: boolean): string {
   return [
@@ -1979,7 +1979,7 @@ function worktreeRules(manager: boolean): string {
     "- Work only in this worktree. Never create another worktree or clone (no `git worktree add`), and never remove one, even when a task says so: the app does both.",
     manager
       ? "- Members get their own worktrees and branches from the app too. Never tell them to create or remove worktrees; just hand out the work and ask for the branch in their reply."
-      : "- When your task is done, the app removes your worktree (your branch and its commits stay) and gives you a fresh one with your next task. Anything left uncommitted keeps the worktree, so commit everything before you reply.",
+      : "- The app keeps your worktree across tasks: when a task is done its branch stays, and your next task starts on a new branch in the same worktree. While you wait for a teammate you asked to report back, stay on the same branch, so your own commits are there to merge theirs into. Anything left uncommitted keeps the worktree as it is, so commit everything before you reply.",
   ].join("\n");
 }
 
@@ -2018,7 +2018,9 @@ export function sessionTurnText(input: {
   /** The session was started in its own git worktree of this project folder. */
   readonly worktreeOf?: string | undefined;
   /** The member's last task is done and this turn runs on a new branch (a fresh or kept worktree). */
-  readonly newWorktree?: { readonly path: string; readonly branch: string } | undefined;
+  readonly newWorktree?:
+    | { readonly path: string; readonly branch: string; readonly previousBranch?: string | null }
+    | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
   const { agent, group } = input;
@@ -2064,7 +2066,15 @@ export function sessionTurnText(input: {
       : `Your instructions now:\n${snapshot.instructions === "" ? "(none)" : snapshot.instructions}`,
     input.newWorktree === undefined
       ? ""
-      : `Your last task is done and its branch stays. You now work in the worktree at ${input.newWorktree.path}, on the new branch ${input.newWorktree.branch}, started from what the project folder has checked out. Install dependencies there if the project needs them, and commit your work on this branch.`,
+      : [
+          `Your last task is done and its branch${input.newWorktree.previousBranch ? ` ${input.newWorktree.previousBranch}` : ""} stays. You now work in the worktree at ${input.newWorktree.path}, on the new branch ${input.newWorktree.branch}, started from what the project folder has checked out.`,
+          input.newWorktree.previousBranch
+            ? `Merge ${input.newWorktree.previousBranch} into this branch if the new task builds on your last work.`
+            : "",
+          "Install dependencies there if the project needs them, and commit your work on this branch.",
+        ]
+          .filter((part) => part.length > 0)
+          .join(" "),
   ].filter((part) => part.length > 0);
   if (changed.length === 0) return { text: input.text, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.
