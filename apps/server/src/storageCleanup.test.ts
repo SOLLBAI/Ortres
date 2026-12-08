@@ -330,6 +330,22 @@ const allocatedBytes = (fs: FileSystem.FileSystem, file: string) =>
     ),
   );
 
+// A checkout's files are written when the worktree is created, so an old worktree is old
+// throughout: age the whole tree, not just its root, past the orphan grace period.
+const ageTree = (fs: FileSystem.FileSystem, root: string): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    for (const name of yield* fs
+      .readDirectory(root)
+      .pipe(Effect.orElseSucceed((): string[] => []))) {
+      const target = `${root}/${name}`;
+      const stat = yield* fs.lstat(target).pipe(Effect.option);
+      if (Option.isNone(stat) || stat.value.type === "SymbolicLink") continue;
+      if (stat.value.type === "Directory") yield* ageTree(fs, target);
+      else yield* fs.utimes(target, 1, 1);
+    }
+    yield* fs.utimes(root, 1, 1);
+  }).pipe(Effect.orDie);
+
 const cleanupFixture = (
   storageCleanup: StorageCleanupSettings = {
     ...DEFAULT_SERVER_SETTINGS.storageCleanup,
@@ -408,7 +424,13 @@ const cleanupFixture = (
         subscribeChanges: Effect.succeed(Stream.empty),
       } as unknown as Settings.ServerSettingsService["Service"]),
       Effect.provideService(ProjectStore.ProjectStoreV2, {
-        list: () => Effect.sync(() => projectRoots.map((workspaceRoot) => ({ workspaceRoot }))),
+        list: () =>
+          Effect.sync(() =>
+            projectRoots.map((workspaceRoot, index) => ({
+              projectId: ProjectId.make(`project-${index + 1}`),
+              workspaceRoot,
+            })),
+          ),
         listShells: () =>
           Effect.sync(() =>
             projectRoots.map((workspaceRoot, index) => ({
@@ -2479,7 +2501,7 @@ describe("orphan worktree reports", () => {
           yield* fixture.fs.writeFileString(`${outside}/external`, "outside data");
           yield* fixture.fs.symlink(outside, `${orphan}/linked-directory`);
           yield* fixture.fs.symlink(`${outside}/missing`, `${orphan}/dangling-link`);
-          yield* fixture.fs.utimes(orphan, 1, 1);
+          yield* ageTree(fixture.fs, orphan);
           const report = yield* fixture.service.runNow;
           expect(report.entries).toEqual([
             {
@@ -2541,7 +2563,7 @@ describe("orphan worktree reports", () => {
               } as GitManager.GitBranchPullRequest,
             });
           if (state === "dirty") yield* fs.writeFileString(`${orphan}/tracked.txt`, "unsaved\n");
-          yield* fs.utimes(orphan, 1, 1);
+          yield* ageTree(fs, orphan);
 
           const entries = (yield* fixture.service.runNow).entries.filter(
             (entry) =>
@@ -2587,7 +2609,7 @@ describe("orphan worktree reports", () => {
           yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "manual-orphan", orphan]);
           if (state === "dirty")
             yield* fixture.fs.writeFileString(`${orphan}/tracked.txt`, "unsaved\n");
-          yield* fixture.fs.utimes(orphan, 1, 1);
+          yield* ageTree(fixture.fs, orphan);
 
           const entries = (yield* fixture.service.runNow).entries.filter(
             (entry) =>
@@ -2615,6 +2637,85 @@ describe("orphan worktree reports", () => {
           ).not.toBe("");
         }),
       ),
+  );
+
+  it.live("manual cleanup keeps an orphan worktree with ignored files", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setThreads([]);
+        const orphan = `${fixture.config.worktreesDir}/ignored-files`;
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "ignored-files", orphan]);
+        yield* fixture.fs.writeFileString(`${orphan}/.env`, "SECRET=1\n");
+        yield* ageTree(fixture.fs, orphan);
+
+        const entries = (yield* fixture.service.runNow).entries.filter(
+          (entry) =>
+            entry.path?.replaceAll("\\", "/").toLowerCase() ===
+            orphan.replaceAll("\\", "/").toLowerCase(),
+        );
+        expect(entries).toEqual([
+          expect.objectContaining({
+            outcome: "kept",
+            reason: "No thread uses this worktree; has ignored files (.env)",
+          }),
+        ]);
+        expect(yield* fixture.fs.readFileString(`${orphan}/.env`)).toBe("SECRET=1\n");
+      }),
+    ),
+  );
+
+  it.live("manual cleanup honours a project that turned worktree cleanup off", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setThreads([]);
+        const projectId = ProjectId.make("project-1");
+        fixture.setSettings({
+          projectSettingsOverrides: { [projectId]: { worktreeCleanup: { mode: "off" } } },
+        });
+        const orphan = `${fixture.config.worktreesDir}/project-off`;
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "project-off", orphan]);
+        yield* ageTree(fixture.fs, orphan);
+
+        const entries = (yield* fixture.service.runNow).entries.filter(
+          (entry) =>
+            entry.path?.replaceAll("\\", "/").toLowerCase() ===
+            orphan.replaceAll("\\", "/").toLowerCase(),
+        );
+        expect(entries).toEqual([
+          expect.objectContaining({
+            outcome: "kept",
+            reason: "No thread uses this worktree; worktree cleanup is off for this project",
+          }),
+        ]);
+        expect(yield* fixture.fs.exists(orphan)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("keeps an orphan worktree with a file touched recently deep inside", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        fixture.setThreads([]);
+        const orphan = `${fixture.config.worktreesDir}/agent-working`;
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "agent-working", orphan]);
+        yield* fixture.fs.makeDirectory(`${orphan}/src/nested`, { recursive: true });
+        yield* ageTree(fixture.fs, orphan);
+        // The root and checkout are old; the agent is still writing one file deep inside.
+        yield* fixture.fs.writeFileString(
+          `${orphan}/src/nested/working.ts`,
+          "export const x = 1\n",
+        );
+
+        const report = yield* fixture.service.runNow;
+        expect(report.entries.filter((entry) => entry.threadId === null)).toEqual([]);
+        expect(yield* fixture.fs.exists(orphan)).toBe(true);
+      }),
+    ),
   );
 
   it.live.each(["active", "outside-active-snapshot"] as const)(
@@ -2810,15 +2911,25 @@ describe("orphan worktree reports", () => {
             worktree,
           ]);
         }
-        for (const folder of [...worktrees, `${deep}/a`, deep, replay]) {
+        for (const worktree of worktrees) yield* ageTree(fixture.fs, worktree);
+        for (const folder of [`${deep}/a`, deep, replay]) {
           yield* fixture.fs.utimes(folder, 1, 1);
         }
         const report = yield* fixture.service.runNow;
+        const slashed = (target: string) => target.replaceAll("\\", "/");
         expect(
           report.entries
-            .map((entry) => ({ path: entry.path, reason: entry.reason }))
+            .map((entry) => ({
+              path: entry.path === null ? null : slashed(entry.path),
+              reason: entry.reason,
+            }))
             .sort((left, right) => String(left.path).localeCompare(String(right.path))),
-        ).toEqual(worktrees.map((path) => ({ path, reason: "No thread uses this worktree" })));
+        ).toEqual(
+          worktrees.map((worktree) => ({
+            path: slashed(worktree),
+            reason: "No thread uses this worktree",
+          })),
+        );
       }),
     ),
   );
