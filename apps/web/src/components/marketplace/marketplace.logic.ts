@@ -53,11 +53,44 @@ export function installedItems(
   return items.filter((item) => item.installation !== null);
 }
 
+export interface MarketplaceAssignmentScope {
+  /** The project the picker is editing; project-scoped installs apply only here. */
+  readonly projectId?: string | null;
+  /** The agent being edited; agent-scoped installs apply only to it. */
+  readonly agentId?: string | null;
+}
+
+/** Whether an installation is usable and scoped to the project or agent being edited. */
+function installationAppliesTo(
+  installation: MarketplaceInstallation,
+  scope: MarketplaceAssignmentScope = {},
+): boolean {
+  if (!installation.enabled) return false;
+  switch (installation.scope) {
+    case "global":
+      return true;
+    case "project":
+      return scope.projectId != null && installation.projectIds.includes(scope.projectId);
+    case "agent":
+      return scope.agentId != null && installation.agentIds.includes(scope.agentId);
+  }
+}
+
+/**
+ * Enabled, in-scope items of one category. A disabled item, or one installed for another project
+ * or agent, must not be offered by the agent capability pickers.
+ */
 export function installedMarketplaceItems(
   items: ReadonlyArray<MarketplaceItem>,
   category: MarketplaceCategory,
+  scope: MarketplaceAssignmentScope = {},
 ): ReadonlyArray<MarketplaceItem> {
-  return items.filter((item) => item.category === category && item.installation !== null);
+  return items.filter(
+    (item) =>
+      item.category === category &&
+      item.installation !== null &&
+      installationAppliesTo(item.installation, scope),
+  );
 }
 
 export const MARKETPLACE_UPDATED_EVENT = "nexus:marketplace-updated";

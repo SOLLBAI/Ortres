@@ -9,6 +9,7 @@ import {
   createInstallDialog,
   dependencyInstallToast,
   finishInstallDialog,
+  installedMarketplaceItems,
   installedScopeLabel,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
@@ -135,6 +136,45 @@ describe("install dialog state", () => {
     expect([...second].sort()).toEqual(["a", "b"]);
     expect([...withItemBusy(second, "a", false)]).toEqual(["b"]);
     expect(withItemBusy(second, "a", true)).toBe(second);
+  });
+});
+
+describe("installedMarketplaceItems", () => {
+  const installed = (id: string, overrides: Partial<MarketplaceInstallation> = {}) => ({
+    ...item(id),
+    installation: installation({ itemId: id, ...overrides }),
+  });
+
+  it("hides disabled installations", () => {
+    const items = [installed("on"), installed("off", { enabled: false })];
+    expect(installedMarketplaceItems(items, "skill").map((entry) => entry.id)).toEqual(["on"]);
+  });
+
+  it("offers a project install only in the projects it names", () => {
+    const items = [installed("scoped", { scope: "project", projectIds: ["project-a"] })];
+    expect(
+      installedMarketplaceItems(items, "skill", { projectId: "project-a" }).map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(["scoped"]);
+    expect(installedMarketplaceItems(items, "skill", { projectId: "project-b" })).toEqual([]);
+    expect(installedMarketplaceItems(items, "skill")).toEqual([]);
+  });
+
+  it("offers an agent install only to the agents it names", () => {
+    const items = [installed("agent-scoped", { scope: "agent", agentIds: ["agent-a"] })];
+    expect(
+      installedMarketplaceItems(items, "skill", { agentId: "agent-a" }).map((entry) => entry.id),
+    ).toEqual(["agent-scoped"]);
+    expect(installedMarketplaceItems(items, "skill", { agentId: "agent-b" })).toEqual([]);
+  });
+
+  it("keeps global installs in every project and agent", () => {
+    const items = [installed("global")];
+    expect(
+      installedMarketplaceItems(items, "skill", { projectId: "p", agentId: "a" }),
+    ).toHaveLength(1);
+    expect(installedMarketplaceItems(items, "skill")).toHaveLength(1);
   });
 });
 

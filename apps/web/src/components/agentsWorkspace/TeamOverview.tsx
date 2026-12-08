@@ -150,8 +150,12 @@ export function TeamOverview({
   tasks,
   events,
   environmentId,
+  projectId,
   providerOptions,
   marketplaceItems,
+  marketplaceError = null,
+  marketplaceLoading = false,
+  onRetryMarketplace,
   inspectorTab,
   inspectorAgent,
   onClose,
@@ -177,8 +181,14 @@ export function TeamOverview({
   tasks: ReadonlyArray<WorkspaceTask>;
   events: ReadonlyArray<WorkspaceEvent>;
   environmentId?: EnvironmentId | undefined;
+  /** The project whose scoped marketplace installs the inspector may offer. */
+  projectId?: string | null;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
+  /** A failed catalog read, so the inspector can offer a retry instead of empty pickers. */
+  marketplaceError?: string | null;
+  marketplaceLoading?: boolean;
+  onRetryMarketplace?: (() => void) | undefined;
   inspectorTab: InspectorTab;
   inspectorAgent: WorkspaceAgent | null;
   /** Which team section is open; the page controls it so Settings can open the manager tab. */
@@ -264,8 +274,12 @@ export function TeamOverview({
             agent={detailAgent}
             tab={inspectorTab}
             environmentId={environmentId}
+            projectId={projectId ?? null}
             providerOptions={providerOptions}
             marketplaceItems={marketplaceItems}
+            marketplaceError={marketplaceError}
+            marketplaceLoading={marketplaceLoading}
+            onRetryMarketplace={onRetryMarketplace}
             tasks={tasks.filter((task) => task.agentId === detailAgent.id)}
             deleteDisabledReason={
               detailAgent.groupId !== null ? gt("Remove this agent from its team first") : undefined
