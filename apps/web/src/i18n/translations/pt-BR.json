@@ -13867,5 +13867,9 @@
   "412ff4777a1956aa": "This session can view the workspace but cannot change it. Saving needs the orchestrate permission.",
   "e69c99ec00ccea2d": "Changes are not being saved.",
   "033233e980984bc4": "Retry saving",
-  "2a9552b3024529ff": "This workflow cannot be edited in this session."
+  "2a9552b3024529ff": "This workflow cannot be edited in this session.",
+  "6eaa05b600bd7fb6": "A atribuição e a configuração foram salvas em {machine}.",
+  "b05b33acb43af9be": "{name} agora está disponível em {machine}.",
+  "89b22fd4d756036c": "Instalando em",
+  "4c3b81a86ba9a203": "Nenhuma máquina conectada"
 }

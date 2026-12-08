@@ -275,6 +275,30 @@ export function dependencyInstallToast(
   };
 }
 
+/**
+ * The machine installs land on: the user's own choice while it is still connected, else the
+ * active project's environment, then the primary machine, then the first connected one.
+ */
+export function resolveMarketplaceEnvironmentId(params: {
+  readonly machines: ReadonlyArray<{ readonly environmentId: EnvironmentId }>;
+  readonly chosenEnvironmentId: EnvironmentId | null;
+  readonly projectEnvironmentId: EnvironmentId | null;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+}): EnvironmentId | null {
+  const connected = (environmentId: EnvironmentId) =>
+    params.machines.some((machine) => machine.environmentId === environmentId);
+  if (params.chosenEnvironmentId !== null && connected(params.chosenEnvironmentId)) {
+    return params.chosenEnvironmentId;
+  }
+  if (params.projectEnvironmentId !== null && connected(params.projectEnvironmentId)) {
+    return params.projectEnvironmentId;
+  }
+  if (params.primaryEnvironmentId !== null && connected(params.primaryEnvironmentId)) {
+    return params.primaryEnvironmentId;
+  }
+  return params.machines[0]?.environmentId ?? null;
+}
+
 export function marketplaceProjectOptions(
   projects: ReadonlyArray<{
     readonly id: string;

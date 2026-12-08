@@ -12,6 +12,7 @@ import {
   installedScopeLabel,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
+  resolveMarketplaceEnvironmentId,
   setInstallDialogBusy,
   withItemBusy,
 } from "./marketplace.logic";
@@ -165,5 +166,44 @@ describe("install targets", () => {
       { id: "claude", label: "claude" },
     ]);
     expect(marketplaceAgentOptions(providers, null)).toEqual([]);
+  });
+});
+
+describe("resolveMarketplaceEnvironmentId", () => {
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const machines = [{ environmentId: local }, { environmentId: remote }];
+
+  it("defaults to the active project's machine instead of the primary one", () => {
+    expect(
+      resolveMarketplaceEnvironmentId({
+        machines,
+        chosenEnvironmentId: null,
+        projectEnvironmentId: remote,
+        primaryEnvironmentId: local,
+      }),
+    ).toBe(remote);
+  });
+
+  it("keeps the user's pick while that machine is still connected", () => {
+    expect(
+      resolveMarketplaceEnvironmentId({
+        machines,
+        chosenEnvironmentId: remote,
+        projectEnvironmentId: local,
+        primaryEnvironmentId: local,
+      }),
+    ).toBe(remote);
+  });
+
+  it("falls back to the first machine when the chosen or project machine is gone", () => {
+    expect(
+      resolveMarketplaceEnvironmentId({
+        machines,
+        chosenEnvironmentId: EnvironmentId.make("gone"),
+        projectEnvironmentId: EnvironmentId.make("gone"),
+        primaryEnvironmentId: null,
+      }),
+    ).toBe(local);
   });
 });
