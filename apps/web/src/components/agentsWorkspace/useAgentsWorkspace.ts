@@ -152,6 +152,7 @@ import {
   saveWorkspace,
 } from "./workspaceData";
 import { retainWorkspaceState, workspaceSaveJson } from "./workspaceRetention";
+import { createWorkspaceSaveScheduler, type WorkspaceSaveScheduler } from "./workspaceSave";
 import {
   addAgentToWorkspace,
   removeAgentsFromWorkspace,
@@ -530,7 +531,7 @@ export function useAgentsWorkspace(input: {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chat");
   const [connectMode, setConnectMode] = useState(false);
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveSchedulerRef = useRef<WorkspaceSaveScheduler | null>(null);
   /** Only the latest queued save may clear the local pending-edits marker. */
   const saveGeneration = useRef(0);
 
@@ -656,77 +657,65 @@ export function useAgentsWorkspace(input: {
   // through, even while members work for an hour: skipping them lost a whole run when the app
   // reloaded. While a manager's turn runs, its MCP tools write the same document, so the save
   // merges with the server's copy first instead of overwriting it.
+  const persistWorkspace = useCallback(() => {
+    const snapshot = stateRef.current;
+    if (snapshot.projectId !== input.projectId) return;
+    saveWorkspace(snapshot);
+    markWorkspacePending(input.projectId, true);
+    saveGeneration.current += 1;
+    const generation = saveGeneration.current;
+    void (async () => {
+      let toSave = snapshot;
+      const runningTeams = managerTurnGroupIds(snapshot);
+      if (runningTeams.size > 0) {
+        const result = await getTeamWorkspaceRef.current({
+          environmentId: input.environmentId as never,
+          input: {
+            projectId: input.projectId as never,
+            messagesPerConversation: INITIAL_MESSAGE_PAGE,
+          },
+        });
+        const remote =
+          result._tag === "Success" && result.value.state !== null
+            ? parseWorkspaceState(result.value.state, input.projectId)
+            : null;
+        if (remote !== null) {
+          toSave = mergeTeamWorkspaceFromServer(snapshot, remote, runningTeams);
+          setState((current) => mergeTeamWorkspaceFromServer(current, remote, runningTeams));
+        }
+      }
+      const result = await saveTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: { projectId: input.projectId as never, state: workspaceSaveJson(toSave) },
+      });
+      reportBackgroundSave(workspaceSaveResult(result));
+      if (result._tag === "Success" && generation === saveGeneration.current) {
+        markWorkspacePending(input.projectId, false);
+      }
+    })();
+  }, [input.environmentId, input.projectId, reportBackgroundSave]);
+
+  // Debounced with a max wait, so a run that keeps changing state still saves at a bounded rate,
+  // and a pending save is flushed when the page is hidden or the workspace unmounts.
+  useEffect(() => {
+    const scheduler = createWorkspaceSaveScheduler(persistWorkspace);
+    saveSchedulerRef.current = scheduler;
+    const onPageHide = () => scheduler.flush();
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      scheduler.flush();
+      scheduler.dispose();
+      saveSchedulerRef.current = null;
+    };
+  }, [persistWorkspace]);
+
   useEffect(() => {
     if (!serverReady || !canOperate) return;
     // A document belongs to the project it was loaded for; never save it under another id.
     if (state.projectId !== input.projectId) return;
-    if (saveTimer.current !== null) clearTimeout(saveTimer.current);
-    saveGeneration.current += 1;
-    const generation = saveGeneration.current;
-    saveTimer.current = setTimeout(() => {
-      saveWorkspace(state);
-      markWorkspacePending(input.projectId, true);
-      void (async () => {
-        let toSave = state;
-        const runningTeams = managerTurnGroupIds(state);
-        if (runningTeams.size > 0) {
-          const result = await getTeamWorkspaceRef.current({
-            environmentId: input.environmentId as never,
-            input: {
-              projectId: input.projectId as never,
-              messagesPerConversation: INITIAL_MESSAGE_PAGE,
-            },
-          });
-          const remote =
-            result._tag === "Success" && result.value.state !== null
-              ? parseWorkspaceState(result.value.state, input.projectId)
-              : null;
-          if (remote !== null) {
-            toSave = mergeTeamWorkspaceFromServer(state, remote, runningTeams);
-            setState((current) => mergeTeamWorkspaceFromServer(current, remote, runningTeams));
-          }
-        }
-        const result = await saveTeamWorkspaceRef.current({
-          environmentId: input.environmentId as never,
-          input: { projectId: input.projectId as never, state: workspaceSaveJson(toSave) },
-        });
-        reportBackgroundSave(workspaceSaveResult(result));
-        if (result._tag === "Success" && generation === saveGeneration.current) {
-          markWorkspacePending(input.projectId, false);
-        }
-      })();
-    }, 1_500);
-    return () => {
-      if (saveTimer.current !== null) clearTimeout(saveTimer.current);
-    };
-  }, [canOperate, input.environmentId, input.projectId, reportBackgroundSave, serverReady, state]);
-
-  // A pending save must not be lost when the page unmounts before the debounce fires.
-  const latestState = useRef(state);
-  useEffect(() => {
-    latestState.current = state;
-  });
-  useEffect(() => {
-    return () => {
-      if (!canOperate || saveTimer.current === null) return;
-      clearTimeout(saveTimer.current);
-      saveTimer.current = null;
-      saveWorkspace(latestState.current);
-      markWorkspacePending(input.projectId, true);
-      if (latestState.current.projectId !== input.projectId) return;
-      void saveTeamWorkspaceRef
-        .current({
-          environmentId: input.environmentId as never,
-          input: {
-            projectId: input.projectId as never,
-            state: workspaceSaveJson(latestState.current),
-          },
-        })
-        .then((saved) => {
-          if (saved._tag === "Success") markWorkspacePending(input.projectId, false);
-        });
-    };
-  }, [canOperate, input.environmentId, input.projectId]);
+    saveSchedulerRef.current?.schedule();
+  }, [canOperate, input.projectId, serverReady, state]);
 
   const active = hasActiveAgents(state);
   useEffect(() => {
