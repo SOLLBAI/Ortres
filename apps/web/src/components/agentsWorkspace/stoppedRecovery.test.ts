@@ -10,6 +10,7 @@ import {
   sessionLooksTooLong,
   shouldNudgeUnfinished,
   unfinishedReason,
+  waitsForContinue,
 } from "./stoppedRecovery";
 import { interruptedMembers } from "./groupChat";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
@@ -365,5 +366,37 @@ describe("a member the user stopped", () => {
     });
     expect(held.groupRequests?.[0]?.stopRequested).toBeUndefined();
     expect(interruptedMembers(held, team).map((member) => member.requestId)).toEqual(["req"]);
+  });
+});
+
+describe("a member run the app or its process cut short", () => {
+  it("waits for Continue when cancelled or interrupted without a provider failure", () => {
+    expect(waitsForContinue("cancelled", undefined)).toBe(true);
+    expect(waitsForContinue("interrupted", undefined)).toBe(true);
+    expect(
+      waitsForContinue("cancelled", { class: "provider_error", message: "boom", code: null }),
+    ).toBe(false);
+    expect(waitsForContinue("failed", undefined)).toBe(false);
+  });
+
+  it("lists a member once, however many of its requests wait, with one note", () => {
+    const base = stateWith({});
+    const second = { ...base.groupRequests![0]!, id: "req-2", messageId: "req-2" };
+    let state: AgentsWorkspaceState = { ...base, groupRequests: [...base.groupRequests!, second] };
+    const newId = ids();
+    for (const requestId of ["req", "req-2"]) {
+      state = holdInterruptedRequest(state, {
+        requestId,
+        status: "cancelled",
+        workSoFar: "",
+        worktree: undefined,
+        at: AT,
+        newId,
+      });
+    }
+    expect(interruptedMembers(state, team)).toEqual([
+      { requestId: "req-2", requestIds: ["req", "req-2"], agent: worker },
+    ]);
+    expect(state.messages.team).toHaveLength(1);
   });
 });

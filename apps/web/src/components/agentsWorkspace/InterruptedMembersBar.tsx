@@ -7,6 +7,8 @@ import type { WorkspaceAgent } from "./types";
 
 export interface InterruptedMember {
   readonly requestId: string;
+  /** Every held request of the member; Continue and Dismiss act on all of them. */
+  readonly requestIds: ReadonlyArray<string>;
   readonly agent: WorkspaceAgent;
 }
 
@@ -37,14 +39,14 @@ export function InterruptedMembersBar({
         <Button
           size="xs"
           variant="default"
-          onClick={() => onContinue(members.map((member) => member.requestId))}
+          onClick={() => onContinue(members.flatMap((member) => member.requestIds))}
         >
           <PlayIcon className="size-3 fill-current" />
           {members.length === 1 ? <T>Continue</T> : <T>Continue all</T>}
         </Button>
       </div>
       <ul aria-label={gt("Interrupted")} className="mt-1 flex flex-wrap gap-1">
-        {members.map(({ requestId, agent }) => (
+        {members.map(({ requestId, requestIds, agent }) => (
           <li
             key={requestId}
             className="flex items-center gap-1 rounded-md border border-border bg-background py-0.5 ps-1 pe-0.5"
@@ -56,7 +58,7 @@ export function InterruptedMembersBar({
                 size="icon-micro"
                 variant="ghost"
                 aria-label={gt("Continue {name}", { name: agent.name })}
-                onClick={() => onContinue([requestId])}
+                onClick={() => onContinue(requestIds)}
               >
                 <PlayIcon className="size-3" />
               </Button>
@@ -65,7 +67,9 @@ export function InterruptedMembersBar({
               size="icon-micro"
               variant="ghost"
               aria-label={gt("Dismiss {name}", { name: agent.name })}
-              onClick={() => onDismiss(requestId)}
+              onClick={() => {
+                for (const id of requestIds) onDismiss(id);
+              }}
             >
               <XIcon className="size-3" />
             </Button>

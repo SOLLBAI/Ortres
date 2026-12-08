@@ -245,10 +245,11 @@ export function resumeStoppedRequest(
 
 /**
  * Whether a stopped run waits for the user's Continue instead of being continued by the team: a
- * run interrupted without a provider error, which is what closing the app mid-run leaves.
+ * run interrupted or cancelled without a provider error. Closing the app, the agent's process
+ * dying and a Stop all end a run as cancelled; none of them is the work failing.
  */
 export function waitsForContinue(status: string, failure: RunFailure | undefined): boolean {
-  return status === "interrupted" && failure === undefined;
+  return (status === "interrupted" || status === "cancelled") && failure === undefined;
 }
 
 /** The request marked as interrupted, with a chat note that it waits for Continue. */
@@ -287,15 +288,26 @@ export function holdInterruptedRequest(
       ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
     },
   };
+  // One note per member: its other held requests already said it waits.
+  const alreadyWaiting = (state.groupRequests ?? []).some(
+    (candidate) =>
+      candidate.id !== request.id &&
+      candidate.agentId === request.agentId &&
+      candidate.groupId === request.groupId &&
+      candidate.status === "running" &&
+      candidate.interrupted !== undefined,
+  );
   return {
     ...state,
     groupRequests: (state.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id ? held : candidate,
     ),
-    messages: {
-      ...state.messages,
-      [request.groupId]: [...(state.messages[request.groupId] ?? []), note],
-    },
+    messages: alreadyWaiting
+      ? state.messages
+      : {
+          ...state.messages,
+          [request.groupId]: [...(state.messages[request.groupId] ?? []), note],
+        },
     updatedAt: input.at,
   };
 }

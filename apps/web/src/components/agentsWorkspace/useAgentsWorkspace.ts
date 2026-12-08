@@ -2199,25 +2199,6 @@ export function useAgentsWorkspace(input: {
     [claimGroupRequest, hookInput.environmentId, settleGroupSessionRequest],
   );
 
-  /** Continues members whose runs were interrupted, as you would by typing "continue". */
-  const continueInterrupted = useCallback(
-    (requestIds: ReadonlyArray<string>) => {
-      for (const requestId of requestIds) {
-        const request = (stateRef.current.groupRequests ?? []).find(
-          (candidate) => candidate.id === requestId,
-        );
-        const held = request?.interrupted;
-        if (request?.status !== "running" || held === undefined) continue;
-        void resumeGroupRequest(
-          requestId,
-          { kind: "continue" },
-          { status: held.status, text: held.workSoFar, worktree: held.worktree, byUser: true },
-        );
-      }
-    },
-    [resumeGroupRequest],
-  );
-
   /** Ends an interrupted member's request as stopped, without continuing it. */
   const dismissInterrupted = useCallback(
     (requestId: string) => {
@@ -2235,6 +2216,40 @@ export function useAgentsWorkspace(input: {
       });
     },
     [settleGroupSessionRequest],
+  );
+
+  /**
+   * Continues members whose runs were interrupted, as you would by typing "continue": once per
+   * member, on its latest held request. Its other held requests are on the same session, which
+   * that one continue picks up, so they are closed.
+   */
+  const continueInterrupted = useCallback(
+    (requestIds: ReadonlyArray<string>) => {
+      const latest = new Map<string, string>();
+      const closed: Array<string> = [];
+      for (const requestId of requestIds) {
+        const request = (stateRef.current.groupRequests ?? []).find(
+          (candidate) => candidate.id === requestId,
+        );
+        if (request?.status !== "running" || request.interrupted === undefined) continue;
+        const previous = latest.get(request.agentId);
+        if (previous !== undefined) closed.push(previous);
+        latest.set(request.agentId, requestId);
+      }
+      for (const requestId of closed) dismissInterrupted(requestId);
+      for (const requestId of latest.values()) {
+        const held = (stateRef.current.groupRequests ?? []).find(
+          (candidate) => candidate.id === requestId,
+        )?.interrupted;
+        if (held === undefined) continue;
+        void resumeGroupRequest(
+          requestId,
+          { kind: "continue" },
+          { status: held.status, text: held.workSoFar, worktree: held.worktree, byUser: true },
+        );
+      }
+    },
+    [dismissInterrupted, resumeGroupRequest],
   );
 
   const addTeam = useCallback(
