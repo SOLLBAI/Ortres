@@ -1008,10 +1008,6 @@ function AgentsWorkspaceLayout({
                             seconds: replyDelaySeconds(activeGroup),
                             onChange: (replyDelaySeconds) => {
                               workspace.updateGroup(activeGroup.id, { replyDelaySeconds });
-                              // "Right away" also sends what is already waiting.
-                              if (replyDelaySeconds === 0) {
-                                workspace.flushGroupBatches(activeGroup.id);
-                              }
                             },
                             deadline: groupBatchDeadline(workspace.state, activeGroup),
                             onSendNow: () => workspace.flushGroupBatches(activeGroup.id),
