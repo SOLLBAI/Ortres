@@ -1,12 +1,17 @@
 import {
   type ProjectId,
   TeamWorkspaceError,
+  type TeamWorkspaceClaimRequestInput,
+  type TeamWorkspaceClaimRequestResult,
   type TeamWorkspaceGetInput,
   type TeamWorkspaceMessagesWindow,
+  type TeamWorkspaceReleaseRequestInput,
+  type TeamWorkspaceReleaseRequestResult,
   type TeamWorkspaceResult,
   type TeamWorkspaceSaveInput,
   type TeamWorkspaceSaveResult,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -17,6 +22,15 @@ type TeamWorkspaceRow = {
   state_json: string;
   updated_at: string;
 };
+
+type RequestClaimRow = {
+  owner_id: string;
+  lease_expires_at: number;
+  settled_at: number | null;
+};
+
+/** Short enough that a closed tab's request can be taken over, long enough for a long run. */
+const DEFAULT_REQUEST_LEASE_MS = 60_000;
 
 type WorkspaceDocument = Record<string, unknown> & {
   messages?: Record<string, ReadonlyArray<WorkspaceMessage>>;
@@ -218,6 +232,12 @@ export class TeamWorkspaceService extends Context.Service<
     readonly save: (
       input: TeamWorkspaceSaveInput,
     ) => Effect.Effect<TeamWorkspaceSaveResult, TeamWorkspaceError>;
+    readonly claimRequest: (
+      input: TeamWorkspaceClaimRequestInput,
+    ) => Effect.Effect<TeamWorkspaceClaimRequestResult, TeamWorkspaceError>;
+    readonly releaseRequest: (
+      input: TeamWorkspaceReleaseRequestInput,
+    ) => Effect.Effect<TeamWorkspaceReleaseRequestResult, TeamWorkspaceError>;
   }
 >()("t3/team/TeamWorkspaceService") {}
 
@@ -293,6 +313,85 @@ export const layer = Layer.effect(
       return { updatedAt: timestamp, revision: timestamp };
     });
 
-    return { get, save };
+    const claimRequest = Effect.fn("TeamWorkspaceService.claimRequest")(function* (
+      input: TeamWorkspaceClaimRequestInput,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      const ttl = input.ttlMs ?? DEFAULT_REQUEST_LEASE_MS;
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<RequestClaimRow>`
+              SELECT owner_id, lease_expires_at, settled_at
+              FROM agent_team_request_claims
+              WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+            `;
+            const row = rows[0];
+            if (row === undefined) {
+              yield* sql`
+                INSERT INTO agent_team_request_claims
+                  (project_id, request_id, owner_id, lease_expires_at, settled_at)
+                VALUES (${input.projectId}, ${input.requestId}, ${input.clientId}, ${now + ttl}, NULL)
+              `;
+              return { claimed: true, ownerId: input.clientId };
+            }
+            // An answered request has exactly one final answer already: never claim it again.
+            if (row.settled_at !== null) return { claimed: false, ownerId: row.owner_id };
+            if (row.owner_id === input.clientId || row.lease_expires_at <= now) {
+              yield* sql`
+                UPDATE agent_team_request_claims
+                SET owner_id = ${input.clientId}, lease_expires_at = ${now + ttl}
+                WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+              `;
+              return { claimed: true, ownerId: input.clientId };
+            }
+            return { claimed: false, ownerId: row.owner_id };
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            failure("The team request could not be claimed.", input.projectId, cause),
+          ),
+        );
+    });
+
+    const releaseRequest = Effect.fn("TeamWorkspaceService.releaseRequest")(function* (
+      input: TeamWorkspaceReleaseRequestInput,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql<RequestClaimRow>`
+              SELECT owner_id, lease_expires_at, settled_at
+              FROM agent_team_request_claims
+              WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+            `;
+            const row = rows[0];
+            // Only the holder may release; a settle explains why a later claim is refused.
+            if (row === undefined || row.owner_id !== input.clientId) return { released: false };
+            if (input.settled === true) {
+              yield* sql`
+                UPDATE agent_team_request_claims
+                SET settled_at = ${now}, lease_expires_at = 0
+                WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+              `;
+            } else {
+              yield* sql`
+                DELETE FROM agent_team_request_claims
+                WHERE project_id = ${input.projectId} AND request_id = ${input.requestId}
+              `;
+            }
+            return { released: true };
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            failure("The team request could not be released.", input.projectId, cause),
+          ),
+        );
+    });
+
+    return { get, save, claimRequest, releaseRequest };
   }),
 );

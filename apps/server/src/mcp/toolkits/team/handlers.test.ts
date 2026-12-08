@@ -99,6 +99,8 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocu
       Ref.set(state, input.state).pipe(
         Effect.as({ updatedAt: at, revision: at } satisfies TeamWorkspaceSaveResult),
       ),
+    claimRequest: () => Effect.succeed({ claimed: true }),
+    releaseRequest: () => Effect.succeed({ released: true }),
   });
   const dependencies = Layer.mergeAll(
     store,

@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync -- Workspace state persists to localStorage and ticks on a timer outside React. */
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
@@ -181,6 +181,10 @@ export type InspectorTab = "chat" | "context" | "worktree" | "files" | "tasks" |
 /** The key of one team-and-agent wait in the reply-batching timers. */
 const batchKey = (groupId: string, agentId: string) => `${groupId}|${agentId}`;
 
+/** A running request's lease; renewed well before it expires while its tab is alive. */
+const REQUEST_LEASE_MS = 60_000;
+const REQUEST_LEASE_RENEW_MS = 20_000;
+
 export function useAgentsWorkspace(input: {
   environmentId: string;
   projectId: string;
@@ -324,6 +328,16 @@ export function useAgentsWorkspace(input: {
   const saveTeamWorkspace = useAtomCommand(serverEnvironment.saveTeamWorkspace, {
     reportFailure: false,
   });
+  const claimTeamWorkspaceRequest = useAtomCommand(serverEnvironment.claimTeamWorkspaceRequest, {
+    reportFailure: false,
+  });
+  const releaseTeamWorkspaceRequest = useAtomCommand(
+    serverEnvironment.releaseTeamWorkspaceRequest,
+    { reportFailure: false },
+  );
+  /** This tab's id for request leases; a reload counts as a new client. */
+  const reactId = useId();
+  const clientId = useRef(`client-${reactId}`);
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -366,9 +380,13 @@ export function useAgentsWorkspace(input: {
   // of effect dependencies so a render cannot restart a load or a save timer.
   const getTeamWorkspaceRef = useRef(getTeamWorkspace);
   const saveTeamWorkspaceRef = useRef(saveTeamWorkspace);
+  const claimTeamWorkspaceRequestRef = useRef(claimTeamWorkspaceRequest);
+  const releaseTeamWorkspaceRequestRef = useRef(releaseTeamWorkspaceRequest);
   useEffect(() => {
     getTeamWorkspaceRef.current = getTeamWorkspace;
     saveTeamWorkspaceRef.current = saveTeamWorkspace;
+    claimTeamWorkspaceRequestRef.current = claimTeamWorkspaceRequest;
+    releaseTeamWorkspaceRequestRef.current = releaseTeamWorkspaceRequest;
     startThreadTurnRef.current = startThreadTurn;
     setThreadTagRef.current = setThreadTag;
     interruptThreadTurnRef.current = interruptThreadTurn;
@@ -383,6 +401,39 @@ export function useAgentsWorkspace(input: {
     createRefRef.current = createRef;
     readStatusRef.current = readStatus;
   });
+
+  /** Takes the server lease for one group request; only the holder may run or answer it. */
+  const claimGroupRequest = useCallback(
+    async (requestId: string, ttlMs?: number): Promise<boolean> => {
+      const result = await claimTeamWorkspaceRequestRef.current({
+        environmentId: input.environmentId as never,
+        input: {
+          projectId: input.projectId as never,
+          requestId,
+          clientId: clientId.current,
+          ...(ttlMs === undefined ? {} : { ttlMs }),
+        },
+      });
+      return result._tag === "Success" && result.value.claimed;
+    },
+    [input.environmentId, input.projectId],
+  );
+
+  /** Gives the lease back, or records that the request already has its one final answer. */
+  const releaseGroupRequest = useCallback(
+    async (requestId: string, settled: boolean): Promise<void> => {
+      await releaseTeamWorkspaceRequestRef.current({
+        environmentId: input.environmentId as never,
+        input: {
+          projectId: input.projectId as never,
+          requestId,
+          clientId: clientId.current,
+          settled,
+        },
+      });
+    },
+    [input.environmentId, input.projectId],
+  );
 
   /** Starts a team message the server holds in a member's queue (it holds them after a restart). */
   const startQueuedTurn = useCallback(
@@ -729,6 +780,27 @@ export function useAgentsWorkspace(input: {
     );
     return () => clearInterval(interval);
   }, [active]);
+
+  // Keep this tab's lease on the requests it is running. If the tab closes, the lease expires and
+  // another client showing the same team can take the request over and settle it once.
+  const runningRequestIds = useMemo(
+    () =>
+      (state.groupRequests ?? [])
+        .filter((request) => request.status === "running")
+        .map((request) => request.id)
+        .join("|"),
+    [state.groupRequests],
+  );
+  useEffect(() => {
+    if (runningRequestIds === "") return;
+    const ids = runningRequestIds.split("|");
+    const renew = () => {
+      for (const id of ids) void claimGroupRequest(id, REQUEST_LEASE_MS);
+    };
+    renew();
+    const interval = setInterval(renew, REQUEST_LEASE_RENEW_MS);
+    return () => clearInterval(interval);
+  }, [claimGroupRequest, runningRequestIds]);
 
   // A purge removes agents, so selection is projected onto the agents that still exist.
   const selectedAgentIds = useMemo(() => {
@@ -1326,6 +1398,8 @@ export function useAgentsWorkspace(input: {
         managerSettings(group).newSessionPerTask;
       const firstTurn = agent.threadId === undefined || newTaskSession;
       const threadId = newTaskSession ? newThreadId() : (agent.threadId ?? newThreadId());
+      // One client runs each request. If another tab holds the lease, it already dispatched it.
+      if (!(await claimGroupRequest(requestId))) return;
       const turnMessageId = newMessageId();
       const next = startGroupRequest(current, {
         ...input,
@@ -1372,7 +1446,7 @@ export function useAgentsWorkspace(input: {
         at,
       });
     },
-    [deliverGroupTurn],
+    [claimGroupRequest, deliverGroupTurn],
   );
 
   /** Sends a standalone agent's chat message to its own harness session. */
@@ -1901,6 +1975,8 @@ export function useAgentsWorkspace(input: {
       if (next === current) return;
       stateRef.current = next;
       setState(next);
+      // The request now has its one final answer; no other client may settle it again.
+      void releaseGroupRequest(requestId, true);
       const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
       if (request === undefined) return;
       keepMemberWorktree(request, outcome.worktreePath, outcome.succeeded);
@@ -2049,6 +2125,7 @@ export function useAgentsWorkspace(input: {
       inboxOptions,
       refreshFromServer,
       keepMemberWorktree,
+      releaseGroupRequest,
       resumeGroupRequest,
       sendGroupRequest,
       wakeAsker,
@@ -2073,7 +2150,9 @@ export function useAgentsWorkspace(input: {
         input: { threadId: request.threadId as never },
       });
       if (result._tag === "Failure") {
-        // The session could not be reached, so nothing will report the run's end: settle it here.
+        // The session could not be reached, so nothing will report the run's end: settle it here,
+        // if this tab holds the request (one final answer, whoever stops it).
+        if (!(await claimGroupRequest(requestId))) return;
         settleGroupSessionRequest(requestId, {
           succeeded: false,
           text: m(
@@ -2085,7 +2164,7 @@ export function useAgentsWorkspace(input: {
         });
       }
     },
-    [hookInput.environmentId, settleGroupSessionRequest],
+    [claimGroupRequest, hookInput.environmentId, settleGroupSessionRequest],
   );
 
   /** Continues members whose runs were interrupted, as you would by typing "continue". */
@@ -2294,6 +2373,7 @@ export function useAgentsWorkspace(input: {
     addMessage,
     addConversationMessage,
     sendGroupRequest,
+    claimGroupRequest,
     sendAgentMessage,
     queueGroupMessage,
     editTaskQueue,

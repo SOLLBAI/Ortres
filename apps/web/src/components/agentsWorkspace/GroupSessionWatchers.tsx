@@ -43,6 +43,7 @@ function GroupSessionWatcher({
   request,
   agentName,
   onSettle,
+  onClaim,
   onStartQueued,
   onCancelQueued,
 }: {
@@ -50,11 +51,26 @@ function GroupSessionWatcher({
   request: WorkspaceGroupRequest & { readonly threadId: string; readonly turnMessageId: string };
   agentName: string;
   onSettle: Settle;
+  /** Takes the server lease; false when another client already owns this request. */
+  onClaim: (requestId: string) => Promise<boolean>;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
 }) {
   const gt = useGT();
   const startedQueued = useRef<string | null>(null);
+  const claiming = useRef(false);
+  const settled = useRef(false);
+  /** Only the lease holder settles, so two tabs watching the same run post one answer. */
+  const gateSettle = (outcome: Parameters<Settle>[1]) => {
+    if (settled.current || claiming.current) return;
+    claiming.current = true;
+    void onClaim(request.id).then((claimed) => {
+      claiming.current = false;
+      if (!claimed || settled.current) return;
+      settled.current = true;
+      onSettle(request.id, outcome);
+    });
+  };
   const ref = scopeThreadRef(environmentId as EnvironmentId, request.threadId as ThreadId);
   const thread = useThreadProjection(ref);
   const outcome =
@@ -73,7 +89,7 @@ function GroupSessionWatcher({
       if (request.stopRequested === true) {
         // Stop on a message that never started: it leaves the queue, and nothing else will end it.
         onCancelQueued(request.threadId, outcome.runId);
-        onSettle(request.id, {
+        gateSettle({
           succeeded: false,
           status: "interrupted",
           turnMessageId: request.turnMessageId,
@@ -92,7 +108,7 @@ function GroupSessionWatcher({
     }
     if (outcome.kind === "pending") return;
     if (outcome.kind === "answered") {
-      onSettle(request.id, {
+      gateSettle({
         succeeded: true,
         turnMessageId: request.turnMessageId,
         handoffs: outcome.handoffs,
@@ -110,7 +126,7 @@ function GroupSessionWatcher({
       });
       return;
     }
-    onSettle(request.id, {
+    gateSettle({
       succeeded: false,
       status: outcome.status,
       turnMessageId: request.turnMessageId,
@@ -122,12 +138,11 @@ function GroupSessionWatcher({
     });
   }, [
     agentName,
+    gateSettle,
     gt,
     onCancelQueued,
-    onSettle,
     onStartQueued,
     outcome,
-    request.id,
     request.stopRequested,
     request.threadId,
     request.turnMessageId,
@@ -144,6 +159,7 @@ export function GroupSessionWatchers({
   requests,
   agentNames,
   onSettle,
+  onClaim,
   onStartQueued,
   onCancelQueued,
 }: {
@@ -151,6 +167,8 @@ export function GroupSessionWatchers({
   requests: ReadonlyArray<WorkspaceGroupRequest>;
   agentNames: ReadonlyMap<string, string>;
   onSettle: Settle;
+  /** Takes the server lease; false when another client already owns this request. */
+  onClaim: (requestId: string) => Promise<boolean>;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
 }) {
@@ -166,6 +184,7 @@ export function GroupSessionWatchers({
         request={{ ...request, threadId: request.threadId, turnMessageId: request.turnMessageId }}
         agentName={agentNames.get(request.agentId) ?? "The agent"}
         onSettle={onSettle}
+        onClaim={onClaim}
         onStartQueued={onStartQueued}
         onCancelQueued={onCancelQueued}
       />

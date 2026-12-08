@@ -2473,6 +2473,14 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
             Effect.andThen(teamWorkspaces.save(input)),
           ),
+        [WS_METHODS.teamWorkspaceClaimRequest]: (input) =>
+          Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
+            Effect.andThen(teamWorkspaces.claimRequest(input)),
+          ),
+        [WS_METHODS.teamWorkspaceReleaseRequest]: (input) =>
+          Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
+            Effect.andThen(teamWorkspaces.releaseRequest(input)),
+          ),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>

@@ -63,6 +63,41 @@ export const TeamWorkspaceSaveResult = Schema.Struct({
 });
 export type TeamWorkspaceSaveResult = typeof TeamWorkspaceSaveResult.Type;
 
+/**
+ * A lease on one group request. The lease holder is the only client that may dispatch or settle
+ * the request, so two tabs or devices showing the same team cannot both run it or both answer it.
+ */
+export const TeamWorkspaceClaimRequestInput = Schema.Struct({
+  projectId: ProjectId,
+  requestId: Schema.String,
+  /** A per-tab id; the same tab renews its own lease. */
+  clientId: Schema.String.check(Schema.isMaxLength(200)),
+  /** How long the lease lasts; omit for the default. */
+  ttlMs: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 86_400_000 }))),
+});
+export type TeamWorkspaceClaimRequestInput = typeof TeamWorkspaceClaimRequestInput.Type;
+
+export const TeamWorkspaceClaimRequestResult = Schema.Struct({
+  claimed: Schema.Boolean,
+  /** The client holding the lease after the call. */
+  ownerId: Schema.optional(Schema.String),
+});
+export type TeamWorkspaceClaimRequestResult = typeof TeamWorkspaceClaimRequestResult.Type;
+
+export const TeamWorkspaceReleaseRequestInput = Schema.Struct({
+  projectId: ProjectId,
+  requestId: Schema.String,
+  clientId: Schema.String.check(Schema.isMaxLength(200)),
+  /** Mark the request answered, so no other client may claim it again. */
+  settled: Schema.optional(Schema.Boolean),
+});
+export type TeamWorkspaceReleaseRequestInput = typeof TeamWorkspaceReleaseRequestInput.Type;
+
+export const TeamWorkspaceReleaseRequestResult = Schema.Struct({
+  released: Schema.Boolean,
+});
+export type TeamWorkspaceReleaseRequestResult = typeof TeamWorkspaceReleaseRequestResult.Type;
+
 export class TeamWorkspaceError extends Schema.TaggedError<TeamWorkspaceError>()(
   "TeamWorkspaceError",
   {

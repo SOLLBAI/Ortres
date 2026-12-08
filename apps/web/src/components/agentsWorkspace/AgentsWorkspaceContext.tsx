@@ -209,6 +209,7 @@ export function AgentsWorkspaceProvider({
               : { id: harness.id, label: harness.label, model: harness.models[0]?.slug ?? "" },
           );
         }}
+        onClaim={workspace.claimGroupRequest}
         onStartQueued={workspace.startQueuedTurn}
         onCancelQueued={workspace.cancelQueuedTurn}
       />

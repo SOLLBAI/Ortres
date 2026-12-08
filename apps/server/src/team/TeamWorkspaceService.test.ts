@@ -3,6 +3,7 @@ import { ProjectId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as TeamWorkspace from "./TeamWorkspaceService.ts";
@@ -163,6 +164,83 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
         messages["agent-2"]?.map((message) => message.id),
         ["keep-me"],
       );
+    }),
+  );
+
+  it.effect("gives one client the lease on a request, even while two clients race", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const teams = yield* TeamWorkspace.TeamWorkspaceService;
+      const project = ProjectId.make("project-claims");
+      const requestId = "request-1";
+
+      const first = yield* teams.claimRequest({
+        projectId: project,
+        requestId,
+        clientId: "tab-a",
+      });
+      assert.deepStrictEqual(first, { claimed: true, ownerId: "tab-a" });
+
+      const second = yield* teams.claimRequest({
+        projectId: project,
+        requestId,
+        clientId: "tab-b",
+      });
+      assert.deepStrictEqual(second, { claimed: false, ownerId: "tab-a" });
+
+      // The holder renews its own lease.
+      const renewed = yield* teams.claimRequest({
+        projectId: project,
+        requestId,
+        clientId: "tab-a",
+      });
+      assert.strictEqual(renewed.claimed, true);
+
+      const released = yield* teams.releaseRequest({
+        projectId: project,
+        requestId,
+        clientId: "tab-b",
+      });
+      assert.strictEqual(released.released, false);
+
+      const settled = yield* teams.releaseRequest({
+        projectId: project,
+        requestId,
+        clientId: "tab-a",
+        settled: true,
+      });
+      assert.strictEqual(settled.released, true);
+
+      // The one final answer is recorded: no other client may claim and answer again.
+      const afterSettle = yield* teams.claimRequest({
+        projectId: project,
+        requestId,
+        clientId: "tab-b",
+      });
+      assert.deepStrictEqual(afterSettle, { claimed: false, ownerId: "tab-a" });
+    }),
+  );
+
+  it.effect("lets another client take a request once its lease expires", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const teams = yield* TeamWorkspace.TeamWorkspaceService;
+      const project = ProjectId.make("project-claims-expiry");
+
+      yield* teams.claimRequest({
+        projectId: project,
+        requestId: "r",
+        clientId: "tab-a",
+        ttlMs: 1,
+      });
+      // The service reads the Effect clock, which the test clock controls.
+      yield* TestClock.adjust("10 millis");
+      const takeover = yield* teams.claimRequest({
+        projectId: project,
+        requestId: "r",
+        clientId: "tab-b",
+      });
+      assert.deepStrictEqual(takeover, { claimed: true, ownerId: "tab-b" });
     }),
   );
 });
