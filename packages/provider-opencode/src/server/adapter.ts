@@ -47,6 +47,7 @@ import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -74,6 +75,8 @@ import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orche
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { trustedAppContextInstructions } from "@t3tools/provider-core/server/appContext";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
+import { t3McpServerName } from "./mcpServerName.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -121,7 +124,8 @@ const makeOpenCodeMessageId = Effect.fnUntraced(function* (
 // OpenCode has no turn object; correlate by initiating user message and settle on session idle.
 const OpenCodeProviderCapabilitiesV2 = {
   sessions: {
-    // The directory-bound client/server is not safe for cross-thread pooling.
+    // Threads share one pooled `serve`, but each keeps its own session: a client bound to its
+    // directory, its event stream and MCP server. Hosting many threads would need all per turn.
     supportsMultipleProviderThreadsPerSession: false,
     supportsModelSwitchInSession: true,
     supportsProviderSwitchingViaHandoff: true,
@@ -479,8 +483,13 @@ export interface OpenCodeAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
   readonly settings: OpenCodeSettings;
   readonly environment: NodeJS.ProcessEnv;
-  /** Per-thread OpenCode processes carry the thread's gateway credential; absent means unmanaged. */
+  /** Absent means unmanaged. */
   readonly gateway?: OpenCodeGatewaySource;
+  /**
+   * The instance's pooled `serve`, shared with text generation and status probes. Without a
+   * configured server URL, every session borrows it; absent, the adapter pools its own.
+   */
+  readonly serverOwner?: OpenCodeServerOwner.OpenCodeServerOwner["Service"];
   readonly nativeEventLogger?: ProviderEventLoggers.EventNdjsonLogger;
 }
 
@@ -656,8 +665,26 @@ const OPENCODE_RESTRICTED_PERMISSIONS = [
   "doom_loop",
 ] as const;
 
-/** OpenCode has no OS sandbox; permission rules must enforce non-interactive policies too. */
+/**
+ * OpenCode has no OS sandbox; permission rules must enforce non-interactive policies too.
+ * `mcpServerName` is this thread's T3 MCP server: threads sharing a server and directory see each
+ * other's, so others are denied and this one keeps the policy's default action.
+ */
 export function openCodePermissionRules(
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  mcpServerName?: string,
+): PermissionRuleset {
+  const rules = openCodePolicyPermissionRules(runtimePolicy);
+  if (mcpServerName === undefined) return rules;
+  const fallback = rules.findLast((rule) => rule.permission === "*" && rule.pattern === "*");
+  return [
+    ...rules,
+    { permission: "t3-code-*", pattern: "*", action: "deny" },
+    { permission: `${mcpServerName}_*`, pattern: "*", action: fallback?.action ?? "ask" },
+  ];
+}
+
+function openCodePolicyPermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
 ): PermissionRuleset {
   const sandboxPolicy = recordValue(runtimePolicy, "sandboxPolicy");
@@ -781,8 +808,9 @@ export function openCodeChildPermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   childRules: PermissionRuleset,
   previousParentRules: PermissionRuleset = [],
+  mcpServerName?: string,
 ): PermissionRuleset {
-  const parentRules = openCodePermissionRules(runtimePolicy);
+  const parentRules = openCodePermissionRules(runtimePolicy, mcpServerName);
   const inheritedRules = [
     ...parentRules.filter(
       (rule) => rule.permission === "external_directory" || rule.action === "deny",
@@ -1055,6 +1083,49 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
+  const gateway = options.gateway ?? unmanagedOpenCodeGatewaySource;
+  const serverPassword = settingsSecretLiteral(options.settings.serverPassword);
+  // A configured server is the user's; otherwise sessions share one pooled `serve` (with the
+  // instance's credential, not a thread's) instead of starting a ~1 GB process each.
+  const serverOwner =
+    options.settings.serverUrl.trim().length > 0
+      ? undefined
+      : (options.serverOwner ??
+        (yield* OpenCodeServerOwner.make({
+          binaryPath: options.settings.binaryPath,
+          directory: host.paths.cwd,
+          ...(serverPassword ? { serverPassword } : {}),
+          environment: options.environment,
+          prepareEnvironment: gateway.forProcess,
+          environmentKey: gateway.processKey,
+        })));
+  const sharedProcessKey = `${OPENCODE_PROVIDER}:${options.instanceId}:serve`;
+  const mcpServerNameFor = (threadId: string) =>
+    t3McpServerName(threadId).pipe(Effect.provide(Digest.layerWebCrypto));
+  // Holds the pooled server until the session scope closes, which releases the borrow last.
+  const borrowServer = Effect.fnUntraced(function* (
+    owner: OpenCodeServerOwner.OpenCodeServerOwner["Service"],
+    scope: Scope.Scope,
+  ) {
+    const lent = yield* Deferred.make<
+      OpenCodeRuntime.OpenCodeServerProcess,
+      OpenCodeRuntime.OpenCodeRuntimeError
+    >();
+    yield* owner
+      .withServer((server) => Deferred.succeed(lent, server).pipe(Effect.andThen(Effect.never)))
+      .pipe(
+        Effect.catchCause((cause) => Deferred.failCause(lent, cause)),
+        Effect.forkIn(scope),
+      );
+    const server = yield* Deferred.await(lent);
+    return {
+      url: server.url,
+      ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
+      version: server.version,
+      exitCode: server.exitCode,
+      external: false,
+    } satisfies OpenCodeRuntime.OpenCodeServerConnection;
+  });
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
@@ -1071,18 +1142,18 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
         const mcpSession = yield* mcpSessions.read(input.threadId);
-        const connection = yield* runtime.connectToOpenCodeServer({
-          binaryPath: options.settings.binaryPath,
-          directory: cwd,
-          serverUrl: options.settings.serverUrl,
-          ...(settingsSecretLiteral(options.settings.serverPassword)
-            ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
-            : {}),
-          environment: yield* (options.gateway ?? unmanagedOpenCodeGatewaySource).forSession(
-            options.environment,
-            mcpSession,
-          ),
-        });
+        // One shared `serve` hosts every thread; each client names its own directory.
+        const shared = serverOwner !== undefined;
+        const connection: OpenCodeRuntime.OpenCodeServerConnection =
+          serverOwner === undefined
+            ? yield* runtime.connectToOpenCodeServer({
+                binaryPath: options.settings.binaryPath,
+                directory: cwd,
+                serverUrl: options.settings.serverUrl,
+                ...(serverPassword ? { serverPassword } : {}),
+                environment: yield* gateway.forSession(options.environment, mcpSession),
+              })
+            : yield* borrowServer(serverOwner, scope);
         const broken = brokenVersionDetail({
           name: "OpenCode",
           version: connection.version,
@@ -1108,10 +1179,12 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           hasT3Mcp,
           mcpSession?.capabilities?.has("device") === true,
         );
-        if (hasT3Mcp) {
+        // Named per thread: threads sharing a server and directory share its MCP servers.
+        const mcpServerName = hasT3Mcp ? yield* mcpServerNameFor(input.threadId) : undefined;
+        if (hasT3Mcp && mcpServerName !== undefined) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
-              name: "t3-code",
+              name: mcpServerName,
               config: {
                 type: "remote",
                 url: mcpSession.endpoint,
@@ -1120,7 +1193,23 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               },
             }),
           );
+          // The shared server outlives this session; 1.x has no remove, so disconnect drops its tools.
+          if (shared) {
+            yield* Scope.addFinalizer(
+              scope,
+              OpenCodeRuntime.runOpenCodeSdk("mcp.disconnect", (signal) =>
+                client.mcp.disconnect({ name: mcpServerName }, { signal }),
+              ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
+            );
+          }
         }
+        const permissionRules = (policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy) =>
+          openCodePermissionRules(policy, mcpServerName);
+        const childPermissionRules = (
+          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+          childRules: PermissionRuleset,
+          previousParentRules?: PermissionRuleset,
+        ) => openCodeChildPermissionRules(policy, childRules, previousParentRules, mcpServerName);
 
         const now = yield* DateTime.now;
         let sessionEntity: OrchestrationV2ProviderSession = {
@@ -1146,6 +1235,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const subagentsByNativeItemId = new Map<string, OpenCodeSubagentContext>();
         const subagentsByChildSessionId = new Map<string, OpenCodeSubagentContext>();
         const relatedSessionOwners = new Map<string, OpenCodeThreadState>();
+        // The shared server runs on the instance's gateway credential; requests name their session.
+        if (shared) {
+          yield* gateway.attributeSessions(
+            (sessionId) =>
+              (threads.get(sessionId) ?? relatedSessionOwners.get(sessionId))?.providerThread
+                .appThreadId ?? undefined,
+          );
+        }
         // Busy children outlive parent settlement; keep their server open.
         const busySessionIds = new Set<string>();
         // A background task returns before its new child session reports busy.
@@ -1567,7 +1664,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               () => client.session.get({ sessionID: childSessionId }),
             );
             const nativeChildSession = unwrapData("session.get", childSessionResponse);
-            const childPermission = openCodeChildPermissionRules(
+            const childPermission = childPermissionRules(
               turn.runtimePolicy,
               nativeChildSession.permission ?? [],
             );
@@ -1604,7 +1701,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               wake: null,
               lifecyclePermit: Semaphore.makeUnsafe(1),
               permission: childPermission,
-              inheritedPermission: openCodePermissionRules(turn.runtimePolicy),
+              inheritedPermission: permissionRules(turn.runtimePolicy),
             });
             yield* emitProviderEvent({
               type: "app_thread.created",
@@ -1839,7 +1936,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             serverName === undefined
               ? {}
               : mcpToolPresentation({
-                  serverName,
+                  // The thread's own server presents as T3's tools.
+                  serverName: serverName === mcpServerName ? "t3-code" : serverName,
                   toolName: part.tool.slice(serverName.replace(/[^a-zA-Z0-9_-]/g, "_").length + 1),
                   title: toolTitle(part) === part.tool ? undefined : toolTitle(part),
                 });
@@ -3324,7 +3422,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           );
         }
 
-        if (connection.external) {
+        // A server this session does not own outlives it, so its native work must stop here.
+        if (connection.external || shared) {
           yield* Scope.addFinalizer(
             scope,
             Effect.suspend(() =>
@@ -3397,14 +3496,14 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           state: OpenCodeThreadState,
           policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
         ) {
-          const parentRules = openCodePermissionRules(policy);
+          const parentRules = permissionRules(policy);
           const pending = [state];
           for (let target = pending.pop(); target !== undefined; target = pending.pop()) {
             const previous = target.permission;
             const permission =
               target.parentSubagent === null
                 ? parentRules
-                : openCodeChildPermissionRules(policy, previous, target.inheritedPermission);
+                : childPermissionRules(policy, previous, target.inheritedPermission);
             if (
               permission.length !== previous.length ||
               !permission.every((rule, index) => permissionRuleEquals(rule, previous[index]!))
@@ -3641,6 +3740,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           driver: OPENCODE_PROVIDER,
           providerSessionId: input.providerSessionId,
           providerSession: sessionEntity,
+          ...(shared ? { sharedProcessKey } : {}),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           hasPendingBackgroundWork: Effect.sync(
             () =>
@@ -3654,7 +3754,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   providerThread: threadInput.existingProviderThread,
                 });
               }
-              const permission = openCodePermissionRules(threadInput.runtimePolicy);
+              const permission = permissionRules(threadInput.runtimePolicy);
               // OpenCode generates a title only when session.create leaves it unset.
               const response = yield* sdkCall("session.create", { permission }, () =>
                 client.session.create({ permission }),
@@ -4381,7 +4481,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 yield* sdkCall("session.update", { sessionID: fork.id }, () =>
                   client.session.update({
                     sessionID: fork.id,
-                    permission: openCodePermissionRules(input.runtimePolicy),
+                    permission: permissionRules(input.runtimePolicy),
                   }),
                 );
                 retainedThread = {
@@ -4518,11 +4618,13 @@ export const OpenCodeAdapterV2Driver: ProviderAdapterDriver<
     function* (input: ProviderAdapterDriverCreateInput<OpenCodeSettings>) {
       const hostEnvironment = yield* HostProcess.Environment;
       const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
+      const serverOwner = yield* Effect.serviceOption(OpenCodeServerOwner.OpenCodeServerOwner);
       return yield* makeOpenCodeAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         gateway: yield* makeOpenCodeGatewaySource(input.instanceId),
+        ...(Option.isSome(serverOwner) ? { serverOwner: serverOwner.value } : {}),
         ...(providerEventLoggers.native === undefined
           ? {}
           : { nativeEventLogger: providerEventLoggers.native }),
