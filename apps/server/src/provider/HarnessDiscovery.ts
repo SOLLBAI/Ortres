@@ -18,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 /**
  * Agent harnesses installed outside M3 Code: CLIs on PATH, binaries bundled inside VS Code
@@ -348,6 +349,7 @@ export function compareVersions(left: string | undefined, right: string | undefi
 }
 
 const CACHE_TTL_MILLIS = 30_000;
+const FRESH_SCAN_MIN_INTERVAL_MILLIS = 5_000;
 const MAX_INSTALLS = 6;
 const MAX_EXTENSION_FOLDERS = 2_000;
 
@@ -689,42 +691,55 @@ function sanitizeResult(result: HarnessDiscoveryResult): HarnessDiscoveryResult 
   };
 }
 
-const make = Effect.gen(function* () {
+export const make = Effect.fn("HarnessDiscovery.make")(function* (
+  scan: ReturnType<typeof scanHarnesses> = scanHarnesses(),
+) {
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const cache = yield* Ref.make<
     Option.Option<{ readonly at: number; readonly result: HarnessDiscoveryResult }>
   >(Option.none());
+  const scanLock = yield* Semaphore.make(1);
+
+  const cachedResult = Effect.fn("HarnessDiscovery.cachedResult")(function* (
+    input: HarnessDiscoveryInput,
+  ) {
+    const hit = Option.getOrUndefined(yield* Ref.get(cache));
+    if (hit === undefined) return undefined;
+    const now = yield* Clock.currentTimeMillis;
+    const maxAge = input.fresh === true ? FRESH_SCAN_MIN_INTERVAL_MILLIS : CACHE_TTL_MILLIS;
+    return now - hit.at < maxAge ? hit.result : undefined;
+  });
 
   const discover = Effect.fn("HarnessDiscovery.discover")(function* (input: HarnessDiscoveryInput) {
-    if (input.fresh !== true) {
-      const cached = yield* Ref.get(cache);
-      const hit = Option.getOrUndefined(cached);
-      if (hit !== undefined) {
-        const now = yield* Clock.currentTimeMillis;
-        if (now - hit.at < CACHE_TTL_MILLIS) return hit.result;
-      }
-    }
-    // A scan must never defect: a defect here tears down the client's whole RPC session.
-    const result = yield* scanHarnesses().pipe(
-      Effect.map(sanitizeResult),
-      Effect.provide(context),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Harness discovery failed", cause).pipe(
-          Effect.andThen(DateTime.now),
-          Effect.map((now): HarnessDiscoveryResult => ({
-            harnesses: [],
-            scannedAt: DateTime.formatIso(now),
-            scannedRoots: [],
-          })),
-        ),
-      ),
+    const cached = yield* cachedResult(input);
+    if (cached !== undefined) return cached;
+    return yield* scanLock.withPermits(1)(
+      Effect.gen(function* () {
+        const cached = yield* cachedResult(input);
+        if (cached !== undefined) return cached;
+        // A scan must never defect: a defect here tears down the client's whole RPC session.
+        const result = yield* scan.pipe(
+          Effect.map(sanitizeResult),
+          Effect.provide(context),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Harness discovery failed", cause).pipe(
+              Effect.andThen(DateTime.now),
+              Effect.map((now): HarnessDiscoveryResult => ({
+                harnesses: [],
+                scannedAt: DateTime.formatIso(now),
+                scannedRoots: [],
+              })),
+            ),
+          ),
+        );
+        const at = yield* Clock.currentTimeMillis;
+        yield* Ref.set(cache, Option.some({ at, result }));
+        return result;
+      }),
     );
-    const at = yield* Clock.currentTimeMillis;
-    yield* Ref.set(cache, Option.some({ at, result }));
-    return result;
   });
 
   return HarnessDiscovery.of({ discover });
 });
 
-export const layer = Layer.effect(HarnessDiscovery, make);
+export const layer = Layer.effect(HarnessDiscovery, make());

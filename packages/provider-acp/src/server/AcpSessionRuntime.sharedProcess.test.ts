@@ -58,12 +58,18 @@ const OTHER_DIRECTORY = import.meta.dirname;
 const countingSpawner = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   let spawns = 0;
+  const directories: Array<string | undefined> = [];
   return {
     spawns: () => spawns,
+    /** The working directory of each spawn, in order. */
+    directories: () => directories,
     layer: Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
       ChildProcessSpawner.make((command) => {
         spawns += 1;
+        directories.push(
+          (command as { readonly options?: { readonly cwd?: string } }).options?.cwd,
+        );
         return spawner.spawn(command);
       }),
     ),
@@ -79,7 +85,8 @@ const openSession = (
   Effect.gen(function* () {
     const context = yield* Layer.buildWithScope(
       AcpSessionRuntime.layer({
-        spawn: { command: process.execPath, args: ["-e", AGENT] },
+        // As the registry resolves it: the spawn carries the session's directory too.
+        spawn: { command: process.execPath, args: ["-e", AGENT], cwd },
         cwd,
         clientInfo: { name: "t3-code-test", version: "0.0.0" },
         ...(sharedProcesses === undefined ? {} : { sharedProcesses }),
@@ -139,7 +146,11 @@ describe("AcpSessionRuntime shared process", () => {
       const a = yield* openSession(scopeA, counter.layer, pool);
       const b = yield* openSession(scopeB, counter.layer, pool, OTHER_DIRECTORY);
 
+      // Two worktrees, one process, started in neither so it never holds one open.
       expect(counter.spawns()).toBe(1);
+      expect(counter.directories()).toHaveLength(1);
+      expect(counter.directories()[0]).toBeDefined();
+      expect([process.cwd(), OTHER_DIRECTORY]).not.toContain(counter.directories()[0]);
       expect(a.sessionId).not.toBe(b.sessionId);
       expect(a.runtime.sharedProcessKey).toBeDefined();
       expect(a.runtime.sharedProcessKey).toBe(b.runtime.sharedProcessKey);

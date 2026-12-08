@@ -16,7 +16,7 @@ import {
   Settings2Icon,
   WaypointsIcon,
 } from "lucide-react";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
 import {
   AGENT_STATUS_LABELS,
@@ -133,6 +133,7 @@ function AgentCard({
   onConnectStart: (event: ReactPointerEvent<HTMLElement>) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   return (
     <article
       data-agent-node={agent.id}
@@ -190,7 +191,7 @@ function AgentCard({
         </div>
         <span className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-1.5 py-0.5 text-4xs font-medium text-foreground/75">
           <StatusDot status={agent.status} />
-          {AGENT_STATUS_LABELS[agent.status]}
+          {messages(AGENT_STATUS_LABELS[agent.status])}
         </span>
       </div>
 

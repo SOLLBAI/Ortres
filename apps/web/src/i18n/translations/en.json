@@ -3343,7 +3343,6 @@
   "78afe8f657a424b5": "This environment could not report usage.",
   "7e007018635dcd2b": "This connection cannot change threads or projects.",
   "11c63f243845fc87": "No specialization yet.",
-  "882850e46e738ff9": "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
   "688f24bbe8cf8cf7": "Inspect {agent}",
   "eda1bba389899af6": "Configure {agent}",
   "f8c000234998e368": "Connect from {agent}",
@@ -3356,7 +3355,6 @@
   "e040cde6a39db3da": "collapsed",
   "f589e842f471a71f": "Drag to select · Space or middle-drag to pan · Wheel or pinch to zoom",
   "7d66515ad08b624b": "source",
-  "f1662e2105f1224e": "Backup",
   "a2157cfd67b31eed": "Your agent canvas is empty",
   "34197903f3a21aa6": "Create an agent or start from a template to build your team.",
   "90a6ffddd9b606e2": "Default provider",
@@ -3419,12 +3417,12 @@
   "9756b09ffd8a55c6": "In progress",
   "669a775a7546b720": "@{deputy} Please design this team's workflow and write each member's system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; draw each link as an arrow with what it means on its label: -->|delegates|, -->|reports to|, -->|then| (waits for), <-->|talks|; add \"on success\", \"on failure\" or \"on approval\" for conditions and \"max N\" on any loop. For each member add lines like \"%% prompt Node: what it owns, how it works, what it hands back\". You may add members the work needs.",
   "0bb5ea53783bb8d8": "Manager",
-  "50aedba20a5d87bd": "members",
-  "c6d5f3ff0472d8c7": "tasks",
+  "d58ca33e217f6c5d": "{memberCount, plural, one {{memberCount} member} other {{memberCount} members}} • {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}",
   "5837e869117154a8": "Delete {name} and its tasks?",
   "d08b49614893b6ec": "Back to agents",
   "91ab65acc9c85c6e": "Remove from favourites",
   "fd919f6f250ede35": "Add to favourites",
+  "1ec5b43be07f9437": "{count, plural, one {{count} member} other {{count} members}} • {kind}",
   "4bf81a42a1fba387": "Structured Team",
   "261ef4dd4b4d0788": "Team",
   "d7a9431a011cdd51": "Team members",
@@ -3857,6 +3855,13 @@
   "653405e4ed498d9f": "Send",
   "c1815f59444a148e": "Work so far",
   "2c5c798252f91fdc": "Add",
+  "7bed7d3fbf638c3e": "Planning",
+  "7342bfc328008926": "Running",
+  "4dccb48528cb04d2": "Blocked",
+  "0a1ab3194d17d5de": "Paused",
+  "62570d4bfe4ab517": "Manual",
+  "a38c25e7b8565f15": "Supervised",
+  "d45b317f4688628a": "Autonomous",
   "64af93f58805fd5d": "Stopped. The session did not answer the stop: {reason}",
   "75f3c6ce546a01a1": "Loop with no limit: {who}. Add a cap on one link, e.g. |failure max 3|, or it could repeat forever.",
   "25c380c71040926c": "{depth} levels below the manager (suggested ≤ {limit}): {who}. Group levels into sub-teams with their own lead.",
@@ -3881,10 +3886,6 @@
   "e7e0c287240f7a52": "Start a thread with it from the composer's profile picker.",
   "2862822ffb0b159f": "Update profile",
   "ba7d9246b0ee9c66": "Save as profile",
-  "7bed7d3fbf638c3e": "Planning",
-  "7342bfc328008926": "Running",
-  "4dccb48528cb04d2": "Blocked",
-  "0a1ab3194d17d5de": "Paused",
   "8d8cbca12e01374c": "Software Dev Team",
   "98d8457626f9576f": "PM + Backend + Frontend + QA + DevOps",
   "bf4be6f67bcbbbb1": "One agent owning APIs, data, and tests",
@@ -3976,10 +3977,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "on the computer that opened this page"
-      ]
+      "c": [" ", "on the computer that opened this page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3991,10 +3989,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· whoever runs it gets this access"
-      ]
+      "c": [" ", "· whoever runs it gets this access"]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -11232,7 +11227,6 @@
   "99ed1c4d021ae372": "Each paragraph or code block appears as soon as it is complete.",
   "c0b0406e0cafa1d1": "Last user message",
   "cb0775162a9b6419": "Created at",
-  "62570d4bfe4ab517": "Manual",
   "7fa9414ef5e9dd6c": "12-hour",
   "2f42917064c97f09": "24-hour",
   "dcc08eacff8bd0bc": "Stacked",

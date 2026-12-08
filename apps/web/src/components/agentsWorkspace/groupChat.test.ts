@@ -7,6 +7,7 @@ import {
   inboxTurn,
   isGroupVisibleMessage,
   latestSessionStep,
+  RECOVERY_STOP_REASON,
   sessionTurnOutcome,
   sessionTurnText,
   settleGroupRequest,
@@ -14,8 +15,11 @@ import {
   startGroupRequest,
   taskAssignments,
   taskHeadline,
-  type SessionTurnView,
+  TEAM_SILENT_STOP_REASON,
+  teamChatStopReason,
+  WORK_AFTER_HANDOFF_STOP_REASON,
   workspaceMessageText,
+  type SessionTurnView,
 } from "./groupChat";
 import { deputyInstructions } from "./deputyPolicy";
 import { orchestrationTick } from "./orchestration";
@@ -868,6 +872,7 @@ describe("sessionTurnOutcome", () => {
       silent: true,
       queueOps: [],
       stopRun: true,
+      stopReason: TEAM_SILENT_STOP_REASON,
     };
     // From a real run: the harness asked the model again after each call, and it wrote the same
     // note and called team_silent again 1-5 minutes later, on every wake.
@@ -913,7 +918,21 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       stopRun: true,
+      stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
     });
+  });
+
+  it("gives an app-sent interrupt a reason, while the user's Stop sends none", () => {
+    expect(teamChatStopReason({ stopRun: true, stopReason: TEAM_SILENT_STOP_REASON })).toBe(
+      TEAM_SILENT_STOP_REASON,
+    );
+    expect(teamChatStopReason({ stopRun: true, stopReason: WORK_AFTER_HANDOFF_STOP_REASON })).toBe(
+      WORK_AFTER_HANDOFF_STOP_REASON,
+    );
+    // A stop with no reason of its own is still the app's, never the user's.
+    expect(teamChatStopReason({ stopRun: true })).toBe(RECOVERY_STOP_REASON);
+    // `stopGroupRequest` (the user's Stop) interrupts without a reason.
+    expect(teamChatStopReason({})).toBeUndefined();
   });
 
   it("follows the run a server restart continued in place of the cancelled one", () => {

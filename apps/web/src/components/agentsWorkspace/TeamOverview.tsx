@@ -73,6 +73,7 @@ function MemberRow({
   isDeputy = false,
   onOpen,
   onRemove,
+  onMakeManager,
   removalBlock,
   disabled = false,
 }: {
@@ -82,6 +83,8 @@ function MemberRow({
   onOpen: () => void;
   /** Opens the kick confirmation; omitted outside a team. */
   onRemove?: (() => void) | undefined;
+  /** Makes this member the team's manager; omitted for the manager itself. */
+  onMakeManager?: (() => void) | undefined;
   removalBlock: RemoveAgentFromTeamBlock | null;
   disabled?: boolean;
 }) {
@@ -116,7 +119,7 @@ function MemberRow({
         </span>
         <StatusPill status={member.status} />
       </button>
-      {onRemove === undefined ? null : (
+      {onRemove === undefined && onMakeManager === undefined ? null : (
         <Menu>
           <MenuTrigger
             aria-label={gt("Actions for {name}", { name: member.name })}
@@ -125,10 +128,18 @@ function MemberRow({
             <MoreHorizontalIcon className="size-3.5" />
           </MenuTrigger>
           <MenuPopup align="end">
-            <MenuItem disabled={removalBlock !== null} variant="destructive" onClick={onRemove}>
-              <UngroupIcon className="size-3.5" />
-              <T>Remove from team</T>
-            </MenuItem>
+            {onMakeManager === undefined ? null : (
+              <MenuItem onClick={onMakeManager}>
+                <ShieldIcon className="size-3.5" />
+                <T>Make manager</T>
+              </MenuItem>
+            )}
+            {onRemove === undefined ? null : (
+              <MenuItem disabled={removalBlock !== null} variant="destructive" onClick={onRemove}>
+                <UngroupIcon className="size-3.5" />
+                <T>Remove from team</T>
+              </MenuItem>
+            )}
             {removalBlock === null ? null : (
               <p className="px-2 pb-1 text-3xs text-muted-foreground">
                 {removalBlockMessage(removalBlock, gt)}
@@ -150,8 +161,12 @@ export function TeamOverview({
   tasks,
   events,
   environmentId,
+  projectId,
   providerOptions,
   marketplaceItems,
+  marketplaceError = null,
+  marketplaceLoading = false,
+  onRetryMarketplace,
   inspectorTab,
   inspectorAgent,
   onClose,
@@ -177,8 +192,14 @@ export function TeamOverview({
   tasks: ReadonlyArray<WorkspaceTask>;
   events: ReadonlyArray<WorkspaceEvent>;
   environmentId?: EnvironmentId | undefined;
+  /** The project whose scoped marketplace installs the inspector may offer. */
+  projectId?: string | null;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
+  /** A failed catalog read, so the inspector can offer a retry instead of empty pickers. */
+  marketplaceError?: string | null;
+  marketplaceLoading?: boolean;
+  onRetryMarketplace?: (() => void) | undefined;
   inspectorTab: InspectorTab;
   inspectorAgent: WorkspaceAgent | null;
   /** Which team section is open; the page controls it so Settings can open the manager tab. */
@@ -187,7 +208,7 @@ export function TeamOverview({
   onClose: () => void;
   onSetInspectorTab: (tab: InspectorTab) => void;
   onUpdateAgent: (id: string, patch: Partial<WorkspaceAgent>) => void;
-  /** Updates the team itself, such as its avatar. */
+  /** Updates the team itself, such as its avatar or which member manages it. */
   onUpdateGroup?: ((id: string, patch: Partial<WorkspaceGroup>) => void) | undefined;
   /** Opens the add-agents dialog for this team. */
   onAddMembers?: (() => void) | undefined;
@@ -264,8 +285,12 @@ export function TeamOverview({
             agent={detailAgent}
             tab={inspectorTab}
             environmentId={environmentId}
+            projectId={projectId ?? null}
             providerOptions={providerOptions}
             marketplaceItems={marketplaceItems}
+            marketplaceError={marketplaceError}
+            marketplaceLoading={marketplaceLoading}
+            onRetryMarketplace={onRetryMarketplace}
             tasks={tasks.filter((task) => task.agentId === detailAgent.id)}
             deleteDisabledReason={
               detailAgent.groupId !== null ? gt("Remove this agent from its team first") : undefined
@@ -450,6 +475,7 @@ export function TeamOverview({
                           tasks,
                           agentId: member.id,
                         });
+                  const managerId = group?.deputyId ?? group?.leaderId ?? null;
                   return (
                     <MemberRow
                       key={member.id}
@@ -460,6 +486,18 @@ export function TeamOverview({
                         setDetailAgentId(member.id);
                         setDetailsOpen(true);
                       }}
+                      onMakeManager={
+                        readOnly ||
+                        onUpdateGroup === undefined ||
+                        group === null ||
+                        member.id === managerId
+                          ? undefined
+                          : () =>
+                              onUpdateGroup(group.id, {
+                                leaderId: member.id,
+                                deputyId: member.id,
+                              })
+                      }
                       onRemove={
                         readOnly || onRemoveFromTeam === undefined || group === null
                           ? undefined

@@ -121,6 +121,12 @@ function sessionRun(
       };
 }
 
+const teamSubtitle = (gt: ReturnType<typeof useGT>, memberCount: number, taskCount: number) =>
+  gt(
+    "{memberCount, plural, one {{memberCount} member} other {{memberCount} members}} • {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}",
+    { memberCount, taskCount },
+  );
+
 export function AgentsWorkspacePage({
   requestedConversation = null,
 }: {
@@ -379,7 +385,7 @@ function AgentsWorkspaceLayout({
         id: group.id,
         name: group.name,
         avatar: group.avatar,
-        subtitle: `${groupMembers.length} ${gt("members")} • ${taskCount} ${gt("tasks")}`,
+        subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
         color: group.color,
         status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
@@ -426,7 +432,7 @@ function AgentsWorkspaceLayout({
           id: group.id,
           name: group.name,
           avatar: group.avatar,
-          subtitle: `${groupMembers.length} ${gt("members")} • ${taskCount} ${gt("tasks")}`,
+          subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
           color: group.color,
           status: teamStatus(groupMembers),
           favorite: group.favorite ?? false,
@@ -804,9 +810,14 @@ function AgentsWorkspaceLayout({
                   </div>
                   <p className="truncate text-3xs text-muted-foreground">
                     {isGroup
-                      ? `${members.length} ${gt("members")} • ${
-                          workflowScope.edges.length > 0 ? gt("Structured Team") : gt("Team")
-                        }`
+                      ? gt(
+                          "{count, plural, one {{count} member} other {{count} members}} • {kind}",
+                          {
+                            count: members.length,
+                            kind:
+                              workflowScope.edges.length > 0 ? gt("Structured Team") : gt("Team"),
+                          },
+                        )
                       : `${agent?.role ?? ""} • ${agent?.providerLabel ?? ""}`}
                   </p>
                 </div>
@@ -999,10 +1010,6 @@ function AgentsWorkspaceLayout({
                             seconds: replyDelaySeconds(activeGroup),
                             onChange: (replyDelaySeconds) => {
                               workspace.updateGroup(activeGroup.id, { replyDelaySeconds });
-                              // "Right away" also sends what is already waiting.
-                              if (replyDelaySeconds === 0) {
-                                workspace.flushGroupBatches(activeGroup.id);
-                              }
                             },
                             deadline: groupBatchDeadline(workspace.state, activeGroup),
                             onSendNow: () => workspace.flushGroupBatches(activeGroup.id),
@@ -1126,8 +1133,12 @@ function AgentsWorkspaceLayout({
                 tasks={conversationTasks}
                 events={conversationEvents}
                 environmentId={project.environmentId}
+                projectId={project.id}
                 providerOptions={providerOptions}
                 marketplaceItems={marketplace.items}
+                marketplaceError={marketplace.error}
+                marketplaceLoading={marketplace.loading}
+                onRetryMarketplace={marketplace.refresh}
                 inspectorTab={workspace.inspectorTab}
                 inspectorAgent={isGroup ? leader : agent}
                 tab={overviewTab}

@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+
 export type AgentStatus =
   | "idle"
   | "planning"
@@ -345,14 +347,28 @@ export interface AgentsWorkspaceState {
 }
 
 export const AGENT_STATUS_LABELS: Record<AgentStatus, string> = {
-  idle: "Idle",
-  planning: "Planning",
-  running: "Running",
-  waiting: "Waiting",
-  blocked: "Blocked",
-  completed: "Completed",
-  failed: "Failed",
-  paused: "Paused",
+  idle: msg("Idle"),
+  planning: msg("Planning"),
+  running: msg("Running"),
+  waiting: msg("Waiting"),
+  blocked: msg("Blocked"),
+  completed: msg("Completed"),
+  failed: msg("Failed"),
+  paused: msg("Paused"),
+};
+
+export const TASK_STATUS_LABELS: Record<WorkspaceTask["status"], string> = {
+  queued: msg("Queued"),
+  running: msg("Running"),
+  completed: msg("Completed"),
+  failed: msg("Failed"),
+  stopped: msg("Stopped"),
+};
+
+export const EXECUTION_MODE_LABELS: Record<WorkspaceAgent["executionMode"], string> = {
+  manual: msg("Manual"),
+  supervised: msg("Supervised"),
+  autonomous: msg("Autonomous"),
 };
 
 export const AGENT_STATUS_TONES: Record<AgentStatus, string> = {
