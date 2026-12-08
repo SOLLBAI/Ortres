@@ -34,6 +34,13 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+import {
+  currentResourcesPath,
+  M3_AGENT_HOST_PATH_ENV,
+  M3_NATIVE_AGENT_ID,
+  m3AgentHostCandidates,
+  m3AgentHostExecutableName,
+} from "./m3NativeAcp.ts";
 import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -1835,8 +1842,40 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         )
       : Effect.void;
 
+  // The bundled native agent host: the first candidate that exists on this host.
+  const resolveM3AgentHost = Effect.fn("AcpRegistryCatalog.resolveM3AgentHost")(function* (
+    settings: AcpRegistrySettings,
+    environment: NodeJS.ProcessEnv,
+  ) {
+    const candidates = m3AgentHostCandidates({
+      path,
+      platform,
+      architecture,
+      environment,
+      commandPath: settings.commandPath,
+      resourcesPath: currentResourcesPath(),
+      moduleDirectory: import.meta.dirname,
+    });
+    for (const candidate of candidates) {
+      const executable = yield* resolveExecutable(candidate, environment);
+      if (executable !== undefined) return executable;
+    }
+    return undefined;
+  });
+
   const inspect: AcpRegistryCatalog["Service"]["inspect"] = Effect.fn("AcpRegistryCatalog.inspect")(
     function* (settings, environment) {
+      if (settings.source === "m3-native") {
+        const executable = yield* resolveM3AgentHost(settings, environment ?? hostEnvironment);
+        return executable === undefined
+          ? ({ status: "missing_runner", version: null, distribution: "local" } as const)
+          : ({
+              status: "ready",
+              agentId: M3_NATIVE_AGENT_ID,
+              version: null,
+              distribution: "local",
+            } as const);
+      }
       if (settings.source === "local") {
         const command = settings.commandPath.trim();
         if (!command) return { status: "unconfigured" } as const;
@@ -2050,6 +2089,20 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
   // A cached index can pin a version whose archive was since removed upstream.
   const resolve: AcpRegistryCatalog["Service"]["resolve"] = Effect.fn("AcpRegistryCatalog.resolve")(
     function* (settings, cwd, environment) {
+      if (settings.source === "m3-native") {
+        const env = environment ?? hostEnvironment;
+        const command = yield* resolveM3AgentHost(settings, env);
+        if (command === undefined) {
+          return yield* new AcpRegistryError({
+            reason: "runner_unavailable",
+            detail: `The bundled M3 native agent host (${m3AgentHostExecutableName(platform)}) was not found. Build native/agent-host with Cargo or set ${M3_AGENT_HOST_PATH_ENV}.`,
+          });
+        }
+        return {
+          distribution: "local",
+          spawn: { command, args: [...settings.commandArgs], cwd, env, shell: false },
+        } satisfies ResolvedAcpRegistryAgent;
+      }
       if (settings.source === "local") {
         const executable = settings.commandPath.trim();
         if (!executable) {
@@ -2131,6 +2184,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               const config = instance.config as Record<string, unknown>;
               return (
                 config.source !== "local" &&
+                config.source !== "m3-native" &&
                 typeof config.agentId === "string" &&
                 config.agentId.trim() === safeAgentId
               );

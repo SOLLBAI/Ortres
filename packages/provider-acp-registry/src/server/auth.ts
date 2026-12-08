@@ -3,7 +3,7 @@ import {
   type ProviderAuthMethod,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
-import type { AcpRegistrySettings } from "../settings.ts";
+import { type AcpRegistrySettings, isLocalAcpSource } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeUtil from "node:util";
 import * as Cause from "effect/Cause";
@@ -84,8 +84,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
   const coordinator = yield* Effect.serviceOption(
     AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
   );
-  const agentKey =
-    options.settings.source === "local" ? `local:${options.instanceId}` : options.settings.agentId;
+  const agentKey = isLocalAcpSource(options.settings.source)
+    ? `local:${options.instanceId}`
+    : options.settings.agentId;
   const failure = (operation: string, detail: string, cause?: unknown) =>
     new ProviderSetupError({
       instanceId: options.instanceId,

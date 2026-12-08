@@ -12,6 +12,7 @@ import {
 import { extractDroidElicitationForm } from "./droidAcp.ts";
 import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
+import { M3_NATIVE_SUPPORTS_MULTIPLE_SESSIONS } from "./m3NativeAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import {
   copilotClientCapabilitiesMeta,
@@ -29,7 +30,7 @@ import {
   type ModelSelection,
 } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
-import { AcpRegistrySettings } from "../settings.ts";
+import { AcpRegistrySettings, isLocalAcpSource } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -209,7 +210,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const runtimeCoordinator = Option.getOrUndefined(
     yield* Effect.serviceOption(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator),
   );
-  const registryAgentId = options.settings.source === "local" ? "" : options.settings.agentId;
+  const registryAgentId = isLocalAcpSource(options.settings.source) ? "" : options.settings.agentId;
   const isCline = isClineAcpRegistryAgent({
     agentId: registryAgentId,
     command: options.settings.commandPath,
@@ -225,60 +226,61 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       ? raw
       : clineDefaultThinking;
   };
-  const startupKey =
-    options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
+  const startupKey = isLocalAcpSource(options.settings.source)
+    ? `local:${options.instanceId}`
+    : registryAgentId;
   const isDevin = registryAgentId === "devin";
   // Kilo puts each MCP server's `instructions` in its system prompt (`<mcp_instructions>`).
   const isKilo =
     registryAgentId === "kilo" ||
     registryAgentId === "kilo-code" ||
-    (options.settings.source === "local" &&
+    (isLocalAcpSource(options.settings.source) &&
       /^kilo(?:code)?(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
   const isAntigravityCli =
-    options.settings.source === "local" &&
+    isLocalAcpSource(options.settings.source) &&
     /^agy(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");
   const isOmp =
-    options.settings.source === "local" &&
+    isLocalAcpSource(options.settings.source) &&
     /^omp(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");
   const isOpenCode =
     registryAgentId === "opencode" ||
     registryAgentId === "opencode-v2" ||
-    (options.settings.source === "local" &&
+    (isLocalAcpSource(options.settings.source) &&
       /^opencode(?:-v2)?(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
   // Local installs launch the `copilot` binary directly with no registry id.
   const isCopilot =
     registryAgentId === "github-copilot-cli" ||
-    (options.settings.source === "local" &&
+    (isLocalAcpSource(options.settings.source) &&
       /^copilot(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
   const isKimi =
     registryAgentId === "kimi-code" ||
-    (options.settings.source === "local" &&
+    (isLocalAcpSource(options.settings.source) &&
       /^kimi(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
   const isClaude =
     registryAgentId === "claude-acp" ||
-    (options.settings.source === "local" &&
+    (isLocalAcpSource(options.settings.source) &&
       /^claude-agent-acp(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
   const isDroid =
     registryAgentId === "factory-droid" ||
-    (options.settings.source === "local" &&
+    (isLocalAcpSource(options.settings.source) &&
       /^(?:factory-)?droid(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
   const isGlm =
     registryAgentId === "glm-acp-agent" ||
-    (options.settings.source === "local" &&
+    (isLocalAcpSource(options.settings.source) &&
       /^glm(?:-acp-agent)?(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
   const isVibe =
     registryAgentId === "mistral-vibe" ||
-    (options.settings.source === "local" &&
+    (isLocalAcpSource(options.settings.source) &&
       /^(?:mistral-)?vibe(?:-acp)?(\.exe|\.cmd)?$/i.test(
         options.settings.commandPath.split(/[\\/]/).pop() ?? "",
       ));
@@ -317,6 +319,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
         : AcpProviderCapabilitiesV2,
     customModels: readCustomModelEntries(options.settings.customModels).map((entry) => entry.slug),
     compactViaAdvertisedCommand: true,
+    // Inert until the multi-session ACP runtime reads this capability.
+    ...(options.settings.source === "m3-native" && M3_NATIVE_SUPPORTS_MULTIPLE_SESSIONS
+      ? { supportsMultipleSessionsPerProcess: true }
+      : {}),
     ...(isCline
       ? {
           // Cline titles a task from the start of the first prompt, so its user request

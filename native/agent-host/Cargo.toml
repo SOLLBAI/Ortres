@@ -1,0 +1,73 @@
+[package]
+name = "m3-agent-host"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Native multi-session ACP agent host for M3 Code (issue #491)"
+
+[[bin]]
+name = "m3-agent-host"
+path = "src/main.rs"
+
+[lib]
+name = "m3_agent_host"
+path = "src/lib.rs"
+
+[dependencies]
+agent-client-protocol = { version = "5.7.0", features = ["stdio"] }
+rmcp = { version = "3.12.1", default-features = false, features = [
+  "client",
+  "transport-streamable-http-client-reqwest",
+] }
+tokio = { version = "1.54.1", features = [
+  "rt-multi-thread",
+  "macros",
+  "sync",
+  "time",
+  "io-util",
+  "io-std",
+  "process",
+  "fs",
+] }
+tokio-util = "0.7.20"
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+futures = "0.3"
+reqwest = { version = "0.13.5", default-features = false, features = [
+  "rustls-no-provider",
+  "http2",
+  "stream",
+  "json",
+] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+ignore = "0.4.35"
+globset = "0.4.22"
+grep-searcher = "0.1.18"
+grep-regex = "0.1.15"
+grep-matcher = "0.1"
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_JobObjects",
+  "Win32_System_Threading",
+  "Win32_Security",
+  "Win32_System_ProcessStatus",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+sysinfo = "0.39.3"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+panic = "abort"
+strip = true
