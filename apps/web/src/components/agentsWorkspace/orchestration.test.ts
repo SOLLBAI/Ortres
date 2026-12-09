@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   hasActiveAgents,
+  hasSimulatedWork,
   orchestrationTick,
   pauseAgents,
   resumeAgents,
@@ -187,5 +188,32 @@ describe("agent orchestration", () => {
     // The server's session settles this member, so the tick must not fabricate a new state object
     // every 550 ms: that re-rendered the workspace and reset the save timer until the run ended.
     expect(orchestrationTick(running)).toBe(running);
+  });
+
+  it("needs the tick only while a simulated member is working", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const manager = state.agents.find((agent) => agent.role === "Project Manager")!;
+    expect(hasSimulatedWork(state)).toBe(false);
+    const started = startAgents(state, [manager.id]);
+    expect(hasSimulatedWork(started)).toBe(true);
+    // The same member running in a real session is settled by that session, not the tick.
+    const inSession = {
+      ...started,
+      groupRequests: [
+        {
+          id: "request",
+          groupId: manager.groupId!,
+          agentId: manager.id,
+          messageId: "message",
+          text: "Plan",
+          status: "running" as const,
+          createdAt: started.updatedAt,
+          threadId: "thread",
+        },
+      ],
+    };
+    expect(hasActiveAgents(inSession)).toBe(true);
+    expect(hasSimulatedWork(inSession)).toBe(false);
+    expect(orchestrationTick(inSession)).toBe(inSession);
   });
 });

@@ -47,16 +47,23 @@ export function retainWorkspaceState(state: AgentsWorkspaceState): AgentsWorkspa
 }
 
 /**
- * The document a save uploads: the retained state, with only the latest page of each conversation.
- * The server merges it into the history it already holds, so older messages are not lost.
+ * The document a save uploads: the retained state, with the latest page of each conversation the
+ * server merges into its history. A conversation whose list is still the one in `confirmed` (the
+ * last save the server took) is left out, since the server keeps conversations a save omits.
  */
-export function workspaceSaveJson(state: AgentsWorkspaceState): string {
+export function workspaceSaveJson(
+  state: AgentsWorkspaceState,
+  confirmed: AgentsWorkspaceState["messages"] | null = null,
+): string {
   const retained = retainWorkspaceState(state);
   const messages: Record<
     string,
     ReadonlyArray<AgentsWorkspaceState["messages"][string][number]>
   > = {};
   for (const [conversationId, list] of Object.entries(retained.messages)) {
+    if (confirmed !== null && confirmed[conversationId] === state.messages[conversationId]) {
+      continue;
+    }
     messages[conversationId] =
       list.length > SAVED_MESSAGE_PAGE ? list.slice(-SAVED_MESSAGE_PAGE) : list;
   }

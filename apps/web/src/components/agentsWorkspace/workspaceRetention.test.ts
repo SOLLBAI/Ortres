@@ -73,4 +73,14 @@ describe("workspace retention", () => {
     expect(saved.messages["agent"]?.length).toBe(SAVED_MESSAGE_PAGE);
     expect(saved.messages["agent"]?.at(-1)?.id).toBe(`m${MESSAGE_RETENTION + 5}`);
   });
+
+  it("leaves out conversations the server already took in the last confirmed save", () => {
+    const current = state();
+    const other = [{ id: "o1", role: "user" as const, text: "x", at: AT }];
+    const withOther = { ...current, messages: { ...current.messages, other } };
+    const saved = JSON.parse(workspaceSaveJson(withOther, { agent: current.messages.agent! })) as {
+      messages: Record<string, unknown>;
+    };
+    expect(Object.keys(saved.messages)).toEqual(["other"]);
+  });
 });

@@ -59,6 +59,10 @@ export function HostedBrowserWebview(props: {
   readonly tabId: string;
   readonly runtimeTabId: string;
   readonly initialUrl: string | null;
+  /** Unmounts the `<webview>`, ending its guest process, while the tab keeps its state. */
+  readonly asleep?: boolean;
+  /** The page a woken tab reloads. */
+  readonly resumeUrl?: string | null;
   readonly viewport: PreviewViewportSetting;
   readonly pictureInPicture: boolean;
   /** Fixed for the tab lifetime; Electron reads partition before guest attachment. */
@@ -75,6 +79,8 @@ export function HostedBrowserWebview(props: {
     tabId,
     runtimeTabId,
     initialUrl,
+    asleep = false,
+    resumeUrl = null,
     viewport,
     pictureInPicture,
     zoomFactor,
@@ -143,6 +149,15 @@ export function HostedBrowserWebview(props: {
 
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
+  // Going to sleep picks the page to reload, so waking mounts a fresh webview there.
+  const [sleptAs, setSleptAs] = useState(asleep);
+  if (sleptAs !== asleep) {
+    setSleptAs(asleep);
+    if (asleep) {
+      setRecoverySrc(resumeUrl ?? initialUrl ?? initialSrc);
+      setWebviewGeneration((generation) => generation + 1);
+    }
+  }
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
   const reportedShown = useEffectEvent(() => serverDriven && shown);
@@ -232,6 +247,8 @@ export function HostedBrowserWebview(props: {
     runtimeTabId,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, so the listeners attach to the new element.
     webviewGeneration,
+    // Sleep removes the element and waking mounts a new one, so the listeners follow it.
+    asleep,
   ]);
 
   const lastRect = presentation.rect;
@@ -340,7 +357,7 @@ export function HostedBrowserWebview(props: {
     };
   }, [clientSettingsHydrated, fullDetail, runtimeTabId, serverDriven]);
 
-  if (!clientSettingsHydrated || !config) return null;
+  if (!clientSettingsHydrated || !config || asleep) return null;
 
   // This fixed wrapper sits outside the right panel shell, so it takes thumb presses itself.
   const navigateThumb = (direction: "back" | "forward") => {

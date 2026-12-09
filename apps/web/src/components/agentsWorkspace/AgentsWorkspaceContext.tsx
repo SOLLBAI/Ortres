@@ -1,20 +1,26 @@
 /* oxlint-disable t3code/no-manual-memo -- Conversation selection derives from live workspace state. */
 import { useNavigate } from "@tanstack/react-router";
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import type { ServerProvider } from "@t3tools/contracts";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 
 import { getAppModelOptionsForInstance } from "~/modelSelection";
 import { useProjects } from "~/state/entities";
-import { useEnvironmentQuery } from "~/state/query";
-import { vcsEnvironment } from "~/state/vcs";
 import { isProviderInstancePickerVisible, providerInstanceEntriesFor } from "~/providerInstances";
 import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
-import { GroupSessionWatchers } from "./GroupSessionWatchers";
 import type { ProviderOption } from "./agentForm";
+import { agentsWorkspaceProjectKey } from "./agentsProjectSelection";
+import { teamRuntimeRegistry, type TeamWorkspace } from "./teamRuntimeRegistry";
 import type { WorkspaceAgent, WorkspaceGroup } from "./types";
-import { useAgentsWorkspace } from "./useAgentsWorkspace";
 import { teamLeader, teamMembers } from "./workspaceChat";
 import { resolveWorkspaceConversation } from "./workspaceConversation";
 
@@ -27,7 +33,7 @@ export interface WorkspaceConversation {
 
 interface AgentsWorkspaceContextValue {
   readonly project: WorkspaceProject;
-  readonly workspace: ReturnType<typeof useAgentsWorkspace>;
+  readonly workspace: TeamWorkspace;
   readonly providerOptions: ReadonlyArray<ProviderOption>;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly marketplace: ReturnType<typeof useMarketplaceCatalog>;
@@ -48,51 +54,44 @@ export function useAgentsWorkspaceContext(): AgentsWorkspaceContextValue {
   return value;
 }
 
-export function AgentsWorkspaceProvider({
-  project,
-  providers,
-  settings,
-  requestedConversation = null,
-  children,
-}: {
+interface AgentsWorkspaceProviderProps {
   project: WorkspaceProject;
   providers: ReadonlyArray<ServerProvider>;
   settings: UnifiedSettings;
   requestedConversation?: WorkspaceConversation | null;
   children: ReactNode;
-}) {
-  // Team sessions start in their own worktree only where Git can make one.
-  const gitStatus = useEnvironmentQuery(
-    vcsEnvironment.status({
-      environmentId: project.environmentId as never,
-      input: { cwd: project.workspaceRoot },
-    }),
+}
+
+/**
+ * The Agents page's view of its project's team. The team itself runs in the app-level
+ * TeamRuntimeHost, so leaving the page drops this view while the team keeps working.
+ */
+export function AgentsWorkspaceProvider(props: AgentsWorkspaceProviderProps) {
+  const projectKey = agentsWorkspaceProjectKey(props.project);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the app-level team runtime mounted
+  useEffect(() => teamRuntimeRegistry.retain(projectKey), [projectKey]);
+  const openConversationId = props.requestedConversation?.id ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the runtime which chat is on screen
+  useEffect(() => {
+    teamRuntimeRegistry.setOpenConversation(projectKey, openConversationId);
+    return () => teamRuntimeRegistry.setOpenConversation(projectKey, null);
+  }, [openConversationId, projectKey]);
+  const workspace = useSyncExternalStore(teamRuntimeRegistry.subscribe, () =>
+    teamRuntimeRegistry.workspace(projectKey),
   );
-  // Providers whose harness offers `/compact`, as the composer reads it.
-  const compactingInstances = useMemo(
-    () =>
-      new Set(
-        providerInstanceEntriesFor(providers, settings, project.id)
-          .filter((entry) =>
-            entry.snapshot.slashCommands.some((command) => command.name === "compact"),
-          )
-          .map((entry) => entry.instanceId as string),
-      ),
-    [providers, project.id, settings],
-  );
-  const canCompact = useCallback(
-    (instanceId: string) => compactingInstances.has(instanceId),
-    [compactingInstances],
-  );
-  const workspace = useAgentsWorkspace({
-    environmentId: project.environmentId,
-    projectId: project.id,
-    workspaceRoot: project.workspaceRoot,
-    isGitRepo: gitStatus.data?.isRepo === true,
-    gitStatusResolved: gitStatus.data !== null || gitStatus.failure !== null,
-    canCompact,
-    providers,
-  });
+  // The browser copy loads first; the starter team must not flash meanwhile.
+  if (workspace === null || !workspace.localReady) return null;
+  return <AgentsWorkspaceView {...props} workspace={workspace} />;
+}
+
+function AgentsWorkspaceView({
+  project,
+  providers,
+  settings,
+  requestedConversation = null,
+  children,
+  workspace,
+}: AgentsWorkspaceProviderProps & { readonly workspace: TeamWorkspace }) {
   const marketplace = useMarketplaceCatalog(project.environmentId);
 
   const providerOptions = useMemo(
@@ -191,34 +190,7 @@ export function AgentsWorkspaceProvider({
     ],
   );
 
-  const agentNames = useMemo(
-    () => new Map(workspace.state.agents.map((agent) => [agent.id, agent.name])),
-    [workspace.state.agents],
-  );
-
   return (
-    <AgentsWorkspaceContext.Provider value={value}>
-      <GroupSessionWatchers
-        environmentId={project.environmentId}
-        requests={workspace.state.groupRequests ?? []}
-        agentNames={agentNames}
-        onSettle={(requestId, outcome) => {
-          // Members a deputy's workflow adds get the first harness, like the Apply button does.
-          const harness = providerOptions[0];
-          workspace.settleGroupSessionRequest(
-            requestId,
-            outcome,
-            harness === undefined
-              ? null
-              : { id: harness.id, label: harness.label, model: harness.models[0]?.slug ?? "" },
-          );
-        }}
-        onClaim={workspace.claimGroupRequest}
-        onEarlyHandoffs={workspace.dispatchEarlyHandoffs}
-        onStartQueued={workspace.startQueuedTurn}
-        onCancelQueued={workspace.cancelQueuedTurn}
-      />
-      {children}
-    </AgentsWorkspaceContext.Provider>
+    <AgentsWorkspaceContext.Provider value={value}>{children}</AgentsWorkspaceContext.Provider>
   );
 }

@@ -309,6 +309,10 @@ export type DefaultAppearancePreference = typeof DefaultAppearancePreference.Typ
 
 export const DEFAULT_BROWSER_VIEWPORT: PreviewViewportSetting = FILL_PREVIEW_VIEWPORT;
 export const DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW = true;
+/** Minutes a hidden desktop browser tab stays live before its page sleeps; zero never sleeps it. */
+export const BrowserSleepAfterMinutes = Schema.Literals([0, 5, 10, 30, 60]);
+export type BrowserSleepAfterMinutes = typeof BrowserSleepAfterMinutes.Type;
+export const DEFAULT_BROWSER_SLEEP_AFTER_MINUTES: BrowserSleepAfterMinutes = 10;
 export {
   BROWSER_RECORDING_FRAME_RATES,
   BrowserRecordingFrameRate,
@@ -490,6 +494,10 @@ export const ClientSettingsSchema = Schema.Struct({
 
   browserAutoShowFloatingPreview: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW)),
+  ),
+
+  browserSleepAfterMinutes: BrowserSleepAfterMinutes.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_SLEEP_AFTER_MINUTES)),
   ),
 
   browserProfiles: Schema.Array(BrowserProfile).pipe(
@@ -2235,6 +2243,7 @@ export const ClientSettingsPatch = Schema.Struct({
   browserSearchEngine: Schema.optionalKey(BrowserSearchEngine),
   browserCustomSearchUrl: Schema.optionalKey(BrowserCustomSearchUrl),
   browserAutoShowFloatingPreview: Schema.optionalKey(Schema.Boolean),
+  browserSleepAfterMinutes: Schema.optionalKey(BrowserSleepAfterMinutes),
   browserProfiles: Schema.optionalKey(Schema.Array(BrowserProfile)),
   browserDefaultProfileId: Schema.optionalKey(BrowserProfileId),
   confirmQuit: Schema.optionalKey(QuitConfirmationMode),

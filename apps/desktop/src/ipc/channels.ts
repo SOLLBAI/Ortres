@@ -156,3 +156,5 @@ export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
 
 export const UNINSTALL_GET_PLAN_CHANNEL = "desktop:uninstall-get-plan";
 export const UNINSTALL_RUN_CHANNEL = "desktop:uninstall-run";
+export const GET_MEMORY_PRESSURE_CHANNEL = "desktop:get-memory-pressure";
+export const MEMORY_PRESSURE_CHANNEL = "desktop:memory-pressure";

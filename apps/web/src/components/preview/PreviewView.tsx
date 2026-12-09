@@ -85,6 +85,11 @@ import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
+import {
+  acquirePreviewTabViewer,
+  usePreviewTabAsleep,
+  wakePreviewTab,
+} from "~/browser/previewSleepStore";
 import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
@@ -219,6 +224,12 @@ export function PreviewView({
     ? previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId)
     : null;
   if (find !== null && find.tabId !== runtimeTabId) setFind(null);
+  const asleep = usePreviewTabAsleep(runtimeTabId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- counts this view as showing its tab, which wakes a sleeping page and keeps it awake
+  useEffect(() => {
+    if (!visible || runtimeTabId === null) return;
+    return acquirePreviewTabViewer(runtimeTabId);
+  }, [runtimeTabId, visible]);
   const recordingRuntimeTabId =
     tabId && runtimeTabId
       ? activeRecordingTabIds.has(runtimeTabId)
@@ -1175,6 +1186,15 @@ export function PreviewView({
             focusRequestId={find.requestId}
             onClose={closeFind}
           />
+        ) : null}
+        {asleep && runtimeTabId && !isServerTab && !showEmptyState ? (
+          <button
+            type="button"
+            className="absolute inset-0 z-10 flex cursor-pointer items-center justify-center bg-muted/40 p-8 text-center text-sm text-muted-foreground"
+            onClick={() => wakePreviewTab(runtimeTabId)}
+          >
+            <T>Sleeping. Click to reload.</T>
+          </button>
         ) : null}
         {navStatus._tag === "LoadFailed" && navStatus.download ? (
           <div className="absolute inset-0 z-10 bg-background">

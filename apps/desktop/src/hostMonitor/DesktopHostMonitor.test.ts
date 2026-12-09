@@ -127,6 +127,57 @@ describe("DesktopHostMonitor", () => {
   );
 });
 
+describe("DesktopHostMonitor memory pressure", () => {
+  const layerPower = Layer.succeed(
+    ElectronPowerMonitor.ElectronPowerMonitor,
+    ElectronPowerMonitor.ElectronPowerMonitor.of({
+      isOnBatteryPower: Effect.succeed(false),
+      getSystemIdleTime: Effect.succeed(0),
+      getSystemIdleState: () => Effect.succeed("active"),
+      getCurrentThermalState: Effect.succeed("nominal"),
+      onSimpleEvent: () => Effect.void,
+      onThermalStateChange: () => Effect.void,
+      onSpeedLimitChange: () => Effect.void,
+    }),
+  );
+  const layerShell = Layer.succeed(DesktopShellEnvironment.DesktopShellEnvironment, {
+    installIntoProcess: Effect.succeed(true),
+    awaitDiscovery: Effect.succeed(true),
+    awaitUserShellDiscovery: Effect.succeed(true),
+    discoveryFinished: Effect.succeed(true),
+    updates: Stream.empty,
+  });
+
+  it.effect("reports a critical level from an injected free-memory reading", () =>
+    Effect.gen(function* () {
+      const GiB = 1024 * 1024 * 1024;
+      const layer = Layer.effect(
+        DesktopHostMonitor.DesktopHostMonitor,
+        DesktopHostMonitor.make({
+          readSystemMemory: Effect.succeed({ freeBytes: 0.5 * GiB, totalBytes: 16 * GiB }),
+        }),
+      ).pipe(
+        Layer.provide(Layer.mergeAll(layerElectronApp([]), layerPower, layerHistory, layerShell)),
+      );
+      const scope = yield* Scope.make();
+      const context = yield* Layer.buildWithScope(layer, scope);
+      const monitor = Context.get(context, DesktopHostMonitor.DesktopHostMonitor);
+      const pressure = yield* monitor.memoryPressure.pipe(Stream.runHead);
+      assert.isTrue(Option.isSome(pressure));
+      if (Option.isSome(pressure)) {
+        assert.strictEqual(pressure.value.level, "critical");
+        assert.strictEqual(pressure.value.totalBytes, 16 * GiB);
+      }
+      const snapshot = yield* monitor.latest;
+      assert.isTrue(Option.isSome(snapshot));
+      if (Option.isSome(snapshot)) {
+        assert.strictEqual(snapshot.value.memoryPressure?.level, "critical");
+      }
+      yield* Scope.close(scope, Exit.void);
+    }),
+  );
+});
+
 describe("DesktopRendererHistory", () => {
   it.effect(
     "persists surface identity and memory through renderer replacement and destruction",

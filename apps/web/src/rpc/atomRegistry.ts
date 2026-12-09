@@ -1,8 +1,17 @@
 import { RegistryContext } from "@effect/atom-react";
+import { evictIdleAtoms } from "@t3tools/client-runtime/state/atom-retention";
 import { type Atom, AtomRegistry } from "effect/reactivity";
 import { createElement } from "react";
 
 export const appAtomRegistry = AtomRegistry.make();
+
+/**
+ * Turns every warm atom cold at once: data kept only for its idle TTL is dropped now and read
+ * again on next use. The hook point for a memory-pressure signal. Returns the count dropped.
+ */
+export function evictIdleAppAtoms(): number {
+  return evictIdleAtoms(appAtomRegistry);
+}
 
 export function AppAtomRegistryProvider({ children }: React.PropsWithChildren) {
   return createElement(RegistryContext.Provider, { value: appAtomRegistry }, children);

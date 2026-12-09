@@ -341,6 +341,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     getPlan: () => ipcRenderer.invoke(IpcChannels.UNINSTALL_GET_PLAN_CHANNEL),
     run: () => ipcRenderer.invoke(IpcChannels.UNINSTALL_RUN_CHANNEL),
   },
+  memoryPressure: {
+    get: () => ipcRenderer.invoke(IpcChannels.GET_MEMORY_PRESSURE_CHANNEL),
+    onChange: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, pressure: unknown) => {
+        if (typeof pressure !== "object" || pressure === null) return;
+        listener(pressure as Parameters<typeof listener>[0]);
+      };
+      ipcRenderer.on(IpcChannels.MEMORY_PRESSURE_CHANNEL, wrappedListener);
+      return () => {
+        ipcRenderer.removeListener(IpcChannels.MEMORY_PRESSURE_CHANNEL, wrappedListener);
+      };
+    },
+  },
   onUpdateState: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, state: unknown) => {
       if (typeof state !== "object" || state === null) return;

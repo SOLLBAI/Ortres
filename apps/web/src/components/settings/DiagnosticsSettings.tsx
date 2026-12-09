@@ -35,6 +35,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { formatDiagnosticsDuration } from "./DiagnosticsSettings.logic";
 import { ResourceMonitorDiagnostics } from "./ResourceMonitorDiagnostics";
+import { WarmDataDiagnostics } from "./WarmDataDiagnostics";
 import { formatCpuTime } from "./ResourceMonitorDiagnostics.logic";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -968,6 +969,8 @@ function DiagnosticsSettingsBody() {
           }
         />
       </SettingsSection>
+
+      <WarmDataDiagnostics />
     </SettingsPageContainer>
   );
 }

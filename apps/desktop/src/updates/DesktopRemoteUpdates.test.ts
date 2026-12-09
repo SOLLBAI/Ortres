@@ -54,6 +54,8 @@ function runRemoteUpdatesTest(
       const publisher = DesktopHostMonitor.DesktopHostMonitor.of({
         latest: Effect.succeedNone,
         changes: Stream.empty,
+        latestMemoryPressure: Effect.succeedNone,
+        memoryPressure: Stream.empty,
         encoded: Stream.empty,
         handleControlForSource: () => Effect.void,
         removeControlSource: () => Effect.void,

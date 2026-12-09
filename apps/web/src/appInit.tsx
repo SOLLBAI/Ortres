@@ -12,6 +12,7 @@ import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { glassOpacityCssValue } from "./glassAppearance";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
+import { startMemoryPressureWatch } from "./lib/memoryPressure";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { retainThreadOverlaysForThread } from "./components/chat/threadOverlayRetention";
@@ -319,6 +320,7 @@ export function startAppServices(): AppRouter {
   startModelPreferencesMigration();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();
+  if (isElectron) startMemoryPressureWatch();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
   installChatRouteCommands(router);
