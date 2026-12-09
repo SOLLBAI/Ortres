@@ -357,11 +357,11 @@ export function waitsForContinue(status: string, failure: RunFailure | undefined
 }
 
 /** What the asker hears when the user stops a member, which now waits for Continue or Dismiss. */
+export const HELD_STOP_NOTICE =
+  "[The user stopped this run; it waits for the user to press Continue or Dismiss. Do not restart it or hand its task to anyone else unless the user asks]";
+
 function heldStopReplyText(workSoFar: string): string {
-  return [
-    "[The user stopped this run; it waits for the user to press Continue or Dismiss. Do not restart it or hand its task to anyone else unless the user asks]",
-    `Work so far:\n${workSoFar.trim() || "(nothing yet)"}`,
-  ].join("\n");
+  return [HELD_STOP_NOTICE, `Work so far:\n${workSoFar.trim() || "(nothing yet)"}`].join("\n");
 }
 
 /**
@@ -413,7 +413,7 @@ export function holdInterruptedRequest(
     visibility: "group",
   };
   // A run the user stopped waits the same way; Dismiss ends it as stopped.
-  const { stopRequested: _stopped, ...waiting } = request;
+  const { stopRequested: _stopped, teamStop: _teamStop, ...waiting } = request;
   const held: WorkspaceGroupRequest = {
     ...waiting,
     interrupted: {

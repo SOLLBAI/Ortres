@@ -16,7 +16,12 @@ import {
   runQueueOps,
   type QueueOp,
 } from "./taskQueue";
-import { providerOutOfCapacity, releaseBackupModel, type RunFailure } from "./stoppedRecovery";
+import {
+  HELD_STOP_NOTICE,
+  providerOutOfCapacity,
+  releaseBackupModel,
+  type RunFailure,
+} from "./stoppedRecovery";
 import { retireSession } from "./retiredSessions";
 import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
 import { isGroupDeleted } from "./teamDeletion";
@@ -844,6 +849,10 @@ export function taskHeadline(title: string): string {
   return first.length > 100 ? `${first.slice(0, 99).trimEnd()}…` : first;
 }
 
+/** What an asker that already heard of a held stop hears when the user dismisses it. */
+const DISMISSED_STOP_NOTICE =
+  "[The user dismissed this stopped run; it will not continue. Do not restart it unless the user asks]";
+
 /** What an asker hears when the user stopped the member it asked, with the work so far. */
 function stoppedReplyText(workSoFar: string): string {
   return [
@@ -924,6 +933,7 @@ export function interruptedMembers(
 export function markStopRequested(
   state: AgentsWorkspaceState,
   requestId: string,
+  options: { readonly teamStop?: boolean } = {},
 ): AgentsWorkspaceState {
   const requests = state.groupRequests ?? [];
   if (!requests.some((request) => request.id === requestId && request.status === "running")) {
@@ -932,7 +942,13 @@ export function markStopRequested(
   return {
     ...state,
     groupRequests: requests.map((request) =>
-      request.id === requestId ? { ...request, stopRequested: true } : request,
+      request.id === requestId
+        ? {
+            ...request,
+            stopRequested: true,
+            ...(options.teamStop === true ? { teamStop: true } : {}),
+          }
+        : request,
     ),
   };
 }
@@ -1990,21 +2006,33 @@ export function settleGroupRequest(
     ...base,
     agents: base.agents.map((candidate) => {
       // A reply that only handed the work on is not an answer yet; the asker hears the real one.
-      // Told already when the stop held the run; Dismiss does not tell it twice.
-      if (
-        stoppedByUser &&
-        candidate.id === toldOfStop?.id &&
-        request.interrupted?.toldManager !== true
-      ) {
+      if (stoppedByUser && candidate.id === toldOfStop?.id) {
+        const stoppedReply = {
+          fromName: replier?.name ?? "",
+          text: stoppedReplyText(input.workSoFar ?? input.text),
+        };
+        const replies = candidate.pendingReplies ?? [];
+        if (request.interrupted?.toldManager !== true) {
+          return { ...candidate, pendingReplies: [...replies, stoppedReply] };
+        }
+        // Told when the stop held the run: the notice it has not read yet is replaced, so it
+        // hears the run is stopped once; one it already read gets a short update.
+        const unread = replies.findIndex(
+          (reply) =>
+            reply.fromName === stoppedReply.fromName && reply.text.startsWith(HELD_STOP_NOTICE),
+        );
         return {
           ...candidate,
-          pendingReplies: [
-            ...(candidate.pendingReplies ?? []),
-            {
-              fromName: replier?.name ?? "",
-              text: stoppedReplyText(input.workSoFar ?? input.text),
-            },
-          ],
+          pendingReplies:
+            unread === -1
+              ? [
+                  ...replies,
+                  {
+                    fromName: stoppedReply.fromName,
+                    text: DISMISSED_STOP_NOTICE,
+                  },
+                ]
+              : replies.map((reply, index) => (index === unread ? stoppedReply : reply)),
         };
       }
       if (candidate.id === askedBy && input.succeeded && assigned.length === 0 && !silent) {

@@ -279,3 +279,108 @@ it("a change is seen at once by the next action, before any render", async () =>
     input: { threadId: "thread-member" },
   });
 });
+
+/** The team with the member (and the manager, for Stop all) running a request each. */
+async function withRunningTeam(projectId: string) {
+  mock.interruptTurn.mockReset();
+  mock.interruptTurn.mockResolvedValue({ _tag: "Success", value: undefined });
+  const request = (agentId: string) => ({
+    id: `req-${agentId}`,
+    groupId: "team",
+    agentId,
+    messageId: `req-${agentId}`,
+    text: "work",
+    status: "running",
+    createdAt: AT,
+    threadId: `thread-${agentId}`,
+    turnMessageId: `turn-${agentId}`,
+  });
+  const state = {
+    ...workspace("Task", AT),
+    tasks: [],
+    agents: [
+      { ...manager, threadId: "thread-manager" },
+      { ...member, threadId: "thread-member" },
+    ],
+    groupRequests: [request("manager"), request("member")],
+  };
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: { state: JSON.stringify(state), olderMessages: [] },
+  });
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
+  function Probe({ onApi }: { onApi: (api: ReturnType<typeof useAgentsWorkspace>) => void }) {
+    const api = useAgentsWorkspace({
+      environmentId: "env",
+      projectId,
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    useEffect(() => onApi(api));
+    return null;
+  }
+  const screen = await render(
+    <Probe
+      onApi={(api) => {
+        probe.api = api;
+      }}
+    />,
+  );
+  await vi.waitFor(() => expect(probe.api?.state.groupRequests?.length).toBe(2));
+  const api = () => probe.api!;
+  const requestOf = (agentId: string) =>
+    (api().state.groupRequests ?? []).find((candidate) => candidate.agentId === agentId);
+  const repliesTo = (agentId: string) =>
+    api().state.agents.find((agent) => agent.id === agentId)?.pendingReplies ?? [];
+  const interrupted = (agentId: string) =>
+    api().settleGroupSessionRequest(`req-${agentId}`, {
+      succeeded: false,
+      text: "",
+      workSoFar: `${agentId} half done`,
+      status: "interrupted",
+      turnMessageId: `turn-${agentId}`,
+    });
+  return { screen, api, requestOf, repliesTo, interrupted };
+}
+
+it("one member's Stop ends its run as stopped and tells the manager, with no Continue", async () => {
+  const team = await withRunningTeam("project-stop-one");
+  await using _screen = team.screen;
+  await team.api().stopGroupRequest("req-member");
+  team.interrupted("member");
+  await vi.waitFor(() => expect(team.requestOf("member")?.status).not.toBe("running"));
+  expect(team.requestOf("member")?.interrupted).toBeUndefined();
+  const replies = team.repliesTo("manager");
+  expect(replies).toHaveLength(1);
+  expect(replies[0]?.text).toContain("The user stopped this run before it finished");
+  expect(replies[0]?.text).toContain("member half done");
+});
+
+it("Stop all holds runs for Continue, and the user's next message clears them", async () => {
+  const team = await withRunningTeam("project-stop-all");
+  await using _screen = team.screen;
+  team.api().stopTeam("team");
+  await vi.waitFor(() => expect(mock.interruptTurn).toHaveBeenCalledTimes(2));
+  team.interrupted("member");
+  team.interrupted("manager");
+  await vi.waitFor(() => expect(team.requestOf("member")?.interrupted).toBeDefined());
+  expect(team.requestOf("manager")?.interrupted).toBeDefined();
+  // The manager hears of the stop at once, so it does not count on the member.
+  expect(team.repliesTo("manager").map((reply) => reply.text.split("\n")[0])).toEqual([
+    "[The user stopped this run; it waits for the user to press Continue or Dismiss. Do not restart it or hand its task to anyone else unless the user asks]",
+  ]);
+
+  mock.startTurn.mockReset();
+  mock.startTurn.mockResolvedValue({ _tag: "Success", value: undefined });
+  team.api().queueGroupMessage({ groupId: "team", agentId: "manager", text: "go on" });
+  await vi.waitFor(() => expect(team.requestOf("member")?.status).not.toBe("running"));
+  // Told once, in the manager's next turn: the unread held notice became the stopped reply.
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalled());
+  const turn = mock.startTurn.mock.calls[0]?.[0] as { input: { message: { text: string } } };
+  const text = turn.input.message.text;
+  expect(text).toContain("go on");
+  expect(text.split("The user stopped this run before it finished")).toHaveLength(2);
+  expect(text).toContain("member half done");
+  expect(text).not.toContain("waits for the user to press Continue or Dismiss");
+});
