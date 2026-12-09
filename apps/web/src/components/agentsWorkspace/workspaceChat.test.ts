@@ -246,6 +246,38 @@ describe("teamSessions", () => {
     expect(sessions[3]?.threadId).toBe("thread-docs");
   });
 
+  it("shows each member's role and puts the manager first with its badge", () => {
+    const manager = {
+      ...createAgent({ name: "Kilo Code 8", role: "Project Manager" }),
+      status: "idle" as const,
+    };
+    const writer = {
+      ...createAgent({ name: "Kilo Code 2", role: "Content writer" }),
+      status: "running" as const,
+    };
+    const sessions = teamSessions([writer, manager], [], (agent) => agent.model, {
+      deputyId: manager.id,
+      leaderId: manager.id,
+      ownerIsUser: true,
+    });
+
+    expect(sessions.map((session) => session.name)).toEqual(["Kilo Code 8", "Kilo Code 2"]);
+    expect(sessions[0]).toMatchObject({ role: "Project Manager", badge: "manager" });
+    expect(sessions[1]).toMatchObject({ role: "Content writer", badge: null });
+  });
+
+  it("badges the AI leader when the user does not lead the team", () => {
+    const leader = createAgent({ name: "Kilo Code 8", role: "Project Manager" });
+    const member = createAgent({ name: "Kilo Code 2", role: "Reviewer" });
+    const [first] = teamSessions([member, leader], [], (agent) => agent.model, {
+      deputyId: null,
+      leaderId: leader.id,
+      ownerIsUser: false,
+    });
+
+    expect(first).toMatchObject({ name: "Kilo Code 8", badge: "leader" });
+  });
+
   it("shows the provider's name, not a stale harness label", () => {
     const cline = {
       ...createAgent({

@@ -1,5 +1,8 @@
 import { msg } from "gt-react";
 
+/** The role badge a team member carries: the AI manager, or the leader of a team you don't own. */
+export type TeamMemberBadge = "manager" | "leader";
+
 export type AgentStatus =
   | "idle"
   | "planning"

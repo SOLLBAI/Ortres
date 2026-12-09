@@ -22,6 +22,8 @@ function session(
     color: "#5b8cff",
     runtime: "Codex Â· gpt-5",
     status: "running",
+    role: "Engineer",
+    badge: null,
     taskTitle: "API login",
     progress: 60,
     startedAt,
@@ -150,6 +152,43 @@ it("lists each group's running sessions underneath it and opens one on click", a
   await expect
     .element(screen.getByRole("button", { name: /Frontend has no session yet/ }))
     .toHaveAttribute("aria-disabled", "true");
+});
+
+it("shows a member's role and the manager badge in the team's session list", async () => {
+  await using screen = await render(
+    list([
+      groupRow({
+        key: "group:dev",
+        id: "dev",
+        name: "Development Team",
+        sessions: [
+          session({
+            agentId: "manager",
+            name: "Kilo Code 8",
+            threadId: "thread-manager",
+            role: "Project Manager",
+            badge: "manager",
+            runtime: "Cursor · composer",
+            taskTitle: "Coordinate the team",
+          }),
+          session({
+            agentId: "writer",
+            name: "Kilo Code 2",
+            role: "Content writer",
+            taskTitle: "Fix GitHub issue #46 trên SOLLBAI",
+          }),
+        ],
+      }),
+    ]),
+  );
+
+  const text = screen.container.textContent ?? "";
+  expect(text).toContain("Manager");
+  expect(text).toContain("Content writer");
+  expect(text).toContain("Fix GitHub issue #46 trên SOLLBAI");
+
+  await userEvent.hover(screen.getByRole("button", { name: "View Kilo Code 8's session" }));
+  await expect.element(page.getByText("Cursor · composer")).toBeVisible();
 });
 
 it("collapses and reopens the nested session list", async () => {

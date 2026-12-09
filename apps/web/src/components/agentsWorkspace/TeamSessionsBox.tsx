@@ -10,7 +10,9 @@ import { readLocalApi } from "~/localApi";
 import { useQuietThreadShell } from "~/state/entities";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentAvatar } from "./WorkspaceChrome";
+import { MemberRoleBadge } from "./MemberRoleBadge";
 import { cancelLongPress, consumeLongPress, startLongPress } from "./longPressContextMenu";
 import { formatElapsed, type TeamSession } from "./workspaceChat";
 
@@ -156,74 +158,99 @@ function SessionRow({
 
   return (
     <li className="group/session flex items-center gap-1 px-1">
-      <button
-        type="button"
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-accent/60 aria-disabled:text-muted-foreground"
-        aria-label={
-          session.threadId === null
-            ? gt("{name} has no session yet", { name: session.name })
-            : gt("View {name}'s session", { name: session.name })
-        }
-        aria-disabled={session.threadId === null}
-        onClick={(event) => {
-          if (consumeLongPress(event.currentTarget)) {
-            event.preventDefault();
-            return;
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-accent/60 aria-disabled:text-muted-foreground"
+              aria-label={
+                session.threadId === null
+                  ? gt("{name} has no session yet", { name: session.name })
+                  : gt("View {name}'s session", { name: session.name })
+              }
+              aria-disabled={session.threadId === null}
+              onClick={(event) => {
+                if (consumeLongPress(event.currentTarget)) {
+                  event.preventDefault();
+                  return;
+                }
+                // A member without a session has nothing to view; its menu still edits or removes it.
+                if (session.threadId === null) return;
+                onOpen(session.agentId);
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                void openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+              }}
+              onKeyDown={openContextMenuFromKeyboard}
+              onPointerDown={(event) =>
+                startLongPress(event, (position) => {
+                  void openMenu(position, "mouse");
+                })
+              }
+              onPointerUp={cancelLongPress}
+              onPointerCancel={cancelLongPress}
+              onPointerLeave={cancelLongPress}
+            />
           }
-          // A member without a session has nothing to view; its menu still edits or removes it.
-          if (session.threadId === null) return;
-          onOpen(session.agentId);
-        }}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          void openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
-        }}
-        onKeyDown={openContextMenuFromKeyboard}
-        onPointerDown={(event) =>
-          startLongPress(event, (position) => {
-            void openMenu(position, "mouse");
-          })
-        }
-        onPointerUp={cancelLongPress}
-        onPointerCancel={cancelLongPress}
-        onPointerLeave={cancelLongPress}
-      >
-        <span
-          aria-hidden
-          data-activity={activity}
-          className={cn("size-1.5 shrink-0 rounded-full", ACTIVITY_DOT[activity])}
-        />
-        <AgentAvatar name={session.name} color={session.color} avatar={session.avatar} size="sm" />
-        <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-baseline gap-1">
-            {/* The name keeps its room; the long harness · model line is what gets cut. */}
-            <span
-              className={cn(
-                "max-w-[65%] shrink-0 truncate text-3xs font-medium",
-                activity === "running" && "text-success-foreground",
-              )}
-            >
-              {session.name}
-            </span>
-            <span className="min-w-0 truncate text-4xs text-muted-foreground">
-              {session.runtime}
-            </span>
-          </span>
+        >
           <span
-            className={cn(
-              "block truncate text-4xs",
-              activity === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
-            )}
-          >
-            {detail}
+            aria-hidden
+            data-activity={activity}
+            className={cn("size-1.5 shrink-0 rounded-full", ACTIVITY_DOT[activity])}
+          />
+          <AgentAvatar
+            name={session.name}
+            color={session.color}
+            avatar={session.avatar}
+            size="sm"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-1">
+              <span
+                className={cn(
+                  "max-w-[60%] shrink-0 truncate text-3xs font-medium",
+                  activity === "running" && "text-success-foreground",
+                )}
+              >
+                {session.name}
+              </span>
+              {session.badge === null ? null : <MemberRoleBadge badge={session.badge} />}
+            </span>
+            <span className="mt-0.5 flex min-w-0 items-center gap-1 text-4xs">
+              {session.role === "" ? null : (
+                <>
+                  <span className="max-w-[40%] shrink-0 truncate font-medium text-muted-foreground">
+                    {session.role}
+                  </span>
+                  <span className="shrink-0 text-muted-foreground">·</span>
+                </>
+              )}
+              <span
+                className={cn(
+                  "min-w-0 truncate",
+                  activity === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
+                )}
+              >
+                {detail}
+              </span>
+            </span>
           </span>
-        </span>
-        {activity === "running" && session.startedAt !== null ? (
-          <span className="shrink-0 text-4xs tabular-nums text-muted-foreground">
-            {formatElapsed(session.startedAt, now)}
+          {activity === "running" && session.startedAt !== null ? (
+            <span className="shrink-0 text-4xs tabular-nums text-muted-foreground">
+              {formatElapsed(session.startedAt, now)}
+            </span>
+          ) : null}
+        </TooltipTrigger>
+        <TooltipPopup side="bottom" align="start" className="max-w-56">
+          <span className="grid gap-0.5 text-3xs">
+            {session.role === "" ? null : <span className="font-medium">{session.role}</span>}
+            <span className="text-muted-foreground">{session.runtime}</span>
+            {session.taskTitle === null ? null : <span>{session.taskTitle}</span>}
           </span>
-        ) : null}
-      </button>
+        </TooltipPopup>
+      </Tooltip>
       {pausable ? (
         <Button
           aria-label={
