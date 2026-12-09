@@ -290,6 +290,8 @@ export interface WorkspaceGroupRequest {
   };
   /** The user pressed Stop: the run ends as stopped, without continuing or a take-over. */
   readonly stopRequested?: boolean;
+  /** The stop came from Stop all: the run waits for Continue instead of ending as stopped. */
+  readonly teamStop?: boolean;
   /** team_handoff tool items already dispatched early, by item key (see dispatchEarlyHandoffs). */
   readonly dispatchedHandoffs?: ReadonlyArray<string>;
   /** The manager ended this run with team_cancel; it settles without waiting for Continue. */
@@ -311,6 +313,8 @@ export interface WorkspaceGroupRequest {
     readonly status: string;
     readonly workSoFar: string;
     readonly worktree?: { readonly path: string; readonly branch: string | null };
+    /** The user stopped it and its asker (or the manager) was told then, not only on Dismiss. */
+    readonly toldManager?: boolean;
   };
 }
 

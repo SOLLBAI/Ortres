@@ -1,3 +1,4 @@
+import { decodeOptions } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -470,6 +471,50 @@ describe("a member the user stopped", () => {
     });
     expect(held.groupRequests?.[0]?.stopRequested).toBeUndefined();
     expect(interruptedMembers(held, team).map((member) => member.requestId)).toEqual(["req"]);
+  });
+
+  it("tells the manager at once, so it does not count on the stopped member", () => {
+    const lead = { ...worker, id: "lead", name: "Lead" } as WorkspaceAgent;
+    const base = stateWith({ stopRequested: true });
+    const held = holdInterruptedRequest(
+      { ...base, agents: [...base.agents, lead] },
+      {
+        requestId: "req",
+        status: "interrupted",
+        workSoFar: "x = 2",
+        worktree: undefined,
+        at: AT,
+        newId: ids(),
+      },
+    );
+    const told = held.agents.find((agent) => agent.id === "lead");
+    expect(told?.pendingReplies).toHaveLength(1);
+    expect(told?.pendingReplies?.[0]?.fromName).toBe("3");
+    expect(told?.pendingReplies?.[0]?.text).toContain("The user stopped this run");
+    expect(told?.pendingReplies?.[0]?.text).toContain("x = 2");
+    expect(held.groupRequests?.[0]?.interrupted?.toldManager).toBe(true);
+    const note = decodeOptions(held.messages.team?.at(-1)?.text ?? "") as {
+      manager?: string;
+    } | null;
+    expect(note?.manager).toBe("Lead");
+  });
+
+  it("does not tell the manager when the app, not the user, cut the run short", () => {
+    const lead = { ...worker, id: "lead", name: "Lead" } as WorkspaceAgent;
+    const base = stateWith({});
+    const held = holdInterruptedRequest(
+      { ...base, agents: [...base.agents, lead] },
+      {
+        requestId: "req",
+        status: "interrupted",
+        workSoFar: "",
+        worktree: undefined,
+        at: AT,
+        newId: ids(),
+      },
+    );
+    expect(held.agents.find((agent) => agent.id === "lead")?.pendingReplies).toBeUndefined();
+    expect(held.groupRequests?.[0]?.interrupted?.toldManager).toBeUndefined();
   });
 });
 

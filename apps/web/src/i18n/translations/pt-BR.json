@@ -13935,5 +13935,7 @@
   "16cd30e7ce402614": "@{name} não recebeu {task}: a sessão não pôde iniciar. Entregue a tarefa de novo.",
   "3f389fdfab354039": "A sessão não pôde iniciar.",
   "2bba3cf170113d59": "Para parar só @{name}, escolha abaixo: os membros a quem ele já passou trabalho continuam trabalhando.",
-  "496653f87f8a0bbc": "Parar só @{name}"
+  "496653f87f8a0bbc": "Parar só @{name}",
+  "e992d853124eddd4": "Você parou @{name}; pressione Continuar para retomar.",
+  "d8f5964364eb2adc": "Você parou @{name}; @{manager} foi avisado. Pressione Continuar para retomar."
 }

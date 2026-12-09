@@ -167,6 +167,8 @@ export function applyQueueOps(
     readonly depth: number;
     /** The team's hand-off limit; new work past it is refused like a deep hand-off. */
     readonly handoffLimit?: number;
+    /** Tasks whose runs were stopped (by the user or this turn's cancels): not work in progress. */
+    readonly stoppedTaskIds?: ReadonlySet<string>;
   },
 ): { readonly tasks: ReadonlyArray<WorkspaceTask>; readonly notes: ReadonlyArray<string> } {
   const members = state.agents.filter(
@@ -214,7 +216,11 @@ export function applyQueueOps(
         continue;
       }
       // Work a member already runs, or that waits under another key, would be done twice.
-      const owner = runningWorkOwner(tasks, members, op.task);
+      const owner = runningWorkOwner(
+        tasks.filter((task) => input.stoppedTaskIds?.has(task.id) !== true),
+        members,
+        op.task,
+      );
       if (owner !== undefined) {
         notes.push(
           msg("Not queued: @{name} is already working on {key}. One member per task.", {

@@ -468,7 +468,7 @@ const cancel = Effect.fn("team.cancel")(function* (input: {
   if (refusal !== null) return yield* invalid(refusal);
   const names = input.members.join(", ");
   return {
-    message: `${names}: the run ends when your turn ends, and the group is told why. Their work stops where it is; they are free from your next turn, so hand the work out again then if it still needs doing.`,
+    message: `${names}: their sessions are interrupted when your turn ends, and the group is told why. Their tasks become stopped with the work so far kept. Tasks you queue this turn for that work are not refused as running, and start once each member is free.`,
   };
 });
 
