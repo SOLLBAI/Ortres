@@ -20,6 +20,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
+import { acquirePreviewTabViewer } from "~/browser/previewSleepStore";
 import {
   findActiveBrowserRecordingRuntimeTabId,
   useActiveBrowserRecordingTabIds,
@@ -226,6 +227,8 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
   const { serverEpoch, snapshot, desktopOverlay, serverTab, sourceSize } =
     useBrowserMiniPlayerSource(threadRef, tabId);
   const runtimeTabId = previewRuntimeTabId(threadRef, serverEpoch, tabId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the floating player shows its tab, which wakes a sleeping page and keeps it awake
+  useEffect(() => acquirePreviewTabViewer(runtimeTabId), [runtimeTabId]);
   const recordingTabIds = useActiveBrowserRecordingTabIds();
   const recording =
     recordingTabIds.has(runtimeTabId) ||

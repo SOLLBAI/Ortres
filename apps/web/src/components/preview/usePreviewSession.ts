@@ -15,6 +15,8 @@ import {
   reconcilePreviewServerSessions,
 } from "~/previewStateStore";
 import { isElectron } from "~/env";
+import { wakePreviewTab } from "~/browser/previewSleepStore";
+import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { previewEnvironment } from "~/state/preview";
 
 class PreviewSessionThreadKeyParseError extends Schema.TaggedError<PreviewSessionThreadKeyParseError>()(
@@ -64,6 +66,11 @@ const previewSessionSyncAtom = Atom.family((threadKey: string) => {
         return;
       }
       applyPreviewServerEvent(threadRef, result.value);
+      // The server repeats this for a tab it needs back, such as one an agent drives again.
+      const event = result.value;
+      if (isElectron && event.type === "resized" && event.snapshot.runtime === "server") {
+        wakePreviewTab(previewRuntimeTabId(threadRef, event.serverEpoch, event.snapshot.tabId));
+      }
     };
 
     get.addFinalizer(() => {

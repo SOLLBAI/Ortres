@@ -16,6 +16,8 @@ import {
   BROWSER_PROFILE_NAME_MAX_LENGTH,
   BROWSER_RECORDING_FRAME_RATES,
   DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
+  DEFAULT_BROWSER_SLEEP_AFTER_MINUTES,
+  type BrowserSleepAfterMinutes,
   DEFAULT_BROWSER_PROFILE_ID,
   DEFAULT_BROWSER_LINK_TARGET,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
@@ -172,6 +174,15 @@ const APPEARANCE_LABELS: Readonly<Record<PreviewAppearancePreference, string>> =
   light: msg("Light", { $context: "appearance" }),
   dark: msg("Dark", { $context: "appearance" }),
 };
+
+const SLEEP_AFTER_LABELS: Readonly<Record<BrowserSleepAfterMinutes, string>> = {
+  0: msg("Never"),
+  5: msg("After 5 minutes"),
+  10: msg("After 10 minutes"),
+  30: msg("After 30 minutes"),
+  60: msg("After 1 hour"),
+};
+const SLEEP_AFTER_OPTIONS: ReadonlyArray<BrowserSleepAfterMinutes> = [5, 10, 30, 60, 0];
 
 const zoomLabel = (zoomFactor: number) => `${Math.round(zoomFactor * 100)}%`;
 
@@ -1180,6 +1191,55 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
   );
 }
 
+function BrowserSleepSetting({ disabled }: { readonly disabled: boolean }) {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const sleepAfter = useClientSettings((settings) => settings.browserSleepAfterMinutes);
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsRow
+      {...searchableSetting("browser-sleep-after")}
+      devicePreference
+      description={gt(
+        "Hidden browser tabs stop their page to save memory and reload it when shown again. Tabs playing audio, recording or being driven stay awake.",
+      )}
+      resetAction={
+        !disabled && sleepAfter !== DEFAULT_BROWSER_SLEEP_AFTER_MINUTES ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset sleeping tabs to default")}
+            onClick={() =>
+              updateSettings({ browserSleepAfterMinutes: DEFAULT_BROWSER_SLEEP_AFTER_MINUTES })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          disabled={disabled}
+          value={String(sleepAfter)}
+          onValueChange={(value) => {
+            const next = SLEEP_AFTER_OPTIONS.find((option) => String(option) === value);
+            if (next !== undefined) updateSettings({ browserSleepAfterMinutes: next });
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Sleep hidden tabs")}>
+            <SelectValue>{m(SLEEP_AFTER_LABELS[sleepAfter])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {SLEEP_AFTER_OPTIONS.map((option) => (
+              <SelectItem hideIndicator key={option} value={String(option)}>
+                {m(SLEEP_AFTER_LABELS[option])}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
 function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1701,6 +1761,7 @@ export function BrowserSettingsPanel() {
           <BrowserProfilesSetting disabled={desktopOnly} />
           <BrowserLinkTargetSetting disabled={desktopOnly} />
           <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
+          <BrowserSleepSetting disabled={desktopOnly} />
         </SettingsUnavailableGroup>
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}
         <BrowserSearchEngineSetting />
