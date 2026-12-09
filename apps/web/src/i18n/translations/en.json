@@ -13946,5 +13946,6 @@
   "2bba3cf170113d59": "To stop only @{name}, pick it below: the members it already handed work to keep working.",
   "496653f87f8a0bbc": "Stop only @{name}",
   "e992d853124eddd4": "You stopped @{name}; press Continue to pick it up.",
-  "d8f5964364eb2adc": "You stopped @{name}; @{manager} was told. Press Continue to pick it up."
+  "d8f5964364eb2adc": "You stopped @{name}; @{manager} was told. Press Continue to pick it up.",
+  "afa183bafc99fde5": "Not handed out: the team refused @{from}'s hand-off to {names}. {reason}"
 }

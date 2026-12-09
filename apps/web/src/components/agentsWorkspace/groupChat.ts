@@ -441,6 +441,8 @@ function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonl
 export interface TeamHandoff {
   readonly to: string;
   readonly task: string;
+  /** Why the server refused it, when it did ("Kilo Code 9 is already working on …"). */
+  readonly reason?: string;
 }
 
 /** The tool calls first, then any lines of a hand-off block (for harnesses without the tool). */
@@ -1065,6 +1067,8 @@ export interface SessionTurnView {
     readonly status?: string;
     readonly toolName?: string | null;
     readonly input?: unknown;
+    /** A tool's compacted output: a refused team call keeps its `refusal` text. */
+    readonly output?: unknown;
     /** A command's text, for a command_execution item. */
     readonly title?: string | null;
     /** The provider error, for an error item (other items use the name differently). */
@@ -1267,6 +1271,53 @@ export interface HandoffCall {
   readonly key: string;
   readonly status: string | undefined;
   readonly handoffs: ReadonlyArray<TeamHandoff>;
+  /** Why the server refused the call, from its "Not sent: …" answer. */
+  readonly reason?: string;
+}
+
+/**
+ * One note per refusal reason, naming who did not get the hand-off and, when the server said,
+ * why. A refusal without a reason keeps the plain note.
+ */
+function refusedHandoffNotes(
+  from: string,
+  refused: ReadonlyArray<TeamHandoff>,
+): ReadonlyArray<string> {
+  const byReason = new Map<string, Set<string>>();
+  for (const handoff of refused) {
+    const names = byReason.get(handoff.reason ?? "") ?? new Set<string>();
+    names.add(`@${handoff.to.trim().replace(/^@/, "")}`);
+    byReason.set(handoff.reason ?? "", names);
+  }
+  return [...byReason].map(([reason, names]) =>
+    reason === ""
+      ? msg(
+          "Not handed out: the team refused @{from}'s hand-off to {names}, so they did not get it.",
+          { from, names: [...names].join(", ") },
+        )
+      : msg("Not handed out: the team refused @{from}'s hand-off to {names}. {reason}", {
+          from,
+          names: [...names].join(", "),
+          reason,
+        }),
+  );
+}
+
+/** The first sentence of a refusal, without its "Not sent:" prefix and the advice after it. */
+export function handoffRefusalReason(output: unknown): string | undefined {
+  const refusal = (output as { readonly refusal?: unknown } | null | undefined)?.refusal;
+  if (typeof refusal !== "string") return undefined;
+  const body = refusal.replace(/^Not sent:\s*/u, "");
+  const reason = body.split(/\s+Nothing was handed out\b/u)[0]?.trim() ?? "";
+  return reason === "" ? undefined : reason;
+}
+
+/** A refused call's hand-offs, each carrying the call's reason. */
+function refusedWithReason(call: HandoffCall): ReadonlyArray<TeamHandoff> {
+  const reason = call.reason;
+  return reason === undefined
+    ? call.handoffs
+    : call.handoffs.map((handoff) => ({ ...handoff, reason }));
 }
 
 function handoffCallsForRun(view: SessionTurnView, runId: string): ReadonlyArray<HandoffCall> {
@@ -1281,7 +1332,8 @@ function handoffCallsForRun(view: SessionTurnView, runId: string): ReadonlyArray
     // Older projections have no item id; the ordinal still tells one call from the next.
     const key =
       item.id ?? `${runId}:${item.ordinal ?? 0}:${handoffs.map((next) => next.to).join(",")}`;
-    return [{ key, status: item.status, handoffs }];
+    const reason = item.status === "failed" ? handoffRefusalReason(item.output) : undefined;
+    return [{ key, status: item.status, handoffs, ...(reason === undefined ? {} : { reason }) }];
   });
 }
 
@@ -1311,7 +1363,7 @@ export function undispatchedRefused(
 ): ReadonlyArray<TeamHandoff> {
   return calls
     .filter((call) => call.status === "failed" && !dispatched.has(call.key))
-    .flatMap((call) => call.handoffs);
+    .flatMap(refusedWithReason);
 }
 
 /**
@@ -1328,7 +1380,7 @@ function runHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHa
 function runRefusedHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
   return handoffCallsForRun(view, runId)
     .filter((call) => call.status === "failed")
-    .flatMap((call) => call.handoffs);
+    .flatMap(refusedWithReason);
 }
 
 // A fenced block the team acts on: hand-offs (tasks) and workflows (mermaid).
@@ -1748,24 +1800,11 @@ export function settleGroupRequest(
         op.task.trim() === handoff.task.trim() ||
         (op.to ?? []).some((name) => plainName(name) === plainName(handoff.to)),
     );
-  const refusedNames = [
-    ...new Set(
-      (input.refusedHandoffs ?? [])
-        .filter((handoff) => !wasQueued(handoff))
-        .map((handoff) => `@${handoff.to.trim().replace(/^@/, "")}`),
-    ),
-  ];
   const notSent: ReadonlyArray<WorkspaceMessage> = [
-    ...(refusedNames.length === 0
-      ? []
-      : [
-          note(
-            msg(
-              "Not handed out: the team refused @{from}'s hand-off to {names}, so they did not get it.",
-              { from: sender?.name ?? "", names: refusedNames.join(", ") },
-            ),
-          ),
-        ]),
+    ...refusedHandoffNotes(
+      sender?.name ?? "",
+      (input.refusedHandoffs ?? []).filter((handoff) => !wasQueued(handoff)),
+    ).map(note),
     ...(unknown.length === 0
       ? []
       : [
@@ -2144,24 +2183,8 @@ export function dispatchEarlyHandoffs(
     at: input.at,
     visibility: "group",
   });
-  const refusedNames = [
-    ...new Set(
-      refused
-        .flatMap((call) => call.handoffs)
-        .map((handoff) => `@${handoff.to.trim().replace(/^@/, "")}`),
-    ),
-  ];
   const notes: ReadonlyArray<WorkspaceMessage> = [
-    ...(refusedNames.length === 0
-      ? []
-      : [
-          note(
-            msg(
-              "Not handed out: the team refused @{from}'s hand-off to {names}, so they did not get it.",
-              { from: sender?.name ?? "", names: refusedNames.join(", ") },
-            ),
-          ),
-        ]),
+    ...refusedHandoffNotes(sender?.name ?? "", refused.flatMap(refusedWithReason)).map(note),
     ...(unknown.length === 0
       ? []
       : [

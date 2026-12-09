@@ -24,6 +24,9 @@ export const SEND_TO_USER_MAX_LENGTH = 4_000;
 const MAX_PARSED_BYTES = 16_384;
 const MAX_METADATA_BYTES = 8_192;
 const MAX_ID_LENGTH = 256;
+/** A team tool's refusal ("Not sent: …") is kept, so the team chat can say why. */
+const MAX_REFUSAL_LENGTH = 1_000;
+const REFUSAL_PREFIX = "Not sent: ";
 const MAX_THREADS = 100;
 const MAX_CONTENT_BLOCKS = 32;
 const MAX_ENVELOPE_DEPTH = 4;
@@ -57,6 +60,24 @@ interface CompactToolOutput {
   linkedCount?: number;
   unlinkedCount?: number;
   sentMessage?: string;
+  refusal?: string;
+}
+
+function readRefusal(data: Record<string, unknown>): string | undefined {
+  let failure: unknown = data;
+  if (typeof data.error === "string" && data.error.length <= MAX_REFUSAL_LENGTH * 2) {
+    try {
+      failure = JSON.parse(data.error);
+    } catch {
+      failure = { message: data.error };
+    }
+  }
+  const message = Predicate.isObject(failure) ? failure.message : undefined;
+  return typeof message === "string" &&
+    message.startsWith(REFUSAL_PREFIX) &&
+    message.length <= MAX_REFUSAL_LENGTH
+    ? message
+    : undefined;
 }
 
 function readResult(value: unknown, budget: ResultReadBudget, depth = 0): ResultEnvelope {
@@ -152,6 +173,10 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
       data.sentMessage.length <= SEND_TO_USER_MAX_LENGTH
     ) {
       output.sentMessage = data.sentMessage;
+    }
+    if (result.failed) {
+      const refusal = readRefusal(data);
+      if (refusal !== undefined) output.refusal = refusal;
     }
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;

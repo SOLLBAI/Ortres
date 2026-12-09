@@ -13937,5 +13937,6 @@
   "2bba3cf170113d59": "Um nur @{name} zu stoppen, wähle es unten: Die Mitglieder, denen es bereits Arbeit übergeben hat, arbeiten weiter.",
   "496653f87f8a0bbc": "Nur @{name} stoppen",
   "e992d853124eddd4": "Du hast @{name} gestoppt; klicke auf „Fortsetzen“, um weiterzumachen.",
-  "d8f5964364eb2adc": "Du hast @{name} gestoppt; @{manager} wurde informiert. Klicke auf „Fortsetzen“, um weiterzumachen."
+  "d8f5964364eb2adc": "Du hast @{name} gestoppt; @{manager} wurde informiert. Klicke auf „Fortsetzen“, um weiterzumachen.",
+  "afa183bafc99fde5": "Nicht übergeben: Das Team hat die Übergabe von @{from} an {names} abgelehnt. {reason}"
 }

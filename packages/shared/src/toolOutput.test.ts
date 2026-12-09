@@ -89,6 +89,25 @@ describe("compactDynamicToolOutput", () => {
     expect(compactDynamicToolOutput({ result: { body: "Private result" } })).toBeUndefined();
   });
 
+  it("keeps a team tool's refusal, and only that, from a failed call", () => {
+    const message =
+      'Not sent: Kilo Code 9 is already working on "Fix #582". Nothing was handed out.';
+    const error = JSON.stringify({
+      _tag: "OrchestratorMcpFailure",
+      code: "invalid_request",
+      message,
+    });
+    expect(compactDynamicToolOutput({ error })).toEqual({ isError: true, refusal: message });
+    expect(
+      compactDynamicToolOutput({
+        error: JSON.stringify({ _tag: "OrchestratorMcpFailure", message: "Private failure" }),
+      }),
+    ).toEqual({ isError: true });
+    expect(compactDynamicToolOutput({ error: `Not sent: ${"x".repeat(2_000)}` })).toEqual({
+      isError: true,
+    });
+  });
+
   it("uses the first result data but combines explicit failure flags across content blocks", () => {
     expect(
       compactDynamicToolOutput([
