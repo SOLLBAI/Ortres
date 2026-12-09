@@ -1,0 +1,116 @@
+import type { useAgentsWorkspace } from "./useAgentsWorkspace";
+
+export type TeamWorkspace = ReturnType<typeof useAgentsWorkspace>;
+
+/** How long a project's runtime outlives its last work and its last viewer. */
+export const TEAM_RUNTIME_IDLE_MS = 2 * 60_000;
+
+interface Entry {
+  readonly key: string;
+  viewers: number;
+  active: boolean;
+  openConversationId: string | null;
+  workspace: TeamWorkspace | null;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+}
+
+export interface TeamRuntimeRegistry {
+  /** A view of the project wants its runtime; call the result when the view goes away. */
+  retain(key: string): () => void;
+  /** The runtime reports whether its team has work going, which keeps it mounted. */
+  setActive(key: string, active: boolean): void;
+  setOpenConversation(key: string, conversationId: string | null): void;
+  publish(key: string, workspace: TeamWorkspace): void;
+  mountedKeys(): ReadonlyArray<string>;
+  workspace(key: string): TeamWorkspace | null;
+  openConversation(key: string): string | null;
+  subscribe(listener: () => void): () => void;
+}
+
+export function createTeamRuntimeRegistry(idleMs = TEAM_RUNTIME_IDLE_MS): TeamRuntimeRegistry {
+  const entries = new Map<string, Entry>();
+  const listeners = new Set<() => void>();
+  let keys: ReadonlyArray<string> = [];
+
+  const emit = () => {
+    for (const listener of listeners) listener();
+  };
+  const changeKeys = () => {
+    keys = [...entries.keys()];
+    emit();
+  };
+
+  const settle = (entry: Entry) => {
+    const idle = entry.viewers === 0 && !entry.active;
+    if (!idle) {
+      if (entry.idleTimer !== null) clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+      return;
+    }
+    if (entry.idleTimer !== null) return;
+    entry.idleTimer = setTimeout(() => {
+      entry.idleTimer = null;
+      if (entries.get(entry.key) !== entry || entry.viewers > 0 || entry.active) return;
+      entries.delete(entry.key);
+      changeKeys();
+    }, idleMs);
+  };
+
+  const ensure = (key: string): Entry => {
+    const existing = entries.get(key);
+    if (existing !== undefined) return existing;
+    const entry: Entry = {
+      key,
+      viewers: 0,
+      active: false,
+      openConversationId: null,
+      workspace: null,
+      idleTimer: null,
+    };
+    entries.set(key, entry);
+    changeKeys();
+    return entry;
+  };
+
+  return {
+    retain(key) {
+      const entry = ensure(key);
+      entry.viewers += 1;
+      settle(entry);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        entry.viewers = Math.max(0, entry.viewers - 1);
+        if (entries.get(key) === entry) settle(entry);
+      };
+    },
+    setActive(key, active) {
+      const entry = entries.get(key);
+      if (entry === undefined || entry.active === active) return;
+      entry.active = active;
+      settle(entry);
+    },
+    setOpenConversation(key, conversationId) {
+      const entry = entries.get(key);
+      if (entry === undefined || entry.openConversationId === conversationId) return;
+      entry.openConversationId = conversationId;
+      emit();
+    },
+    publish(key, workspace) {
+      const entry = entries.get(key);
+      if (entry === undefined || entry.workspace === workspace) return;
+      entry.workspace = workspace;
+      emit();
+    },
+    mountedKeys: () => keys,
+    workspace: (key) => entries.get(key)?.workspace ?? null,
+    openConversation: (key) => entries.get(key)?.openConversationId ?? null,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
+
+export const teamRuntimeRegistry = createTeamRuntimeRegistry();

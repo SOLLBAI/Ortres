@@ -1,4 +1,6 @@
-import type { WorkspaceEvent } from "./types";
+import { hasSimulatedWork } from "./orchestration";
+import { pendingBatches } from "./replyBatching";
+import type { AgentsWorkspaceState, WorkspaceEvent } from "./types";
 
 /**
  * A team's Activity shows its own events and its members' work, never another team's or the
@@ -13,4 +15,16 @@ export function groupActivityEvents(
     (event) =>
       event.groupId === groupId || (event.agentId !== null && memberIds.has(event.agentId)),
   );
+}
+
+/**
+ * Whether a team still has work that needs its runtime: a run in a member's session (a run held
+ * for Continue waits for the user, so it does not count), messages waiting for their reply
+ * delay, or members the orchestration tick simulates.
+ */
+export function hasActiveTeamWork(state: AgentsWorkspaceState): boolean {
+  const running = (state.groupRequests ?? []).some(
+    (request) => request.status === "running" && request.interrupted === undefined,
+  );
+  return running || pendingBatches(state).length > 0 || hasSimulatedWork(state);
 }
