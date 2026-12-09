@@ -50,6 +50,9 @@ const APP_DATA_PROFILE_NAMES = [
   "t3code-v2",
   "t3code-dev",
   "t3code",
+  "Ortres",
+  "Ortres (Beta)",
+  "Ortres (Dev)",
   "M3 Code",
   "M3 Code (Beta)",
   "M3 Code (Nightly)",
@@ -61,6 +64,9 @@ const APP_DATA_PROFILE_NAMES = [
 const MAC_CACHE_NAMES = [
   "com.m3code.m3code",
   "com.m3code.m3code.ShipIt",
+  "Ortres",
+  "Ortres (Beta)",
+  "Ortres (Dev)",
   "M3 Code",
   "M3 Code (Beta)",
   "M3 Code (Nightly)",
@@ -81,6 +87,9 @@ const MAC_SAVED_STATE_DIRS = [
 ] as const;
 
 const MAC_LOG_DIRS = [
+  "Ortres",
+  "Ortres Beta",
+  "Ortres Dev",
   "M3 Code",
   "M3 Code (Beta)",
   "M3 Code (Nightly)",
@@ -90,9 +99,10 @@ const MAC_LOG_DIRS = [
 
 const MAC_BUNDLE_STORAGE_IDS = ["com.m3code.m3code", "com.t3tools.t3code"] as const;
 
-const LINUX_CACHE_NAMES = ["m3code", "M3 Code", "t3code", "t3code-v2"] as const;
+const LINUX_CACHE_NAMES = ["m3code", "Ortres", "M3 Code", "t3code", "t3code-v2"] as const;
 
 const WINDOWS_LOCAL_APP_DATA_NAMES = [
+  "Ortres",
   "M3 Code",
   "m3code-updater",
   "t3code-updater",

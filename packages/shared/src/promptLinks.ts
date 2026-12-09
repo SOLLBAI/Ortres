@@ -112,15 +112,15 @@ export type PromptLinkError =
 function englishPromptLinkError(error: PromptLinkError): string {
   switch (error) {
     case "prompt-too-long":
-      return `This prompt is longer than ${PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US")} characters, so M3 Code did not open it.`;
+      return `This prompt is longer than ${PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US")} characters, so Ortres did not open it.`;
     case "prompt-only-hidden":
-      return "This prompt had only hidden characters, so it may be malicious. M3 Code did not open it.";
+      return "This prompt had only hidden characters, so it may be malicious. Ortres did not open it.";
     case "unreadable-pull-request":
-      return "This link names a pull request M3 Code cannot read.";
+      return "This link names a pull request Ortres cannot read.";
     case "missing-prompt":
       return "This link has no prompt.";
     case "unreadable-repository":
-      return "This link names a repository M3 Code cannot read.";
+      return "This link names a repository Ortres cannot read.";
   }
 }
 

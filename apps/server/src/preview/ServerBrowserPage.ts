@@ -566,7 +566,7 @@ export const captureViewport = async (
           new ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
             message:
-              "The browser is not producing screenshot frames. For a desktop tab, show or restore the M3 Code window and try again.",
+              "The browser is not producing screenshot frames. For a desktop tab, show or restore the Ortres window and try again.",
           }),
         ),
       SCREENSHOT_TIMEOUT_MS,

@@ -5,6 +5,22 @@ changes on top of upstream [T3 Code](https://github.com/pingdotgg/t3code). It is
 `b90e554e0` (2026-11-06). Newest first. Every change to the client–server protocol is additive, so
 the official T3 Code mobile app keeps working against this fork's server.
 
+## 2026-12-09: The app is called Ortres
+
+- **Every visible "M3 Code" now says "Ortres"**: window titles, About panel, splash, menus, the
+  installer and artifact names (`Ortres-*`), macOS permission prompts, the Linux desktop entry,
+  CLI and server messages, docs, and all ten UI catalogs (existing translations kept, only the
+  name changed). "M3 Plugins" became "Ortres Plugins".
+- **The suffix follows the release channel**: stable builds are plain "Ortres", nightly/preview
+  builds are "Ortres (Beta)", development builds "Ortres (Dev)". The stable stage label is now
+  `Stable` instead of `Beta`; `formatProductDisplayName` in `@t3tools/shared/productName` maps a
+  stage to its display name for desktop and web. Mobile shows no badge on store builds.
+- **Nothing moves on disk**: userData directories, `~/.t3`, the `t3` CLI, `t3code://` and the app
+  ids keep their names. The uninstaller also removes folders named after Ortres, and the Windows
+  installer recognises a running "M3 Code" build so an upgrade can close it.
+- `scripts/i18n-new-key-check.ts` treats a catalog key whose text only swapped the product name
+  as an existing key, so renamed strings keep their translation status.
+
 ## 2026-11-25: Runtime downloads come from this fork, not upstream
 
 - **`t3 service install`, `t3 update` and the SSH runtime fallback no longer install upstream T3

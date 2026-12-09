@@ -7,6 +7,10 @@
       "types": "./src/errorTag.ts",
       "import": "./src/errorTag.ts"
     },
+    "./productName": {
+      "types": "./src/productName.ts",
+      "import": "./src/productName.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

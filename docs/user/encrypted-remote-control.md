@@ -1,6 +1,6 @@
 # Encrypted remote control
 
-Controlling M3 Code from another device sends your prompts, files and agent output over the
+Controlling Ortres from another device sends your prompts, files and agent output over the
 network. Two optional settings protect that traffic. Both are off by default, so nothing changes
 until you turn them on, and the official T3 Code mobile app keeps working.
 
