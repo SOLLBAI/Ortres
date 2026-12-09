@@ -76,6 +76,7 @@ import { teamWorkflowLockReasonForGroup } from "./workflowLock";
 import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
 import { groupActivityEvents } from "./teamActivity";
+import { conversationHeaderTabs } from "./conversationTabs";
 import { restoreRemovedAgent } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
@@ -936,17 +937,16 @@ function AgentsWorkspaceLayout({
                     className="max-w-xl"
                     value={middleTab}
                     onChange={setMiddleTab}
-                    tabs={[
-                      { id: "chat", label: isGroup ? gt("Team Chat") : gt("Chat") },
-                      { id: "workflow", label: gt("Workflow") },
-                      {
-                        id: "tasks",
-                        label: gt("Tasks"),
-                        badge: isGroup
-                          ? conversationTasks.filter((task) => task.assignedBy !== undefined).length
-                          : conversationTasks.length,
+                    tabs={conversationHeaderTabs({
+                      labels: {
+                        chat: isGroup ? gt("Team Chat") : gt("Chat"),
+                        workflow: gt("Workflow"),
+                        tasks: gt("Tasks"),
                       },
-                    ]}
+                      taskBadge: isGroup
+                        ? conversationTasks.filter((task) => task.assignedBy !== undefined).length
+                        : conversationTasks.length,
+                    })}
                   />
                 </div>
               )}
