@@ -63,6 +63,7 @@ import {
   WORKTREE_RELEASE_RETRY_MS,
 } from "./teamDeletionWorktrees";
 import {
+  dispatchEarlyHandoffs as dispatchEarlyHandoffsToState,
   finalizeGroupRequests,
   chainAbove,
   handoffTurnText,
@@ -84,6 +85,7 @@ import {
   teamChatStopReason,
   TEAM_CANCEL_STOP_REASON,
   type DeferredTurn,
+  type HandoffCall,
   type InboxOptions,
   type InboxTurn,
   type TeamHandoff,
@@ -2067,6 +2069,7 @@ export function useAgentsWorkspace(input: {
         outcome.stopRun !== true &&
         outcome.silent !== true &&
         (outcome.handoffs ?? []).length === 0 &&
+        (running.dispatchedHandoffs ?? []).length === 0 &&
         shouldNudgeUnfinished(stoppedGroup, running)
       ) {
         const reason = unfinishedReason({ task: running.text, reply: outcome.text });
@@ -2300,6 +2303,51 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     settleGroupSessionRequestRef.current = settleGroupSessionRequest;
   }, [settleGroupSessionRequest]);
+
+  /**
+   * Sends team_handoff calls whose tool items completed while the caller's turn is still going.
+   * The request records their keys, so the turn-end settle only sends what is left.
+   */
+  const dispatchEarlyHandoffs = useCallback(
+    (
+      requestId: string,
+      calls: {
+        readonly accepted: ReadonlyArray<HandoffCall>;
+        readonly refused: ReadonlyArray<HandoffCall>;
+      },
+    ) => {
+      const current = stateRef.current;
+      const next = dispatchEarlyHandoffsToState(current, {
+        requestId,
+        accepted: calls.accepted,
+        refused: calls.refused,
+        at: nowIso(),
+        newId,
+      });
+      if (next.state === current) return;
+      stateRef.current = next.state;
+      setState(next.state);
+      const request = (next.state.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId,
+      );
+      if (request === undefined) return;
+      void Promise.all(
+        next.tasks.map((task) =>
+          sendGroupRequest({
+            groupId: request.groupId,
+            agentId: task.agentId,
+            text: task.title,
+            handoff: { fromAgentId: request.agentId, taskId: task.id },
+            depth: task.depth ?? 1,
+          }),
+        ),
+      ).then(() => {
+        // Persist the members' running requests now, so the server's busy check sees them.
+        if (serverReady) void saveNow();
+      });
+    },
+    [saveNow, sendGroupRequest, serverReady],
+  );
 
   /**
    * Stops a member's run from the team chat, like Stop in a chat: the session is interrupted and
@@ -2572,6 +2620,7 @@ export function useAgentsWorkspace(input: {
     flushGroupBatches,
     unsendGroupMessage,
     settleGroupSessionRequest,
+    dispatchEarlyHandoffs,
     startQueuedTurn,
     cancelQueuedTurn,
     stopGroupRequest,

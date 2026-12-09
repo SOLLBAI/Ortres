@@ -343,8 +343,9 @@ const queue =
     });
 
 /**
- * Hand-offs are sent by the team chat when the turn ends; past the team's hand-off limit it sends
- * none, so the caller is told now instead of reporting work that never went out.
+ * Hand-offs are sent by the team chat as soon as their tool call completes; past the team's
+ * hand-off limit it sends none, so the caller is told now instead of reporting work that never
+ * went out.
  */
 /**
  * A refusal when a task names an issue number with a title that belongs to another issue, read
@@ -418,7 +419,7 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
   const mixUp = yield* issueMixUpRefusal(input.tasks).pipe(Effect.orElseSucceed(() => null));
   if (mixUp !== null) return yield* invalid(mixUp);
   return {
-    message: `Queued for ${input.tasks.map((entry) => entry.to).join(", ")}; sent together when your turn ends, so end it now: at most one short line, no more tool calls. Don't read, check or hand out again; each reply comes back to you when that task is done.`,
+    message: `Sent to ${input.tasks.map((entry) => entry.to).join(", ")}; they are working on it now. Each reply comes back to you when its task is done. End your turn unless you have something else for the user.`,
   };
 });
 
