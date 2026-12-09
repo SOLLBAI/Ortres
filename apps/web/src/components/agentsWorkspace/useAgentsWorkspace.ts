@@ -231,7 +231,27 @@ export function useAgentsWorkspace(input: {
     openConversationRef.current = input.openConversationId ?? null;
   }, [input.openConversationId]);
   const [initialLoad, setInitialLoad] = useState<LocalWorkspaceLoad | null>(null);
-  const [state, setState] = useState<AgentsWorkspaceState>(() => emptyWorkspace(input.projectId));
+  const [state, setRenderedState] = useState<AgentsWorkspaceState>(() =>
+    emptyWorkspace(input.projectId),
+  );
+  const stateRef = useRef(state);
+  /**
+   * Every change goes through here and lands in `stateRef` at once, updaters included. A render
+   * must never copy an older state back over it: requests started meanwhile were lost that way.
+   */
+  const writeState = useRef(
+    (update: AgentsWorkspaceState | ((current: AgentsWorkspaceState) => AgentsWorkspaceState)) => {
+      const next = typeof update === "function" ? update(stateRef.current) : update;
+      stateRef.current = next;
+      setRenderedState(next);
+    },
+  );
+  /** The same writer as a stable function, for callers outside this hook. */
+  const [setState] = useState(
+    () =>
+      (update: AgentsWorkspaceState | ((current: AgentsWorkspaceState) => AgentsWorkspaceState)) =>
+        writeState.current(update),
+  );
   /** Saving needs orchestration:operate; without it the whole workspace is read-only. */
   const canOperate = useAtomValue(
     serverEnvironment.saveTeamWorkspace.permissionAtom(input.environmentId as never),
@@ -245,10 +265,6 @@ export function useAgentsWorkspace(input: {
   const [olderConversations, setOlderConversations] = useState<ReadonlySet<string>>(new Set());
   const olderConversationsRef = useRef(olderConversations);
   const initialState = useRef(state);
-  const stateRef = useRef(state);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
   /** The message lists of the last save the server confirmed; unchanged ones are not re-sent. */
   const confirmedMessages = useRef<AgentsWorkspaceState["messages"] | null>(null);
   const saveJson = useCallback(
@@ -353,11 +369,11 @@ export function useAgentsWorkspace(input: {
     flushPurgedMemberWorktrees();
   }, [flushPurgedMemberWorktrees, threadShells]);
   // A long-lived team keeps its recent history, not every task and message it ever made.
-  // oxlint-disable react/set-state-in-effect, react/exhaustive-effect-dependencies -- retention trims over-cap state, then the next run is a no-op
+  // oxlint-disable react/exhaustive-effect-dependencies -- retention trims over-cap state, then the next run is a no-op
   useEffect(() => {
-    setState((current) => retainWorkspaceState(current));
+    writeState.current((current) => retainWorkspaceState(current));
   }, [state]);
-  // oxlint-enable react/set-state-in-effect, react/exhaustive-effect-dependencies
+  // oxlint-enable react/exhaustive-effect-dependencies
   useEffect(() => {
     olderConversationsRef.current = olderConversations;
   }, [olderConversations]);
@@ -502,7 +518,7 @@ export function useAgentsWorkspace(input: {
 
   const markWorktreeRemoved = useCallback((agentId: string, removed: boolean) => {
     stateRef.current = withWorktreeRemoved(stateRef.current, agentId, removed);
-    setState((current) => withWorktreeRemoved(current, agentId, removed));
+    writeState.current((current) => withWorktreeRemoved(current, agentId, removed));
   }, []);
 
   /**
@@ -525,7 +541,7 @@ export function useAgentsWorkspace(input: {
       }
       const kept = { path: worktreePath, finished };
       stateRef.current = withKeptWorktree(stateRef.current, request.agentId, kept);
-      setState((current) => withKeptWorktree(current, request.agentId, kept));
+      writeState.current((current) => withKeptWorktree(current, request.agentId, kept));
     },
     [hookInput.isGitRepo, hookInput.workspaceRoot],
   );
@@ -546,7 +562,7 @@ export function useAgentsWorkspace(input: {
       const environmentId = hookInput.environmentId as never;
       const forget = () => {
         stateRef.current = withKeptWorktree(stateRef.current, agentId, null);
-        setState((current) => withKeptWorktree(current, agentId, null));
+        writeState.current((current) => withKeptWorktree(current, agentId, null));
         return null;
       };
       const kept = await readStatusRef.current({ environmentId, input: { cwd: path } });
@@ -574,7 +590,7 @@ export function useAgentsWorkspace(input: {
       if (created._tag !== "Success") return forget();
       const reused = { path, finished: false };
       stateRef.current = withKeptWorktree(stateRef.current, agentId, reused);
-      setState((current) => withKeptWorktree(current, agentId, reused));
+      writeState.current((current) => withKeptWorktree(current, agentId, reused));
       return { path, branch, previousBranch: kept.value.refName ?? null };
     },
     [hookInput.environmentId, hookInput.workspaceRoot],
@@ -621,7 +637,7 @@ export function useAgentsWorkspace(input: {
       ).then((result) => {
         taggingRef.current.delete(threadId);
         if (result._tag !== "Success") return;
-        setState((latest) => ({
+        writeState.current((latest) => ({
           ...latest,
           agents: latest.agents.map((candidate) =>
             candidate.threadId === threadId ? { ...candidate, sessionTagged: true } : candidate,
@@ -642,7 +658,7 @@ export function useAgentsWorkspace(input: {
       if (cancelled) return;
       initialState.current = local.state;
       stateRef.current = local.state;
-      setState(local.state);
+      writeState.current(local.state);
       setActiveAgentId((current) => current ?? local.state.agents[0]?.id ?? null);
       setInitialLoad(local);
     });
@@ -682,7 +698,7 @@ export function useAgentsWorkspace(input: {
       if (remote === null) return;
       const older = result.value.olderMessages ?? [];
       if (older.length > 0) setOlderConversations((current) => new Set([...current, ...older]));
-      setState((current) => {
+      writeState.current((current) => {
         const merged = mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds);
         return reapply === undefined ? merged : reapply(merged);
       });
@@ -725,7 +741,9 @@ export function useAgentsWorkspace(input: {
       }
 
       const resolved = resolveWorkspaceOnLoad(initialLoad, server);
-      setState((current) => (current === initialState.current ? resolved.state : current));
+      writeState.current((current) =>
+        current === initialState.current ? resolved.state : current,
+      );
       if (!resolved.savingEnabled) return;
 
       if (server.status === "empty") {
@@ -806,7 +824,9 @@ export function useAgentsWorkspace(input: {
             : null;
         if (remote !== null) {
           toSave = mergeTeamWorkspaceFromServer(snapshot, remote, runningTeams);
-          setState((current) => mergeTeamWorkspaceFromServer(current, remote, runningTeams));
+          writeState.current((current) =>
+            mergeTeamWorkspaceFromServer(current, remote, runningTeams),
+          );
         }
       }
       const result = await saveTeamWorkspaceRef.current({
@@ -825,7 +845,7 @@ export function useAgentsWorkspace(input: {
       const { state: trimmed, trimmed: conversations } = trimToHotWindow(latest, toSave, keep);
       if (trimmed === latest) return;
       stateRef.current = trimmed;
-      setState((current) => (current === latest ? trimmed : current));
+      writeState.current((current) => (current === latest ? trimmed : current));
       setOlderConversations((current) => new Set([...current, ...conversations]));
     })();
   }, [input.environmentId, input.projectId, reportBackgroundSave, saveJson]);
@@ -858,7 +878,7 @@ export function useAgentsWorkspace(input: {
     if (!simulated) return;
     const interval = setInterval(
       () =>
-        setState((current) =>
+        writeState.current((current) =>
           finalizeGroupRequests(orchestrationTick(current), { at: nowIso(), newId }),
         ),
       550,
@@ -938,7 +958,7 @@ export function useAgentsWorkspace(input: {
     const next = updateAgentInWorkspace(current, id, patch);
     if (next === current) return next;
     stateRef.current = next;
-    setState(next);
+    writeState.current(next);
     return next;
   }, []);
 
@@ -952,7 +972,7 @@ export function useAgentsWorkspace(input: {
     const { state: next, change } = updateAgentModelInWorkspace(current, id, model);
     if (next !== current) {
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
     }
     return change;
   }, []);
@@ -964,7 +984,7 @@ export function useAgentsWorkspace(input: {
       const next = addAgentToWorkspace(current, agent);
       if (next !== current) {
         stateRef.current = next;
-        setState(next);
+        writeState.current(next);
         setSelectedIds(new Set([agent.id]));
         setActiveAgentId(agent.id);
         void localStoreRef.current.save(next);
@@ -995,7 +1015,7 @@ export function useAgentsWorkspace(input: {
       agents: removable,
     });
     stateRef.current = next;
-    setState(next);
+    writeState.current(next);
     setSelectedIds(new Set());
     setActiveAgentId((current) => (current !== null && removed.has(current) ? null : current));
   }, []);
@@ -1005,7 +1025,7 @@ export function useAgentsWorkspace(input: {
    * mutation refuses a busy team or a leader/deputy, so the menu is not the only guard.
    */
   const removeAgentFromTeam = useCallback((agentId: string) => {
-    setState((current) => removeAgentFromTeamInState(current, agentId).state);
+    writeState.current((current) => removeAgentFromTeamInState(current, agentId).state);
     setSelectedIds((current) => {
       if (!current.has(agentId)) return current;
       const next = new Set(current);
@@ -1016,7 +1036,7 @@ export function useAgentsWorkspace(input: {
   }, []);
 
   const duplicateAgents = useCallback((ids: ReadonlyArray<string>) => {
-    setState((current) => {
+    writeState.current((current) => {
       const source = current.agents.filter((agent) => ids.includes(agent.id));
       const copies = source.map((agent) => duplicateAgent(agent));
       return { ...current, agents: [...current.agents, ...copies], updatedAt: nowIso() };
@@ -1030,17 +1050,19 @@ export function useAgentsWorkspace(input: {
       kind: EdgeKind = "delegation",
       condition: EdgeCondition = "always",
     ) => {
-      setState((current) => addWorkflowEdgeToState(current, { source, target, kind, condition }));
+      writeState.current((current) =>
+        addWorkflowEdgeToState(current, { source, target, kind, condition }),
+      );
     },
     [],
   );
 
   const updateEdge = useCallback((id: string, patch: Partial<WorkspaceEdge>) => {
-    setState((current) => updateWorkflowEdgeInState(current, id, patch));
+    writeState.current((current) => updateWorkflowEdgeInState(current, id, patch));
   }, []);
 
   const removeEdge = useCallback((id: string) => {
-    setState((current) => {
+    writeState.current((current) => {
       const next = removeWorkflowEdgeFromState(current, id);
       return next === current ? current : addTombstones(next, { edges: [id] });
     });
@@ -1048,7 +1070,7 @@ export function useAgentsWorkspace(input: {
 
   const groupAgents = useCallback((ids: ReadonlyArray<string>, name: string, color: string) => {
     const group: WorkspaceGroup = { id: newId(), name, color, collapsed: false };
-    setState((current) =>
+    writeState.current((current) =>
       enforceTeamManagers({
         ...current,
         groups: [...current.groups, group],
@@ -1065,11 +1087,11 @@ export function useAgentsWorkspace(input: {
    * `deleteSessions`, the purge also deletes its members' session threads.
    */
   const removeGroup = useCallback((id: string, deleteSessions = false) => {
-    setState((current) => softDeleteGroup(current, id, Date.now(), deleteSessions));
+    writeState.current((current) => softDeleteGroup(current, id, Date.now(), deleteSessions));
   }, []);
 
   const undoRemoveGroup = useCallback((id: string) => {
-    setState((current) => restoreGroup(current, id));
+    writeState.current((current) => restoreGroup(current, id));
   }, []);
 
   // The soft-delete view expects the reversible names.
@@ -1089,7 +1111,7 @@ export function useAgentsWorkspace(input: {
         const now = Date.now();
         deleteExpiredSessions(stateRef.current, now);
         capturePurgedMemberSessions(stateRef.current, now);
-        setState((current) => purgeDeletedGroups(current, now));
+        writeState.current((current) => purgeDeletedGroups(current, now));
       },
       Math.max(0, Math.min(...deadlines) - Date.now()),
     );
@@ -1097,7 +1119,7 @@ export function useAgentsWorkspace(input: {
   }, [capturePurgedMemberSessions, deleteExpiredSessions, state.groups]);
 
   const setViewport = useCallback((viewport: WorkspaceViewport) => {
-    setState((current) => ({ ...current, viewport }));
+    writeState.current((current) => ({ ...current, viewport }));
   }, []);
 
   const toggleSelected = useCallback((id: string, additive: boolean) => {
@@ -1136,7 +1158,7 @@ export function useAgentsWorkspace(input: {
 
   const addMessage = useCallback(
     (agentId: string, text: string, role: "user" | "agent" | "system") => {
-      setState((current) => ({
+      writeState.current((current) => ({
         ...current,
         messages: {
           ...current.messages,
@@ -1153,7 +1175,7 @@ export function useAgentsWorkspace(input: {
 
   const addConversationMessage = useCallback(
     (conversationId: string, message: Omit<WorkspaceMessage, "id" | "at">) => {
-      setState((current) => {
+      writeState.current((current) => {
         // An agent may only message an agent it is linked to; other agent-to-agent chatter is
         // dropped so a group chat stays the conversations the workflow defines.
         if (
@@ -1206,7 +1228,7 @@ export function useAgentsWorkspace(input: {
     }) => {
       const { agent, group, threadId, firstTurn, turnMessageId, at } = input;
       const fail = (reason: string) =>
-        setState((latest) =>
+        writeState.current((latest) =>
           settleGroupRequest(latest, {
             requestId: input.requestId,
             succeeded: false,
@@ -1242,7 +1264,7 @@ export function useAgentsWorkspace(input: {
       if (firstTurn && reused === "dirty") {
         // Its uncommitted work stays there; the new session gets a worktree of its own.
         stateRef.current = withKeptWorktree(stateRef.current, agent.id, null);
-        setState((current) => withKeptWorktree(current, agent.id, null));
+        writeState.current((current) => withKeptWorktree(current, agent.id, null));
       }
       const carriedWorktree =
         input.worktree ?? (firstTurn && reused !== null && reused !== "dirty" ? reused : undefined);
@@ -1355,7 +1377,7 @@ export function useAgentsWorkspace(input: {
       const prepared = preparedTurn(stateRef.current, input.requestId);
       if (prepared.kind !== "start") {
         if (prepared.kind === "stop") {
-          setState((latest) =>
+          writeState.current((latest) =>
             settleGroupRequest(latest, {
               requestId: input.requestId,
               succeeded: false,
@@ -1369,7 +1391,7 @@ export function useAgentsWorkspace(input: {
         if (firstTurn) {
           // Its session was never created, so the link must not be kept: the next request
           // makes a fresh one instead of starting a turn on a thread that is not there.
-          setState((latest) => ({
+          writeState.current((latest) => ({
             ...latest,
             agents: latest.agents.map((candidate) =>
               candidate.id === agent.id && candidate.threadId === threadId
@@ -1436,7 +1458,7 @@ export function useAgentsWorkspace(input: {
       }
       if (result._tag === "Success" && rosterKey !== undefined) {
         // The session now knows this team; later turns resend it only when it changes.
-        setState((latest) => ({
+        writeState.current((latest) => ({
           ...latest,
           agents: latest.agents.map((candidate) =>
             candidate.id === agent.id ? { ...candidate, sessionRosterKey: rosterKey } : candidate,
@@ -1446,7 +1468,7 @@ export function useAgentsWorkspace(input: {
       if (result._tag === "Failure") {
         if (firstTurn) {
           // The session was never created; the next request should try a fresh one.
-          setState((latest) => ({
+          writeState.current((latest) => ({
             ...latest,
             agents: latest.agents.map((candidate) =>
               candidate.id === agent.id && candidate.threadId === threadId
@@ -1558,7 +1580,7 @@ export function useAgentsWorkspace(input: {
       });
       if (next === current) return false;
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
       const turnAgent = newTaskSession
         ? (next.agents.find((candidate) => candidate.id === agent.id) ?? agent)
         : agent;
@@ -1615,7 +1637,7 @@ export function useAgentsWorkspace(input: {
       });
       if (next === current) return;
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
     },
     [sendGroupRequest],
   );
@@ -1663,7 +1685,7 @@ export function useAgentsWorkspace(input: {
       });
       if (resumed === null) return;
       stateRef.current = resumed.state;
-      setState(resumed.state);
+      writeState.current(resumed.state);
       if (step.kind === "continue" && step.waitMs !== undefined) {
         await new Promise((resolve) => setTimeout(resolve, step.waitMs));
         // The user may have stopped it, or another turn may have taken over, while it waited.
@@ -1769,7 +1791,7 @@ export function useAgentsWorkspace(input: {
       }
       const next = queueBatchedMessage(current, { ...input, id: newId(), at: nowIso() });
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
       scheduleGroupBatch(input.groupId, input.agentId, delayMs);
     },
     [scheduleGroupBatch, sendGroupRequest],
@@ -1788,7 +1810,7 @@ export function useAgentsWorkspace(input: {
       const next = unsendWaitingMessage(current, { groupId, messageId });
       if (next === current || agentId == null) return;
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
       const group = next.groups.find((candidate) => candidate.id === groupId);
       const rest = pendingBatches(next).find(
         (batch) => batch.groupId === groupId && batch.agentId === agentId,
@@ -1834,7 +1856,7 @@ export function useAgentsWorkspace(input: {
 
   const updateGroup = useCallback(
     (id: string, patch: Partial<WorkspaceGroup>) => {
-      setState((current) =>
+      writeState.current((current) =>
         enforceTeamManagers({
           ...current,
           groups: current.groups.map((group) => (group.id === id ? { ...group, ...patch } : group)),
@@ -1957,7 +1979,7 @@ export function useAgentsWorkspace(input: {
       for (const { agent, task } of picks) tasks = takeQueuedTask(tasks, task.id, agent.id);
       const next = { ...current, tasks };
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
       for (const { agent, task } of picks) {
         void sendHandoff({
           groupId,
@@ -1991,7 +2013,7 @@ export function useAgentsWorkspace(input: {
       if (result.tasks !== current.tasks) {
         const next = { ...current, tasks: result.tasks, updatedAt: nowIso() };
         stateRef.current = next;
-        setState(next);
+        writeState.current(next);
         dispatchQueue(groupId);
       }
       return result.notes;
@@ -2123,7 +2145,7 @@ export function useAgentsWorkspace(input: {
         });
         if (held !== current) {
           stateRef.current = held;
-          setState(held);
+          writeState.current(held);
         }
         return;
       }
@@ -2146,7 +2168,7 @@ export function useAgentsWorkspace(input: {
           });
           if (held !== current) {
             stateRef.current = held;
-            setState(held);
+            writeState.current(held);
           }
           return;
         }
@@ -2225,7 +2247,7 @@ export function useAgentsWorkspace(input: {
           : { state: settled, stop: [], held: [] };
       const next = cancelled.state;
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
       for (const target of cancelled.stop) {
         if (target.threadId === undefined) continue;
         const threadId = target.threadId;
@@ -2436,7 +2458,7 @@ export function useAgentsWorkspace(input: {
       });
       if (next.state === current) return;
       stateRef.current = next.state;
-      setState(next.state);
+      writeState.current(next.state);
       const request = (next.state.groupRequests ?? []).find(
         (candidate) => candidate.id === requestId,
       );
@@ -2469,7 +2491,7 @@ export function useAgentsWorkspace(input: {
       const marked = markStopRequested(current, requestId);
       if (marked === current) return;
       stateRef.current = marked;
-      setState(marked);
+      writeState.current(marked);
       const request = (marked.groupRequests ?? []).find((candidate) => candidate.id === requestId);
       if (request?.threadId === undefined) return;
       const result = await interruptThreadTurnRef.current({
@@ -2528,7 +2550,7 @@ export function useAgentsWorkspace(input: {
       const marked = markStopRequested(current, requestId);
       if (marked === current) return;
       stateRef.current = marked;
-      setState(marked);
+      writeState.current(marked);
       settleGroupSessionRequest(requestId, {
         succeeded: false,
         text: held.interrupted.workSoFar,
@@ -2584,7 +2606,7 @@ export function useAgentsWorkspace(input: {
       const next = addTeamToState(current, group, joining, input.leaderId);
       if (next === current) return;
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
       setSelectedIds(new Set(memberIds));
       setActiveAgentId(input.leaderId);
       // Saved now, like a new agent: a team created on the way out must not outrun the debounce.
@@ -2626,7 +2648,7 @@ export function useAgentsWorkspace(input: {
         { proposals: [proposalId] },
       );
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
       void saveNow();
     },
     [saveNow],
@@ -2645,7 +2667,7 @@ export function useAgentsWorkspace(input: {
         { proposals: [proposalId] },
       );
       stateRef.current = next;
-      setState(next);
+      writeState.current(next);
       void saveNow();
     },
     [saveNow],
@@ -2684,7 +2706,7 @@ export function useAgentsWorkspace(input: {
         });
         return;
       }
-      setState((current) => {
+      writeState.current((current) => {
         const existing = current.messages[conversationId] ?? [];
         const known = new Set(existing.map((message) => message.id));
         const older = page.filter((message) => !known.has(message.id));
@@ -2769,8 +2791,8 @@ export function useAgentsWorkspace(input: {
     hasOlderMessages,
     loadOlderMessages,
     addTeam,
-    pause: () => setState((current) => pauseAgents(current)),
-    resume: () => setState((current) => resumeAgents(current)),
-    reset: () => setState((current) => resetAgents(current)),
+    pause: () => writeState.current((current) => pauseAgents(current)),
+    resume: () => writeState.current((current) => resumeAgents(current)),
+    reset: () => writeState.current((current) => resetAgents(current)),
   };
 }

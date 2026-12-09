@@ -1,7 +1,7 @@
 import { decodeOptions, msg } from "gt-react";
 
 import { membersLinkedInWorkflow } from "@t3tools/shared/teamPlanning";
-import { sameTeamWork } from "@t3tools/shared/teamWork";
+import { memberHasWorkOut, sameTeamWork } from "@t3tools/shared/teamWork";
 
 import { m } from "~/i18n/messages";
 
@@ -1415,19 +1415,15 @@ function runFailure(view: SessionTurnView, runId: string): RunFailure | undefine
   return { class: kind, message, code: typeof code === "string" ? code : null };
 }
 
-/** Whether a member already has work out: a running request, or a task waiting for it. */
+/**
+ * Whether a member already has work out: a running request, or a task waiting for it. The same
+ * rule as the server's hand-off refusal, so a hand-off the tool reported as sent is not refused here.
+ */
 function isWorkingMember(
   state: Pick<AgentsWorkspaceState, "groupRequests" | "tasks">,
   agentId: string,
 ): boolean {
-  return (
-    (state.groupRequests ?? []).some(
-      (request) => request.agentId === agentId && request.status === "running",
-    ) ||
-    state.tasks.some(
-      (task) => task.agentId === agentId && (task.status === "queued" || task.status === "running"),
-    )
-  );
+  return memberHasWorkOut(state, agentId);
 }
 
 /** What a member is working on now, for the note that refuses more work for it. */
