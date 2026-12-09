@@ -375,8 +375,11 @@ function AgentsWorkspaceLayout({
         (candidate) => candidate.groupId === group.id,
       );
       const taskCount = teamTaskCount(groupMembers, visibleState.tasks);
-      const sessions = teamSessions(groupMembers, visibleState.tasks, (member) =>
-        modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
+      const sessions = teamSessions(
+        groupMembers,
+        visibleState.tasks,
+        (member) => modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
+        group,
       );
       return {
         ...lastMessage(group.id),

@@ -29,6 +29,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
+import { MemberRoleBadge } from "./MemberRoleBadge";
 import { managerSettings } from "./managerPackage";
 import { AgentInspector } from "./AgentInspector";
 import { AvatarPicker } from "./AvatarPicker";
@@ -102,15 +103,9 @@ function MemberRow({
           <span className="flex items-center gap-1">
             <span className="truncate text-xs font-medium">{member.name}</span>
             {isLeader ? (
-              <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
-                <CrownIcon className="size-2.5" />
-                <T>Team Leader</T>
-              </span>
+              <MemberRoleBadge badge="leader" />
             ) : isDeputy ? (
-              <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
-                <ShieldIcon className="size-2.5" />
-                <T>Manager</T>
-              </span>
+              <MemberRoleBadge badge="manager" />
             ) : null}
           </span>
           <span className="block truncate text-3xs text-muted-foreground">

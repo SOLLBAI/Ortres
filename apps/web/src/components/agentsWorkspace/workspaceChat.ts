@@ -3,6 +3,7 @@ import { membersLinkedInWorkflow } from "@t3tools/shared/teamPlanning";
 import { agentHarnessLabel } from "./agentModelLabels";
 import type {
   AgentStatus,
+  TeamMemberBadge,
   WorkspaceAgent,
   WorkspaceEdge,
   WorkspaceGroup,
@@ -288,6 +289,10 @@ export interface TeamSession {
   readonly avatar?: string | undefined;
   /** Harness (or provider) and model, e.g. "Codex · gpt-5". */
   readonly runtime: string;
+  /** The member's role from when it was created, e.g. "Reviewer". */
+  readonly role: string;
+  /** Manager for the AI deputy, leader for the leader of a team the user does not own. */
+  readonly badge: TeamMemberBadge | null;
   readonly status: AgentStatus;
   readonly taskTitle: string | null;
   readonly progress: number;
@@ -308,13 +313,25 @@ const SESSION_ORDER: Readonly<Record<AgentStatus, number>> = {
 
 /**
  * Every member's session, listed under the team whether it is working or not, like the chat
- * sidebar lists a project's threads. Busiest first, then by name.
+ * sidebar lists a project's threads. The manager leads the box, then busiest first, then by name.
  */
 export function teamSessions(
   members: ReadonlyArray<WorkspaceAgent>,
   tasks: ReadonlyArray<WorkspaceTask>,
   modelLabel: (agent: WorkspaceAgent) => string = (agent) => agent.model,
+  group?: Pick<WorkspaceGroup, "deputyId" | "leaderId" | "ownerIsUser"> | null,
 ): ReadonlyArray<TeamSession> {
+  const badgeOf = (agent: WorkspaceAgent): TeamMemberBadge | null => {
+    if (group === undefined || group === null) return null;
+    // In a team the user leads the deputy manages; otherwise its AI leader is the manager.
+    return group.ownerIsUser === true
+      ? agent.id === group.deputyId
+        ? "manager"
+        : null
+      : agent.id === group.leaderId
+        ? "leader"
+        : null;
+  };
   return members
     .map((agent): TeamSession => {
       const task =
@@ -332,6 +349,8 @@ export function teamSessions(
         color: agent.color,
         avatar: agent.avatar,
         runtime: [agentHarnessLabel(agent), modelLabel(agent)].filter(Boolean).join(" · "),
+        role: agent.role,
+        badge: badgeOf(agent),
         status: agent.status,
         taskTitle:
           task?.title ?? (agent.currentTask === "No active task" ? null : agent.currentTask),
@@ -340,7 +359,10 @@ export function teamSessions(
       };
     })
     .sort(
-      (a, b) => SESSION_ORDER[a.status] - SESSION_ORDER[b.status] || a.name.localeCompare(b.name),
+      (a, b) =>
+        (a.badge === null ? 1 : 0) - (b.badge === null ? 1 : 0) ||
+        SESSION_ORDER[a.status] - SESSION_ORDER[b.status] ||
+        a.name.localeCompare(b.name),
     );
 }
 
