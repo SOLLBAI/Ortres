@@ -169,7 +169,7 @@ describe("collectServerUpdateTargets", () => {
         entry.label,
         entry.reason,
       ]),
-    ).toEqual([["off", "Example Corp manages M3 Code updates."]]);
+    ).toEqual([["off", "Example Corp manages Ortres updates."]]);
     expect(
       collectServerUpdateTargets(
         machines.map((entry) => ({
@@ -295,10 +295,7 @@ describe("collectChannelSwitchTargets", () => {
       ],
       ["old-desktop", "change the update track on that machine"],
       ["behind-desktop", "update T3 Code on that machine"],
-      [
-        "no-nightly",
-        "Example Corp manages M3 Code updates. Only stable releases can be installed.",
-      ],
+      ["no-nightly", "Example Corp manages Ortres updates. Only stable releases can be installed."],
     ]);
   });
 });
@@ -447,7 +444,7 @@ describe("runUpdateEverything", () => {
 });
 
 describe("describeUpdateEverything", () => {
-  it("gives each machine one row with its M3 Code and provider updates", () => {
+  it("gives each machine one row with its Ortres and provider updates", () => {
     const id = EnvironmentId.make;
     const { rows } = describeUpdateEverything({
       localVersion: "1.1.0",

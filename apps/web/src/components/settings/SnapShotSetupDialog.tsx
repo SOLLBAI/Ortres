@@ -31,7 +31,7 @@ const GNOME_ACCESS_COPY = {
   "not-installed": {
     title: msg("Install the extension"),
     description: msg(
-      "The M3 Code GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
+      "The Ortres GNOME extension lets you capture other windows and bring them into your draft. Sign out once after installing.",
     ),
   },
   "restart-required": {
@@ -48,7 +48,7 @@ const GNOME_ACCESS_COPY = {
   },
   disabled: {
     title: msg("Enable the extension"),
-    description: msg("Enable M3 Code SnapShots to start capturing windows."),
+    description: msg("Enable Ortres SnapShots to start capturing windows."),
   },
   enabled: {
     title: msg("Capture is ready"),
@@ -60,7 +60,7 @@ const GNOME_ACCESS_COPY = {
   },
   error: {
     title: msg("Couldn't set up the extension"),
-    description: msg("Check M3 Code SnapShots in GNOME Extensions, then try again."),
+    description: msg("Check Ortres SnapShots in GNOME Extensions, then try again."),
   },
 };
 
@@ -178,7 +178,7 @@ export function SnapShotSetupDialog({
                       ? gt("Update the capture helper")
                       : gt("Allow snapshots"),
                   description: gt(
-                    "M3 Code's capture helper lets you capture other apps and return to your draft. It's included with M3 Code.",
+                    "Ortres's capture helper lets you capture other apps and return to your draft. It's included with Ortres.",
                   ),
                 }
           : backend === "niri"
@@ -370,7 +370,7 @@ export function SnapShotSetupDialog({
                   ))}
                   {step === "access" && (backend === "gnome" || helperBackend) ? (
                     <p>
-                      <T>Included with M3 Code. No download needed.</T>
+                      <T>Included with Ortres. No download needed.</T>
                     </p>
                   ) : null}
                   {step === "access" && backend === "gnome" && extension?.status === "enabled" ? (

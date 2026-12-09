@@ -1,6 +1,6 @@
 # M3 Server
 
-Self-hosted, zero-Clerk, zero-tracker control plane & discovery relay for **M3 Code**. Replaces T3 Connect's hosted Cloudflare/Clerk/PlanetScale stack with a single Node + SQLite process you own (run it on your MacBook, DGX Spark, or any WireGuard/VPS host).
+Self-hosted, zero-Clerk, zero-tracker control plane & discovery relay for **Ortres**. Replaces T3 Connect's hosted Cloudflare/Clerk/PlanetScale stack with a single Node + SQLite process you own (run it on your MacBook, DGX Spark, or any WireGuard/VPS host).
 
 ## Quick Start
 
@@ -19,7 +19,7 @@ Environment variables:
 
 - `GET /health` — liveness & online environment count
 - `GET /v1/environments` — list registered environments and their LAN/WireGuard/HTTPS + MCP URLs
-- `POST /v1/environments/register` — register or heartbeat an M3 Code environment
+- `POST /v1/environments/register` — register or heartbeat an Ortres environment
 - `DELETE /v1/environments/:id` — unlink an environment
 - `POST /v1/environments/:id/pairing` — create a single-use 5-minute pairing code
 - `POST /v1/pairing/redeem` — atomically redeem a pairing code for target endpoints & E2EE fingerprint

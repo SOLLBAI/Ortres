@@ -12,7 +12,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 // turn ends and sends each task to that member's session. The call itself only records the task.
 const TeamHandoffTool = Tool.make("team_handoff", {
   description:
-    "In an agent team chat, hand tasks to other members, one task per member at a time, all in one call. Never name a member twice, or one still working on a task; such a call is refused: they are sent together when your turn ends and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Outside a team chat it does nothing.",
+    "In an agent team chat, hand tasks to other members, one task per member at a time, all in one call. Never name a member twice, or one still working on a task; such a call is refused: an accepted task is sent right away and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
@@ -58,6 +58,36 @@ const TeamSilentTool = Tool.make("team_silent", {
   ],
 })
   .annotate(Tool.Title, "Keep this turn out of the team chat")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
+const TeamCancelTool = Tool.make("team_cancel", {
+  description:
+    "Team manager only: cancel members' runs you started by mistake, such as work handed to the wrong member or the same work handed to two. Their runs end when your turn ends and the group sees your reason; they are free from your next turn. Outside a team chat it does nothing.",
+  parameters: Schema.Struct({
+    members: Schema.Array(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
+        description: "The member's name, exactly as in the team roster.",
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+    reason: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)).annotate({
+      description: "Why, in one sentence; the group sees it.",
+    }),
+  }),
+  success: Schema.Struct({ message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    TeamWorkspaceService.TeamWorkspaceService,
+  ],
+})
+  .annotate(Tool.Title, "Cancel a team member's run")
+  // It changes nothing on disk itself; the team chat stops the runs.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
@@ -400,6 +430,7 @@ export const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
 export const TeamToolkit = Toolkit.make(
   TeamHandoffTool,
   TeamSilentTool,
+  TeamCancelTool,
   TeamQueueAddTool,
   TeamQueueEditTool,
   TeamQueueRemoveTool,

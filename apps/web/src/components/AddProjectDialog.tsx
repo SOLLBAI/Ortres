@@ -225,8 +225,8 @@ function MachineStep({
           </DialogTitle>
           <DialogDescription>
             <T>
-              The first time, this installs M3 Code on <Var>{connectingHost.alias}</Var>. It can
-              take a minute.
+              The first time, this installs Ortres on <Var>{connectingHost.alias}</Var>. It can take
+              a minute.
             </T>
           </DialogDescription>
         </DialogHeader>

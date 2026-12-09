@@ -287,7 +287,7 @@ export function WelcomePage({
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-              <T>Welcome to M3 Code</T>
+              <T>Welcome to Ortres</T>
             </h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
               <T>
@@ -827,10 +827,10 @@ function ProjectsSection({
           <p className="min-w-0 text-xs text-muted-foreground">
             {historyImportAllowed
               ? gt(
-                  "M3 Code can read your Claude Code, Codex, and Pi history to offer projects and threads. Nothing is read until you choose to look.",
+                  "Ortres can read your Claude Code, Codex, and Pi history to offer projects and threads. Nothing is read until you choose to look.",
                 )
               : gt(
-                  "Agent history import is off, so M3 Code only manages threads created here. Turn it on in Settings, Maintenance to look at Claude Code, Codex, or Pi projects.",
+                  "Agent history import is off, so Ortres only manages threads created here. Turn it on in Settings, Maintenance to look at Claude Code, Codex, or Pi projects.",
                 )}
           </p>
           {historyImportAllowed ? (
@@ -1021,7 +1021,7 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
             <SmartphoneIcon className="size-4" />
           </RowIcon>
           <span className="min-w-0 flex-1 text-sm font-medium text-foreground">
-            <T>Use M3 Code on your phone</T>
+            <T>Use Ortres on your phone</T>
           </span>
           <CollapsibleTrigger render={<Button variant="ghost-muted" size="xs" />}>
             {open ? gt("Hide") : gt("Set up")}
@@ -1047,7 +1047,7 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
                 size={124}
                 level="M"
                 marginSize={2}
-                title={gt("M3 Code app for iPhone and Android")}
+                title={gt("Ortres app for iPhone and Android")}
               />
             </div>
           </div>
@@ -1559,7 +1559,7 @@ function useProjectImport({
       })),
     ),
   );
-  // Projects already in M3 Code stay in the list, but reopening the page does not import their
+  // Projects already in Ortres stay in the list, but reopening the page does not import their
   // history again unless the user picks them. The scan can be 30 s old, so the live list decides.
   const projects = useProjects();
   const isNewProject = isNewOnboardingProject(projects);

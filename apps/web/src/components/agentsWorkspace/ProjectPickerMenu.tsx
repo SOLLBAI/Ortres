@@ -1,0 +1,66 @@
+import { useGT } from "gt-react";
+import { CheckIcon, ChevronDownIcon, FolderIcon } from "lucide-react";
+
+import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+
+export interface ProjectChoice {
+  readonly key: string;
+  readonly title: string;
+  readonly subtitle: string;
+}
+
+/**
+ * The workspace's project, under the composer beside manager mode. Switching it opens that
+ * project's teams without leaving the chat you are typing in.
+ */
+export function ProjectPickerMenu({
+  choices,
+  selectedKey,
+  onSelect,
+  disabled = false,
+}: {
+  choices?: ReadonlyArray<ProjectChoice> | undefined;
+  selectedKey?: string | undefined;
+  onSelect?: ((key: string) => void) | undefined;
+  disabled?: boolean;
+}) {
+  const gt = useGT();
+  if (
+    choices === undefined ||
+    choices.length <= 1 ||
+    selectedKey === undefined ||
+    onSelect === undefined
+  ) {
+    return null;
+  }
+  return (
+    <Menu>
+      <MenuTrigger
+        aria-label={gt("Change project")}
+        disabled={disabled}
+        render={<Button size="xs" variant="ghost" />}
+      >
+        <span className="flex min-w-0 max-w-40 items-center gap-1">
+          <FolderIcon className="size-3 shrink-0 opacity-60" />
+          <span className="truncate">
+            {choices.find((choice) => choice.key === selectedKey)?.title ?? gt("No project")}
+          </span>
+          <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
+        </span>
+      </MenuTrigger>
+      <MenuPopup align="start" side="top" className="w-64">
+        {choices.map((choice) => (
+          <MenuItem key={choice.key} onClick={() => onSelect(choice.key)}>
+            <FolderIcon className="size-3.5" />
+            <span className="grid min-w-0 flex-1 text-left">
+              <MenuItemLabel>{choice.title}</MenuItemLabel>
+              <span className="truncate text-3xs text-muted-foreground">{choice.subtitle}</span>
+            </span>
+            {choice.key === selectedKey ? <CheckIcon className="size-3.5" /> : null}
+          </MenuItem>
+        ))}
+      </MenuPopup>
+    </Menu>
+  );
+}

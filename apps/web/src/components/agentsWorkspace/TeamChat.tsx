@@ -42,6 +42,7 @@ import { composerDraft, rememberComposerDraft } from "./composerDrafts";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
+import { ProjectPickerMenu, type ProjectChoice } from "./ProjectPickerMenu";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import { MemberRequests } from "./MemberRequests";
 import { InterruptedMembersBar, type InterruptedMember } from "./InterruptedMembersBar";
@@ -89,6 +90,9 @@ export function TeamChat({
   showSkillsInSlashMenu = true,
   deputyMode,
   replyDelay,
+  projectChoices,
+  selectedProjectKey,
+  onSelectProject,
   working,
   interrupted,
   queue,
@@ -136,6 +140,10 @@ export function TeamChat({
         readonly onUnsend: (messageId: string) => void;
       }
     | undefined;
+  /** The workspace's projects, when more than one can be opened from here. */
+  projectChoices?: ReadonlyArray<ProjectChoice> | undefined;
+  selectedProjectKey?: string | undefined;
+  onSelectProject?: ((key: string) => void) | undefined;
   /** Members whose sessions are running now, each with Stop; absent hides the bar. */
   working?:
     | {
@@ -933,6 +941,12 @@ export function TeamChat({
               disabled={readOnly}
             />
           )}
+          <ProjectPickerMenu
+            choices={projectChoices}
+            selectedKey={selectedProjectKey}
+            onSelect={onSelectProject}
+            disabled={readOnly}
+          />
           <p className="min-w-0 truncate px-1 text-4xs text-muted-foreground">
             {mentionTarget.mention
               ? gt("Routing to @{name}", { name: mentionTarget.mention })

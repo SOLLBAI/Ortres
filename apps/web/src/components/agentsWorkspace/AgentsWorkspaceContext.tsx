@@ -214,6 +214,7 @@ export function AgentsWorkspaceProvider({
           );
         }}
         onClaim={workspace.claimGroupRequest}
+        onEarlyHandoffs={workspace.dispatchEarlyHandoffs}
         onStartQueued={workspace.startQueuedTurn}
         onCancelQueued={workspace.cancelQueuedTurn}
       />
