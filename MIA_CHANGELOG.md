@@ -5,6 +5,13 @@ changes on top of upstream [T3 Code](https://github.com/pingdotgg/t3code). It is
 `b90e554e0` (2026-11-06). Newest first. Every change to the client–server protocol is additive, so
 the official T3 Code mobile app keeps working against this fork's server.
 
+## 2026-12-09: A stopped manager still hears its members
+
+- A team member whose earlier turn was stopped and waits for Continue no longer counts as busy:
+  its session is idle. Before, a manager stopped once (then answering the user normally) never
+  got its members' replies; a member's finished work sat unread and nothing new went out. The
+  queue still leaves stopped members out.
+
 ## 2026-11-25: Runtime downloads come from this fork, not upstream
 
 - **`t3 service install`, `t3 update` and the SSH runtime fallback no longer install upstream T3
