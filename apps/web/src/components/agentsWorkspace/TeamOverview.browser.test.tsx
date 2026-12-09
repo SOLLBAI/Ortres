@@ -187,6 +187,85 @@ describe("team manager", () => {
   });
 });
 
+describe("member actions", () => {
+  const member = (id: string, name: string): WorkspaceAgent => ({
+    ...createAgent({ name, role: "Engineer", groupId: group.id }),
+    id,
+  });
+  const manager = member("manager", "Mia");
+  const other = member("other", "Olga");
+
+  it("opens the agent editor from the first menu item, above Remove from team", async () => {
+    const onEditAgent = vi.fn();
+    await using screen = await render(
+      <TeamOverview
+        group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
+        agent={null}
+        members={[manager, other]}
+        leader={manager}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[]}
+        marketplaceItems={[]}
+        inspectorTab="chat"
+        inspectorAgent={null}
+        onClose={() => {}}
+        onSetInspectorTab={() => {}}
+        onUpdateAgent={() => {}}
+        onUpdateGroup={() => {}}
+        onEditAgent={onEditAgent}
+        onRemoveFromTeam={() => {}}
+        onDissolveTeam={() => {}}
+        onDelete={() => {}}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
+    const items = page.getByRole("menuitem");
+    await vi.waitFor(() => expect(items.all()).toHaveLength(3));
+    await expect.element(items.nth(0)).toHaveTextContent("Edit agent");
+    await expect.element(items.nth(1)).toHaveTextContent("Make manager");
+    await expect.element(items.nth(2)).toHaveTextContent("Remove from team");
+
+    await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
+    expect(onEditAgent).toHaveBeenCalledWith(other.id);
+  });
+
+  it("keeps Edit agent enabled on the manager even though Remove is blocked", async () => {
+    const onEditAgent = vi.fn();
+    await using screen = await render(
+      <TeamOverview
+        group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
+        agent={null}
+        members={[manager, other]}
+        leader={manager}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[]}
+        marketplaceItems={[]}
+        inspectorTab="chat"
+        inspectorAgent={null}
+        onClose={() => {}}
+        onSetInspectorTab={() => {}}
+        onUpdateAgent={() => {}}
+        onUpdateGroup={() => {}}
+        onEditAgent={onEditAgent}
+        onRemoveFromTeam={() => {}}
+        onDissolveTeam={() => {}}
+        onDelete={() => {}}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Mia" }));
+    await expect.element(page.getByRole("menuitem", { name: "Edit agent" })).toBeEnabled();
+    await expect.element(page.getByRole("menuitem", { name: "Remove from team" })).toBeDisabled();
+    await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
+    expect(onEditAgent).toHaveBeenCalledWith(manager.id);
+  });
+});
+
 describe("team workflow lock", () => {
   it("disables Design workflow with a reason while the team works", async () => {
     const onDesignWorkflow = vi.fn();
