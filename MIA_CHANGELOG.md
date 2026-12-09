@@ -5,6 +5,21 @@ changes on top of upstream [T3 Code](https://github.com/pingdotgg/t3code). It is
 `b90e554e0` (2026-11-06). Newest first. Every change to the client–server protocol is additive, so
 the official T3 Code mobile app keeps working against this fork's server.
 
+## 2026-12-09: One member per task in team chats
+
+- **The same work no longer goes to several members**: a manager woken by each reply kept seeing
+  a leftover queue entry for an issue a member was already fixing, and handed that issue to five
+  members in a row. `team_handoff` now refuses work another member is running (same text, or the
+  same issue number named first), or the same work twice in one call, and says who has it. The
+  team chat refuses the same for hand-offs written as a tasks block, and the queue refuses to add
+  or hand out work a member already runs. Helper: `sameTeamWork` in `@t3tools/shared/teamWork`.
+- **The manager's wake says who does what**: "Still working on: @member: task" for every member
+  it waits on, and each queued task names who it waits for and whether that work is already
+  being done.
+- **Status-only wakes stay out of the chat**: a wake while members still work that hands out,
+  queues and asks nothing stays in the manager's session, as `team_silent` would. Managers often
+  forgot to call it and posted the same status table on every reply.
+
 ## 2026-11-25: Runtime downloads come from this fork, not upstream
 
 - **`t3 service install`, `t3 update` and the SSH runtime fallback no longer install upstream T3

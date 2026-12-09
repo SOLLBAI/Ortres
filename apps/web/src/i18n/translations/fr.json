@@ -13883,5 +13883,8 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "c4fc3f0572b6c2f2": "Non confié à @{name} : @{owner} travaille déjà sur {task}. Un membre par tâche.",
+  "701c70edac769cc9": "Non mis en file : @{name} travaille déjà sur {key}. Un membre par tâche.",
+  "9a71d4ce2e426918": "Non mis en file : {key} est le même travail que {other}, qui attend déjà."
 }

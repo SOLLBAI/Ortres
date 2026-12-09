@@ -1408,6 +1408,8 @@ export function useAgentsWorkspace(input: {
       continuesTaskId?: string;
       /** A take-over turn: it must hand the stopped work on, not finish it itself. */
       takeover?: boolean;
+      /** A wake while members still work (see statusWake). */
+      statusWake?: boolean;
       /** The failed task this request takes over, so its completion counts for the original. */
       supersedesTaskId?: string;
       /** Tasks whose results this turn reports, so a final summary is not repeated. */
@@ -1779,8 +1781,12 @@ export function useAgentsWorkspace(input: {
       const key = batchKey(turn.groupId, turn.agentId);
       const group = stateRef.current.groups.find((candidate) => candidate.id === turn.groupId);
       const delayMs = group === undefined ? 0 : replyDelaySeconds(group) * 1000;
-      const send = ({ stillWorking: _stillWorking, ...due }: InboxTurn) =>
-        void sendGroupRequest({ ...due, hidden: true });
+      const send = ({ stillWorking, ...due }: InboxTurn) =>
+        void sendGroupRequest({
+          ...due,
+          hidden: true,
+          ...(stillWorking ? { statusWake: true } : {}),
+        });
       if (!turn.stillWorking || delayMs <= 0) {
         clearTimeout(wakeTimers.current.get(key));
         wakeTimers.current.delete(key);
