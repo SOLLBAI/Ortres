@@ -1129,6 +1129,7 @@ function AgentsWorkspaceLayout({
                 agent={isGroup ? null : agent}
                 members={members}
                 leader={leader}
+                teams={visibleState.groups}
                 edges={isDeleted ? state.edges : visibleState.edges}
                 tasks={conversationTasks}
                 events={conversationEvents}
@@ -1168,6 +1169,7 @@ function AgentsWorkspaceLayout({
                 onRemoveFromTeam={
                   isGroup && !readOnly ? (id) => workspace.removeAgentFromTeam(id) : undefined
                 }
+                onEditAgent={readOnly ? undefined : openEditAgent}
                 onDelete={(id) => {
                   if (readOnly) return;
                   const candidate = state.agents.find((member) => member.id === id);
