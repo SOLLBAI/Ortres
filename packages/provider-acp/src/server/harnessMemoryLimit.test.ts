@@ -2,19 +2,27 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   DEFAULT_HARNESS_MEMORY_LIMIT_BYTES,
+  defaultHarnessMemoryLimitBytes,
   harnessMemoryLimitBytes,
   wrapCommandForHarnessMemoryLimit,
 } from "./harnessMemoryLimit.ts";
 
 describe("harnessMemoryLimitBytes", () => {
   it("uses the default when the variable is absent or invalid", () => {
-    expect(harnessMemoryLimitBytes({})).toBe(DEFAULT_HARNESS_MEMORY_LIMIT_BYTES);
-    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "lots" })).toBe(
+    const small = 8 * 1024 ** 3;
+    expect(harnessMemoryLimitBytes({}, small)).toBe(DEFAULT_HARNESS_MEMORY_LIMIT_BYTES);
+    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "lots" }, small)).toBe(
       DEFAULT_HARNESS_MEMORY_LIMIT_BYTES,
     );
-    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "-1" })).toBe(
+    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "-1" }, small)).toBe(
       DEFAULT_HARNESS_MEMORY_LIMIT_BYTES,
     );
+  });
+
+  it("scales the default to half the machine's memory, never below 6 GiB", () => {
+    expect(defaultHarnessMemoryLimitBytes(16 * 1024 ** 3)).toBe(8 * 1024 ** 3);
+    expect(defaultHarnessMemoryLimitBytes(32 * 1024 ** 3)).toBe(16 * 1024 ** 3);
+    expect(defaultHarnessMemoryLimitBytes(4 * 1024 ** 3)).toBe(DEFAULT_HARNESS_MEMORY_LIMIT_BYTES);
   });
 
   it("accepts a byte count and treats zero as disabled", () => {

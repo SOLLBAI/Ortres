@@ -3,11 +3,12 @@
 //! Runs as `t3-resource-monitor supervise --limit-bytes N [--parent-pid P] -- <command> [args]`.
 //! The harness is spawned as our child so the whole tree can be bounded and killed together:
 //!
-//! * Windows: a Job Object with `JOB_OBJECT_LIMIT_JOB_MEMORY`,
-//!   `JOB_OBJECT_LIMIT_PROCESS_MEMORY` and `KILL_ON_JOB_CLOSE`.
-//! * Unix: a process group with resident-memory polling and a group `SIGKILL`.
-//! * Windows also uses Job Object peak commit and parent-exit detection; Unix detects a
+//! * Windows: a `KILL_ON_JOB_CLOSE` Job Object, resident-memory polling and parent-exit detection.
+//! * Unix: a process group with resident-memory polling and a group `SIGKILL`; it detects a
 //!   re-parented supervisor (parent exited).
+//!
+//! Only resident memory counts. Commit (and its peak, which never falls) counts memory V8 and Bun
+//! reserve but never touch, so a shared harness was killed while its real use was far lower.
 //!
 //! Diagnostics go to stderr on purpose: stdout carries the harness protocol.
 
@@ -24,10 +25,6 @@ pub const EXIT_LIMIT_REACHED: i32 = 101;
 pub const EXIT_SUPERVISOR_FAILED: i32 = 102;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-/// The OS ceiling sits a little above the enforced limit so the supervisor, not the
-/// allocator, decides to kill and can report a clear reason.
-const LIMIT_SLACK_DIVISOR: u64 = 4;
-const MIN_LIMIT_SLACK: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Config {
@@ -38,9 +35,9 @@ pub struct Config {
 }
 
 pub fn run_cli(args: Vec<OsString>) -> i32 {
-    match parse_args(args.into_iter()).and_then(|config| {
-        run(&config, &mut io::stderr()).map_err(|error| error.to_string())
-    }) {
+    match parse_args(args.into_iter())
+        .and_then(|config| run(&config, &mut io::stderr()).map_err(|error| error.to_string()))
+    {
         Ok(code) => code,
         Err(message) => {
             let _ = writeln!(io::stderr(), "t3-memory-limit: {message}");
@@ -109,10 +106,6 @@ pub fn run(config: &Config, stderr: &mut dyn Write) -> io::Result<i32> {
     platform::run(config, stderr)
 }
 
-fn os_ceiling(limit_bytes: u64) -> u64 {
-    limit_bytes.saturating_add((limit_bytes / LIMIT_SLACK_DIVISOR).max(MIN_LIMIT_SLACK))
-}
-
 fn format_bytes(bytes: u64) -> String {
     const MIB: u64 = 1024 * 1024;
     const GIB: u64 = 1024 * MIB;
@@ -141,7 +134,10 @@ fn tree_usage(system: &mut System, root: u32) -> (u64, Vec<u32>) {
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
     for (pid, process) in system.processes() {
         if let Some(parent) = process.parent() {
-            children.entry(parent.as_u32()).or_default().push(pid.as_u32());
+            children
+                .entry(parent.as_u32())
+                .or_default()
+                .push(pid.as_u32());
         }
     }
     let mut seen = HashSet::new();
@@ -177,10 +173,9 @@ mod platform {
     use std::process::Child;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-        QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
+        SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject};
 
@@ -192,18 +187,14 @@ mod platform {
     unsafe impl Sync for Job {}
 
     impl Job {
-        fn create(ceiling: u64) -> Option<Self> {
+        fn create() -> Option<Self> {
             unsafe {
                 let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
                 if handle == 0 {
                     return None;
                 }
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-                    | JOB_OBJECT_LIMIT_JOB_MEMORY
-                    | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-                info.JobMemoryLimit = ceiling as usize;
-                info.ProcessMemoryLimit = ceiling as usize;
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
                 let ok = SetInformationJobObject(
                     handle,
                     JobObjectExtendedLimitInformation,
@@ -221,20 +212,6 @@ mod platform {
         fn assign(&self, child: &Child) -> bool {
             use std::os::windows::io::AsRawHandle;
             unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE) != 0 }
-        }
-
-        fn peak_bytes(&self) -> Option<u64> {
-            unsafe {
-                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                let ok = QueryInformationJobObject(
-                    self.0,
-                    JobObjectExtendedLimitInformation,
-                    &mut info as *mut _ as *mut _,
-                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                    std::ptr::null_mut(),
-                );
-                (ok != 0).then_some(info.PeakJobMemoryUsed as u64)
-            }
         }
 
         fn terminate(&self) {
@@ -271,10 +248,12 @@ mod platform {
     }
 
     pub fn run(config: &Config, stderr: &mut dyn Write) -> io::Result<i32> {
-        let ceiling = os_ceiling(config.limit_bytes);
-        let job = Job::create(ceiling);
+        let job = Job::create();
         if job.is_none() {
-            report(stderr, "could not create a Job Object; running without a hard limit");
+            report(
+                stderr,
+                "could not create a Job Object; tools may outlive the harness",
+            );
         }
         let mut child = spawn_harness(config)?;
         let pid = child.id();
@@ -303,9 +282,7 @@ mod platform {
             if let Some(status) = child.try_wait()? {
                 return Ok(exit_code(status));
             }
-            let resident = tree_usage(&mut system, pid).0;
-            let committed = job.as_ref().and_then(Job::peak_bytes).unwrap_or(0);
-            let used = resident.max(committed);
+            let used = tree_usage(&mut system, pid).0;
             if used >= config.limit_bytes {
                 if let Some(job) = &job {
                     job.terminate();

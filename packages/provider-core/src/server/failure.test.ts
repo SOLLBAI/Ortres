@@ -183,6 +183,17 @@ it("names how the provider process exited and the stage it failed in, without it
   assert.include(denied, "The provider process exited with code 1. It was denied access");
   assert.include(denied, "Files and Folders");
   assert.notInclude(denied, "/Users/private");
+  const overLimit = makeProviderFailure({
+    cause: {
+      _tag: "AcpProcessExitedError",
+      code: 101,
+      stderr:
+        "t3-memory-limit: harness 4242 reached its 8.0 GiB limit (8600000000 bytes); process tree killed",
+    },
+  }).message;
+  assert.include(overLimit, "exited with code 101. It used more memory than its limit");
+  assert.include(overLimit, "T3_HARNESS_MEMORY_LIMIT_BYTES");
+  assert.notInclude(overLimit, "4242");
 });
 
 it("tells the user to sign in only when an ACP agent answers auth_required", () => {

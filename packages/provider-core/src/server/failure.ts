@@ -70,12 +70,17 @@ const PROVIDER_FAILURE_CATEGORIES: Partial<
 
 // macOS privacy protection (TCC) refuses a CLI the project folder with EPERM.
 const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
+// The resource monitor's supervisor, when the harness tree passed its memory cap.
+const MEMORY_LIMIT_OUTPUT = /t3-memory-limit: .* reached its .* limit/u;
 
 /**
  * What to do after a provider CLI exits on its own. Only recognises the
  * output; the output itself stays out of the message.
  */
 export function providerProcessExitGuidance(output: unknown): string {
+  if (typeof output === "string" && MEMORY_LIMIT_OUTPUT.test(output)) {
+    return "It used more memory than its limit, so it was stopped with every session it was running. Retry the turn; if members run builds or tests at the same time, raise T3_HARNESS_MEMORY_LIMIT_BYTES or set it to 0.";
+  }
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? "It was denied access to a file or folder (EPERM). On macOS, allow Ortres under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
     : "Check the server logs for the provider's output, then retry the turn.";
