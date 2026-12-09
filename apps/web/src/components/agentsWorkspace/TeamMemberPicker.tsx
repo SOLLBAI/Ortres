@@ -163,7 +163,7 @@ export function TeamMemberPicker({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs font-medium">{agent.name}</span>
                       <span className="block truncate text-3xs text-muted-foreground">
-                        {agent.role} · {agentHarnessLabel(agent)}
+                        {[agent.role, agentHarnessLabel(agent)].filter(Boolean).join(" · ")}
                       </span>
                     </span>
                     {checked ? <CheckIcon className="size-3.5 text-primary" /> : null}

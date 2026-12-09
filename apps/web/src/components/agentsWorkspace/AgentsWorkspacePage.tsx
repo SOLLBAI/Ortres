@@ -12,6 +12,7 @@ import {
   ListChecksIcon,
   MaximizeIcon,
   MoreHorizontalIcon,
+  PencilIcon,
   StarIcon,
   Trash2Icon,
   Undo2Icon,
@@ -66,6 +67,7 @@ import {
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
 import { interruptedMembers, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
+import { AgentRunControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
 import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
@@ -402,7 +404,7 @@ function AgentsWorkspaceLayout({
         id: candidate.id,
         name: candidate.name,
         avatar: candidate.avatar,
-        subtitle: `${candidate.role} • ${candidate.providerLabel}`,
+        subtitle: [candidate.role, candidate.providerLabel].filter(Boolean).join(" • "),
         color: candidate.color,
         status: candidate.status,
         favorite: candidate.favorite ?? false,
@@ -818,7 +820,7 @@ function AgentsWorkspaceLayout({
                               workflowScope.edges.length > 0 ? gt("Structured Team") : gt("Team"),
                           },
                         )
-                      : `${agent?.role ?? ""} • ${agent?.providerLabel ?? ""}`}
+                      : [agent?.role, agent?.providerLabel].filter(Boolean).join(" • ")}
                   </p>
                 </div>
                 <StatusPill status={status} />
@@ -892,6 +894,17 @@ function AgentsWorkspaceLayout({
                           <BotIcon className="size-3.5" />
                           <MenuItemLabel>{gt("New agent")}</MenuItemLabel>
                         </MenuItem>
+                        {agent !== null ? (
+                          <MenuItem
+                            disabled={readOnly}
+                            onClick={() => {
+                              openEditAgent(agent.id);
+                            }}
+                          >
+                            <PencilIcon className="size-3.5" />
+                            <MenuItemLabel>{gt("Edit agent")}</MenuItemLabel>
+                          </MenuItem>
+                        ) : null}
                         {agent !== null ? (
                           <MenuItem
                             disabled={readOnly}
@@ -1004,6 +1017,18 @@ function AgentsWorkspaceLayout({
                     environmentId={project.environmentId}
                     gitCwd={project.workspaceRoot}
                     showSkillsInSlashMenu={showSkillsInSlashMenu}
+                    controls={
+                      !isGroup && agent !== null ? (
+                        <AgentRunControls
+                          agent={agent}
+                          providers={providers}
+                          providerOptions={providerOptions}
+                          modelLocked={!canChangeAgentModel(agent, state.tasks)}
+                          disabled={readOnly}
+                          onChange={(patch) => workspace.updateAgent(agent.id, patch)}
+                        />
+                      ) : undefined
+                    }
                     replyDelay={
                       isGroup && activeGroup !== null && !readOnly
                         ? {
@@ -1173,6 +1198,7 @@ function AgentsWorkspaceLayout({
                   const candidate = state.agents.find((member) => member.id === id);
                   if (candidate !== undefined) void deleteAgent(candidate);
                 }}
+                onEditAgent={readOnly ? undefined : openEditAgent}
               />
             </div>
           </>

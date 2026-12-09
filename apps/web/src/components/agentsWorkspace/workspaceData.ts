@@ -121,6 +121,7 @@ export function createAgent(input: {
   providerInstanceId?: string;
   providerLabel?: string;
   model?: string;
+  effort?: string | undefined;
   harness?: string;
   tools?: ReadonlyArray<string>;
   skills?: ReadonlyArray<string>;
@@ -155,6 +156,7 @@ export function createAgent(input: {
     providerInstanceId: input.providerInstanceId ?? "",
     providerLabel: input.providerLabel ?? "Default provider",
     model: input.model ?? "",
+    effort: input.effort ?? "",
     harness: input.harness ?? "ACP",
     tools: input.tools ?? [],
     skills: input.skills ?? [],

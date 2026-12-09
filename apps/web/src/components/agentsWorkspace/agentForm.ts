@@ -90,9 +90,11 @@ export interface AgentDraft {
   readonly instructions: string;
   readonly favorite: boolean;
   readonly color: string;
+  readonly avatar: string | undefined;
   readonly providerInstanceId: string;
   readonly providerLabel: string;
   readonly model: string;
+  readonly effort: string;
   readonly harness: string;
   readonly tools: string;
   readonly skills: string;
@@ -114,6 +116,11 @@ function splitList(value: string): ReadonlyArray<string> {
 }
 
 export type AgentDraftIssue = "name" | "provider" | "model";
+
+/** The wizard step that owns an issue, so validation can point at the right place. */
+export function agentDraftIssueStep(issue: AgentDraftIssue): "basics" | "model" {
+  return issue === "name" ? "basics" : "model";
+}
 
 /** The form can only create an agent the runtime can start: a name, provider, and model. */
 export function agentDraftIssues(
@@ -159,9 +166,11 @@ export function initialAgentDraft(
     instructions: "",
     favorite: false,
     color: ROLE_COLORS[0]!,
+    avatar: undefined,
     providerInstanceId: defaultProvider?.id ?? "",
     providerLabel: defaultProvider?.label ?? msg("Default provider"),
     model: defaultModelSlug(defaultProvider),
+    effort: "",
     harness: "ACP",
     tools: "",
     skills: "",
@@ -181,14 +190,16 @@ export function initialAgentDraft(
 export function agentPatchFromDraft(draft: AgentDraft): Partial<WorkspaceAgent> {
   return {
     name: draft.name.trim() || "New Agent",
-    role: draft.role.trim() || "Specialist",
+    role: draft.role.trim(),
     specialization: draft.specialization.trim(),
     description: draft.description.trim() || draft.specialization.trim(),
     favorite: draft.favorite,
+    avatar: draft.avatar,
     instructions: draft.instructions.trim(),
     providerInstanceId: draft.providerInstanceId,
     providerLabel: draft.providerLabel,
     model: draft.model.trim(),
+    effort: draft.effort.trim(),
     harness: draft.harness.trim() || "ACP",
     tools: splitList(draft.tools),
     skills: splitList(draft.skills),
@@ -213,9 +224,11 @@ export function agentDraftFromAgent(agent: WorkspaceAgent): AgentDraft {
     instructions: agent.instructions,
     favorite: agent.favorite ?? false,
     color: agent.color,
+    avatar: agent.avatar,
     providerInstanceId: agent.providerInstanceId,
     providerLabel: agent.providerLabel,
     model: agent.model,
+    effort: agent.effort ?? "",
     harness: agent.harness,
     tools: agent.tools.join(", "),
     skills: agent.skills.join(", "),

@@ -6,6 +6,7 @@ import {
   CircleHelpIcon,
   CrownIcon,
   MoreHorizontalIcon,
+  PencilIcon,
   ShieldIcon,
   Undo2Icon,
   UngroupIcon,
@@ -74,6 +75,7 @@ function MemberRow({
   onOpen,
   onRemove,
   onMakeManager,
+  onEdit,
   removalBlock,
   disabled = false,
 }: {
@@ -85,6 +87,8 @@ function MemberRow({
   onRemove?: (() => void) | undefined;
   /** Makes this member the team's manager; omitted for the manager itself. */
   onMakeManager?: (() => void) | undefined;
+  /** Opens the full edit wizard for this member. */
+  onEdit?: (() => void) | undefined;
   removalBlock: RemoveAgentFromTeamBlock | null;
   disabled?: boolean;
 }) {
@@ -114,12 +118,14 @@ function MemberRow({
             ) : null}
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
-            {member.role} ({agentHarnessLabel(member)})
+            {member.role.trim() === ""
+              ? agentHarnessLabel(member)
+              : `${member.role} (${agentHarnessLabel(member)})`}
           </span>
         </span>
         <StatusPill status={member.status} />
       </button>
-      {onRemove === undefined && onMakeManager === undefined ? null : (
+      {onRemove === undefined && onMakeManager === undefined && onEdit === undefined ? null : (
         <Menu>
           <MenuTrigger
             aria-label={gt("Actions for {name}", { name: member.name })}
@@ -128,6 +134,12 @@ function MemberRow({
             <MoreHorizontalIcon className="size-3.5" />
           </MenuTrigger>
           <MenuPopup align="end">
+            {onEdit === undefined ? null : (
+              <MenuItem onClick={onEdit}>
+                <PencilIcon className="size-3.5" />
+                <T>Edit agent</T>
+              </MenuItem>
+            )}
             {onMakeManager === undefined ? null : (
               <MenuItem onClick={onMakeManager}>
                 <ShieldIcon className="size-3.5" />
@@ -179,6 +191,7 @@ export function TeamOverview({
   onDissolveTeam,
   onRemoveFromTeam,
   onDelete,
+  onEditAgent,
   readOnly = false,
   onUndoDelete,
   tab: controlledTab,
@@ -221,6 +234,8 @@ export function TeamOverview({
   /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
   onRemoveFromTeam?: ((id: string) => void) | undefined;
   onDelete: (id: string) => void;
+  /** Opens the full edit wizard for a member. */
+  onEditAgent?: ((id: string) => void) | undefined;
   /** A soft-deleted team's snapshot is strictly read-only until it is restored. */
   readOnly?: boolean;
   onUndoDelete?: (() => void) | undefined;
@@ -298,6 +313,7 @@ export function TeamOverview({
             onDelete={() => onDelete(detailAgent.id)}
             onTabChange={onSetInspectorTab}
             onUpdate={(patch) => onUpdateAgent(detailAgent.id, patch)}
+            onEdit={onEditAgent === undefined ? undefined : () => onEditAgent(detailAgent.id)}
           />
         </div>
       </aside>
@@ -497,6 +513,11 @@ export function TeamOverview({
                                 leaderId: member.id,
                                 deputyId: member.id,
                               })
+                      }
+                      onEdit={
+                        readOnly || onEditAgent === undefined
+                          ? undefined
+                          : () => onEditAgent(member.id)
                       }
                       onRemove={
                         readOnly || onRemoveFromTeam === undefined || group === null

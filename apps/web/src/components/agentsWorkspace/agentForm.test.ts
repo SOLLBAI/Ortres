@@ -4,6 +4,7 @@ import {
   adoptDefaultProvider,
   agentDraftFromAgent,
   agentDraftIssues,
+  agentDraftIssueStep,
   agentPatchFromDraft,
   buildAgentFromDraft,
   initialAgentDraft,
@@ -128,6 +129,12 @@ describe("agent draft validation", () => {
       [],
     );
   });
+
+  it("maps each issue to the wizard step that owns it", () => {
+    expect(agentDraftIssueStep("name")).toBe("basics");
+    expect(agentDraftIssueStep("provider")).toBe("model");
+    expect(agentDraftIssueStep("model")).toBe("model");
+  });
 });
 
 describe("adopting a provider that loads after the form mounts", () => {
@@ -169,6 +176,9 @@ describe("building an agent from the draft", () => {
       initialAgentDraft(provider, {
         name: "Reviewer",
         role: "QA",
+        avatar: "🦊",
+        effort: "high",
+        executionMode: "autonomous",
         instructions: "Review every change.",
         parentId: "parent-1",
       }),
@@ -176,6 +186,9 @@ describe("building an agent from the draft", () => {
     const draft = agentDraftFromAgent(agent);
     expect(draft.name).toBe(agent.name);
     expect(draft.role).toBe(agent.role);
+    expect(draft.avatar).toBe("🦊");
+    expect(draft.effort).toBe("high");
+    expect(draft.executionMode).toBe("autonomous");
     expect(draft.instructions).toBe(agent.instructions);
     expect(draft.providerInstanceId).toBe(agent.providerInstanceId);
     expect(draft.model).toBe(agent.model);
@@ -185,10 +198,19 @@ describe("building an agent from the draft", () => {
     expect(patch).toMatchObject({
       name: agent.name,
       role: agent.role,
+      avatar: "🦊",
+      effort: "high",
+      executionMode: "autonomous",
       instructions: agent.instructions,
       providerInstanceId: agent.providerInstanceId,
       model: agent.model,
       parentId: agent.parentId,
     });
+  });
+
+  it("keeps an empty job title empty instead of inventing one", () => {
+    const agent = buildAgentFromDraft(initialAgentDraft(provider, { name: "Reviewer" }));
+    expect(agent.role).toBe("");
+    expect(agentPatchFromDraft(agentDraftFromAgent(agent)).role).toBe("");
   });
 });

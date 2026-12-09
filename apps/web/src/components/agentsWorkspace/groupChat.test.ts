@@ -9,6 +9,8 @@ import {
   latestSessionStep,
   markStopRequested,
   preparedTurn,
+  providerChangedForSession,
+  providerSwitchSummary,
   RECOVERY_STOP_REASON,
   sessionTurnOutcome,
   sessionTurnText,
@@ -785,6 +787,74 @@ describe("sessionTurnOutcome", () => {
     }).agents[0];
     expect(same).toMatchObject({ threadId: "old", sessionRosterKey: "key", sessionTagged: true });
     expect(same?.pastSessions).toBeUndefined();
+  });
+
+  it("detects a provider switch on an existing session", () => {
+    expect(
+      providerChangedForSession({
+        threadId: "thread",
+        providerInstanceId: "kilo",
+        sessionProviderInstanceId: "codex",
+      }),
+    ).toBe(true);
+    expect(
+      providerChangedForSession({
+        threadId: "thread",
+        providerInstanceId: "codex",
+        sessionProviderInstanceId: "codex",
+      }),
+    ).toBe(false);
+    expect(
+      providerChangedForSession({
+        providerInstanceId: "kilo",
+        sessionProviderInstanceId: "codex",
+      }),
+    ).toBe(false);
+  });
+
+  it("summarizes the visible conversation for a provider switch", () => {
+    const summary = providerSwitchSummary({
+      agent: agent(),
+      messages: [
+        {
+          id: "m1",
+          role: "user",
+          text: "Please review the API",
+          at: AT,
+          visibility: "group",
+        },
+        {
+          id: "m2",
+          role: "agent",
+          senderId: "backend",
+          text: "I will check the routes.",
+          at: AT,
+          visibility: "group",
+        },
+        {
+          id: "m3",
+          role: "agent",
+          senderId: "backend",
+          text: "hidden work",
+          at: AT,
+          visibility: "session",
+        },
+      ],
+    });
+    expect(summary).toContain("new session because your provider changed");
+    expect(summary).toContain("User: Please review the API");
+    expect(summary).toContain("Backend: I will check the routes.");
+    expect(summary).not.toContain("hidden work");
+  });
+
+  it("writes the brief without a job title when the role is empty", () => {
+    const brief = standaloneTurnText({
+      agent: { ...agent(), name: "Solo", role: "" },
+      text: "Hello",
+      firstTurn: true,
+    });
+    expect(brief).toContain("You are @Solo.");
+    expect(brief).not.toContain("You are @Solo,");
   });
 
   it("reads the run's team_handoff tool calls, whatever the harness calls the tool", () => {

@@ -35,6 +35,20 @@ import type {
 } from "./types";
 
 /**
+ * True when an agent with a live session is now set to a different provider. The next turn must
+ * start a new session, since a thread cannot change provider mid-session.
+ */
+export function providerChangedForSession(
+  agent: Pick<WorkspaceAgent, "threadId" | "providerInstanceId" | "sessionProviderInstanceId">,
+): boolean {
+  return (
+    agent.threadId !== undefined &&
+    agent.sessionProviderInstanceId !== undefined &&
+    agent.sessionProviderInstanceId !== agent.providerInstanceId
+  );
+}
+
+/**
  * Delivers a group request to exactly one member and starts its working session. The user's
  * message is the only thing added to the group channel here; the agent's work (events, task
  * progress) stays out of it until the single final answer is posted.
@@ -129,6 +143,8 @@ export function startGroupRequest(
         progress: 0,
         currentTask: input.text,
         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+        // Remember which provider this session runs on, so a later switch starts a new one.
+        sessionProviderInstanceId: candidate.providerInstanceId,
         // A final summary reports a round once; the ids are kept for late replies (see inboxTurn).
         ...(input.reportsTaskIds === undefined || input.reportsTaskIds.length === 0
           ? {}
@@ -2006,21 +2022,60 @@ function worktreeRules(manager: boolean): string {
   ].join("\n");
 }
 
+/**
+ * A short recap for a new session after a provider switch, so the agent does not start blank.
+ * Only the visible conversation is used, and each line is clipped to keep the turn small.
+ */
+export function providerSwitchSummary(input: {
+  readonly agent: WorkspaceAgent;
+  readonly messages: ReadonlyArray<WorkspaceMessage>;
+}): string {
+  const recent = input.messages
+    .filter(
+      (message) =>
+        message.visibility !== "session" &&
+        (message.role === "user" || message.role === "agent") &&
+        withoutTaskBlocks(workspaceMessageText(message.text)).trim().length > 0,
+    )
+    .slice(-6);
+  const lines = recent.map((message) => {
+    const text = withoutTaskBlocks(workspaceMessageText(message.text)).trim();
+    const clipped = text.length > 300 ? `${text.slice(0, 300)}…` : text;
+    const who =
+      message.role === "user"
+        ? "User"
+        : message.senderId === input.agent.id
+          ? input.agent.name
+          : "Teammate";
+    return `${who}: ${clipped}`;
+  });
+  return [
+    "You are continuing this conversation in a new session because your provider changed.",
+    lines.length === 0 ? "" : "Summary of the conversation so far:",
+    ...lines,
+  ]
+    .filter((line) => line.length > 0)
+    .join("\n");
+}
+
 /** What a standalone agent's session receives for a chat message. */
 export function standaloneTurnText(input: {
   readonly agent: WorkspaceAgent;
   readonly text: string;
   readonly firstTurn: boolean;
   readonly heading?: string | undefined;
+  /** A short recap when a provider switch moved the agent to a fresh session. */
+  readonly carryover?: string | undefined;
 }): string {
   const heading = input.heading ?? "Message from the user";
   if (!input.firstTurn) return `${heading}:\n${input.text}`;
   const { agent } = input;
   const lines = [
-    `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""}.`,
+    `You are @${agent.name}${agent.role ? `, ${agent.role}` : ""}.`,
     "The user writes to you from your chat. Reply with the answer they should see there.",
     memberDescription(agent) === "" ? "" : `Your part: ${memberDescription(agent)}`,
     (agent.instructions ?? "").trim() === "" ? "" : `Your instructions:\n${agent.instructions}`,
+    input.carryover === undefined ? "" : input.carryover,
     `${heading}:\n${input.text}`,
   ];
   return lines.filter((line) => line.length > 0).join("\n\n");
@@ -2044,6 +2099,8 @@ export function sessionTurnText(input: {
   readonly newWorktree?:
     | { readonly path: string; readonly branch: string; readonly previousBranch?: string | null }
     | undefined;
+  /** A short recap when a provider switch moved the agent to a fresh session. */
+  readonly carryover?: string | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
   const { agent, group } = input;
@@ -2053,7 +2110,7 @@ export function sessionTurnText(input: {
   const wholeTeam = snapshot.workflow !== "";
   if (input.firstTurn) {
     const lines = [
-      `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".${
+      `You are @${agent.name}${agent.role ? `, ${agent.role}` : ""} in the team "${group.name}".${
         memberDescription(agent) === "" ? "" : ` Your part: ${memberDescription(agent)}`
       }`,
       "The user writes to you from the team chat. Reply with the answer they should see there.",
@@ -2066,6 +2123,7 @@ export function sessionTurnText(input: {
         ? ""
         : worktreeRules(group.leaderId === agent.id || group.deputyId === agent.id),
       snapshot.instructions === "" ? "" : `Your instructions:\n${snapshot.instructions}`,
+      input.carryover === undefined ? "" : input.carryover,
       `${heading}:\n${input.text}`,
     ];
     return { text: lines.filter((line) => line.length > 0).join("\n\n"), rosterKey };

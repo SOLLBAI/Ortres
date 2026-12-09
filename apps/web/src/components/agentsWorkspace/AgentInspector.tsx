@@ -1,5 +1,5 @@
 import type { EnvironmentId, MarketplaceItem } from "@t3tools/contracts";
-import { BotIcon, Settings2Icon, SquarePenIcon, Trash2Icon } from "lucide-react";
+import { BotIcon, PencilIcon, Settings2Icon, SquarePenIcon, Trash2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
@@ -58,6 +58,8 @@ interface AgentInspectorProps {
   onDelete: () => void;
   onTabChange: (tab: InspectorTab) => void;
   onUpdate: (patch: Partial<WorkspaceAgent>) => void;
+  /** Opens the full edit wizard for this agent. */
+  onEdit?: (() => void) | undefined;
 }
 
 const TABS: ReadonlyArray<{
@@ -273,6 +275,12 @@ export function AgentInspector(props: AgentInspectorProps) {
               onLinked={(profileId) => props.onUpdate({ profileId })}
             />
           ) : null}
+          {props.onEdit === undefined ? null : (
+            <Button size="sm" variant="outline" onClick={props.onEdit}>
+              <PencilIcon className="size-3.5" />
+              <T>Edit agent</T>
+            </Button>
+          )}
           <Button
             size="icon"
             variant="ghost-muted"
@@ -381,12 +389,20 @@ export function AgentInspector(props: AgentInspectorProps) {
                     onValueChange={(value) => props.onUpdate({ name: value })}
                   />
                 </Field>
-                <Field label={gt("Role")}>
+                <Field label={gt("Job title (optional)")}>
                   <Input
                     size="compact"
                     value={agent.role}
+                    aria-label={gt("Job title (optional)")}
+                    placeholder={gt("e.g. Backend developer, Code reviewer, Content writer")}
                     onValueChange={(value) => props.onUpdate({ role: value })}
                   />
+                  <span className="text-3xs leading-relaxed text-muted-foreground">
+                    <T>
+                      Shown under the name and given to the agent as "You are @Name, Backend
+                      developer". The team position (Manager / Member) is set in the team, not here.
+                    </T>
+                  </span>
                 </Field>
                 <Field label={gt("Description")}>
                   <Textarea

@@ -19,7 +19,7 @@ import {
   SmileIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 
@@ -95,6 +95,7 @@ export function TeamChat({
   draftKey = "chat",
   hasOlder = false,
   onLoadOlder,
+  controls,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -163,6 +164,8 @@ export function TeamChat({
         readonly onOpen: () => void;
       }
     | undefined;
+  /** Quick provider/model/effort/access controls for a single agent's chat. */
+  controls?: ReactNode;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState(() => composerDraft(draftKey));
@@ -668,6 +671,7 @@ export function TeamChat({
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
+        {controls}
         {/* A member whose harness asks something waits until it is answered here. */}
         {working === undefined || environmentId === undefined
           ? null
