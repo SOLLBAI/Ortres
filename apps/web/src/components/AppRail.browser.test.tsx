@@ -43,17 +43,25 @@ const thread = (id: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const visitedAt = (id: string, at: string) => {
+  state.lastVisitedAtById[
+    scopedThreadKey({
+      environmentId: "environment-1" as never,
+      threadId: id as never,
+    })
+  ] = at;
+};
+
+const resetThreads = () => {
+  state.threads.length = 0;
+  for (const key of Object.keys(state.lastVisitedAtById)) delete state.lastVisitedAtById[key];
+};
+
 describe("Threads rail button", () => {
   it("does not open a team member's session", async () => {
-    state.threads.length = 0;
-    for (const key of Object.keys(state.lastVisitedAtById)) delete state.lastVisitedAtById[key];
+    resetThreads();
     state.threads.push(thread("team-member", { tags: [TEAM_SESSION_THREAD_TAG] }));
-    state.lastVisitedAtById[
-      scopedThreadKey({
-        environmentId: "environment-1" as never,
-        threadId: "team-member" as never,
-      })
-    ] = "2026-12-09T12:00:00.000Z";
+    visitedAt("team-member", "2026-12-09T12:00:00.000Z");
 
     await page.viewport(1280, 800);
     await using screen = await render(<AppRail />, { router: "/marketplace" });
@@ -61,6 +69,28 @@ describe("Threads rail button", () => {
 
     await vi.waitFor(() => {
       expect(screen.router?.state.location.pathname).toBe("/");
+    });
+  });
+
+  it("opens the last visited chat thread, not a busier or team session", async () => {
+    resetThreads();
+    state.threads.push(
+      thread("team-member", {
+        tags: [TEAM_SESSION_THREAD_TAG],
+        updatedAt: "2026-12-09T12:45:00.000Z",
+      }),
+      thread("busy", { updatedAt: "2026-12-09T12:30:00.000Z" }),
+      thread("chat", { updatedAt: "2026-12-09T09:00:00.000Z" }),
+    );
+    visitedAt("team-member", "2026-12-09T12:00:00.000Z");
+    visitedAt("chat", "2026-12-09T11:00:00.000Z");
+
+    await page.viewport(1280, 800);
+    await using screen = await render(<AppRail />, { router: "/marketplace" });
+    await userEvent.click(screen.getByRole("button", { name: "Threads" }));
+
+    await vi.waitFor(() => {
+      expect(screen.router?.state.location.pathname).toBe("/environment-1/chat");
     });
   });
 });
