@@ -79,7 +79,7 @@ const MEMORY_LIMIT_OUTPUT = /t3-memory-limit: .* reached its .* limit/u;
  */
 export function providerProcessExitGuidance(output: unknown): string {
   if (typeof output === "string" && MEMORY_LIMIT_OUTPUT.test(output)) {
-    return "It used more memory than its limit, so it was stopped with every session it was running. Retry the turn; if members run builds or tests at the same time, raise T3_HARNESS_MEMORY_LIMIT_BYTES or set it to 0.";
+    return "It used more memory than its limit, so it was stopped with every session it was running. Retry the turn, or raise or remove T3_HARNESS_MEMORY_LIMIT_BYTES.";
   }
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? "It was denied access to a file or folder (EPERM). On macOS, allow Ortres under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
