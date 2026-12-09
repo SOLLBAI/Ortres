@@ -19,7 +19,7 @@ import {
   SmileIcon,
   WorkflowIcon,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import ChatMarkdown, { type ChatMarkdownContextReference } from "../ChatMarkdown";
 
@@ -42,6 +42,7 @@ import { composerDraft, rememberComposerDraft } from "./composerDrafts";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
+import { ProjectPickerMenu, type ProjectChoice } from "./ProjectPickerMenu";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import { MemberRequests } from "./MemberRequests";
 import { InterruptedMembersBar, type InterruptedMember } from "./InterruptedMembersBar";
@@ -89,12 +90,16 @@ export function TeamChat({
   showSkillsInSlashMenu = true,
   deputyMode,
   replyDelay,
+  projectChoices,
+  selectedProjectKey,
+  onSelectProject,
   working,
   interrupted,
   queue,
   draftKey = "chat",
   hasOlder = false,
   onLoadOlder,
+  controls,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -135,6 +140,10 @@ export function TeamChat({
         readonly onUnsend: (messageId: string) => void;
       }
     | undefined;
+  /** The workspace's projects, when more than one can be opened from here. */
+  projectChoices?: ReadonlyArray<ProjectChoice> | undefined;
+  selectedProjectKey?: string | undefined;
+  onSelectProject?: ((key: string) => void) | undefined;
   /** Members whose sessions are running now, each with Stop; absent hides the bar. */
   working?:
     | {
@@ -163,6 +172,8 @@ export function TeamChat({
         readonly onOpen: () => void;
       }
     | undefined;
+  /** Quick provider/model/effort/access controls for a single agent's chat. */
+  controls?: ReactNode;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState(() => composerDraft(draftKey));
@@ -668,6 +679,7 @@ export function TeamChat({
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
+        {controls}
         {/* A member whose harness asks something waits until it is answered here. */}
         {working === undefined || environmentId === undefined
           ? null
@@ -929,6 +941,12 @@ export function TeamChat({
               disabled={readOnly}
             />
           )}
+          <ProjectPickerMenu
+            choices={projectChoices}
+            selectedKey={selectedProjectKey}
+            onSelect={onSelectProject}
+            disabled={readOnly}
+          />
           <p className="min-w-0 truncate px-1 text-4xs text-muted-foreground">
             {mentionTarget.mention
               ? gt("Routing to @{name}", { name: mentionTarget.mention })

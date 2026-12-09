@@ -138,7 +138,10 @@ it("edits a member's role, description and instructions before creating the team
   await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
   await userEvent.click(page.getByRole("button", { name: "Edit Alice" }));
 
-  await userEvent.fill(page.getByPlaceholder("e.g. Engineer"), "Architect");
+  await userEvent.fill(
+    page.getByPlaceholder("e.g. Backend developer, Code reviewer, Content writer"),
+    "Architect",
+  );
   await userEvent.fill(
     page.getByPlaceholder("What this member handles, so teammates know when to ask it."),
     "Owns the data model.",

@@ -1,6 +1,6 @@
 # m3-agent-host
 
-Native multi-session ACP agent for M3 Code (#491). One process serves many ACP
+Native multi-session ACP agent for Ortres (#491). One process serves many ACP
 sessions over a single stdio connection: every session is a tokio task, not an
 OS process. It is the path to 1000 threads in 16 GB, which no external agent
 CLI fits (Kilo ~1 GB per session, Cline ~300 MB).

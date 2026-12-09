@@ -1,20 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { conversationTabs } from "./conversationTabs";
+import { conversationHeaderTabs } from "./conversationTabs";
 
-const gt = (text: string) => text;
+describe("conversationHeaderTabs", () => {
+  const labels = { chat: "Team Chat", workflow: "Workflow", tasks: "Tasks" };
 
-describe("conversation header tabs", () => {
-  it("shows Team Chat, Workflow and Tasks for a team, with no Activity tab", () => {
-    const tabs = conversationTabs(gt, { isGroup: true, taskCount: 3 });
+  it("shows chat, workflow and tasks, with no Activity tab", () => {
+    const tabs = conversationHeaderTabs({ labels, taskBadge: 2 });
+
     expect(tabs.map((tab) => tab.id)).toEqual(["chat", "workflow", "tasks"]);
     expect(tabs.map((tab) => tab.label)).toEqual(["Team Chat", "Workflow", "Tasks"]);
-    expect(tabs.at(-1)?.badge).toBe(3);
+    expect(tabs.map((tab) => tab.id)).not.toContain("activity");
   });
 
-  it("shows Chat for a single agent, with no Activity tab", () => {
-    const tabs = conversationTabs(gt, { isGroup: false, taskCount: 0 });
-    expect(tabs.map((tab) => tab.id)).toEqual(["chat", "workflow", "tasks"]);
-    expect(tabs[0]?.label).toBe("Chat");
+  it("puts the task count on the Tasks tab only", () => {
+    const tabs = conversationHeaderTabs({ labels, taskBadge: 3 });
+
+    expect(tabs.find((tab) => tab.id === "tasks")?.badge).toBe(3);
+    expect(tabs.filter((tab) => tab.badge !== undefined)).toHaveLength(1);
   });
 });

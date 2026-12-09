@@ -89,6 +89,7 @@ import {
   isTimelineMinimapTurnVisible,
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStripWidth,
+  TIMELINE_MINIMAP_PAGE_SIZE,
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
@@ -343,6 +344,8 @@ interface MessagesTimelineProps {
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
   historyControls?: MessagesTimelineHistoryControls | undefined;
+  /** A team member's session: the strip ticks only prompts the user typed in team chat. */
+  skipAppWrittenMinimap?: boolean | undefined;
   findExpanded?: boolean;
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
@@ -441,6 +444,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  skipAppWrittenMinimap = false,
 }: MessagesTimelineProps) {
   const gt = useGT();
   const canvas = useChatCanvas();
@@ -797,7 +801,40 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
-  const minimapItems = deriveTimelineMinimapItems(rows);
+  const [minimapWantsOlder, setMinimapWantsOlder] = useState<{
+    readonly identity: string;
+  } | null>(null);
+  const allMinimapItems = deriveTimelineMinimapItems(rows, {
+    skipAppWritten: skipAppWrittenMinimap,
+  });
+  // The strip keeps its latest-page window across re-renders, but starts again per thread.
+  const [minimapWindow, setMinimapWindow] = useState(() => ({
+    identity: listIdentityKey,
+    pageSize: TIMELINE_MINIMAP_PAGE_SIZE,
+  }));
+  const nextMinimapWindow =
+    minimapWindow.identity === listIdentityKey
+      ? minimapWindow
+      : { identity: listIdentityKey, pageSize: TIMELINE_MINIMAP_PAGE_SIZE };
+  if (nextMinimapWindow !== minimapWindow) setMinimapWindow(nextMinimapWindow);
+  const minimapPageSize = nextMinimapWindow.pageSize;
+  const minimapItems = allMinimapItems.slice(Math.max(0, allMinimapItems.length - minimapPageSize));
+  const minimapHasOlderLoaded = allMinimapItems.length > minimapItems.length;
+  // A history page asked for from the oldest tick: once its prompts arrive, add the batch.
+  if (minimapWantsOlder?.identity === listIdentityKey && minimapHasOlderLoaded) {
+    setMinimapWantsOlder(null);
+    setMinimapWindow((current) =>
+      current.identity === listIdentityKey
+        ? {
+            ...current,
+            pageSize: Math.min(
+              allMinimapItems.length,
+              current.pageSize + TIMELINE_MINIMAP_PAGE_SIZE,
+            ),
+          }
+        : current,
+    );
+  }
   const minimapRowIndices = minimapItems.map((item) => item.rowIndex);
   const restoreRowIndex =
     restoringThreadPosition && rememberedPosition?.atEnd === false
@@ -930,6 +967,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [minimapHitStripWidth, setMinimapHitStripWidth] = useState(0);
   const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
   const [minimapAtEnd, setMinimapAtEnd] = useState(false);
+  const minimapLoadingOlder =
+    minimapWantsOlder?.identity === listIdentityKey && historyControls?.loading === true;
+  const minimapLoadGuardRef = useRef<string | null>(null);
+  const minimapLastCurrentIndexRef = useRef<number | null>(null);
+
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -1009,6 +1051,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setMinimapCurrentIndex((current) =>
       current === nextCurrentIndex ? current : nextCurrentIndex,
     );
+    // Scrolling up to the oldest tick is the same request as clicking it. The first
+    // measurement is ignored: a thread opens at the top before follow moves it to the end.
+    const oldestItem = minimapItems[0];
+    const previousCurrentIndex = minimapLastCurrentIndexRef.current;
+    minimapLastCurrentIndexRef.current = nextCurrentIndex;
+    if (
+      nextCurrentIndex === 0 &&
+      previousCurrentIndex !== null &&
+      previousCurrentIndex !== 0 &&
+      oldestItem !== undefined
+    ) {
+      if (minimapLoadGuardRef.current !== oldestItem.id) {
+        minimapLoadGuardRef.current = oldestItem.id;
+        requestOlderMinimapItems();
+      }
+    } else if (nextCurrentIndex !== null && nextCurrentIndex !== 0) {
+      minimapLoadGuardRef.current = null;
+    }
     // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
     setMinimapAtEnd(
       viewport !== undefined &&
@@ -1025,6 +1085,34 @@ const ConversationTimeline = memo(function ConversationTimeline({
       refreshMinimap();
     });
   });
+
+  /** Adds the next older page of ticks, fetching an older history page first when needed. */
+  function requestOlderMinimapItems() {
+    if (minimapHasOlderLoaded) {
+      setMinimapWindow((current) =>
+        current.identity === listIdentityKey
+          ? {
+              ...current,
+              pageSize: Math.min(
+                allMinimapItems.length,
+                current.pageSize + TIMELINE_MINIMAP_PAGE_SIZE,
+              ),
+            }
+          : current,
+      );
+      // New strips mount with data-in-view=false; mark the ones already on screen.
+      requestAnimationFrame(() => scheduleMinimapRefresh());
+      return;
+    }
+    if (
+      historyControls?.hasMoreHistory === true &&
+      !historyControls.loading &&
+      !minimapLoadingOlder
+    ) {
+      setMinimapWantsOlder({ identity: listIdentityKey });
+      historyControls.onLoadEarlier();
+    }
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the minimap skips refreshes until the restore commits, and the restore can land without a scroll event
   useLayoutEffect(() => {
@@ -1565,7 +1653,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
               atEnd={minimapAtEnd}
               stripMap={minimapStripMap}
               onWheel={forwardMinimapWheel}
+              loadingOlder={minimapLoadingOlder}
               onSelect={(item) => {
+                if (item.id === minimapItems[0]?.id) requestOlderMinimapItems();
                 navigateTimeline();
                 void listRef.current?.scrollToIndex({
                   index: item.rowIndex,

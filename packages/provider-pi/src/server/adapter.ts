@@ -3369,7 +3369,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           // Pi before 0.99 acknowledges a handled extension command without a disposition.
           const disposition = recordString(result, "disposition");
           if (disposition !== undefined && disposition !== "handled") {
-            return yield* protocolError("M3 Code's Pi extension did not apply the service tier");
+            return yield* protocolError("Ortres's Pi extension did not apply the service tier");
           }
           serviceTierMayBeSet = serviceTier !== null;
         }
@@ -3381,7 +3381,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         if (!started.t3Extension) {
           if (instructions !== "")
             yield* Effect.logWarning(
-              "Pi runs without M3 Code's extension, so the thread's agent profile is not applied.",
+              "Pi runs without Ortres's extension, so the thread's agent profile is not applied.",
             );
           return;
         }
@@ -3393,7 +3393,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         // Any other disposition means Pi took the command, profile included, as a prompt.
         const disposition = recordString(result, "disposition");
         if (disposition !== undefined && disposition !== "handled") {
-          return yield* protocolError("M3 Code's Pi extension did not apply the agent profile");
+          return yield* protocolError("Ortres's Pi extension did not apply the agent profile");
         }
         agentInstructionsMayBeSet = instructions !== "";
       });

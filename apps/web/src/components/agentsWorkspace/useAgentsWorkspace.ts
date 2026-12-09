@@ -4,6 +4,7 @@ import { msg } from "gt-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { ServerProvider } from "@t3tools/contracts";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 
 import { m } from "~/i18n/messages";
@@ -45,6 +46,7 @@ import {
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
 import { runtimeModeForExecutionMode } from "./executionMode";
+import { agentEffortSelection } from "./agentEffort";
 import {
   DELETED_TEAM_TTL_MS,
   isAgentInDeletedGroup,
@@ -63,11 +65,14 @@ import {
   WORKTREE_RELEASE_RETRY_MS,
 } from "./teamDeletionWorktrees";
 import {
+  dispatchEarlyHandoffs as dispatchEarlyHandoffsToState,
   finalizeGroupRequests,
   chainAbove,
   handoffTurnText,
   markStopRequested,
   preparedTurn,
+  providerChangedForSession,
+  providerSwitchSummary,
   repliesTurnText,
   inboxTurn,
   isAgentBusy,
@@ -82,7 +87,9 @@ import {
   standaloneTurnText,
   startGroupRequest,
   teamChatStopReason,
+  TEAM_CANCEL_STOP_REASON,
   type DeferredTurn,
+  type HandoffCall,
   type InboxOptions,
   type InboxTurn,
   type TeamHandoff,
@@ -159,6 +166,7 @@ import {
 } from "./workspaceData";
 import { retainWorkspaceState, workspaceSaveJson } from "./workspaceRetention";
 import { createWorkspaceSaveScheduler, type WorkspaceSaveScheduler } from "./workspaceSave";
+import { applyTeamCancels, type TeamCancel } from "./teamCancel";
 import {
   addAgentToWorkspace,
   removeAgentsFromWorkspace,
@@ -201,6 +209,8 @@ export function useAgentsWorkspace(input: {
   gitStatusResolved?: boolean;
   /** Whether a provider instance's harness offers `/compact`. */
   canCompact?: (providerInstanceId: string) => boolean;
+  /** Providers and their model capabilities, for applying an agent's saved effort. */
+  providers?: ReadonlyArray<ServerProvider>;
 }) {
   const hookInput = input;
   const [initialLoad] = useState(() => loadLocalWorkspace(input.projectId, input.workspaceRoot));
@@ -356,6 +366,10 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const interruptThreadTurnRef = useRef(interruptThreadTurn);
+  // The latest settle, for runs a manager's cancel ends from inside a settle.
+  const settleGroupSessionRequestRef = useRef<
+    (requestId: string, outcome: { succeeded: boolean; text: string; status?: string }) => void
+  >(() => undefined);
   const deleteThread = useOrchestrationCommand(threadEnvironment.delete, {
     reportFailure: false,
   });
@@ -1128,6 +1142,8 @@ export function useAgentsWorkspace(input: {
       raw?: boolean;
       /** A new session that carries on in the old session's worktree. */
       worktree?: { readonly path: string; readonly branch: string | null };
+      /** A short recap when a provider switch moved the agent to a fresh session. */
+      carryover?: string;
     }) => {
       const { agent, group, threadId, firstTurn, turnMessageId, at } = input;
       const fail = (reason: string) =>
@@ -1145,7 +1161,12 @@ export function useAgentsWorkspace(input: {
         fail(`${agent.name} has no harness or model selected, so it could not run this request.`);
         return;
       }
-      const modelSelection = { instanceId: agent.providerInstanceId, model } as never;
+      const effortOptions = agentEffortSelection(hookInput.providers ?? [], agent);
+      const modelSelection = {
+        instanceId: agent.providerInstanceId,
+        model,
+        ...(effortOptions === undefined ? {} : { options: effortOptions }),
+      } as never;
       // A member keeps one worktree across tasks: a new task starts a new branch in it.
       const reusePath =
         group !== null &&
@@ -1249,6 +1270,7 @@ export function useAgentsWorkspace(input: {
           text: input.text,
           firstTurn,
           heading: input.heading,
+          carryover: input.carryover,
         });
       } else {
         const turn = sessionTurnText({
@@ -1264,6 +1286,7 @@ export function useAgentsWorkspace(input: {
           worktreeOf:
             inWorktree || carriedWorktree !== undefined ? hookInput.workspaceRoot : undefined,
           newWorktree,
+          carryover: input.carryover,
         });
         turnText = turn.text;
         rosterKey = turn.rosterKey;
@@ -1383,6 +1406,7 @@ export function useAgentsWorkspace(input: {
       hookInput.projectId,
       hookInput.workspaceRoot,
       hookInput.isGitRepo,
+      hookInput.providers,
       markWorktreeRemoved,
       startBranchInKeptWorktree,
     ],
@@ -1408,6 +1432,8 @@ export function useAgentsWorkspace(input: {
       continuesTaskId?: string;
       /** A take-over turn: it must hand the stopped work on, not finish it itself. */
       takeover?: boolean;
+      /** A wake while members still work (see statusWake). */
+      statusWake?: boolean;
       /** The failed task this request takes over, so its completion counts for the original. */
       supersedesTaskId?: string;
       /** Tasks whose results this turn reports, so a final summary is not repeated. */
@@ -1442,17 +1468,23 @@ export function useAgentsWorkspace(input: {
       const standalone =
         agent !== undefined && agent.groupId === null && input.groupId === agent.id;
       if (agent === undefined || (!standalone && group === null)) return;
+      // A provider switch cannot continue the same harness session: retire it and start fresh.
+      const providerSwitched = providerChangedForSession(agent);
       // A member's new task starts a new session, so its context does not pile up across tasks.
       const newTaskSession =
-        input.handoff !== undefined &&
-        agent.threadId !== undefined &&
-        group !== null &&
-        agent.id !== group.leaderId &&
-        agent.id !== group.deputyId &&
-        managerSettings(group).newSessionPerTask;
+        providerSwitched ||
+        (input.handoff !== undefined &&
+          agent.threadId !== undefined &&
+          group !== null &&
+          agent.id !== group.leaderId &&
+          agent.id !== group.deputyId &&
+          managerSettings(group).newSessionPerTask);
       const firstTurn = agent.threadId === undefined || newTaskSession;
       const threadId = newTaskSession ? newThreadId() : (agent.threadId ?? newThreadId());
       const turnMessageId = newMessageId();
+      const carryover = providerSwitched
+        ? providerSwitchSummary({ agent, messages: current.messages[input.groupId] ?? [] })
+        : undefined;
       const next = startGroupRequest(current, {
         ...input,
         ...(resumes === null ? {} : { resumesTaskId: resumes.id }),
@@ -1496,6 +1528,7 @@ export function useAgentsWorkspace(input: {
         // Say who is talking: a member's session must not take a hand-off for the user's words.
         heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
         at,
+        ...(carryover === undefined ? {} : { carryover }),
       });
     },
     [claimGroupRequest, deliverGroupTurn],
@@ -1779,8 +1812,12 @@ export function useAgentsWorkspace(input: {
       const key = batchKey(turn.groupId, turn.agentId);
       const group = stateRef.current.groups.find((candidate) => candidate.id === turn.groupId);
       const delayMs = group === undefined ? 0 : replyDelaySeconds(group) * 1000;
-      const send = ({ stillWorking: _stillWorking, ...due }: InboxTurn) =>
-        void sendGroupRequest({ ...due, hidden: true });
+      const send = ({ stillWorking, ...due }: InboxTurn) =>
+        void sendGroupRequest({
+          ...due,
+          hidden: true,
+          ...(stillWorking ? { statusWake: true } : {}),
+        });
       if (!turn.stillWorking || delayMs <= 0) {
         clearTimeout(wakeTimers.current.get(key));
         wakeTimers.current.delete(key);
@@ -1907,6 +1944,8 @@ export function useAgentsWorkspace(input: {
         silent?: boolean;
         /** The run's team_queue_* calls. */
         queueOps?: ReadonlyArray<QueueOp>;
+        /** The run's team_cancel calls. */
+        cancels?: ReadonlyArray<TeamCancel>;
         /** A take-over turn edited files or committed instead of handing the work on. */
         overstepped?: boolean;
         /** The run is looping: settle it, then stop it in its session. */
@@ -1985,6 +2024,7 @@ export function useAgentsWorkspace(input: {
         outcome.status !== undefined &&
         running?.stopRequested === true &&
         running.interrupted === undefined &&
+        running.cancelledBy === undefined &&
         waitsForContinue(outcome.status, outcome.failure)
       ) {
         const held = holdInterruptedRequest(current, {
@@ -2052,6 +2092,7 @@ export function useAgentsWorkspace(input: {
         outcome.stopRun !== true &&
         outcome.silent !== true &&
         (outcome.handoffs ?? []).length === 0 &&
+        (running.dispatchedHandoffs ?? []).length === 0 &&
         shouldNudgeUnfinished(stoppedGroup, running)
       ) {
         const reason = unfinishedReason({ task: running.text, reply: outcome.text });
@@ -2064,7 +2105,7 @@ export function useAgentsWorkspace(input: {
           return;
         }
       }
-      const next = settleGroupRequest(current, {
+      const settled = settleGroupRequest(current, {
         requestId,
         succeeded: outcome.succeeded,
         text: outcome.text,
@@ -2081,9 +2122,45 @@ export function useAgentsWorkspace(input: {
         newId,
         harness: harness ?? null,
       });
-      if (next === current) return;
+      if (settled === current) return;
+      // The manager's team_cancel calls end those members' runs now that its turn is over.
+      const settledRequest = (settled.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId,
+      );
+      const cancelled =
+        outcome.succeeded && settledRequest !== undefined && (outcome.cancels ?? []).length > 0
+          ? applyTeamCancels(settled, {
+              groupId: settledRequest.groupId,
+              managerId: settledRequest.agentId,
+              cancels: outcome.cancels ?? [],
+              at: nowIso(),
+              newId,
+            })
+          : { state: settled, stop: [], held: [] };
+      const next = cancelled.state;
       stateRef.current = next;
       setState(next);
+      for (const target of cancelled.stop) {
+        if (target.threadId === undefined) continue;
+        const threadId = target.threadId;
+        queueMicrotask(() => {
+          void interruptThreadTurnRef.current({
+            environmentId: hookInput.environmentId as never,
+            input: { threadId: threadId as never, reason: TEAM_CANCEL_STOP_REASON },
+          });
+        });
+      }
+      for (const target of cancelled.held) {
+        const work = target.interrupted;
+        if (work === undefined) continue;
+        queueMicrotask(() =>
+          settleGroupSessionRequestRef.current(target.id, {
+            succeeded: false,
+            text: work.workSoFar,
+            status: work.status,
+          }),
+        );
+      }
       // The request now has its one final answer; no other client may settle it again.
       void releaseGroupRequest(requestId, true);
       const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
@@ -2245,6 +2322,54 @@ export function useAgentsWorkspace(input: {
       sendGroupRequest,
       wakeAsker,
     ],
+  );
+  useEffect(() => {
+    settleGroupSessionRequestRef.current = settleGroupSessionRequest;
+  }, [settleGroupSessionRequest]);
+
+  /**
+   * Sends team_handoff calls whose tool items completed while the caller's turn is still going.
+   * The request records their keys, so the turn-end settle only sends what is left.
+   */
+  const dispatchEarlyHandoffs = useCallback(
+    (
+      requestId: string,
+      calls: {
+        readonly accepted: ReadonlyArray<HandoffCall>;
+        readonly refused: ReadonlyArray<HandoffCall>;
+      },
+    ) => {
+      const current = stateRef.current;
+      const next = dispatchEarlyHandoffsToState(current, {
+        requestId,
+        accepted: calls.accepted,
+        refused: calls.refused,
+        at: nowIso(),
+        newId,
+      });
+      if (next.state === current) return;
+      stateRef.current = next.state;
+      setState(next.state);
+      const request = (next.state.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId,
+      );
+      if (request === undefined) return;
+      void Promise.all(
+        next.tasks.map((task) =>
+          sendGroupRequest({
+            groupId: request.groupId,
+            agentId: task.agentId,
+            text: task.title,
+            handoff: { fromAgentId: request.agentId, taskId: task.id },
+            depth: task.depth ?? 1,
+          }),
+        ),
+      ).then(() => {
+        // Persist the members' running requests now, so the server's busy check sees them.
+        if (serverReady) void saveNow();
+      });
+    },
+    [saveNow, sendGroupRequest, serverReady],
   );
 
   /**
@@ -2518,6 +2643,7 @@ export function useAgentsWorkspace(input: {
     flushGroupBatches,
     unsendGroupMessage,
     settleGroupSessionRequest,
+    dispatchEarlyHandoffs,
     startQueuedTurn,
     cancelQueuedTurn,
     stopGroupRequest,

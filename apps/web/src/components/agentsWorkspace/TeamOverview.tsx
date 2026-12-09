@@ -5,7 +5,9 @@ import {
   ChevronRightIcon,
   CircleHelpIcon,
   CrownIcon,
+  ImageUpIcon,
   MoreHorizontalIcon,
+  PencilIcon,
   ShieldIcon,
   Undo2Icon,
   UngroupIcon,
@@ -19,19 +21,11 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import {
-  Dialog,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
 import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
+import { MemberRoleBadge } from "./MemberRoleBadge";
 import { managerSettings } from "./managerPackage";
 import { AgentInspector } from "./AgentInspector";
-import { AvatarPicker } from "./AvatarPicker";
+import { EditTeamDialog } from "./EditTeamDialog";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
 import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
@@ -72,6 +66,7 @@ function MemberRow({
   isLeader,
   isDeputy = false,
   onOpen,
+  onEdit,
   onRemove,
   onMakeManager,
   removalBlock,
@@ -81,6 +76,8 @@ function MemberRow({
   isLeader: boolean;
   isDeputy?: boolean;
   onOpen: () => void;
+  /** Opens the agent editor; omitted in read-only mode. */
+  onEdit?: (() => void) | undefined;
   /** Opens the kick confirmation; omitted outside a team. */
   onRemove?: (() => void) | undefined;
   /** Makes this member the team's manager; omitted for the manager itself. */
@@ -102,24 +99,20 @@ function MemberRow({
           <span className="flex items-center gap-1">
             <span className="truncate text-xs font-medium">{member.name}</span>
             {isLeader ? (
-              <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
-                <CrownIcon className="size-2.5" />
-                <T>Team Leader</T>
-              </span>
+              <MemberRoleBadge badge="leader" />
             ) : isDeputy ? (
-              <span className="inline-flex items-center gap-0.5 rounded bg-primary/10 px-1 text-4xs font-medium text-primary">
-                <ShieldIcon className="size-2.5" />
-                <T>Manager</T>
-              </span>
+              <MemberRoleBadge badge="manager" />
             ) : null}
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
-            {member.role} ({agentHarnessLabel(member)})
+            {member.role.trim() === ""
+              ? agentHarnessLabel(member)
+              : `${member.role} (${agentHarnessLabel(member)})`}
           </span>
         </span>
         <StatusPill status={member.status} />
       </button>
-      {onRemove === undefined && onMakeManager === undefined ? null : (
+      {onEdit === undefined && onRemove === undefined && onMakeManager === undefined ? null : (
         <Menu>
           <MenuTrigger
             aria-label={gt("Actions for {name}", { name: member.name })}
@@ -128,6 +121,12 @@ function MemberRow({
             <MoreHorizontalIcon className="size-3.5" />
           </MenuTrigger>
           <MenuPopup align="end">
+            {onEdit === undefined ? null : (
+              <MenuItem onClick={onEdit}>
+                <PencilIcon className="size-3.5" />
+                <T>Edit agent</T>
+              </MenuItem>
+            )}
             {onMakeManager === undefined ? null : (
               <MenuItem onClick={onMakeManager}>
                 <ShieldIcon className="size-3.5" />
@@ -157,6 +156,7 @@ export function TeamOverview({
   agent,
   members,
   leader,
+  teams,
   edges,
   tasks,
   events,
@@ -178,6 +178,7 @@ export function TeamOverview({
   workflowLockReason = null,
   onDissolveTeam,
   onRemoveFromTeam,
+  onEditAgent,
   onDelete,
   readOnly = false,
   onUndoDelete,
@@ -188,6 +189,8 @@ export function TeamOverview({
   agent: WorkspaceAgent | null;
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
+  /** Every team in the project, so editing a name can rule out a duplicate. */
+  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">> | undefined;
   edges: ReadonlyArray<WorkspaceEdge>;
   tasks: ReadonlyArray<WorkspaceTask>;
   events: ReadonlyArray<WorkspaceEvent>;
@@ -202,7 +205,7 @@ export function TeamOverview({
   onRetryMarketplace?: (() => void) | undefined;
   inspectorTab: InspectorTab;
   inspectorAgent: WorkspaceAgent | null;
-  /** Which team section is open; the page controls it so Settings can open the manager tab. */
+  /** Which team section is open; the page controls it so the header can open Settings. */
   tab?: OverviewTab | undefined;
   onTabChange?: ((tab: OverviewTab) => void) | undefined;
   onClose: () => void;
@@ -220,6 +223,8 @@ export function TeamOverview({
   onDissolveTeam?: (() => void) | undefined;
   /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
   onRemoveFromTeam?: ((id: string) => void) | undefined;
+  /** Opens the agent editor for one member, as the sidebar's Edit agent does. */
+  onEditAgent?: ((id: string) => void) | undefined;
   onDelete: (id: string) => void;
   /** A soft-deleted team's snapshot is strictly read-only until it is restored. */
   readOnly?: boolean;
@@ -244,7 +249,12 @@ export function TeamOverview({
   const [localTab, setLocalTab] = useState<OverviewTab>("members");
   const tab = controlledTab ?? localTab;
   const setTab = onTabChange ?? setLocalTab;
-  const [avatarOpen, setAvatarOpen] = useState(false);
+  const [teamDialog, setTeamDialog] = useState<{ readonly selectName: boolean } | null>(null);
+  const [teamEditSession, setTeamEditSession] = useState(0);
+  const openTeamDialog = (selectName: boolean) => {
+    setTeamEditSession((session) => session + 1);
+    setTeamDialog({ selectName });
+  };
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [detailAgentId, setDetailAgentId] = useState<string | null>(null);
 
@@ -298,6 +308,7 @@ export function TeamOverview({
             onDelete={() => onDelete(detailAgent.id)}
             onTabChange={onSetInspectorTab}
             onUpdate={(patch) => onUpdateAgent(detailAgent.id, patch)}
+            onEdit={onEditAgent === undefined ? undefined : () => onEditAgent(detailAgent.id)}
           />
         </div>
       </aside>
@@ -305,6 +316,7 @@ export function TeamOverview({
   }
 
   const isTeam = group !== null;
+  const canEditTeam = isTeam && group !== null && onUpdateGroup !== undefined && !readOnly;
   const status = isTeam ? teamStatus(members) : (agent?.status ?? "idle");
 
   return (
@@ -337,12 +349,12 @@ export function TeamOverview({
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="border-b border-border p-3">
           <div className="flex items-start gap-2.5">
-            {isTeam && group !== null && onUpdateGroup !== undefined && !readOnly ? (
+            {canEditTeam ? (
               <button
                 type="button"
                 aria-label={gt("Change team avatar")}
-                className="cursor-pointer rounded-full focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
-                onClick={() => setAvatarOpen(true)}
+                className="group relative cursor-pointer rounded-xl focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
+                onClick={() => openTeamDialog(false)}
               >
                 <AgentAvatar
                   name={subject.name}
@@ -351,6 +363,9 @@ export function TeamOverview({
                   size="lg"
                   square={isTeam}
                 />
+                <span className="pointer-events-none absolute inset-0 grid place-items-center rounded-xl bg-background/60 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100">
+                  <ImageUpIcon className="size-5 text-foreground" />
+                </span>
               </button>
             ) : (
               <AgentAvatar
@@ -362,10 +377,22 @@ export function TeamOverview({
               />
             )}
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">{subject.name}</p>
+              {canEditTeam ? (
+                <button
+                  type="button"
+                  aria-label={gt("Rename team")}
+                  className="group/name flex max-w-full min-w-0 items-center gap-1.5 rounded-md text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden"
+                  onClick={() => openTeamDialog(true)}
+                >
+                  <span className="truncate text-sm font-semibold">{subject.name}</span>
+                  <PencilIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/name:opacity-100 group-focus-visible:opacity-100 pointer-coarse:opacity-100" />
+                </button>
+              ) : (
+                <p className="truncate text-sm font-semibold">{subject.name}</p>
+              )}
               <p className="mt-0.5 line-clamp-2 text-3xs leading-relaxed text-muted-foreground">
                 {isTeam
-                  ? (group?.description ?? gt("A coordinated team of agents."))
+                  ? group?.description || gt("A coordinated team of agents.")
                   : agent?.description || agent?.specialization || gt("Specialist agent")}
               </p>
             </div>
@@ -486,6 +513,11 @@ export function TeamOverview({
                         setDetailAgentId(member.id);
                         setDetailsOpen(true);
                       }}
+                      onEdit={
+                        readOnly || onEditAgent === undefined
+                          ? undefined
+                          : () => onEditAgent(member.id)
+                      }
                       onMakeManager={
                         readOnly ||
                         onUpdateGroup === undefined ||
@@ -636,30 +668,19 @@ export function TeamOverview({
         </div>
       ) : null}
 
-      {isTeam && group !== null && onUpdateGroup !== undefined && !readOnly ? (
-        <Dialog open={avatarOpen} onOpenChange={setAvatarOpen}>
-          <DialogPopup className="max-w-md">
-            <DialogHeader>
-              <DialogTitle>{gt("Team avatar")}</DialogTitle>
-              <DialogDescription>
-                <T>Pick an emoji or upload an image for this team.</T>
-              </DialogDescription>
-            </DialogHeader>
-            <DialogPanel>
-              <AvatarPicker
-                name={group.name}
-                color={group.color}
-                value={group.avatar}
-                onChange={(avatar) => onUpdateGroup(group.id, { avatar })}
-              />
-            </DialogPanel>
-            <DialogFooter>
-              <Button size="sm" onClick={() => setAvatarOpen(false)}>
-                <T>Done</T>
-              </Button>
-            </DialogFooter>
-          </DialogPopup>
-        </Dialog>
+      {canEditTeam && group !== null ? (
+        <EditTeamDialog
+          key={teamEditSession}
+          group={group}
+          teams={teams ?? [group]}
+          open={teamDialog !== null}
+          selectName={teamDialog?.selectName ?? false}
+          onClose={() => setTeamDialog(null)}
+          onSave={(patch) => {
+            onUpdateGroup?.(group.id, patch);
+            setTeamDialog(null);
+          }}
+        />
       ) : null}
     </aside>
   );

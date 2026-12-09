@@ -19,6 +19,7 @@ import {
   buildTeamFromDraft,
   newHarnessMember,
   normalizeDeputy,
+  TEAM_NAME_MAX_LENGTH,
   teamDraftProblems,
   type TeamMemberEntry,
   type TeamMemberSettings,
@@ -52,6 +53,7 @@ function managerSummary(manager: ManagerSettings, gt: ReturnType<typeof useGT>) 
  */
 export function CreateTeamForm({
   agents,
+  teams = [],
   providerOptions,
   marketplaceItems,
   projectId = null,
@@ -64,6 +66,8 @@ export function CreateTeamForm({
   onCreate,
 }: {
   agents: ReadonlyArray<WorkspaceAgent>;
+  /** Existing teams, so a new team cannot reuse a name (case-insensitive, trimmed). */
+  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">>;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
   /** The project whose scoped marketplace installs apply. */
@@ -111,7 +115,7 @@ export function CreateTeamForm({
     decidePolicy: manager.decidePolicy,
     manager,
   };
-  const problems = teamDraftProblems(draft);
+  const problems = teamDraftProblems(draft, teams);
   const editingMember = members.find((member) => member.key === editingKey) ?? null;
 
   const setMemberList = (next: ReadonlyArray<TeamMemberEntry>) => {
@@ -145,7 +149,9 @@ export function CreateTeamForm({
     return {
       name,
       detail: agent
-        ? `${settings.role?.trim() || agent.role} · ${settings.providerLabel || agentHarnessLabel(agent)}`
+        ? [settings.role?.trim() || agent.role, settings.providerLabel || agentHarnessLabel(agent)]
+            .filter(Boolean)
+            .join(" · ")
         : "",
       color: settings.color ?? agent?.color ?? ROLE_COLORS[0]!,
       avatar: settings.avatar ?? agent?.avatar,
@@ -216,10 +222,16 @@ export function CreateTeamForm({
                 <Input
                   size="sm"
                   value={name}
+                  maxLength={TEAM_NAME_MAX_LENGTH}
                   placeholder={gt("e.g. Development Team")}
                   onValueChange={setName}
                   autoFocus
                 />
+                {problems.includes("duplicate-name") ? (
+                  <span role="alert" className="text-2xs text-destructive">
+                    <T>Another team already has this name.</T>
+                  </span>
+                ) : null}
               </label>
               <div className="flex flex-wrap items-center gap-1.5">
                 {ROLE_COLORS.map((swatch) => (
@@ -408,6 +420,8 @@ export function CreateTeamForm({
             <span className="text-destructive">{error}</span>
           ) : problems.includes("missing-name") ? (
             gt("Name the team to continue.")
+          ) : problems.includes("duplicate-name") ? (
+            gt("Another team already has this name.")
           ) : problems.includes("missing-deputy") ? (
             gt("Add an AI member to be your manager.")
           ) : (

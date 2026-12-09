@@ -3,9 +3,14 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
+import { dismissContextMenu } from "~/contextMenuFallback";
 import { render } from "../../../test/render";
 import { AgentsConversationList, type ConversationRow } from "./AgentsConversationList";
 import type { TeamSession } from "./workspaceChat";
+
+function dismissMenus() {
+  return { [Symbol.dispose]: () => dismissContextMenu() };
+}
 
 const startedAt = "2026-12-02T10:00:00.000Z";
 
@@ -17,6 +22,8 @@ function session(
     color: "#5b8cff",
     runtime: "Codex Â· gpt-5",
     status: "running",
+    role: "Engineer",
+    badge: null,
     taskTitle: "API login",
     progress: 60,
     startedAt,
@@ -144,7 +151,44 @@ it("lists each group's running sessions underneath it and opens one on click", a
   // A member without a session has nothing to view and no chat to fall back to.
   await expect
     .element(screen.getByRole("button", { name: /Frontend has no session yet/ }))
-    .toBeDisabled();
+    .toHaveAttribute("aria-disabled", "true");
+});
+
+it("shows a member's role and the manager badge in the team's session list", async () => {
+  await using screen = await render(
+    list([
+      groupRow({
+        key: "group:dev",
+        id: "dev",
+        name: "Development Team",
+        sessions: [
+          session({
+            agentId: "manager",
+            name: "Kilo Code 8",
+            threadId: "thread-manager",
+            role: "Project Manager",
+            badge: "manager",
+            runtime: "Cursor · composer",
+            taskTitle: "Coordinate the team",
+          }),
+          session({
+            agentId: "writer",
+            name: "Kilo Code 2",
+            role: "Content writer",
+            taskTitle: "Fix GitHub issue #46 trên SOLLBAI",
+          }),
+        ],
+      }),
+    ]),
+  );
+
+  const text = screen.container.textContent ?? "";
+  expect(text).toContain("Manager");
+  expect(text).toContain("Content writer");
+  expect(text).toContain("Fix GitHub issue #46 trên SOLLBAI");
+
+  await userEvent.hover(screen.getByRole("button", { name: "View Kilo Code 8's session" }));
+  await expect.element(page.getByText("Cursor · composer")).toBeVisible();
 });
 
 it("collapses and reopens the nested session list", async () => {
@@ -269,4 +313,151 @@ it("disables creating agents and teams in a read-only session", async () => {
 
   await expect.element(screen.getByRole("button", { name: "New agent" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "New agent team" })).toBeDisabled();
+});
+
+it("opens one right-click menu on an agent row, with no old actions button", async () => {
+  using _menu = dismissMenus();
+  const onPinRow = vi.fn();
+  const onEditAgent = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[agentRow({ key: "agent:fox", id: "fox", name: "Fox Agent" })]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      onEditAgent={onEditAgent}
+      onDeleteAgent={() => {}}
+      onPinRow={onPinRow}
+    />,
+  );
+
+  // The row's own menu replaces the hover-only ⋯ button.
+  expect(screen.getByRole("button", { name: /Actions for/ }).query()).toBeNull();
+
+  const row = screen.getByText("Fox Agent").element().closest("button")!;
+  await userEvent.click(row, { button: "right" });
+
+  await expect.element(page.getByRole("menuitem", { name: /Edit agent/ })).toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: /Delete agent/ }))
+    .toHaveAttribute("aria-disabled", "false");
+  await userEvent.click(page.getByRole("menuitem", { name: /Pin to top/ }));
+  expect(onPinRow).toHaveBeenCalledWith(expect.objectContaining({ id: "fox" }));
+
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(row, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: /Edit agent/ }));
+  expect(onEditAgent).toHaveBeenCalledWith("fox");
+});
+
+it("disables deleting an agent that is still in a team, and says why", async () => {
+  using _menu = dismissMenus();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[agentRow({ key: "agent:fox", id: "fox", name: "Fox Agent", groupId: "team-1" })]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      onEditAgent={() => {}}
+      onDeleteAgent={() => {}}
+    />,
+  );
+
+  const row = screen.getByText("Fox Agent").element().closest("button")!;
+  await userEvent.click(row, { button: "right" });
+
+  await expect
+    .element(page.getByRole("menuitem", { name: /Delete agent/ }))
+    .toHaveAttribute("aria-disabled", "true");
+  await expect.element(page.getByText("Remove it from its team first")).toBeVisible();
+});
+
+it("opens a team's own menu with overview, pin, sessions and dissolve", async () => {
+  using _menu = dismissMenus();
+  const onDissolveTeam = vi.fn();
+  const onPinRow = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[
+        groupRow({
+          key: "group:dev",
+          id: "dev",
+          name: "Development Team",
+          editable: true,
+          sessions: [session({ agentId: "agent-a", name: "Backend", threadId: "thread-a" })],
+        }),
+      ]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      onPinRow={onPinRow}
+      onEditTeam={() => {}}
+      onDissolveTeam={onDissolveTeam}
+    />,
+  );
+
+  const row = screen.getByText("Development Team").element().closest("button")!;
+  await userEvent.click(row, { button: "right" });
+
+  const menuLabels = [...page.getByRole("menu").element().querySelectorAll("button")].map(
+    (button) => button.textContent,
+  );
+  expect(menuLabels).toEqual([
+    "Open team chat",
+    "Team overview",
+    "Edit team",
+    "Pin to top",
+    "Hide sessions",
+    "Dissolve team",
+  ]);
+  await userEvent.click(page.getByRole("menuitem", { name: /Dissolve team/ }));
+  expect(onDissolveTeam).toHaveBeenCalledWith(expect.objectContaining({ id: "dev" }));
+});
+
+it("opens a member session's menu from the team box", async () => {
+  using _menu = dismissMenus();
+  const onRemoveFromTeam = vi.fn();
+  const onEditAgent = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[
+        groupRow({
+          key: "group:dev",
+          id: "dev",
+          name: "Development Team",
+          sessions: [session({ agentId: "agent-a", name: "Backend", threadId: "thread-a" })],
+        }),
+      ]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      onEditAgent={onEditAgent}
+      onRemoveFromTeam={onRemoveFromTeam}
+    />,
+  );
+
+  const sessionRow = screen.getByText("Backend").element().closest("button")!;
+  await userEvent.click(sessionRow, { button: "right" });
+
+  await userEvent.click(page.getByRole("menuitem", { name: /Remove from team/ }));
+  expect(onRemoveFromTeam).toHaveBeenCalledWith("agent-a");
+  await userEvent.click(sessionRow, { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: /Edit agent/ }));
+  expect(onEditAgent).toHaveBeenCalledWith("agent-a");
 });

@@ -92,6 +92,7 @@ export function PullRequestsColumn({
   savedViewsMenu,
   repositoryAccessControl,
   rightPanelControl,
+  trackerTabs,
   titlebarControls,
   rightPanelOpen,
   maximizedAway,
@@ -116,6 +117,8 @@ export function PullRequestsColumn({
   savedViewsMenu: ReactNode;
   repositoryAccessControl?: ReactNode;
   rightPanelControl: ReactNode;
+  /** The Pull requests / Issues switch, beside the title. */
+  trackerTabs?: ReactNode;
   titlebarControls: ReactNode;
   rightPanelOpen: boolean;
   maximizedAway: boolean;
@@ -189,6 +192,7 @@ export function PullRequestsColumn({
         className="relative bg-background"
       >
         {titlebarControls}
+        {trackerTabs}
         {condensed ? (
           <WorkspaceBreadcrumb ariaLabel={gt("Pull request scope")} className="overflow-hidden">
             <WorkspaceBreadcrumbItem current className={cn(searchExpanded && "sr-only")}>

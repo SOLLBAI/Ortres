@@ -589,7 +589,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? gt("M3 Code"),
+      projectTitle: props.environmentLabel ?? gt("Ortres"),
     });
   };
 

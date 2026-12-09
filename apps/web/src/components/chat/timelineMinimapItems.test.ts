@@ -39,6 +39,66 @@ describe("deriveTimelineMinimapItems", () => {
   );
 });
 
+const at = "2026-10-01T00:00:00Z";
+
+function userRow(index: number, text: string) {
+  const id = `turn-${index}`;
+  return {
+    kind: "message",
+    id,
+    createdAt: at,
+    showAssistantMeta: false,
+    showAssistantCopyButton: false,
+    assistantCopyStreaming: false,
+    message: {
+      id: MessageId.make(id),
+      role: "user",
+      text,
+      runId: null,
+      streaming: false,
+      createdAt: at,
+      updatedAt: at,
+    },
+  } as never;
+}
+
+describe("deriveTimelineMinimapItems paging", () => {
+  it("keeps only the latest page of prompts, then adds the next page", () => {
+    const rows = Array.from({ length: 40 }, (_, index) => userRow(index, `Prompt ${index}`));
+
+    const latest = deriveTimelineMinimapItems(rows, { pageSize: 15 });
+    expect(latest).toHaveLength(15);
+    expect(latest[0]?.id).toBe("turn-25");
+    expect(latest.at(-1)?.id).toBe("turn-39");
+
+    const next = deriveTimelineMinimapItems(rows, { pageSize: 30 });
+    expect(next).toHaveLength(30);
+    expect(next[0]?.id).toBe("turn-10");
+    expect(next.at(-1)?.id).toBe("turn-39");
+  });
+
+  it("keeps every prompt when the thread is shorter than a page", () => {
+    const rows = Array.from({ length: 7 }, (_, index) => userRow(index, `Prompt ${index}`));
+    expect(deriveTimelineMinimapItems(rows, { pageSize: 15 })).toHaveLength(7);
+  });
+
+  it("skips the brief, hand-offs, digests and recovery prompts in team sessions", () => {
+    const rows = [
+      userRow(0, "You are @Kilo Code 8, the team manager."),
+      userRow(1, "[@Kilo Code 8 asked you in the team chat]\nFix the rail."),
+      userRow(2, "[New replies to you; still working: @Dev]"),
+      userRow(3, "[Everyone you asked has replied]"),
+      userRow(4, "Message from @Kilo Code 8 in the team chat"),
+      userRow(5, "Add a tooltip to the rail button"),
+    ];
+
+    expect(
+      deriveTimelineMinimapItems(rows, { skipAppWritten: true }).map((item) => item.id),
+    ).toEqual(["turn-5"]);
+    expect(deriveTimelineMinimapItems(rows)).toHaveLength(6);
+  });
+});
+
 describe("resolveTimelineMinimapPreview", () => {
   it("previews a thread autolink as prose, not its URL", () => {
     const preview = resolveTimelineMinimapPreview({

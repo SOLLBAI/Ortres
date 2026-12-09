@@ -1,5 +1,5 @@
 //! `t3-acp-mcp-bridge`: the stdio MCP server ACP agents spawn per session. It relays
-//! newline-delimited JSON-RPC from stdin to M3 Code's HTTP MCP endpoint and writes the
+//! newline-delimited JSON-RPC from stdin to Ortres's HTTP MCP endpoint and writes the
 //! replies to stdout, the same protocol as the Node `acp-mcp-bridge` subcommand, in a
 //! few megabytes instead of a Node runtime per session.
 
@@ -70,7 +70,7 @@ impl Bridge {
         {
             self.respond_with_error(
                 id,
-                format!("M3 Code MCP bridge request failed: {error}"),
+                format!("Ortres MCP bridge request failed: {error}"),
                 -32603,
             );
         }
@@ -109,7 +109,7 @@ impl Bridge {
                 self.respond_with_error(
                     id.clone(),
                     format!(
-                        "M3 Code MCP endpoint responded with HTTP {}.",
+                        "Ortres MCP endpoint responded with HTTP {}.",
                         response.status
                     ),
                     -32603,

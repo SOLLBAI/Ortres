@@ -29,6 +29,7 @@ interface AgentsWorkspaceContextValue {
   readonly project: WorkspaceProject;
   readonly workspace: ReturnType<typeof useAgentsWorkspace>;
   readonly providerOptions: ReadonlyArray<ProviderOption>;
+  readonly providers: ReadonlyArray<ServerProvider>;
   readonly marketplace: ReturnType<typeof useMarketplaceCatalog>;
   readonly conversation: WorkspaceConversation | null;
   readonly activeGroup: WorkspaceGroup | null;
@@ -90,6 +91,7 @@ export function AgentsWorkspaceProvider({
     isGitRepo: gitStatus.data?.isRepo === true,
     gitStatusResolved: gitStatus.data !== null || gitStatus.failure !== null,
     canCompact,
+    providers,
   });
   const marketplace = useMarketplaceCatalog(project.environmentId);
 
@@ -167,6 +169,7 @@ export function AgentsWorkspaceProvider({
       project,
       workspace,
       providerOptions,
+      providers,
       marketplace,
       conversation: resolvedConversation,
       activeGroup,
@@ -181,6 +184,7 @@ export function AgentsWorkspaceProvider({
       members,
       project,
       providerOptions,
+      providers,
       resolvedConversation,
       selectConversation,
       workspace,
@@ -210,6 +214,7 @@ export function AgentsWorkspaceProvider({
           );
         }}
         onClaim={workspace.claimGroupRequest}
+        onEarlyHandoffs={workspace.dispatchEarlyHandoffs}
         onStartQueued={workspace.startQueuedTurn}
         onCancelQueued={workspace.cancelQueuedTurn}
       />

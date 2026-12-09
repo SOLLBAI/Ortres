@@ -8,7 +8,7 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { cn, isMacPlatform } from "../lib/utils";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { M3Wordmark } from "./M3Wordmark";
+import { OrtresMark } from "./OrtresMark";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuShortcut, MenuTrigger } from "./ui/menu";
 import { useSidebar } from "./ui/sidebar";
 
@@ -79,7 +79,7 @@ export function AppMenubar() {
     >
       <div className="flex items-center pe-2">
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
-        <M3Wordmark aria-label={"Ortres"} className="size-7 rounded-md" />
+        <OrtresMark aria-label={"Ortres"} className="size-7 rounded-md" />
       </div>
       <nav
         aria-label={gt("Main menu")}

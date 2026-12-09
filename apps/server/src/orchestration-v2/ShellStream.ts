@@ -14,6 +14,8 @@ import type {
 import {
   isListedThreadLineage,
   isLiveSubagentShell,
+  isCountedOlderSettledThreadShell,
+  isListedSidebarThreadShell,
   isOlderSettledThreadShell,
   OrchestrationProjectShell as ProjectShellSchema,
   OrchestrationV2ThreadShell as ThreadShellSchema,
@@ -179,7 +181,7 @@ function buildActiveShellSnapshot(input: {
 
 type ShellTrimRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt"
+  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "archivedAt" | "tags"
 > & { readonly hasRemoteTasks?: boolean };
 
 /**
@@ -209,7 +211,7 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
       subagentThreadIds.add(row.id);
       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
     } else if (
-      isListedThreadLineage(row.lineage) &&
+      isListedSidebarThreadShell(row) &&
       row.settledOverride === "settled" &&
       row.settledAt !== null
     ) {
@@ -222,7 +224,8 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
   const counts = new Map<ProjectId, number>();
   if (olderSettledBeforeMs !== undefined) {
     for (const row of rows) {
-      if (isOlderSettledThreadShell(row, olderSettledBeforeMs)) {
+      // Only rows the sidebar would show once paged: team sessions and archived rows are hidden.
+      if (isCountedOlderSettledThreadShell(row, olderSettledBeforeMs)) {
         counts.set(row.projectId, (counts.get(row.projectId) ?? 0) + 1);
       }
     }
