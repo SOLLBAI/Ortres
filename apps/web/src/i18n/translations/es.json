@@ -13932,5 +13932,7 @@
   "3f389fdfab354039": "Su sesión no pudo iniciarse.",
   "2bba3cf170113d59": "Para detener solo a @{name}, elígelo abajo: los miembros a los que ya pasó trabajo siguen trabajando.",
   "496653f87f8a0bbc": "Detener solo a @{name}",
+  "e992d853124eddd4": "Detuviste a @{name}; pulsa Continuar para retomarlo.",
+  "d8f5964364eb2adc": "Detuviste a @{name}; se avisó a @{manager}. Pulsa Continuar para retomarlo.",
   "afa183bafc99fde5": "No entregado: el equipo rechazó el traspaso de @{from} a {names}. {reason}"
 }

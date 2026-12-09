@@ -13936,5 +13936,7 @@
   "3f389fdfab354039": "Sa session n'a pas pu démarrer.",
   "2bba3cf170113d59": "Pour arrêter seulement @{name}, choisissez-le ci-dessous : les membres à qui il a déjà confié du travail continuent.",
   "496653f87f8a0bbc": "Arrêter seulement @{name}",
+  "e992d853124eddd4": "Vous avez arrêté @{name} ; appuyez sur Continuer pour reprendre.",
+  "d8f5964364eb2adc": "Vous avez arrêté @{name} ; @{manager} a été prévenu. Appuyez sur Continuer pour reprendre.",
   "afa183bafc99fde5": "Non transmis : l'équipe a refusé le transfert de @{from} à {names}. {reason}"
 }

@@ -79,6 +79,7 @@ import {
   providerSwitchSummary,
   repliesTurnText,
   inboxTurn,
+  interruptedMembers,
   isAgentBusy,
   mergeDeferredTurns,
   reportBackTurn,
@@ -90,6 +91,7 @@ import {
   settleGroupRequest,
   standaloneTurnText,
   startGroupRequest,
+  stoppedTaskIds,
   teamChatStopReason,
   TEAM_CANCEL_STOP_REASON,
   type DeferredTurn,
@@ -1361,6 +1363,7 @@ export function useAgentsWorkspace(input: {
           members,
           edges: current.edges,
           tasks: current.tasks.filter((task) => teamIds.has(task.agentId)),
+          stoppedTaskIds: stoppedTaskIds(current),
           text: input.text,
           firstTurn,
           previousRosterKey: agent.sessionRosterKey,
@@ -1782,9 +1785,27 @@ export function useAgentsWorkspace(input: {
    */
   const queueGroupMessage = useCallback(
     (input: { groupId: string; agentId: string; text: string }) => {
-      const current = stateRef.current;
-      const group = current.groups.find((candidate) => candidate.id === input.groupId);
+      const group = stateRef.current.groups.find((candidate) => candidate.id === input.groupId);
       if (group === undefined) return;
+      // The user going on in the chat dismisses the runs held for Continue: they end as stopped,
+      // and their asker (or the manager) hears what they did with its next turn.
+      for (const member of interruptedMembers(stateRef.current, group)) {
+        for (const requestId of member.requestIds) {
+          const held = (stateRef.current.groupRequests ?? []).find(
+            (candidate) => candidate.id === requestId,
+          )?.interrupted;
+          if (held === undefined) continue;
+          const marked = markStopRequested(stateRef.current, requestId);
+          if (marked === stateRef.current) continue;
+          writeState.current(marked);
+          settleGroupSessionRequestRef.current(requestId, {
+            succeeded: false,
+            text: held.workSoFar,
+            status: held.status,
+          });
+        }
+      }
+      const current = stateRef.current;
       const delayMs = replyDelaySeconds(group) * 1000;
       if (delayMs <= 0) {
         void sendGroupRequest(input);
@@ -2132,11 +2153,13 @@ export function useAgentsWorkspace(input: {
         );
         return;
       }
-      // Stopped by the user: the run waits for Continue or Dismiss instead of ending.
+      // Stopped by the user with Stop all: the run waits for Continue or Dismiss instead of
+      // ending. One member's Stop ends as stopped below, and its asker or the manager is told.
       if (
         !outcome.succeeded &&
         outcome.status !== undefined &&
         running?.stopRequested === true &&
+        running.teamStop === true &&
         running.interrupted === undefined &&
         running.cancelledBy === undefined &&
         waitsForContinue(outcome.status, outcome.failure)
@@ -2219,7 +2242,19 @@ export function useAgentsWorkspace(input: {
           return;
         }
       }
-      const settled = settleGroupRequest(current, {
+      // The manager's team_cancel calls end those members' runs now that its turn is over. They
+      // apply first, so work it cancels and queues again in one reply is not refused as running.
+      const cancelled =
+        outcome.succeeded && running !== undefined && (outcome.cancels ?? []).length > 0
+          ? applyTeamCancels(current, {
+              groupId: running.groupId,
+              managerId: running.agentId,
+              cancels: outcome.cancels ?? [],
+              at: nowIso(),
+              newId,
+            })
+          : { state: current, stop: [], held: [] };
+      const settled = settleGroupRequest(cancelled.state, {
         requestId,
         succeeded: outcome.succeeded,
         text: outcome.text,
@@ -2236,22 +2271,8 @@ export function useAgentsWorkspace(input: {
         newId,
         harness: harness ?? null,
       });
-      if (settled === current) return;
-      // The manager's team_cancel calls end those members' runs now that its turn is over.
-      const settledRequest = (settled.groupRequests ?? []).find(
-        (candidate) => candidate.id === requestId,
-      );
-      const cancelled =
-        outcome.succeeded && settledRequest !== undefined && (outcome.cancels ?? []).length > 0
-          ? applyTeamCancels(settled, {
-              groupId: settledRequest.groupId,
-              managerId: settledRequest.agentId,
-              cancels: outcome.cancels ?? [],
-              at: nowIso(),
-              newId,
-            })
-          : { state: settled, stop: [], held: [] };
-      const next = cancelled.state;
+      if (settled === cancelled.state) return;
+      const next = settled;
       stateRef.current = next;
       writeState.current(next);
       for (const target of cancelled.stop) {
@@ -2410,6 +2431,7 @@ export function useAgentsWorkspace(input: {
           task: task?.title ?? request.text,
           workSoFar: outcome.workSoFar ?? outcome.text,
           freeNames,
+          failure: outcome.failure,
         }),
         ...(failedTask === undefined ? {} : { supersedesTaskId: failedTask.id }),
         depth,
@@ -2492,9 +2514,9 @@ export function useAgentsWorkspace(input: {
    * the request ends as stopped by the user, without continuing or handing the work to anyone.
    */
   const stopGroupRequest = useCallback(
-    async (requestId: string) => {
+    async (requestId: string, options: { readonly teamStop?: boolean } = {}) => {
       const current = stateRef.current;
-      const marked = markStopRequested(current, requestId);
+      const marked = markStopRequested(current, requestId, options);
       if (marked === current) return;
       stateRef.current = marked;
       writeState.current(marked);
@@ -2533,7 +2555,8 @@ export function useAgentsWorkspace(input: {
       if (group === undefined) return;
       const running = workingMembers(current, group);
       const covered = new Set(running.map((member) => member.agent.id));
-      for (const member of running) void stopGroupRequest(member.requestId);
+      // Stop all holds each run for Continue; one member's Stop ends its run as stopped.
+      for (const member of running) void stopGroupRequest(member.requestId, { teamStop: true });
       for (const agent of current.agents) {
         if (agent.groupId !== groupId || covered.has(agent.id) || agent.threadId === undefined) {
           continue;

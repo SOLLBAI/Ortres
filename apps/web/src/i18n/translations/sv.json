@@ -13944,5 +13944,7 @@
   "3f389fdfab354039": "Sessionen kunde inte starta.",
   "2bba3cf170113d59": "Välj nedan för att bara stoppa @{name}: medlemmarna den redan lämnat arbete till fortsätter arbeta.",
   "496653f87f8a0bbc": "Stoppa bara @{name}",
+  "e992d853124eddd4": "Du stoppade @{name}; tryck på Fortsätt för att återuppta.",
+  "d8f5964364eb2adc": "Du stoppade @{name}; @{manager} har meddelats. Tryck på Fortsätt för att återuppta.",
   "afa183bafc99fde5": "Inte överlämnad: teamet avvisade @{from}s överlämning till {names}. {reason}"
 }

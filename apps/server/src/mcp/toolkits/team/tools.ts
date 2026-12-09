@@ -66,11 +66,11 @@ const TeamSilentTool = Tool.make("team_silent", {
 
 const TeamCancelTool = Tool.make("team_cancel", {
   description:
-    "Team manager only: cancel members' runs you started by mistake, such as work handed to the wrong member or the same work handed to two. Their runs end when your turn ends and the group sees your reason; they are free from your next turn. Outside a team chat it does nothing.",
+    "Team manager only: stop the session of members that are working now (or wait for Continue after a stop): their current run is interrupted in their own session. Use it for work handed to the wrong member or to two members, or when the user asks you to stop members or to hand their work out again. It does not touch the queue: team_queue_remove takes out tasks still waiting. The runs end when your turn ends and the group sees your reason; each cancelled task becomes stopped, with the work so far kept. In the same turn you may queue that work again (team_queue_add), even for the same member; it starts once the member is free. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     members: Schema.Array(
       Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
-        description: "The member's name, exactly as in the team roster.",
+        description: "The member's name, exactly as in the team roster. Not yourself.",
       }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
     reason: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)).annotate({

@@ -16,7 +16,12 @@ import {
   runQueueOps,
   type QueueOp,
 } from "./taskQueue";
-import { releaseBackupModel, type RunFailure } from "./stoppedRecovery";
+import {
+  HELD_STOP_NOTICE,
+  providerOutOfCapacity,
+  releaseBackupModel,
+  type RunFailure,
+} from "./stoppedRecovery";
 import { retireSession } from "./retiredSessions";
 import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
 import { isGroupDeleted } from "./teamDeletion";
@@ -810,13 +815,26 @@ export function takeoverTurnText(input: {
   readonly workSoFar: string;
   /** Members idle right now, the ones this turn may hand the work to by name. */
   readonly freeNames?: ReadonlyArray<string>;
+  /** Why the run stopped, when its provider said. */
+  readonly failure?: RunFailure | undefined;
 }): string {
   const free =
     input.freeNames === undefined || input.freeNames.length === 0
       ? "No other member is free right now."
       : `Free members you can hand it to: ${input.freeNames.map((name) => `@${name}`).join(", ")}.`;
+  const why =
+    input.failure === undefined
+      ? "it may be out of quota or was cancelled"
+      : `its provider failed: ${input.failure.message.trim().slice(0, 300)}`;
+  // Handing it straight back to a member on the same overloaded provider fails the same way.
+  const busyProvider = providerOutOfCapacity(input.failure)
+    ? [
+        "The provider is overloaded or unavailable right now. Sending the task again at once will most likely fail the same way: give it to a member on another provider, or wait and tell the user.",
+      ]
+    : [];
   return [
-    `[@${input.stoppedName} stopped before finishing: it may be out of quota or was cancelled]`,
+    `[@${input.stoppedName} stopped before finishing: ${why}]`,
+    ...busyProvider,
     `Its task:\n${input.task}`,
     `What @${input.stoppedName} did so far:\n${input.workSoFar.trim() || "(nothing yet)"}`,
     free,
@@ -833,12 +851,34 @@ export function taskHeadline(title: string): string {
   return first.length > 100 ? `${first.slice(0, 99).trimEnd()}…` : first;
 }
 
+/** What an asker that already heard of a held stop hears when the user dismisses it. */
+const DISMISSED_STOP_NOTICE =
+  "[The user dismissed this stopped run; it will not continue. Do not restart it unless the user asks]";
+
 /** What an asker hears when the user stopped the member it asked, with the work so far. */
 function stoppedReplyText(workSoFar: string): string {
   return [
     "[The user stopped this run before it finished; do not restart it unless the user asks]",
     `Work so far:\n${workSoFar.trim() || "(nothing yet)"}`,
   ].join("\n");
+}
+
+/**
+ * Tasks whose runs are stopped or stopping: held for the user's Continue, stopped by the user, or
+ * cancelled by the manager. The manager may queue that work again without being told it runs.
+ */
+export function stoppedTaskIds(
+  state: Pick<AgentsWorkspaceState, "groupRequests">,
+): ReadonlySet<string> {
+  return new Set(
+    (state.groupRequests ?? []).flatMap((request) =>
+      request.status === "running" &&
+      request.handoffTaskId !== undefined &&
+      (request.interrupted !== undefined || request.stopRequested === true)
+        ? [request.handoffTaskId]
+        : [],
+    ),
+  );
 }
 
 /** The team's members whose sessions are running a request now, for the chat's Stop buttons. */
@@ -895,6 +935,7 @@ export function interruptedMembers(
 export function markStopRequested(
   state: AgentsWorkspaceState,
   requestId: string,
+  options: { readonly teamStop?: boolean } = {},
 ): AgentsWorkspaceState {
   const requests = state.groupRequests ?? [];
   if (!requests.some((request) => request.id === requestId && request.status === "running")) {
@@ -903,7 +944,13 @@ export function markStopRequested(
   return {
     ...state,
     groupRequests: requests.map((request) =>
-      request.id === requestId ? { ...request, stopRequested: true } : request,
+      request.id === requestId
+        ? {
+            ...request,
+            stopRequested: true,
+            ...(options.teamStop === true ? { teamStop: true } : {}),
+          }
+        : request,
     ),
   };
 }
@@ -1988,6 +2035,7 @@ export function settleGroupRequest(
               newId: input.newId,
               depth: (request.depth ?? 0) + 1,
               handoffLimit: limit,
+              stoppedTaskIds: stoppedTaskIds(state),
               ...(request.handoffTaskId === undefined
                 ? {}
                 : { parentTaskId: request.handoffTaskId }),
@@ -1998,15 +2046,32 @@ export function settleGroupRequest(
     agents: base.agents.map((candidate) => {
       // A reply that only handed the work on is not an answer yet; the asker hears the real one.
       if (stoppedByUser && candidate.id === toldOfStop?.id) {
+        const stoppedReply = {
+          fromName: replier?.name ?? "",
+          text: stoppedReplyText(input.workSoFar ?? input.text),
+        };
+        const replies = candidate.pendingReplies ?? [];
+        if (request.interrupted?.toldManager !== true) {
+          return { ...candidate, pendingReplies: [...replies, stoppedReply] };
+        }
+        // Told when the stop held the run: the notice it has not read yet is replaced, so it
+        // hears the run is stopped once; one it already read gets a short update.
+        const unread = replies.findIndex(
+          (reply) =>
+            reply.fromName === stoppedReply.fromName && reply.text.startsWith(HELD_STOP_NOTICE),
+        );
         return {
           ...candidate,
-          pendingReplies: [
-            ...(candidate.pendingReplies ?? []),
-            {
-              fromName: replier?.name ?? "",
-              text: stoppedReplyText(input.workSoFar ?? input.text),
-            },
-          ],
+          pendingReplies:
+            unread === -1
+              ? [
+                  ...replies,
+                  {
+                    fromName: stoppedReply.fromName,
+                    text: DISMISSED_STOP_NOTICE,
+                  },
+                ]
+              : replies.map((reply, index) => (index === unread ? stoppedReply : reply)),
         };
       }
       if (candidate.id === askedBy && input.succeeded && assigned.length === 0 && !silent) {
@@ -2270,6 +2335,8 @@ function teamSnapshot(input: {
   readonly members: ReadonlyArray<WorkspaceAgent>;
   readonly edges: ReadonlyArray<WorkspaceEdge>;
   readonly tasks?: ReadonlyArray<WorkspaceTask>;
+  /** Tasks whose runs the user or the manager stopped (see stoppedTaskIds). */
+  readonly stoppedTaskIds?: ReadonlySet<string>;
 }): TeamSnapshot {
   const everyone = [input.agent, ...input.members.filter((member) => member.id !== input.agent.id)];
   const manager = everyone.find((member) => member.id === input.group.deputyId) ?? null;
@@ -2315,7 +2382,12 @@ function teamSnapshot(input: {
           "Open team tasks:",
           ...teamTasks.slice(0, 20).map((task) => {
             const assignee = everyone.find((member) => member.id === task.agentId);
-            return `- ${taskHeadline(task.title)} -> @${assignee?.name ?? task.agentId} (${task.status})`;
+            // A stopped run's task is still open, but nobody works on it until the user continues.
+            const status =
+              input.stoppedTaskIds?.has(task.id) === true
+                ? "stopped, waits for the user to press Continue or Dismiss"
+                : task.status;
+            return `- ${taskHeadline(task.title)} -> @${assignee?.name ?? task.agentId} (${status})`;
           }),
         ].join("\n");
   const mode = [
@@ -2503,6 +2575,7 @@ export function sessionTurnText(input: {
   readonly members: ReadonlyArray<WorkspaceAgent>;
   readonly edges: ReadonlyArray<WorkspaceEdge>;
   readonly tasks?: ReadonlyArray<WorkspaceTask>;
+  readonly stoppedTaskIds?: ReadonlySet<string>;
   readonly text: string;
   readonly firstTurn: boolean;
   /** The team snapshot the session last received (`WorkspaceAgent.sessionRosterKey`). */

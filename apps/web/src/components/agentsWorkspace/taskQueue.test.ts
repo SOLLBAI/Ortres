@@ -2,8 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   inboxTurn,
+  sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
+  stoppedTaskIds,
+  takeoverTurnText,
   workspaceMessageText,
 } from "./groupChat";
 import {
@@ -459,6 +462,78 @@ describe("one member per task", () => {
     const twice = queue(base(), [add("a", { task: "Write A" }), add("b", { task: "write a" })]);
     expect(twice.notes.join(" ")).toContain("b is the same work as a");
     expect(queuedTasks(twice.state.tasks, "team").map((task) => task.queue?.key)).toEqual(["a"]);
+  });
+
+  /** Fast's run on the issue, stopped by the user and held for Continue. */
+  function fastStopped() {
+    const { state, newId } = fastOnIssue();
+    const held = {
+      ...state,
+      groupRequests: (state.groupRequests ?? []).map((request) =>
+        request.agentId === "fast"
+          ? { ...request, interrupted: { status: "interrupted", workSoFar: "" } }
+          : request,
+      ),
+    };
+    return { state: held, newId };
+  }
+
+  it("lets the manager queue again the work of a member the user stopped", () => {
+    const { state, newId } = fastStopped();
+    const asked = startGroupRequest(state, {
+      groupId: "team",
+      agentId: "lead",
+      text: "one task each",
+      requestId: "req-lead-2",
+      at: AT,
+      threadId: "t-lead",
+    });
+    const settled = settleGroupRequest(asked, {
+      requestId: "req-lead-2",
+      succeeded: true,
+      text: "Queued.",
+      queueOps: [add("issue-565", { task: issue, to: ["Fast"] })],
+      at: AT,
+      newId,
+    });
+    const log = (settled.messages.team ?? []).map((message) => workspaceMessageText(message.text));
+    expect(log.join(" ")).not.toContain("already working on");
+    expect(queuedTasks(settled.tasks, "team").map((task) => task.queue?.key)).toEqual([
+      "issue-565",
+    ]);
+  });
+
+  it("tells the manager a stopped member's task waits for the user, not that it runs", () => {
+    const { state } = fastStopped();
+    const lead = state.agents.find((agent) => agent.id === "lead")!;
+    const turn = sessionTurnText({
+      agent: lead,
+      group: state.groups[0]!,
+      members: state.agents,
+      edges: state.edges,
+      tasks: state.tasks,
+      stoppedTaskIds: stoppedTaskIds(state),
+      text: "next",
+      firstTurn: false,
+    });
+    expect(turn.text).toContain("@Fast (stopped, waits for the user to press Continue or Dismiss)");
+    expect(turn.text).not.toContain("@Fast (running)");
+  });
+
+  it("gives the manager the provider's error when a member's run failed", () => {
+    const text = takeoverTurnText({
+      stoppedName: "Fast",
+      task: issue,
+      workSoFar: "",
+      failure: {
+        class: "provider_error",
+        message: "Internal error: Service temporarily unavailable. Please try again later.",
+        code: "-32603",
+      },
+    });
+    expect(text).toContain("its provider failed: Internal error: Service temporarily unavailable");
+    expect(text).toContain("The provider is overloaded or unavailable right now");
+    expect(text).not.toContain("out of quota");
   });
 
   it("keeps queued work a member is already doing from going to a second member", () => {
