@@ -4,7 +4,7 @@ import { render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
 import { SidebarChromeHeader } from "./SidebarChrome";
 
-it("shows only the Ortres wordmark in the sidebar header", async () => {
+it("shows the Ortres mark and wordmark in the sidebar header", async () => {
   await using screen = await render(
     <SidebarProvider>
       <SidebarChromeHeader
@@ -18,6 +18,7 @@ it("shows only the Ortres wordmark in the sidebar header", async () => {
 
   const home = screen.container.querySelector('a[aria-label="Ortres home"]');
   expect(home).not.toBeNull();
+  // The mark and the wordmark are pictures; the name stays readable for screen readers.
+  expect(home?.querySelectorAll("svg")).toHaveLength(2);
   expect(home?.textContent).toBe("Ortres");
-  expect(home?.querySelector("svg")).toBeNull();
 });

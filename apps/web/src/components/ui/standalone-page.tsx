@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { M3Wordmark } from "../M3Wordmark";
+import { OrtresMark } from "../OrtresMark";
 import { OrtresWordmark } from "../OrtresWordmark";
 
 export function StandalonePage({ children }: { readonly children: ReactNode }) {
@@ -26,11 +26,8 @@ export function StandalonePageHeader({
       <div className="flex items-baseline justify-between gap-3 text-muted-foreground">
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
         <span className="flex items-center gap-2" role="img" aria-label="Ortres">
-          <M3Wordmark className="size-6 shrink-0 self-center" aria-hidden />
-          <OrtresWordmark
-            className="h-3.5 w-auto shrink-0 self-center text-foreground"
-            aria-hidden
-          />
+          <OrtresMark className="size-6 shrink-0 self-center" aria-hidden />
+          <OrtresWordmark className="h-5 w-auto shrink-0 self-center" glow={false} aria-hidden />
         </span>
         {context ? <span className="text-sm">{context}</span> : null}
       </div>

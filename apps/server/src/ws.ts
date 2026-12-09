@@ -3884,7 +3884,7 @@ export const layer = Layer.unwrap(
             {
               code: E2EE_REQUIRED_CODE,
               message:
-                "This host requires end-to-end encryption for remote connections. Update M3 Code on this device to a release with E2EE support.",
+                "This host requires end-to-end encryption for remote connections. Update Ortres on this device to a release with E2EE support.",
             },
             { status: 403 },
           );

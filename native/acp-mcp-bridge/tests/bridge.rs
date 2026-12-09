@@ -219,7 +219,7 @@ fn relays_a_session_like_the_node_bridge() {
     );
     assert_eq!(
         by_id(&values, json!(3))["error"],
-        json!({ "code": -32603, "message": "M3 Code MCP endpoint responded with HTTP 500." })
+        json!({ "code": -32603, "message": "Ortres MCP endpoint responded with HTTP 500." })
     );
     assert_eq!(by_id(&values, json!("b"))["result"], json!({}));
     assert!(
@@ -233,7 +233,7 @@ fn relays_a_session_like_the_node_bridge() {
         bad["error"]["message"]
             .as_str()
             .unwrap()
-            .starts_with("M3 Code MCP bridge request failed: ")
+            .starts_with("Ortres MCP bridge request failed: ")
     );
     // Notifications and the relayed response to the server get no reply.
     assert_eq!(values.len(), 8, "{lines:#?}");
@@ -270,7 +270,7 @@ fn reports_an_unreachable_endpoint_per_request() {
         values[0]["error"]["message"]
             .as_str()
             .unwrap()
-            .starts_with("M3 Code MCP bridge request failed: ")
+            .starts_with("Ortres MCP bridge request failed: ")
     );
 }
 
