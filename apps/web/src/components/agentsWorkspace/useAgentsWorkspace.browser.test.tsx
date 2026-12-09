@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -236,4 +237,45 @@ it("a reload with unsaved local edits restores them from the migrated browser co
   expect(input.input.message.text).toContain("Task from local");
   // The copy moved to IndexedDB, so localStorage keeps only the pending flag.
   expect(window.localStorage.getItem(key)).toBeNull();
+});
+
+it("a change is seen at once by the next action, before any render", async () => {
+  mock.interruptTurn.mockClear();
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: { state: JSON.stringify({ ...workspace("Task", AT), tasks: [] }), olderMessages: [] },
+  });
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
+  function Probe({ onApi }: { onApi: (api: ReturnType<typeof useAgentsWorkspace>) => void }) {
+    const api = useAgentsWorkspace({
+      environmentId: "env",
+      projectId: "project-3",
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    useEffect(() => onApi(api));
+    return null;
+  }
+
+  await using _screen = await render(
+    <Probe
+      onApi={(api) => {
+        probe.api = api;
+      }}
+    />,
+  );
+  await vi.waitFor(() => expect(probe.api?.state.agents.length).toBe(2));
+  // A member's session starts and Stop all follows in the same tick: the stop must reach it.
+  probe.api!.setState((current) => ({
+    ...current,
+    agents: current.agents.map((agent) =>
+      agent.id === "member" ? { ...agent, threadId: "thread-member" } : agent,
+    ),
+  }));
+  probe.api!.stopTeam("team");
+  expect(mock.interruptTurn).toHaveBeenCalledWith({
+    environmentId: "env",
+    input: { threadId: "thread-member" },
+  });
 });

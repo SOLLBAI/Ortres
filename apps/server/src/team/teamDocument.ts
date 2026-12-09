@@ -11,7 +11,7 @@ import {
   type TeamEdgeKind,
   type TeamMemberStatus,
 } from "@t3tools/shared/teamPlanning";
-import { sameTeamWork } from "@t3tools/shared/teamWork";
+import { memberHasWorkOut, sameTeamWork } from "@t3tools/shared/teamWork";
 import {
   delegationManagers,
   layoutWorkflowNodes,
@@ -859,16 +859,13 @@ export function handoffTargetRefusal(
   const requests = Array.isArray(doc.groupRequests)
     ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
     : [];
+  const work = { groupRequests: requests, tasks: doc.tasks };
   const busy = targets.filter((target) => {
     const agent = doc.agents.find(
       (candidate) =>
         candidate.groupId === group.id && handoffName(candidate.name) === handoffName(target),
     );
-    return (
-      agent !== undefined &&
-      agent.id !== memberId &&
-      requests.some((request) => request.status === "running" && request.agentId === agent.id)
-    );
+    return agent !== undefined && agent.id !== memberId && memberHasWorkOut(work, agent.id);
   });
   if (busy.length === 0) return null;
   return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. Hand ${busy.length === 1 ? "it" : "them"} the next task when the reply comes back, queue it with team_queue_add, or hand out again leaving ${busy.length === 1 ? "that member" : "those members"} out.`;

@@ -17,6 +17,31 @@ export function primaryIssueReference(task: string): string | null {
   return /(?:^|[^\w&])#(\d{1,7})\b/.exec(task)?.[1] ?? null;
 }
 
+/**
+ * Whether a member is busy for a hand-off: a request still running, or a task of its own queued or
+ * running. The server's refusal and the browser's dispatch both use this, so the tool never
+ * reports "sent" for a member the browser then refuses.
+ */
+export function memberHasWorkOut(
+  doc: {
+    readonly groupRequests?: ReadonlyArray<{
+      readonly agentId?: unknown;
+      readonly status?: unknown;
+    }>;
+    readonly tasks: ReadonlyArray<{ readonly agentId: string; readonly status: string }>;
+  },
+  agentId: string,
+): boolean {
+  return (
+    (doc.groupRequests ?? []).some(
+      (request) => request.status === "running" && request.agentId === agentId,
+    ) ||
+    doc.tasks.some(
+      (task) => task.agentId === agentId && (task.status === "queued" || task.status === "running"),
+    )
+  );
+}
+
 function normalizeTeamWork(task: string): string {
   return task.trim().replace(/\s+/g, " ").toLowerCase();
 }

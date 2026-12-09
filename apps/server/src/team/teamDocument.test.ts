@@ -380,8 +380,25 @@ describe("one task at a time per member", () => {
     const doc = baseDoc({ groupRequests: [running("m"), running("w")] });
     expect(handoffTargetRefusal(doc, group, "m", ["Worker"])).toContain("Worker still works");
     expect(handoffTargetRefusal(doc, group, "m", ["Other"])).toBe(null);
-    const done = baseDoc({ groupRequests: [{ ...running("w"), status: "done" }] });
+    const done = baseDoc({ groupRequests: [{ ...running("w"), status: "done" }], tasks: [] });
     expect(handoffTargetRefusal(done, group, "m", ["Worker"])).toBe(null);
+  });
+
+  it("refuses a member with a task still waiting for it, like the browser does", () => {
+    const task = {
+      id: "t-w",
+      agentId: "w",
+      title: "Fix the build",
+      status: "queued" as const,
+      progress: 0,
+      startedAt: "2026-01-01T00:00:00.000Z",
+      finishedAt: null,
+      result: "",
+    };
+    const doc = baseDoc({ tasks: [task] });
+    expect(handoffTargetRefusal(doc, group, "m", ["Worker"])).toContain("Worker still works");
+    const failed = baseDoc({ tasks: [{ ...task, status: "failed" as const }] });
+    expect(handoffTargetRefusal(failed, group, "m", ["Worker"])).toBe(null);
   });
 });
 
