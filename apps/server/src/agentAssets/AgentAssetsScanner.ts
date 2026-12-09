@@ -53,11 +53,13 @@ function bounded(value: string): string {
 export function dataDirectoryOf(
   input: Pick<AgentAssetsScanInput, "homeDirectory" | "dataDirectory">,
 ): string {
-  return (
-    input.dataDirectory ??
-    process.env.T3CODE_HOME?.trim() ??
-    NodePath.join(input.homeDirectory, ".t3")
-  );
+  const configured = input.dataDirectory?.trim();
+  if (configured !== undefined && configured !== "") return configured;
+  // An empty T3CODE_HOME is a server started without one: fall back, never use a cwd-relative path.
+  const fromEnv = process.env.T3CODE_HOME?.trim();
+  return fromEnv !== undefined && fromEnv !== ""
+    ? fromEnv
+    : NodePath.join(input.homeDirectory, ".t3");
 }
 
 async function readFileOrNull(path: string): Promise<string | null> {
@@ -482,10 +484,10 @@ export interface LibraryMcpServerSelection {
  * once (Marketplace or Settings) works everywhere without per-harness setup.
  */
 export async function readLibraryMcpServerSelection(
-  dataDirectory: string,
+  libraryDirectory: string,
   sessionScope?: MarketplaceMcpSessionScope,
 ): Promise<LibraryMcpServerSelection> {
-  const contents = await readFileOrNull(NodePath.join(dataDirectory, "library", MCP_FILE_NAME));
+  const contents = await readFileOrNull(NodePath.join(libraryDirectory, MCP_FILE_NAME));
   if (contents === null) return { servers: {}, disallowedTools: [] };
   let parsed: unknown;
   try {
@@ -497,7 +499,7 @@ export async function readLibraryMcpServerSelection(
     return { servers: {}, disallowedTools: [] };
   }
   const record = parsed as Record<string, unknown>;
-  const installations = await readMarketplaceMcpInstallations(dataDirectory);
+  const installations = await readMarketplaceMcpInstallations(libraryDirectory);
   const servers: Record<string, LibraryMcpServerConfig> = {};
   const disallowedTools: string[] = [];
   for (const group of [record.mcpServers, record.mcp, record.servers]) {
@@ -542,12 +544,11 @@ export async function readLibraryMcpServerSelection(
  * null when the library has no skills (or the manifest cannot be written).
  */
 /** The library as a Claude plugin, with the skills it lists so a caller can tell when they change. */
-export async function ensureLibraryClaudePlugin(dataDirectory: string): Promise<{
+export async function ensureLibraryClaudePlugin(libraryDirectory: string): Promise<{
   readonly directory: string;
   readonly skills: ReadonlyArray<Pick<AgentAssetSkill, "slug" | "name" | "description">>;
 } | null> {
-  const libraryDirectory = NodePath.join(dataDirectory, "library");
-  const skills = await scanSkillDirectory(librarySkillsDirectory(dataDirectory));
+  const skills = await scanSkillDirectory(NodePath.join(libraryDirectory, "skills"));
   if (skills.length === 0) return null;
   const manifestDirectory = NodePath.join(libraryDirectory, ".claude-plugin");
   const manifestPath = NodePath.join(manifestDirectory, "plugin.json");

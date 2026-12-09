@@ -1,5 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the shared library lives under the home directory.
-import * as NodeOS from "node:os";
 import * as AgentAssetsScanner from "../../agentAssets/AgentAssetsScanner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -5988,6 +5986,8 @@ export interface ClaudeAdapterV2Options {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
   readonly attachmentsDir: string;
+  /** The shared library directory from the server's base dir (skills and MCP servers). */
+  readonly libraryDirectory?: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly random: SecureRandom.SecureRandom["Service"];
@@ -6023,7 +6023,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
+  const { attachmentsDir, libraryDirectory, fileSystem, path, random, idAllocator, queryRunner } =
+    adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
   ).pipe(
@@ -13544,16 +13545,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // Skills and MCP servers installed once in the shared library apply to every session,
           // filtered to this thread's project and agent and to the tools Marketplace left on.
           const sharedLibrary = yield* Effect.promise(async () => {
-            const dataDirectory = AgentAssetsScanner.dataDirectoryOf({
-              homeDirectory: NodeOS.homedir(),
-            });
+            if (libraryDirectory === undefined) {
+              return { selection: { servers: {}, disallowedTools: [] }, plugin: null };
+            }
             const [selection, plugin] = await Promise.all([
-              AgentAssetsScanner.readLibraryMcpServerSelection(dataDirectory, {
+              AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
                 projectId: turnInput.appThread.projectId,
                 providerInstanceId: turnInput.appThread.providerInstanceId,
                 agentProfileId: turnInput.appThread.agentProfileId ?? null,
               }).catch(() => ({ servers: {}, disallowedTools: [] })),
-              AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory).catch(() => null),
+              AgentAssetsScanner.ensureLibraryClaudePlugin(libraryDirectory).catch(() => null),
             ]);
             return { selection, plugin };
           });
@@ -15652,6 +15653,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
       attachmentsDir: serverConfig.attachmentsDir,
+      libraryDirectory: serverConfig.libraryDir,
       fileSystem,
       path,
       random,

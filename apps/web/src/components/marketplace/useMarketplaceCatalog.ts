@@ -11,7 +11,9 @@ export function useMarketplaceCatalog(environmentId: EnvironmentId | null) {
   const query = useEnvironmentQuery(
     environmentId === null ? null : serverEnvironment.marketplaceLive({ environmentId, input: {} }),
   );
-  const items: ReadonlyArray<MarketplaceItem> = query.data?.items ?? [];
+  // A failed read must not leave another environment's items on screen.
+  const items: ReadonlyArray<MarketplaceItem> =
+    query.error === null ? (query.data?.items ?? []) : [];
 
   return {
     items,

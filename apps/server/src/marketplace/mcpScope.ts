@@ -42,13 +42,13 @@ function marketplaceServerName(itemId: string): string {
  * unreadable state file yields nothing, so a hand-written mcp.json still loads.
  */
 export async function readMarketplaceMcpInstallations(
-  dataDirectory: string,
+  libraryDirectory: string,
 ): Promise<ReadonlyMap<string, MarketplaceMcpInstallation>> {
   const installations = new Map<string, MarketplaceMcpInstallation>();
   let raw: string;
   try {
     raw = await NodeFSP.readFile(
-      NodePath.join(dataDirectory, "library", MARKETPLACE_STATE_FILE_NAME),
+      NodePath.join(libraryDirectory, MARKETPLACE_STATE_FILE_NAME),
       "utf8",
     );
   } catch {

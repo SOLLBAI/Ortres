@@ -111,10 +111,10 @@ describe("scanAgentAssets", () => {
     const home = await makeRoot();
     const dataDirectory = NodePath.join(home, ".t3");
     const library = NodePath.join(dataDirectory, "library");
-    expect(await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory)).toBeNull();
+    expect(await AgentAssetsScanner.ensureLibraryClaudePlugin(library)).toBeNull();
     await writeSkill(library, "alpha", "Alpha", "First skill");
 
-    const plugin = await AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory);
+    const plugin = await AgentAssetsScanner.ensureLibraryClaudePlugin(library);
 
     expect(plugin?.directory).toBe(library);
     expect(plugin?.skills).toEqual([{ slug: "alpha", name: "Alpha", description: "First skill" }]);
@@ -166,6 +166,38 @@ describe("scanAgentAssets", () => {
     expect(result.skills).toEqual([]);
     expect(result.mcpServers).toEqual([]);
     expect(result.scannedPaths).toEqual([]);
+  });
+});
+
+describe("dataDirectoryOf", () => {
+  it("treats an empty T3CODE_HOME as unset", () => {
+    const home = NodePath.join(NodeOS.tmpdir(), "t3-home-for-data-dir");
+    const original = process.env.T3CODE_HOME;
+    process.env.T3CODE_HOME = "";
+    try {
+      expect(AgentAssetsScanner.dataDirectoryOf({ homeDirectory: home })).toBe(
+        NodePath.join(home, ".t3"),
+      );
+    } finally {
+      if (original === undefined) delete process.env.T3CODE_HOME;
+      else process.env.T3CODE_HOME = original;
+    }
+  });
+
+  it("uses an injected data directory over the environment", () => {
+    const original = process.env.T3CODE_HOME;
+    process.env.T3CODE_HOME = NodePath.join(NodeOS.tmpdir(), "t3-env-home");
+    try {
+      expect(
+        AgentAssetsScanner.dataDirectoryOf({
+          homeDirectory: NodePath.join(NodeOS.tmpdir(), "home"),
+          dataDirectory: NodePath.join(NodeOS.tmpdir(), "server-base"),
+        }),
+      ).toBe(NodePath.join(NodeOS.tmpdir(), "server-base"));
+    } finally {
+      if (original === undefined) delete process.env.T3CODE_HOME;
+      else process.env.T3CODE_HOME = original;
+    }
   });
 });
 
@@ -527,7 +559,7 @@ describe("readLibraryMcpServerSelection", () => {
       NodePath.join(library, "marketplace-state.json"),
       JSON.stringify({ version: 1, installations }),
     );
-    return dataDirectory;
+    return library;
   }
 
   const mcpInstallation = (overrides: Record<string, unknown>) => ({
@@ -541,7 +573,7 @@ describe("readLibraryMcpServerSelection", () => {
   });
 
   it("names the tools the Marketplace turned off", async () => {
-    const dataDirectory = await libraryWith({
+    const libraryDirectory = await libraryWith({
       "mcp:github": mcpInstallation({
         tools: [
           { name: "create_issue", enabled: false },
@@ -550,7 +582,7 @@ describe("readLibraryMcpServerSelection", () => {
       }),
     });
 
-    const selection = await AgentAssetsScanner.readLibraryMcpServerSelection(dataDirectory, {
+    const selection = await AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
       projectId: "project-b",
     });
 
@@ -559,14 +591,14 @@ describe("readLibraryMcpServerSelection", () => {
   });
 
   it("leaves out a server scoped to another project", async () => {
-    const dataDirectory = await libraryWith({
+    const libraryDirectory = await libraryWith({
       "mcp:github": mcpInstallation({ scope: "project", projectIds: ["project-a"] }),
     });
 
-    const inScope = await AgentAssetsScanner.readLibraryMcpServerSelection(dataDirectory, {
+    const inScope = await AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
       projectId: "project-a",
     });
-    const outOfScope = await AgentAssetsScanner.readLibraryMcpServerSelection(dataDirectory, {
+    const outOfScope = await AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
       projectId: "project-b",
     });
 
@@ -576,17 +608,17 @@ describe("readLibraryMcpServerSelection", () => {
   });
 
   it("leaves out a server scoped to another agent", async () => {
-    const dataDirectory = await libraryWith({
+    const libraryDirectory = await libraryWith({
       "mcp:github": mcpInstallation({ scope: "agent", agentIds: ["provider-a"] }),
     });
 
-    const matching = await AgentAssetsScanner.readLibraryMcpServerSelection(dataDirectory, {
+    const matching = await AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
       providerInstanceId: "provider-a",
     });
-    const other = await AgentAssetsScanner.readLibraryMcpServerSelection(dataDirectory, {
+    const other = await AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
       providerInstanceId: "provider-b",
     });
-    const byProfile = await AgentAssetsScanner.readLibraryMcpServerSelection(dataDirectory, {
+    const byProfile = await AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
       agentProfileId: "provider-a",
     });
 
@@ -596,11 +628,11 @@ describe("readLibraryMcpServerSelection", () => {
   });
 
   it("leaves out a disabled installation and keeps servers with no record", async () => {
-    const dataDirectory = await libraryWith({
+    const libraryDirectory = await libraryWith({
       "mcp:github": mcpInstallation({ enabled: false }),
     });
 
-    const selection = await AgentAssetsScanner.readLibraryMcpServerSelection(dataDirectory, {
+    const selection = await AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
       projectId: "project-a",
     });
 
