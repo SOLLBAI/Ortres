@@ -34,6 +34,7 @@ let appModalReturnHref: string | null = null;
 let appModalReturnHistoryIndex: number | null = null;
 let appModalReturnThreadTarget: ThreadRouteTarget | null = null;
 let initialHistoryIndex = 0;
+let pendingAppModalReturnHref: string | null = null;
 
 /** Remembers where Settings, Usage, and the utility pages lead back to. */
 export function startMainAppLocationTracking(router: AnyRouter): () => void {
@@ -55,7 +56,20 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     }
   };
   record();
-  return router.subscribe("onResolved", record);
+  const unsubscribeResolved = router.subscribe("onResolved", record);
+  // Closing walks back past the return page; replace that hop with the return page before it
+  // loads, so the page between never renders. The history push also drops the modal from forward.
+  const unsubscribeBeforeLoad = router.subscribe("onBeforeLoad", ({ toLocation }) => {
+    const href = pendingAppModalReturnHref;
+    if (href === null) return;
+    pendingAppModalReturnHref = null;
+    if (toLocation.href === href) return;
+    router.history.push(href);
+  });
+  return () => {
+    unsubscribeResolved();
+    unsubscribeBeforeLoad();
+  };
 }
 
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
@@ -87,12 +101,9 @@ export function useCloseAppModal(fallbackHref?: string) {
     // Stepping back past this document's first entry reloads the page. Written as a negated
     // comparison so a missing (NaN) history index also falls back to client navigation.
     if (!(returnIndex > initialHistoryIndex && steps > 0)) return navigate({ href, replace: true });
-    // Go back to the entry before the return page and push it again: only a push drops the
-    // modal's entries from forward history, and reusing the old entry avoids a duplicate stop.
-    const unsubscribe = router.history.subscribe(() => {
-      unsubscribe();
-      void navigate({ href });
-    });
+    // Step one entry before the return page; the beforeLoad guard below pushes `href` there,
+    // which drops the modal from forward history before the intermediate page renders.
+    pendingAppModalReturnHref = href;
     router.history.go(-(steps + 1));
   };
 }
