@@ -31,15 +31,18 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
+  MessageSquarePlusIcon,
   TagIcon,
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useContext, useState, type ReactNode } from "react";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { m } from "~/i18n/messages";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
@@ -427,6 +430,7 @@ export function IssueDetailPanel({
   onSelectIssue?: ((reference: IssueRef & { readonly url: string }) => void) | undefined;
 }) {
   const gt = useGT();
+  const startThread = useNewThreadHandler();
   const messages = useMessages();
   const detailAtom = issueEnvironment.detail({ environmentId, input: reference });
   const detailQuery = useEnvironmentQuery(detailAtom);
@@ -624,6 +628,20 @@ export function IssueDetailPanel({
             </InlineButton>
             <span className="flex-1" />
             {stateControl}
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Start a thread on this issue")}
+              disabled={reference.projectId === undefined}
+              onClick={() => {
+                if (reference.projectId === undefined) return;
+                void startThread(scopeProjectRef(environmentId, reference.projectId), {
+                  prompt: `Fix ${detail.displayKey}: ${detail.title}\n\n${detail.url}\n\nFixes ${detail.displayKey}`,
+                });
+              }}
+            >
+              <MessageSquarePlusIcon aria-hidden className="size-3.5" />
+            </Button>
             <IssueThreadLinks
               key={`${environmentId}:${detail.url}`}
               environmentId={environmentId}
