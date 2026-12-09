@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { PAGE_DATA_IDLE_TTL_MS } from "@t3tools/client-runtime/state/thread-retention";
 import { splitMarkdown, type SplitMarkdown } from "@t3tools/shared/markdownChunks";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -11,8 +12,6 @@ import { FULL_TEXT_MAX_BYTES, RENDERED_MAX_LINES } from "./largeTextProtocol";
 
 // A slow download swaps in what has arrived this often, so the reader is not left at 1 MB.
 const SWAP_INTERVAL = "1 second";
-// Switching back to a recently closed file reuses its text instead of downloading it again.
-const RECENT_FILE_TTL_MS = 60_000;
 
 interface Downloaded {
   readonly text: string;
@@ -49,11 +48,14 @@ export const downloadText = (src: string) =>
     Stream.map((swaps) => swaps[swaps.length - 1]!),
   );
 
-/** `src` is the asset URL with its revision, so a changed file downloads again. */
+/**
+ * `src` is the asset URL with its revision, so a changed file downloads again. A closed file's
+ * text stays warm for the page TTL, so switching back does not download it again.
+ */
 const fullFileTextAtom = Atom.family((src: string) =>
   connectionAtomRuntime
     .atom(downloadText(src))
-    .pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-text:${src}`)),
+    .pipe(Atom.setIdleTTL(PAGE_DATA_IDLE_TTL_MS), Atom.withLabel(`full-file-text:${src}`)),
 );
 
 export type FullFileText =
@@ -81,7 +83,7 @@ const fullFileMarkdownAtom = Atom.family((src: string) =>
     return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
       ? splitMarkdown(result.value.text)
       : null;
-  }).pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
+  }).pipe(Atom.setIdleTTL(PAGE_DATA_IDLE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
 );
 
 /** Markdown pieces of the text so far; a finished file's are split once and kept. */

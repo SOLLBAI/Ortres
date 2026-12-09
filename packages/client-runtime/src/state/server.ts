@@ -68,6 +68,7 @@ import {
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
+import { PAGE_DATA_IDLE_TTL_MS } from "./threadRetention.ts";
 import {
   applyServerConfigProjection,
   reuseUnchanged,
@@ -1677,6 +1678,7 @@ export function createServerEnvironmentAtoms<R, E>(
     tasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:tasks:live",
       tag: WS_METHODS.tasksSubscribe,
+      idleTtlMs: PAGE_DATA_IDLE_TTL_MS,
     }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan. With
