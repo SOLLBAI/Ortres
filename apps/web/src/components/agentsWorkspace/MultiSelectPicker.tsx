@@ -16,6 +16,8 @@ import {
 export interface MultiSelectOption {
   readonly id: string;
   readonly label: string;
+  /** An assignment whose marketplace item is gone, disabled, or out of scope. */
+  readonly unavailable?: boolean;
 }
 
 /**
@@ -41,6 +43,8 @@ export function MultiSelectPicker({
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const labelFor = (id: string) => options.find((option) => option.id === id)?.label ?? id;
+  const isUnavailable = (id: string) =>
+    options.find((option) => option.id === id)?.unavailable === true;
   const items = options.map((option) => option.id);
   const selectedSet = new Set(selected);
   const filteredItems = needle
@@ -59,6 +63,11 @@ export function MultiSelectPicker({
               className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-border bg-muted/60 py-0.5 ps-2 pe-1 text-3xs text-foreground"
             >
               <span className="min-w-0 truncate">{labelFor(id)}</span>
+              {isUnavailable(id) ? (
+                <span className="shrink-0 text-muted-foreground">
+                  <T>Unavailable</T>
+                </span>
+              ) : null}
               <button
                 type="button"
                 aria-label={gt("Remove {name}", { name: labelFor(id) })}
@@ -111,6 +120,11 @@ export function MultiSelectPicker({
             {(id: string) => (
               <ComboboxItem key={id} value={id}>
                 <span className="min-w-0 flex-1 truncate">{labelFor(id)}</span>
+                {isUnavailable(id) ? (
+                  <span className="shrink-0 text-3xs text-muted-foreground">
+                    <T>Unavailable</T>
+                  </span>
+                ) : null}
                 {selectedSet.has(id) ? <CheckIcon className="ml-auto" /> : null}
               </ComboboxItem>
             )}

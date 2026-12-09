@@ -17,13 +17,43 @@ export interface TimelineMinimapItem {
   readonly assistantText: string | null;
 }
 
+// Prompts the team chat writes into a member's session, not what the user typed there.
+const TEAM_APP_WRITTEN_PREFIXES = [
+  "You are @",
+  "Message from @",
+  "From the team chat",
+  "[@",
+  "[New replies to you",
+  "[Everyone you asked has replied]",
+  "[Replies to you in the team chat",
+  "[The user stopped this run",
+  "[Your task asks you",
+  "[Your session was compacted",
+  "[Your last run stopped",
+] as const;
+
+/** True for the brief, hand-offs, digests and recovery text the team chat sends a member. */
+function isTeamAppWrittenPrompt(text: string): boolean {
+  const trimmed = text.trimStart();
+  return TEAM_APP_WRITTEN_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
 export function deriveTimelineMinimapItems(
   rows: ReadonlyArray<MessagesTimelineRow>,
+  options: {
+    /** Keep only the latest N prompts; the rest load as the oldest tick is reached. */
+    readonly pageSize?: number | undefined;
+    /** Thread tagged `agents-team-session`: only ticks for what the user typed in team chat. */
+    readonly skipAppWritten?: boolean | undefined;
+  } = {},
 ): TimelineMinimapItem[] {
   const items: TimelineMinimapItem[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     if (row?.kind !== "message" || row.message.role !== "user") {
+      continue;
+    }
+    if (options.skipAppWritten === true && isTeamAppWrittenPrompt(row.message.text)) {
       continue;
     }
 
@@ -34,7 +64,8 @@ export function deriveTimelineMinimapItems(
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
     });
   }
-  return items;
+  const pageSize = options.pageSize;
+  return pageSize === undefined ? items : items.slice(Math.max(0, items.length - pageSize));
 }
 
 function resolveFinalAssistantTextForTurn(

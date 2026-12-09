@@ -1,4 +1,19 @@
-import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code/sdk";
+﻿import { MspError, type ProcessExit, type SendUserTurnOptions } from "@muse-code/sdk";
+
+type MuseSessionMcpServer =
+  | {
+      readonly transport: "stdio";
+      readonly mode: "optional";
+      readonly command: string;
+      readonly args: ReadonlyArray<string>;
+      readonly env?: Readonly<Record<string, string>>;
+    }
+  | {
+      readonly transport: "streamableHttp";
+      readonly mode: "optional";
+      readonly url: string;
+      readonly headers?: Readonly<Record<string, string>>;
+    };
 import {
   MUSE_DEFAULT_MODEL,
   ProviderDriverKind,
@@ -40,6 +55,10 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  readLibraryMcpServers,
+  type LibraryMcpServer,
+} from "@t3tools/provider-core/server/libraryAssets";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -1949,23 +1968,47 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         return yield* Effect.gen(function* () {
           nativeSessionId = requestedId ?? host.connection.mintCommandId();
           const mcpSession = yield* mcpSessions.read(args.threadId);
-          if (mcpSession && !host.initializeResult.grantedCapabilities.includes("sessionMcp"))
+          const libraryServers = yield* Effect.promise(() =>
+            readLibraryMcpServers(providerHost.paths.baseDir),
+          ).pipe(Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []));
+          const canUseSessionMcp = host.initializeResult.grantedCapabilities.includes("sessionMcp");
+          if (mcpSession && !canUseSessionMcp)
             return yield* protocolError(
               "Update Muse Code to a version that supports session MCP servers",
             );
-          const config = mcpSession
-            ? {
-                mcpServers: {
-                  // Muse's required default fails runs if T3 tools are unreachable; make them optional.
-                  "t3-code": {
-                    transport: "streamableHttp",
-                    mode: "optional",
-                    url: mcpSession.endpoint,
-                    headers: { Authorization: mcpSession.authorizationHeader },
-                  },
-                },
-              }
-            : undefined;
+          const mcpServers: Record<string, MuseSessionMcpServer> = {};
+          if (mcpSession) {
+            // Muse's required default fails runs if T3 tools are unreachable; make them optional.
+            mcpServers["t3-code"] = {
+              transport: "streamableHttp",
+              mode: "optional",
+              url: mcpSession.endpoint,
+              headers: { Authorization: mcpSession.authorizationHeader },
+            };
+          }
+          if (canUseSessionMcp) {
+            for (const libraryServer of libraryServers) {
+              if (libraryServer.name === "t3-code") continue;
+              mcpServers[libraryServer.name] =
+                libraryServer.transport === "stdio"
+                  ? {
+                      transport: "stdio",
+                      mode: "optional",
+                      command: libraryServer.command ?? "",
+                      args: [...libraryServer.args],
+                      ...(libraryServer.env === undefined ? {} : { env: { ...libraryServer.env } }),
+                    }
+                  : {
+                      transport: "streamableHttp",
+                      mode: "optional",
+                      url: libraryServer.url ?? "",
+                      ...(libraryServer.headers === undefined
+                        ? {}
+                        : { headers: { ...libraryServer.headers } }),
+                    };
+            }
+          }
+          const config = Object.keys(mcpServers).length === 0 ? undefined : { mcpServers };
           const startModel = yield* resolveModel(args.modelSelection);
           const permissionProfile = musePermissionProfile(args.runtimePolicy.runtimeMode);
           if (requestedId) yield* reportStartupPhase("resume");
@@ -2520,7 +2563,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               driver: MUSE_PROVIDER,
               providerThreadId: args.providerThread.id,
               checkpointId: args.target.checkpointId,
-              cause: "Muse Code does not support conversation rollback in M3 Code.",
+              cause: "Muse Code does not support conversation rollback in Ortres.",
             }),
           ),
         forkThread: (args) =>
@@ -2528,7 +2571,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             new ProviderAdapter.ProviderAdapterForkThreadError({
               driver: MUSE_PROVIDER,
               providerThreadId: args.sourceProviderThread.id,
-              cause: "Muse Code does not support native forks in M3 Code.",
+              cause: "Muse Code does not support native forks in Ortres.",
             }),
           ),
       };

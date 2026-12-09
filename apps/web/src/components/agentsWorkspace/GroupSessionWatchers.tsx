@@ -4,9 +4,17 @@ import { useGT } from "gt-react";
 import { useEffect, useRef } from "react";
 
 import { useThreadProjection } from "~/state/entities";
-import { sessionTurnOutcome, type TeamHandoff } from "./groupChat";
+import {
+  handoffCalls,
+  sessionTurnOutcome,
+  undispatchedHandoffs,
+  undispatchedRefused,
+  type HandoffCall,
+  type TeamHandoff,
+} from "./groupChat";
 import type { RunFailure } from "./stoppedRecovery";
 import type { QueueOp } from "./taskQueue";
+import type { TeamCancel } from "./teamCancel";
 import type { WorkspaceGroupRequest } from "./types";
 
 type Settle = (
@@ -22,8 +30,11 @@ type Settle = (
     refusedHandoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
+    cancels?: ReadonlyArray<TeamCancel>;
     overstepped?: boolean;
     stopRun?: boolean;
+    /** Why the team chat ended the run, for the session's interrupt label. */
+    stopReason?: string;
     worktreePath?: string | null;
     worktreeBranch?: string | null;
     /** The provider error that stopped the run. */
@@ -33,6 +44,15 @@ type Settle = (
 
 /** Starts (or drops) a message waiting in a session's queue. */
 type QueuedRunAction = (threadId: string, runId: string) => void;
+
+/** Hands out the team_handoff calls whose tool items just completed, before the turn ends. */
+type EarlyHandoffs = (
+  requestId: string,
+  calls: {
+    readonly accepted: ReadonlyArray<HandoffCall>;
+    readonly refused: ReadonlyArray<HandoffCall>;
+  },
+) => void;
 
 /**
  * Follows one group request in its harness session and settles it once the session's run for
@@ -44,6 +64,7 @@ function GroupSessionWatcher({
   agentName,
   onSettle,
   onClaim,
+  onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
 }: {
@@ -53,6 +74,7 @@ function GroupSessionWatcher({
   onSettle: Settle;
   /** Takes the server lease; false when another client already owns this request. */
   onClaim: (requestId: string) => Promise<boolean>;
+  onEarlyHandoffs: EarlyHandoffs;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
 }) {
@@ -81,6 +103,49 @@ function GroupSessionWatcher({
         });
   const worktreePath = thread?.projection.thread.worktreePath ?? null;
   const worktreeBranch = thread?.projection.thread.branch ?? null;
+  const calls = thread === null ? [] : handoffCalls(thread.projection, request.turnMessageId);
+  /** The early path takes the same lease as settling, so two tabs do not both hand out. */
+  const earlyClaiming = useRef(false);
+  const earlyClaimed = useRef(false);
+  const earlyTried = useRef(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hand-off leaves the server; the team chat copies it as soon as its tool item completes
+  useEffect(() => {
+    // While the turn runs; also on a failed turn, where the settle path sends no hand-off and a
+    // completed call has already been accepted. An answered turn lets settle send the rest once.
+    if (outcome === null || outcome.kind === "answered" || outcome.kind === "queued") return;
+    // The user stopped this run: nothing new goes out, as the stop path has always behaved.
+    if (request.stopRequested === true) return;
+    const dispatched = new Set(request.dispatchedHandoffs ?? []);
+    const accepted = calls.filter(
+      (call) => call.status === "completed" && !dispatched.has(call.key),
+    );
+    const refused = calls.filter((call) => call.status === "failed" && !dispatched.has(call.key));
+    if (accepted.length === 0 && refused.length === 0) return;
+    const send = () => onEarlyHandoffs(request.id, { accepted, refused });
+    if (earlyClaimed.current) {
+      send();
+      return;
+    }
+    // Another tab holds the lease; it hands out and this one leaves the rest to the turn's end.
+    if (earlyTried.current || earlyClaiming.current) return;
+    earlyTried.current = true;
+    earlyClaiming.current = true;
+    void onClaim(request.id).then((claimed) => {
+      earlyClaiming.current = false;
+      if (!claimed) return;
+      earlyClaimed.current = true;
+      send();
+    });
+  }, [
+    calls,
+    onClaim,
+    onEarlyHandoffs,
+    outcome,
+    request.dispatchedHandoffs,
+    request.id,
+    request.stopRequested,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the session lives on the server; its end is copied into the team chat once
   useEffect(() => {
@@ -107,17 +172,22 @@ function GroupSessionWatcher({
       return;
     }
     if (outcome.kind === "pending") return;
+    const dispatched = new Set(request.dispatchedHandoffs ?? []);
     if (outcome.kind === "answered") {
+      // Anything already handed out early is left out; only the rest goes with the turn's end.
       gateSettle({
         succeeded: true,
         turnMessageId: request.turnMessageId,
-        handoffs: outcome.handoffs,
-        refusedHandoffs: outcome.refusedHandoffs,
+        handoffs: undispatchedHandoffs(calls, dispatched),
+        refusedHandoffs: undispatchedRefused(calls, dispatched),
         silent: outcome.silent,
         queueOps: outcome.queueOps,
+        cancels: outcome.cancels,
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
+        ...(outcome.stopReason === undefined ? {} : { stopReason: outcome.stopReason }),
         worktreePath,
+        worktreeBranch,
         text:
           outcome.text ||
           (outcome.handoffs.length > 0
@@ -138,11 +208,13 @@ function GroupSessionWatcher({
     });
   }, [
     agentName,
+    calls,
     gateSettle,
     gt,
     onCancelQueued,
     onStartQueued,
     outcome,
+    request.dispatchedHandoffs,
     request.stopRequested,
     request.threadId,
     request.turnMessageId,
@@ -160,6 +232,7 @@ export function GroupSessionWatchers({
   agentNames,
   onSettle,
   onClaim,
+  onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
 }: {
@@ -169,6 +242,7 @@ export function GroupSessionWatchers({
   onSettle: Settle;
   /** Takes the server lease; false when another client already owns this request. */
   onClaim: (requestId: string) => Promise<boolean>;
+  onEarlyHandoffs: EarlyHandoffs;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
 }) {
@@ -185,6 +259,7 @@ export function GroupSessionWatchers({
         agentName={agentNames.get(request.agentId) ?? "The agent"}
         onSettle={onSettle}
         onClaim={onClaim}
+        onEarlyHandoffs={onEarlyHandoffs}
         onStartQueued={onStartQueued}
         onCancelQueued={onCancelQueued}
       />

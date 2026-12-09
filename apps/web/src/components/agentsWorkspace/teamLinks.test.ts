@@ -713,7 +713,7 @@ describe("talking along workflow links", () => {
     }).text;
     expect(inWorktree).toContain("Commit your work before you hand it on");
     expect(inWorktree).toContain("Never create another worktree or clone");
-    expect(inWorktree).toContain("the app removes your worktree");
+    expect(inWorktree).toContain("The app keeps your worktree across tasks");
     expect(inWorktree).not.toContain("git worktree remove");
     const fresh = sessionTurnText({
       agent: three,
@@ -722,9 +722,16 @@ describe("talking along workflow links", () => {
       edges: state.edges,
       text: "next task",
       firstTurn: false,
-      newWorktree: { path: "/wt/t3-abcd1234", branch: "t3/abcd1234" },
+      newWorktree: {
+        path: "/wt/t3-abcd1234",
+        branch: "t3/abcd1234",
+        previousBranch: "t3/abcd0000",
+      },
     }).text;
-    expect(fresh).toContain("fresh worktree at /wt/t3-abcd1234, on the new branch t3/abcd1234");
+    expect(fresh).toContain("worktree at /wt/t3-abcd1234, on the new branch t3/abcd1234");
+    // The new branch starts from the project folder, so the last branch is named for a merge.
+    expect(fresh).toContain("its branch t3/abcd0000 stays");
+    expect(fresh).toContain("Merge t3/abcd0000 into this branch if the new task builds on");
     const later = sessionTurnText({
       agent: three,
       group: team,

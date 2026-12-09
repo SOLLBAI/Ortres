@@ -6,13 +6,18 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  canSubmitInstall,
+  configuredCredentialKeysOf,
   createInstallDialog,
   dependencyInstallToast,
   finishInstallDialog,
+  hasValidScopeSelection,
   installedScopeLabel,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
+  missingRequiredCredentials,
   setInstallDialogBusy,
+  toggleClearedCredentialKey,
   withItemBusy,
 } from "./marketplace.logic";
 
@@ -165,5 +170,137 @@ describe("install targets", () => {
       { id: "claude", label: "claude" },
     ]);
     expect(marketplaceAgentOptions(providers, null)).toEqual([]);
+  });
+});
+
+describe("missingRequiredCredentials", () => {
+  const fields = [
+    {
+      key: "token",
+      label: "Token",
+      secret: true,
+      required: true,
+      placeholder: null,
+      description: null,
+    },
+    {
+      key: "name",
+      label: "Name",
+      secret: false,
+      required: false,
+      placeholder: null,
+      description: null,
+    },
+  ];
+
+  it("returns required keys that are empty", () => {
+    expect(missingRequiredCredentials(fields, { token: "" })).toEqual(["token"]);
+    expect(missingRequiredCredentials(fields, {})).toEqual(["token"]);
+  });
+
+  it("returns nothing when every required field is filled", () => {
+    expect(missingRequiredCredentials(fields, { token: "abc" })).toEqual([]);
+  });
+
+  it("ignores non-required fields", () => {
+    expect(missingRequiredCredentials(fields, { token: "abc", name: "" })).toEqual([]);
+  });
+});
+
+describe("hasValidScopeSelection", () => {
+  it("accepts global", () => {
+    expect(hasValidScopeSelection("global", [], [])).toBe(true);
+  });
+
+  it("requires at least one project for project scope", () => {
+    expect(hasValidScopeSelection("project", [], [])).toBe(false);
+    expect(hasValidScopeSelection("project", ["a"], [])).toBe(true);
+  });
+
+  it("requires at least one agent for agent scope", () => {
+    expect(hasValidScopeSelection("agent", [], [])).toBe(false);
+    expect(hasValidScopeSelection("agent", [], ["a"])).toBe(true);
+  });
+});
+
+describe("configuredCredentialKeysOf", () => {
+  it("returns the keys recorded on an installed item", () => {
+    const installed: MarketplaceItem = {
+      ...item("a"),
+      installation: installation({ configuredCredentialKeys: ["token", "url"] }),
+    };
+    expect(configuredCredentialKeysOf(installed)).toEqual(["token", "url"]);
+  });
+
+  it("returns an empty array for uninstalled items", () => {
+    expect(configuredCredentialKeysOf(item("a"))).toEqual([]);
+  });
+});
+
+describe("toggleClearedCredentialKey", () => {
+  it("adds a key to the cleared set", () => {
+    const dialog = createInstallDialog(item("a"));
+    const toggled = toggleClearedCredentialKey(dialog, "token");
+    expect(toggled?.clearedCredentialKeys.has("token")).toBe(true);
+  });
+
+  it("removes a key from the cleared set when toggled again", () => {
+    const dialog = createInstallDialog(item("a"));
+    const toggled = toggleClearedCredentialKey(dialog, "token");
+    const back = toggleClearedCredentialKey(toggled, "token");
+    expect(back?.clearedCredentialKeys.has("token")).toBe(false);
+  });
+
+  it("does nothing when no dialog is open", () => {
+    expect(toggleClearedCredentialKey(null, "token")).toBe(null);
+  });
+});
+
+describe("canSubmitInstall", () => {
+  const tokenField = {
+    key: "token",
+    label: "Token",
+    secret: true,
+    required: true,
+    placeholder: null,
+    description: null,
+  };
+
+  it("enables the button when required credentials are filled and scope is valid", () => {
+    const dialog = { ...createInstallDialog(item("a")), credentials: { token: "abc" } };
+    expect(canSubmitInstall(dialog, true, [tokenField])).toBe(true);
+  });
+
+  it("disables when a required credential is missing", () => {
+    const dialog = { ...createInstallDialog(item("a")), credentials: {} };
+    expect(canSubmitInstall(dialog, true, [tokenField])).toBe(false);
+  });
+
+  it("disables when project scope has no projects selected", () => {
+    const dialog = {
+      ...createInstallDialog(item("a")),
+      scope: "project" as const,
+      credentials: { token: "abc" },
+      projectIds: [],
+    };
+    expect(canSubmitInstall(dialog, true, [tokenField])).toBe(false);
+  });
+
+  it("disables when the user lacks operate permission", () => {
+    const dialog = { ...createInstallDialog(item("a")), credentials: { token: "abc" } };
+    expect(canSubmitInstall(dialog, false, [tokenField])).toBe(false);
+  });
+
+  it("disables while submitting", () => {
+    const dialog = {
+      ...createInstallDialog(item("a")),
+      submitting: true,
+      credentials: { token: "abc" },
+    };
+    expect(canSubmitInstall(dialog, true, [tokenField])).toBe(false);
+  });
+
+  it("disables when no dialog is open", () => {
+    expect(canSubmitInstall(null, true, [tokenField])).toBe(false);
   });
 });

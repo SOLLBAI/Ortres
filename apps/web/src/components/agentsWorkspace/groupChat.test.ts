@@ -1,12 +1,17 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { msg } from "gt-react";
 
 import {
+  dispatchEarlyHandoffs,
   finalizeGroupRequests,
+  handoffCalls,
   inboxTurn,
   isGroupVisibleMessage,
   latestSessionStep,
+  markStopRequested,
+  preparedTurn,
+  RECOVERY_STOP_REASON,
   sessionTurnOutcome,
   sessionTurnText,
   settleGroupRequest,
@@ -14,8 +19,13 @@ import {
   startGroupRequest,
   taskAssignments,
   taskHeadline,
-  type SessionTurnView,
+  undispatchedHandoffs,
+  undispatchedRefused,
+  TEAM_SILENT_STOP_REASON,
+  teamChatStopReason,
+  WORK_AFTER_HANDOFF_STOP_REASON,
   workspaceMessageText,
+  type SessionTurnView,
 } from "./groupChat";
 import { deputyInstructions } from "./deputyPolicy";
 import { orchestrationTick } from "./orchestration";
@@ -273,6 +283,47 @@ describe("session-backed group requests", () => {
       status: "running",
     });
     expect(started.agents[0]?.threadId).toBe("thread-1");
+  });
+
+  it("returns a member to its own model once the request it recovered on a backup settles", () => {
+    const started = sessionState();
+    const onBackup: AgentsWorkspaceState = {
+      ...started,
+      agents: started.agents.map((candidate) => ({
+        ...candidate,
+        providerInstanceId: "codex",
+        providerLabel: "Codex",
+        model: "gpt-5",
+        threadId: "thread-backup",
+      })),
+      groupRequests: (started.groupRequests ?? []).map((request) => ({
+        ...request,
+        triedModels: ["kilo\u0000opus", "codex\u0000gpt-5"],
+        backupFrom: {
+          instanceId: "kilo",
+          label: "Kilo",
+          model: "opus",
+          threadId: "thread-1",
+        },
+        threadId: "thread-backup",
+      })),
+    };
+    const settled = settleGroupRequest(onBackup, {
+      requestId: "req-1",
+      succeeded: true,
+      text: "Done",
+      at: LATER,
+      newId: () => "final-1",
+    });
+    expect(settled.agents[0]).toMatchObject({
+      providerInstanceId: "kilo",
+      providerLabel: "Kilo",
+      model: "opus",
+      threadId: "thread-1",
+    });
+    expect(settled.agents[0]?.pastSessions?.map((session) => session.threadId)).toEqual([
+      "thread-backup",
+    ]);
   });
 
   it("is not finished by the simulation: no fake progress and no echoed answer", () => {
@@ -617,6 +668,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: false,
       queueOps: [],
+      cancels: [],
     });
   });
 
@@ -645,6 +697,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: false,
       queueOps: [],
+      cancels: [],
     });
   });
 
@@ -785,6 +838,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [{ to: "5", task: "bad" }],
       silent: false,
       queueOps: [],
+      cancels: [],
     });
   });
 
@@ -826,7 +880,9 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: true,
       queueOps: [],
+      cancels: [],
       stopRun: true,
+      stopReason: TEAM_SILENT_STOP_REASON,
     };
     // From a real run: the harness asked the model again after each call, and it wrote the same
     // note and called team_silent again 1-5 minutes later, on every wake.
@@ -861,7 +917,7 @@ describe("sessionTurnOutcome", () => {
         "turn-msg-1",
       ),
     ).toEqual({ kind: "pending" });
-    // Re-reading after it means the run is looping, and nothing has gone out yet.
+    // Re-reading after it means the run is looping; its tasks were sent as the call completed.
     expect(
       sessionTurnOutcome(view([handoff, tool("t3-code_t3_team_context")]), "turn-msg-1"),
     ).toEqual({
@@ -871,8 +927,128 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: false,
       queueOps: [],
+      cancels: [],
       stopRun: true,
+      stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
     });
+  });
+
+  it("hands out a completed team_handoff call before the turn ends, exactly once", () => {
+    const worker = (id: string, name: string) =>
+      ({ ...agent(), id, name, status: "idle", currentTask: "No active task" }) as WorkspaceAgent;
+    const call = (
+      id: string,
+      to: string,
+      task: string,
+      status = "completed",
+    ): NonNullable<SessionTurnView["turnItems"]>[number] => ({
+      id,
+      runId: "run-1",
+      type: "dynamic_tool",
+      status,
+      toolName: "t3-code_team_handoff",
+      input: { to, task },
+    });
+    const view = (items: NonNullable<SessionTurnView["turnItems"]>) => ({
+      runs: [run("running")],
+      messages: [reply("Handing out the work.")],
+      turnItems: items,
+    });
+    const people = [
+      agent(),
+      worker("w1", "Kilo Code 1"),
+      worker("w2", "Kilo Code 2"),
+    ] as ReadonlyArray<WorkspaceAgent>;
+    const started = { ...startedState(), agents: people } as AgentsWorkspaceState;
+    let nextId = 0;
+    const newId = () => `early-${(nextId += 1)}`;
+    const calls = handoffCalls(
+      view([
+        call("item-1", "Kilo Code 1", "Fix #212"),
+        // Not complete yet: it is sent only once its tool item reports completed.
+        call("item-2", "Kilo Code 2", "Review #213", "running"),
+        // Refused by the server: its notice goes out now, and nothing starts.
+        call("item-3", "Kilo Code 3", "No such member", "failed"),
+      ]),
+      "turn-msg-1",
+    );
+
+    const early = dispatchEarlyHandoffs(started, {
+      requestId: "req-1",
+      accepted: calls,
+      refused: calls,
+      at: LATER,
+      newId,
+    });
+    const assigned = early.state.tasks.filter((task) => task.assignedBy === "backend");
+    expect(assigned.map((task) => [task.agentId, task.title, task.status])).toEqual([
+      ["w1", "Fix #212", "queued"],
+    ]);
+    expect(early.tasks).toHaveLength(1);
+    expect(
+      early.state.messages.team?.some((message) => message.text.includes("@Kilo Code 3")),
+    ).toBe(true);
+    expect(early.state.groupRequests?.[0]?.dispatchedHandoffs).toEqual(["item-1", "item-3"]);
+
+    // The same completed call is not handed out a second time.
+    expect(
+      dispatchEarlyHandoffs(early.state, {
+        requestId: "req-1",
+        accepted: calls,
+        refused: calls,
+        at: LATER,
+        newId,
+      }),
+    ).toEqual({ state: early.state, tasks: [] });
+
+    // Its item completes later, in the same turn: it goes out then.
+    const laterCalls = handoffCalls(
+      view([
+        call("item-1", "Kilo Code 1", "Fix #212"),
+        call("item-2", "Kilo Code 2", "Review #213"),
+        call("item-3", "Kilo Code 3", "No such member", "failed"),
+      ]),
+      "turn-msg-1",
+    );
+    const second = dispatchEarlyHandoffs(early.state, {
+      requestId: "req-1",
+      accepted: laterCalls,
+      refused: laterCalls,
+      at: LATER,
+      newId,
+    });
+    expect(second.tasks.map((task) => [task.agentId, task.title])).toEqual([["w2", "Review #213"]]);
+
+    // At the turn's end nothing is left: no second task, and no "still working" refusal.
+    const dispatched = new Set(second.state.groupRequests?.[0]?.dispatchedHandoffs ?? []);
+    expect(undispatchedHandoffs(laterCalls, dispatched)).toEqual([]);
+    expect(undispatchedRefused(laterCalls, dispatched)).toEqual([]);
+    const settled = settleGroupRequest(second.state, {
+      requestId: "req-1",
+      succeeded: true,
+      text: "Both have it.",
+      handoffs: undispatchedHandoffs(laterCalls, dispatched),
+      refusedHandoffs: undispatchedRefused(laterCalls, dispatched),
+      at: LATER,
+      newId,
+    });
+    expect(settled.tasks.filter((task) => task.assignedBy === "backend")).toHaveLength(2);
+    expect(
+      settled.messages.team?.some((message) => message.text.includes("is still working")),
+    ).toBe(false);
+  });
+
+  it("gives an app-sent interrupt a reason, while the user's Stop sends none", () => {
+    expect(teamChatStopReason({ stopRun: true, stopReason: TEAM_SILENT_STOP_REASON })).toBe(
+      TEAM_SILENT_STOP_REASON,
+    );
+    expect(teamChatStopReason({ stopRun: true, stopReason: WORK_AFTER_HANDOFF_STOP_REASON })).toBe(
+      WORK_AFTER_HANDOFF_STOP_REASON,
+    );
+    // A stop with no reason of its own is still the app's, never the user's.
+    expect(teamChatStopReason({ stopRun: true })).toBe(RECOVERY_STOP_REASON);
+    // `stopGroupRequest` (the user's Stop) interrupts without a reason.
+    expect(teamChatStopReason({})).toBeUndefined();
   });
 
   it("follows the run a server restart continued in place of the cancelled one", () => {
@@ -1304,5 +1480,69 @@ describe("standalone agent requests", () => {
     expect(text).toContain("@Solo");
     expect(text).toContain("The user writes to you from your chat.");
     expect(text).not.toContain("team chat");
+  });
+});
+
+describe("preparedTurn", () => {
+  /** What `deliverGroupTurn` does right before it would call the session's startTurn. */
+  const deliverPrepared = (
+    current: AgentsWorkspaceState,
+    startTurn: () => void,
+  ): "started" | "stopped" | "settled" => {
+    const prepared = preparedTurn(current, "req-1");
+    if (prepared.kind === "settled") return "settled";
+    if (prepared.kind === "stop") return "stopped";
+    startTurn();
+    return "started";
+  };
+
+  it("starts a request that is still running and not stopped", () => {
+    const startTurn = vi.fn();
+    expect(deliverPrepared(startedState(), startTurn)).toBe("started");
+    expect(startTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start a request stopped while its worktree was being made", () => {
+    const startTurn = vi.fn();
+    // Stop is pressed while the worktree awaits; delivery reads the current state afterwards.
+    const stopped = markStopRequested(startedState(), "req-1");
+
+    expect(deliverPrepared(stopped, startTurn)).toBe("stopped");
+    expect(startTurn).not.toHaveBeenCalled();
+  });
+
+  it("skips startTurn when Stop lands during the worktree await", async () => {
+    let resolveWorktree!: () => void;
+    const worktree = new Promise<void>((resolve) => {
+      resolveWorktree = resolve;
+    });
+    let current = startedState();
+    const startTurn = vi.fn();
+    const delivery = (async () => {
+      await worktree;
+      if (preparedTurn(current, "req-1").kind === "start") startTurn();
+    })();
+
+    // The user presses Stop while the worktree is still being created.
+    current = markStopRequested(current, "req-1");
+    resolveWorktree();
+    await delivery;
+
+    expect(startTurn).not.toHaveBeenCalled();
+  });
+
+  it("leaves a request another client already settled alone", () => {
+    const startTurn = vi.fn();
+    const settled = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      text: "Stopped.",
+      at: LATER,
+      newId: () => "final-stopped",
+    });
+
+    expect(deliverPrepared(settled, startTurn)).toBe("settled");
+    expect(deliverPrepared(state(), startTurn)).toBe("settled");
+    expect(startTurn).not.toHaveBeenCalled();
   });
 });

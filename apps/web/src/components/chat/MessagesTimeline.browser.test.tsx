@@ -200,6 +200,7 @@ async function renderElement(element: ReactElement, options: { router?: false } 
       return typeof name === "string" ? label === name : name.test(label);
     });
   return Object.assign(screen, {
+    container,
     text: () => container.textContent ?? "",
     buttons,
     button: (name: string | RegExp) => {
@@ -1633,7 +1634,7 @@ describe("MessagesTimeline agent messages", () => {
     expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
-  it("leaves messages sent by M3 Code as full bubbles", async () => {
+  it("leaves messages sent by Ortres as full bubbles", async () => {
     setup();
     await using screen = await renderTimeline([
       message(AGENT_MESSAGE, { createdBy: "agent", creationSource: "server" }),
@@ -2589,6 +2590,22 @@ describe("MessagesTimeline lazy transcript", () => {
       await props.listRef.current!.scrollToOffset({ offset: 0, animated: false });
     });
     await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows the latest 15 minimap ticks and adds 15 when the oldest is selected", async () => {
+    setup();
+    const entries = Array.from({ length: 40 }, (_, index) =>
+      message(`Prompt ${index}`, {}, `minimap-${index}`),
+    );
+    await using screen = await renderTimeline(entries, { liveFollowEnabled: false });
+    const strips = () => screen.container.querySelectorAll("[data-minimap-strip]");
+
+    await vi.waitFor(() => expect(strips()).toHaveLength(15));
+    const jump = screen.button(/^Jump to message/);
+    jump.focus();
+    await userEvent.keyboard("{Home}");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(strips()).toHaveLength(30));
   });
 
   it("keeps earlier turns manual while the reader follows the end", async () => {

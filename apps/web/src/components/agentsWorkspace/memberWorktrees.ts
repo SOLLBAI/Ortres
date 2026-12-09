@@ -42,6 +42,25 @@ export function releasableMemberWorktree(
   );
 }
 
+/**
+ * The worktree a new session carries on in when a run stopped mid-task: the one it was using, so
+ * its partial work is still there. This is about continuing work, not releasing a task's worktree,
+ * so it covers the manager and the deputy as well. Undefined when the run was in the project
+ * folder itself.
+ */
+export function recoveryWorktree(
+  stopped: {
+    readonly worktreePath?: string | null | undefined;
+    readonly worktreeBranch?: string | null | undefined;
+  },
+  projectRoot: string,
+): { readonly path: string; readonly branch: string | null } | undefined {
+  const path = stopped.worktreePath;
+  if (path === null || path === undefined || path.trim() === "") return undefined;
+  if (samePath(path, projectRoot)) return undefined;
+  return { path, branch: stopped.worktreeBranch ?? null };
+}
+
 /** Marks (or clears) that a member's worktree was removed, so its next turn gets a fresh one. */
 export function withWorktreeRemoved(
   state: AgentsWorkspaceState,
@@ -73,6 +92,23 @@ export function withKeptWorktree(
       return kept === null ? rest : { ...rest, keptWorktree: kept };
     }),
   };
+}
+
+/**
+ * Whether a member's task is done for good after a turn: the turn handed no work on, and nothing it
+ * handed out is still open. Until then its worktree must stay on the same branch, so its report-back
+ * turn still holds the member's own commits and can merge a teammate's branch into them. Starting a
+ * new branch from the project folder first would lose that work.
+ */
+export function memberTaskSettled(
+  state: Pick<AgentsWorkspaceState, "tasks">,
+  request: Pick<WorkspaceGroupRequest, "agentId">,
+): boolean {
+  return !state.tasks.some(
+    (task) =>
+      task.assignedBy === request.agentId &&
+      (task.status === "queued" || task.status === "running"),
+  );
 }
 
 /**

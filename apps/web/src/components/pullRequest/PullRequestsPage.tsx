@@ -82,6 +82,7 @@ import {
   STATE_TABS,
 } from "./pullRequestListOptions";
 import { PullRequestsColumn } from "./PullRequestsColumn";
+import { TrackerTabs } from "../TrackerTabs";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
@@ -1376,7 +1377,7 @@ export function PullRequestsPage() {
       ) : !pullRequestsSupported ? (
         <PullRequestsUnavailableState
           title={gt("Pull requests unavailable")}
-          error={gt("Update your M3 Code servers to browse pull requests.")}
+          error={gt("Update your Ortres servers to browse pull requests.")}
         />
       ) : firstLoad ? (
         <PullRequestListGhost rows={7} caption={gt("Loading pull requests…")} />
@@ -1572,6 +1573,7 @@ export function PullRequestsPage() {
       />
     ),
     repositoryAccessControl,
+    trackerTabs: <TrackerTabs active="pull-requests" />,
     rightPanelControl: !pullRequestsSupported ? null : (
       <span
         aria-hidden

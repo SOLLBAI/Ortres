@@ -79,6 +79,7 @@ export function TeamSessionPane({
   models,
   modelLocked,
   onModelChange,
+  backup,
 }: {
   agent: {
     readonly name: string;
@@ -90,7 +91,7 @@ export function TeamSessionPane({
     readonly providerLabel: string;
     readonly model: string;
     /** Sessions it left for new ones; each can be opened here, read-only. */
-    readonly pastSessions?: ReadonlyArray<WorkspacePastSession> | undefined;
+    readonly pastSessions?: ReadonlyArray<WorkspacePastSession>;
   };
   environmentId: string;
   cwd: string | undefined;
@@ -104,6 +105,8 @@ export function TeamSessionPane({
   /** Set while the member works or has a queued/running task, so its model cannot change. */
   modelLocked: boolean;
   onModelChange: (model: string) => AgentModelChange;
+  /** The backup model it runs on now, and its own model to return to after this request. */
+  backup?: { readonly model: string; readonly original: string } | undefined;
 }) {
   const gt = useGT();
   const [refused, setRefused] = useState(false);
@@ -154,6 +157,17 @@ export function TeamSessionPane({
       {agent.providerLabel === "" ? null : (
         <span className="max-w-32 truncate text-4xs text-muted-foreground">
           {agent.providerLabel}
+        </span>
+      )}
+      {backup === undefined ? null : (
+        <span
+          aria-label={gt(
+            "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
+            { backup: backup.model, original: backup.original },
+          )}
+          className="max-w-56 truncate rounded bg-warning/15 px-1.5 py-0.5 text-4xs font-medium text-warning"
+        >
+          <T>Backup</T> · {backup.model}
         </span>
       )}
       {modelLocked || refused ? (
@@ -252,6 +266,7 @@ export function TeamSessionPane({
             markdownCwd={cwd}
             projection={thread.projection}
             historyControls={historyControls}
+            skipAppWrittenMinimap
             attachmentUrls={noAttachmentUrls}
             onImageExpand={ignore}
             onFileOpen={ignore}

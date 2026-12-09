@@ -22,7 +22,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings, resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as Context from "effect/Context";
@@ -641,13 +641,42 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /**
+   * A worktree is active when any file in it was touched in the grace window. The root's mtime
+   * alone misses an agent working deep inside the checkout it created.
+   */
+  const worktreeActive = Effect.fnUntraced(function* (worktreePath: string, now: number) {
+    const recent = now - ORPHAN_WORKTREE_GRACE_MS;
+    const rootModified = Option.getOrNull((yield* fs.stat(worktreePath)).mtime);
+    if (rootModified !== null && rootModified.getTime() > recent) return true;
+    const pending = [worktreePath];
+    let visited = 0;
+    while (pending.length > 0 && visited < 5000) {
+      const directory = pending.pop()!;
+      for (const name of yield* fs
+        .readDirectory(directory)
+        .pipe(Effect.orElseSucceed((): string[] => []))) {
+        if (name === "node_modules" || name === ".git") continue;
+        const target = path.join(directory, name);
+        if (!inside(worktreePath, target)) continue;
+        const stat = yield* fs.lstat(target).pipe(Effect.option);
+        if (Option.isNone(stat) || stat.value.type === "SymbolicLink") continue;
+        visited++;
+        const modified = Option.getOrNull(stat.value.mtime);
+        if (modified !== null && modified.getTime() > recent) return true;
+        if (stat.value.type === "Directory") pending.push(target);
+      }
+    }
+    return false;
+  });
+
   const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
     roots: ReadonlyArray<string>,
-    projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
+    projects: ReadonlyArray<{ readonly projectId: ProjectId; readonly workspaceRoot: string }>,
     entries: StorageCleanupReportEntry[],
     scratchRoot: string | null,
     trigger: StorageCleanupReport["trigger"],
-    rules: WorktreeCleanupRules,
+    serverSettings: ServerSettings,
     manualCleanup = false,
   ) {
     const rows = yield* sql<{ worktreePath: string }>`
@@ -715,10 +744,14 @@ const make = Effect.gen(function* () {
           projectRoots.some((root) => pathKey(root) === key || inside(worktreePath, root))
         )
           return;
-        const modified = Option.getOrNull((yield* fs.stat(worktreePath)).mtime);
-        if (modified !== null && modified.getTime() > now - ORPHAN_WORKTREE_GRACE_MS) return;
         const gitPath = path.join(worktreePath, ".git");
         const linked = (yield* fs.exists(gitPath)) && (yield* isLinkedWorktree(worktreePath));
+        if (linked) {
+          if (yield* worktreeActive(worktreePath, now)) return;
+        } else {
+          const modified = Option.getOrNull((yield* fs.stat(worktreePath)).mtime);
+          if (modified !== null && modified.getTime() > now - ORPHAN_WORKTREE_GRACE_MS) return;
+        }
         reported.set(key, {
           path: worktreePath,
           reason: linked
@@ -774,9 +807,42 @@ const make = Effect.gen(function* () {
     // With merged-worktree cleanup on, remove one only when its branch's pull request merged
     // this exact head and it holds nothing the keep rule protects. A manual run may remove one
     // whose branch has not merged, because the branch and its commits stay.
-    if (rules.worktreeOnMerge || manualCleanup)
+    const rulesForOrphan = Effect.fnUntraced(function* (worktreePath: string) {
+      const repository = yield* worktreeRepository(worktreePath).pipe(
+        Effect.orElseSucceed(() => worktreePath),
+      );
+      const repositoryKey = pathKey(repository);
+      const exact = projects.find(
+        (project) => pathKey(path.resolve(project.workspaceRoot)) === repositoryKey,
+      );
+      const project =
+        exact ?? projects.find((candidate) => inside(candidate.workspaceRoot, repository));
+      if (project === undefined)
+        return { rules: resolveWorktreeCleanup(serverSettings, null), off: false };
+      const off =
+        resolveProjectSettings(serverSettings, project.projectId).settings.worktreeCleanup?.mode ===
+        "off";
+      return { rules: resolveWorktreeCleanup(serverSettings, project.projectId), off };
+    });
+    if (manualCleanup || anyWorktreePolicy(serverSettings, (rules) => rules.worktreeOnMerge))
       for (const [key, orphan] of reported) {
         if (orphan.reason !== "No thread uses this worktree") continue;
+        const { rules, off } = yield* rulesForOrphan(orphan.path);
+        // Cleanup off for the owning project: its checkouts are not this run's to remove.
+        if (off) {
+          reported.set(key, {
+            ...orphan,
+            reason: `${orphan.reason}; worktree cleanup is off for this project`,
+          });
+          continue;
+        }
+        if (!manualCleanup && !rules.worktreeOnMerge) continue;
+        // A manual run with no automatic rule still removes orphans, but keeps any local file
+        // (ignored files included); the project's own keep rule wins when it has one.
+        const effectiveRules =
+          manualCleanup && !worktreeCleanupEnabled(rules)
+            ? { ...rules, worktreeKeepWhen: "any-local-files" as const }
+            : rules;
         const entry: StorageCleanupReportEntry = {
           kind: "worktree",
           outcome: "kept",
@@ -790,7 +856,7 @@ const make = Effect.gen(function* () {
         };
         const result = yield* removeOrphanWorktree(
           orphan.path,
-          rules,
+          effectiveRules,
           entry,
           rules.worktreeOnMerge,
         ).pipe(
@@ -1391,7 +1457,7 @@ const make = Effect.gen(function* () {
         entries,
         scratchRoot,
         trigger,
-        resolveWorktreeCleanup(serverSettings, null),
+        serverSettings,
         true,
       );
       return { waiting: false, kept: [] };
@@ -2113,7 +2179,7 @@ const make = Effect.gen(function* () {
       entries,
       scratchRoot,
       trigger,
-      resolveWorktreeCleanup(serverSettings, null),
+      serverSettings,
       trigger === "manual",
     );
     return { waiting, kept };

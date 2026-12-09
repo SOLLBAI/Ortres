@@ -190,7 +190,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
         yield* fs.writeFileString(configFile, "{}");
         yield* fs.writeFileString(
           desktopShim,
-          "#!/bin/sh\n# Written by M3 Code: runs the desktop app's bundled t3 CLI.\n",
+          "#!/bin/sh\n# Written by Ortres: runs the desktop app's bundled t3 CLI.\n",
         );
         yield* fs.writeFileString(unrelatedFile, "untouched");
 
@@ -244,7 +244,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
         assert.isFalse(yield* fs.exists(path.join(homeDir, ".config", "t3code-v2")));
         assert.isFalse(yield* fs.exists(desktopShim));
         assert.isTrue(yield* fs.exists(unrelatedFile));
-        assert.include(output, "M3 Code has been completely uninstalled.");
+        assert.include(output, "Ortres has been completely uninstalled.");
       }),
   );
 });
