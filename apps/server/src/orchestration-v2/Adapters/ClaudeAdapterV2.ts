@@ -3940,6 +3940,7 @@ export function claudeEffectiveQueryPolicyKey(
   queryPolicy: ClaudeRuntimeQueryPolicy,
   mcpOverrides: {
     readonly allowedTools?: ReadonlyArray<string>;
+    readonly disallowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
@@ -3956,6 +3957,7 @@ export function claudeEffectiveQueryPolicyKey(
         ? {}
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
+    disallowedTools: mcpOverrides.disallowedTools,
     mcpServers: mcpOverrides.mcpServers,
   });
 }
@@ -13540,18 +13542,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
-          // Skills and MCP servers installed once in the shared library apply to every session.
+          // Skills and MCP servers installed once in the shared library apply to every session,
+          // filtered to this thread's project and agent and to the tools Marketplace left on.
           const sharedLibrary = yield* Effect.promise(async () => {
-            if (libraryDirectory === undefined) return { servers: {}, plugin: null };
-            const [servers, plugin] = await Promise.all([
-              AgentAssetsScanner.readLibraryMcpServerConfigs(libraryDirectory).catch(() => ({})),
+            if (libraryDirectory === undefined) {
+              return { selection: { servers: {}, disallowedTools: [] }, plugin: null };
+            }
+            const [selection, plugin] = await Promise.all([
+              AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
+                projectId: turnInput.appThread.projectId,
+                providerInstanceId: turnInput.appThread.providerInstanceId,
+                agentProfileId: turnInput.appThread.agentProfileId ?? null,
+              }).catch(() => ({ servers: {}, disallowedTools: [] })),
               AgentAssetsScanner.ensureLibraryClaudePlugin(libraryDirectory).catch(() => null),
             ]);
-            return { servers, plugin };
+            return { selection, plugin };
           });
-          const libraryMcpServers = sharedLibrary.servers as NonNullable<
+          const libraryMcpServers = sharedLibrary.selection.servers as NonNullable<
             ClaudeQueryOptions["mcpServers"]
           >;
+          const libraryDisallowedTools = sharedLibrary.selection.disallowedTools;
           const mergedMcpServers =
             Object.keys(libraryMcpServers).length === 0
               ? mcpOverrides.mcpServers
@@ -13562,6 +13572,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             {
               ...mcpOverrides,
               ...(mergedMcpServers === undefined ? {} : { mcpServers: mergedMcpServers }),
+              ...(libraryDisallowedTools.length === 0
+                ? {}
+                : { disallowedTools: libraryDisallowedTools }),
             },
             turnInput.runtimePolicy.workspace,
             sharedLibrary.plugin?.skills,
@@ -13766,6 +13779,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.allowedTools === undefined
               ? {}
               : { allowedTools: mcpOverrides.allowedTools }),
+            ...(libraryDisallowedTools.length === 0
+              ? {}
+              : { disallowedTools: libraryDisallowedTools }),
             ...(mergedMcpServers === undefined ? {} : { mcpServers: mergedMcpServers }),
             ...(sharedLibrary.plugin === null
               ? {}
