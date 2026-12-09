@@ -1,7 +1,7 @@
 import { decodeOptions } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { failUnstartedTask } from "./groupChat";
+import { failStrandedHandoffs, failUnstartedTask } from "./groupChat";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceTask } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -98,5 +98,39 @@ describe("failUnstartedTask", () => {
     expect(failUnstartedTask(done, { taskId: "t1", at: AT, newId })).toBe(done);
     const missing = teamState([]);
     expect(failUnstartedTask(missing, { taskId: "t1", at: AT, newId })).toBe(missing);
+  });
+});
+
+describe("failStrandedHandoffs", () => {
+  it("fails hand-offs a closed app left queued with no request", () => {
+    const next = failStrandedHandoffs(
+      teamState([queuedTask(), queuedTask({ id: "t2", agentId: "lead", assignedBy: "dev" })]),
+      { at: AT, newId },
+    );
+    expect(next.tasks.map((task) => task.status)).toEqual(["failed", "failed"]);
+    expect(next.messages.team).toHaveLength(2);
+  });
+
+  it("keeps queue tasks, tasks a request holds, and a workspace with nothing stranded", () => {
+    const held = teamState(
+      [
+        queuedTask(),
+        queuedTask({ id: "q", agentId: "lead", queue: { groupId: "team", key: "next" } }),
+      ],
+      [
+        {
+          id: "r1",
+          groupId: "team",
+          agentId: "dev",
+          status: "done",
+          text: "",
+          depth: 1,
+          handoffTaskId: "t1",
+        } as never,
+      ],
+    );
+    expect(failStrandedHandoffs(held, { at: AT, newId })).toBe(held);
+    const done = teamState([queuedTask({ status: "completed" })]);
+    expect(failStrandedHandoffs(done, { at: AT, newId })).toBe(done);
   });
 });
