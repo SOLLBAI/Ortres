@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { PAGE_DATA_IDLE_TTL_MS } from "@t3tools/client-runtime/state/thread-retention";
 import {
   applyPullRequestSummaryEdits,
   createLinkedPullRequestSummaryAtomFamily,
@@ -178,7 +179,7 @@ const noObservations: PullRequestObservations = { metadata: null, checks: null }
 
 const pullRequestObservationsAtom = Atom.family((key: string) =>
   Atom.make<PullRequestObservations>(noObservations).pipe(
-    Atom.setIdleTTL(5 * 60_000),
+    Atom.setIdleTTL(PAGE_DATA_IDLE_TTL_MS),
     Atom.withLabel(`web-pull-requests:observations:${key}`),
   ),
 );
@@ -554,7 +555,7 @@ const savedPullRequestSummariesAtom = Atom.make((get) => {
 const savedPullRequestSummaryAtom = Atom.family((key: string) =>
   Atom.make((get) => get(savedPullRequestSummariesAtom).get(key) ?? null).pipe(
     Atom.withEquality((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
-    Atom.setIdleTTL(5 * 60_000),
+    Atom.setIdleTTL(PAGE_DATA_IDLE_TTL_MS),
   ),
 );
 

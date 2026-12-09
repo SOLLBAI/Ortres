@@ -40,6 +40,7 @@ import {
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import { PAGE_DATA_IDLE_TTL_MS } from "./threadRetention.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
@@ -770,7 +771,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
     const target = parseEnvironmentRpcKey<Input>(key);
-    const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
+    const idleTtlMs = options.idleTtlMs ?? PAGE_DATA_IDLE_TTL_MS;
     const queryAtom = runtime
       .atom<
         A,
@@ -948,7 +949,7 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     EnvironmentSupervisor.EnvironmentSupervisor | R
   >,
 ) {
-  const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
+  const idleTtlMs = options.idleTtlMs ?? PAGE_DATA_IDLE_TTL_MS;
   const label = (key: string) =>
     options.sensitiveInput
       ? `${options.label}:${parseEnvironmentRpcKey<Input>(key).environmentId}`

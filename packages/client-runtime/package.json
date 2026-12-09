@@ -383,6 +383,14 @@
       "types": "./src/state/runtime.ts",
       "default": "./src/state/runtime.ts"
     },
+    "./state/atom-retention": {
+      "types": "./src/state/atomRetention.ts",
+      "default": "./src/state/atomRetention.ts"
+    },
+    "./state/thread-retention": {
+      "types": "./src/state/threadRetention.ts",
+      "default": "./src/state/threadRetention.ts"
+    },
     "./state/usage": {
       "types": "./src/state/usage.ts",
       "default": "./src/state/usage.ts"

@@ -61,6 +61,7 @@ import { parsePullRequestQuery } from "../pullRequestQuery.ts";
 import { request } from "../rpc/client.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
+import { PAGE_DATA_IDLE_TTL_MS } from "./threadRetention.ts";
 
 export {
   type PullRequestDiffLoadError,
@@ -121,7 +122,7 @@ function normalizePullRequestQuery<A>(
 
 function writableQuery<A, E>(
   source: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
-  idleTtlMs = 5 * 60_000,
+  idleTtlMs = PAGE_DATA_IDLE_TTL_MS,
 ) {
   return Atom.writable(
     (get) => {
@@ -311,7 +312,7 @@ function editedQuery<A, E>(
       pending?: ReadonlyArray<PullRequestPendingEdit>,
     ) => A;
   },
-  idleTtlMs = 5 * 60_000,
+  idleTtlMs = PAGE_DATA_IDLE_TTL_MS,
 ): Atom.Writable<AsyncResult.AsyncResult<A, E>> {
   const existing = editedReaders.get(inner);
   if (existing !== undefined) return existing as Atom.Writable<AsyncResult.AsyncResult<A, E>>;
