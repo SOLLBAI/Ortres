@@ -45,6 +45,27 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
 
+### Dev server memory
+
+The Vite dev server for `apps/web` runs with a 3 GiB V8 heap cap (`apps/web/scripts/dev-server.mjs`). Without the cap, its heap can grow up to Node's default limit, about 4 GiB on a 16 GiB machine. Vite keeps every module it has transformed, with its source map, for the whole session. A cold dependency scan of all routes peaked near 1.4 GB on its own. To raise the cap, set `NODE_OPTIONS=--max-old-space-size=<MiB>`: your value comes after the cap, so it wins. If the server stops with "JavaScript heap out of memory", restart it or raise the cap.
+
+DevTools no longer open on their own in a dev desktop build. Set `T3CODE_DEVTOOLS=1` to open them.
+
+### Dogfood mode (production build for daily use)
+
+The dev stack is for changing code. Measured on 2026-12-08, it costs about 1 to 1.3 GB in renderers plus 3.7 GB of dev tooling. A production build of the same checkout used 117 MB for the renderer and nothing for tooling. To use Ortres every day from a checkout, build it once and run the built app:
+
+```sh
+vp i
+vp run build:desktop   # builds apps/web, the server (t3) and apps/desktop
+vp run start:desktop   # runs Electron on the build, with no Vite and no DevTools
+```
+
+- Run `vp run build:desktop` again after you pull or change code. Nothing rebuilds on its own in this mode.
+- The built app counts as production, so it uses the same profile as an installed Ortres (`~/.t3/userdata`). Quit the installed app first. To keep a separate profile, set `T3CODE_HOME=<dir>` and the app uses `<dir>/userdata`.
+- If Electron does not start after an install that skipped scripts, run `vp run --filter @t3tools/desktop ensure:electron`.
+- To get an installer instead, see [Desktop artifacts](#desktop-artifacts).
+
 ### Many agent sessions
 
 Every live provider session owns one agent process, so two environment variables bound what stays resident:

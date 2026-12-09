@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build:ghostty-wasm": "bash scripts/build-libghostty-wasm.sh",
-    "dev": "vp dev",
+    "dev": "node scripts/dev-server.mjs",
     "dev:built": "vp build --watch",
     "build": "vp build",
     "i18n:generate": "gt generate",
