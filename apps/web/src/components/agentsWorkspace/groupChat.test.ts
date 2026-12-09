@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { msg } from "gt-react";
 
 import {
+  dispatchEarlyHandoffs,
   finalizeGroupRequests,
+  handoffCalls,
   inboxTurn,
   isGroupVisibleMessage,
   latestSessionStep,
@@ -17,6 +19,8 @@ import {
   startGroupRequest,
   taskAssignments,
   taskHeadline,
+  undispatchedHandoffs,
+  undispatchedRefused,
   TEAM_SILENT_STOP_REASON,
   teamChatStopReason,
   WORK_AFTER_HANDOFF_STOP_REASON,
@@ -664,6 +668,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: false,
       queueOps: [],
+      cancels: [],
     });
   });
 
@@ -692,6 +697,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: false,
       queueOps: [],
+      cancels: [],
     });
   });
 
@@ -832,6 +838,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [{ to: "5", task: "bad" }],
       silent: false,
       queueOps: [],
+      cancels: [],
     });
   });
 
@@ -873,6 +880,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: true,
       queueOps: [],
+      cancels: [],
       stopRun: true,
       stopReason: TEAM_SILENT_STOP_REASON,
     };
@@ -909,7 +917,7 @@ describe("sessionTurnOutcome", () => {
         "turn-msg-1",
       ),
     ).toEqual({ kind: "pending" });
-    // Re-reading after it means the run is looping, and nothing has gone out yet.
+    // Re-reading after it means the run is looping; its tasks were sent as the call completed.
     expect(
       sessionTurnOutcome(view([handoff, tool("t3-code_t3_team_context")]), "turn-msg-1"),
     ).toEqual({
@@ -919,9 +927,115 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: false,
       queueOps: [],
+      cancels: [],
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
     });
+  });
+
+  it("hands out a completed team_handoff call before the turn ends, exactly once", () => {
+    const worker = (id: string, name: string) =>
+      ({ ...agent(), id, name, status: "idle", currentTask: "No active task" }) as WorkspaceAgent;
+    const call = (
+      id: string,
+      to: string,
+      task: string,
+      status = "completed",
+    ): NonNullable<SessionTurnView["turnItems"]>[number] => ({
+      id,
+      runId: "run-1",
+      type: "dynamic_tool",
+      status,
+      toolName: "t3-code_team_handoff",
+      input: { to, task },
+    });
+    const view = (items: NonNullable<SessionTurnView["turnItems"]>) => ({
+      runs: [run("running")],
+      messages: [reply("Handing out the work.")],
+      turnItems: items,
+    });
+    const people = [
+      agent(),
+      worker("w1", "Kilo Code 1"),
+      worker("w2", "Kilo Code 2"),
+    ] as ReadonlyArray<WorkspaceAgent>;
+    const started = { ...startedState(), agents: people } as AgentsWorkspaceState;
+    let nextId = 0;
+    const newId = () => `early-${(nextId += 1)}`;
+    const calls = handoffCalls(
+      view([
+        call("item-1", "Kilo Code 1", "Fix #212"),
+        // Not complete yet: it is sent only once its tool item reports completed.
+        call("item-2", "Kilo Code 2", "Review #213", "running"),
+        // Refused by the server: its notice goes out now, and nothing starts.
+        call("item-3", "Kilo Code 3", "No such member", "failed"),
+      ]),
+      "turn-msg-1",
+    );
+
+    const early = dispatchEarlyHandoffs(started, {
+      requestId: "req-1",
+      accepted: calls,
+      refused: calls,
+      at: LATER,
+      newId,
+    });
+    const assigned = early.state.tasks.filter((task) => task.assignedBy === "backend");
+    expect(assigned.map((task) => [task.agentId, task.title, task.status])).toEqual([
+      ["w1", "Fix #212", "queued"],
+    ]);
+    expect(early.tasks).toHaveLength(1);
+    expect(
+      early.state.messages.team?.some((message) => message.text.includes("@Kilo Code 3")),
+    ).toBe(true);
+    expect(early.state.groupRequests?.[0]?.dispatchedHandoffs).toEqual(["item-1", "item-3"]);
+
+    // The same completed call is not handed out a second time.
+    expect(
+      dispatchEarlyHandoffs(early.state, {
+        requestId: "req-1",
+        accepted: calls,
+        refused: calls,
+        at: LATER,
+        newId,
+      }),
+    ).toEqual({ state: early.state, tasks: [] });
+
+    // Its item completes later, in the same turn: it goes out then.
+    const laterCalls = handoffCalls(
+      view([
+        call("item-1", "Kilo Code 1", "Fix #212"),
+        call("item-2", "Kilo Code 2", "Review #213"),
+        call("item-3", "Kilo Code 3", "No such member", "failed"),
+      ]),
+      "turn-msg-1",
+    );
+    const second = dispatchEarlyHandoffs(early.state, {
+      requestId: "req-1",
+      accepted: laterCalls,
+      refused: laterCalls,
+      at: LATER,
+      newId,
+    });
+    expect(second.tasks.map((task) => [task.agentId, task.title])).toEqual([["w2", "Review #213"]]);
+
+    // At the turn's end nothing is left: no second task, and no "still working" refusal.
+    const dispatched = new Set(second.state.groupRequests?.[0]?.dispatchedHandoffs ?? []);
+    expect(undispatchedHandoffs(laterCalls, dispatched)).toEqual([]);
+    expect(undispatchedRefused(laterCalls, dispatched)).toEqual([]);
+    const settled = settleGroupRequest(second.state, {
+      requestId: "req-1",
+      succeeded: true,
+      text: "Both have it.",
+      handoffs: undispatchedHandoffs(laterCalls, dispatched),
+      refusedHandoffs: undispatchedRefused(laterCalls, dispatched),
+      at: LATER,
+      newId,
+    });
+    expect(settled.tasks.filter((task) => task.assignedBy === "backend")).toHaveLength(2);
+    expect(
+      settled.messages.team?.some((message) => message.text.includes("is still working")),
+    ).toBe(false);
   });
 
   it("gives an app-sent interrupt a reason, while the user's Stop sends none", () => {

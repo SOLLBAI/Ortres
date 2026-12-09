@@ -1,14 +1,12 @@
+import { formatProductDisplayName } from "@t3tools/shared/productName";
+
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 
 export function formatAppDisplayName(input: {
   readonly baseName: string;
   readonly stageLabel: string;
 }): string {
-  if (input.stageLabel.trim().toLowerCase() === "latest") {
-    return input.baseName;
-  }
-
-  return `${input.baseName} (${input.stageLabel})`;
+  return formatProductDisplayName(input.stageLabel, input.baseName);
 }
 
 export function resolveHostedAppChannelLabel(channel: string | null | undefined): string | null {
@@ -24,7 +22,7 @@ export function resolveWebAppStageLabel(input: {
 }): string {
   return (
     // oxlint-disable-next-line t3code/no-untranslated-copy -- release channel name, part of the product name
-    resolveHostedAppChannelLabel(input.hostedAppChannel) ?? (input.development ? "Dev" : "Beta")
+    resolveHostedAppChannelLabel(input.hostedAppChannel) ?? (input.development ? "Dev" : "Stable")
   );
 }
 

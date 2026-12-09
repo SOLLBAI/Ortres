@@ -64,7 +64,7 @@ function githubDefinition(): {
 
 /**
  * GitHub App access is explicit: sign in on the Pull requests page, then choose the repositories
- * M3 Code may read. A saved token or CLI login is not affected.
+ * Ortres may read. A saved token or CLI login is not affected.
  */
 export function GitHubRepositoryAccess({
   environmentId,
@@ -265,7 +265,7 @@ export function GitHubRepositoryAccess({
             </DialogTitle>
             <DialogDescription>
               <T>
-                Choose the repositories M3 Code may read pull requests from. Only checked
+                Choose the repositories Ortres may read pull requests from. Only checked
                 repositories are read, and a repository needs a project in this workspace to show
                 its pull requests.
               </T>

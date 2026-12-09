@@ -1,4 +1,4 @@
-//! m3-agent-host: a native multi-session ACP agent for M3 Code (#491).
+//! m3-agent-host: a native multi-session ACP agent for Ortres (#491).
 //!
 //! One process serves many ACP sessions over a single stdio connection. Each
 //! session is a tokio task; LLM traffic shares one HTTP/2 client; history is

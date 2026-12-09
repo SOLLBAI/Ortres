@@ -317,7 +317,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   const copilotRouting = isCopilot ? makeCopilotSubagentRouting() : undefined;
   // Copilot CLI 1.0.105 rejects stdio MCP servers from the client, and Command Code cannot
   // start the stdio bridge on Windows (it spawns MCP commands through cmd.exe, which splits
-  // the unquoted "M3 Code (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
+  // the unquoted "Ortres (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
   // Kilo takes it too: an HTTP server needs no bridge process per session.
   const useHttpMcpServers =
     copilotRouting !== undefined || isKilo || prefersHttpMcpTransport(options.settings);

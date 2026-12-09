@@ -12,7 +12,9 @@ import {
   applyWorkflowPreview,
   buildBrief,
   buildMemberBrief,
+  handoffDuplicateRefusal,
   handoffRefusal,
+  cancelRefusal,
   handoffTargetRefusal,
   managerIdOf,
   memberForThread,
@@ -71,7 +73,7 @@ const now = Effect.map(DateTime.now, DateTime.formatIso);
 const loadTeam = Effect.fn("team.loadTeam")(function* (input: TeamTarget) {
   const caller = yield* readCaller();
   if (caller.caller === undefined) {
-    return yield* invalid("Team tools run inside a team member's M3 Code session.");
+    return yield* invalid("Team tools run inside a team member's Ortres session.");
   }
   const projectId = input.projectId ?? caller.caller.projectId;
   const store = yield* TeamWorkspaceService.TeamWorkspaceService;
@@ -341,8 +343,9 @@ const queue =
     });
 
 /**
- * Hand-offs are sent by the team chat when the turn ends; past the team's hand-off limit it sends
- * none, so the caller is told now instead of reporting work that never went out.
+ * Hand-offs are sent by the team chat as soon as their tool call completes; past the team's
+ * hand-off limit it sends none, so the caller is told now instead of reporting work that never
+ * went out.
  */
 /**
  * A refusal when a task names an issue number with a title that belongs to another issue, read
@@ -404,7 +407,8 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
         member.group,
         member.agent.id,
         input.tasks.map((entry) => entry.to),
-      )
+      ) ??
+      handoffDuplicateRefusal(doc, member.group, input.tasks)
     );
   }).pipe(
     Effect.orElseSucceed(
@@ -415,7 +419,7 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
   const mixUp = yield* issueMixUpRefusal(input.tasks).pipe(Effect.orElseSucceed(() => null));
   if (mixUp !== null) return yield* invalid(mixUp);
   return {
-    message: `Queued for ${input.tasks.map((entry) => entry.to).join(", ")}; sent together when your turn ends, so end it now: at most one short line, no more tool calls. Don't read, check or hand out again; each reply comes back to you when that task is done.`,
+    message: `Sent to ${input.tasks.map((entry) => entry.to).join(", ")}; they are working on it now. Each reply comes back to you when its task is done. End your turn unless you have something else for the user.`,
   };
 });
 
@@ -441,9 +445,37 @@ const silent = Effect.fn("team.silent")(function* () {
   };
 });
 
+const cancel = Effect.fn("team.cancel")(function* (input: {
+  readonly members: ReadonlyArray<string>;
+  readonly reason: string;
+}) {
+  const refusal = yield* Effect.gen(function* () {
+    const caller = yield* readCaller();
+    if (caller.caller === undefined) return "team_cancel does nothing outside a team chat.";
+    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+    const result = yield* store.get({ projectId: caller.caller.projectId });
+    const doc = parseTeamDocument(result.state);
+    const member = doc === null ? null : memberForThread(doc, caller.caller.id);
+    if (doc === null || member === null) {
+      return "This session is not a member of a team, so team_cancel did nothing.";
+    }
+    return cancelRefusal(doc, member.group, member.agent.id, input.members);
+  }).pipe(
+    Effect.orElseSucceed(
+      () => "team_cancel did nothing because the team workspace could not be read.",
+    ),
+  );
+  if (refusal !== null) return yield* invalid(refusal);
+  const names = input.members.join(", ");
+  return {
+    message: `${names}: the run ends when your turn ends, and the group is told why. Their work stops where it is; they are free from your next turn, so hand the work out again then if it still needs doing.`,
+  };
+});
+
 const handlers = {
   team_handoff: McpToolAccess.actsAsCaller(handoff),
   team_silent: McpToolAccess.actsAsCaller(silent),
+  team_cancel: McpToolAccess.actsAsCaller(cancel),
   team_queue_add: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const refusal = yield* queueRefusal();

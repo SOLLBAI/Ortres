@@ -28,6 +28,7 @@
     "skills:remove": "node scripts/skills.ts remove",
     "skills:sync": "node scripts/skills.ts sync",
     "icons:export:android": "node scripts/export-android-icons.ts",
+    "icons:ortres": "node scripts/generate-ortres-icons.ts",
     "build": "vp run --filter './apps/*' build",
     "build:marketing": "vp run --filter @t3tools/marketing build",
     "build:desktop": "vp run --filter @t3tools/desktop --filter t3 build",

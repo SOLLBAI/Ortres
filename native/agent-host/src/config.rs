@@ -116,7 +116,7 @@ fn env_parse<T: std::str::FromStr>(name: &str) -> Option<T> {
     env(name).and_then(|v| v.parse().ok())
 }
 
-pub const DEFAULT_SYSTEM_PROMPT: &str = "You are M3, a coding agent running inside M3 Code. \
+pub const DEFAULT_SYSTEM_PROMPT: &str = "You are M3, a coding agent running inside Ortres. \
 You work in the session's working directory using the provided tools (read, write, edit, list, glob, grep, shell, \
 and any MCP tools). Prefer small, verifiable steps. Paths are relative to the working directory unless absolute.";
 

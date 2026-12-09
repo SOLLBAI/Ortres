@@ -1,7 +1,7 @@
-# M3 Code
+# Ortres
 
 <p align="center">
-  <img src="m3-code.png" alt="M3 Code" width="100%">
+  <img src="m3-code.png" alt="Ortres" width="100%">
 </p>
 
 > [!WARNING]
@@ -20,7 +20,7 @@
 > model-price fetches, and app update checks. See [docs/user/network-calls.md](./docs/user/network-calls.md)
 > for the complete list.
 
-**M3 Code** is this fork's name for the app. It is a fork of
+**Ortres** is this fork's name for the app. It is a fork of
 [T3 Code](https://github.com/pingdotgg/t3code); "T3 Code" below refers to that upstream project.
 For everything upstream does, see the upstream README. This page covers only what this fork adds;
 [MIA_CHANGELOG.md](./MIA_CHANGELOG.md) lists every change in order.
@@ -46,7 +46,7 @@ default and the core of the app.
 ### Local first
 
 - **Use a local model**: one step from first run, Settings, the model picker, or the command
-  palette. M3 Code finds the model servers on your machine (Ollama, LM Studio, llama.cpp, vLLM,
+  palette. Ortres finds the model servers on your machine (Ollama, LM Studio, llama.cpp, vLLM,
   SGLang, TensorFold), links an agent to the one you pick, and makes its model the default for new
   threads. Running it again reuses what it set up.
 - **Repair instead of "Unreachable"**: when a server stops answering, **Find server** looks on its
@@ -85,7 +85,7 @@ default and the core of the app.
 
 ### The inference gateway
 
-Linked providers send their requests through M3 Code, which:
+Linked providers send their requests through Ortres, which:
 
 - queues requests per server (**Max concurrent requests**) so parallel threads take turns instead
   of overloading the GPU. Chat goes ahead of background writing, and a waiting thread shows
@@ -94,7 +94,7 @@ Linked providers send their requests through M3 Code, which:
   conversation on the server that produced it.
 - records each request's prompt, cached, and output tokens, queue wait, time to first token and
   decode speed, never the prompt or response text.
-- cancels the upstream request when a thread stops or M3 Code restarts.
+- cancels the upstream request when a thread stops or Ortres restarts.
 - stops a runaway reply so it no longer holds the GPU: one that keeps repeating the same text,
   reasons for about 128 KB without answering, or sends nothing for 5 minutes before its first
   token (2 minutes after). The thread says why, with **Continue** and **Choose model**. Turn it
@@ -102,7 +102,7 @@ Linked providers send their requests through M3 Code, which:
 
 ### Images for local models
 
-- **Check images**: on **Settings → Inference**, M3 Code asks a model to name the colour of four
+- **Check images**: on **Settings → Inference**, Ortres asks a model to name the colour of four
   test images and marks it **Reads images** or **Text only**. Ollama, LM Studio and llama.cpp
   report vision themselves, so their models are marked without a check.
 - **Images reach the model**: Pi and OpenCode send your image attachments to a linked model unless
@@ -146,7 +146,7 @@ Linked providers send their requests through M3 Code, which:
 
 ### NoName as a provider
 
-- **NoName runs in M3 Code like Pi**: add **NoName** in Settings → Providers and pick it in the
+- **NoName runs in Ortres like Pi**: add **NoName** in Settings → Providers and pick it in the
   model picker. A thread drives the NoName server on the same machine (port 8890 by default, or
   any **Server URL**), in agent mode in the thread's folder. It works on SSH machines too.
 - **Its models, its tools**: the picker lists every model of NoName's own providers. NoName's
@@ -232,4 +232,4 @@ Using our name, wordmark, logo, or branding in a way that suggests official stat
 
 See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
 
-M3 Code is an unofficial fork. It is not affiliated with or endorsed by T3 Tools, Inc.
+Ortres is an unofficial fork. It is not affiliated with or endorsed by T3 Tools, Inc.
