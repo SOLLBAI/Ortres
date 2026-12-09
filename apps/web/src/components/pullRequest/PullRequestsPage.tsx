@@ -82,6 +82,7 @@ import {
   STATE_TABS,
 } from "./pullRequestListOptions";
 import { PullRequestsColumn } from "./PullRequestsColumn";
+import { TrackerTabs } from "../TrackerTabs";
 import { PullRequestListGroups } from "./PullRequestListGroups";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
@@ -1572,6 +1573,7 @@ export function PullRequestsPage() {
       />
     ),
     repositoryAccessControl,
+    trackerTabs: <TrackerTabs active="pull-requests" />,
     rightPanelControl: !pullRequestsSupported ? null : (
       <span
         aria-hidden

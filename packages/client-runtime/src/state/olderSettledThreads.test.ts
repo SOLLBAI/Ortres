@@ -3,6 +3,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
   ProjectId,
+  TEAM_SESSION_THREAD_TAG,
   ThreadId,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsResult,
@@ -61,6 +62,8 @@ const row = (
     readonly settledDay?: number;
     readonly createdDay?: number;
     readonly subagent?: boolean;
+    readonly archived?: boolean;
+    readonly tags?: ReadonlyArray<string>;
   },
 ) =>
   ({
@@ -73,6 +76,8 @@ const row = (
     },
     settledOverride: input.settledDay === undefined ? null : "settled",
     settledAt: input.settledDay === undefined ? null : DateTime.makeUnsafe(input.settledDay * DAY),
+    archivedAt: input.archived === true ? DateTime.makeUnsafe(DAY) : null,
+    tags: input.tags ?? [],
     createdAt: DateTime.makeUnsafe((input.createdDay ?? 1) * DAY),
   }) as unknown as OrchestrationV2ThreadShell;
 
@@ -105,6 +110,14 @@ describe("olderSettledCountKey", () => {
     expect(key([...base, row("new", { createdDay: 70 })])).toBe(start);
     expect(key([...base, row("new-settled", { createdDay: 70, settledDay: 71 })])).toBe(start);
     expect(key([...base, row("child", { createdDay: 5, subagent: true })])).toBe(start);
+  });
+
+  it("ignores team sessions and archived threads, which the sidebar never shows", () => {
+    const start = key(base);
+    expect(key([...base, row("team", { settledDay: 10, tags: [TEAM_SESSION_THREAD_TAG] })])).toBe(
+      start,
+    );
+    expect(key([...base, row("archived", { settledDay: 10, archived: true })])).toBe(start);
   });
 });
 
@@ -205,6 +218,24 @@ it("counts older threads the client does not hold, once", () => {
       ],
     }),
   ).toBe(18);
+});
+
+it("does not subtract older rows the sidebar hides", () => {
+  // The server counts 3: only the visible row in hand reduces it.
+  expect(
+    unloadedOlderSettledCount({
+      olderSettled: () => older,
+      scopes: [{ environmentId, projectIds: null }],
+      threads: [
+        { source: row("visible-old", { settledDay: 10 }), environmentId },
+        {
+          source: row("team-old", { settledDay: 10, tags: [TEAM_SESSION_THREAD_TAG] }),
+          environmentId,
+        },
+        { source: row("archived-old", { settledDay: 10, archived: true }), environmentId },
+      ],
+    }),
+  ).toBe(2);
 });
 
 describe("wantedOlderSettledPages", () => {

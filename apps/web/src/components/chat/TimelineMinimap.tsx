@@ -39,6 +39,7 @@ export function TimelineMinimap({
   stripMap,
   onWheel,
   onSelect,
+  loadingOlder = false,
 }: {
   hasPersistentGutter: boolean;
   hitStripWidth: number;
@@ -48,9 +49,11 @@ export function TimelineMinimap({
   stripMap: Map<string, HTMLSpanElement>;
   onWheel: (event: WheelEvent) => void;
   onSelect: (item: TimelineMinimapItem) => void;
+  /** The oldest tick asked for the previous history page, still on its way. */
+  loadingOlder?: boolean;
 }) {
   const gt = useGT();
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const wheelTargetRef = (node: HTMLDivElement | null) => {
     if (!node) return;
     node.addEventListener("wheel", onWheel, { passive: false });
@@ -60,8 +63,9 @@ export function TimelineMinimap({
   const pressedOnStripRef = useRef(false);
   const [passThrough, setPassThrough] = useState(false);
 
-  const resolvedActiveIndex =
-    activeIndex !== null && activeIndex < items.length ? activeIndex : null;
+  const activeIndexInItems =
+    activeId === null ? -1 : items.findIndex((item) => item.id === activeId);
+  const resolvedActiveIndex = activeIndexInItems < 0 ? null : activeIndexInItems;
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
@@ -90,14 +94,13 @@ export function TimelineMinimap({
 
   const updateActiveIndexFromPointer = (event: MouseEvent<HTMLElement>) => {
     const nextIndex = resolveActiveIndexFromPointer(event);
-    setActiveIndex(nextIndex);
+    setActiveId(nextIndex === null ? null : (items[nextIndex]?.id ?? null));
   };
 
   const moveActiveIndex = (delta: number) => {
-    setActiveIndex((current) => {
-      const base = current ?? 0;
-      return Math.max(0, Math.min(items.length - 1, base + delta));
-    });
+    const base = resolvedActiveIndex ?? 0;
+    const nextIndex = Math.max(0, Math.min(items.length - 1, base + delta));
+    setActiveId(items[nextIndex]?.id ?? null);
   };
 
   if (items.length < TIMELINE_MINIMAP_MIN_ITEMS) {
@@ -117,6 +120,15 @@ export function TimelineMinimap({
       ref={wheelTargetRef}
     >
       <div className="relative h-full w-full select-none">
+        {loadingOlder ? (
+          <span
+            aria-label={gt("Loading…")}
+            className="pointer-events-none absolute left-2 top-1 z-10 text-2xs text-muted-foreground"
+            role="status"
+          >
+            …
+          </span>
+        ) : null}
         <div
           className={cn(
             "absolute top-1/2 left-3 -translate-y-1/2",
@@ -152,7 +164,7 @@ export function TimelineMinimap({
               text: activeItem?.userText ?? gt("User message"),
             })}
             className="absolute inset-y-0 left-0 w-full cursor-pointer bg-transparent before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-            onBlur={() => setActiveIndex(null)}
+            onBlur={() => setActiveId(null)}
             onClick={(event) => {
               const nextIndex = resolveActiveIndexFromPointer(event);
               const selectedItem = nextIndex === null ? null : (items[nextIndex] ?? null);
@@ -161,20 +173,28 @@ export function TimelineMinimap({
               }
               event.currentTarget.blur();
             }}
-            onFocus={() => setActiveIndex((current) => current ?? resolvedCurrentIndex ?? 0)}
+            onFocus={() =>
+              setActiveId((current) => current ?? items[resolvedCurrentIndex ?? 0]?.id ?? null)
+            }
             onKeyDown={(event) => {
               if (event.key === "ArrowDown") {
                 event.preventDefault();
                 moveActiveIndex(1);
               } else if (event.key === "ArrowUp") {
                 event.preventDefault();
-                moveActiveIndex(-1);
+                if ((resolvedActiveIndex ?? 0) === 0) {
+                  // Past the oldest tick asks for the next older page, like clicking it.
+                  const oldest = items[0];
+                  if (oldest) onSelect(oldest);
+                } else {
+                  moveActiveIndex(-1);
+                }
               } else if (event.key === "Home") {
                 event.preventDefault();
-                setActiveIndex(0);
+                setActiveId(items[0]?.id ?? null);
               } else if (event.key === "End") {
                 event.preventDefault();
-                setActiveIndex(items.length - 1);
+                setActiveId(items.at(-1)?.id ?? null);
               } else if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
                 if (activeItem) {
@@ -182,7 +202,7 @@ export function TimelineMinimap({
                 }
               }
             }}
-            onMouseLeave={() => setActiveIndex(null)}
+            onMouseLeave={() => setActiveId(null)}
             onMouseMove={(event) => {
               if (event.buttons !== 0 && !pressedOnStripRef.current) return;
               updateActiveIndexFromPointer(event);
