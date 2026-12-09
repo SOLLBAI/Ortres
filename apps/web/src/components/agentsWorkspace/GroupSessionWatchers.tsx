@@ -7,6 +7,7 @@ import { useThreadProjection } from "~/state/entities";
 import { sessionTurnOutcome, type TeamHandoff } from "./groupChat";
 import type { RunFailure } from "./stoppedRecovery";
 import type { QueueOp } from "./taskQueue";
+import type { TeamCancel } from "./teamCancel";
 import type { WorkspaceGroupRequest } from "./types";
 
 type Settle = (
@@ -22,6 +23,7 @@ type Settle = (
     refusedHandoffs?: ReadonlyArray<TeamHandoff>;
     silent?: boolean;
     queueOps?: ReadonlyArray<QueueOp>;
+    cancels?: ReadonlyArray<TeamCancel>;
     overstepped?: boolean;
     stopRun?: boolean;
     /** Why the team chat ended the run, for the session's interrupt label. */
@@ -117,6 +119,7 @@ function GroupSessionWatcher({
         refusedHandoffs: outcome.refusedHandoffs,
         silent: outcome.silent,
         queueOps: outcome.queueOps,
+        cancels: outcome.cancels,
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
         ...(outcome.stopReason === undefined ? {} : { stopReason: outcome.stopReason }),

@@ -5,6 +5,7 @@ import {
   applyWorkflowPreview,
   buildBrief,
   buildMemberBrief,
+  cancelRefusal,
   handoffRefusal,
   handoffTargetRefusal,
   planTasks,
@@ -380,5 +381,29 @@ describe("one task at a time per member", () => {
     expect(handoffTargetRefusal(doc, group, "m", ["Other"])).toBe(null);
     const done = baseDoc({ groupRequests: [{ ...running("w"), status: "done" }] });
     expect(handoffTargetRefusal(done, group, "m", ["Worker"])).toBe(null);
+  });
+});
+
+describe("the manager cancels a member's run", () => {
+  const running = (agentId: string) => ({
+    id: `r-${agentId}`,
+    groupId: "team-1",
+    agentId,
+    threadId: `thread-${agentId}`,
+    status: "running",
+    depth: 1,
+  });
+
+  it("lets the manager cancel a working member", () => {
+    const doc = baseDoc({ groupRequests: [running("w")] });
+    expect(cancelRefusal(doc, group, "m", ["@worker"])).toBe(null);
+  });
+
+  it("refuses others, unknown names, and members with nothing running", () => {
+    const doc = baseDoc({ groupRequests: [running("w")] });
+    expect(cancelRefusal(doc, group, "w", ["Other"])).toContain("Only the team manager");
+    expect(cancelRefusal(doc, group, "m", ["Nobody"])).toContain("not a member you can cancel");
+    expect(cancelRefusal(doc, group, "m", ["Manager"])).toContain("not a member you can cancel");
+    expect(cancelRefusal(doc, group, "m", ["Worker", "Other"])).toContain("Other has no run going");
   });
 });

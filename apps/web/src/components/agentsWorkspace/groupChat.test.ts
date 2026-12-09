@@ -664,6 +664,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: false,
       queueOps: [],
+      cancels: [],
     });
   });
 
@@ -692,6 +693,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: false,
       queueOps: [],
+      cancels: [],
     });
   });
 
@@ -832,6 +834,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [{ to: "5", task: "bad" }],
       silent: false,
       queueOps: [],
+      cancels: [],
     });
   });
 
@@ -873,6 +876,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: true,
       queueOps: [],
+      cancels: [],
       stopRun: true,
       stopReason: TEAM_SILENT_STOP_REASON,
     };
@@ -919,6 +923,7 @@ describe("sessionTurnOutcome", () => {
       refusedHandoffs: [],
       silent: false,
       queueOps: [],
+      cancels: [],
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
     });

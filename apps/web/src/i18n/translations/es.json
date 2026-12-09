@@ -13879,5 +13879,7 @@
   "27d76249d09eb69f": "Guía de revisión lista",
   "faa3bb26abb39c93": "Falló la guía de revisión",
   "b7df38b7d8792d78": "Abrir guía",
-  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión"
+  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión",
+  "86b09857f3103de8": "@{manager} canceló la ejecución de @{name}.",
+  "683df3c3bda895b7": "@{manager} canceló la ejecución de @{name}: {reason}"
 }

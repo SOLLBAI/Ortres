@@ -16,6 +16,7 @@ import {
 } from "./taskQueue";
 import { releaseBackupModel, type RunFailure } from "./stoppedRecovery";
 import { retireSession } from "./retiredSessions";
+import { CANCEL_TOOL, runCancels, type TeamCancel } from "./teamCancel";
 import { isGroupDeleted } from "./teamDeletion";
 import {
   applyMermaidWorkflow,
@@ -1008,6 +1009,8 @@ export type SessionTurnOutcome =
       readonly silent: boolean;
       /** Its team_queue_* calls, in order. */
       readonly queueOps: ReadonlyArray<QueueOp>;
+      /** Its team_cancel calls: members whose runs end with this turn. */
+      readonly cancels: ReadonlyArray<TeamCancel>;
       /** A take-over turn edited files or ran a write command instead of handing the work on. */
       readonly overstepped?: true;
       /** The run is still going but looping (SILENT_LOOP, workAfterHandoff): settle and stop it. */
@@ -1065,6 +1068,7 @@ export const TEAM_SILENT_STOP_REASON = "Ended by the team chat after team_silent
 export const WORK_AFTER_HANDOFF_STOP_REASON =
   "Ended by the team chat: kept working after handing off";
 export const RECOVERY_STOP_REASON = "Stopped for recovery";
+export const TEAM_CANCEL_STOP_REASON = "Cancelled by the team manager";
 
 /** The reason an app-sent interrupt carries; undefined means the user pressed Stop. */
 export function teamChatStopReason(outcome: {
@@ -1109,7 +1113,14 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
   for (const item of view.turnItems ?? []) {
     if (item.runId !== runId || !TOOL_ITEMS.has(item.type) || item.status === "failed") continue;
     const name = item.toolName ?? "";
-    if (handedOut && !QUEUE_TOOL_NAME.test(name) && !SILENT_TOOL.test(name)) return true;
+    if (
+      handedOut &&
+      !QUEUE_TOOL_NAME.test(name) &&
+      !SILENT_TOOL.test(name) &&
+      !CANCEL_TOOL.test(name)
+    ) {
+      return true;
+    }
     if (item.type === "dynamic_tool" && HANDOFF_TOOL.test(name)) handedOut = true;
   }
   return false;
@@ -1243,6 +1254,7 @@ export function sessionTurnOutcome(
   const handoffs = runHandoffs(view, run.id);
   const refusedHandoffs = runRefusedHandoffs(view, run.id);
   const queueOps = runQueueOps(view, run.id);
+  const cancels = runCancels(view, run.id);
   // A take-over turn that hands nothing on and edits or commits is doing the work itself.
   const overstepped =
     options.takeover === true &&
@@ -1263,6 +1275,7 @@ export function sessionTurnOutcome(
       refusedHandoffs,
       silent: true,
       queueOps,
+      cancels,
       stopRun: true,
       stopReason: TEAM_SILENT_STOP_REASON,
       ...overstepped,
@@ -1281,6 +1294,7 @@ export function sessionTurnOutcome(
       refusedHandoffs,
       silent: runIsSilent(view, run.id),
       queueOps,
+      cancels,
       stopRun: true,
       stopReason: WORK_AFTER_HANDOFF_STOP_REASON,
       ...overstepped,
@@ -1296,6 +1310,7 @@ export function sessionTurnOutcome(
       refusedHandoffs,
       silent: runIsSilent(view, run.id),
       queueOps,
+      cancels,
       ...overstepped,
     };
   }
@@ -1480,6 +1495,8 @@ export function settleGroupRequest(
   // The user stopped this run: whoever asked for the work (or the manager) is told, so its next
   // turn knows the work did not finish and why.
   const stoppedByUser = request.stopRequested === true && !input.succeeded;
+  // A run the manager cancelled: its note is already in the chat, and the manager asked for it.
+  const cancelled = stoppedByUser && request.cancelledBy !== undefined;
   const note = (text: string): WorkspaceMessage => ({
     id: input.newId(),
     role: "system",
@@ -1608,31 +1625,33 @@ export function settleGroupRequest(
   const handOff = state.tasks.find((task) => task.id === request.handoffTaskId);
   const askedBy = handOff?.assignedBy ?? null;
   const replier = state.agents.find((candidate) => candidate.id === request.agentId);
-  const toldOfStop = !stoppedByUser
-    ? undefined
-    : state.agents.find(
-        (candidate) =>
-          candidate.id === (askedBy ?? group?.deputyId) &&
-          candidate.id !== request.agentId &&
-          candidate.groupId === request.groupId,
-      );
-  const stopNote: ReadonlyArray<WorkspaceMessage> = !stoppedByUser
-    ? []
-    : [
-        {
-          id: input.newId(),
-          role: "system",
-          text:
-            toldOfStop === undefined
-              ? msg("You stopped @{name}.", { name: replier?.name ?? "" })
-              : msg("You stopped @{name}; @{manager} was told.", {
-                  name: replier?.name ?? "",
-                  manager: toldOfStop.name,
-                }),
-          at: input.at,
-          visibility: "group",
-        },
-      ];
+  const toldOfStop =
+    !stoppedByUser || cancelled
+      ? undefined
+      : state.agents.find(
+          (candidate) =>
+            candidate.id === (askedBy ?? group?.deputyId) &&
+            candidate.id !== request.agentId &&
+            candidate.groupId === request.groupId,
+        );
+  const stopNote: ReadonlyArray<WorkspaceMessage> =
+    !stoppedByUser || cancelled
+      ? []
+      : [
+          {
+            id: input.newId(),
+            role: "system",
+            text:
+              toldOfStop === undefined
+                ? msg("You stopped @{name}.", { name: replier?.name ?? "" })
+                : msg("You stopped @{name}; @{manager} was told.", {
+                    name: replier?.name ?? "",
+                    manager: toldOfStop.name,
+                  }),
+            at: input.at,
+            visibility: "group",
+          },
+        ];
   // One stopped note for one stopped run: the user's stop, a take-over, or neither.
   const stoppedNote: ReadonlyArray<WorkspaceMessage> =
     !stoppedRun || stoppedByUser || takeOver !== null
@@ -1942,6 +1961,11 @@ function teamRules(input: {
     ...(input.isDeputy
       ? [
           "- When there are more tasks than one per member, or a task waits for another, choose: keep the rest and hand each out yourself with team_handoff, one task, only after that member reports back, or queue them with the team_queue_add tool, one task each, never several bundled into one. In the queue, whenever a member is free, the team chat gives it the next task it may take (urgent first, then in order, once the tasks in `after` are done), so fast members take more. Leave `to` empty unless a task needs certain members, and set `review` on a task whose result you must check before the work goes on. Change the queue with team_queue_edit, team_queue_remove and team_queue_send; replies come back to you.",
+        ]
+      : []),
+    ...(input.isDeputy
+      ? [
+          "- If you handed work to the wrong member, or the same work to two, end the extra runs with team_cancel and a one-sentence reason; those members are free from your next turn.",
         ]
       : []),
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",

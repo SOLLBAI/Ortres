@@ -283,6 +283,8 @@ export interface WorkspaceGroupRequest {
   };
   /** The user pressed Stop: the run ends as stopped, without continuing or a take-over. */
   readonly stopRequested?: boolean;
+  /** The manager ended this run with team_cancel; it settles without waiting for Continue. */
+  readonly cancelledBy?: { readonly agentId: string; readonly reason: string };
   /** This turn took over a stopped member's work and should hand it on, not do it. */
   readonly takeover?: boolean;
   /** The provider failure that last stopped it (see failureKey), to tell one that repeats. */

@@ -13883,5 +13883,7 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "86b09857f3103de8": "@{manager} hat den Lauf von @{name} abgebrochen.",
+  "683df3c3bda895b7": "@{manager} hat den Lauf von @{name} abgebrochen: {reason}"
 }
