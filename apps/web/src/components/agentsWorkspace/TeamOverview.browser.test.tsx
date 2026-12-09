@@ -49,7 +49,7 @@ function overview(
 }
 
 describe("team overview", () => {
-  it("opens on the manager tab when the page asks for settings", async () => {
+  it("opens on the settings tab when the page asks for settings", async () => {
     await using screen = await render(
       <TeamOverview
         group={{ ...group, ownerIsUser: true }}
@@ -63,7 +63,7 @@ describe("team overview", () => {
         marketplaceItems={[]}
         inspectorTab="chat"
         inspectorAgent={null}
-        tab="manager"
+        tab="settings"
         onTabChange={() => {}}
         onClose={() => {}}
         onSetInspectorTab={() => {}}
@@ -75,7 +75,7 @@ describe("team overview", () => {
     );
 
     await expect
-      .element(screen.getByRole("tab", { name: "Manager" }))
+      .element(screen.getByRole("tab", { name: "Settings" }))
       .toHaveAttribute("aria-selected", "true");
     await expect.element(screen.getByText("What the manager always does")).toBeVisible();
   });

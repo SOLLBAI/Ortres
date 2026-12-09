@@ -3431,7 +3431,6 @@
   "407368115f4d6ae8": "Undo deletion",
   "da49b8271b9dffa0": "Delete",
   "d3d0e22dd840266f": "Team Chat",
-  "a3048aaa541b7744": "Activity",
   "4e9d4e74262994f1": "Close overview",
   "a4d968405b15969c": "Connect agents",
   "b3049650e3d1a825": "Fit workflow",
@@ -3448,7 +3447,6 @@
   "3929a238dff3f67d": "Start the conversation to create work for its agents.",
   "73484809a33e3a1e": "This team was deleted. Undo to restore its tasks.",
   "b831a982dfced3b1": "Nothing here",
-  "11d37369c16657ed": "No activity yet",
   "508e5018f370ee43": "No workflow yet",
   "2a9552b3024529ff": "This workflow cannot be edited in this session.",
   "0d2e96aa6b71d0ed": "Design a workflow to connect this team's agents.",
@@ -5365,6 +5363,7 @@
     }
   ],
   "a2aaca7ff8310186": "Open chat",
+  "a3048aaa541b7744": "Activity",
   "4a3cbccb2beedeb0": "image",
   "36fb7b9046d2e288": "Tool calls",
   "e81991d4a58ce959": "Setup script",
