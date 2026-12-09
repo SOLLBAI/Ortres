@@ -12,6 +12,7 @@ import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import { type DesktopSnapShotEvent, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { ortresMarkSvg, ortresWordmarkSvg } from "@t3tools/shared/ortresBrand";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -266,9 +267,10 @@ export function resolveInitialMainWindowBounds(
 function buildConnectingSplashDataUrl(shouldUseDarkColors: boolean): string {
   const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
   const label = shouldUseDarkColors ? "#9ca3af" : "#6b7280";
-  const accent = shouldUseDarkColors ? "#f8fafc" : "#1f2937";
-  const track = shouldUseDarkColors ? "rgba(248,250,252,0.18)" : "rgba(31,41,55,0.18)";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.spinner{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%;animation:spin .8s linear infinite}.label{font-size:13px}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div class="spinner"></div><div class="label">Connecting to WSL…</div></body></html>`;
+  const mark = ortresMarkSvg();
+  const wordmark = ortresWordmarkSvg({ tone: shouldUseDarkColors ? "chrome" : "graphite" });
+  // The page allows no script, so the signal pulse along the brand path is CSS only.
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.mark svg{width:112px;height:112px;border-radius:25px;box-shadow:0 0 40px rgba(139,92,246,.22)}.mark svg g[filter] path{stroke-dasharray:180;animation:pulse 2.4s ease-in-out infinite}.word svg{width:240px;height:auto}.label{font-size:13px}@keyframes pulse{0%{stroke-dashoffset:180}55%,100%{stroke-dashoffset:0}}@media (prefers-reduced-motion:reduce){.mark svg g[filter] path{animation:none;stroke-dasharray:none}}</style></head><body><div class="mark">${mark}</div><div class="word">${wordmark}</div><div class="label">Connecting to WSL…</div></body></html>`;
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
