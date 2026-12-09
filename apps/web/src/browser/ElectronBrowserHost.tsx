@@ -16,6 +16,7 @@ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
 import { isElectron } from "~/env";
 import { useClientSettings, useClientSettingsHydrated } from "~/hooks/useSettings";
+import { useMemoryPressureLevel } from "~/lib/memoryPressure";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
 import {
   readActivePreviewSessions,
@@ -213,6 +214,8 @@ function usePreviewSleepController(sessions: ReadonlyArray<HostedBrowserSession>
   });
   const factsKey = JSON.stringify(facts);
   const idleTimeoutMs = previewIdleTimeoutMs(sleepAfterMinutes);
+  // Any pressure above normal sleeps every hidden tab at once, ignoring the idle timeout.
+  const sleepAllHidden = useMemoryPressureLevel() !== "normal";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs a sleep pass whenever a tab's facts change, then on a timer so idle tabs reach their timeout
   useEffect(() => {
     const tabs = JSON.parse(factsKey) as PreviewSleepFacts[];
@@ -221,11 +224,12 @@ function usePreviewSleepController(sessions: ReadonlyArray<HostedBrowserSession>
         now: Date.now(),
         idleTimeoutMs,
         maxLiveTabs: PREVIEW_MAX_LIVE_TABS,
+        sleepAllHidden,
       });
     pass();
     const interval = window.setInterval(pass, PREVIEW_SLEEP_CHECK_INTERVAL_MS);
     return () => window.clearInterval(interval);
-  }, [factsKey, idleTimeoutMs]);
+  }, [factsKey, idleTimeoutMs, sleepAllHidden]);
 }
 
 export function ElectronBrowserHost() {

@@ -1,6 +1,8 @@
 import {
   DesktopHostChannelMessage,
   type DesktopHostSnapshot,
+  type DesktopMemoryPressure,
+  type DesktopMemoryPressureLevel,
   type DesktopHostControlMessage,
   type DesktopHostCancelDesktopUpdate,
   type DesktopHostCommitDesktopUpdate,
@@ -24,6 +26,7 @@ import * as Stream from "effect/Stream";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as DesktopRendererHistory from "./DesktopRendererHistory.ts";
+import * as MemoryPressure from "./MemoryPressure.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 
 const LIVE_SAMPLE_INTERVAL = Duration.seconds(1);
@@ -64,6 +67,9 @@ export class DesktopHostMonitor extends Context.Service<
   {
     readonly latest: Effect.Effect<Option.Option<DesktopHostSnapshot>>;
     readonly changes: Stream.Stream<DesktopHostSnapshot>;
+    readonly latestMemoryPressure: Effect.Effect<Option.Option<DesktopMemoryPressure>>;
+    /** Every sample's memory reading, starting with the latest one. */
+    readonly memoryPressure: Stream.Stream<DesktopMemoryPressure>;
     readonly encoded: Stream.Stream<Uint8Array>;
     readonly handleControlForSource: (
       sourceId: string,
@@ -120,6 +126,16 @@ function updatePowerState(state: PowerState, event: PowerEvent): PowerState {
   }
 }
 
+/** Under memory pressure the monitor samples at least this often, so the level follows quickly. */
+function pressureSampleInterval(
+  interval: Duration.Duration,
+  level: DesktopMemoryPressureLevel,
+): Duration.Duration {
+  return level === "normal"
+    ? interval
+    : Duration.min(interval, MemoryPressure.PRESSURE_SAMPLE_INTERVAL);
+}
+
 function sampleInterval(
   power: PowerState,
   diagnosticsDemand: boolean,
@@ -143,7 +159,16 @@ function sampleInterval(
 }
 
 /** @public */
-export const make = Effect.fn("desktop.hostMonitor.make")(function* () {
+export interface DesktopHostMonitorOptions {
+  /** Replaces the system memory reading, as tests and pressure simulations do. */
+  readonly readSystemMemory?: Effect.Effect<MemoryPressure.SystemMemoryReading>;
+}
+
+/** @public */
+export const make = Effect.fn("desktop.hostMonitor.make")(function* (
+  options: DesktopHostMonitorOptions = {},
+) {
+  const readSystemMemory = options.readSystemMemory ?? MemoryPressure.readSystemMemory;
   const electronApp = yield* ElectronApp.ElectronApp;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
@@ -170,6 +195,8 @@ export const make = Effect.fn("desktop.hostMonitor.make")(function* () {
   const sampleTriggers = yield* Queue.sliding<void>(1);
   const diagnosticsDemandSources = yield* Ref.make<ReadonlySet<string>>(new Set());
   const latest = yield* Ref.make(Option.none<DesktopHostSnapshot>());
+  const latestPressure = yield* Ref.make(Option.none<DesktopMemoryPressure>());
+  const pressureChanges = yield* PubSub.sliding<DesktopMemoryPressure>(8);
   const changes = yield* PubSub.sliding<DesktopHostSnapshot>(8);
   const sequence = yield* Ref.make(0);
   const latestUpdateReport = yield* Ref.make(Option.none<DesktopUpdateStatusReport>());
@@ -208,16 +235,18 @@ export const make = Effect.fn("desktop.hostMonitor.make")(function* () {
         const sampledAt = yield* DateTime.now;
         const sampledAtUnixMs = DateTime.toEpochMillis(sampledAt);
         const demand = (yield* Ref.get(diagnosticsDemandSources)).size > 0;
-        const [currentPower, idleSeconds, systemIdleState, onBattery, metrics] = yield* Effect.all(
-          [
-            Ref.get(powerState),
-            powerMonitor.getSystemIdleTime,
-            powerMonitor.getSystemIdleState(IDLE_THRESHOLD_SECONDS),
-            powerMonitor.isOnBatteryPower,
-            electronApp.getAppMetrics,
-          ],
-          { concurrency: "unbounded" },
-        );
+        const [currentPower, idleSeconds, systemIdleState, onBattery, metrics, memory] =
+          yield* Effect.all(
+            [
+              Ref.get(powerState),
+              powerMonitor.getSystemIdleTime,
+              powerMonitor.getSystemIdleState(IDLE_THRESHOLD_SECONDS),
+              powerMonitor.isOnBatteryPower,
+              electronApp.getAppMetrics,
+              readSystemMemory,
+            ],
+            { concurrency: "unbounded" },
+          );
         // One Electron sampler preserves the shared CPU measurement interval.
         yield* rendererHistory.recordMetrics(metrics);
         const polledLocked =
@@ -254,6 +283,31 @@ export const make = Effect.fn("desktop.hostMonitor.make")(function* () {
           };
           return [next, next] as const;
         });
+        const previousLevel = Option.match(yield* Ref.get(latestPressure), {
+          onNone: (): DesktopMemoryPressureLevel => "normal",
+          onSome: (pressure) => pressure.level,
+        });
+        const memoryPressure: DesktopMemoryPressure = {
+          level: MemoryPressure.nextMemoryPressureLevel(
+            previousLevel,
+            MemoryPressure.freeMemoryRatio(memory),
+          ),
+          freeBytes: Math.max(0, Math.round(memory.freeBytes)),
+          totalBytes: Math.max(0, Math.round(memory.totalBytes)),
+          appWorkingSetBytes: metrics.reduce(
+            (total, metric) => total + Math.max(0, Math.round(metric.memory.workingSetSize * 1024)),
+            0,
+          ),
+          sampledAtUnixMs,
+        };
+        if (memoryPressure.level !== previousLevel) {
+          yield* Effect.logWarning("Desktop memory pressure changed", {
+            from: previousLevel,
+            to: memoryPressure.level,
+            freeBytes: memoryPressure.freeBytes,
+            totalBytes: memoryPressure.totalBytes,
+          });
+        }
         const nextSequence = yield* Ref.modify(sequence, (current) => [current + 1, current + 1]);
         const snapshot: DesktopHostSnapshot = {
           version: 1,
@@ -274,6 +328,7 @@ export const make = Effect.fn("desktop.hostMonitor.make")(function* () {
             updatedAt: sampledAt,
           },
           speedLimitPercent: observedPower.speedLimitPercent,
+          memoryPressure,
           electronProcesses: (demand ? metrics : []).map((metric) => ({
             pid: metric.pid,
             creationTimeMs: Math.max(0, Math.round(metric.creationTime)),
@@ -292,6 +347,8 @@ export const make = Effect.fn("desktop.hostMonitor.make")(function* () {
 
         yield* Ref.set(latest, Option.some(snapshot));
         yield* PubSub.publish(changes, snapshot);
+        yield* Ref.set(latestPressure, Option.some(memoryPressure));
+        yield* PubSub.publish(pressureChanges, memoryPressure);
       },
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterrupts(cause),
@@ -305,15 +362,22 @@ export const make = Effect.fn("desktop.hostMonitor.make")(function* () {
   yield* Effect.gen(function* () {
     yield* sampleOnce(false);
     while (true) {
-      const [currentPower, demand, intervals] = yield* Effect.all([
+      const [currentPower, demand, intervals, pressure] = yield* Effect.all([
         Ref.get(powerState),
         Ref.get(diagnosticsDemandSources).pipe(Effect.map((sources) => sources.size > 0)),
         Ref.get(hostPowerIntervals),
+        Ref.get(latestPressure),
       ]);
+      const level = Option.match(pressure, {
+        onNone: (): DesktopMemoryPressureLevel => "normal",
+        onSome: (current) => current.level,
+      });
       // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races a trigger queue against the interval; both arms are real outcomes, not a timeout
       const allowSuspendRecovery = yield* Effect.raceFirst(
         Queue.take(sampleTriggers).pipe(Effect.as(false)),
-        Effect.sleep(sampleInterval(currentPower, demand, intervals)).pipe(Effect.as(true)),
+        Effect.sleep(
+          pressureSampleInterval(sampleInterval(currentPower, demand, intervals), level),
+        ).pipe(Effect.as(true)),
       );
       yield* sampleOnce(allowSuspendRecovery);
     }
@@ -411,9 +475,25 @@ export const make = Effect.fn("desktop.hostMonitor.make")(function* () {
       Effect.asVoid,
     );
 
+  const memoryPressureStream = Stream.unwrap(
+    Effect.gen(function* () {
+      const subscription = yield* PubSub.subscribe(pressureChanges);
+      const initial = yield* Ref.get(latestPressure);
+      return Stream.concat(
+        Option.match(initial, {
+          onNone: () => Stream.empty,
+          onSome: Stream.make,
+        }),
+        Stream.fromSubscription(subscription),
+      );
+    }),
+  );
+
   return DesktopHostMonitor.of({
     latest: Ref.get(latest),
     changes: Stream.fromPubSub(changes),
+    latestMemoryPressure: Ref.get(latestPressure),
+    memoryPressure: memoryPressureStream,
     encoded,
     handleControlForSource,
     removeControlSource,

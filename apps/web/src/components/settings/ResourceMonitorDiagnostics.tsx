@@ -42,6 +42,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { useResourceMonitor, useResourceMonitorHistory } from "../../lib/resourceMonitorState";
 import { cn } from "../../lib/utils";
 import { formatBytes } from "../../lib/formatBytes";
+import { useMemoryPressure } from "../../lib/memoryPressure";
 import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -336,6 +337,45 @@ function HealthSource({ label, health }: { label: string; health: ResourceMonito
         }
       />
     </div>
+  );
+}
+
+/** The desktop's memory reading: the level that sleeps tabs and holds new agents back. */
+function MemoryPressureRows() {
+  const gt = useGT();
+  const pressure = useMemoryPressure();
+  if (!pressure) return null;
+  const levelLabel =
+    pressure.level === "critical"
+      ? gt("Critical", { $context: "memory pressure level" })
+      : pressure.level === "elevated"
+        ? gt("Elevated", { $context: "memory pressure level" })
+        : gt("Normal", { $context: "memory pressure level" });
+  return (
+    <>
+      <DetailRow
+        label={gt("Memory pressure")}
+        value={levelLabel}
+        valueClassName={
+          pressure.level === "critical"
+            ? "text-destructive"
+            : pressure.level === "elevated"
+              ? "text-warning"
+              : undefined
+        }
+      />
+      <DetailRow
+        label={gt("Free memory")}
+        value={gt("{free} of {total}", {
+          free: formatBytes(pressure.freeBytes),
+          total: formatBytes(pressure.totalBytes),
+        })}
+      />
+      <DetailRow
+        label={gt("Desktop app memory")}
+        value={formatBytes(pressure.appWorkingSetBytes)}
+      />
+    </>
   );
 }
 
@@ -1291,6 +1331,7 @@ function ResourceMonitorDiagnosticsBody({
                       : undefined
                   }
                 />
+                <MemoryPressureRows />
               </>
             ) : (
               <div className="rounded-xl border border-dashed border-border/70 bg-muted/20 px-4 py-5">
