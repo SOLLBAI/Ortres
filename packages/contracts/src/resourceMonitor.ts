@@ -259,6 +259,20 @@ const DesktopHostPowerSnapshot = Schema.Struct({
   updatedAt: Schema.DateTimeUtcFromString,
 });
 
+export const DesktopMemoryPressureLevel = Schema.Literals(["normal", "elevated", "critical"]);
+export type DesktopMemoryPressureLevel = typeof DesktopMemoryPressureLevel.Type;
+
+/** System memory as the desktop last read it, with the level derived from it. */
+export const DesktopMemoryPressure = Schema.Struct({
+  level: DesktopMemoryPressureLevel,
+  freeBytes: NonNegativeInt,
+  totalBytes: NonNegativeInt,
+  /** Working set of every Electron process of the app, guests included. */
+  appWorkingSetBytes: NonNegativeInt,
+  sampledAtUnixMs: NonNegativeInt,
+});
+export type DesktopMemoryPressure = typeof DesktopMemoryPressure.Type;
+
 export const DesktopHostSnapshot = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("desktopHost"),
@@ -268,6 +282,7 @@ export const DesktopHostSnapshot = Schema.Struct({
   power: DesktopHostPowerSnapshot,
   speedLimitPercent: Schema.OptionFromNullOr(Schema.Number),
   electronProcesses: Schema.Array(DesktopElectronProcessMetric),
+  memoryPressure: Schema.optionalKey(DesktopMemoryPressure),
 });
 export type DesktopHostSnapshot = typeof DesktopHostSnapshot.Type;
 

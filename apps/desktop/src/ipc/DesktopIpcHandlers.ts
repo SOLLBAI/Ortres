@@ -92,11 +92,14 @@ import {
   addCliCommandToPath,
 } from "./methods/cliCommand.ts";
 import { getUninstallPlan, runUninstall } from "./methods/uninstall.ts";
+import { getMemoryPressure, installMemoryPressureForwarding } from "./methods/memoryPressure.ts";
 
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
   yield* installNotificationBadge();
   yield* PreviewIpc.installPreviewEventForwarding();
+  yield* installMemoryPressureForwarding();
+  yield* ipc.handle(getMemoryPressure);
 
   yield* ipc.handle(AppActivationIpc.setReady);
   yield* ipc.handle(AppActivationIpc.complete);

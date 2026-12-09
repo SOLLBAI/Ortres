@@ -178,6 +178,8 @@ function makeTestInstance(input: MakeInstanceInput) {
     Layer.succeed(DesktopHostMonitor.DesktopHostMonitor, {
       latest: Effect.succeedNone,
       changes: Stream.empty,
+      latestMemoryPressure: Effect.succeedNone,
+      memoryPressure: Stream.empty,
       encoded: input.desktopHostStream ?? Stream.empty,
       handleControlForSource: () => Effect.void,
       removeControlSource: () => Effect.void,
