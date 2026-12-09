@@ -12,7 +12,7 @@ import {
   ListChecksIcon,
   MaximizeIcon,
   MoreHorizontalIcon,
-  StarIcon,
+  Pin as PinIcon,
   Trash2Icon,
   Undo2Icon,
   UsersIcon,
@@ -390,6 +390,7 @@ function AgentsWorkspaceLayout({
         status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
         groupId: null,
+        editable: group.ownerIsUser === true,
         sessions,
       };
     });
@@ -707,6 +708,43 @@ function AgentsWorkspaceLayout({
                     if (candidate !== undefined) void deleteAgent(candidate);
                   }
             }
+            onPinRow={
+              readOnly
+                ? undefined
+                : (row) => {
+                    if (row.kind === "group") {
+                      workspace.updateGroup(row.id, { favorite: !row.favorite });
+                    } else {
+                      workspace.updateAgent(row.id, { favorite: !row.favorite });
+                    }
+                  }
+            }
+            onOpenOverview={(row) => {
+              if (row.kind !== "group") return;
+              selectConversation({ kind: "group", id: row.id });
+              setOverviewPreference(true);
+              setOverviewTab("members");
+            }}
+            onEditTeam={
+              readOnly
+                ? undefined
+                : (row) => {
+                    if (row.kind !== "group") return;
+                    selectConversation({ kind: "group", id: row.id });
+                    setOverviewPreference(true);
+                    setOverviewTab("settings");
+                  }
+            }
+            onDissolveTeam={
+              readOnly
+                ? undefined
+                : (row) => {
+                    if (row.kind === "group") setDeleteTarget({ id: row.id, name: row.name });
+                  }
+            }
+            onRemoveFromTeam={
+              readOnly ? undefined : (id) => workspace.removeAgentFromTeam(id)
+            }
             readOnly={readOnly}
           />
         </div>
@@ -796,7 +834,7 @@ function AgentsWorkspaceLayout({
                     </h2>
                     <button
                       type="button"
-                      aria-label={favorite ? gt("Remove from favourites") : gt("Add to favourites")}
+                      aria-label={favorite ? gt("Unpin") : gt("Pin to top")}
                       aria-pressed={favorite}
                       disabled={readOnly}
                       className={cn(
@@ -805,7 +843,7 @@ function AgentsWorkspaceLayout({
                       )}
                       onClick={toggleFavorite}
                     >
-                      <StarIcon className="size-3.5" fill={favorite ? "currentColor" : "none"} />
+                      <PinIcon className="size-3.5" fill={favorite ? "currentColor" : "none"} />
                     </button>
                   </div>
                   <p className="truncate text-3xs text-muted-foreground">
