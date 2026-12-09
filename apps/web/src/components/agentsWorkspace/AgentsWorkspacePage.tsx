@@ -739,9 +739,7 @@ function AgentsWorkspaceLayout({
                     if (row.kind === "group") setDeleteTarget({ id: row.id, name: row.name });
                   }
             }
-            onRemoveFromTeam={
-              readOnly ? undefined : (id) => workspace.removeAgentFromTeam(id)
-            }
+            onRemoveFromTeam={readOnly ? undefined : (id) => workspace.removeAgentFromTeam(id)}
             readOnly={readOnly}
           />
         </div>
@@ -1080,11 +1078,7 @@ function AgentsWorkspaceLayout({
                             members: workingMembers(workspace.state, activeGroup),
                             onStop: (requestId) => void workspace.stopGroupRequest(requestId),
                             onOpen: openSession,
-                            onStopAll: () => {
-                              for (const member of workingMembers(workspace.state, activeGroup)) {
-                                void workspace.stopGroupRequest(member.requestId);
-                              }
-                            },
+                            onStopAll: () => workspace.stopTeam(activeGroup.id),
                           }
                         : undefined
                     }

@@ -13914,5 +13914,9 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "16cd30e7ce402614": "@{name} fick inte {task}: sessionen kunde inte starta. Dela ut den igen.",
+  "3f389fdfab354039": "Sessionen kunde inte starta.",
+  "2bba3cf170113d59": "Välj nedan för att bara stoppa @{name}: medlemmarna den redan lämnat arbete till fortsätter arbeta.",
+  "496653f87f8a0bbc": "Stoppa bara @{name}"
 }

@@ -13915,5 +13915,9 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "16cd30e7ce402614": "@{name} did not get {task}: its session could not start. Hand it out again.",
+  "3f389fdfab354039": "Its session could not start.",
+  "2bba3cf170113d59": "To stop only @{name}, pick it below: the members it already handed work to keep working.",
+  "496653f87f8a0bbc": "Stop only @{name}"
 }

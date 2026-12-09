@@ -13906,5 +13906,9 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "16cd30e7ce402614": "@{name} hat {task} nicht bekommen: die Sitzung konnte nicht starten. Gib die Aufgabe erneut aus.",
+  "3f389fdfab354039": "Die Sitzung konnte nicht starten.",
+  "2bba3cf170113d59": "Um nur @{name} zu stoppen, wähle es unten: Die Mitglieder, denen es bereits Arbeit übergeben hat, arbeiten weiter.",
+  "496653f87f8a0bbc": "Nur @{name} stoppen"
 }

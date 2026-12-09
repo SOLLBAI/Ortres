@@ -74,6 +74,31 @@ const EMPTY_LINKED_ENVIRONMENTS = new Map<EnvironmentId, string>();
  * earlier server pages on demand, so a long conversation neither renders nor downloads all of
  * its history at once.
  */
+/**
+ * The member the composer's Stop can end alone: whoever plain messages go to, or the manager.
+ * Stopping it leaves the members it already handed work to running.
+ */
+function stopOnlyTarget(
+  stoppable: ReadonlyArray<WorkingMember>,
+  leaderId: string | null,
+  onStop: ((requestId: string) => void) | undefined,
+): { readonly name: string; readonly onConfirm: () => void } | undefined {
+  if (onStop === undefined || stoppable.length < 2) return undefined;
+  const target =
+    stoppable.find((member) => member.agent.id === leaderId) ??
+    stoppable.find((member) => member.isManager);
+  if (target === undefined) return undefined;
+  const requestIds = stoppable
+    .filter((member) => member.agent.id === target.agent.id)
+    .map((member) => member.requestId);
+  return {
+    name: target.agent.name,
+    onConfirm: () => {
+      for (const requestId of requestIds) onStop(requestId);
+    },
+  };
+}
+
 export function TeamChat({
   members,
   leader,
@@ -913,6 +938,7 @@ export function TeamChat({
               count={stoppable.length}
               disabled={readOnly || working === undefined}
               onConfirm={() => working?.onStopAll()}
+              only={stopOnlyTarget(stoppable, leader?.id ?? null, working?.onStop)}
             />
           ) : (
             <Button

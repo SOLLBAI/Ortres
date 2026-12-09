@@ -1440,9 +1440,61 @@ function currentWorkText(
   );
   const title =
     running?.text ??
-    state.tasks.find((task) => task.agentId === agentId && task.status !== "failed")?.title ??
+    state.tasks
+      .filter(
+        (task) =>
+          task.agentId === agentId && (task.status === "queued" || task.status === "running"),
+      )
+      .at(-1)?.title ??
     "";
   return `"${taskHeadline(title)}"`;
+}
+
+/**
+ * A handed-out task whose session never started (the start was refused or failed) ends as failed
+ * with a note, so its member is not taken as busy with it forever and the manager can hand it out
+ * again.
+ */
+export function failUnstartedTask(
+  state: AgentsWorkspaceState,
+  input: { readonly taskId: string; readonly at: string; readonly newId: () => string },
+): AgentsWorkspaceState {
+  const task = state.tasks.find((candidate) => candidate.id === input.taskId);
+  if (task === undefined || task.status !== "queued") return state;
+  const started = (state.groupRequests ?? []).some(
+    (request) => request.handoffTaskId === task.id && request.status === "running",
+  );
+  if (started) return state;
+  const agent = state.agents.find((candidate) => candidate.id === task.agentId);
+  const groupId = agent?.groupId ?? null;
+  const note: WorkspaceMessage = {
+    id: input.newId(),
+    role: "system",
+    text: msg("@{name} did not get {task}: its session could not start. Hand it out again.", {
+      name: agent?.name ?? "",
+      task: `"${taskHeadline(task.title)}"`,
+    }),
+    at: input.at,
+    visibility: "group",
+  };
+  return {
+    ...state,
+    tasks: state.tasks.map((candidate) =>
+      candidate.id === task.id
+        ? {
+            ...candidate,
+            status: "failed" as const,
+            finishedAt: input.at,
+            result: msg("Its session could not start."),
+          }
+        : candidate,
+    ),
+    messages:
+      groupId === null
+        ? state.messages
+        : { ...state.messages, [groupId]: [...(state.messages[groupId] ?? []), note] },
+    updatedAt: input.at,
+  };
 }
 
 /**

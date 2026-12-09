@@ -22,10 +22,13 @@ export function StopAllButton({
   count,
   disabled,
   onConfirm,
+  only,
 }: {
   count: number;
   disabled: boolean;
   onConfirm: () => void;
+  /** Stops just this member (the one plain messages go to); the others keep working. */
+  only?: { readonly name: string; readonly onConfirm: () => void } | undefined;
 }) {
   const gt = useGT();
   const [confirming, setConfirming] = useState(false);
@@ -66,12 +69,32 @@ export function StopAllButton({
                 Every member that is working now stops, the manager too. What they already wrote
                 stays in the chat.
               </T>
+              {only === undefined ? null : (
+                <>
+                  {" "}
+                  {gt(
+                    "To stop only @{name}, pick it below: the members it already handed work to keep working.",
+                    { name: only.name },
+                  )}
+                </>
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>
               <T>Keep working</T>
             </AlertDialogClose>
+            {only === undefined ? null : (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setConfirming(false);
+                  only.onConfirm();
+                }}
+              >
+                {gt("Stop only @{name}", { name: only.name })}
+              </Button>
+            )}
             <Button
               variant="destructive"
               onClick={() => {
