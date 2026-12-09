@@ -1,5 +1,4 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { TEAM_SESSION_THREAD_TAG } from "./agentsWorkspace/teamSessionTag";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
@@ -25,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 import {
+  isListedSidebarThreadShell,
   type ContextMenuItem,
   type EnvironmentId,
   type OrchestrationV2ThreadShell,
@@ -649,9 +649,9 @@ export function filterSidebarV2VisibleThreads<
 ): T[] {
   return threads.filter(
     (thread) =>
-      thread.archivedAt === null &&
-      // Team members' sessions are watched from the Agents page, not listed with chats.
-      !(thread.tags?.includes(TEAM_SESSION_THREAD_TAG) ?? false) &&
+      // Team members' sessions are watched from the Agents page, not listed with chats; the
+      // server counts and pages use the same predicate.
+      isListedSidebarThreadShell(thread) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,
