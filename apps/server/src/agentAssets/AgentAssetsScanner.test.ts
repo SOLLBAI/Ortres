@@ -100,7 +100,7 @@ describe("scanAgentAssets", () => {
       ["alpha", "Alpha"],
       ["beta", "Beta"],
     ]);
-    expect(result.skills.every((skill) => skill.source === "M3 Code library")).toBe(true);
+    expect(result.skills.every((skill) => skill.source === "Ortres library")).toBe(true);
     expect(result.skills.find((skill) => skill.slug === "alpha")?.description).toBe("First skill");
     expect(result.skills.find((skill) => skill.slug === "beta")?.description).toBeNull();
     expect(result.scannedPaths).toEqual([NodePath.join(library, "skills")]);

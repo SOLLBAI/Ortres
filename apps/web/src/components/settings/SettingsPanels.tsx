@@ -2457,7 +2457,7 @@ export function MaintenanceSettingsPanel() {
           settingKeys={["enableAgentHistoryImport"]}
           {...setting("agent-history-import")}
           description={gt(
-            "Read Claude Code, Codex, and Pi transcripts on this machine to offer projects and threads to import. When off, M3 Code only manages threads created here.",
+            "Read Claude Code, Codex, and Pi transcripts on this machine to offer projects and threads to import. When off, Ortres only manages threads created here.",
           )}
           control={
             <ScopedSwitch
@@ -2678,7 +2678,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt("Notices for dependencies, assets, and optional tools used by M3 Code.")}
+          description={gt("Notices for dependencies, assets, and optional tools used by Ortres.")}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

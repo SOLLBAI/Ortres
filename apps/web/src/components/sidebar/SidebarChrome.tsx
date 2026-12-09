@@ -46,6 +46,8 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
+import { OrtresMark } from "../OrtresMark";
+import { OrtresWordmark } from "../OrtresWordmark";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -192,16 +194,16 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-center">
-      <span
-        className={cn(
-          "truncate text-base font-semibold tracking-tight",
-          onBackdrop ? "text-white/85" : "text-foreground",
-        )}
-      >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
-        {"Ortres"}
-      </span>
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <OrtresMark className="size-6 shrink-0" aria-hidden />
+      <OrtresWordmark
+        className="h-5 w-auto shrink-0"
+        tone={onBackdrop ? "chrome" : "auto"}
+        glow={false}
+        aria-hidden
+      />
+      {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
+      <span className="sr-only">{"Ortres"}</span>
     </span>
   );
 }

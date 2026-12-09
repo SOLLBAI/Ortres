@@ -525,9 +525,9 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect("identifies codex exec as M3 Code", () =>
+  it.effect("identifies codex exec as Ortres", () =>
     withFakeCodexEnv(
-      { output: JSON.stringify({ title: "Live title" }), requireOriginator: "M3 Code" },
+      { output: JSON.stringify({ title: "Live title" }), requireOriginator: "Ortres" },
       (textGeneration) =>
         Effect.gen(function* () {
           const result = yield* textGeneration.generateThreadTitle({

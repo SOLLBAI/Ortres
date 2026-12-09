@@ -693,7 +693,7 @@ const make = Effect.gen(function* () {
       const stopped = yield* stopManagedProcess(input.kind, binaryPath);
       message = stopped
         ? `Stopped ${adapter.displayName}.`
-        : `${adapter.displayName} is running externally (not started by M3 Code): stop it from its own service manager.`;
+        : `${adapter.displayName} is running externally (not started by Ortres): stop it from its own service manager.`;
     } else if (input.action === "restart") {
       yield* stopManagedProcess(input.kind, binaryPath);
       yield* startManagedProcess(adapter, binaryPath, launchConfig);

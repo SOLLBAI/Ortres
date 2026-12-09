@@ -247,6 +247,83 @@ it("switches the deputy's mode from under the composer", async () => {
   expect(onChange).toHaveBeenCalledWith("ask");
 });
 
+it("puts the project picker right after the manager-mode switch", async () => {
+  const deputy = createAgent({ name: "Lead", role: "Deputy" });
+  const onSelectProject = vi.fn();
+  const choices = [
+    { key: "nexus", title: "Nexus", subtitle: "/work/nexus" },
+    { key: "ortres", title: "Ortres", subtitle: "/work/ortres" },
+  ];
+  await using screen = await render(
+    <TeamChat
+      members={[deputy]}
+      leader={deputy}
+      messages={[]}
+      onSendMessage={() => {}}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+      deputyMode={{ value: "decide", onChange: () => {} }}
+      projectChoices={choices}
+      selectedProjectKey="nexus"
+      onSelectProject={onSelectProject}
+    />,
+  );
+
+  const managerMode = screen.getByRole("button", { name: "Manager mode: Decide and report" });
+  const picker = screen.getByRole("button", { name: "Change project" });
+  expect(managerMode.element().compareDocumentPosition(picker.element())).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  expect(picker.element().textContent).toContain("Nexus");
+
+  await userEvent.click(picker);
+  await userEvent.click(page.getByRole("menuitem", { name: /Ortres/ }));
+  expect(onSelectProject).toHaveBeenCalledWith("ortres");
+});
+
+it("keeps the project picker in the footer without a manager-mode switch", async () => {
+  const lead = createAgent({ name: "Lead" });
+  const choices = [
+    { key: "nexus", title: "Nexus", subtitle: "/work/nexus" },
+    { key: "ortres", title: "Ortres", subtitle: "/work/ortres" },
+  ];
+  await using screen = await render(
+    <TeamChat
+      members={[lead]}
+      leader={lead}
+      messages={[]}
+      onSendMessage={() => {}}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+      projectChoices={choices}
+      selectedProjectKey="nexus"
+      onSelectProject={() => {}}
+    />,
+  );
+
+  expect(screen.container.textContent).not.toContain("Decide and report");
+  await expect.element(screen.getByRole("button", { name: "Change project" })).toBeVisible();
+});
+
+it("hides the project picker when there is only one project", async () => {
+  const lead = createAgent({ name: "Lead" });
+  await using screen = await render(
+    <TeamChat
+      members={[lead]}
+      leader={lead}
+      messages={[]}
+      onSendMessage={() => {}}
+      onOpenTasks={() => {}}
+      onOpenAgent={() => {}}
+      projectChoices={[{ key: "nexus", title: "Nexus", subtitle: "/work/nexus" }]}
+      selectedProjectKey="nexus"
+      onSelectProject={() => {}}
+    />,
+  );
+
+  expect(screen.container.querySelector('[aria-label="Change project"]')).toBeNull();
+});
+
 it("shows no mode switch for a team without a deputy mode", async () => {
   const lead = createAgent({ name: "Lead" });
   await using screen = await render(
