@@ -1,5 +1,5 @@
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
-import { TEAM_SESSION_THREAD_TAG } from "./agentsWorkspace/teamSessionTag";
+import { isChatSidebarThread } from "./chatSidebarThread";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
@@ -649,9 +649,7 @@ export function filterSidebarV2VisibleThreads<
 ): T[] {
   return threads.filter(
     (thread) =>
-      thread.archivedAt === null &&
-      // Team members' sessions are watched from the Agents page, not listed with chats.
-      !(thread.tags?.includes(TEAM_SESSION_THREAD_TAG) ?? false) &&
+      isChatSidebarThread(thread) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,
