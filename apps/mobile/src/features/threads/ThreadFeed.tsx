@@ -1818,7 +1818,7 @@ function ThreadAutomationMessageRow(props: {
   );
 }
 
-/** Leads with why M3 Code compacted, when it did so without being asked. */
+/** Leads with why Ortres compacted, when it did so without being asked. */
 function compactionLabel(
   label: string,
   title: string | undefined,
@@ -2377,7 +2377,7 @@ function renderFeedEntry(
         >
           {presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
-              {m(msg("Sent by M3 Code"))}
+              {m(msg("Sent by Ortres"))}
             </Text>
           ) : null}
           {presentation.guestName !== undefined ? (

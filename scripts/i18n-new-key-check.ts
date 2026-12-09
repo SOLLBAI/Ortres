@@ -129,7 +129,22 @@ if (baseCatalog.status !== 0) {
 }
 const base: Record<string, unknown> = JSON.parse(baseCatalog.stdout);
 const source = readJson(NodePath.join(catalogDir, "en.json"));
-const newKeys = Object.keys(source).filter((key) => !Object.hasOwn(base, key));
+// The app was renamed from M3 Code to Ortres. A string that only changed the product name is
+// not new copy, so it keeps whatever translation status it had at the base.
+const baseTexts = new Set(Object.values(base).map((value) => JSON.stringify(value)));
+const beforeRename = (value: unknown) => {
+  const text = JSON.stringify(value).replaceAll("Ortres Plugins", "M3 Plugins");
+  return [
+    text.replaceAll("Ortres", "M3 Code"),
+    text
+      .replace(/\b(an|An) Ortres/g, (_, article: string) => `${article[0]} M3 Code`)
+      .replaceAll("Ortres", "M3 Code"),
+  ];
+};
+const renamedOnly = (value: unknown) => beforeRename(value).some((text) => baseTexts.has(text));
+const newKeys = Object.keys(source).filter(
+  (key) => !Object.hasOwn(base, key) && !renamedOnly(source[key]),
+);
 
 const problems: string[] = [];
 for (const locale of locales) {

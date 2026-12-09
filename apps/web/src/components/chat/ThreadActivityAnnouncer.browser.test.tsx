@@ -129,9 +129,9 @@ describe("ThreadActivityAnnouncer", () => {
 
     expect(heard).toEqual([
       ["Working", ""],
-      ["Working", "M3 Code: Checking the repo"],
-      ["Needs approval", "M3 Code: Checking the repo"],
-      ["Needs approval", "M3 Code: Checking the repo"],
+      ["Working", "Ortres: Checking the repo"],
+      ["Needs approval", "Ortres: Checking the repo"],
+      ["Needs approval", "Ortres: Checking the repo"],
       ["Needs approval", "Running rg"],
     ]);
   });
@@ -151,7 +151,7 @@ describe("ThreadActivityAnnouncer", () => {
       }),
     );
 
-    await expect.element(detail).toHaveTextContent("M3 Code: Checking the repo. Needs approval");
+    await expect.element(detail).toHaveTextContent("Ortres: Checking the repo. Needs approval");
     await expect.element(status).toHaveTextContent("Working");
   });
 });

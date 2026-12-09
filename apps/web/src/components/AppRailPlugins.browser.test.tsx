@@ -31,10 +31,10 @@ describe("Plugins in the app rail", () => {
     const plugins = nav.getByRole("button", { name: "Plugins" });
     await expect.element(plugins).toBeInTheDocument();
     // The old floating pill carried its own label; nothing fixed remains outside the rail.
-    expect(screen.container.querySelector('button[aria-label="M3 Plugins"]')).toBeNull();
+    expect(screen.container.querySelector('button[aria-label="Ortres Plugins"]')).toBeNull();
 
     await userEvent.click(plugins.element());
-    await expect.element(page.getByRole("dialog", { name: "M3 Plugins" })).toBeInTheDocument();
+    await expect.element(page.getByRole("dialog", { name: "Ortres Plugins" })).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
 });

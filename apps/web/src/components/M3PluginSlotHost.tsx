@@ -495,7 +495,7 @@ export function M3PluginSlotHost() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={gt("M3 Plugins")}
+          aria-label={gt("Ortres Plugins")}
           style={{
             position: "fixed",
             inset: 0,
@@ -525,7 +525,7 @@ export function M3PluginSlotHost() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
                 <h2 style={{ fontSize: 15, fontWeight: 600, margin: 0 }}>
-                  <T>M3 Plugins</T>
+                  <T>Ortres Plugins</T>
                 </h2>
                 <p style={{ fontSize: 11, opacity: 0.7, margin: "2px 0 0" }}>
                   <T>

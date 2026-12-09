@@ -59,7 +59,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
             : null;
         const broken =
           version === null
-            ? `M3 Code could not determine the ${flavor.displayName} version. Update ${flavor.displayName} and try again.`
+            ? `Ortres could not determine the ${flavor.displayName} version. Update ${flavor.displayName} and try again.`
             : brokenVersionDetail({
                 name: flavor.displayName,
                 version,
