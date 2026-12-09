@@ -15,7 +15,8 @@ import type { ReactNode } from "react";
 import { isChatPathname } from "../customSchemePages";
 import { usePullRequestsSupported } from "../state/environments";
 import { useVisibleThreadShells } from "../state/entities";
-import { resolveSettledThreadTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { useUiStateStore } from "../uiStateStore";
+import { resolveLastVisitedChatThread } from "./chatSidebarThread";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { openM3PluginsManager, useM3PluginsState } from "./m3PluginsStore";
@@ -80,19 +81,13 @@ export function AppRail() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const pullRequestsSupported = usePullRequestsSupported();
   const threads = useVisibleThreadShells();
+  const lastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const { activeCount: pluginCount } = useM3PluginsState();
 
   const threadsActive = isChatPathname(pathname);
 
   const openLastThread = () => {
-    const sorted = [...threads]
-      .map((thread) => ({
-        thread,
-        ms: Date.parse(resolveSettledThreadTimestamp(thread) ?? "0"),
-      }))
-      .filter((entry) => Number.isFinite(entry.ms))
-      .toSorted((a, b) => b.ms - a.ms);
-    const last = sorted[0]?.thread;
+    const last = resolveLastVisitedChatThread(threads, lastVisitedAtById);
     if (last) {
       void navigate({
         to: "/$environmentId/$threadId",
