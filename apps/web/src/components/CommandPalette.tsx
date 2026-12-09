@@ -87,6 +87,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  PuzzleIcon,
   RotateCwIcon,
   SquarePenIcon,
   StoreIcon,
@@ -95,6 +96,7 @@ import {
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { openM3PluginsManager } from "./m3PluginsStore";
 import { applyAgentProfileToDraft } from "./chat/agentProfileDraft";
 import { selectableAgentProfiles } from "./chat/agentProfiles.logic";
 import { useAgentProfiles } from "./chat/useAgentProfiles";
@@ -2004,6 +2006,17 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
+  actionItems.push({
+    kind: "action",
+    value: "action:plugins",
+    searchTerms: ["plugins", "extensions", "add-ons", "manage plugins"],
+    title: gt("Manage plugins"),
+    icon: <PuzzleIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      openM3PluginsManager();
+    },
+  });
+
   // Every group, so an archived project's thread still opens its own settings.
   const currentProjectGroup =
     (contextualProjectRef
@@ -2110,7 +2123,7 @@ function OpenCommandPaletteDialog(props: {
       ...(item.searchTerms ?? []),
     ].flatMap((term) => [messages(term), decodeMsg(term)]),
     title: messages(item.title),
-    description: gt("Settings · {section}", {
+    description: gt("Settings Â· {section}", {
       section: messages(SETTINGS_SECTION_LABELS[item.to]),
     }),
     ...(item.secondary ? { secondary: true } : {}),
@@ -3187,7 +3200,7 @@ function OpenCommandPaletteDialog(props: {
     // In the footer, so the list keeps its height while message results may
     // still arrive below it.
     <span className="text-muted-foreground text-xs">
-      <T>Searching messages…</T>
+      <T>Searching messagesâ€¦</T>
     </span>
   ) : null;
 
@@ -3302,7 +3315,7 @@ function OpenCommandPaletteDialog(props: {
                     ),
                   }
                 : isThreadSearchPending
-                  ? { emptyStateMessage: gt("Searching thread messages…") }
+                  ? { emptyStateMessage: gt("Searching thread messagesâ€¦") }
                   : isThreadSearchFailed
                     ? { emptyStateMessage: gt("Couldn't search thread messages.") }
                     : {})}
