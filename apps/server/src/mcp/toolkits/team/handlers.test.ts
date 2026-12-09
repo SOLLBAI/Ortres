@@ -334,6 +334,18 @@ describe("team MCP tools", () => {
     }),
   );
 
+  it.effect("team_handoff tells the manager the task went out now", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const result = yield* harness.call("team_handoff", {
+        tasks: [{ to: "Worker", task: "Do the work." }],
+      });
+      expect(result.message).toContain("Sent to Worker; they are working on it now.");
+      expect(result.message).toContain("End your turn");
+      expect(result.message).not.toContain("when your turn ends");
+    }),
+  );
+
   it.effect("team_queue_add refuses a member who is not the manager", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

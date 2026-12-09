@@ -965,6 +965,9 @@ export interface SessionTurnView {
   }>;
   /** Tool calls are read for the team_handoff calls of the run. */
   readonly turnItems?: ReadonlyArray<{
+    /** Stable id of the provider item, so a hand-off is dispatched exactly once. */
+    readonly id?: string;
+    readonly ordinal?: number;
     readonly runId: string | null;
     readonly type: string;
     readonly status?: string;
@@ -1063,8 +1066,8 @@ const TOOL_ITEMS = new Set([
 
 /**
  * Whether the run kept working after handing out tasks: another tool call after an accepted
- * team_handoff, other than queueing the rest or team_silent. Hand-offs go out only when the turn
- * ends, so a manager that goes on re-reading and handing out again never sends anything.
+ * team_handoff, other than queueing the rest or team_silent. Its tasks are already sent, so a
+ * manager that goes on re-reading and handing out again can be stopped without losing them.
  */
 function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
   let handedOut = false;
@@ -1129,7 +1132,7 @@ function runIsSilent(view: SessionTurnView, runId: string): boolean {
 // call ends the turn; the server holds its answer meanwhile.
 const SILENT_LOOP = 1;
 // From another run: a manager handed out five issues, then read all six again and handed them
-// out again, four times in 16 minutes; nothing went out, since hand-offs wait for the turn's end.
+// out again, four times in 16 minutes; the first batch had already gone out, the rest was refused.
 
 const asHandoff = (value: unknown): ReadonlyArray<TeamHandoff> => {
   const entry = value as { readonly to?: unknown; readonly task?: unknown } | null;
@@ -1138,27 +1141,73 @@ const asHandoff = (value: unknown): ReadonlyArray<TeamHandoff> => {
     : [];
 };
 
+/** One team_handoff call of a run, with the item key that tells it apart from the others. */
+export interface HandoffCall {
+  readonly key: string;
+  readonly status: string | undefined;
+  readonly handoffs: ReadonlyArray<TeamHandoff>;
+}
+
+function handoffCallsForRun(view: SessionTurnView, runId: string): ReadonlyArray<HandoffCall> {
+  return (view.turnItems ?? []).flatMap((item) => {
+    if (item.runId !== runId || item.type !== "dynamic_tool") return [];
+    if (!HANDOFF_TOOL.test(item.toolName ?? "")) return [];
+    const input = item.input as { readonly tasks?: unknown } | null;
+    const handoffs = Array.isArray(input?.tasks)
+      ? input.tasks.flatMap(asHandoff)
+      : asHandoff(input);
+    if (handoffs.length === 0) return [];
+    // Older projections have no item id; the ordinal still tells one call from the next.
+    const key =
+      item.id ?? `${runId}:${item.ordinal ?? 0}:${handoffs.map((next) => next.to).join(",")}`;
+    return [{ key, status: item.status, handoffs }];
+  });
+}
+
+/** Every team_handoff call of the run that answers `turnMessageId`, completed or not. */
+export function handoffCalls(
+  view: SessionTurnView,
+  turnMessageId: string,
+): ReadonlyArray<HandoffCall> {
+  const run = answeringRun(view, turnMessageId);
+  return run === undefined ? [] : handoffCallsForRun(view, run.id);
+}
+
+/** The accepted hand-offs of a call list that have not been sent yet. */
+export function undispatchedHandoffs(
+  calls: ReadonlyArray<HandoffCall>,
+  dispatched: ReadonlySet<string>,
+): ReadonlyArray<TeamHandoff> {
+  return calls
+    .filter((call) => call.status !== "failed" && !dispatched.has(call.key))
+    .flatMap((call) => call.handoffs);
+}
+
+/** The refused hand-offs of a call list whose notice has not been posted yet. */
+export function undispatchedRefused(
+  calls: ReadonlyArray<HandoffCall>,
+  dispatched: ReadonlySet<string>,
+): ReadonlyArray<TeamHandoff> {
+  return calls
+    .filter((call) => call.status === "failed" && !dispatched.has(call.key))
+    .flatMap((call) => call.handoffs);
+}
+
 /**
  * The tasks a run handed out with team_handoff, in order: each call's `tasks`, or the single
  * `to`/`task` of a session that still has the older tool. A call the server refused is skipped.
  */
 function runHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
-  return (view.turnItems ?? []).flatMap((item) => {
-    if (item.runId !== runId || item.type !== "dynamic_tool" || item.status === "failed") return [];
-    if (!HANDOFF_TOOL.test(item.toolName ?? "")) return [];
-    const input = item.input as { readonly tasks?: unknown } | null;
-    return Array.isArray(input?.tasks) ? input.tasks.flatMap(asHandoff) : asHandoff(input);
-  });
+  return handoffCallsForRun(view, runId)
+    .filter((call) => call.status !== "failed")
+    .flatMap((call) => call.handoffs);
 }
 
 /** The tasks of the run's team_handoff calls that the server refused. */
 function runRefusedHandoffs(view: SessionTurnView, runId: string): ReadonlyArray<TeamHandoff> {
-  return (view.turnItems ?? []).flatMap((item) => {
-    if (item.runId !== runId || item.type !== "dynamic_tool" || item.status !== "failed") return [];
-    if (!HANDOFF_TOOL.test(item.toolName ?? "")) return [];
-    const input = item.input as { readonly tasks?: unknown } | null;
-    return Array.isArray(input?.tasks) ? input.tasks.flatMap(asHandoff) : asHandoff(input);
-  });
+  return handoffCallsForRun(view, runId)
+    .filter((call) => call.status === "failed")
+    .flatMap((call) => call.handoffs);
 }
 
 // A fenced block the team acts on: hand-offs (tasks) and workflows (mermaid).
@@ -1737,6 +1786,179 @@ export function settleGroupRequest(
         : candidate,
     ),
     updatedAt: input.at,
+  };
+}
+
+/**
+ * Hands out team_handoff calls as soon as their tool items complete, without waiting for the
+ * caller's turn to end. Updates the request's dispatched keys so the turn-end settle skips them,
+ * and returns the tasks the caller must start with `sendGroupRequest`.
+ */
+export function dispatchEarlyHandoffs(
+  state: AgentsWorkspaceState,
+  input: {
+    readonly requestId: string;
+    readonly accepted: ReadonlyArray<HandoffCall>;
+    readonly refused: ReadonlyArray<HandoffCall>;
+    readonly at: string;
+    readonly newId: () => string;
+  },
+): { readonly state: AgentsWorkspaceState; readonly tasks: ReadonlyArray<WorkspaceTask> } {
+  const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
+  if (request === undefined || request.status !== "running") return { state, tasks: [] };
+  const sent = new Set(request.dispatchedHandoffs ?? []);
+  const accepted = input.accepted.filter(
+    (call) => call.status === "completed" && !sent.has(call.key),
+  );
+  const refused = input.refused.filter((call) => call.status === "failed" && !sent.has(call.key));
+  if (accepted.length === 0 && refused.length === 0) return { state, tasks: [] };
+  const group = state.groups.find((candidate) => candidate.id === request.groupId);
+  if (group === undefined || isGroupDeleted(group)) return { state, tasks: [] };
+  const others = state.agents.filter(
+    (member) => member.groupId === group.id && member.id !== request.agentId,
+  );
+  const above = new Set(chainAbove(state, request.handoffTaskId).map((member) => member.id));
+  const reachable = others.filter(
+    (member) => above.has(member.id) || mayHandTo(group, request.agentId, member.id, state.edges),
+  );
+  const reachableIds = new Set(reachable.map((member) => member.id));
+  const handoffs = accepted.flatMap((call) => call.handoffs);
+  // One task per member per turn, as at the turn's end: the next hand-off waits for its reply.
+  const asked = taskAssignments("", others, handoffs);
+  const firstFor = new Set<string>();
+  const wanted = asked.filter((assignment) => {
+    if (firstFor.has(assignment.agentId)) return false;
+    firstFor.add(assignment.agentId);
+    return true;
+  });
+  const nameOf = (agentId: string) => others.find((member) => member.id === agentId)!.name;
+  const doubled = [
+    ...new Set(asked.filter((a) => !wanted.includes(a)).map((a) => nameOf(a.agentId))),
+  ];
+  const unknown = unknownTaskNames("", others, handoffs);
+  const unlinked = [
+    ...new Set(wanted.filter((a) => !reachableIds.has(a.agentId)).map((a) => nameOf(a.agentId))),
+  ];
+  const busy = wanted.filter(
+    (a) => reachableIds.has(a.agentId) && isWorkingMember(state, a.agentId),
+  );
+  const depth = (request.depth ?? 0) + 1;
+  const limit = managerSettings(group).handoffLimit;
+  const tooDeep = wanted.length > 0 && depth > limit;
+  const sender = state.agents.find((candidate) => candidate.id === request.agentId);
+  const note = (text: string): WorkspaceMessage => ({
+    id: input.newId(),
+    role: "system",
+    text,
+    at: input.at,
+    visibility: "group",
+  });
+  const refusedNames = [
+    ...new Set(
+      refused
+        .flatMap((call) => call.handoffs)
+        .map((handoff) => `@${handoff.to.trim().replace(/^@/, "")}`),
+    ),
+  ];
+  const notes: ReadonlyArray<WorkspaceMessage> = [
+    ...(refusedNames.length === 0
+      ? []
+      : [
+          note(
+            msg(
+              "Not handed out: the team refused @{from}'s hand-off to {names}, so they did not get it.",
+              { from: sender?.name ?? "", names: refusedNames.join(", ") },
+            ),
+          ),
+        ]),
+    ...(unknown.length === 0
+      ? []
+      : [
+          note(
+            msg("Not handed out: no team member is named {names}.", {
+              names: unknown.map((name) => `@${name}`).join(", "),
+            }),
+          ),
+        ]),
+    ...(unlinked.length === 0 || tooDeep
+      ? []
+      : [
+          note(
+            msg("Not handed out: @{from} is not linked to {names} in the team workflow.", {
+              from: sender?.name ?? "",
+              names: unlinked.map((name) => `@${name}`).join(", "),
+            }),
+          ),
+        ]),
+    ...(doubled.length === 0
+      ? []
+      : [
+          note(
+            msg(
+              "Not handed out: {names} already got a task in this reply. Hand out one task per member; queue the rest, or hand them out as members report back.",
+              { names: doubled.map((name) => `@${name}`).join(", ") },
+            ),
+          ),
+        ]),
+    ...busy.map((assignment) =>
+      note(
+        msg(
+          "Not handed out: @{name} is still working on {task}. Wait for its answer, then hand it out again, or queue the work with team_queue_add.",
+          { name: nameOf(assignment.agentId), task: currentWorkText(state, assignment.agentId) },
+        ),
+      ),
+    ),
+    ...(tooDeep
+      ? [
+          note(
+            msg(
+              "Stopped handing out: this request already went through {count} hand-offs. Reply in the chat to continue.",
+              { count: limit },
+            ),
+          ),
+        ]
+      : []),
+  ];
+  const assigned: ReadonlyArray<WorkspaceTask> = tooDeep
+    ? []
+    : wanted
+        .filter((a) => reachableIds.has(a.agentId) && !busy.includes(a))
+        .map((assignment) => ({
+          id: input.newId(),
+          agentId: assignment.agentId,
+          title: assignment.title,
+          status: "queued" as const,
+          progress: 0,
+          startedAt: input.at,
+          finishedAt: null,
+          result: "",
+          assignedBy: request.agentId,
+          depth,
+          ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
+        }));
+  return {
+    state: {
+      ...state,
+      tasks: [...state.tasks, ...assigned],
+      messages: {
+        ...state.messages,
+        [request.groupId]: [...(state.messages[request.groupId] ?? []), ...notes],
+      },
+      groupRequests: (state.groupRequests ?? []).map((candidate) =>
+        candidate.id === request.id
+          ? {
+              ...candidate,
+              dispatchedHandoffs: [
+                ...sent,
+                ...accepted.map((call) => call.key),
+                ...refused.map((call) => call.key),
+              ],
+            }
+          : candidate,
+      ),
+      updatedAt: input.at,
+    },
+    tasks: assigned,
   };
 }
 

@@ -684,8 +684,8 @@ interface RunningRequest {
 
 /**
  * Why a hand-off from this member's running team-chat turn would not be sent, or null when it
- * would. The team chat refuses hand-offs past the team's hand-off limit when the turn ends; saying
- * so here keeps the manager from telling the user work was handed out when none was.
+ * would. The team chat refuses hand-offs past the team's hand-off limit when the call completes;
+ * saying so here keeps the manager from telling the user work was handed out when none was.
  */
 /** Member states that mean work is still underway, so the workflow must stay as it is. */
 const WORKING_MEMBER_STATUSES: ReadonlySet<TeamMemberStatus> = new Set([

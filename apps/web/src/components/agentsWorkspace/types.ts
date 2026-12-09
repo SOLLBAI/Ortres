@@ -271,6 +271,8 @@ export interface WorkspaceGroupRequest {
   readonly triedModels?: ReadonlyArray<string>;
   /** The user pressed Stop: the run ends as stopped, without continuing or a take-over. */
   readonly stopRequested?: boolean;
+  /** team_handoff tool items already dispatched early, by item key (see dispatchEarlyHandoffs). */
+  readonly dispatchedHandoffs?: ReadonlyArray<string>;
   /** This turn took over a stopped member's work and should hand it on, not do it. */
   readonly takeover?: boolean;
   /** The provider failure that last stopped it (see failureKey), to tell one that repeats. */
