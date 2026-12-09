@@ -23,16 +23,26 @@ const mock = vi.hoisted(() => {
     updateMetadata: vi.fn(),
     createWorktree: vi.fn(),
     removeWorktree: vi.fn(),
+    otherCommand: vi.fn(),
+    claimTeamWorkspaceRequest: vi.fn(),
   };
 });
 
-vi.mock("~/state/server", () => ({
-  serverEnvironment: {
-    getTeamWorkspace: "getTeamWorkspace",
-    saveTeamWorkspace: "saveTeamWorkspace",
-  },
-}));
-vi.mock("~/state/threads", () => ({
+vi.mock("~/state/server", async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  const allowed = Atom.make(true);
+  return {
+    ...(await importOriginal<typeof import("~/state/server")>()),
+    serverEnvironment: {
+      getTeamWorkspace: "getTeamWorkspace",
+      saveTeamWorkspace: { name: "saveTeamWorkspace", permissionAtom: () => allowed },
+      claimTeamWorkspaceRequest: "claimTeamWorkspaceRequest",
+      releaseTeamWorkspaceRequest: "releaseTeamWorkspaceRequest",
+    },
+  };
+});
+vi.mock("~/state/threads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/threads")>()),
   threadEnvironment: {
     startTurn: "startTurn",
     setTag: "setTag",
@@ -43,14 +53,17 @@ vi.mock("~/state/threads", () => ({
     updateMetadata: "updateMetadata",
   },
 }));
-vi.mock("~/state/vcs", () => ({
+vi.mock("~/state/vcs", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/vcs")>()),
   vcsEnvironment: {
     createWorktree: "createWorktree",
     removeWorktree: "removeWorktree",
   },
 }));
 vi.mock("~/state/use-atom-command", () => ({
-  useAtomCommand: (command: keyof typeof mock) => mock[command],
+  useAtomCommand: (command: string | { name: string } | undefined) =>
+    mock[(typeof command === "string" ? command : command?.name) as keyof typeof mock] ??
+    mock.otherCommand,
 }));
 vi.mock("~/state/use-orchestration-command", () => ({
   useOrchestrationCommand: (command: keyof typeof mock) => mock[command],
@@ -144,6 +157,7 @@ it("a reload dispatches a queued task after the server copy and Git status load"
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace("Task from local", AT)));
   mock.getTeamWorkspace.mockReturnValue(mock.serverLoad);
   mock.saveTeamWorkspace.mockResolvedValue({ _tag: "Success", value: {} });
+  mock.claimTeamWorkspaceRequest.mockResolvedValue({ _tag: "Success", value: { claimed: true } });
   for (const name of [
     "startTurn",
     "setTag",
@@ -154,6 +168,7 @@ it("a reload dispatches a queued task after the server copy and Git status load"
     "updateMetadata",
     "createWorktree",
     "removeWorktree",
+    "otherCommand",
   ] as const) {
     mock[name].mockResolvedValue({ _tag: "Success", value: {} });
   }
@@ -192,4 +207,33 @@ it("a reload dispatches a queued task after the server copy and Git status load"
   expect(input.input.message.text).toContain("Task from server");
   expect(input.input.message.text).not.toContain("Task from local");
   expect(input.input.bootstrap?.prepareWorktree?.requireWorktree).toBe(true);
+});
+
+it("a reload with unsaved local edits restores them from the migrated browser copy", async () => {
+  const key = "nexus.agents-workspace.v1:project-2";
+  window.localStorage.setItem(key, JSON.stringify(workspace("Task from local", LATER)));
+  window.localStorage.setItem(`${key}:pending`, "1");
+  mock.startTurn.mockClear();
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: { state: JSON.stringify(workspace("Task from server", AT)), olderMessages: [] },
+  });
+
+  function Probe() {
+    useAgentsWorkspace({
+      environmentId: "env",
+      projectId: "project-2",
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    return null;
+  }
+
+  await using _screen = await render(<Probe />);
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
+  const input = mock.startTurn.mock.calls[0]?.[0] as { input: { message: { text: string } } };
+  expect(input.input.message.text).toContain("Task from local");
+  // The copy moved to IndexedDB, so localStorage keeps only the pending flag.
+  expect(window.localStorage.getItem(key)).toBeNull();
 });

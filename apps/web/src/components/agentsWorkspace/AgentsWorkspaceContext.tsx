@@ -92,6 +92,7 @@ export function AgentsWorkspaceProvider({
     gitStatusResolved: gitStatus.data !== null || gitStatus.failure !== null,
     canCompact,
     providers,
+    openConversationId: requestedConversation?.id ?? null,
   });
   const marketplace = useMarketplaceCatalog(project.environmentId);
 
@@ -218,7 +219,8 @@ export function AgentsWorkspaceProvider({
         onStartQueued={workspace.startQueuedTurn}
         onCancelQueued={workspace.cancelQueuedTurn}
       />
-      {children}
+      {/* The browser copy loads from IndexedDB first; the starter team must not flash meanwhile. */}
+      {workspace.localReady ? children : null}
     </AgentsWorkspaceContext.Provider>
   );
 }

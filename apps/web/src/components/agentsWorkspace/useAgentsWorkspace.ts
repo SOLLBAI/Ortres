@@ -20,6 +20,7 @@ import { toastManager } from "../ui/toast";
 
 import {
   hasActiveAgents,
+  hasSimulatedWork,
   orchestrationTick,
   pauseAgents,
   resetAgents,
@@ -155,15 +156,19 @@ import {
   mergeTeamWorkspaceFromServer,
   resolveWorkspaceOnLoad,
 } from "./teamWorkspaceSync";
-import { INITIAL_MESSAGE_PAGE, OLDER_MESSAGE_PAGE } from "./messagePaging";
 import {
-  loadLocalWorkspace,
-  markWorkspacePending,
-  newId,
-  nowIso,
-  parseWorkspaceState,
-  saveWorkspace,
-} from "./workspaceData";
+  busyConversationIds,
+  INITIAL_MESSAGE_PAGE,
+  OLDER_MESSAGE_PAGE,
+  trimToHotWindow,
+} from "./messagePaging";
+import { newId, nowIso, parseWorkspaceState } from "./workspaceData";
+import {
+  emptyWorkspace,
+  workspaceLocalStore,
+  type LocalWorkspaceLoad,
+  type WorkspaceLocalStore,
+} from "./workspaceLocalStore";
 import { retainWorkspaceState, workspaceSaveJson } from "./workspaceRetention";
 import { createWorkspaceSaveScheduler, type WorkspaceSaveScheduler } from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
@@ -211,10 +216,20 @@ export function useAgentsWorkspace(input: {
   canCompact?: (providerInstanceId: string) => boolean;
   /** Providers and their model capabilities, for applying an agent's saved effort. */
   providers?: ReadonlyArray<ServerProvider>;
+  /** The conversation on screen; it keeps its full history in memory. */
+  openConversationId?: string | null;
+  /** Where the browser copy lives; IndexedDB unless a test passes another. */
+  localStore?: WorkspaceLocalStore;
 }) {
   const hookInput = input;
-  const [initialLoad] = useState(() => loadLocalWorkspace(input.projectId, input.workspaceRoot));
-  const [state, setState] = useState<AgentsWorkspaceState>(initialLoad.state);
+  const localStore = input.localStore ?? workspaceLocalStore;
+  const localStoreRef = useRef(localStore);
+  const openConversationRef = useRef(input.openConversationId ?? null);
+  useEffect(() => {
+    openConversationRef.current = input.openConversationId ?? null;
+  }, [input.openConversationId]);
+  const [initialLoad, setInitialLoad] = useState<LocalWorkspaceLoad | null>(null);
+  const [state, setState] = useState<AgentsWorkspaceState>(() => emptyWorkspace(input.projectId));
   /** Saving needs orchestration:operate; without it the whole workspace is read-only. */
   const canOperate = useAtomValue(
     serverEnvironment.saveTeamWorkspace.permissionAtom(input.environmentId as never),
@@ -232,6 +247,12 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+  /** The message lists of the last save the server confirmed; unchanged ones are not re-sent. */
+  const confirmedMessages = useRef<AgentsWorkspaceState["messages"] | null>(null);
+  const saveJson = useCallback(
+    (snapshot: AgentsWorkspaceState) => workspaceSaveJson(snapshot, confirmedMessages.current),
+    [],
+  );
   // A save only needs to tell the user once per failure streak; a successful save re-arms it.
   const saveFailureReported = useRef(false);
   const reportBackgroundSave = useCallback((saved: WorkspaceSaveResult) => {
@@ -608,9 +629,25 @@ export function useAgentsWorkspace(input: {
     }
   }, [input.environmentId, state.agents]);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
-  const [activeAgentId, setActiveAgentId] = useState<string | null>(
-    () => state.agents[0]?.id ?? null,
-  );
+  const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
+  // The browser copy is read from IndexedDB once; the server read below waits for it.
+  const initialProject = useRef({ projectId: input.projectId, workspaceRoot: input.workspaceRoot });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the IndexedDB copy once
+  useEffect(() => {
+    let cancelled = false;
+    const { projectId, workspaceRoot } = initialProject.current;
+    void localStoreRef.current.load(projectId, workspaceRoot).then((local) => {
+      if (cancelled) return;
+      initialState.current = local.state;
+      stateRef.current = local.state;
+      setState(local.state);
+      setActiveAgentId((current) => current ?? local.state.agents[0]?.id ?? null);
+      setInitialLoad(local);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chat");
   const [connectMode, setConnectMode] = useState(false);
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
@@ -654,6 +691,7 @@ export function useAgentsWorkspace(input: {
   // The server is the source of truth. A browser with no local copy opens it unchanged; a read
   // that fails or returns a document this client cannot parse never enables saving over it.
   useEffect(() => {
+    if (initialLoad === null) return;
     let cancelled = false;
     void (async () => {
       const result = await getTeamWorkspaceRef.current({
@@ -700,12 +738,14 @@ export function useAgentsWorkspace(input: {
             },
           });
           reportBackgroundSave(workspaceSaveResult(saved));
-          if (saved._tag === "Success") markWorkspacePending(input.projectId, false);
+          if (saved._tag === "Success") localStoreRef.current.markPending(input.projectId, false);
         }
       } else if (server.status === "ok") {
         if (!initialLoad.pendingLocalEdits) {
-          saveWorkspace(resolved.state);
-          markWorkspacePending(input.projectId, false);
+          // These lists came from the server, so it already holds them.
+          confirmedMessages.current = resolved.state.messages;
+          void localStoreRef.current.save(resolved.state);
+          localStoreRef.current.markPending(input.projectId, false);
         } else if (canOperate) {
           const saved = await saveTeamWorkspaceRef.current({
             environmentId: input.environmentId as never,
@@ -715,7 +755,7 @@ export function useAgentsWorkspace(input: {
             },
           });
           reportBackgroundSave(workspaceSaveResult(saved));
-          if (saved._tag === "Success") markWorkspacePending(input.projectId, false);
+          if (saved._tag === "Success") localStoreRef.current.markPending(input.projectId, false);
         }
         if (result._tag === "Success") {
           setOlderConversations(new Set(result.value.olderMessages ?? []));
@@ -743,8 +783,8 @@ export function useAgentsWorkspace(input: {
   const persistWorkspace = useCallback(() => {
     const snapshot = stateRef.current;
     if (snapshot.projectId !== input.projectId) return;
-    saveWorkspace(snapshot);
-    markWorkspacePending(input.projectId, true);
+    void localStoreRef.current.save(snapshot);
+    localStoreRef.current.markPending(input.projectId, true);
     saveGeneration.current += 1;
     const generation = saveGeneration.current;
     void (async () => {
@@ -769,14 +809,24 @@ export function useAgentsWorkspace(input: {
       }
       const result = await saveTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: workspaceSaveJson(toSave) },
+        input: { projectId: input.projectId as never, state: saveJson(toSave) },
       });
       reportBackgroundSave(workspaceSaveResult(result));
-      if (result._tag === "Success" && generation === saveGeneration.current) {
-        markWorkspacePending(input.projectId, false);
-      }
+      if (result._tag !== "Success") return;
+      confirmedMessages.current = toSave.messages;
+      if (generation !== saveGeneration.current) return;
+      localStoreRef.current.markPending(input.projectId, false);
+      // The server now holds this history, so closed, idle conversations keep only their last page.
+      const latest = stateRef.current;
+      const keep = new Set(busyConversationIds(latest));
+      if (openConversationRef.current !== null) keep.add(openConversationRef.current);
+      const { state: trimmed, trimmed: conversations } = trimToHotWindow(latest, toSave, keep);
+      if (trimmed === latest) return;
+      stateRef.current = trimmed;
+      setState((current) => (current === latest ? trimmed : current));
+      setOlderConversations((current) => new Set([...current, ...conversations]));
     })();
-  }, [input.environmentId, input.projectId, reportBackgroundSave]);
+  }, [input.environmentId, input.projectId, reportBackgroundSave, saveJson]);
 
   // Debounced with a max wait, so a run that keeps changing state still saves at a bounded rate,
   // and a pending save is flushed when the page is hidden or the workspace unmounts.
@@ -801,8 +851,9 @@ export function useAgentsWorkspace(input: {
   }, [canOperate, input.projectId, serverReady, state]);
 
   const active = hasActiveAgents(state);
+  const simulated = hasSimulatedWork(state);
   useEffect(() => {
-    if (!active) return;
+    if (!simulated) return;
     const interval = setInterval(
       () =>
         setState((current) =>
@@ -811,7 +862,7 @@ export function useAgentsWorkspace(input: {
       550,
     );
     return () => clearInterval(interval);
-  }, [active]);
+  }, [simulated]);
 
   // Keep this tab's lease on the requests it is running. If the tab closes, the lease expires and
   // another client showing the same team can take the request over and settle it once.
@@ -855,17 +906,20 @@ export function useAgentsWorkspace(input: {
       return { ok: false, message: null };
     }
     const current = stateRef.current;
-    saveWorkspace(current);
-    markWorkspacePending(input.projectId, true);
+    void localStoreRef.current.save(current);
+    localStoreRef.current.markPending(input.projectId, true);
     const result = await saveTeamWorkspaceRef.current({
       environmentId: input.environmentId as never,
-      input: { projectId: input.projectId as never, state: workspaceSaveJson(current) },
+      input: { projectId: input.projectId as never, state: saveJson(current) },
     });
-    if (result._tag === "Success") markWorkspacePending(input.projectId, false);
+    if (result._tag === "Success") {
+      confirmedMessages.current = current.messages;
+      localStoreRef.current.markPending(input.projectId, false);
+    }
     const outcome = workspaceSaveResult(result);
     setSaveError(outcome.ok ? null : (outcome.message ?? ""));
     return outcome;
-  }, [canOperate, input.environmentId, input.projectId]);
+  }, [canOperate, input.environmentId, input.projectId, saveJson]);
 
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
     const current = stateRef.current;
@@ -911,19 +965,22 @@ export function useAgentsWorkspace(input: {
         setState(next);
         setSelectedIds(new Set([agent.id]));
         setActiveAgentId(agent.id);
-        saveWorkspace(next);
+        void localStoreRef.current.save(next);
       }
-      markWorkspacePending(input.projectId, true);
+      localStoreRef.current.markPending(input.projectId, true);
       const result = await saveTeamWorkspaceRef.current({
         environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: workspaceSaveJson(next) },
+        input: { projectId: input.projectId as never, state: saveJson(next) },
       });
-      if (result._tag === "Success") markWorkspacePending(input.projectId, false);
+      if (result._tag === "Success") {
+        confirmedMessages.current = next.messages;
+        localStoreRef.current.markPending(input.projectId, false);
+      }
       const outcome = workspaceSaveResult(result);
       setSaveError(outcome.ok ? null : (outcome.message ?? ""));
       return outcome;
     },
-    [canOperate, input.environmentId, input.projectId],
+    [canOperate, input.environmentId, input.projectId, saveJson],
   );
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
@@ -2599,6 +2656,8 @@ export function useAgentsWorkspace(input: {
 
   return {
     state,
+    /** The browser copy has loaded; before that `state` is an empty placeholder. */
+    localReady: initialLoad !== null,
     stats,
     canOperate,
     saveError,
