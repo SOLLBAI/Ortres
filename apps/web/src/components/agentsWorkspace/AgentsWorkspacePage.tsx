@@ -2,7 +2,6 @@
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
-  ActivityIcon,
   ArrowLeftIcon,
   BotIcon,
   CircleAlertIcon,
@@ -81,17 +80,12 @@ import { restoreRemovedAgent } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
-import {
-  AGENT_STATUS_TONES,
-  type AgentStatus,
-  type AgentsWorkspaceState,
-  type WorkspaceAgent,
-} from "./types";
+import { type AgentStatus, type AgentsWorkspaceState, type WorkspaceAgent } from "./types";
 import type { WorkspaceTask } from "./types";
 import { withoutLeadingMention } from "./teamChatMentions";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
-type MiddleTab = "chat" | "workflow" | "tasks" | "activity";
+type MiddleTab = "chat" | "workflow" | "tasks";
 type MobilePane = "list" | "chat";
 
 const AGENT_UNDO_TTL_MS = 60 * 60 * 1000;
@@ -828,9 +822,9 @@ function AgentsWorkspaceLayout({
                   variant="ghost"
                   onClick={() => {
                     setOverviewPreference(true);
-                    // A team you lead has its AI manager to set up; another team sets its workflow.
+                    // A team you lead has its settings to change; another team sets its workflow.
                     if (isGroup) {
-                      setOverviewTab(activeGroup?.ownerIsUser === true ? "manager" : "workflow");
+                      setOverviewTab(activeGroup?.ownerIsUser === true ? "settings" : "workflow");
                     }
                   }}
                 >
@@ -952,7 +946,6 @@ function AgentsWorkspaceLayout({
                           ? conversationTasks.filter((task) => task.assignedBy !== undefined).length
                           : conversationTasks.length,
                       },
-                      { id: "activity", label: gt("Activity") },
                     ]}
                   />
                 </div>
@@ -1092,14 +1085,6 @@ function AgentsWorkspaceLayout({
                 ) : (
                   <TasksPanel tasks={conversationTasks} members={chatMembers} readOnly={readOnly} />
                 )
-              ) : null}
-
-              {viewedSession === null && middleTab === "activity" ? (
-                <ActivityPanel
-                  events={conversationEvents}
-                  members={chatMembers}
-                  teamName={isGroup ? (activeGroup?.name ?? null) : null}
-                />
               ) : null}
             </>
           )}
@@ -1320,66 +1305,6 @@ function TasksPanel({
           );
         })}
       </div>
-    </div>
-  );
-}
-
-function ActivityPanel({
-  events,
-  members,
-  teamName = null,
-}: {
-  events: ReadonlyArray<{
-    id: string;
-    text: string;
-    tone: "info" | "success" | "warning" | "error";
-    agentId: string | null;
-    at: string;
-  }>;
-  members: ReadonlyArray<{ id: string; name: string; color: string }>;
-  /** The team's name, shown for events that belong to the team rather than a member. */
-  teamName?: string | null;
-}) {
-  const gt = useGT();
-  if (events.length === 0) {
-    return (
-      <div className="grid min-h-0 flex-1 place-items-center text-center text-muted-foreground">
-        <div>
-          <ActivityIcon className="mx-auto size-7" />
-          <p className="mt-2 text-xs">
-            <T>No activity yet</T>
-          </p>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-3">
-      <ol className="relative ms-3 border-s border-border">
-        {[...events].reverse().map((event) => {
-          const member = members.find((candidate) => candidate.id === event.agentId);
-          return (
-            <li key={event.id} className="ms-3 pb-3">
-              <span
-                className="absolute -start-1.5 mt-1 size-2.5 rounded-full border-2 border-background"
-                style={{
-                  backgroundColor:
-                    event.tone === "error"
-                      ? AGENT_STATUS_TONES.failed
-                      : event.tone === "success"
-                        ? AGENT_STATUS_TONES.completed
-                        : AGENT_STATUS_TONES.running,
-                }}
-              />
-              <p className="text-xs">{event.text}</p>
-              <p className="mt-0.5 text-4xs text-muted-foreground">
-                {member?.name ?? teamName ?? gt("Workspace")} ·{" "}
-                {new Date(event.at).toLocaleTimeString()}
-              </p>
-            </li>
-          );
-        })}
-      </ol>
     </div>
   );
 }

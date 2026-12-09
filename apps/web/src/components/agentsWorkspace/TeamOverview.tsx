@@ -47,7 +47,7 @@ import type { InspectorTab } from "./useAgentsWorkspace";
 import { agentRemovalBlock, type RemoveAgentFromTeamBlock } from "./teamWorkspace";
 import { teamStatus } from "./workspaceChat";
 
-type OverviewTab = "members" | "workflow" | "manager";
+type OverviewTab = "members" | "workflow" | "settings";
 export type { OverviewTab };
 
 const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
@@ -181,7 +181,7 @@ export function TeamOverview({
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
   inspectorTab: InspectorTab;
   inspectorAgent: WorkspaceAgent | null;
-  /** Which team section is open; the page controls it so Settings can open the manager tab. */
+  /** Which team section is open; the page controls it so the header can open Settings. */
   tab?: OverviewTab | undefined;
   onTabChange?: ((tab: OverviewTab) => void) | undefined;
   onClose: () => void;
@@ -400,9 +400,9 @@ export function TeamOverview({
                 tabs={[
                   { id: "members", label: gt("Members") },
                   { id: "workflow", label: gt("Workflow") },
-                  // Only a team you lead has a manager (its AI deputy) to set up.
+                  // Only a team you lead has settings to change.
                   ...(group?.ownerIsUser === true
-                    ? [{ id: "manager" as const, label: gt("Manager") }]
+                    ? [{ id: "settings" as const, label: gt("Settings") }]
                     : []),
                 ]}
               />
@@ -471,7 +471,7 @@ export function TeamOverview({
                   );
                 })}
               </div>
-            ) : tab === "manager" && group !== null ? (
+            ) : tab === "settings" && group !== null ? (
               <div className="px-3 pb-3">
                 <ManagerSettingsPanel
                   value={managerSettings(group)}
