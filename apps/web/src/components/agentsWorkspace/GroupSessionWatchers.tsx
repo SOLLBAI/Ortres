@@ -253,7 +253,8 @@ export function GroupSessionWatchers({
     request.threadId !== undefined &&
     request.turnMessageId !== undefined ? (
       <GroupSessionWatcher
-        key={request.id}
+        // One watcher per turn: a continued request settles again when its next run ends.
+        key={`${request.id}:${request.threadId}:${request.turnMessageId}`}
         environmentId={environmentId}
         request={{ ...request, threadId: request.threadId, turnMessageId: request.turnMessageId }}
         agentName={agentNames.get(request.agentId) ?? "The agent"}
