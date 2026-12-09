@@ -1,10 +1,8 @@
 import { T, useGT } from "gt-react";
 import {
-  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
-  FolderIcon,
   MoreHorizontalIcon,
   PencilIcon,
   PlusIcon,
@@ -53,12 +51,6 @@ export interface DeletedConversationRow extends ConversationRow {
   readonly deletedAt: string;
 }
 
-export interface ProjectChoice {
-  readonly key: string;
-  readonly title: string;
-  readonly subtitle: string;
-}
-
 type ConversationFilter = "all" | "unread";
 
 export function AgentsConversationList({
@@ -67,9 +59,6 @@ export function AgentsConversationList({
   onSelect,
   onNewAgent,
   onNewTeam,
-  projectChoices,
-  selectedProjectKey,
-  onSelectProject,
   environmentId,
   onOpenSession,
   onPauseSession,
@@ -85,10 +74,6 @@ export function AgentsConversationList({
   onSelect: (row: ConversationRow) => void;
   onNewAgent: () => void;
   onNewTeam: () => void;
-  /** Projects whose teams this page can open, when more than one exists. */
-  projectChoices?: ReadonlyArray<ProjectChoice>;
-  selectedProjectKey?: string;
-  onSelectProject?: (key: string) => void;
   /** Where the members' harness sessions live, to show whether each one is running. */
   environmentId?: string | undefined;
   onOpenSession: (agentId: string) => void;
@@ -143,39 +128,6 @@ export function AgentsConversationList({
     rowRefs.current[clamped]?.focus();
   };
 
-  const projectPicker =
-    projectChoices !== undefined &&
-    projectChoices.length > 1 &&
-    selectedProjectKey !== undefined &&
-    onSelectProject !== undefined ? (
-      <Menu>
-        <MenuTrigger
-          render={<Button aria-label={gt("Change project")} size="sm" variant="outline" />}
-        >
-          <span className="flex min-w-0 items-center gap-1.5">
-            <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate text-xs">
-              {projectChoices.find((choice) => choice.key === selectedProjectKey)?.title ??
-                gt("No project")}
-            </span>
-          </span>
-          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        </MenuTrigger>
-        <MenuPopup align="start" side="bottom">
-          {projectChoices.map((choice) => (
-            <MenuItem key={choice.key} onClick={() => onSelectProject(choice.key)}>
-              <FolderIcon className="size-3.5" />
-              <span className="grid min-w-0 flex-1 text-left">
-                <MenuItemLabel>{choice.title}</MenuItemLabel>
-                <span className="truncate text-3xs text-muted-foreground">{choice.subtitle}</span>
-              </span>
-              {choice.key === selectedProjectKey ? <CheckIcon className="size-3.5" /> : null}
-            </MenuItem>
-          ))}
-        </MenuPopup>
-      </Menu>
-    ) : null;
-
   return (
     <aside className="flex w-full shrink-0 flex-col border-e border-border bg-background md:w-[300px]">
       <div className="space-y-2.5 border-b border-border p-3">
@@ -189,7 +141,6 @@ export function AgentsConversationList({
             </p>
           </div>
         </div>
-        {projectPicker}
         <div className="flex items-center gap-1">
           <InputGroup className="min-w-0 flex-1">
             <InputGroupAddon>
