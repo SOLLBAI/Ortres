@@ -57,7 +57,7 @@ const OUT_OF_CAPACITY =
 const CAPACITY_WAITS_MS = [20_000, 45_000, 90_000];
 
 /** Whether the provider stopped the run because it is out of capacity, not because of the session. */
-function providerOutOfCapacity(failure: RunFailure | undefined): boolean {
+export function providerOutOfCapacity(failure: RunFailure | undefined): boolean {
   return failure !== undefined && OUT_OF_CAPACITY.test(failure.message);
 }
 

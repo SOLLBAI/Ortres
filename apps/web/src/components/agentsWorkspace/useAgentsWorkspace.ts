@@ -90,6 +90,7 @@ import {
   settleGroupRequest,
   standaloneTurnText,
   startGroupRequest,
+  stoppedTaskIds,
   teamChatStopReason,
   TEAM_CANCEL_STOP_REASON,
   type DeferredTurn,
@@ -1361,6 +1362,7 @@ export function useAgentsWorkspace(input: {
           members,
           edges: current.edges,
           tasks: current.tasks.filter((task) => teamIds.has(task.agentId)),
+          stoppedTaskIds: stoppedTaskIds(current),
           text: input.text,
           firstTurn,
           previousRosterKey: agent.sessionRosterKey,
@@ -2219,7 +2221,19 @@ export function useAgentsWorkspace(input: {
           return;
         }
       }
-      const settled = settleGroupRequest(current, {
+      // The manager's team_cancel calls end those members' runs now that its turn is over. They
+      // apply first, so work it cancels and queues again in one reply is not refused as running.
+      const cancelled =
+        outcome.succeeded && running !== undefined && (outcome.cancels ?? []).length > 0
+          ? applyTeamCancels(current, {
+              groupId: running.groupId,
+              managerId: running.agentId,
+              cancels: outcome.cancels ?? [],
+              at: nowIso(),
+              newId,
+            })
+          : { state: current, stop: [], held: [] };
+      const settled = settleGroupRequest(cancelled.state, {
         requestId,
         succeeded: outcome.succeeded,
         text: outcome.text,
@@ -2236,22 +2250,8 @@ export function useAgentsWorkspace(input: {
         newId,
         harness: harness ?? null,
       });
-      if (settled === current) return;
-      // The manager's team_cancel calls end those members' runs now that its turn is over.
-      const settledRequest = (settled.groupRequests ?? []).find(
-        (candidate) => candidate.id === requestId,
-      );
-      const cancelled =
-        outcome.succeeded && settledRequest !== undefined && (outcome.cancels ?? []).length > 0
-          ? applyTeamCancels(settled, {
-              groupId: settledRequest.groupId,
-              managerId: settledRequest.agentId,
-              cancels: outcome.cancels ?? [],
-              at: nowIso(),
-              newId,
-            })
-          : { state: settled, stop: [], held: [] };
-      const next = cancelled.state;
+      if (settled === cancelled.state) return;
+      const next = settled;
       stateRef.current = next;
       writeState.current(next);
       for (const target of cancelled.stop) {
@@ -2410,6 +2410,7 @@ export function useAgentsWorkspace(input: {
           task: task?.title ?? request.text,
           workSoFar: outcome.workSoFar ?? outcome.text,
           freeNames,
+          failure: outcome.failure,
         }),
         ...(failedTask === undefined ? {} : { supersedesTaskId: failedTask.id }),
         depth,
