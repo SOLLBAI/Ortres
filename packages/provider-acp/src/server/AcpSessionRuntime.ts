@@ -36,6 +36,7 @@ import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
+import { harnessMemoryLimitBytes, wrapCommandForHarnessMemoryLimit } from "./harnessMemoryLimit.ts";
 import {
   makeAcpSessionRouter,
   type AcpRoutedClientHandlers,
@@ -1425,6 +1426,19 @@ const spawnAcpConnection = Effect.fnUntraced(function* (
           ...wrapCommandForLinuxCgroup(linuxCgroupLease, containedTargetCommand, spawnCommand.args),
           shell: false,
         };
+  // The supervisor keeps the harness and every tool it starts under one hard memory cap.
+  const processEnvironment = yield* HostProcess.Environment;
+  const limitedSpawnCommand =
+    containedSpawnCommand.shell !== true
+      ? wrapCommandForHarnessMemoryLimit({
+          supervisorPath: processEnvironment.T3_RESOURCE_MONITOR_PATH,
+          limitBytes: harnessMemoryLimitBytes(processEnvironment),
+          parentPid: process.pid,
+          command: containedSpawnCommand.command,
+          args: containedSpawnCommand.args,
+        })
+      : null;
+  const finalSpawnCommand = limitedSpawnCommand ?? containedSpawnCommand;
   const spawnEnvironment =
     linuxCgroupLease === undefined
       ? options.spawn.env
@@ -1435,7 +1449,7 @@ const spawnAcpConnection = Effect.fnUntraced(function* (
         };
   const child = yield* spawner
     .spawn(
-      ChildProcess.make(containedSpawnCommand.command, containedSpawnCommand.args, {
+      ChildProcess.make(finalSpawnCommand.command, finalSpawnCommand.args, {
         ...(options.spawn.cwd ? { cwd: options.spawn.cwd } : {}),
         ...(spawnEnvironment ? { env: spawnEnvironment } : {}),
         extendEnv: spawnExtendsEnv(options.spawn),
@@ -1444,7 +1458,7 @@ const spawnAcpConnection = Effect.fnUntraced(function* (
         ...(options.ownDetachedProcessGroup === undefined
           ? {}
           : { detached: options.ownDetachedProcessGroup && hostPlatform !== "win32" }),
-        shell: containedSpawnCommand.shell,
+        shell: limitedSpawnCommand === null ? containedSpawnCommand.shell : false,
       }),
     )
     .pipe(

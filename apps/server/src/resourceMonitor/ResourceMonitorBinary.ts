@@ -177,6 +177,10 @@ export const make = Effect.fn("resourceMonitor.resourceMonitorBinary.make")(func
         }
       }
 
+      yield* Effect.sync(() => {
+        // Provider harnesses run in this process tree and read this to find the supervisor.
+        environment.T3_RESOURCE_MONITOR_PATH ??= candidate;
+      });
       return candidate;
     }
 
