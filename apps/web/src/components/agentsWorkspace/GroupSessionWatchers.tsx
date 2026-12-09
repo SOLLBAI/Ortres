@@ -121,6 +121,7 @@ function GroupSessionWatcher({
         ...(outcome.stopRun === true ? { stopRun: true } : {}),
         ...(outcome.stopReason === undefined ? {} : { stopReason: outcome.stopReason }),
         worktreePath,
+        worktreeBranch,
         text:
           outcome.text ||
           (outcome.handoffs.length > 0
