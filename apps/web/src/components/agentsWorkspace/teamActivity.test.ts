@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupActivityEvents } from "./teamActivity";
-import type { WorkspaceEvent } from "./types";
+import { groupActivityEvents, hasActiveTeamWork } from "./teamActivity";
+import type { AgentsWorkspaceState, WorkspaceEvent, WorkspaceGroupRequest } from "./types";
 
 const at = "2026-01-01T10:00:00.000Z";
 const event = (id: string, patch: Partial<WorkspaceEvent>): WorkspaceEvent => ({
@@ -34,5 +34,38 @@ describe("groupActivityEvents", () => {
       "team-b",
       "member-b",
     ]);
+  });
+});
+
+describe("active team work", () => {
+  const request: WorkspaceGroupRequest = {
+    id: "r",
+    groupId: "team",
+    agentId: "member",
+    messageId: "m",
+    text: "Fix it",
+    status: "running",
+    createdAt: at,
+    threadId: "thread",
+  };
+  const state = (requests: ReadonlyArray<WorkspaceGroupRequest>): AgentsWorkspaceState => ({
+    version: 1,
+    projectId: "p",
+    agents: [],
+    edges: [],
+    groups: [],
+    tasks: [],
+    messages: {},
+    events: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    updatedAt: at,
+    groupRequests: requests,
+  });
+
+  it("counts a running member run, but not one held for Continue", () => {
+    expect(hasActiveTeamWork(state([request]))).toBe(true);
+    const held = { ...request, interrupted: { status: "Stopped", workSoFar: "" } };
+    expect(hasActiveTeamWork(state([held]))).toBe(false);
+    expect(hasActiveTeamWork(state([{ ...request, status: "done" }]))).toBe(false);
   });
 });
