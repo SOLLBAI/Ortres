@@ -478,7 +478,7 @@
   "bc24c300d53d61c5": "{host} no respondió en ninguna de las rutas guardadas.",
   "b0dd3cd876937ca8": "El perfil de conexión {connectionId} no está disponible.",
   "5ce46783e79ca9d1": "La credencial de conexión {connectionId} no está disponible.",
-  "b39d1428ec8b23f5": "Esta dirección ahora ejecuta otra instalación de T3 Code ({actual}, no {expected}). Elimina esta conexión y vuelve a añadirla.",
+  "3c7d3faf16f2a5ae": "Esta dirección ahora ejecuta otra instalación de Ortres ({actual}, no {expected}). Elimina esta conexión y vuelve a añadirla.",
   "ea0d3e4e51d5706f": "La credencial del entorno no es válida.",
   "7283ebfd16d09677": "La credencial del entorno no concede el acceso necesario.",
   "d3e9a9cb543b4b7b": "El entorno rechazó la solicitud de autenticación.",
@@ -13203,7 +13203,7 @@
       "v": "v"
     }
   ],
-  "f13e08bd3614112e": "actualiza T3 Code en ese equipo",
+  "4b4deb5f17be6497": "actualiza Ortres en ese equipo",
   "9bca02be2b4d612a": "sin conexión",
   "2dcc418b6a13b83c": "requiere una actualización manual",
   "fa8faa732a2688ef": "en el canal {channel}",
