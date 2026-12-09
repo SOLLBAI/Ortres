@@ -681,9 +681,6 @@ function AgentsWorkspaceLayout({
           <AgentsConversationList
             rows={rows}
             selectedKey={selectedKey}
-            projectChoices={projectChoices}
-            selectedProjectKey={selectedProjectKey}
-            onSelectProject={onSelectProject}
             onSelect={selectRow}
             onNewAgent={() => openCreate("type=agent")}
             onNewTeam={() => openCreate("type=team")}
@@ -1092,6 +1089,9 @@ function AgentsWorkspaceLayout({
                           }
                         : undefined
                     }
+                    projectChoices={projectChoices}
+                    selectedProjectKey={selectedProjectKey}
+                    onSelectProject={onSelectProject}
                   />
                 </>
               ) : null}
