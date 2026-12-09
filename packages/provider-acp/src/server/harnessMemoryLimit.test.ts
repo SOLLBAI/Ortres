@@ -1,27 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  DEFAULT_HARNESS_MEMORY_LIMIT_BYTES,
-  harnessMemoryLimitBytes,
-  wrapCommandForHarnessMemoryLimit,
-} from "./harnessMemoryLimit.ts";
+import { harnessMemoryLimitBytes, wrapCommandForHarnessMemoryLimit } from "./harnessMemoryLimit.ts";
 
 describe("harnessMemoryLimitBytes", () => {
-  it("uses the default when the variable is absent or invalid", () => {
-    expect(harnessMemoryLimitBytes({})).toBe(DEFAULT_HARNESS_MEMORY_LIMIT_BYTES);
-    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "lots" })).toBe(
-      DEFAULT_HARNESS_MEMORY_LIMIT_BYTES,
-    );
-    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "-1" })).toBe(
-      DEFAULT_HARNESS_MEMORY_LIMIT_BYTES,
-    );
+  it("is off unless the variable names a byte count", () => {
+    expect(harnessMemoryLimitBytes({})).toBe(0);
+    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "" })).toBe(0);
+    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "lots" })).toBe(0);
+    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "-1" })).toBe(0);
+    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "0" })).toBe(0);
   });
 
-  it("accepts a byte count and treats zero as disabled", () => {
+  it("accepts a byte count", () => {
     expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: " 3221225472 " })).toBe(
       3_221_225_472,
     );
-    expect(harnessMemoryLimitBytes({ T3_HARNESS_MEMORY_LIMIT_BYTES: "0" })).toBe(0);
   });
 });
 
