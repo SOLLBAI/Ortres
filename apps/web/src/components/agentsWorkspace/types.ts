@@ -59,6 +59,10 @@ export interface WorkspaceAgent {
   readonly providerInstanceId: string;
   readonly providerLabel: string;
   readonly model: string;
+  /** Reasoning effort for the model, when it exposes a reasoning control. */
+  readonly effort?: string | undefined;
+  /** The provider this agent's current session was started with, to detect a switch. */
+  readonly sessionProviderInstanceId?: string | undefined;
   readonly harness: string;
   readonly tools: ReadonlyArray<string>;
   readonly skills: ReadonlyArray<string>;
@@ -372,12 +376,6 @@ export const TASK_STATUS_LABELS: Record<WorkspaceTask["status"], string> = {
   completed: msg("Completed"),
   failed: msg("Failed"),
   stopped: msg("Stopped"),
-};
-
-export const EXECUTION_MODE_LABELS: Record<WorkspaceAgent["executionMode"], string> = {
-  manual: msg("Manual"),
-  supervised: msg("Supervised"),
-  autonomous: msg("Autonomous"),
 };
 
 export const AGENT_STATUS_TONES: Record<AgentStatus, string> = {

@@ -149,7 +149,9 @@ export function CreateTeamForm({
     return {
       name,
       detail: agent
-        ? `${settings.role?.trim() || agent.role} · ${settings.providerLabel || agentHarnessLabel(agent)}`
+        ? [settings.role?.trim() || agent.role, settings.providerLabel || agentHarnessLabel(agent)]
+            .filter(Boolean)
+            .join(" · ")
         : "",
       color: settings.color ?? agent?.color ?? ROLE_COLORS[0]!,
       avatar: settings.avatar ?? agent?.avatar,

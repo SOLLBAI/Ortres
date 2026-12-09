@@ -4,6 +4,7 @@ import { msg } from "gt-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { ServerProvider } from "@t3tools/contracts";
 import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
 
 import { m } from "~/i18n/messages";
@@ -45,6 +46,7 @@ import {
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
 import { runtimeModeForExecutionMode } from "./executionMode";
+import { agentEffortSelection } from "./agentEffort";
 import {
   DELETED_TEAM_TTL_MS,
   isAgentInDeletedGroup,
@@ -69,6 +71,8 @@ import {
   handoffTurnText,
   markStopRequested,
   preparedTurn,
+  providerChangedForSession,
+  providerSwitchSummary,
   repliesTurnText,
   inboxTurn,
   isAgentBusy,
@@ -205,6 +209,8 @@ export function useAgentsWorkspace(input: {
   gitStatusResolved?: boolean;
   /** Whether a provider instance's harness offers `/compact`. */
   canCompact?: (providerInstanceId: string) => boolean;
+  /** Providers and their model capabilities, for applying an agent's saved effort. */
+  providers?: ReadonlyArray<ServerProvider>;
 }) {
   const hookInput = input;
   const [initialLoad] = useState(() => loadLocalWorkspace(input.projectId, input.workspaceRoot));
@@ -1136,6 +1142,8 @@ export function useAgentsWorkspace(input: {
       raw?: boolean;
       /** A new session that carries on in the old session's worktree. */
       worktree?: { readonly path: string; readonly branch: string | null };
+      /** A short recap when a provider switch moved the agent to a fresh session. */
+      carryover?: string;
     }) => {
       const { agent, group, threadId, firstTurn, turnMessageId, at } = input;
       const fail = (reason: string) =>
@@ -1153,7 +1161,12 @@ export function useAgentsWorkspace(input: {
         fail(`${agent.name} has no harness or model selected, so it could not run this request.`);
         return;
       }
-      const modelSelection = { instanceId: agent.providerInstanceId, model } as never;
+      const effortOptions = agentEffortSelection(hookInput.providers ?? [], agent);
+      const modelSelection = {
+        instanceId: agent.providerInstanceId,
+        model,
+        ...(effortOptions === undefined ? {} : { options: effortOptions }),
+      } as never;
       // A member keeps one worktree across tasks: a new task starts a new branch in it.
       const reusePath =
         group !== null &&
@@ -1257,6 +1270,7 @@ export function useAgentsWorkspace(input: {
           text: input.text,
           firstTurn,
           heading: input.heading,
+          carryover: input.carryover,
         });
       } else {
         const turn = sessionTurnText({
@@ -1272,6 +1286,7 @@ export function useAgentsWorkspace(input: {
           worktreeOf:
             inWorktree || carriedWorktree !== undefined ? hookInput.workspaceRoot : undefined,
           newWorktree,
+          carryover: input.carryover,
         });
         turnText = turn.text;
         rosterKey = turn.rosterKey;
@@ -1391,6 +1406,7 @@ export function useAgentsWorkspace(input: {
       hookInput.projectId,
       hookInput.workspaceRoot,
       hookInput.isGitRepo,
+      hookInput.providers,
       markWorktreeRemoved,
       startBranchInKeptWorktree,
     ],
@@ -1452,17 +1468,23 @@ export function useAgentsWorkspace(input: {
       const standalone =
         agent !== undefined && agent.groupId === null && input.groupId === agent.id;
       if (agent === undefined || (!standalone && group === null)) return;
+      // A provider switch cannot continue the same harness session: retire it and start fresh.
+      const providerSwitched = providerChangedForSession(agent);
       // A member's new task starts a new session, so its context does not pile up across tasks.
       const newTaskSession =
-        input.handoff !== undefined &&
-        agent.threadId !== undefined &&
-        group !== null &&
-        agent.id !== group.leaderId &&
-        agent.id !== group.deputyId &&
-        managerSettings(group).newSessionPerTask;
+        providerSwitched ||
+        (input.handoff !== undefined &&
+          agent.threadId !== undefined &&
+          group !== null &&
+          agent.id !== group.leaderId &&
+          agent.id !== group.deputyId &&
+          managerSettings(group).newSessionPerTask);
       const firstTurn = agent.threadId === undefined || newTaskSession;
       const threadId = newTaskSession ? newThreadId() : (agent.threadId ?? newThreadId());
       const turnMessageId = newMessageId();
+      const carryover = providerSwitched
+        ? providerSwitchSummary({ agent, messages: current.messages[input.groupId] ?? [] })
+        : undefined;
       const next = startGroupRequest(current, {
         ...input,
         ...(resumes === null ? {} : { resumesTaskId: resumes.id }),
@@ -1506,6 +1528,7 @@ export function useAgentsWorkspace(input: {
         // Say who is talking: a member's session must not take a hand-off for the user's words.
         heading: turnHeading({ fromName: handedOutBy?.name, hidden: input.hidden === true }),
         at,
+        ...(carryover === undefined ? {} : { carryover }),
       });
     },
     [claimGroupRequest, deliverGroupTurn],

@@ -105,7 +105,9 @@ function MemberRow({
             ) : null}
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
-            {member.role} ({agentHarnessLabel(member)})
+            {member.role.trim() === ""
+              ? agentHarnessLabel(member)
+              : `${member.role} (${agentHarnessLabel(member)})`}
           </span>
         </span>
         <StatusPill status={member.status} />
@@ -306,6 +308,7 @@ export function TeamOverview({
             onDelete={() => onDelete(detailAgent.id)}
             onTabChange={onSetInspectorTab}
             onUpdate={(patch) => onUpdateAgent(detailAgent.id, patch)}
+            onEdit={onEditAgent === undefined ? undefined : () => onEditAgent(detailAgent.id)}
           />
         </div>
       </aside>

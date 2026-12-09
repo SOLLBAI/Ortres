@@ -337,6 +337,38 @@ describe("team manager", () => {
     expect(page.getByRole("menuitem", { name: "Make manager" }).query()).toBeNull();
     await expect.element(page.getByRole("menuitem", { name: "Remove from team" })).toBeDisabled();
   });
+
+  it("opens the full edit wizard from a member's actions", async () => {
+    const onEditAgent = vi.fn();
+    await using screen = await render(
+      <TeamOverview
+        group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
+        agent={null}
+        members={[manager, other]}
+        leader={manager}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[]}
+        marketplaceItems={[]}
+        inspectorTab="chat"
+        inspectorAgent={null}
+        onClose={() => {}}
+        onSetInspectorTab={() => {}}
+        onUpdateAgent={() => {}}
+        onUpdateGroup={() => {}}
+        onRemoveFromTeam={() => {}}
+        onDissolveTeam={() => {}}
+        onDelete={() => {}}
+        onEditAgent={onEditAgent}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
+
+    expect(onEditAgent).toHaveBeenCalledWith(other.id);
+  });
 });
 
 describe("member actions", () => {

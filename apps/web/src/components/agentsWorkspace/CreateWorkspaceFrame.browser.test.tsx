@@ -23,41 +23,48 @@ vi.mock("../chat/GlobalVoiceInputIndicator", () => ({
   GlobalVoiceInputIndicator: () => null,
 }));
 
-const { project, providerOptions, marketplace, selectConversation, workspace } = vi.hoisted(() => ({
-  project: { id: "project-one", environmentId: "env-one", workspaceRoot: "/workspace" },
-  providerOptions: [
-    {
-      id: "provider-one",
-      label: "Provider One",
-      models: [{ slug: "model-a", name: "Model A" }] as ReadonlyArray<{
-        slug: string;
-        name: string;
-      }>,
+const { project, providerOptions, providers, marketplace, selectConversation, workspace } =
+  vi.hoisted(() => ({
+    project: { id: "project-one", environmentId: "env-one", workspaceRoot: "/workspace" },
+    providerOptions: [
+      {
+        id: "provider-one",
+        label: "Provider One",
+        models: [{ slug: "model-a", name: "Model A" }] as ReadonlyArray<{
+          slug: string;
+          name: string;
+        }>,
+      },
+      {
+        id: "provider-empty",
+        label: "Provider Empty",
+        models: [] as ReadonlyArray<{ slug: string; name: string }>,
+      },
+    ],
+    providers: [] as ReadonlyArray<never>,
+    marketplace: {
+      items: [] as ReadonlyArray<never>,
+      error: null as string | null,
+      loading: false,
+      refresh: vi.fn(),
     },
-  ],
-  marketplace: {
-    items: [] as ReadonlyArray<never>,
-    error: null as string | null,
-    loading: false,
-    refresh: vi.fn(),
-  },
-  selectConversation: vi.fn(),
-  workspace: {
-    state: {
-      agents: [] as ReadonlyArray<never>,
-      groups: [] as ReadonlyArray<never>,
-      messages: {} as Record<string, never>,
-      tasks: [] as ReadonlyArray<never>,
-      events: [] as ReadonlyArray<never>,
-      edges: [] as ReadonlyArray<never>,
+    selectConversation: vi.fn(),
+    workspace: {
+      state: {
+        agents: [] as ReadonlyArray<never>,
+        groups: [] as ReadonlyArray<never>,
+        messages: {} as Record<string, never>,
+        tasks: [] as ReadonlyArray<never>,
+        events: [] as ReadonlyArray<never>,
+        edges: [] as ReadonlyArray<never>,
+      },
+      updateAgent: vi.fn(),
+      saveNow: vi.fn(),
+      addAgent: vi.fn(),
+      removeAgents: vi.fn(),
+      addTeam: vi.fn(),
     },
-    updateAgent: vi.fn(),
-    saveNow: vi.fn(),
-    addAgent: vi.fn(),
-    removeAgents: vi.fn(),
-    addTeam: vi.fn(),
-  },
-}));
+  }));
 
 vi.mock("./AgentsWorkspaceContext", () => ({
   AgentsWorkspaceProvider: ({ children }: { children: ReactNode }) => children,
@@ -65,6 +72,7 @@ vi.mock("./AgentsWorkspaceContext", () => ({
     project,
     workspace,
     providerOptions,
+    providers,
     marketplace,
     selectConversation,
   }),
@@ -320,6 +328,10 @@ describe("CreateWorkspaceFrame close", () => {
     await router.navigate({ href: "/agents/new?type=agent" });
 
     await expect.element(page.getByRole("dialog", { name: "New agent" })).toBeInTheDocument();
+    await userEvent.fill(
+      page.getByRole("dialog", { name: "New agent" }).getByRole("textbox", { name: "Name" }),
+      "Solo",
+    );
     for (let step = 0; step < 4; step += 1) {
       await userEvent.click(screen.getByRole("button", { name: "Next" }));
     }
@@ -328,6 +340,54 @@ describe("CreateWorkspaceFrame close", () => {
     await userEvent.click(page.getByRole("combobox").first());
     expect(page.getByRole("option", { name: /Agent A Test/ }).all()).toHaveLength(1);
     await expect.element(page.getByText("Standalone agent", { exact: true })).toBeVisible();
+  });
+
+  it("validates each step and lists what the last step is missing", async () => {
+    vi.clearAllMocks();
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 900);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    const router = createAppRouter("/agents?team=team-one");
+    await router.load();
+    await using _screen = await render(<RouterProvider router={router} />, { router: false });
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    await router.navigate({ href: "/agents/new?type=agent" });
+    const dialog = page.getByRole("dialog", { name: "New agent" });
+    await expect.element(dialog).toBeInTheDocument();
+
+    // Next stays on Basics and marks the empty name.
+    await userEvent.click(dialog.getByRole("button", { name: "Next" }));
+    await expect.element(dialog.getByText("Step 1 of 5")).toBeVisible();
+    await expect.element(dialog.getByText("Give the agent a name.")).toBeVisible();
+    await vi.waitFor(() =>
+      expect(dialog.getByRole("textbox", { name: "Name" }).element()).toHaveFocus(),
+    );
+
+    await userEvent.fill(dialog.getByRole("textbox", { name: "Name" }), "Solo");
+    await userEvent.click(dialog.getByRole("button", { name: "Next" }));
+    await expect.element(dialog.getByText("Step 2 of 5")).toBeVisible();
+
+    // A provider without models cannot pass the model step.
+    await userEvent.click(dialog.getByRole("combobox").first());
+    await userEvent.click(page.getByRole("option", { name: "Provider Empty" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Next" }));
+    await expect.element(dialog.getByText("Step 2 of 5")).toBeVisible();
+    await expect.element(dialog.getByText(/This provider has no models/)).toBeVisible();
+
+    // A forward jump is blocked on the step that has the error.
+    await userEvent.click(dialog.getByRole("button", { name: /Placement/ }));
+    await expect.element(dialog.getByText("Step 2 of 5")).toBeVisible();
+
+    // Choose a valid provider and model, then jump to the last step.
+    await userEvent.click(dialog.getByRole("combobox").first());
+    await userEvent.click(page.getByRole("option", { name: "Provider One" }));
+    await userEvent.click(dialog.getByRole("combobox").nth(1));
+    await userEvent.click(page.getByRole("option", { name: "Model A" }));
+    await userEvent.click(dialog.getByRole("button", { name: /Placement/ }));
+    await expect.element(dialog.getByText("Step 5 of 5")).toBeVisible();
+    await expect.element(dialog.getByRole("button", { name: "Create agent" })).toBeEnabled();
   });
 
   it("closing a direct /agents/new URL lands on /agents without reloading", async () => {
@@ -340,8 +400,10 @@ describe("CreateWorkspaceFrame close", () => {
     const dialog = page.getByRole("dialog", { name: "New agent" });
     await expect.element(dialog).toBeInTheDocument();
 
-    // Custom configuration opens with an empty Role and no error before any interaction.
-    const role = dialog.getByRole("textbox", { name: "Role" }).element() as HTMLInputElement;
+    // Custom configuration opens with an empty job title and no error before any interaction.
+    const role = dialog
+      .getByRole("textbox", { name: "Job title (optional)" })
+      .element() as HTMLInputElement;
     expect(role.value).toBe("");
     await expect.element(dialog.getByText("Give the agent a name.")).not.toBeInTheDocument();
 

@@ -2,6 +2,7 @@ import type { MarketplaceItem } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
+  AlertTriangleIcon,
   ArrowRightIcon,
   BotIcon,
   CheckIcon,
@@ -26,12 +27,19 @@ import {
   adoptDefaultProvider,
   agentDraftFromAgent,
   agentDraftIssues,
+  agentDraftIssueStep,
   agentPatchFromDraft,
   buildAgentFromDraft,
   initialAgentDraft,
   providerSwitchPatch,
   type AgentDraft,
+  type AgentDraftIssue,
 } from "./agentForm";
+import { reasoningEffortDescriptor } from "./agentEffort";
+import { canChangeAgentModel } from "./agentModelLock";
+import { AvatarPicker } from "./AvatarPicker";
+import { runtimeModeConfig } from "../chat/runtimeModeConfig";
+import { runtimeModeForExecutionMode } from "./executionMode";
 import {
   capabilityEntries,
   enabledMcpTools,
@@ -47,7 +55,7 @@ import { visibleWorkspaceState } from "./teamDeletion";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { CreateTeamForm } from "./CreateTeamForm";
-import { EXECUTION_MODE_LABELS, ROLE_COLORS, type WorkspaceAgent } from "./types";
+import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { draftAgentFromDescription, executionModeOptions, roleTemplates } from "./workspaceData";
 import { findWorkspaceTemplate } from "./workspaceTemplates";
 
@@ -90,7 +98,7 @@ export function CreateWorkspaceFrame({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { workspace, project, providerOptions, marketplace, selectConversation } =
+  const { workspace, project, providerOptions, providers, marketplace, selectConversation } =
     useAgentsWorkspaceContext();
   const visibleState = visibleWorkspaceState(workspace.state);
   const editingAgent =
@@ -123,6 +131,7 @@ export function CreateWorkspaceFrame({
   const [step, setStep] = useState<StepId>("basics");
   const [nameTouched, setNameTouched] = useState(false);
   const [triedNext, setTriedNext] = useState(false);
+  const formRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<AgentDraft>(() =>
     editingAgent !== null
       ? agentDraftFromAgent(editingAgent)
@@ -185,15 +194,63 @@ export function CreateWorkspaceFrame({
 
   const update = (patch: Partial<AgentDraft>) => setDraft((current) => ({ ...current, ...patch }));
   const validationIssues = agentDraftIssues(draft, providerOptions);
-  // An existing agent may use a provider that is no longer connected; editing only needs a name.
-  const issues =
-    editingAgent === null ? validationIssues : validationIssues.filter((issue) => issue === "name");
+  // Create and edit share the same rules: a save always has a name, provider and model.
+  const issues = validationIssues;
+  const stepIssues = (id: StepId): ReadonlyArray<AgentDraftIssue> =>
+    issues.filter((issue) => agentDraftIssueStep(issue) === id);
   // No red field on open: the name error waits for a blur or an attempt to leave Basics.
   const showNameError = issues.includes("name") && (nameTouched || triedNext);
   const selectedProvider = providerOptions.find((option) => option.id === draft.providerInstanceId);
   const providerHasNoModels =
     selectedProvider !== undefined && selectedProvider.models.length === 0;
+  const providerLocked =
+    editingAgent !== null && !canChangeAgentModel(editingAgent, visibleState.tasks);
+  const effortDescriptor = reasoningEffortDescriptor(
+    providers,
+    draft.providerInstanceId,
+    draft.model,
+  );
   const canSave = issues.length === 0 && !submitting;
+
+  const issueStepLabel = (issue: AgentDraftIssue) =>
+    issue === "name"
+      ? gt("Name is missing (Basics)")
+      : issue === "provider"
+        ? gt("Choose a provider (Model & harness)")
+        : gt("Choose a model (Model & harness)");
+
+  const focusField = (field: "name" | "provider" | "model") => {
+    requestAnimationFrame(() => {
+      const target = formRef.current?.querySelector<HTMLElement>(
+        `[data-agent-field="${field}"] input, [data-agent-field="${field}"] button`,
+      );
+      target?.focus();
+    });
+  };
+
+  const focusIssue = (issue: AgentDraftIssue) => {
+    focusField(issue === "name" ? "name" : issue === "provider" ? "provider" : "model");
+  };
+
+  const goToStep = (target: StepId) => {
+    const targetIndex = STEPS.findIndex((entry) => entry.id === target);
+    if (targetIndex <= stepIndex) {
+      setStep(target);
+      setTriedNext(false);
+      return;
+    }
+    for (let index = stepIndex; index < targetIndex; index += 1) {
+      const blocked = stepIssues(STEPS[index]!.id);
+      if (blocked.length > 0) {
+        setStep(STEPS[index]!.id);
+        setTriedNext(true);
+        focusIssue(blocked[0]!);
+        return;
+      }
+    }
+    setStep(target);
+    setTriedNext(false);
+  };
 
   const applyAgentTemplate = (id: string) => {
     const next = findWorkspaceTemplate(id);
@@ -331,10 +388,13 @@ export function CreateWorkspaceFrame({
   };
 
   const next = () => {
-    if (step === "basics" && draft.name.trim().length === 0) {
+    const current = stepIssues(step);
+    if (current.length > 0) {
       setTriedNext(true);
+      focusIssue(current[0]!);
       return;
     }
+    setTriedNext(false);
     const index = STEPS.findIndex((entry) => entry.id === step);
     const following = STEPS[index + 1];
     if (following !== undefined) setStep(following.id);
@@ -407,30 +467,40 @@ export function CreateWorkspaceFrame({
               {STEPS.map((entry, index) => {
                 const Icon = STEP_ICONS[entry.id];
                 const active = entry.id === step;
-                const complete = index < stepIndex;
+                const invalid = stepIssues(entry.id).length > 0;
+                const complete = index < stepIndex && !invalid;
                 return (
                   <li key={entry.id}>
                     <button
                       type="button"
+                      aria-current={active ? "step" : undefined}
                       className={cn(
                         "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
                         active
                           ? "bg-accent text-foreground"
                           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                       )}
-                      onClick={() => setStep(entry.id)}
+                      onClick={() => goToStep(entry.id)}
                     >
                       <span
                         className={cn(
                           "grid size-5 shrink-0 place-items-center rounded-full border text-4xs",
                           active
                             ? "border-primary bg-primary text-primary-foreground"
-                            : complete
-                              ? "border-primary/40 text-primary"
-                              : "border-border",
+                            : invalid
+                              ? "border-destructive/60 text-destructive"
+                              : complete
+                                ? "border-primary/40 text-primary"
+                                : "border-border",
                         )}
                       >
-                        {complete ? <CheckIcon className="size-3" /> : index + 1}
+                        {invalid ? (
+                          <AlertTriangleIcon className="size-3" />
+                        ) : complete ? (
+                          <CheckIcon className="size-3" />
+                        ) : (
+                          index + 1
+                        )}
                       </span>
                       <Icon className="size-3.5 shrink-0" />
                       <span className="truncate">{entry.label}</span>
@@ -483,7 +553,10 @@ export function CreateWorkspaceFrame({
               <AppRouteModalClose />
             </header>
 
-            <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+            <div
+              ref={formRef}
+              className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+            >
               {step === "basics" ? (
                 <div className="mx-auto grid max-w-2xl gap-4">
                   <div className="rounded-xl border border-border bg-muted/20 p-3">
@@ -540,7 +613,7 @@ export function CreateWorkspaceFrame({
                   ) : null}
 
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="grid gap-1">
+                    <label className="grid gap-1" data-agent-field="name">
                       <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
                         <T>Name</T>
                       </span>
@@ -549,8 +622,9 @@ export function CreateWorkspaceFrame({
                         <Input
                           size="sm"
                           value={draft.name}
+                          aria-label={gt("Name")}
                           placeholder={gt("Backend Platform Agent")}
-                          aria-invalid={showNameError || undefined}
+                          aria-invalid={showNameError ? true : undefined}
                           onValueChange={(value) => update({ name: value })}
                           onBlur={() => setNameTouched(true)}
                         />
@@ -563,13 +637,22 @@ export function CreateWorkspaceFrame({
                     </label>
                     <label className="grid gap-1">
                       <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                        <T>Role</T>
+                        <T>Job title (optional)</T>
                       </span>
                       <Input
                         size="sm"
                         value={draft.role}
+                        aria-label={gt("Job title (optional)")}
+                        placeholder={gt("e.g. Backend developer, Code reviewer, Content writer")}
                         onValueChange={(value) => update({ role: value })}
                       />
+                      <span className="text-2xs leading-relaxed text-muted-foreground">
+                        <T>
+                          Shown under the name and given to the agent as "You are @Name, Backend
+                          developer". The team position (Manager / Member) is set in the team, not
+                          here.
+                        </T>
+                      </span>
                     </label>
                     <label className="grid gap-1 sm:col-span-2">
                       <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
@@ -582,6 +665,17 @@ export function CreateWorkspaceFrame({
                         onValueChange={(value) => update({ description: value })}
                       />
                     </label>
+                    <div className="grid gap-1 sm:col-span-2">
+                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                        <T>Avatar</T>
+                      </span>
+                      <AvatarPicker
+                        name={draft.name || "Agent"}
+                        color={draft.color}
+                        value={draft.avatar}
+                        onChange={(avatar) => update({ avatar })}
+                      />
+                    </div>
                     <ColorField
                       label={gt("Agent color")}
                       value={draft.color}
@@ -593,12 +687,13 @@ export function CreateWorkspaceFrame({
 
               {step === "model" ? (
                 <div className="mx-auto grid max-w-2xl gap-3 sm:grid-cols-2">
-                  <label className="grid gap-1">
+                  <label className="grid gap-1" data-agent-field="provider">
                     <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
                       <T>Provider</T>
                     </span>
                     <Select
                       value={draft.providerInstanceId}
+                      disabled={providerLocked}
                       onValueChange={(value) => {
                         if (value === null) return;
                         const patch = providerSwitchPatch(draft, value, providerOptions);
@@ -616,7 +711,12 @@ export function CreateWorkspaceFrame({
                         ))}
                       </SelectPopup>
                     </Select>
-                    {issues.includes("provider") ? (
+                    {providerLocked ? (
+                      <span className="text-2xs text-muted-foreground">
+                        <T>The provider can be changed when the agent is idle.</T>
+                      </span>
+                    ) : null}
+                    {triedNext && issues.includes("provider") ? (
                       <span className="text-2xs text-destructive">
                         {providerOptions.length === 0
                           ? gt("No provider is connected.")
@@ -624,7 +724,7 @@ export function CreateWorkspaceFrame({
                       </span>
                     ) : null}
                   </label>
-                  <label className="grid gap-1">
+                  <label className="grid gap-1" data-agent-field="model">
                     <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
                       <T>Model</T>
                     </span>
@@ -635,9 +735,10 @@ export function CreateWorkspaceFrame({
                       }
                       value={draft.model}
                       placeholder={gt("Choose a model.")}
+                      disabled={providerLocked}
                       onChange={(model) => update({ model })}
                     />
-                    {issues.includes("model") ? (
+                    {triedNext && issues.includes("model") ? (
                       <span className="text-2xs text-destructive">
                         {providerHasNoModels
                           ? gt("This provider has no models. Connect it in Settings.")
@@ -645,6 +746,44 @@ export function CreateWorkspaceFrame({
                       </span>
                     ) : null}
                   </label>
+                  {effortDescriptor === null ? null : (
+                    <label className="grid gap-1">
+                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                        <T>Reasoning effort</T>
+                      </span>
+                      <Select
+                        value={
+                          draft.effort ||
+                          effortDescriptor.currentValue ||
+                          effortDescriptor.options.find((option) => option.isDefault)?.id ||
+                          ""
+                        }
+                        onValueChange={(value) => {
+                          if (value !== null) update({ effort: value });
+                        }}
+                      >
+                        <SelectTrigger size="sm">
+                          <SelectValue placeholder={gt("Choose effort")}>
+                            {effortDescriptor.options.find(
+                              (option) =>
+                                option.id ===
+                                (draft.effort ||
+                                  effortDescriptor.currentValue ||
+                                  effortDescriptor.options.find((candidate) => candidate.isDefault)
+                                    ?.id),
+                            )?.label ?? gt("Choose effort")}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup>
+                          {effortDescriptor.options.map((option) => (
+                            <SelectItem key={option.id} value={option.id}>
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </label>
+                  )}
                   <label className="grid gap-1">
                     <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
                       <T>Harness</T>
@@ -791,7 +930,7 @@ export function CreateWorkspaceFrame({
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="grid gap-1">
                       <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-                        <T>Execution mode</T>
+                        <T>Access mode</T>
                       </span>
                       <Select
                         value={draft.executionMode}
@@ -805,13 +944,16 @@ export function CreateWorkspaceFrame({
                       >
                         <SelectTrigger size="sm">
                           <SelectValue>
-                            {messages(EXECUTION_MODE_LABELS[draft.executionMode])}
+                            {messages(
+                              runtimeModeConfig[runtimeModeForExecutionMode(draft.executionMode)]
+                                .label,
+                            )}
                           </SelectValue>
                         </SelectTrigger>
                         <SelectPopup>
                           {executionModeOptions.map((mode) => (
                             <SelectItem key={mode} value={mode}>
-                              {messages(EXECUTION_MODE_LABELS[mode])}
+                              {messages(runtimeModeConfig[runtimeModeForExecutionMode(mode)].label)}
                             </SelectItem>
                           ))}
                         </SelectPopup>
@@ -917,6 +1059,30 @@ export function CreateWorkspaceFrame({
                 className="shrink-0 border-t border-destructive/40 bg-destructive/10 px-4 py-2 text-2xs text-destructive"
               >
                 {saveError}
+              </div>
+            ) : null}
+
+            {footerState.showSubmit && issues.length > 0 ? (
+              <div className="shrink-0 border-t border-border bg-muted/30 px-4 py-2">
+                <p className="text-2xs text-muted-foreground">
+                  <T>Before you can save:</T>
+                </p>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {issues.map((issue) => (
+                    <button
+                      key={issue}
+                      type="button"
+                      className="rounded-md border border-destructive/40 bg-destructive/5 px-2 py-0.5 text-2xs text-destructive hover:bg-destructive/10"
+                      onClick={() => {
+                        setStep(agentDraftIssueStep(issue));
+                        setTriedNext(true);
+                        focusIssue(issue);
+                      }}
+                    >
+                      {issueStepLabel(issue)}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : null}
 

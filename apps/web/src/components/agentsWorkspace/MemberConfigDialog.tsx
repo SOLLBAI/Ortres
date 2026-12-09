@@ -255,14 +255,21 @@ function MemberConfigDialogContent({
             </label>
             <label className="grid gap-1">
               <span className={LABEL_CLASS}>
-                <T>Role</T>
+                <T>Job title (optional)</T>
               </span>
               <Input
                 size="sm"
                 value={values.role ?? ""}
-                placeholder={gt("e.g. Engineer")}
+                aria-label={gt("Job title (optional)")}
+                placeholder={gt("e.g. Backend developer, Code reviewer, Content writer")}
                 onValueChange={(role) => update({ role })}
               />
+              <span className="text-3xs leading-relaxed text-muted-foreground">
+                <T>
+                  Shown under the name and given to the agent as "You are @Name, Backend developer".
+                  The team position (Manager / Member) is set in the team, not here.
+                </T>
+              </span>
             </label>
             <label className="grid gap-1 sm:col-span-2">
               <span className={LABEL_CLASS}>

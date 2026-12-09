@@ -85,6 +85,7 @@ function inspector(
   overrides: Partial<Parameters<typeof createAgent>[0]> = {},
   onUpdate = () => {},
   tab: "context" | "tasks" | "settings" = "settings",
+  onEdit?: () => void,
 ) {
   const agent = createAgent({
     name: "Kilo Code 4",
@@ -104,6 +105,7 @@ function inspector(
       onDelete={() => {}}
       onTabChange={() => {}}
       onUpdate={onUpdate}
+      onEdit={onEdit}
     />
   );
 }
@@ -123,6 +125,13 @@ it("keeps every settings field inside the panel, with a long model id", async ()
   const nameInput = page.getByRole("textbox", { name: "Name" }).element()!;
   const nameFontSize = Number.parseFloat(getComputedStyle(nameInput).fontSize);
   expect(nameFontSize).toBeLessThanOrEqual(13);
+});
+
+it("opens the full edit wizard from the details header", async () => {
+  const onEdit = vi.fn();
+  await using _screen = await render(inspector({}, () => {}, "settings", onEdit));
+  await userEvent.click(page.getByRole("button", { name: "Edit agent" }));
+  expect(onEdit).toHaveBeenCalledTimes(1);
 });
 
 it("has no Status row and hides a stale completed badge, but shows a live one", async () => {
