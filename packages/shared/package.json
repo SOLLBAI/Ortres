@@ -7,6 +7,10 @@
       "types": "./src/errorTag.ts",
       "import": "./src/errorTag.ts"
     },
+    "./teamWork": {
+      "types": "./src/teamWork.ts",
+      "import": "./src/teamWork.ts"
+    },
     "./productName": {
       "types": "./src/productName.ts",
       "import": "./src/productName.ts"

@@ -13916,5 +13916,8 @@
   "27d76249d09eb69f": "Guía de revisión lista",
   "faa3bb26abb39c93": "Falló la guía de revisión",
   "b7df38b7d8792d78": "Abrir guía",
-  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión"
+  "9e91e9a77b664e4e": "No se pudo iniciar una guía de revisión",
+  "c4fc3f0572b6c2f2": "No se entregó a @{name}: @{owner} ya está trabajando en {task}. Un miembro por tarea.",
+  "701c70edac769cc9": "No se puso en cola: @{name} ya está trabajando en {key}. Un miembro por tarea.",
+  "9a71d4ce2e426918": "No se puso en cola: {key} es el mismo trabajo que {other}, que ya está esperando."
 }

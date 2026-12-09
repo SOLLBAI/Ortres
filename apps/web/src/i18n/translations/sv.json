@@ -13928,5 +13928,8 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
+  "c4fc3f0572b6c2f2": "Inte lämnad till @{name}: @{owner} arbetar redan med {task}. En medlem per uppgift.",
+  "701c70edac769cc9": "Inte köad: @{name} arbetar redan med {key}. En medlem per uppgift.",
+  "9a71d4ce2e426918": "Inte köad: {key} är samma arbete som {other}, som redan väntar."
 }

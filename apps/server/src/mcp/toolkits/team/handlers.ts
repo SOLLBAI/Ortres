@@ -12,6 +12,7 @@ import {
   applyWorkflowPreview,
   buildBrief,
   buildMemberBrief,
+  handoffDuplicateRefusal,
   handoffRefusal,
   handoffTargetRefusal,
   managerIdOf,
@@ -404,7 +405,8 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
         member.group,
         member.agent.id,
         input.tasks.map((entry) => entry.to),
-      )
+      ) ??
+      handoffDuplicateRefusal(doc, member.group, input.tasks)
     );
   }).pipe(
     Effect.orElseSucceed(

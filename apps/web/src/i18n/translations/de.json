@@ -13920,5 +13920,8 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "c4fc3f0572b6c2f2": "Nicht an @{name} übergeben: @{owner} arbeitet bereits an {task}. Ein Mitglied pro Aufgabe.",
+  "701c70edac769cc9": "Nicht eingereiht: @{name} arbeitet bereits an {key}. Ein Mitglied pro Aufgabe.",
+  "9a71d4ce2e426918": "Nicht eingereiht: {key} ist dieselbe Arbeit wie {other}, die bereits wartet."
 }

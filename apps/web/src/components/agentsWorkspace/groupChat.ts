@@ -1,6 +1,7 @@
 import { decodeOptions, msg } from "gt-react";
 
 import { membersLinkedInWorkflow } from "@t3tools/shared/teamPlanning";
+import { sameTeamWork } from "@t3tools/shared/teamWork";
 
 import { m } from "~/i18n/messages";
 
@@ -11,6 +12,7 @@ import {
   applyQueueOps,
   isWaitingInQueue,
   queueSummary,
+  runningWorkOwner,
   runQueueOps,
   type QueueOp,
 } from "./taskQueue";
@@ -74,6 +76,8 @@ export function startGroupRequest(
     readonly continuesTaskId?: string;
     /** A take-over turn: it must hand the stopped work on, not finish it itself. */
     readonly takeover?: boolean;
+    /** A wake while members still work: an answer that does nothing stays out of the chat. */
+    readonly statusWake?: boolean;
     /**
      * The failed task this request takes over: the task it creates is linked to it, so the
      * original shows done when this work finishes.
@@ -201,6 +205,7 @@ export function startGroupRequest(
         : { handoffTaskId: input.continuesTaskId ?? input.resumesTaskId }),
     ...(input.depth === undefined ? {} : { depth: input.depth }),
     ...(input.takeover === true ? { takeover: true } : {}),
+    ...(input.statusWake === true ? { statusWake: true } : {}),
   };
   const batched = new Set(input.batchedMessageIds ?? []);
   const log = linked.messages[input.groupId] ?? [];
@@ -591,19 +596,17 @@ export function inboxTurn(
     return null;
   };
   const handedOut = state.tasks.filter((task) => task.assignedBy === agentId);
-  const waitingOn = [
-    ...new Set(
-      handedOut
-        // A task still in the queue is held by the asker itself, not worked on yet.
-        .filter((task) => !isWaitingInQueue(task))
-        .flatMap((task) => {
-          const open = openTask(task, new Set());
-          if (open === null) return [];
-          const name = state.agents.find((member) => member.id === open.agentId)?.name;
-          return name === undefined ? [] : [name];
-        }),
-    ),
-  ];
+  // Each member still working, with the work it holds: the asker must not hand that work out again.
+  const working = new Map<string, string>();
+  for (const task of handedOut) {
+    // A task still in the queue is held by the asker itself, not worked on yet.
+    if (isWaitingInQueue(task)) continue;
+    const open = openTask(task, new Set());
+    if (open === null) continue;
+    const name = state.agents.find((member) => member.id === open.agentId)?.name;
+    if (name !== undefined && !working.has(name)) working.set(name, taskHeadline(open.title));
+  }
+  const waitingOn = [...working.keys()];
   const latest = handedOut.at(-1);
   const parent = state.tasks.find((task) => task.id === latest?.parentTaskId);
   const above =
@@ -626,7 +629,8 @@ export function inboxTurn(
       agentId,
       text: [
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
-        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. If nothing here needs ${target}, call the team_silent tool, so this turn stays out of the chat. Report to ${target} once everyone has replied.`,
+        `Still working on: ${[...working].map(([name, title]) => `@${name}: ${title}`).join(" | ")}`,
+        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member. If nothing here needs ${target}, call the team_silent tool, so this turn stays out of the chat. Report to ${target} once everyone has replied.`,
         queue,
       ]
         .filter((line) => line.length > 0)
@@ -1479,6 +1483,44 @@ export function settleGroupRequest(
         .map((assignment) => assignment.agentId),
     ),
   ];
+  // Work another member already runs, or the same work twice in this reply, goes to one member:
+  // a manager re-reading the queue once handed one issue to five members in a row.
+  const heldTaskIds = new Set(
+    (state.groupRequests ?? []).flatMap((candidate) =>
+      candidate.interrupted !== undefined && candidate.handoffTaskId !== undefined
+        ? [candidate.handoffTaskId]
+        : [],
+    ),
+  );
+  const liveTasks = state.tasks.filter((task) => !heldTaskIds.has(task.id));
+  const duplicates: Array<{
+    readonly agentId: string;
+    readonly owner: string;
+    readonly title: string;
+  }> = [];
+  for (const [index, assignment] of wanted.entries()) {
+    if (!reachableIds.has(assignment.agentId) || busy.includes(assignment.agentId)) continue;
+    const owner =
+      runningWorkOwner(
+        liveTasks,
+        others.filter((member) => member.id !== assignment.agentId),
+        assignment.title,
+      )?.name ??
+      others.find((member) =>
+        wanted
+          .slice(0, index)
+          .some(
+            (earlier) =>
+              earlier.agentId === member.id &&
+              reachableIds.has(earlier.agentId) &&
+              !busy.includes(earlier.agentId) &&
+              sameTeamWork(earlier.title, assignment.title),
+          ),
+      )?.name;
+    if (owner !== undefined) {
+      duplicates.push({ agentId: assignment.agentId, owner, title: assignment.title });
+    }
+  }
   const sender = state.agents.find((candidate) => candidate.id === request.agentId);
   const takeOver =
     group === undefined ? null : stoppedWorkTakenBy(state, group, request, input.succeeded);
@@ -1548,6 +1590,18 @@ export function settleGroupRequest(
             ),
           ),
         ]),
+    ...duplicates.map((duplicate) =>
+      note(
+        msg(
+          "Not handed out to @{name}: @{owner} is already working on {task}. One member per task.",
+          {
+            name: others.find((member) => member.id === duplicate.agentId)?.name ?? "",
+            owner: duplicate.owner,
+            task: `"${taskHeadline(duplicate.title)}"`,
+          },
+        ),
+      ),
+    ),
     ...busy.map((agentId) => {
       const member = others.find((candidate) => candidate.id === agentId)!;
       return note(
@@ -1593,7 +1647,9 @@ export function settleGroupRequest(
     : wanted
         .filter(
           (assignment) =>
-            reachableIds.has(assignment.agentId) && !busy.includes(assignment.agentId),
+            reachableIds.has(assignment.agentId) &&
+            !busy.includes(assignment.agentId) &&
+            !duplicates.some((duplicate) => duplicate.agentId === assignment.agentId),
         )
         .map((assignment): WorkspaceTask => ({
           id: input.newId(),
@@ -1654,8 +1710,16 @@ export function settleGroupRequest(
             visibility: "group",
           },
         ];
+  // A wake while others still work that hands out, queues and asks nothing is a status line:
+  // it stays in the session, as team_silent would, which managers often forgot to call.
+  const statusOnly =
+    request.statusWake === true &&
+    assigned.length === 0 &&
+    (input.queueOps ?? []).length === 0 &&
+    workflow === null &&
+    !input.text.includes("?");
   // Only an answered run can be silent; a stopped one always shows what it did.
-  const silent = input.silent === true && input.succeeded;
+  const silent = (input.silent === true || statusOnly) && input.succeeded;
   const final: WorkspaceMessage | null = stoppedRun
     ? null
     : {
