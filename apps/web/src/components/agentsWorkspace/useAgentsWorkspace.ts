@@ -70,6 +70,7 @@ import {
   finalizeGroupRequests,
   chainAbove,
   handoffTurnText,
+  failStrandedHandoffs,
   failUnstartedTask,
   workingMembers,
   markStopRequested,
@@ -2023,8 +2024,13 @@ export function useAgentsWorkspace(input: {
 
   // Tasks left in a queue by a reload go out to whoever is free, once the server copy and the
   // Git status have loaded, so they come from the server state and can start in a worktree.
+  // Hand-offs a closed app left queued with no session are failed first, so they do not keep
+  // those members busy.
   useEffect(() => {
     if (!restoredWorkReady) return;
+    const current = stateRef.current;
+    const cleared = failStrandedHandoffs(current, { at: nowIso(), newId });
+    if (cleared !== current) writeState.current(cleared);
     for (const group of stateRef.current.groups) dispatchQueue(group.id);
   }, [dispatchQueue, restoredWorkReady]);
 

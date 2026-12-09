@@ -1451,6 +1451,34 @@ function currentWorkText(
  * with a note, so its member is not taken as busy with it forever and the manager can hand it out
  * again.
  */
+/**
+ * Hand-offs a closed or crashed app left queued with no request: their session never started and
+ * nothing will start it, yet they keep the member busy. Run once the workspace has loaded; each
+ * ends as failed with a note. Queue tasks and tasks a request holds are left alone.
+ */
+export function failStrandedHandoffs(
+  state: AgentsWorkspaceState,
+  input: { readonly at: string; readonly newId: () => string },
+): AgentsWorkspaceState {
+  const held = new Set(
+    (state.groupRequests ?? []).flatMap((request) =>
+      request.handoffTaskId === undefined ? [] : [request.handoffTaskId],
+    ),
+  );
+  const stranded = state.tasks.filter(
+    (task) =>
+      task.status === "queued" &&
+      task.queue === undefined &&
+      task.assignedBy !== undefined &&
+      task.assignedBy !== task.agentId &&
+      !held.has(task.id),
+  );
+  return stranded.reduce(
+    (current, task) => failUnstartedTask(current, { taskId: task.id, ...input }),
+    state,
+  );
+}
+
 export function failUnstartedTask(
   state: AgentsWorkspaceState,
   input: { readonly taskId: string; readonly at: string; readonly newId: () => string },
