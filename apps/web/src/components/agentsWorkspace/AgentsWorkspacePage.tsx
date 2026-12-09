@@ -1129,6 +1129,7 @@ function AgentsWorkspaceLayout({
                 agent={isGroup ? null : agent}
                 members={members}
                 leader={leader}
+                teams={visibleState.groups}
                 edges={isDeleted ? state.edges : visibleState.edges}
                 tasks={conversationTasks}
                 events={conversationEvents}

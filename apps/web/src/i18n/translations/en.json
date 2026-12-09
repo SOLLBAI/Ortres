@@ -13892,5 +13892,11 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "d379d70f6727a9ba": "Another team already has this name.",
+  "7161865223b228c6": "Another team already has this name.",
+  "dd20ecd5a7e8e503": "Give the team a name.",
+  "a2da961baaa71415": "Edit team",
+  "dbb062ffc66d4291": "Change the team's name, description and logo.",
+  "08c819446ea44b9c": "Rename team"
 }

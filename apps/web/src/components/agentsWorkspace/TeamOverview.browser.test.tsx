@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
+import { useState } from "react";
 
 import { render } from "../../../test/render";
 import { TeamOverview } from "./TeamOverview";
@@ -104,14 +105,129 @@ describe("team avatar", () => {
     await expect.element(screen.getByText("🎨")).toBeVisible();
   });
 
-  it("changes the team avatar from the overview", async () => {
+  it("changes the team avatar from the Edit team dialog", async () => {
+    await page.viewport(720, 900);
     const onUpdateGroup = vi.fn();
     await using screen = await render(overview(() => {}, onUpdateGroup));
 
     await userEvent.click(screen.getByRole("button", { name: "Change team avatar" }));
-    await userEvent.click(screen.getByRole("button", { name: "Use 🦊 as the avatar" }));
+    await expect.element(page.getByRole("dialog", { name: "Edit team" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Use 🦊 as the avatar" }));
+    await userEvent.click(page.getByRole("button", { name: "Save" }));
 
-    expect(onUpdateGroup).toHaveBeenCalledWith("team-1", { avatar: "🦊" });
+    expect(onUpdateGroup).toHaveBeenCalledWith("team-1", {
+      avatar: "🦊",
+      name: "Development Team",
+      description: "",
+    });
+  });
+});
+
+describe("edit team", () => {
+  function Harness({
+    onUpdateGroup,
+    teams,
+    readOnly = false,
+  }: {
+    onUpdateGroup: (id: string, patch: Partial<WorkspaceGroup>) => void;
+    teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">>;
+    readOnly?: boolean;
+  }) {
+    const [current, setCurrent] = useState<WorkspaceGroup>({
+      ...group,
+      ownerIsUser: true,
+    });
+    return (
+      <TeamOverview
+        group={current}
+        agent={null}
+        members={[]}
+        leader={null}
+        teams={teams}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[]}
+        marketplaceItems={[]}
+        inspectorTab="chat"
+        inspectorAgent={null}
+        readOnly={readOnly}
+        onClose={() => {}}
+        onSetInspectorTab={() => {}}
+        onUpdateAgent={() => {}}
+        onUpdateGroup={(id, patch) => {
+          setCurrent((existing) => ({ ...existing, ...patch }));
+          onUpdateGroup(id, patch);
+        }}
+        onDissolveTeam={() => {}}
+        onDelete={() => {}}
+      />
+    );
+  }
+
+  it("renames the team from the pencil and shows the new name", async () => {
+    const onUpdateGroup = vi.fn();
+    await using screen = await render(<Harness onUpdateGroup={onUpdateGroup} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Rename team" }));
+    const dialog = page.getByRole("dialog", { name: "Edit team" });
+    await expect.element(dialog).toBeVisible();
+    const name = page.getByRole("textbox", { name: "Team name" });
+    await userEvent.fill(name, "Frontend Team");
+    await userEvent.click(page.getByRole("button", { name: "Save" }));
+
+    expect(onUpdateGroup).toHaveBeenCalledWith("team-1", {
+      name: "Frontend Team",
+      description: "",
+      avatar: undefined,
+    });
+    await expect.element(screen.getByText("Frontend Team")).toBeVisible();
+  });
+
+  it("refuses an empty name and Cancel keeps the old one", async () => {
+    const onUpdateGroup = vi.fn();
+    await using screen = await render(<Harness onUpdateGroup={onUpdateGroup} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Rename team" }));
+    const name = page.getByRole("textbox", { name: "Team name" });
+    await userEvent.clear(name);
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Give the team a name.");
+    await expect.element(page.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    await userEvent.click(page.getByRole("button", { name: "Cancel" }));
+    await expect.element(page.getByRole("dialog", { name: "Edit team" })).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Development Team")).toBeVisible();
+    expect(onUpdateGroup).not.toHaveBeenCalled();
+  });
+
+  it("refuses a name another team already uses", async () => {
+    const onUpdateGroup = vi.fn();
+    await using screen = await render(
+      <Harness
+        onUpdateGroup={onUpdateGroup}
+        teams={[
+          { id: "team-1", name: "Development Team" },
+          { id: "team-2", name: "Design Team" },
+        ]}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Rename team" }));
+    const name = page.getByRole("textbox", { name: "Team name" });
+    await userEvent.clear(name);
+    await userEvent.type(name, "  design team ");
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Another team already has this name.");
+    await expect.element(page.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(onUpdateGroup).not.toHaveBeenCalled();
+  });
+
+  it("has no edit affordances in read-only mode", async () => {
+    await using screen = await render(<Harness onUpdateGroup={vi.fn()} readOnly />);
+
+    expect(screen.getByRole("button", { name: "Rename team" }).query()).toBeNull();
+    expect(screen.getByRole("button", { name: "Change team avatar" }).query()).toBeNull();
   });
 });
 
