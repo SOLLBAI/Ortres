@@ -90,12 +90,37 @@ export interface TeamDraft {
   readonly manager?: Partial<Omit<ManagerSettings, "decidePolicy">>;
 }
 
-export type TeamDraftProblem = "missing-name" | "missing-deputy";
+export type TeamDraftProblem = "missing-name" | "missing-deputy" | "duplicate-name";
+
+/** Longest team name the edit and create forms accept. */
+export const TEAM_NAME_MAX_LENGTH = 80;
+
+/**
+ * Why a team name cannot be used, or null. Names are trimmed and compared case-insensitively,
+ * so two teams in one project never differ only by case or padding.
+ */
+export function teamNameProblem(
+  name: string,
+  teams: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">>,
+  exceptTeamId?: string,
+): "missing-name" | "duplicate-name" | null {
+  const trimmed = name.trim();
+  if (trimmed.length === 0) return "missing-name";
+  const key = trimmed.toLowerCase();
+  if (teams.some((team) => team.id !== exceptTeamId && team.name.trim().toLowerCase() === key)) {
+    return "duplicate-name";
+  }
+  return null;
+}
 
 /** Why the team cannot be created yet, in the order the form shows them. */
-export function teamDraftProblems(draft: TeamDraft): ReadonlyArray<TeamDraftProblem> {
+export function teamDraftProblems(
+  draft: TeamDraft,
+  teams: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">> = [],
+): ReadonlyArray<TeamDraftProblem> {
   const problems: TeamDraftProblem[] = [];
-  if (draft.name.trim().length === 0) problems.push("missing-name");
+  const nameProblem = teamNameProblem(draft.name, teams);
+  if (nameProblem !== null) problems.push(nameProblem);
   const deputyPresent =
     draft.deputyKey !== null && draft.members.some((member) => member.key === draft.deputyKey);
   if (!deputyPresent) problems.push("missing-deputy");

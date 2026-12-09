@@ -1,6 +1,14 @@
 import { T, Var, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useStableCallback } from "../hooks/useStableCallback";
+import {
+  setM3PluginsActiveCount,
+  setM3PluginsManagerOpen,
+  useM3PluginsState,
+} from "./m3PluginsStore";
+import { toastManager } from "./ui/toast";
+
 const M3_PLUGIN_BRIDGE_VERSION = 1 as const;
 const API_BASE = "/api/m3-plugins";
 
@@ -86,14 +94,13 @@ export function M3PluginSlotHost() {
   const gt = useGT();
   const [plugins, setPlugins] = useState<ReadonlyArray<M3PluginRecord>>([]);
   const [pluginsDir, setPluginsDir] = useState<string>("~/.m3/plugins");
-  const [managerOpen, setManagerOpen] = useState(false);
+  const managerOpen = useM3PluginsState().managerOpen;
   const [activeRightPluginId, setActiveRightPluginId] = useState<string | null>(null);
   const [activeTabPluginId, setActiveTabPluginId] = useState<string | null>(null);
   const [activeModalPluginId, setActiveModalPluginId] = useState<string | null>(null);
   const [installSource, setInstallSource] = useState("");
   const [installLink, setInstallLink] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
 
@@ -108,26 +115,18 @@ export function M3PluginSlotHost() {
       // Server may still be booting.
     }
   };
+  const fetchPluginsStable = useStableCallback(fetchPlugins);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- initial plugin discovery fetch on mount
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the plugin list in step with the server on mount
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const response = await fetch(API_BASE, { cache: "no-store" });
-        if (!response.ok || cancelled) return;
-        const data = (await response.json()) as PluginListResponse;
-        if (cancelled) return;
-        setPlugins(data.plugins ?? []);
-        if (data.pluginsDir) setPluginsDir(data.pluginsDir);
-      } catch {
-        // Server may still be booting.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    void fetchPluginsStable();
+  }, [fetchPluginsStable]);
+
+  // Opening the manager refreshes the list; installs, toggles and removals happen there.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the plugin list in step with the dialog opening
+  useEffect(() => {
+    if (managerOpen) void fetchPluginsStable();
+  }, [managerOpen, fetchPluginsStable]);
 
   const broadcastEvent = (eventName: string, payload: Record<string, unknown>) => {
     const message = buildBridgeEvent(eventName, payload);
@@ -182,10 +181,13 @@ export function M3PluginSlotHost() {
           break;
         case "toast:show": {
           const title = typeof msg.payload?.title === "string" ? msg.payload.title : msg.pluginId;
-          const desc =
-            typeof msg.payload?.description === "string" ? `: ${msg.payload.description}` : "";
-          setStatusBanner(`${title}${desc}`);
-          window.setTimeout(() => setStatusBanner(null), 4000);
+          const description =
+            typeof msg.payload?.description === "string" ? msg.payload.description : undefined;
+          toastManager.add({
+            type: "info",
+            title,
+            ...(description === undefined ? {} : { description }),
+          });
           reply({ ok: true });
           break;
         }
@@ -207,6 +209,11 @@ export function M3PluginSlotHost() {
   }, [plugins]);
 
   const activePlugins = plugins.filter((p) => p.enabled && p.entryUrl !== null);
+  // The rail badge reads the count from the shared store, not this host's tree.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishing the plugin count to the shared store
+  useEffect(() => {
+    setM3PluginsActiveCount(activePlugins.length);
+  }, [activePlugins.length]);
   const pluginsForSlot = (slot: M3PluginSlot) =>
     activePlugins.filter((p) => p.manifest.slots.includes(slot));
 
@@ -236,7 +243,10 @@ export function M3PluginSlotHost() {
       });
       const json = (await response.json()) as { ok?: boolean; error?: string };
       if (!response.ok || !json.ok) {
-        setStatusBanner(json.error ?? gt("Install failed"));
+        toastManager.add({
+          type: "error",
+          title: json.error ?? gt("Install failed"),
+        });
       } else {
         setInstallSource("");
         await fetchPlugins();
@@ -286,8 +296,7 @@ export function M3PluginSlotHost() {
     try {
       await fetch(`${API_BASE}/reload`, { method: "POST" });
       await fetchPlugins();
-      setStatusBanner(gt("Plugins reloaded"));
-      window.setTimeout(() => setStatusBanner(null), 2500);
+      toastManager.add({ type: "success", title: gt("Plugins reloaded") });
     } catch {
       // Ignore transient network errors during reload.
     }
@@ -296,28 +305,6 @@ export function M3PluginSlotHost() {
 
   return (
     <>
-      {statusBanner ? (
-        <div
-          role="status"
-          style={{
-            position: "fixed",
-            bottom: 52,
-            right: 16,
-            zIndex: 70,
-            maxWidth: 360,
-            padding: "8px 12px",
-            borderRadius: 8,
-            fontSize: 12,
-            background: "var(--popover, #18181b)",
-            color: "var(--popover-foreground, #fafafa)",
-            border: "1px solid var(--border, #27272a)",
-            boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
-          }}
-        >
-          {statusBanner}
-        </div>
-      ) : null}
-
       {toolbarPlugins.length > 0 ? (
         <div
           style={{
@@ -506,6 +493,9 @@ export function M3PluginSlotHost() {
 
       {managerOpen ? (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={gt("Ortres Plugins")}
           style={{
             position: "fixed",
             inset: 0,
@@ -515,7 +505,7 @@ export function M3PluginSlotHost() {
             justifyContent: "center",
             background: "rgba(0,0,0,0.55)",
           }}
-          onClick={() => setManagerOpen(false)}
+          onClick={() => setM3PluginsManagerOpen(false)}
         >
           <div
             style={{
@@ -563,7 +553,7 @@ export function M3PluginSlotHost() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setManagerOpen(false)}
+                  onClick={() => setM3PluginsManagerOpen(false)}
                   style={{ fontSize: 12, padding: "4px 8px", borderRadius: 6, cursor: "pointer" }}
                 >
                   ✕
@@ -673,7 +663,7 @@ export function M3PluginSlotHost() {
                           type="button"
                           onClick={() => {
                             setActiveRightPluginId(plugin.manifest.id);
-                            setManagerOpen(false);
+                            setM3PluginsManagerOpen(false);
                           }}
                           style={{
                             fontSize: 11,
@@ -691,7 +681,7 @@ export function M3PluginSlotHost() {
                           type="button"
                           onClick={() => {
                             setActiveTabPluginId(plugin.manifest.id);
-                            setManagerOpen(false);
+                            setM3PluginsManagerOpen(false);
                           }}
                           style={{
                             fontSize: 11,
@@ -709,7 +699,7 @@ export function M3PluginSlotHost() {
                           type="button"
                           onClick={() => {
                             setActiveModalPluginId(plugin.manifest.id);
-                            setManagerOpen(false);
+                            setM3PluginsManagerOpen(false);
                           }}
                           style={{
                             fontSize: 11,
@@ -758,49 +748,6 @@ export function M3PluginSlotHost() {
           </div>
         </div>
       ) : null}
-
-      <button
-        type="button"
-        onClick={() => {
-          void fetchPlugins();
-          setManagerOpen((open) => !open);
-        }}
-        aria-label={gt("Ortres Plugins")}
-        style={{
-          position: "fixed",
-          bottom: 14,
-          right: 16,
-          zIndex: 50,
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          padding: "5px 10px",
-          borderRadius: 999,
-          fontSize: 11,
-          fontWeight: 500,
-          background: "var(--popover, #18181b)",
-          color: "var(--popover-foreground, #fafafa)",
-          border: "1px solid var(--border, #27272a)",
-          boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
-          cursor: "pointer",
-        }}
-      >
-        <span>
-          <T>Plugins</T>
-        </span>
-        {activePlugins.length > 0 ? (
-          <span
-            style={{
-              padding: "0 5px",
-              borderRadius: 999,
-              fontSize: 10,
-              background: "var(--muted, #27272a)",
-            }}
-          >
-            {activePlugins.length}
-          </span>
-        ) : null}
-      </button>
     </>
   );
 }

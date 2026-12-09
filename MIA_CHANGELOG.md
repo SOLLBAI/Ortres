@@ -21,6 +21,24 @@ the official T3 Code mobile app keeps working against this fork's server.
 - `scripts/i18n-new-key-check.ts` treats a catalog key whose text only swapped the product name
   as an existing key, so renamed strings keep their translation status.
 
+## 2026-12-09: Ortres brand art: grey network mark, chrome wordmark, animated splash
+
+- **New mark**:
+  - grey neurons and edges, with one glowing purple path running through four of them;
+  - drawn from `packages/shared/src/ortresBrand.ts`;
+  - `pnpm icons:ortres` regenerates every desktop, web and Android icon from that geometry. The
+    Icon Composer projects (`assets/*/app-icon.icon`) still need a macOS refresh.
+- **Chrome ORTRES wordmark**:
+  - silver letters with a purple T bar and E bar, and a soft violet glow;
+  - replaces the dot-matrix wordmark and the M3 components in the sidebar, standalone pages, draft
+    hero and mobile header;
+  - light themes get a graphite version.
+- **Splash**:
+  - forward passes travel through the network, and every fourth pass holds the brand path while a
+    light sweeps the wordmark;
+  - reduced motion shows the still logo instead;
+  - the WSL connecting splash shows the mark and wordmark too.
+
 ## 2026-11-25: Runtime downloads come from this fork, not upstream
 
 - **`t3 service install`, `t3 update` and the SSH runtime fallback no longer install upstream T3

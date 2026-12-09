@@ -11,6 +11,10 @@
       "types": "./src/productName.ts",
       "import": "./src/productName.ts"
     },
+    "./ortresBrand": {
+      "types": "./src/ortresBrand.ts",
+      "import": "./src/ortresBrand.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
