@@ -116,6 +116,19 @@ it("keeps advanced manager settings collapsed with a one-line summary", async ()
   await expect.element(page.getByText("Each member works in its own git worktree")).toBeVisible();
 });
 
+it("reads one AI member, not one AI members, for a team with a single member", async () => {
+  await page.viewport(720, 1100);
+  const alice = createAgent({ name: "Alice", role: "Engineer" });
+  await using _screen = await renderForm([alice]);
+
+  await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
+
+  await expect
+    .element(page.getByText("1 AI member · you lead, Alice is the manager."))
+    .toBeVisible();
+  await expect.element(page.getByText(/1 AI members/)).not.toBeInTheDocument();
+});
+
 it("edits a member's role, description and instructions before creating the team", async () => {
   await page.viewport(720, 1100);
   const alice = createAgent({ name: "Alice", role: "Engineer" });
@@ -150,6 +163,21 @@ it("edits a member's role, description and instructions before creating the team
   expect(member?.role).toBe("Architect");
   expect(member?.description).toBe("Owns the data model.");
   expect(member?.instructions).toBe("Prefer small migrations.");
+});
+
+it("shows no stray newline and one avatar preview in the edit dialog", async () => {
+  await page.viewport(720, 1100);
+  const alice = createAgent({ name: "Alice", role: "Engineer" });
+  await using _screen = await renderForm([alice]);
+
+  await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
+  await userEvent.click(page.getByRole("button", { name: "Edit Alice" }));
+
+  const dialog = page.getByRole("dialog", { name: "Edit Alice" });
+  await expect.element(dialog).toBeVisible();
+  expect(dialog.element().textContent).not.toContain("\\n");
+  // Only the avatar picker previews the member; the emoji buttons are size-7.
+  expect(dialog.element().querySelectorAll(".size-11")).toHaveLength(1);
 });
 
 it("shows a member's model as the picker does and keeps a long model name inside its column", async () => {

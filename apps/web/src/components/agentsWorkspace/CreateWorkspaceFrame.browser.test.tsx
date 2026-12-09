@@ -16,12 +16,15 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 import { startMainAppLocationTracking } from "../sidebar/mainAppLocation";
 import { CreateWorkspaceFrame } from "./CreateWorkspaceFrame";
+import { addTeamToState } from "./teamWorkspace";
+import type { AgentsWorkspaceState } from "./types";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({
   GlobalVoiceInputIndicator: () => null,
 }));
 
-const { providerOptions, marketplace, selectConversation, workspace } = vi.hoisted(() => ({
+const { project, providerOptions, marketplace, selectConversation, workspace } = vi.hoisted(() => ({
+  project: { id: "project-one", environmentId: "env-one", workspaceRoot: "/workspace" },
   providerOptions: [
     {
       id: "provider-one",
@@ -32,7 +35,12 @@ const { providerOptions, marketplace, selectConversation, workspace } = vi.hoist
       }>,
     },
   ],
-  marketplace: { items: [] as ReadonlyArray<never> },
+  marketplace: {
+    items: [] as ReadonlyArray<never>,
+    error: null as string | null,
+    loading: false,
+    refresh: vi.fn(),
+  },
   selectConversation: vi.fn(),
   workspace: {
     state: {
@@ -54,6 +62,7 @@ const { providerOptions, marketplace, selectConversation, workspace } = vi.hoist
 vi.mock("./AgentsWorkspaceContext", () => ({
   AgentsWorkspaceProvider: ({ children }: { children: ReactNode }) => children,
   useAgentsWorkspaceContext: () => ({
+    project,
     workspace,
     providerOptions,
     marketplace,
@@ -147,6 +156,45 @@ async function settled(router: AnyRouter, navigation: Promise<void>) {
 }
 
 describe("CreateWorkspaceFrame close", () => {
+  it("creates a second team when every agent is already in one", async () => {
+    vi.clearAllMocks();
+    const existing = {
+      ...workspace.state,
+      groups: [teamOne],
+      agents: [deputyAgent, teamCopy],
+    } as unknown as AgentsWorkspaceState;
+    workspace.state = existing as never;
+    let state = existing;
+    workspace.addTeam.mockImplementation(
+      (input: {
+        group: AgentsWorkspaceState["groups"][number];
+        agents: AgentsWorkspaceState["agents"];
+        leaderId: string;
+      }) => {
+        state = addTeamToState(state, input.group, input.agents, input.leaderId);
+      },
+    );
+
+    const router = createAppRouter("/agents?team=team-one");
+    await router.load();
+    await using _screen = await render(<RouterProvider router={router} />, { router: false });
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    await settled(router, router.navigate({ href: "/agents/new?type=team" }));
+
+    const dialog = page.getByRole("dialog", { name: "New team" });
+    await expect.element(dialog).toBeInTheDocument();
+    // No standalone agents exist, so the picker opens on the harness tab.
+    await userEvent.fill(dialog.getByRole("textbox", { name: "Team name" }), "Team Two");
+    await userEvent.fill(dialog.getByPlaceholder("What the team calls it, e.g. Alex"), "Alex");
+    await userEvent.click(dialog.getByRole("button", { name: "Add to team" }));
+    await expect.element(dialog.getByText("Alex", { exact: true })).toBeVisible();
+
+    await userEvent.click(dialog.getByRole("button", { name: "Create team" }));
+    await vi.waitFor(() => expect(workspace.addTeam).toHaveBeenCalledTimes(1));
+    expect(state.groups).toHaveLength(2);
+    expect(state.groups.map((group) => group.name)).toEqual(["Team One", "Team Two"]);
+    expect(state.agents.filter((agent) => agent.groupId === state.groups[1]!.id)).toHaveLength(1);
+  });
   it("closing with the X returns to the Agents page behind it", async () => {
     vi.clearAllMocks();
     const router = createAppRouter("/agents?team=team-one");

@@ -29,6 +29,12 @@ export function getOrphanedWorktreePathForThread(
   return isShared ? null : targetWorktreePath;
 }
 
+/** True when Git refused to remove a worktree because it holds local changes. */
+export function isWorktreeLocalChangesError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /contains modified or untracked files/i.test(message);
+}
+
 export function formatWorktreePathForDisplay(worktreePath: string): string {
   const trimmed = worktreePath.trim();
   if (!trimmed) {

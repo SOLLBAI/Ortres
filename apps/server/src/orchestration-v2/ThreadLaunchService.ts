@@ -1524,9 +1524,7 @@ const make = Effect.gen(function* () {
                 commandId: input.commandId,
                 threadId: candidateThreadId,
                 expectedEmpty: true,
-                ...(input.agentProfileId === undefined
-                  ? {}
-                  : { agentProfileId: input.agentProfileId }),
+                agentProfileId: input.agentProfileId ?? null,
               })
             : threads.dispatch({
                 type: "thread.create",
