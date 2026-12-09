@@ -5,6 +5,7 @@
  * than a slow one, instead of the team waiting on the slowest.
  */
 
+import { sameTeamWork } from "@t3tools/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
@@ -133,6 +134,22 @@ export const isWaitingInQueue = (task: WorkspaceTask): boolean =>
 
 const sameKey = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** The member already running this work (a sent task not yet done), if any. */
+export function runningWorkOwner(
+  tasks: ReadonlyArray<WorkspaceTask>,
+  members: ReadonlyArray<WorkspaceAgent>,
+  work: string,
+): WorkspaceAgent | undefined {
+  const task = tasks.find(
+    (candidate) =>
+      !isWaitingInQueue(candidate) &&
+      (candidate.status === "running" || candidate.status === "queued") &&
+      members.some((member) => member.id === candidate.agentId) &&
+      sameTeamWork(candidate.title, work),
+  );
+  return task === undefined ? undefined : members.find((member) => member.id === task.agentId);
+}
+
 /**
  * Applies the manager's queue changes to the team's tasks. Names that match no member and keys
  * that match no waiting task are reported back as notes for the chat, not guessed at.
@@ -194,6 +211,32 @@ export function applyQueueOps(
       if (tooDeep) continue;
       if (waiting(op.key) !== -1) {
         notes.push(msg("The queue already has a task called {key}.", { key: op.key }));
+        continue;
+      }
+      // Work a member already runs, or that waits under another key, would be done twice.
+      const owner = runningWorkOwner(tasks, members, op.task);
+      if (owner !== undefined) {
+        notes.push(
+          msg("Not queued: @{name} is already working on {key}. One member per task.", {
+            name: owner.name,
+            key: op.key,
+          }),
+        );
+        continue;
+      }
+      const twin = tasks.find(
+        (task) =>
+          isWaitingInQueue(task) &&
+          task.queue?.groupId === input.groupId &&
+          sameTeamWork(task.title, op.task),
+      );
+      if (twin?.queue !== undefined) {
+        notes.push(
+          msg("Not queued: {key} is the same work as {other}, which is already waiting.", {
+            key: op.key,
+            other: twin.queue.key,
+          }),
+        );
         continue;
       }
       const pool = idsOf(op.to) ?? [];
@@ -404,10 +447,15 @@ export function queueDispatch(
   );
   const taken = new Set<string>();
   const out: Array<{ agent: WorkspaceAgent; task: WorkspaceTask }> = [];
+  const teamMembers = state.agents.filter(
+    (agent) => agent.groupId === input.groupId && agent.id !== input.managerId,
+  );
   const waiting = queuedTasks(state.tasks, input.groupId).filter(
     (task) =>
       unblocked(task, state.tasks) &&
-      (input.handoffLimit === undefined || (task.depth ?? 1) <= input.handoffLimit),
+      (input.handoffLimit === undefined || (task.depth ?? 1) <= input.handoffLimit) &&
+      // Work a member already runs waits until it is done, not for a second member.
+      runningWorkOwner(state.tasks, teamMembers, task.title) === undefined,
   );
   for (const task of waiting) {
     const pool = task.queue?.pool ?? [];
@@ -485,8 +533,26 @@ export function queueSummary(
   const waiting = queuedTasks(state.tasks, input.groupId);
   if (waiting.length === 0) return "";
   const stuck = waiting.filter((task) => !unblocked(task, state.tasks));
+  const members = state.agents.filter(
+    (agent) => agent.groupId === input.groupId && agent.id !== input.managerId,
+  );
+  // Who each task waits for, and work a member already runs: neither is free work to hand out.
+  const describe = (task: WorkspaceTask) => {
+    const pool = (task.queue?.pool ?? []).flatMap((id) => {
+      const name = members.find((member) => member.id === id)?.name;
+      return name === undefined ? [] : [`@${name}`];
+    });
+    const owner = runningWorkOwner(state.tasks, members, task.title);
+    return [
+      task.queue?.key ?? "",
+      pool.length === 0 ? "" : ` for ${pool.join(", ")}`,
+      owner === undefined
+        ? ""
+        : ` (@${owner.name} is already doing this work; remove it with team_queue_remove)`,
+    ].join("");
+  };
   return [
-    `Queue: ${waiting.length} task(s) waiting (${waiting.map((task) => task.queue?.key).join(", ")}).`,
+    `Queue: ${waiting.length} task(s) waiting (${waiting.map(describe).join("; ")}). Queued work is given out automatically; don't hand it out yourself.`,
     stuck.length === 0
       ? ""
       : `Waiting on tasks that are not done: ${stuck.map((task) => task.queue?.key).join(", ")}.`,

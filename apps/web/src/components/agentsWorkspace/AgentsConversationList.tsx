@@ -1,3 +1,4 @@
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
   CheckIcon,
@@ -5,16 +6,16 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   FolderIcon,
-  MoreHorizontalIcon,
-  PencilIcon,
+  Pin as PinIcon,
   PlusIcon,
   SearchIcon,
-  StarIcon,
   Trash2Icon,
   UsersIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 
+import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
+import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -22,6 +23,8 @@ import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/men
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentAvatar, StatusDot, StatusPill } from "./WorkspaceChrome";
 import { TeamSessionsBox } from "./TeamSessionsBox";
+import { partitionPinnedRows } from "./conversationRows";
+import { cancelLongPress, consumeLongPress, startLongPress } from "./longPressContextMenu";
 import {
   deletionRemainingMs,
   formatDeletionCountdown,
@@ -43,6 +46,8 @@ export interface ConversationRow {
   readonly favorite: boolean;
   /** Agents only: the team they belong to, or null when standalone. */
   readonly groupId: string | null;
+  /** Teams only: whether this viewer leads the team, so it can open its settings. */
+  readonly editable?: boolean;
   readonly lastMessageAt?: string;
   readonly lastMessageRole?: "user" | "agent" | "system";
   /** Teams only: their agents' live sessions, shown in a box under the row. */
@@ -61,6 +66,16 @@ export interface ProjectChoice {
 
 type ConversationFilter = "all" | "unread";
 
+type RowMenuAction =
+  | "open"
+  | "overview"
+  | "edit"
+  | "pin"
+  | "unpin"
+  | "sessions"
+  | "delete"
+  | "dissolve";
+
 export function AgentsConversationList({
   rows,
   selectedKey,
@@ -78,6 +93,11 @@ export function AgentsConversationList({
   onUndoDelete,
   onEditAgent,
   onDeleteAgent,
+  onPinRow,
+  onOpenOverview,
+  onEditTeam,
+  onDissolveTeam,
+  onRemoveFromTeam,
   readOnly = false,
 }: {
   rows: ReadonlyArray<ConversationRow>;
@@ -98,6 +118,11 @@ export function AgentsConversationList({
   onUndoDelete?: ((id: string) => void) | undefined;
   onEditAgent?: ((agentId: string) => void) | undefined;
   onDeleteAgent?: ((row: ConversationRow) => void) | undefined;
+  onPinRow?: ((row: ConversationRow) => void) | undefined;
+  onOpenOverview?: ((row: ConversationRow) => void) | undefined;
+  onEditTeam?: ((row: ConversationRow) => void) | undefined;
+  onDissolveTeam?: ((row: ConversationRow) => void) | undefined;
+  onRemoveFromTeam?: ((agentId: string) => void) | undefined;
   readOnly?: boolean;
 }) {
   const gt = useGT();
@@ -139,9 +164,115 @@ export function AgentsConversationList({
   });
 
   const focusRow = (index: number) => {
-    const clamped = Math.max(0, Math.min(visible.length - 1, index));
+    const clamped = Math.max(0, Math.min(ordered.length - 1, index));
     rowRefs.current[clamped]?.focus();
   };
+
+  const toggleSessions = (key: string) => {
+    setCollapsedTeams((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const openRow = (row: ConversationRow) => {
+    setReadAt((current) => ({ ...current, [row.key]: new Date().toISOString() }));
+    onSelect(row);
+  };
+
+  const openRowMenu = async (
+    row: ConversationRow,
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+  ) => {
+    const api = readLocalApi();
+    if (api === undefined) return;
+    const items: ContextMenuItem<RowMenuAction>[] = [
+      {
+        id: "open",
+        label: row.kind === "group" ? gt("Open team chat") : gt("Open chat"),
+        icon: "message-square",
+      },
+    ];
+    if (row.kind === "group") {
+      items.push({ id: "overview", label: gt("Team overview"), icon: "settings" });
+    }
+    if (!readOnly) {
+      if (row.kind === "group" && row.editable === true && onEditTeam !== undefined) {
+        items.push({ id: "edit", label: gt("Edit team"), icon: "pencil" });
+      } else if (row.kind === "agent" && onEditAgent !== undefined) {
+        items.push({ id: "edit", label: gt("Edit agent"), icon: "pencil" });
+      }
+      if (onPinRow !== undefined) {
+        items.push(
+          row.favorite
+            ? { id: "unpin", label: gt("Unpin"), icon: "pin-off" }
+            : { id: "pin", label: gt("Pin to top"), icon: "pin" },
+        );
+      }
+    }
+    if (row.kind === "group" && row.sessions !== undefined && row.sessions.length > 0) {
+      items.push({
+        id: "sessions",
+        label: collapsedTeams.has(row.key) ? gt("Show sessions") : gt("Hide sessions"),
+        icon: "chevron-right",
+      });
+    }
+    if (!readOnly && row.kind === "agent" && onDeleteAgent !== undefined) {
+      const blocked = row.groupId !== null;
+      items.push({
+        id: "delete",
+        label: gt("Delete agent"),
+        icon: "trash",
+        destructive: true,
+        separatorBefore: true,
+        disabled: blocked,
+        ...(blocked ? { detail: gt("Remove it from its team first") } : {}),
+      });
+    }
+    if (!readOnly && row.kind === "group" && onDissolveTeam !== undefined) {
+      items.push({
+        id: "dissolve",
+        label: gt("Dissolve team"),
+        icon: "trash",
+        destructive: true,
+        separatorBefore: true,
+      });
+    }
+
+    const clicked = await api.contextMenu.show(items, position, source);
+    if (clicked === null) return;
+    switch (clicked) {
+      case "open":
+        openRow(row);
+        return;
+      case "overview":
+        onOpenOverview?.(row);
+        return;
+      case "edit":
+        if (row.kind === "group") onEditTeam?.(row);
+        else onEditAgent?.(row.id);
+        return;
+      case "pin":
+      case "unpin":
+        onPinRow?.(row);
+        return;
+      case "sessions":
+        toggleSessions(row.key);
+        return;
+      case "delete":
+        onDeleteAgent?.(row);
+        return;
+      case "dissolve":
+        onDissolveTeam?.(row);
+        return;
+    }
+  };
+
+  const { pinned, rest } = partitionPinnedRows(visible);
+  const ordered = [...pinned, ...rest];
 
   const projectPicker =
     projectChoices !== undefined &&
@@ -287,10 +418,19 @@ export function AgentsConversationList({
             </p>
           </div>
         ) : (
-          visible.map((row, index) => {
+          ordered.map((row, index) => {
             const selected = selectedKey === row.key;
             return (
-              <div key={row.key} className="group/row relative">
+              <Fragment key={row.key}>
+                {index === 0 && pinned.length > 0 ? (
+                  <div className="px-2 pb-1 pt-2 text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+                    {gt("Pinned")}
+                  </div>
+                ) : null}
+                {index === pinned.length && pinned.length > 0 ? (
+                  <div className="mx-1 my-1.5 h-px bg-border" />
+                ) : null}
+                <div className="group/row relative">
                 <button
                   ref={(node) => {
                     rowRefs.current[index] = node;
@@ -298,13 +438,34 @@ export function AgentsConversationList({
                   type="button"
                   aria-current={selected ? "true" : undefined}
                   className={cn(
-                    "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 pe-9 text-left transition-colors",
+                    "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors",
+                    row.kind === "group" ? "pe-9" : "pe-2",
                     selected ? "bg-accent" : "hover:bg-accent/60",
                   )}
-                  onClick={() => {
-                    setReadAt((current) => ({ ...current, [row.key]: new Date().toISOString() }));
-                    onSelect(row);
+                  onClick={(event) => {
+                    if (consumeLongPress(event.currentTarget)) {
+                      event.preventDefault();
+                      return;
+                    }
+                    openRow(row);
                   }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    void openRowMenu(
+                      row,
+                      { x: event.clientX, y: event.clientY },
+                      contextMenuSourceOf(event),
+                    );
+                  }}
+                  onKeyDown={openContextMenuFromKeyboard}
+                  onPointerDown={(event) =>
+                    startLongPress(event, (position) => {
+                      void openRowMenu(row, position, "mouse");
+                    })
+                  }
+                  onPointerUp={cancelLongPress}
+                  onPointerCancel={cancelLongPress}
+                  onPointerLeave={cancelLongPress}
                 >
                   <AgentAvatar
                     name={row.name}
@@ -318,7 +479,7 @@ export function AgentsConversationList({
                         {row.name}
                       </span>
                       {row.favorite ? (
-                        <StarIcon className="size-2.5 shrink-0 fill-current text-primary" />
+                        <PinIcon className="size-2.5 shrink-0 fill-current text-primary" />
                       ) : null}
                     </span>
                     <span className="block truncate text-3xs text-muted-foreground">
@@ -331,51 +492,6 @@ export function AgentsConversationList({
                     <StatusDot status={row.status} />
                   )}
                 </button>
-                {row.kind === "agent" &&
-                onEditAgent !== undefined &&
-                onDeleteAgent !== undefined ? (
-                  <div className="absolute end-1.5 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
-                    <Menu>
-                      <MenuTrigger
-                        render={
-                          <Button
-                            aria-label={gt("Actions for {name}", { name: row.name })}
-                            size="icon-sm"
-                            variant="ghost"
-                          />
-                        }
-                      >
-                        <MoreHorizontalIcon className="size-4" />
-                      </MenuTrigger>
-                      <MenuPopup align="end" side="bottom">
-                        <MenuItem onClick={() => onEditAgent(row.id)}>
-                          <PencilIcon className="size-3.5" />
-                          <MenuItemLabel>{gt("Edit agent")}</MenuItemLabel>
-                        </MenuItem>
-                        <MenuItem
-                          disabled={row.groupId !== null}
-                          title={
-                            row.groupId !== null
-                              ? gt("Remove this agent from its team first")
-                              : undefined
-                          }
-                          variant="destructive"
-                          onClick={() => onDeleteAgent(row)}
-                        >
-                          <Trash2Icon className="size-3.5" />
-                          <span className="grid min-w-0 text-left">
-                            <MenuItemLabel>{gt("Delete agent")}</MenuItemLabel>
-                            {row.groupId !== null ? (
-                              <span className="text-3xs text-muted-foreground">
-                                {gt("Remove this agent from its team first")}
-                              </span>
-                            ) : null}
-                          </span>
-                        </MenuItem>
-                      </MenuPopup>
-                    </Menu>
-                  </div>
-                ) : null}
                 {row.kind === "group" && row.sessions !== undefined && row.sessions.length > 0 ? (
                   <div className="absolute end-1.5 top-3.5">
                     <Button
@@ -387,14 +503,7 @@ export function AgentsConversationList({
                       }
                       size="icon-xs"
                       variant="ghost-muted"
-                      onClick={() =>
-                        setCollapsedTeams((current) => {
-                          const next = new Set(current);
-                          if (next.has(row.key)) next.delete(row.key);
-                          else next.add(row.key);
-                          return next;
-                        })
-                      }
+                      onClick={() => toggleSessions(row.key)}
                     >
                       {collapsedTeams.has(row.key) ? (
                         <ChevronRightIcon className="size-3.5" />
@@ -411,10 +520,13 @@ export function AgentsConversationList({
                     onOpen={onOpenSession}
                     onPause={onPauseSession}
                     onResume={onResumeSession}
+                    onEditAgent={onEditAgent}
+                    onRemoveFromTeam={onRemoveFromTeam}
                     readOnly={readOnly}
                   />
                 )}
-              </div>
+                </div>
+              </Fragment>
             );
           })
         )}

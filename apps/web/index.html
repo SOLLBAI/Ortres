@@ -443,37 +443,59 @@
         width: 168px;
         height: 168px;
         border-radius: 37px;
-        box-shadow: 0 0 48px rgba(139, 92, 246, 0.25);
+        box-shadow: 0 0 56px rgba(139, 92, 246, 0.22);
       }
 
-      #boot-shell-logo circle {
+      #boot-shell-logo .nx-n {
+        fill: #8e8f99;
         transition:
-          fill 260ms ease,
-          r 260ms ease;
+          fill 280ms ease,
+          r 280ms ease;
       }
 
-      #boot-shell-logo circle.nx-on {
-        fill: #ffffff;
-        r: 4.1px;
+      #boot-shell-logo .nx-n.nx-on {
+        fill: #b998ff;
+        r: 3.8px;
       }
 
-      #boot-shell-logo circle {
-        transition:
-          fill 260ms ease,
-          r 260ms ease;
+      #nx-brand {
+        opacity: 0;
+        transition: opacity 500ms ease;
       }
 
-      #boot-shell-logo circle.nx-on {
-        fill: #ffffff;
-        r: 4.1px;
+      #boot-shell-logo.nx-brand-on #nx-brand {
+        opacity: 1;
       }
 
       #boot-shell-name {
-        width: min(560px, 88vw);
+        width: min(520px, 86vw);
         height: auto;
-        margin-top: 10px;
         overflow: visible;
-        filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.6));
+      }
+
+      #boot-shell-name .nx-sweep-band {
+        transform: translateX(0);
+      }
+
+      #boot-shell-name.nx-sweep .nx-sweep-band {
+        animation: nx-sweep 1300ms ease-in-out forwards;
+      }
+
+      @keyframes nx-sweep {
+        to {
+          transform: translateX(1240px);
+        }
+      }
+
+      #boot-shell-name-light {
+        width: min(520px, 86vw);
+        height: auto;
+        overflow: visible;
+      }
+
+      html.dark #boot-shell-name-light,
+      html:not(.dark) #boot-shell-name {
+        display: none;
       }
 
       /* App CSS locks body and #root scrolling once main loads, so the error screen scrolls itself. */
@@ -720,55 +742,246 @@
         <div id="boot-shell-card" aria-label="Ortres splash screen">
           <svg id="boot-shell-logo" viewBox="0 0 100 100" aria-hidden="true">
             <defs>
-              <filter id="nx-glow" x="-50%" y="-50%" width="200%" height="200%">
-                <feGaussianBlur stdDeviation="1.4" result="b" />
+              <linearGradient id="nx-tile" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0" stop-color="#14121f" />
+                <stop offset="1" stop-color="#07070d" />
+              </linearGradient>
+              <linearGradient id="nx-sig" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#9f7bff" />
+                <stop offset="1" stop-color="#c4adff" />
+              </linearGradient>
+              <filter id="nx-glow" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="1.6" result="b" />
                 <feMerge>
+                  <feMergeNode in="b" />
                   <feMergeNode in="b" />
                   <feMergeNode in="SourceGraphic" />
                 </feMerge>
               </filter>
             </defs>
-            <rect width="100" height="100" rx="22" fill="#06060e" />
+            <rect width="100" height="100" rx="22" fill="url(#nx-tile)" />
             <path
-              d="M12 17.5C24.5 17.5 24.5 30.5 37 30.5 M12 17.5C24.5 17.5 24.5 43.5 37 43.5 M12 17.5C24.5 17.5 24.5 56.5 37 56.5 M12 17.5C24.5 17.5 24.5 69.5 37 69.5 M12 30.5C24.5 30.5 24.5 30.5 37 30.5 M12 30.5C24.5 30.5 24.5 43.5 37 43.5 M12 30.5C24.5 30.5 24.5 56.5 37 56.5 M12 30.5C24.5 30.5 24.5 69.5 37 69.5 M12 43.5C24.5 43.5 24.5 30.5 37 30.5 M12 43.5C24.5 43.5 24.5 43.5 37 43.5 M12 43.5C24.5 43.5 24.5 56.5 37 56.5 M12 43.5C24.5 43.5 24.5 69.5 37 69.5 M12 56.5C24.5 56.5 24.5 30.5 37 30.5 M12 56.5C24.5 56.5 24.5 43.5 37 43.5 M12 56.5C24.5 56.5 24.5 56.5 37 56.5 M12 56.5C24.5 56.5 24.5 69.5 37 69.5 M12 69.5C24.5 69.5 24.5 30.5 37 30.5 M12 69.5C24.5 69.5 24.5 43.5 37 43.5 M12 69.5C24.5 69.5 24.5 56.5 37 56.5 M12 69.5C24.5 69.5 24.5 69.5 37 69.5 M12 82.5C24.5 82.5 24.5 30.5 37 30.5 M12 82.5C24.5 82.5 24.5 43.5 37 43.5 M12 82.5C24.5 82.5 24.5 56.5 37 56.5 M12 82.5C24.5 82.5 24.5 69.5 37 69.5 M37 30.5C50.0 30.5 50.0 11.0 63 11.0 M37 30.5C50.0 30.5 50.0 24.0 63 24.0 M37 30.5C50.0 30.5 50.0 37.0 63 37.0 M37 30.5C50.0 30.5 50.0 50.0 63 50.0 M37 30.5C50.0 30.5 50.0 63.0 63 63.0 M37 30.5C50.0 30.5 50.0 76.0 63 76.0 M37 30.5C50.0 30.5 50.0 89.0 63 89.0 M37 43.5C50.0 43.5 50.0 11.0 63 11.0 M37 43.5C50.0 43.5 50.0 24.0 63 24.0 M37 43.5C50.0 43.5 50.0 37.0 63 37.0 M37 43.5C50.0 43.5 50.0 50.0 63 50.0 M37 43.5C50.0 43.5 50.0 63.0 63 63.0 M37 43.5C50.0 43.5 50.0 76.0 63 76.0 M37 43.5C50.0 43.5 50.0 89.0 63 89.0 M37 56.5C50.0 56.5 50.0 11.0 63 11.0 M37 56.5C50.0 56.5 50.0 24.0 63 24.0 M37 56.5C50.0 56.5 50.0 37.0 63 37.0 M37 56.5C50.0 56.5 50.0 50.0 63 50.0 M37 56.5C50.0 56.5 50.0 63.0 63 63.0 M37 56.5C50.0 56.5 50.0 76.0 63 76.0 M37 56.5C50.0 56.5 50.0 89.0 63 89.0 M37 69.5C50.0 69.5 50.0 11.0 63 11.0 M37 69.5C50.0 69.5 50.0 24.0 63 24.0 M37 69.5C50.0 69.5 50.0 37.0 63 37.0 M37 69.5C50.0 69.5 50.0 50.0 63 50.0 M37 69.5C50.0 69.5 50.0 63.0 63 63.0 M37 69.5C50.0 69.5 50.0 76.0 63 76.0 M37 69.5C50.0 69.5 50.0 89.0 63 89.0 M63 11.0C75.5 11.0 75.5 30.5 88 30.5 M63 11.0C75.5 11.0 75.5 43.5 88 43.5 M63 11.0C75.5 11.0 75.5 56.5 88 56.5 M63 11.0C75.5 11.0 75.5 69.5 88 69.5 M63 24.0C75.5 24.0 75.5 30.5 88 30.5 M63 24.0C75.5 24.0 75.5 43.5 88 43.5 M63 24.0C75.5 24.0 75.5 56.5 88 56.5 M63 24.0C75.5 24.0 75.5 69.5 88 69.5 M63 37.0C75.5 37.0 75.5 30.5 88 30.5 M63 37.0C75.5 37.0 75.5 43.5 88 43.5 M63 37.0C75.5 37.0 75.5 56.5 88 56.5 M63 37.0C75.5 37.0 75.5 69.5 88 69.5 M63 50.0C75.5 50.0 75.5 30.5 88 30.5 M63 50.0C75.5 50.0 75.5 43.5 88 43.5 M63 50.0C75.5 50.0 75.5 56.5 88 56.5 M63 50.0C75.5 50.0 75.5 69.5 88 69.5 M63 63.0C75.5 63.0 75.5 30.5 88 30.5 M63 63.0C75.5 63.0 75.5 43.5 88 43.5 M63 63.0C75.5 63.0 75.5 56.5 88 56.5 M63 63.0C75.5 63.0 75.5 69.5 88 69.5 M63 76.0C75.5 76.0 75.5 30.5 88 30.5 M63 76.0C75.5 76.0 75.5 43.5 88 43.5 M63 76.0C75.5 76.0 75.5 56.5 88 56.5 M63 76.0C75.5 76.0 75.5 69.5 88 69.5 M63 89.0C75.5 89.0 75.5 30.5 88 30.5 M63 89.0C75.5 89.0 75.5 43.5 88 43.5 M63 89.0C75.5 89.0 75.5 56.5 88 56.5 M63 89.0C75.5 89.0 75.5 69.5 88 69.5"
+              d="M12 17.5C24.5 17.5 24.5 30.5 37 30.5 M12 17.5C24.5 17.5 24.5 43.5 37 43.5 M12 17.5C24.5 17.5 24.5 56.5 37 56.5 M12 17.5C24.5 17.5 24.5 69.5 37 69.5 M12 30.5C24.5 30.5 24.5 30.5 37 30.5 M12 30.5C24.5 30.5 24.5 43.5 37 43.5 M12 30.5C24.5 30.5 24.5 56.5 37 56.5 M12 30.5C24.5 30.5 24.5 69.5 37 69.5 M12 43.5C24.5 43.5 24.5 30.5 37 30.5 M12 43.5C24.5 43.5 24.5 43.5 37 43.5 M12 43.5C24.5 43.5 24.5 56.5 37 56.5 M12 43.5C24.5 43.5 24.5 69.5 37 69.5 M12 56.5C24.5 56.5 24.5 30.5 37 30.5 M12 56.5C24.5 56.5 24.5 43.5 37 43.5 M12 56.5C24.5 56.5 24.5 56.5 37 56.5 M12 56.5C24.5 56.5 24.5 69.5 37 69.5 M12 69.5C24.5 69.5 24.5 30.5 37 30.5 M12 69.5C24.5 69.5 24.5 43.5 37 43.5 M12 69.5C24.5 69.5 24.5 56.5 37 56.5 M12 69.5C24.5 69.5 24.5 69.5 37 69.5 M12 82.5C24.5 82.5 24.5 30.5 37 30.5 M12 82.5C24.5 82.5 24.5 43.5 37 43.5 M12 82.5C24.5 82.5 24.5 56.5 37 56.5 M12 82.5C24.5 82.5 24.5 69.5 37 69.5 M37 30.5C50 30.5 50 11 63 11 M37 30.5C50 30.5 50 24 63 24 M37 30.5C50 30.5 50 37 63 37 M37 30.5C50 30.5 50 50 63 50 M37 30.5C50 30.5 50 63 63 63 M37 30.5C50 30.5 50 76 63 76 M37 30.5C50 30.5 50 89 63 89 M37 43.5C50 43.5 50 11 63 11 M37 43.5C50 43.5 50 24 63 24 M37 43.5C50 43.5 50 37 63 37 M37 43.5C50 43.5 50 50 63 50 M37 43.5C50 43.5 50 63 63 63 M37 43.5C50 43.5 50 76 63 76 M37 43.5C50 43.5 50 89 63 89 M37 56.5C50 56.5 50 11 63 11 M37 56.5C50 56.5 50 24 63 24 M37 56.5C50 56.5 50 37 63 37 M37 56.5C50 56.5 50 50 63 50 M37 56.5C50 56.5 50 63 63 63 M37 56.5C50 56.5 50 76 63 76 M37 56.5C50 56.5 50 89 63 89 M37 69.5C50 69.5 50 11 63 11 M37 69.5C50 69.5 50 24 63 24 M37 69.5C50 69.5 50 37 63 37 M37 69.5C50 69.5 50 50 63 50 M37 69.5C50 69.5 50 63 63 63 M37 69.5C50 69.5 50 76 63 76 M37 69.5C50 69.5 50 89 63 89 M63 11C75.5 11 75.5 30.5 88 30.5 M63 11C75.5 11 75.5 43.5 88 43.5 M63 11C75.5 11 75.5 56.5 88 56.5 M63 11C75.5 11 75.5 69.5 88 69.5 M63 24C75.5 24 75.5 30.5 88 30.5 M63 24C75.5 24 75.5 43.5 88 43.5 M63 24C75.5 24 75.5 56.5 88 56.5 M63 24C75.5 24 75.5 69.5 88 69.5 M63 37C75.5 37 75.5 30.5 88 30.5 M63 37C75.5 37 75.5 43.5 88 43.5 M63 37C75.5 37 75.5 56.5 88 56.5 M63 37C75.5 37 75.5 69.5 88 69.5 M63 50C75.5 50 75.5 30.5 88 30.5 M63 50C75.5 50 75.5 43.5 88 43.5 M63 50C75.5 50 75.5 56.5 88 56.5 M63 50C75.5 50 75.5 69.5 88 69.5 M63 63C75.5 63 75.5 30.5 88 30.5 M63 63C75.5 63 75.5 43.5 88 43.5 M63 63C75.5 63 75.5 56.5 88 56.5 M63 63C75.5 63 75.5 69.5 88 69.5 M63 76C75.5 76 75.5 30.5 88 30.5 M63 76C75.5 76 75.5 43.5 88 43.5 M63 76C75.5 76 75.5 56.5 88 56.5 M63 76C75.5 76 75.5 69.5 88 69.5 M63 89C75.5 89 75.5 30.5 88 30.5 M63 89C75.5 89 75.5 43.5 88 43.5 M63 89C75.5 89 75.5 56.5 88 56.5 M63 89C75.5 89 75.5 69.5 88 69.5"
               fill="none"
-              stroke="#6d5fe0"
-              stroke-opacity="0.35"
-              stroke-width="0.6"
+              stroke="#b9bac4"
+              stroke-opacity="0.32"
+              stroke-width="0.32"
+            />
+            <path
+              id="nx-brand"
+              d="M12 82.5C24.5 82.5 24.5 56.5 37 56.5 M37 56.5C50 56.5 50 89 63 89 M63 89C75.5 89 75.5 30.5 88 30.5"
+              fill="none"
+              stroke="url(#nx-sig)"
+              stroke-width="2"
+              stroke-linecap="round"
+              filter="url(#nx-glow)"
             />
             <g
               id="nx-signal"
               fill="none"
-              stroke="#ffffff"
-              stroke-width="1.4"
+              stroke="url(#nx-sig)"
+              stroke-width="2"
               stroke-linecap="round"
               filter="url(#nx-glow)"
             ></g>
             <g filter="url(#nx-glow)">
-              <circle id="nx-0-0" cx="12" cy="17.5" r="3.3" fill="#a855f7" />
-              <circle id="nx-0-1" cx="12" cy="30.5" r="3.3" fill="#a855f7" />
-              <circle id="nx-0-2" cx="12" cy="43.5" r="3.3" fill="#a855f7" />
-              <circle id="nx-0-3" cx="12" cy="56.5" r="3.3" fill="#a855f7" />
-              <circle id="nx-0-4" cx="12" cy="69.5" r="3.3" fill="#a855f7" />
-              <circle id="nx-0-5" cx="12" cy="82.5" r="3.3" fill="#a855f7" />
-              <circle id="nx-1-0" cx="37" cy="30.5" r="3.3" fill="#60a5fa" />
-              <circle id="nx-1-1" cx="37" cy="43.5" r="3.3" fill="#60a5fa" />
-              <circle id="nx-1-2" cx="37" cy="56.5" r="3.3" fill="#60a5fa" />
-              <circle id="nx-1-3" cx="37" cy="69.5" r="3.3" fill="#60a5fa" />
-              <circle id="nx-2-0" cx="63" cy="11.0" r="3.3" fill="#8b7cf6" />
-              <circle id="nx-2-1" cx="63" cy="24.0" r="3.3" fill="#8b7cf6" />
-              <circle id="nx-2-2" cx="63" cy="37.0" r="3.3" fill="#8b7cf6" />
-              <circle id="nx-2-3" cx="63" cy="50.0" r="3.3" fill="#8b7cf6" />
-              <circle id="nx-2-4" cx="63" cy="63.0" r="3.3" fill="#8b7cf6" />
-              <circle id="nx-2-5" cx="63" cy="76.0" r="3.3" fill="#8b7cf6" />
-              <circle id="nx-2-6" cx="63" cy="89.0" r="3.3" fill="#8b7cf6" />
-              <circle id="nx-3-0" cx="88" cy="30.5" r="3.3" fill="#ececff" />
-              <circle id="nx-3-1" cx="88" cy="43.5" r="3.3" fill="#ececff" />
-              <circle id="nx-3-2" cx="88" cy="56.5" r="3.3" fill="#ececff" />
-              <circle id="nx-3-3" cx="88" cy="69.5" r="3.3" fill="#ececff" />
+              <circle id="nx-0-0" class="nx-n" cx="12" cy="17.5" r="2.9" />
+              <circle id="nx-0-1" class="nx-n" cx="12" cy="30.5" r="2.9" />
+              <circle id="nx-0-2" class="nx-n" cx="12" cy="43.5" r="2.9" />
+              <circle id="nx-0-3" class="nx-n" cx="12" cy="56.5" r="2.9" />
+              <circle id="nx-0-4" class="nx-n" cx="12" cy="69.5" r="2.9" />
+              <circle id="nx-0-5" class="nx-n" cx="12" cy="82.5" r="2.9" />
+              <circle id="nx-1-0" class="nx-n" cx="37" cy="30.5" r="2.9" />
+              <circle id="nx-1-1" class="nx-n" cx="37" cy="43.5" r="2.9" />
+              <circle id="nx-1-2" class="nx-n" cx="37" cy="56.5" r="2.9" />
+              <circle id="nx-1-3" class="nx-n" cx="37" cy="69.5" r="2.9" />
+              <circle id="nx-2-0" class="nx-n" cx="63" cy="11" r="2.9" />
+              <circle id="nx-2-1" class="nx-n" cx="63" cy="24" r="2.9" />
+              <circle id="nx-2-2" class="nx-n" cx="63" cy="37" r="2.9" />
+              <circle id="nx-2-3" class="nx-n" cx="63" cy="50" r="2.9" />
+              <circle id="nx-2-4" class="nx-n" cx="63" cy="63" r="2.9" />
+              <circle id="nx-2-5" class="nx-n" cx="63" cy="76" r="2.9" />
+              <circle id="nx-2-6" class="nx-n" cx="63" cy="89" r="2.9" />
+              <circle id="nx-3-0" class="nx-n" cx="88" cy="30.5" r="2.9" />
+              <circle id="nx-3-1" class="nx-n" cx="88" cy="43.5" r="2.9" />
+              <circle id="nx-3-2" class="nx-n" cx="88" cy="56.5" r="2.9" />
+              <circle id="nx-3-3" class="nx-n" cx="88" cy="69.5" r="2.9" />
+            </g>
+          </svg>
+          <svg
+            id="boot-shell-name"
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="-24 -24 1028 148"
+            role="img"
+            aria-label="Ortres"
+          >
+            <defs>
+              <linearGradient
+                id="boot-wm-s"
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="100"
+                gradientUnits="userSpaceOnUse"
+              >
+                <stop offset="0" stop-color="#ffffff" />
+                <stop offset="0.36" stop-color="#e6e8ef" />
+                <stop offset="0.5" stop-color="#9da2ae" />
+                <stop offset="0.58" stop-color="#cfd2db" />
+                <stop offset="1" stop-color="#f5f6f9" />
+              </linearGradient>
+              <linearGradient
+                id="boot-wm-a"
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="100"
+                gradientUnits="userSpaceOnUse"
+              >
+                <stop offset="0" stop-color="#c9b5ff" />
+                <stop offset="0.45" stop-color="#8d60ff" />
+                <stop offset="0.6" stop-color="#6c3cf0" />
+                <stop offset="1" stop-color="#ab8dff" />
+              </linearGradient>
+              <clipPath id="boot-wm-c"><rect x="-10" y="0" width="1000" height="100" /></clipPath>
+              <clipPath id="boot-wm-b">
+                <rect x="-10" y="-1.5" width="1000" height="103" />
+              </clipPath>
+              <filter id="boot-wm-g" x="-10%" y="-60%" width="120%" height="220%">
+                <feGaussianBlur stdDeviation="9" />
+              </filter>
+              <linearGradient id="boot-wm-sweep" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0" />
+                <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.85" />
+                <stop offset="1" stop-color="#ffffff" stop-opacity="0" />
+              </linearGradient>
+              <mask
+                id="boot-wm-mask"
+                maskUnits="userSpaceOnUse"
+                x="-30"
+                y="-10"
+                width="1040"
+                height="120"
+              >
+                <g clip-path="url(#boot-wm-c)">
+                  <path
+                    d="M36 10H114A26 26 0 0 1 140 36V64A26 26 0 0 1 114 90H36A26 26 0 0 1 10 64V36A26 26 0 0 1 36 10Z M190 110V10H288A22 22 0 0 1 310 32V34A22 22 0 0 1 288 56H190M256 56L318 110 M415 10V110 M520 110V10H618A22 22 0 0 1 640 32V34A22 22 0 0 1 618 56H520M586 56L648 110 M810 10H690V90H810 M980 10H870A20 20 0 0 0 850 30A20 20 0 0 0 870 50H950A20 20 0 0 1 970 70A20 20 0 0 1 950 90H840 M350 10H480 M700 50H792"
+                    fill="none"
+                    stroke="#ffffff"
+                    stroke-width="20"
+                  />
+                </g>
+              </mask>
+            </defs>
+            <g filter="url(#boot-wm-g)">
+              <path
+                d="M36 10H114A26 26 0 0 1 140 36V64A26 26 0 0 1 114 90H36A26 26 0 0 1 10 64V36A26 26 0 0 1 36 10Z M190 110V10H288A22 22 0 0 1 310 32V34A22 22 0 0 1 288 56H190M256 56L318 110 M415 10V110 M520 110V10H618A22 22 0 0 1 640 32V34A22 22 0 0 1 618 56H520M586 56L648 110 M810 10H690V90H810 M980 10H870A20 20 0 0 0 850 30A20 20 0 0 0 870 50H950A20 20 0 0 1 970 70A20 20 0 0 1 950 90H840 M350 10H480 M700 50H792"
+                fill="none"
+                stroke="#8b5cf6"
+                stroke-opacity="0.55"
+                stroke-width="26"
+                clip-path="url(#boot-wm-c)"
+              />
+            </g>
+            <path
+              d="M36 10H114A26 26 0 0 1 140 36V64A26 26 0 0 1 114 90H36A26 26 0 0 1 10 64V36A26 26 0 0 1 36 10Z M190 110V10H288A22 22 0 0 1 310 32V34A22 22 0 0 1 288 56H190M256 56L318 110 M415 10V110 M520 110V10H618A22 22 0 0 1 640 32V34A22 22 0 0 1 618 56H520M586 56L648 110 M810 10H690V90H810 M980 10H870A20 20 0 0 0 850 30A20 20 0 0 0 870 50H950A20 20 0 0 1 970 70A20 20 0 0 1 950 90H840 M350 10H480 M700 50H792"
+              fill="none"
+              clip-path="url(#boot-wm-b)"
+              stroke="#555866"
+              stroke-width="23"
+            />
+            <g clip-path="url(#boot-wm-c)" fill="none" stroke-linejoin="miter">
+              <path
+                d="M36 10H114A26 26 0 0 1 140 36V64A26 26 0 0 1 114 90H36A26 26 0 0 1 10 64V36A26 26 0 0 1 36 10Z M190 110V10H288A22 22 0 0 1 310 32V34A22 22 0 0 1 288 56H190M256 56L318 110 M415 10V110 M520 110V10H618A22 22 0 0 1 640 32V34A22 22 0 0 1 618 56H520M586 56L648 110 M810 10H690V90H810 M980 10H870A20 20 0 0 0 850 30A20 20 0 0 0 870 50H950A20 20 0 0 1 970 70A20 20 0 0 1 950 90H840"
+                stroke="url(#boot-wm-s)"
+                stroke-width="20"
+              />
+              <path d="M350 10H480 M700 50H792" stroke="url(#boot-wm-a)" stroke-width="20" />
+              <path d="M415 24V100" stroke="#2a2b33" stroke-width="2.2" />
+            </g>
+            <g mask="url(#boot-wm-mask)">
+              <rect
+                class="nx-sweep-band"
+                x="-220"
+                y="0"
+                width="200"
+                height="100"
+                fill="url(#boot-wm-sweep)"
+              />
+            </g>
+          </svg>
+          <svg
+            id="boot-shell-name-light"
+            xmlns="http://www.w3.org/2000/svg"
+            viewBox="-24 -24 1028 148"
+            role="img"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient
+                id="boot-wm-l-s"
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="100"
+                gradientUnits="userSpaceOnUse"
+              >
+                <stop offset="0" stop-color="#5a5e6a" />
+                <stop offset="0.4" stop-color="#3a3d47" />
+                <stop offset="0.52" stop-color="#1d1f26" />
+                <stop offset="0.6" stop-color="#3b3e48" />
+                <stop offset="1" stop-color="#5d616d" />
+              </linearGradient>
+              <linearGradient
+                id="boot-wm-l-a"
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="100"
+                gradientUnits="userSpaceOnUse"
+              >
+                <stop offset="0" stop-color="#8f6bff" />
+                <stop offset="0.5" stop-color="#6a3df0" />
+                <stop offset="1" stop-color="#8a66ff" />
+              </linearGradient>
+              <clipPath id="boot-wm-l-c"><rect x="-10" y="0" width="1000" height="100" /></clipPath>
+              <clipPath id="boot-wm-l-b">
+                <rect x="-10" y="-1.5" width="1000" height="103" />
+              </clipPath>
+              <filter id="boot-wm-l-g" x="-10%" y="-60%" width="120%" height="220%">
+                <feGaussianBlur stdDeviation="9" />
+              </filter>
+            </defs>
+            <g filter="url(#boot-wm-l-g)">
+              <path
+                d="M36 10H114A26 26 0 0 1 140 36V64A26 26 0 0 1 114 90H36A26 26 0 0 1 10 64V36A26 26 0 0 1 36 10Z M190 110V10H288A22 22 0 0 1 310 32V34A22 22 0 0 1 288 56H190M256 56L318 110 M415 10V110 M520 110V10H618A22 22 0 0 1 640 32V34A22 22 0 0 1 618 56H520M586 56L648 110 M810 10H690V90H810 M980 10H870A20 20 0 0 0 850 30A20 20 0 0 0 870 50H950A20 20 0 0 1 970 70A20 20 0 0 1 950 90H840 M350 10H480 M700 50H792"
+                fill="none"
+                stroke="#8b5cf6"
+                stroke-opacity="0.25"
+                stroke-width="26"
+                clip-path="url(#boot-wm-l-c)"
+              />
+            </g>
+            <path
+              d="M36 10H114A26 26 0 0 1 140 36V64A26 26 0 0 1 114 90H36A26 26 0 0 1 10 64V36A26 26 0 0 1 36 10Z M190 110V10H288A22 22 0 0 1 310 32V34A22 22 0 0 1 288 56H190M256 56L318 110 M415 10V110 M520 110V10H618A22 22 0 0 1 640 32V34A22 22 0 0 1 618 56H520M586 56L648 110 M810 10H690V90H810 M980 10H870A20 20 0 0 0 850 30A20 20 0 0 0 870 50H950A20 20 0 0 1 970 70A20 20 0 0 1 950 90H840 M350 10H480 M700 50H792"
+              fill="none"
+              clip-path="url(#boot-wm-l-b)"
+              stroke="#9a9daa"
+              stroke-width="23"
+            />
+            <g clip-path="url(#boot-wm-l-c)" fill="none" stroke-linejoin="miter">
+              <path
+                d="M36 10H114A26 26 0 0 1 140 36V64A26 26 0 0 1 114 90H36A26 26 0 0 1 10 64V36A26 26 0 0 1 36 10Z M190 110V10H288A22 22 0 0 1 310 32V34A22 22 0 0 1 288 56H190M256 56L318 110 M415 10V110 M520 110V10H618A22 22 0 0 1 640 32V34A22 22 0 0 1 618 56H520M586 56L648 110 M810 10H690V90H810 M980 10H870A20 20 0 0 0 850 30A20 20 0 0 0 870 50H950A20 20 0 0 1 970 70A20 20 0 0 1 950 90H840"
+                stroke="url(#boot-wm-l-s)"
+                stroke-width="20"
+              />
+              <path d="M350 10H480 M700 50H792" stroke="url(#boot-wm-l-a)" stroke-width="20" />
+              <path d="M415 24V100" stroke="#e8e9ee" stroke-width="2.2" />
             </g>
           </svg>
           <script>
+            // Forward passes run through the network; every few passes take the brand path and
+            // hold it, so the splash briefly shows the exact logo. Reduced motion shows it still.
             (function () {
               var L = [
                 [
@@ -786,13 +999,13 @@
                   [37, 69.5],
                 ],
                 [
-                  [63, 11.0],
-                  [63, 24.0],
-                  [63, 37.0],
-                  [63, 50.0],
-                  [63, 63.0],
-                  [63, 76.0],
-                  [63, 89.0],
+                  [63, 11],
+                  [63, 24],
+                  [63, 37],
+                  [63, 50],
+                  [63, 63],
+                  [63, 76],
+                  [63, 89],
                 ],
                 [
                   [88, 30.5],
@@ -801,11 +1014,31 @@
                   [88, 69.5],
                 ],
               ];
+              var BRAND = [5, 2, 6, 0];
               var svg = document.getElementById("boot-shell-logo");
               var signal = document.getElementById("nx-signal");
-              if (!svg || !signal) return;
+              var brand = document.getElementById("nx-brand");
+              var name = document.getElementById("boot-shell-name");
+              if (!svg || !signal || !brand) return;
               var ns = "http://www.w3.org/2000/svg";
-              var STEP = 380;
+              var STEP = 300;
+              function node(l, i) {
+                return document.getElementById("nx-" + l + "-" + i);
+              }
+              function showBrand(on) {
+                svg.classList.toggle("nx-brand-on", on);
+                for (var l = 0; l < BRAND.length; l++) {
+                  var n = node(l, BRAND[l]);
+                  if (n) n.classList.toggle("nx-on", on);
+                }
+              }
+              if (
+                window.matchMedia &&
+                window.matchMedia("(prefers-reduced-motion: reduce)").matches
+              ) {
+                showBrand(true);
+                return;
+              }
               function edge(a, b) {
                 var m = (a[0] + b[0]) / 2;
                 return (
@@ -827,673 +1060,75 @@
                   b[1]
                 );
               }
-              function light(l, i) {
-                var n = document.getElementById("nx-" + l + "-" + i);
+              function light(l, i, hold) {
+                var n = node(l, i);
                 if (!n) return;
                 n.classList.add("nx-on");
                 setTimeout(function () {
                   n.classList.remove("nx-on");
-                }, STEP * 2.2);
+                }, hold);
               }
-              function fire(pick, l) {
+              function segment(picks, l, hold) {
                 var p = document.createElementNS(ns, "path");
-                p.setAttribute("d", edge(L[l][pick[l]], L[l + 1][pick[l + 1]]));
+                p.setAttribute("d", edge(L[l][picks[l]], L[l + 1][picks[l + 1]]));
                 signal.appendChild(p);
                 var len = p.getTotalLength();
                 p.style.strokeDasharray = len + " " + len;
                 p.style.strokeDashoffset = String(len);
                 p.getBoundingClientRect();
                 p.style.transition =
-                  "stroke-dashoffset " + STEP + "ms ease-in-out, opacity 500ms ease";
+                  "stroke-dashoffset " + STEP + "ms ease-in-out, opacity 600ms ease";
                 p.style.strokeDashoffset = "0";
                 setTimeout(function () {
-                  light(l + 1, pick[l + 1]);
+                  light(l + 1, picks[l + 1], hold);
                 }, STEP);
                 setTimeout(function () {
                   p.style.opacity = "0";
-                }, STEP * 3.2);
-                setTimeout(function () {
-                  p.remove();
-                }, STEP * 4.6);
+                }, STEP + hold);
+                setTimeout(
+                  function () {
+                    p.remove();
+                  },
+                  STEP + hold + 700,
+                );
               }
-              function run() {
-                if (!svg.isConnected) return;
-                var pick = L.map(function (layer) {
+              function pass(picks, isBrand) {
+                var hold = isBrand ? 1500 : STEP * 1.8;
+                light(0, picks[0], hold + STEP * 3);
+                for (var l = 0; l < L.length - 1; l++) {
+                  setTimeout(segment, l * STEP, picks, l, hold + STEP * (L.length - 2 - l));
+                }
+                if (!isBrand) return;
+                setTimeout(function () {
+                  svg.classList.add("nx-brand-on");
+                  if (name) name.classList.add("nx-sweep");
+                }, STEP * 3);
+                setTimeout(
+                  function () {
+                    svg.classList.remove("nx-brand-on");
+                    if (name) name.classList.remove("nx-sweep");
+                  },
+                  STEP * 3 + hold,
+                );
+              }
+              function randomPicks() {
+                return L.map(function (layer) {
                   return Math.floor(Math.random() * layer.length);
                 });
-                light(0, pick[0]);
-                for (var l = 0; l < 3; l++) setTimeout(fire, l * STEP, pick, l);
-                setTimeout(run, STEP * 4.2);
               }
-              run();
+              var count = 0;
+              function run() {
+                if (!svg.isConnected) return;
+                var isBrand = count % 4 === 0;
+                pass(isBrand ? BRAND : randomPicks(), isBrand);
+                if (!isBrand && Math.random() < 0.45)
+                  setTimeout(pass, STEP * 2, randomPicks(), false);
+                count++;
+                setTimeout(run, isBrand ? STEP * 3 + 1700 : STEP * 4.2);
+              }
+              setTimeout(run, 120);
             })();
           </script>
-          <svg id="boot-shell-name" viewBox="-4 -4 562 50" role="img" aria-label="Ortres">
-            <defs>
-              <linearGradient
-                id="ortres-boot-grad"
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="42"
-                gradientUnits="userSpaceOnUse"
-              >
-                <stop offset="0" stop-color="#ffffff" />
-                <stop offset="0.45" stop-color="#cdd6de" />
-                <stop offset="0.55" stop-color="#7f8b97" />
-                <stop offset="1" stop-color="#e9eef3" />
-              </linearGradient>
-            </defs>
-            <g fill="url(#ortres-boot-grad)">
-              <circle cx="8.75" cy="1.75" r="1.45" />
-              <circle cx="12.25" cy="1.75" r="1.45" />
-              <circle cx="15.75" cy="1.75" r="1.45" />
-              <circle cx="19.25" cy="1.75" r="1.45" />
-              <circle cx="22.75" cy="1.75" r="1.45" />
-              <circle cx="26.25" cy="1.75" r="1.45" />
-              <circle cx="29.75" cy="1.75" r="1.45" />
-              <circle cx="33.25" cy="1.75" r="1.45" />
-              <circle cx="36.75" cy="1.75" r="1.45" />
-              <circle cx="40.25" cy="1.75" r="1.45" />
-              <circle cx="43.75" cy="1.75" r="1.45" />
-              <circle cx="47.25" cy="1.75" r="1.45" />
-              <circle cx="50.75" cy="1.75" r="1.45" />
-              <circle cx="54.25" cy="1.75" r="1.45" />
-              <circle cx="57.75" cy="1.75" r="1.45" />
-              <circle cx="61.25" cy="1.75" r="1.45" />
-              <circle cx="5.25" cy="5.25" r="1.45" />
-              <circle cx="8.75" cy="5.25" r="1.45" />
-              <circle cx="12.25" cy="5.25" r="1.45" />
-              <circle cx="15.75" cy="5.25" r="1.45" />
-              <circle cx="19.25" cy="5.25" r="1.45" />
-              <circle cx="22.75" cy="5.25" r="1.45" />
-              <circle cx="26.25" cy="5.25" r="1.45" />
-              <circle cx="29.75" cy="5.25" r="1.45" />
-              <circle cx="33.25" cy="5.25" r="1.45" />
-              <circle cx="36.75" cy="5.25" r="1.45" />
-              <circle cx="40.25" cy="5.25" r="1.45" />
-              <circle cx="43.75" cy="5.25" r="1.45" />
-              <circle cx="47.25" cy="5.25" r="1.45" />
-              <circle cx="50.75" cy="5.25" r="1.45" />
-              <circle cx="54.25" cy="5.25" r="1.45" />
-              <circle cx="57.75" cy="5.25" r="1.45" />
-              <circle cx="61.25" cy="5.25" r="1.45" />
-              <circle cx="64.75" cy="5.25" r="1.45" />
-              <circle cx="1.75" cy="8.75" r="1.45" />
-              <circle cx="5.25" cy="8.75" r="1.45" />
-              <circle cx="8.75" cy="8.75" r="1.45" />
-              <circle cx="61.25" cy="8.75" r="1.45" />
-              <circle cx="64.75" cy="8.75" r="1.45" />
-              <circle cx="68.25" cy="8.75" r="1.45" />
-              <circle cx="1.75" cy="12.25" r="1.45" />
-              <circle cx="5.25" cy="12.25" r="1.45" />
-              <circle cx="64.75" cy="12.25" r="1.45" />
-              <circle cx="68.25" cy="12.25" r="1.45" />
-              <circle cx="1.75" cy="15.75" r="1.45" />
-              <circle cx="5.25" cy="15.75" r="1.45" />
-              <circle cx="64.75" cy="15.75" r="1.45" />
-              <circle cx="68.25" cy="15.75" r="1.45" />
-              <circle cx="1.75" cy="19.25" r="1.45" />
-              <circle cx="5.25" cy="19.25" r="1.45" />
-              <circle cx="64.75" cy="19.25" r="1.45" />
-              <circle cx="68.25" cy="19.25" r="1.45" />
-              <circle cx="1.75" cy="22.75" r="1.45" />
-              <circle cx="5.25" cy="22.75" r="1.45" />
-              <circle cx="64.75" cy="22.75" r="1.45" />
-              <circle cx="68.25" cy="22.75" r="1.45" />
-              <circle cx="1.75" cy="26.25" r="1.45" />
-              <circle cx="5.25" cy="26.25" r="1.45" />
-              <circle cx="64.75" cy="26.25" r="1.45" />
-              <circle cx="68.25" cy="26.25" r="1.45" />
-              <circle cx="1.75" cy="29.75" r="1.45" />
-              <circle cx="5.25" cy="29.75" r="1.45" />
-              <circle cx="8.75" cy="29.75" r="1.45" />
-              <circle cx="61.25" cy="29.75" r="1.45" />
-              <circle cx="64.75" cy="29.75" r="1.45" />
-              <circle cx="68.25" cy="29.75" r="1.45" />
-              <circle cx="5.25" cy="33.25" r="1.45" />
-              <circle cx="8.75" cy="33.25" r="1.45" />
-              <circle cx="12.25" cy="33.25" r="1.45" />
-              <circle cx="15.75" cy="33.25" r="1.45" />
-              <circle cx="19.25" cy="33.25" r="1.45" />
-              <circle cx="22.75" cy="33.25" r="1.45" />
-              <circle cx="26.25" cy="33.25" r="1.45" />
-              <circle cx="29.75" cy="33.25" r="1.45" />
-              <circle cx="33.25" cy="33.25" r="1.45" />
-              <circle cx="36.75" cy="33.25" r="1.45" />
-              <circle cx="40.25" cy="33.25" r="1.45" />
-              <circle cx="43.75" cy="33.25" r="1.45" />
-              <circle cx="47.25" cy="33.25" r="1.45" />
-              <circle cx="50.75" cy="33.25" r="1.45" />
-              <circle cx="54.25" cy="33.25" r="1.45" />
-              <circle cx="57.75" cy="33.25" r="1.45" />
-              <circle cx="61.25" cy="33.25" r="1.45" />
-              <circle cx="64.75" cy="33.25" r="1.45" />
-              <circle cx="8.75" cy="36.75" r="1.45" />
-              <circle cx="12.25" cy="36.75" r="1.45" />
-              <circle cx="15.75" cy="36.75" r="1.45" />
-              <circle cx="19.25" cy="36.75" r="1.45" />
-              <circle cx="22.75" cy="36.75" r="1.45" />
-              <circle cx="26.25" cy="36.75" r="1.45" />
-              <circle cx="29.75" cy="36.75" r="1.45" />
-              <circle cx="33.25" cy="36.75" r="1.45" />
-              <circle cx="36.75" cy="36.75" r="1.45" />
-              <circle cx="40.25" cy="36.75" r="1.45" />
-              <circle cx="43.75" cy="36.75" r="1.45" />
-              <circle cx="47.25" cy="36.75" r="1.45" />
-              <circle cx="50.75" cy="36.75" r="1.45" />
-              <circle cx="54.25" cy="36.75" r="1.45" />
-              <circle cx="57.75" cy="36.75" r="1.45" />
-              <circle cx="61.25" cy="36.75" r="1.45" />
-              <circle cx="97.75" cy="1.75" r="1.45" />
-              <circle cx="101.25" cy="1.75" r="1.45" />
-              <circle cx="104.75" cy="1.75" r="1.45" />
-              <circle cx="108.25" cy="1.75" r="1.45" />
-              <circle cx="111.75" cy="1.75" r="1.45" />
-              <circle cx="115.25" cy="1.75" r="1.45" />
-              <circle cx="118.75" cy="1.75" r="1.45" />
-              <circle cx="122.25" cy="1.75" r="1.45" />
-              <circle cx="125.75" cy="1.75" r="1.45" />
-              <circle cx="129.25" cy="1.75" r="1.45" />
-              <circle cx="132.75" cy="1.75" r="1.45" />
-              <circle cx="136.25" cy="1.75" r="1.45" />
-              <circle cx="139.75" cy="1.75" r="1.45" />
-              <circle cx="143.25" cy="1.75" r="1.45" />
-              <circle cx="146.75" cy="1.75" r="1.45" />
-              <circle cx="150.25" cy="1.75" r="1.45" />
-              <circle cx="153.75" cy="1.75" r="1.45" />
-              <circle cx="157.25" cy="1.75" r="1.45" />
-              <circle cx="97.75" cy="5.25" r="1.45" />
-              <circle cx="101.25" cy="5.25" r="1.45" />
-              <circle cx="104.75" cy="5.25" r="1.45" />
-              <circle cx="108.25" cy="5.25" r="1.45" />
-              <circle cx="111.75" cy="5.25" r="1.45" />
-              <circle cx="115.25" cy="5.25" r="1.45" />
-              <circle cx="118.75" cy="5.25" r="1.45" />
-              <circle cx="122.25" cy="5.25" r="1.45" />
-              <circle cx="125.75" cy="5.25" r="1.45" />
-              <circle cx="129.25" cy="5.25" r="1.45" />
-              <circle cx="132.75" cy="5.25" r="1.45" />
-              <circle cx="136.25" cy="5.25" r="1.45" />
-              <circle cx="139.75" cy="5.25" r="1.45" />
-              <circle cx="143.25" cy="5.25" r="1.45" />
-              <circle cx="146.75" cy="5.25" r="1.45" />
-              <circle cx="150.25" cy="5.25" r="1.45" />
-              <circle cx="153.75" cy="5.25" r="1.45" />
-              <circle cx="157.25" cy="5.25" r="1.45" />
-              <circle cx="160.75" cy="5.25" r="1.45" />
-              <circle cx="97.75" cy="8.75" r="1.45" />
-              <circle cx="101.25" cy="8.75" r="1.45" />
-              <circle cx="157.25" cy="8.75" r="1.45" />
-              <circle cx="160.75" cy="8.75" r="1.45" />
-              <circle cx="164.25" cy="8.75" r="1.45" />
-              <circle cx="97.75" cy="12.25" r="1.45" />
-              <circle cx="101.25" cy="12.25" r="1.45" />
-              <circle cx="160.75" cy="12.25" r="1.45" />
-              <circle cx="164.25" cy="12.25" r="1.45" />
-              <circle cx="97.75" cy="15.75" r="1.45" />
-              <circle cx="101.25" cy="15.75" r="1.45" />
-              <circle cx="157.25" cy="15.75" r="1.45" />
-              <circle cx="160.75" cy="15.75" r="1.45" />
-              <circle cx="97.75" cy="19.25" r="1.45" />
-              <circle cx="101.25" cy="19.25" r="1.45" />
-              <circle cx="104.75" cy="19.25" r="1.45" />
-              <circle cx="108.25" cy="19.25" r="1.45" />
-              <circle cx="111.75" cy="19.25" r="1.45" />
-              <circle cx="115.25" cy="19.25" r="1.45" />
-              <circle cx="118.75" cy="19.25" r="1.45" />
-              <circle cx="122.25" cy="19.25" r="1.45" />
-              <circle cx="125.75" cy="19.25" r="1.45" />
-              <circle cx="129.25" cy="19.25" r="1.45" />
-              <circle cx="132.75" cy="19.25" r="1.45" />
-              <circle cx="136.25" cy="19.25" r="1.45" />
-              <circle cx="139.75" cy="19.25" r="1.45" />
-              <circle cx="143.25" cy="19.25" r="1.45" />
-              <circle cx="146.75" cy="19.25" r="1.45" />
-              <circle cx="150.25" cy="19.25" r="1.45" />
-              <circle cx="153.75" cy="19.25" r="1.45" />
-              <circle cx="157.25" cy="19.25" r="1.45" />
-              <circle cx="97.75" cy="22.75" r="1.45" />
-              <circle cx="101.25" cy="22.75" r="1.45" />
-              <circle cx="104.75" cy="22.75" r="1.45" />
-              <circle cx="108.25" cy="22.75" r="1.45" />
-              <circle cx="111.75" cy="22.75" r="1.45" />
-              <circle cx="115.25" cy="22.75" r="1.45" />
-              <circle cx="118.75" cy="22.75" r="1.45" />
-              <circle cx="122.25" cy="22.75" r="1.45" />
-              <circle cx="125.75" cy="22.75" r="1.45" />
-              <circle cx="129.25" cy="22.75" r="1.45" />
-              <circle cx="132.75" cy="22.75" r="1.45" />
-              <circle cx="136.25" cy="22.75" r="1.45" />
-              <circle cx="139.75" cy="22.75" r="1.45" />
-              <circle cx="143.25" cy="22.75" r="1.45" />
-              <circle cx="146.75" cy="22.75" r="1.45" />
-              <circle cx="150.25" cy="22.75" r="1.45" />
-              <circle cx="153.75" cy="22.75" r="1.45" />
-              <circle cx="97.75" cy="26.25" r="1.45" />
-              <circle cx="101.25" cy="26.25" r="1.45" />
-              <circle cx="143.25" cy="26.25" r="1.45" />
-              <circle cx="146.75" cy="26.25" r="1.45" />
-              <circle cx="150.25" cy="26.25" r="1.45" />
-              <circle cx="97.75" cy="29.75" r="1.45" />
-              <circle cx="101.25" cy="29.75" r="1.45" />
-              <circle cx="146.75" cy="29.75" r="1.45" />
-              <circle cx="150.25" cy="29.75" r="1.45" />
-              <circle cx="153.75" cy="29.75" r="1.45" />
-              <circle cx="97.75" cy="33.25" r="1.45" />
-              <circle cx="101.25" cy="33.25" r="1.45" />
-              <circle cx="153.75" cy="33.25" r="1.45" />
-              <circle cx="157.25" cy="33.25" r="1.45" />
-              <circle cx="160.75" cy="33.25" r="1.45" />
-              <circle cx="97.75" cy="36.75" r="1.45" />
-              <circle cx="101.25" cy="36.75" r="1.45" />
-              <circle cx="157.25" cy="36.75" r="1.45" />
-              <circle cx="160.75" cy="36.75" r="1.45" />
-              <circle cx="164.25" cy="36.75" r="1.45" />
-              <circle cx="160.75" cy="40.25" r="1.45" />
-              <circle cx="193.75" cy="1.75" r="1.45" />
-              <circle cx="197.25" cy="1.75" r="1.45" />
-              <circle cx="200.75" cy="1.75" r="1.45" />
-              <circle cx="204.25" cy="1.75" r="1.45" />
-              <circle cx="207.75" cy="1.75" r="1.45" />
-              <circle cx="211.25" cy="1.75" r="1.45" />
-              <circle cx="214.75" cy="1.75" r="1.45" />
-              <circle cx="218.25" cy="1.75" r="1.45" />
-              <circle cx="221.75" cy="1.75" r="1.45" />
-              <circle cx="225.25" cy="1.75" r="1.45" />
-              <circle cx="228.75" cy="1.75" r="1.45" />
-              <circle cx="232.25" cy="1.75" r="1.45" />
-              <circle cx="235.75" cy="1.75" r="1.45" />
-              <circle cx="239.25" cy="1.75" r="1.45" />
-              <circle cx="242.75" cy="1.75" r="1.45" />
-              <circle cx="246.25" cy="1.75" r="1.45" />
-              <circle cx="249.75" cy="1.75" r="1.45" />
-              <circle cx="253.25" cy="1.75" r="1.45" />
-              <circle cx="256.75" cy="1.75" r="1.45" />
-              <circle cx="260.25" cy="1.75" r="1.45" />
-              <circle cx="193.75" cy="5.25" r="1.45" />
-              <circle cx="197.25" cy="5.25" r="1.45" />
-              <circle cx="200.75" cy="5.25" r="1.45" />
-              <circle cx="204.25" cy="5.25" r="1.45" />
-              <circle cx="207.75" cy="5.25" r="1.45" />
-              <circle cx="211.25" cy="5.25" r="1.45" />
-              <circle cx="214.75" cy="5.25" r="1.45" />
-              <circle cx="218.25" cy="5.25" r="1.45" />
-              <circle cx="221.75" cy="5.25" r="1.45" />
-              <circle cx="225.25" cy="5.25" r="1.45" />
-              <circle cx="228.75" cy="5.25" r="1.45" />
-              <circle cx="232.25" cy="5.25" r="1.45" />
-              <circle cx="235.75" cy="5.25" r="1.45" />
-              <circle cx="239.25" cy="5.25" r="1.45" />
-              <circle cx="242.75" cy="5.25" r="1.45" />
-              <circle cx="246.25" cy="5.25" r="1.45" />
-              <circle cx="249.75" cy="5.25" r="1.45" />
-              <circle cx="253.25" cy="5.25" r="1.45" />
-              <circle cx="256.75" cy="5.25" r="1.45" />
-              <circle cx="260.25" cy="5.25" r="1.45" />
-              <circle cx="225.25" cy="8.75" r="1.45" />
-              <circle cx="228.75" cy="8.75" r="1.45" />
-              <circle cx="225.25" cy="12.25" r="1.45" />
-              <circle cx="228.75" cy="12.25" r="1.45" />
-              <circle cx="225.25" cy="15.75" r="1.45" />
-              <circle cx="228.75" cy="15.75" r="1.45" />
-              <circle cx="225.25" cy="19.25" r="1.45" />
-              <circle cx="228.75" cy="19.25" r="1.45" />
-              <circle cx="225.25" cy="22.75" r="1.45" />
-              <circle cx="228.75" cy="22.75" r="1.45" />
-              <circle cx="225.25" cy="26.25" r="1.45" />
-              <circle cx="228.75" cy="26.25" r="1.45" />
-              <circle cx="225.25" cy="29.75" r="1.45" />
-              <circle cx="228.75" cy="29.75" r="1.45" />
-              <circle cx="225.25" cy="33.25" r="1.45" />
-              <circle cx="228.75" cy="33.25" r="1.45" />
-              <circle cx="225.25" cy="36.75" r="1.45" />
-              <circle cx="228.75" cy="36.75" r="1.45" />
-              <circle cx="289.75" cy="1.75" r="1.45" />
-              <circle cx="293.25" cy="1.75" r="1.45" />
-              <circle cx="296.75" cy="1.75" r="1.45" />
-              <circle cx="300.25" cy="1.75" r="1.45" />
-              <circle cx="303.75" cy="1.75" r="1.45" />
-              <circle cx="307.25" cy="1.75" r="1.45" />
-              <circle cx="310.75" cy="1.75" r="1.45" />
-              <circle cx="314.25" cy="1.75" r="1.45" />
-              <circle cx="317.75" cy="1.75" r="1.45" />
-              <circle cx="321.25" cy="1.75" r="1.45" />
-              <circle cx="324.75" cy="1.75" r="1.45" />
-              <circle cx="328.25" cy="1.75" r="1.45" />
-              <circle cx="331.75" cy="1.75" r="1.45" />
-              <circle cx="335.25" cy="1.75" r="1.45" />
-              <circle cx="338.75" cy="1.75" r="1.45" />
-              <circle cx="342.25" cy="1.75" r="1.45" />
-              <circle cx="345.75" cy="1.75" r="1.45" />
-              <circle cx="349.25" cy="1.75" r="1.45" />
-              <circle cx="289.75" cy="5.25" r="1.45" />
-              <circle cx="293.25" cy="5.25" r="1.45" />
-              <circle cx="296.75" cy="5.25" r="1.45" />
-              <circle cx="300.25" cy="5.25" r="1.45" />
-              <circle cx="303.75" cy="5.25" r="1.45" />
-              <circle cx="307.25" cy="5.25" r="1.45" />
-              <circle cx="310.75" cy="5.25" r="1.45" />
-              <circle cx="314.25" cy="5.25" r="1.45" />
-              <circle cx="317.75" cy="5.25" r="1.45" />
-              <circle cx="321.25" cy="5.25" r="1.45" />
-              <circle cx="324.75" cy="5.25" r="1.45" />
-              <circle cx="328.25" cy="5.25" r="1.45" />
-              <circle cx="331.75" cy="5.25" r="1.45" />
-              <circle cx="335.25" cy="5.25" r="1.45" />
-              <circle cx="338.75" cy="5.25" r="1.45" />
-              <circle cx="342.25" cy="5.25" r="1.45" />
-              <circle cx="345.75" cy="5.25" r="1.45" />
-              <circle cx="349.25" cy="5.25" r="1.45" />
-              <circle cx="352.75" cy="5.25" r="1.45" />
-              <circle cx="289.75" cy="8.75" r="1.45" />
-              <circle cx="293.25" cy="8.75" r="1.45" />
-              <circle cx="349.25" cy="8.75" r="1.45" />
-              <circle cx="352.75" cy="8.75" r="1.45" />
-              <circle cx="356.25" cy="8.75" r="1.45" />
-              <circle cx="289.75" cy="12.25" r="1.45" />
-              <circle cx="293.25" cy="12.25" r="1.45" />
-              <circle cx="352.75" cy="12.25" r="1.45" />
-              <circle cx="356.25" cy="12.25" r="1.45" />
-              <circle cx="289.75" cy="15.75" r="1.45" />
-              <circle cx="293.25" cy="15.75" r="1.45" />
-              <circle cx="349.25" cy="15.75" r="1.45" />
-              <circle cx="352.75" cy="15.75" r="1.45" />
-              <circle cx="289.75" cy="19.25" r="1.45" />
-              <circle cx="293.25" cy="19.25" r="1.45" />
-              <circle cx="296.75" cy="19.25" r="1.45" />
-              <circle cx="300.25" cy="19.25" r="1.45" />
-              <circle cx="303.75" cy="19.25" r="1.45" />
-              <circle cx="307.25" cy="19.25" r="1.45" />
-              <circle cx="310.75" cy="19.25" r="1.45" />
-              <circle cx="314.25" cy="19.25" r="1.45" />
-              <circle cx="317.75" cy="19.25" r="1.45" />
-              <circle cx="321.25" cy="19.25" r="1.45" />
-              <circle cx="324.75" cy="19.25" r="1.45" />
-              <circle cx="328.25" cy="19.25" r="1.45" />
-              <circle cx="331.75" cy="19.25" r="1.45" />
-              <circle cx="335.25" cy="19.25" r="1.45" />
-              <circle cx="338.75" cy="19.25" r="1.45" />
-              <circle cx="342.25" cy="19.25" r="1.45" />
-              <circle cx="345.75" cy="19.25" r="1.45" />
-              <circle cx="349.25" cy="19.25" r="1.45" />
-              <circle cx="289.75" cy="22.75" r="1.45" />
-              <circle cx="293.25" cy="22.75" r="1.45" />
-              <circle cx="296.75" cy="22.75" r="1.45" />
-              <circle cx="300.25" cy="22.75" r="1.45" />
-              <circle cx="303.75" cy="22.75" r="1.45" />
-              <circle cx="307.25" cy="22.75" r="1.45" />
-              <circle cx="310.75" cy="22.75" r="1.45" />
-              <circle cx="314.25" cy="22.75" r="1.45" />
-              <circle cx="317.75" cy="22.75" r="1.45" />
-              <circle cx="321.25" cy="22.75" r="1.45" />
-              <circle cx="324.75" cy="22.75" r="1.45" />
-              <circle cx="328.25" cy="22.75" r="1.45" />
-              <circle cx="331.75" cy="22.75" r="1.45" />
-              <circle cx="335.25" cy="22.75" r="1.45" />
-              <circle cx="338.75" cy="22.75" r="1.45" />
-              <circle cx="342.25" cy="22.75" r="1.45" />
-              <circle cx="345.75" cy="22.75" r="1.45" />
-              <circle cx="289.75" cy="26.25" r="1.45" />
-              <circle cx="293.25" cy="26.25" r="1.45" />
-              <circle cx="335.25" cy="26.25" r="1.45" />
-              <circle cx="338.75" cy="26.25" r="1.45" />
-              <circle cx="342.25" cy="26.25" r="1.45" />
-              <circle cx="289.75" cy="29.75" r="1.45" />
-              <circle cx="293.25" cy="29.75" r="1.45" />
-              <circle cx="338.75" cy="29.75" r="1.45" />
-              <circle cx="342.25" cy="29.75" r="1.45" />
-              <circle cx="345.75" cy="29.75" r="1.45" />
-              <circle cx="289.75" cy="33.25" r="1.45" />
-              <circle cx="293.25" cy="33.25" r="1.45" />
-              <circle cx="345.75" cy="33.25" r="1.45" />
-              <circle cx="349.25" cy="33.25" r="1.45" />
-              <circle cx="352.75" cy="33.25" r="1.45" />
-              <circle cx="289.75" cy="36.75" r="1.45" />
-              <circle cx="293.25" cy="36.75" r="1.45" />
-              <circle cx="349.25" cy="36.75" r="1.45" />
-              <circle cx="352.75" cy="36.75" r="1.45" />
-              <circle cx="356.25" cy="36.75" r="1.45" />
-              <circle cx="352.75" cy="40.25" r="1.45" />
-              <circle cx="385.75" cy="1.75" r="1.45" />
-              <circle cx="389.25" cy="1.75" r="1.45" />
-              <circle cx="392.75" cy="1.75" r="1.45" />
-              <circle cx="396.25" cy="1.75" r="1.45" />
-              <circle cx="399.75" cy="1.75" r="1.45" />
-              <circle cx="403.25" cy="1.75" r="1.45" />
-              <circle cx="406.75" cy="1.75" r="1.45" />
-              <circle cx="410.25" cy="1.75" r="1.45" />
-              <circle cx="413.75" cy="1.75" r="1.45" />
-              <circle cx="417.25" cy="1.75" r="1.45" />
-              <circle cx="420.75" cy="1.75" r="1.45" />
-              <circle cx="424.25" cy="1.75" r="1.45" />
-              <circle cx="427.75" cy="1.75" r="1.45" />
-              <circle cx="431.25" cy="1.75" r="1.45" />
-              <circle cx="434.75" cy="1.75" r="1.45" />
-              <circle cx="438.25" cy="1.75" r="1.45" />
-              <circle cx="441.75" cy="1.75" r="1.45" />
-              <circle cx="445.25" cy="1.75" r="1.45" />
-              <circle cx="448.75" cy="1.75" r="1.45" />
-              <circle cx="452.25" cy="1.75" r="1.45" />
-              <circle cx="385.75" cy="5.25" r="1.45" />
-              <circle cx="389.25" cy="5.25" r="1.45" />
-              <circle cx="392.75" cy="5.25" r="1.45" />
-              <circle cx="396.25" cy="5.25" r="1.45" />
-              <circle cx="399.75" cy="5.25" r="1.45" />
-              <circle cx="403.25" cy="5.25" r="1.45" />
-              <circle cx="406.75" cy="5.25" r="1.45" />
-              <circle cx="410.25" cy="5.25" r="1.45" />
-              <circle cx="413.75" cy="5.25" r="1.45" />
-              <circle cx="417.25" cy="5.25" r="1.45" />
-              <circle cx="420.75" cy="5.25" r="1.45" />
-              <circle cx="424.25" cy="5.25" r="1.45" />
-              <circle cx="427.75" cy="5.25" r="1.45" />
-              <circle cx="431.25" cy="5.25" r="1.45" />
-              <circle cx="434.75" cy="5.25" r="1.45" />
-              <circle cx="438.25" cy="5.25" r="1.45" />
-              <circle cx="441.75" cy="5.25" r="1.45" />
-              <circle cx="445.25" cy="5.25" r="1.45" />
-              <circle cx="448.75" cy="5.25" r="1.45" />
-              <circle cx="452.25" cy="5.25" r="1.45" />
-              <circle cx="385.75" cy="8.75" r="1.45" />
-              <circle cx="389.25" cy="8.75" r="1.45" />
-              <circle cx="385.75" cy="12.25" r="1.45" />
-              <circle cx="389.25" cy="12.25" r="1.45" />
-              <circle cx="385.75" cy="15.75" r="1.45" />
-              <circle cx="389.25" cy="15.75" r="1.45" />
-              <circle cx="385.75" cy="19.25" r="1.45" />
-              <circle cx="389.25" cy="19.25" r="1.45" />
-              <circle cx="399.75" cy="19.25" r="1.45" />
-              <circle cx="403.25" cy="19.25" r="1.45" />
-              <circle cx="406.75" cy="19.25" r="1.45" />
-              <circle cx="410.25" cy="19.25" r="1.45" />
-              <circle cx="413.75" cy="19.25" r="1.45" />
-              <circle cx="417.25" cy="19.25" r="1.45" />
-              <circle cx="420.75" cy="19.25" r="1.45" />
-              <circle cx="424.25" cy="19.25" r="1.45" />
-              <circle cx="427.75" cy="19.25" r="1.45" />
-              <circle cx="431.25" cy="19.25" r="1.45" />
-              <circle cx="434.75" cy="19.25" r="1.45" />
-              <circle cx="438.25" cy="19.25" r="1.45" />
-              <circle cx="385.75" cy="22.75" r="1.45" />
-              <circle cx="389.25" cy="22.75" r="1.45" />
-              <circle cx="399.75" cy="22.75" r="1.45" />
-              <circle cx="403.25" cy="22.75" r="1.45" />
-              <circle cx="406.75" cy="22.75" r="1.45" />
-              <circle cx="410.25" cy="22.75" r="1.45" />
-              <circle cx="413.75" cy="22.75" r="1.45" />
-              <circle cx="417.25" cy="22.75" r="1.45" />
-              <circle cx="420.75" cy="22.75" r="1.45" />
-              <circle cx="424.25" cy="22.75" r="1.45" />
-              <circle cx="427.75" cy="22.75" r="1.45" />
-              <circle cx="431.25" cy="22.75" r="1.45" />
-              <circle cx="434.75" cy="22.75" r="1.45" />
-              <circle cx="438.25" cy="22.75" r="1.45" />
-              <circle cx="385.75" cy="26.25" r="1.45" />
-              <circle cx="389.25" cy="26.25" r="1.45" />
-              <circle cx="385.75" cy="29.75" r="1.45" />
-              <circle cx="389.25" cy="29.75" r="1.45" />
-              <circle cx="385.75" cy="33.25" r="1.45" />
-              <circle cx="389.25" cy="33.25" r="1.45" />
-              <circle cx="392.75" cy="33.25" r="1.45" />
-              <circle cx="396.25" cy="33.25" r="1.45" />
-              <circle cx="399.75" cy="33.25" r="1.45" />
-              <circle cx="403.25" cy="33.25" r="1.45" />
-              <circle cx="406.75" cy="33.25" r="1.45" />
-              <circle cx="410.25" cy="33.25" r="1.45" />
-              <circle cx="413.75" cy="33.25" r="1.45" />
-              <circle cx="417.25" cy="33.25" r="1.45" />
-              <circle cx="420.75" cy="33.25" r="1.45" />
-              <circle cx="424.25" cy="33.25" r="1.45" />
-              <circle cx="427.75" cy="33.25" r="1.45" />
-              <circle cx="431.25" cy="33.25" r="1.45" />
-              <circle cx="434.75" cy="33.25" r="1.45" />
-              <circle cx="438.25" cy="33.25" r="1.45" />
-              <circle cx="441.75" cy="33.25" r="1.45" />
-              <circle cx="445.25" cy="33.25" r="1.45" />
-              <circle cx="448.75" cy="33.25" r="1.45" />
-              <circle cx="452.25" cy="33.25" r="1.45" />
-              <circle cx="385.75" cy="36.75" r="1.45" />
-              <circle cx="389.25" cy="36.75" r="1.45" />
-              <circle cx="392.75" cy="36.75" r="1.45" />
-              <circle cx="396.25" cy="36.75" r="1.45" />
-              <circle cx="399.75" cy="36.75" r="1.45" />
-              <circle cx="403.25" cy="36.75" r="1.45" />
-              <circle cx="406.75" cy="36.75" r="1.45" />
-              <circle cx="410.25" cy="36.75" r="1.45" />
-              <circle cx="413.75" cy="36.75" r="1.45" />
-              <circle cx="417.25" cy="36.75" r="1.45" />
-              <circle cx="420.75" cy="36.75" r="1.45" />
-              <circle cx="424.25" cy="36.75" r="1.45" />
-              <circle cx="427.75" cy="36.75" r="1.45" />
-              <circle cx="431.25" cy="36.75" r="1.45" />
-              <circle cx="434.75" cy="36.75" r="1.45" />
-              <circle cx="438.25" cy="36.75" r="1.45" />
-              <circle cx="441.75" cy="36.75" r="1.45" />
-              <circle cx="445.25" cy="36.75" r="1.45" />
-              <circle cx="448.75" cy="36.75" r="1.45" />
-              <circle cx="452.25" cy="36.75" r="1.45" />
-              <circle cx="488.75" cy="1.75" r="1.45" />
-              <circle cx="492.25" cy="1.75" r="1.45" />
-              <circle cx="495.75" cy="1.75" r="1.45" />
-              <circle cx="499.25" cy="1.75" r="1.45" />
-              <circle cx="502.75" cy="1.75" r="1.45" />
-              <circle cx="506.25" cy="1.75" r="1.45" />
-              <circle cx="509.75" cy="1.75" r="1.45" />
-              <circle cx="513.25" cy="1.75" r="1.45" />
-              <circle cx="516.75" cy="1.75" r="1.45" />
-              <circle cx="520.25" cy="1.75" r="1.45" />
-              <circle cx="523.75" cy="1.75" r="1.45" />
-              <circle cx="527.25" cy="1.75" r="1.45" />
-              <circle cx="530.75" cy="1.75" r="1.45" />
-              <circle cx="534.25" cy="1.75" r="1.45" />
-              <circle cx="537.75" cy="1.75" r="1.45" />
-              <circle cx="541.25" cy="1.75" r="1.45" />
-              <circle cx="544.75" cy="1.75" r="1.45" />
-              <circle cx="548.25" cy="1.75" r="1.45" />
-              <circle cx="485.25" cy="5.25" r="1.45" />
-              <circle cx="488.75" cy="5.25" r="1.45" />
-              <circle cx="492.25" cy="5.25" r="1.45" />
-              <circle cx="495.75" cy="5.25" r="1.45" />
-              <circle cx="499.25" cy="5.25" r="1.45" />
-              <circle cx="502.75" cy="5.25" r="1.45" />
-              <circle cx="506.25" cy="5.25" r="1.45" />
-              <circle cx="509.75" cy="5.25" r="1.45" />
-              <circle cx="513.25" cy="5.25" r="1.45" />
-              <circle cx="516.75" cy="5.25" r="1.45" />
-              <circle cx="520.25" cy="5.25" r="1.45" />
-              <circle cx="523.75" cy="5.25" r="1.45" />
-              <circle cx="527.25" cy="5.25" r="1.45" />
-              <circle cx="530.75" cy="5.25" r="1.45" />
-              <circle cx="534.25" cy="5.25" r="1.45" />
-              <circle cx="537.75" cy="5.25" r="1.45" />
-              <circle cx="541.25" cy="5.25" r="1.45" />
-              <circle cx="544.75" cy="5.25" r="1.45" />
-              <circle cx="548.25" cy="5.25" r="1.45" />
-              <circle cx="481.75" cy="8.75" r="1.45" />
-              <circle cx="485.25" cy="8.75" r="1.45" />
-              <circle cx="488.75" cy="8.75" r="1.45" />
-              <circle cx="481.75" cy="12.25" r="1.45" />
-              <circle cx="485.25" cy="12.25" r="1.45" />
-              <circle cx="485.25" cy="15.75" r="1.45" />
-              <circle cx="488.75" cy="15.75" r="1.45" />
-              <circle cx="488.75" cy="19.25" r="1.45" />
-              <circle cx="492.25" cy="19.25" r="1.45" />
-              <circle cx="495.75" cy="19.25" r="1.45" />
-              <circle cx="499.25" cy="19.25" r="1.45" />
-              <circle cx="502.75" cy="19.25" r="1.45" />
-              <circle cx="506.25" cy="19.25" r="1.45" />
-              <circle cx="509.75" cy="19.25" r="1.45" />
-              <circle cx="513.25" cy="19.25" r="1.45" />
-              <circle cx="516.75" cy="19.25" r="1.45" />
-              <circle cx="520.25" cy="19.25" r="1.45" />
-              <circle cx="523.75" cy="19.25" r="1.45" />
-              <circle cx="527.25" cy="19.25" r="1.45" />
-              <circle cx="530.75" cy="19.25" r="1.45" />
-              <circle cx="534.25" cy="19.25" r="1.45" />
-              <circle cx="537.75" cy="19.25" r="1.45" />
-              <circle cx="541.25" cy="19.25" r="1.45" />
-              <circle cx="492.25" cy="22.75" r="1.45" />
-              <circle cx="495.75" cy="22.75" r="1.45" />
-              <circle cx="499.25" cy="22.75" r="1.45" />
-              <circle cx="502.75" cy="22.75" r="1.45" />
-              <circle cx="506.25" cy="22.75" r="1.45" />
-              <circle cx="509.75" cy="22.75" r="1.45" />
-              <circle cx="513.25" cy="22.75" r="1.45" />
-              <circle cx="516.75" cy="22.75" r="1.45" />
-              <circle cx="520.25" cy="22.75" r="1.45" />
-              <circle cx="523.75" cy="22.75" r="1.45" />
-              <circle cx="527.25" cy="22.75" r="1.45" />
-              <circle cx="530.75" cy="22.75" r="1.45" />
-              <circle cx="534.25" cy="22.75" r="1.45" />
-              <circle cx="537.75" cy="22.75" r="1.45" />
-              <circle cx="541.25" cy="22.75" r="1.45" />
-              <circle cx="544.75" cy="22.75" r="1.45" />
-              <circle cx="541.25" cy="26.25" r="1.45" />
-              <circle cx="544.75" cy="26.25" r="1.45" />
-              <circle cx="548.25" cy="26.25" r="1.45" />
-              <circle cx="541.25" cy="29.75" r="1.45" />
-              <circle cx="544.75" cy="29.75" r="1.45" />
-              <circle cx="548.25" cy="29.75" r="1.45" />
-              <circle cx="481.75" cy="33.25" r="1.45" />
-              <circle cx="485.25" cy="33.25" r="1.45" />
-              <circle cx="488.75" cy="33.25" r="1.45" />
-              <circle cx="492.25" cy="33.25" r="1.45" />
-              <circle cx="495.75" cy="33.25" r="1.45" />
-              <circle cx="499.25" cy="33.25" r="1.45" />
-              <circle cx="502.75" cy="33.25" r="1.45" />
-              <circle cx="506.25" cy="33.25" r="1.45" />
-              <circle cx="509.75" cy="33.25" r="1.45" />
-              <circle cx="513.25" cy="33.25" r="1.45" />
-              <circle cx="516.75" cy="33.25" r="1.45" />
-              <circle cx="520.25" cy="33.25" r="1.45" />
-              <circle cx="523.75" cy="33.25" r="1.45" />
-              <circle cx="527.25" cy="33.25" r="1.45" />
-              <circle cx="530.75" cy="33.25" r="1.45" />
-              <circle cx="534.25" cy="33.25" r="1.45" />
-              <circle cx="537.75" cy="33.25" r="1.45" />
-              <circle cx="541.25" cy="33.25" r="1.45" />
-              <circle cx="544.75" cy="33.25" r="1.45" />
-              <circle cx="481.75" cy="36.75" r="1.45" />
-              <circle cx="485.25" cy="36.75" r="1.45" />
-              <circle cx="488.75" cy="36.75" r="1.45" />
-              <circle cx="492.25" cy="36.75" r="1.45" />
-              <circle cx="495.75" cy="36.75" r="1.45" />
-              <circle cx="499.25" cy="36.75" r="1.45" />
-              <circle cx="502.75" cy="36.75" r="1.45" />
-              <circle cx="506.25" cy="36.75" r="1.45" />
-              <circle cx="509.75" cy="36.75" r="1.45" />
-              <circle cx="513.25" cy="36.75" r="1.45" />
-              <circle cx="516.75" cy="36.75" r="1.45" />
-              <circle cx="520.25" cy="36.75" r="1.45" />
-              <circle cx="523.75" cy="36.75" r="1.45" />
-              <circle cx="527.25" cy="36.75" r="1.45" />
-              <circle cx="530.75" cy="36.75" r="1.45" />
-              <circle cx="534.25" cy="36.75" r="1.45" />
-              <circle cx="537.75" cy="36.75" r="1.45" />
-              <circle cx="541.25" cy="36.75" r="1.45" />
-            </g>
-          </svg>
         </div>
       </div>
     </div>

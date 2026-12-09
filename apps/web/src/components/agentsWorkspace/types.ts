@@ -287,6 +287,8 @@ export interface WorkspaceGroupRequest {
   readonly cancelledBy?: { readonly agentId: string; readonly reason: string };
   /** This turn took over a stopped member's work and should hand it on, not do it. */
   readonly takeover?: boolean;
+  /** A wake while members it asked still work; an answer that does nothing stays in its session. */
+  readonly statusWake?: boolean;
   /** The provider failure that last stopped it (see failureKey), to tell one that repeats. */
   readonly lastFailure?: string;
   /** The session was sent /compact for this request: running while it compacts, then done. */

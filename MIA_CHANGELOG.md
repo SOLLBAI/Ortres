@@ -14,6 +14,62 @@ the official T3 Code mobile app keeps working against this fork's server.
   posts "@Manager cancelled @Member's run: reason". A run already held for Continue is ended the
   same way. The manager's instructions mention the tool.
 
+## 2026-12-09: One member per task in team chats
+
+- **The same work no longer goes to several members**: a manager woken by each reply kept seeing
+  a leftover queue entry for an issue a member was already fixing, and handed that issue to five
+  members in a row. `team_handoff` now refuses work another member is running (same text, or the
+  same issue number named first), or the same work twice in one call, and says who has it. The
+  team chat refuses the same for hand-offs written as a tasks block, and the queue refuses to add
+  or hand out work a member already runs. Helper: `sameTeamWork` in `@t3tools/shared/teamWork`.
+- **The manager's wake says who does what**: "Still working on: @member: task" for every member
+  it waits on, and each queued task names who it waits for and whether that work is already
+  being done.
+- **Status-only wakes stay out of the chat**: a wake while members still work that hands out,
+  queues and asks nothing stays in the manager's session, as `team_silent` would. Managers often
+  forgot to call it and posted the same status table on every reply.
+
+## 2026-12-09: A stopped manager still hears its members
+
+- A team member whose earlier turn was stopped and waits for Continue no longer counts as busy:
+  its session is idle. Before, a manager stopped once (then answering the user normally) never
+  got its members' replies; a member's finished work sat unread and nothing new went out. The
+  queue still leaves stopped members out.
+
+## 2026-12-09: The app is called Ortres
+
+- **Every visible "M3 Code" now says "Ortres"**: window titles, About panel, splash, menus, the
+  installer and artifact names (`Ortres-*`), macOS permission prompts, the Linux desktop entry,
+  CLI and server messages, docs, and all ten UI catalogs (existing translations kept, only the
+  name changed). "M3 Plugins" became "Ortres Plugins".
+- **The suffix follows the release channel**: stable builds are plain "Ortres", nightly/preview
+  builds are "Ortres (Beta)", development builds "Ortres (Dev)". The stable stage label is now
+  `Stable` instead of `Beta`; `formatProductDisplayName` in `@t3tools/shared/productName` maps a
+  stage to its display name for desktop and web. Mobile shows no badge on store builds.
+- **Nothing moves on disk**: userData directories, `~/.t3`, the `t3` CLI, `t3code://` and the app
+  ids keep their names. The uninstaller also removes folders named after Ortres, and the Windows
+  installer recognises a running "M3 Code" build so an upgrade can close it.
+- `scripts/i18n-new-key-check.ts` treats a catalog key whose text only swapped the product name
+  as an existing key, so renamed strings keep their translation status.
+
+## 2026-12-09: Ortres brand art: grey network mark, chrome wordmark, animated splash
+
+- **New mark**:
+  - grey neurons and edges, with one glowing purple path running through four of them;
+  - drawn from `packages/shared/src/ortresBrand.ts`;
+  - `pnpm icons:ortres` regenerates every desktop, web and Android icon from that geometry. The
+    Icon Composer projects (`assets/*/app-icon.icon`) still need a macOS refresh.
+- **Chrome ORTRES wordmark**:
+  - silver letters with a purple T bar and E bar, and a soft violet glow;
+  - replaces the dot-matrix wordmark and the M3 components in the sidebar, standalone pages, draft
+    hero and mobile header;
+  - light themes get a graphite version.
+- **Splash**:
+  - forward passes travel through the network, and every fourth pass holds the brand path while a
+    light sweeps the wordmark;
+  - reduced motion shows the still logo instead;
+  - the WSL connecting splash shows the mark and wordmark too.
+
 ## 2026-11-25: Runtime downloads come from this fork, not upstream
 
 - **`t3 service install`, `t3 update` and the SSH runtime fallback no longer install upstream T3

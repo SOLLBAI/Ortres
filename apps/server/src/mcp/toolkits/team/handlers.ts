@@ -12,6 +12,7 @@ import {
   applyWorkflowPreview,
   buildBrief,
   buildMemberBrief,
+  handoffDuplicateRefusal,
   handoffRefusal,
   cancelRefusal,
   handoffTargetRefusal,
@@ -72,7 +73,7 @@ const now = Effect.map(DateTime.now, DateTime.formatIso);
 const loadTeam = Effect.fn("team.loadTeam")(function* (input: TeamTarget) {
   const caller = yield* readCaller();
   if (caller.caller === undefined) {
-    return yield* invalid("Team tools run inside a team member's M3 Code session.");
+    return yield* invalid("Team tools run inside a team member's Ortres session.");
   }
   const projectId = input.projectId ?? caller.caller.projectId;
   const store = yield* TeamWorkspaceService.TeamWorkspaceService;
@@ -405,7 +406,8 @@ const handoff = Effect.fn("team.handoff")(function* (input: {
         member.group,
         member.agent.id,
         input.tasks.map((entry) => entry.to),
-      )
+      ) ??
+      handoffDuplicateRefusal(doc, member.group, input.tasks)
     );
   }).pipe(
     Effect.orElseSucceed(

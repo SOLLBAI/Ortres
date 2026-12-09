@@ -93,11 +93,19 @@ describe("main app return location", () => {
     await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    const resolvedDuringClose: string[] = [];
+    using _resolved = {
+      [Symbol.dispose]: router.subscribe("onResolved", () => {
+        resolvedDuringClose.push(router.state.location.pathname);
+      }),
+    };
 
     await settled(router, router.navigate({ href: otherThreadPath }));
     await settled(router, router.navigate({ href: "/settings/general" }));
+    resolvedDuringClose.length = 0;
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+    expect(resolvedDuringClose).not.toContain(THREAD_PATH);
 
     router.history.forward();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
@@ -107,5 +115,27 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
     router.history.forward();
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(otherThreadPath));
+  });
+
+  it("returns to a utility page without resolving the page before it", async () => {
+    const otherThreadPath = "/environment-one/thread-two";
+    await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+    const resolvedDuringClose: string[] = [];
+    using _resolved = {
+      [Symbol.dispose]: router.subscribe("onResolved", () => {
+        resolvedDuringClose.push(router.state.location.pathname);
+      }),
+    };
+
+    await settled(router, router.navigate({ href: otherThreadPath }));
+    await settled(router, router.navigate({ href: "/pull-requests" }));
+    await settled(router, router.navigate({ href: "/settings/general" }));
+    resolvedDuringClose.length = 0;
+    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/pull-requests"));
+    expect(resolvedDuringClose).not.toContain(otherThreadPath);
+    expect(resolvedDuringClose).not.toContain("/settings/general");
   });
 });
