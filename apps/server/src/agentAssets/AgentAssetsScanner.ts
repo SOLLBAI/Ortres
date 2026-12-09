@@ -33,7 +33,7 @@ import {
 
 const SKILL_FILE_NAME = "SKILL.md";
 const MAX_NAME_LENGTH = 200;
-const LIBRARY_SOURCE = "M3 Code library";
+const LIBRARY_SOURCE = "Ortres library";
 const MCP_FILE_NAME = "mcp.json";
 
 export interface AgentAssetsScanInput {

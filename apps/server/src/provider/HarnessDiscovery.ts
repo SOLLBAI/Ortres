@@ -21,7 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 /**
- * Agent harnesses installed outside M3 Code: CLIs on PATH, binaries bundled inside VS Code
+ * Agent harnesses installed outside Ortres: CLIs on PATH, binaries bundled inside VS Code
  * extensions, desktop apps, and config folders. Detection is read-only and only runs `--version`,
  * so a harness that needs a terminal to start is never launched.
  */
@@ -36,7 +36,7 @@ interface HarnessCatalogueEntry {
   readonly id: string;
   readonly name: string;
   readonly vendor?: string;
-  /** Absent while no adapter can run the harness in M3 Code. */
+  /** Absent while no adapter can run the harness in Ortres. */
   readonly driver?: ProviderDriverKind;
   readonly commands: ReadonlyArray<string>;
   /** `publisher.name`, lowercased. */

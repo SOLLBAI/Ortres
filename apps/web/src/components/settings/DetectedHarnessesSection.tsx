@@ -321,7 +321,7 @@ export function DetectedHarnessesSection({
         <div className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
           <T>
             Scan this machine for agent CLIs, VS Code extensions, and desktop apps installed outside
-            M3 Code.
+            Ortres.
           </T>
         </div>
       ) : scan.status === "scanning" ? (

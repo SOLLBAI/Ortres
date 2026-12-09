@@ -265,7 +265,12 @@ export function isAgentBusy(
   agentId: string,
 ): boolean {
   return (state.groupRequests ?? []).some(
-    (candidate) => candidate.agentId === agentId && candidate.status === "running",
+    (candidate) =>
+      candidate.agentId === agentId &&
+      candidate.status === "running" &&
+      // A run stopped and held for Continue leaves its session idle: replies and new turns
+      // still reach it, or a manager stopped once never hears its members again.
+      candidate.interrupted === undefined,
   );
 }
 

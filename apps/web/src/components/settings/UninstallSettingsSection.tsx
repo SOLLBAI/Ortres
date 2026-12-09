@@ -74,7 +74,7 @@ export function UninstallSettingsSection() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: m(msg("Could not uninstall M3 Code")),
+          title: m(msg("Could not uninstall Ortres")),
           description:
             error instanceof Error
               ? (thrownErrorMessage(error, m) ?? error.message)
@@ -93,12 +93,12 @@ export function UninstallSettingsSection() {
         <SettingsRow
           {...setting("uninstall-app")}
           description={gt(
-            "Permanently remove M3 Code, its background service, CLI command, databases, settings, caches, and local data from this computer.",
+            "Permanently remove Ortres, its background service, CLI command, databases, settings, caches, and local data from this computer.",
           )}
           control={
             <Button size="sm" variant="destructive-outline" onClick={openDialog}>
               <Trash2Icon />
-              <T>Uninstall M3 Code</T>
+              <T>Uninstall Ortres</T>
             </Button>
           }
         />
@@ -114,15 +114,15 @@ export function UninstallSettingsSection() {
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              <T>Uninstall M3 Code completely?</T>
+              <T>Uninstall Ortres completely?</T>
             </AlertDialogTitle>
             <AlertDialogDescription>
               <div className="flex flex-col gap-3">
                 <p>
                   <T>
-                    This permanently deletes M3 Code from this computer, including all local
-                    threads, databases, settings, caches, preferences, background services, and the
-                    CLI command. Your project repositories on disk are not touched.
+                    This permanently deletes Ortres from this computer, including all local threads,
+                    databases, settings, caches, preferences, background services, and the CLI
+                    command. Your project repositories on disk are not touched.
                   </T>
                 </p>
 

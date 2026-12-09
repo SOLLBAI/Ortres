@@ -46,6 +46,7 @@ import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
+import { TEAM_SESSION_THREAD_TAG } from "./teamWorkspace.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -660,13 +661,13 @@ export function withMessageSenderNote(
   const agent = message.createdBy === "agent";
   const note =
     agent && message.linkedSender !== undefined
-      ? `[M3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
+      ? `[Ortres: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
       : agent && message.senderThreadId !== undefined
-        ? `[M3 Code: the agent in T3 thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
+        ? `[Ortres: the agent in T3 thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
         : message.scheduledTaskId !== undefined
-          ? `[M3 Code: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
+          ? `[Ortres: scheduled task ${JSON.stringify(message.scheduledTaskId)} sent this prompt, not the user typing in this chat.]`
           : agent && message.creationSource === "mcp"
-            ? "[M3 Code: this message came through M3 Code's tools, not from the user typing in this chat.]"
+            ? "[Ortres: this message came through Ortres's tools, not from the user typing in this chat.]"
             : undefined;
   if (note === undefined || LEADING_COMMAND.test(text)) return text;
   return text === "" ? note : `${note}\n\n${text}`;
@@ -703,7 +704,7 @@ export function parseGoalCommand(message: {
   }
 }
 
-/** Why M3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
+/** Why Ortres sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,
 ): OrchestrationV2IdleCompaction | undefined {
@@ -1520,7 +1521,7 @@ export const OrchestrationV2Notification = Schema.Struct({
 });
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
 
-/** Why M3 Code compacted a thread on its own, on the `/compact` it sent. */
+/** Why Ortres compacted a thread on its own, on the `/compact` it sent. */
 export const OrchestrationV2IdleCompaction = Schema.Literals(["beforeCacheExpires", "onReturn"]);
 export type OrchestrationV2IdleCompaction = typeof OrchestrationV2IdleCompaction.Type;
 
@@ -2514,6 +2515,38 @@ export function isOlderSettledThreadShell(
     thread.settledAt !== null &&
     DateTime.toEpochMillis(thread.settledAt) < beforeMs
   );
+}
+
+/**
+ * Whether the chat sidebar lists this thread as a row: a top-level thread (not a subagent, side
+ * chat or workflow step), not archived, and not a team member session. The server's older count,
+ * its older pages and the client's list and subtraction use this one rule so they cannot drift.
+ */
+export function isListedSidebarThreadShell(thread: {
+  readonly lineage: Pick<OrchestrationV2ThreadShell, "lineage">["lineage"];
+  /** Null when not archived; sidebar rows may carry the timestamp as a plain ISO string. */
+  readonly archivedAt: unknown;
+  readonly tags?: ReadonlyArray<string> | undefined;
+}): boolean {
+  return (
+    isListedThreadLineage(thread.lineage) &&
+    thread.archivedAt === null &&
+    !(thread.tags?.includes(TEAM_SESSION_THREAD_TAG) ?? false)
+  );
+}
+
+/**
+ * An older settled row the sidebar would show once loaded: the counted set. Hidden rows (team
+ * sessions, archived threads) are neither counted nor paged.
+ */
+export function isCountedOlderSettledThreadShell(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "lineage" | "archivedAt" | "tags" | "settledOverride" | "settledAt"
+  >,
+  beforeMs: number,
+): boolean {
+  return isListedSidebarThreadShell(thread) && isOlderSettledThreadShell(thread, beforeMs);
 }
 
 export const OrchestrationV2OlderSettledCount = Schema.Struct({

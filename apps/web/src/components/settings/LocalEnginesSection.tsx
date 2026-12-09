@@ -569,7 +569,7 @@ export function LocalEnginesSection({
                 </T>
               </DialogTitle>
               <DialogDescription>
-                <T>Recent stdout/stderr from the M3 Code managed engine process.</T>
+                <T>Recent stdout/stderr from the Ortres managed engine process.</T>
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -825,7 +825,7 @@ function EngineOptionsDialog({
                   <T>Auto-register in Inference Servers</T>
                 </p>
                 <p className="text-2xs text-muted-foreground">
-                  <T>Automatically link this engine to M3 Code&apos;s gateway when started.</T>
+                  <T>Automatically link this engine to Ortres&apos;s gateway when started.</T>
                 </p>
               </div>
               <Switch checked={autoRegister} onCheckedChange={setAutoRegister} />
