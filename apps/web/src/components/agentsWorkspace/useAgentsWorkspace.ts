@@ -82,6 +82,7 @@ import {
   standaloneTurnText,
   startGroupRequest,
   teamChatStopReason,
+  TEAM_CANCEL_STOP_REASON,
   type DeferredTurn,
   type InboxOptions,
   type InboxTurn,
@@ -159,6 +160,7 @@ import {
 } from "./workspaceData";
 import { retainWorkspaceState, workspaceSaveJson } from "./workspaceRetention";
 import { createWorkspaceSaveScheduler, type WorkspaceSaveScheduler } from "./workspaceSave";
+import { applyTeamCancels, type TeamCancel } from "./teamCancel";
 import {
   addAgentToWorkspace,
   removeAgentsFromWorkspace,
@@ -356,6 +358,10 @@ export function useAgentsWorkspace(input: {
     reportFailure: false,
   });
   const interruptThreadTurnRef = useRef(interruptThreadTurn);
+  // The latest settle, for runs a manager's cancel ends from inside a settle.
+  const settleGroupSessionRequestRef = useRef<
+    (requestId: string, outcome: { succeeded: boolean; text: string; status?: string }) => void
+  >(() => undefined);
   const deleteThread = useOrchestrationCommand(threadEnvironment.delete, {
     reportFailure: false,
   });
@@ -1913,6 +1919,8 @@ export function useAgentsWorkspace(input: {
         silent?: boolean;
         /** The run's team_queue_* calls. */
         queueOps?: ReadonlyArray<QueueOp>;
+        /** The run's team_cancel calls. */
+        cancels?: ReadonlyArray<TeamCancel>;
         /** A take-over turn edited files or committed instead of handing the work on. */
         overstepped?: boolean;
         /** The run is looping: settle it, then stop it in its session. */
@@ -1991,6 +1999,7 @@ export function useAgentsWorkspace(input: {
         outcome.status !== undefined &&
         running?.stopRequested === true &&
         running.interrupted === undefined &&
+        running.cancelledBy === undefined &&
         waitsForContinue(outcome.status, outcome.failure)
       ) {
         const held = holdInterruptedRequest(current, {
@@ -2070,7 +2079,7 @@ export function useAgentsWorkspace(input: {
           return;
         }
       }
-      const next = settleGroupRequest(current, {
+      const settled = settleGroupRequest(current, {
         requestId,
         succeeded: outcome.succeeded,
         text: outcome.text,
@@ -2087,9 +2096,45 @@ export function useAgentsWorkspace(input: {
         newId,
         harness: harness ?? null,
       });
-      if (next === current) return;
+      if (settled === current) return;
+      // The manager's team_cancel calls end those members' runs now that its turn is over.
+      const settledRequest = (settled.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId,
+      );
+      const cancelled =
+        outcome.succeeded && settledRequest !== undefined && (outcome.cancels ?? []).length > 0
+          ? applyTeamCancels(settled, {
+              groupId: settledRequest.groupId,
+              managerId: settledRequest.agentId,
+              cancels: outcome.cancels ?? [],
+              at: nowIso(),
+              newId,
+            })
+          : { state: settled, stop: [], held: [] };
+      const next = cancelled.state;
       stateRef.current = next;
       setState(next);
+      for (const target of cancelled.stop) {
+        if (target.threadId === undefined) continue;
+        const threadId = target.threadId;
+        queueMicrotask(() => {
+          void interruptThreadTurnRef.current({
+            environmentId: hookInput.environmentId as never,
+            input: { threadId: threadId as never, reason: TEAM_CANCEL_STOP_REASON },
+          });
+        });
+      }
+      for (const target of cancelled.held) {
+        const work = target.interrupted;
+        if (work === undefined) continue;
+        queueMicrotask(() =>
+          settleGroupSessionRequestRef.current(target.id, {
+            succeeded: false,
+            text: work.workSoFar,
+            status: work.status,
+          }),
+        );
+      }
       // The request now has its one final answer; no other client may settle it again.
       void releaseGroupRequest(requestId, true);
       const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
@@ -2252,6 +2297,9 @@ export function useAgentsWorkspace(input: {
       wakeAsker,
     ],
   );
+  useEffect(() => {
+    settleGroupSessionRequestRef.current = settleGroupSessionRequest;
+  }, [settleGroupSessionRequest]);
 
   /**
    * Stops a member's run from the team chat, like Stop in a chat: the session is interrupted and

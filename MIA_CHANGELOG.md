@@ -5,6 +5,15 @@ changes on top of upstream [T3 Code](https://github.com/pingdotgg/t3code). It is
 `b90e554e0` (2026-11-06). Newest first. Every change to the client–server protocol is additive, so
 the official T3 Code mobile app keeps working against this fork's server.
 
+## 2026-12-09: The team manager can cancel a member's run
+
+- **`team_cancel`** (manager only): ends the runs of members it handed work by mistake, such as
+  the wrong member or the same work twice. The server refuses anyone but the manager, unknown
+  names and members with nothing running. When the manager's turn ends, the team chat
+  interrupts each run, settles it as stopped without a Continue bar, recovery or take-over, and
+  posts "@Manager cancelled @Member's run: reason". A run already held for Continue is ended the
+  same way. The manager's instructions mention the tool.
+
 ## 2026-12-09: One member per task in team chats
 
 - **The same work no longer goes to several members**: a manager woken by each reply kept seeing

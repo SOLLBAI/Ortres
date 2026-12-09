@@ -801,6 +801,43 @@ export function handoffDuplicateRefusal(
  * Why these hand-off targets break "one task at a time per member", or null when none do: a call
  * names a member twice, or names a member still running a team-chat task.
  */
+/**
+ * Why a manager's team_cancel would do nothing, or null when every named member has a run to end.
+ * Only the manager cancels, and only a member of its own team that is working or held.
+ */
+export function cancelRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  memberId: string,
+  targets: ReadonlyArray<string>,
+): string | null {
+  if (managerIdOf(group) !== memberId) return "Only the team manager can cancel a member's run.";
+  const requests = Array.isArray(doc.groupRequests)
+    ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
+    : [];
+  const unknown: Array<string> = [];
+  const idle: Array<string> = [];
+  for (const target of targets) {
+    const agent = doc.agents.find(
+      (candidate) =>
+        candidate.groupId === group.id && handoffName(candidate.name) === handoffName(target),
+    );
+    if (agent === undefined || agent.id === memberId) unknown.push(target);
+    else if (
+      !requests.some((request) => request.status === "running" && request.agentId === agent.id)
+    ) {
+      idle.push(target);
+    }
+  }
+  if (unknown.length > 0) {
+    return `Nothing was cancelled: ${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not a member you can cancel. Use names exactly as in the team roster.`;
+  }
+  if (idle.length > 0) {
+    return `Nothing was cancelled: ${idle.join(", ")} ${idle.length === 1 ? "has" : "have"} no run going. Cancel only members still working.`;
+  }
+  return null;
+}
+
 export function handoffTargetRefusal(
   doc: TeamDocument,
   group: TeamDocumentGroup,

@@ -14,6 +14,7 @@ import {
   buildMemberBrief,
   handoffDuplicateRefusal,
   handoffRefusal,
+  cancelRefusal,
   handoffTargetRefusal,
   managerIdOf,
   memberForThread,
@@ -443,9 +444,37 @@ const silent = Effect.fn("team.silent")(function* () {
   };
 });
 
+const cancel = Effect.fn("team.cancel")(function* (input: {
+  readonly members: ReadonlyArray<string>;
+  readonly reason: string;
+}) {
+  const refusal = yield* Effect.gen(function* () {
+    const caller = yield* readCaller();
+    if (caller.caller === undefined) return "team_cancel does nothing outside a team chat.";
+    const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+    const result = yield* store.get({ projectId: caller.caller.projectId });
+    const doc = parseTeamDocument(result.state);
+    const member = doc === null ? null : memberForThread(doc, caller.caller.id);
+    if (doc === null || member === null) {
+      return "This session is not a member of a team, so team_cancel did nothing.";
+    }
+    return cancelRefusal(doc, member.group, member.agent.id, input.members);
+  }).pipe(
+    Effect.orElseSucceed(
+      () => "team_cancel did nothing because the team workspace could not be read.",
+    ),
+  );
+  if (refusal !== null) return yield* invalid(refusal);
+  const names = input.members.join(", ");
+  return {
+    message: `${names}: the run ends when your turn ends, and the group is told why. Their work stops where it is; they are free from your next turn, so hand the work out again then if it still needs doing.`,
+  };
+});
+
 const handlers = {
   team_handoff: McpToolAccess.actsAsCaller(handoff),
   team_silent: McpToolAccess.actsAsCaller(silent),
+  team_cancel: McpToolAccess.actsAsCaller(cancel),
   team_queue_add: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const refusal = yield* queueRefusal();

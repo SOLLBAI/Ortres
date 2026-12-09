@@ -3598,6 +3598,7 @@
   "d5984887d9c98d14": "Non distribué : aucun membre de l'équipe n'est nommé {names}.",
   "a7a9024f2b2d6508": "Non distribué : @{from} n'est pas lié à {names} dans le workflow de l'équipe.",
   "10ecc439768bad9b": "Non distribué : {names} a déjà reçu une tâche dans cette réponse. Distribuez une tâche par membre ; mettez les autres en file d'attente ou distribuez-les au fur et à mesure que les membres font leur rapport.",
+  "c4fc3f0572b6c2f2": "Non confié à @{name} : @{owner} travaille déjà sur {task}. Un membre par tâche.",
   "abba13ec70e2497c": "Non distribué : @{name} travaille toujours sur {task}. Attendez sa réponse, puis distribuez-la à nouveau ou mettez le travail en file d'attente avec team_queue_add.",
   "066f0a91e03f09eb": "@{name} s'est arrêté avant de terminer ; @{manager} reprend son travail.",
   "bbc14c17864856d1": "@{manager} a repris le travail d'un membre arrêté et l'a fait lui-même au lieu de le transmettre.",
@@ -3725,7 +3726,11 @@
   "8e1f3b5da8e6bae0": "@{name} arrêté ({status}) ; déplacez-le sur {model} pour continuer.",
   "4698988b74f47765": "La file d'attente n'a aucun membre nommé @{name}.",
   "ec69989efc36cb01": "La file d'attente contient déjà une tâche appelée {key}.",
+  "701c70edac769cc9": "Non mis en file : @{name} travaille déjà sur {key}. Un membre par tâche.",
+  "9a71d4ce2e426918": "Non mis en file : {key} est le même travail que {other}, qui attend déjà.",
   "cd298478fef2417a": "Aucune tâche appelée {key} n'est en attente dans la file d'attente.",
+  "86b09857f3103de8": "@{manager} a annulé l'exécution de @{name}.",
+  "683df3c3bda895b7": "@{manager} a annulé l'exécution de @{name} : {reason}",
   "20960675d91936b2": "@{name} est déjà tagué.",
   "3502cd0784f5be50": "Un agent par message. Supprimez d'abord @{name}.",
   "a8ad40b411b99568": "{count, plural, one {Afficher {count} message précédent} other {Afficher les messages précédents ({count})}}",
@@ -13920,8 +13925,5 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
-  "c4fc3f0572b6c2f2": "Non confié à @{name} : @{owner} travaille déjà sur {task}. Un membre par tâche.",
-  "701c70edac769cc9": "Non mis en file : @{name} travaille déjà sur {key}. Un membre par tâche.",
-  "9a71d4ce2e426918": "Non mis en file : {key} est le même travail que {other}, qui attend déjà."
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
 }

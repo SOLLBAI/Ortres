@@ -3598,6 +3598,7 @@
   "d5984887d9c98d14": "Ej utdelad: ingen gruppmedlem heter {names}.",
   "a7a9024f2b2d6508": "Ej utdelad: @{from} är inte kopplat till {names} i teamets arbetsflöde.",
   "10ecc439768bad9b": "Ej utdelad: {names} har redan fått en uppgift i detta svar. Dela ut en uppgift per medlem; köa resten, eller dela ut dem när medlemmar rapporterar tillbaka.",
+  "c4fc3f0572b6c2f2": "Inte lämnad till @{name}: @{owner} arbetar redan med {task}. En medlem per uppgift.",
   "abba13ec70e2497c": "Ej utdelad: @{name} arbetar fortfarande med {task}. Vänta på svaret, dela sedan ut det igen, eller ställ arbetet i kö med team_queue_add.",
   "066f0a91e03f09eb": "@{name} stannade innan du avslutade; @{manager} tar över dess arbete.",
   "bbc14c17864856d1": "@{manager} tog över en stoppad medlems arbete och gjorde det själv istället för att lämna det vidare.",
@@ -3725,7 +3726,11 @@
   "8e1f3b5da8e6bae0": "@{name} stoppad ({status}); flytta den till {model} för att fortsätta.",
   "4698988b74f47765": "Kön har ingen medlem som heter @{name}.",
   "ec69989efc36cb01": "Kön har redan en uppgift som heter {key}.",
+  "701c70edac769cc9": "Inte köad: @{name} arbetar redan med {key}. En medlem per uppgift.",
+  "9a71d4ce2e426918": "Inte köad: {key} är samma arbete som {other}, som redan väntar.",
   "cd298478fef2417a": "Ingen uppgift som heter {key} väntar i kön.",
+  "86b09857f3103de8": "@{manager} avbröt körningen för @{name}.",
+  "683df3c3bda895b7": "@{manager} avbröt körningen för @{name}: {reason}",
   "20960675d91936b2": "@{name} är redan taggad.",
   "3502cd0784f5be50": "En agent per meddelande. Ta bort @{name} först.",
   "a8ad40b411b99568": "{count, plural, one {Visa {count} tidigare meddelande} other {Visa tidigare meddelanden ({count})}}",
@@ -13928,8 +13933,5 @@
   "27d76249d09eb69f": "Granskningsguiden är klar",
   "faa3bb26abb39c93": "Granskningsguiden misslyckades",
   "b7df38b7d8792d78": "Öppna guiden",
-  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide",
-  "c4fc3f0572b6c2f2": "Inte lämnad till @{name}: @{owner} arbetar redan med {task}. En medlem per uppgift.",
-  "701c70edac769cc9": "Inte köad: @{name} arbetar redan med {key}. En medlem per uppgift.",
-  "9a71d4ce2e426918": "Inte köad: {key} är samma arbete som {other}, som redan väntar."
+  "9e91e9a77b664e4e": "Kunde inte starta en granskningsguide"
 }

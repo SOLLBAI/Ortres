@@ -3599,6 +3599,7 @@
   "d5984887d9c98d14": "Nicht ausgehändigt: Kein Teammitglied wird {names} genannt.",
   "a7a9024f2b2d6508": "Nicht ausgehändigt: @{from} ist im Team-Workflow nicht mit {names} verknüpft.",
   "10ecc439768bad9b": "Nicht ausgehändigt: {names} hat in dieser Antwort bereits eine Aufgabe erhalten. Verteilen Sie eine Aufgabe pro Mitglied; Stellen Sie den Rest in die Warteschlange oder verteilen Sie ihn, wenn die Mitglieder Bericht erstatten.",
+  "c4fc3f0572b6c2f2": "Nicht an @{name} übergeben: @{owner} arbeitet bereits an {task}. Ein Mitglied pro Aufgabe.",
   "abba13ec70e2497c": "Nicht ausgehändigt: @{name} arbeitet noch an {task}. Warten Sie auf die Antwort und verteilen Sie sie dann erneut oder stellen Sie die Arbeit mit team_queue_add in die Warteschlange.",
   "066f0a91e03f09eb": "@{name} vor ​​Beendigung angehalten; @{manager} übernimmt seine Arbeit.",
   "bbc14c17864856d1": "@{manager} hat die Arbeit eines gestoppten Mitglieds übernommen und selbst erledigt, anstatt sie weiterzugeben.",
@@ -3726,7 +3727,11 @@
   "8e1f3b5da8e6bae0": "@{name} gestoppt ({status}); Verschieben Sie es auf {model}, um fortzufahren.",
   "4698988b74f47765": "Die Warteschlange hat kein Mitglied mit dem Namen @{name}.",
   "ec69989efc36cb01": "Die Warteschlange enthält bereits eine Aufgabe namens {key}.",
+  "701c70edac769cc9": "Nicht eingereiht: @{name} arbeitet bereits an {key}. Ein Mitglied pro Aufgabe.",
+  "9a71d4ce2e426918": "Nicht eingereiht: {key} ist dieselbe Arbeit wie {other}, die bereits wartet.",
   "cd298478fef2417a": "In der Warteschlange wartet keine Aufgabe namens {key}.",
+  "86b09857f3103de8": "@{manager} hat den Lauf von @{name} abgebrochen.",
+  "683df3c3bda895b7": "@{manager} hat den Lauf von @{name} abgebrochen: {reason}",
   "20960675d91936b2": "@{name} ist bereits markiert.",
   "3502cd0784f5be50": "Ein Agent pro Nachricht. Entfernen Sie zuerst @{name}.",
   "a8ad40b411b99568": "{count, plural, one {{count} frühere Nachricht anzeigen} other {Frühere Nachrichten anzeigen ({count})}}",
@@ -13920,8 +13925,5 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
-  "c4fc3f0572b6c2f2": "Nicht an @{name} übergeben: @{owner} arbeitet bereits an {task}. Ein Mitglied pro Aufgabe.",
-  "701c70edac769cc9": "Nicht eingereiht: @{name} arbeitet bereits an {key}. Ein Mitglied pro Aufgabe.",
-  "9a71d4ce2e426918": "Nicht eingereiht: {key} ist dieselbe Arbeit wie {other}, die bereits wartet."
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
 }

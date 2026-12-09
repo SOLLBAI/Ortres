@@ -3598,6 +3598,7 @@
   "d5984887d9c98d14": "Não distribuído: nenhum membro da equipe é nomeado {names}.",
   "a7a9024f2b2d6508": "Não distribuído: @{from} não está vinculado a {names} no fluxo de trabalho da equipe.",
   "10ecc439768bad9b": "Não distribuído: {names} já recebi uma tarefa nesta resposta. Distribua uma tarefa por membro; coloque o restante na fila ou distribua-os conforme os membros reportam.",
+  "c4fc3f0572b6c2f2": "Não entregue a @{name}: @{owner} já está trabalhando em {task}. Um membro por tarefa.",
   "abba13ec70e2497c": "Não distribuído: @{name} ainda está trabalhando em {task}. Aguarde a resposta e distribua-o novamente ou coloque o trabalho na fila com team_queue_add.",
   "066f0a91e03f09eb": "@{name} parou antes de terminar; @{manager} assume seu trabalho.",
   "bbc14c17864856d1": "@{manager} assumiu o trabalho de um membro interrompido e fez ele mesmo, em vez de entregá-lo.",
@@ -3725,7 +3726,11 @@
   "8e1f3b5da8e6bae0": "@{name} parado ({status}); movendo-o para {model} para continuar.",
   "4698988b74f47765": "A fila não tem nenhum membro chamado @{name}.",
   "ec69989efc36cb01": "A fila já possui uma tarefa chamada {key}.",
+  "701c70edac769cc9": "Não enfileirado: @{name} já está trabalhando em {key}. Um membro por tarefa.",
+  "9a71d4ce2e426918": "Não enfileirado: {key} é o mesmo trabalho que {other}, que já está aguardando.",
   "cd298478fef2417a": "Nenhuma tarefa chamada {key} está aguardando na fila.",
+  "86b09857f3103de8": "@{manager} cancelou a execução de @{name}.",
+  "683df3c3bda895b7": "@{manager} cancelou a execução de @{name}: {reason}",
   "20960675d91936b2": "@{name} já está marcado.",
   "3502cd0784f5be50": "Um agente por mensagem. Remova @{name} primeiro.",
   "a8ad40b411b99568": "{count, plural, one {Mostrar mensagem {count} anterior} other {Mostrar mensagens anteriores ({count})}}",
@@ -13920,8 +13925,5 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
-  "c4fc3f0572b6c2f2": "Não entregue a @{name}: @{owner} já está trabalhando em {task}. Um membro por tarefa.",
-  "701c70edac769cc9": "Não enfileirado: @{name} já está trabalhando em {key}. Um membro por tarefa.",
-  "9a71d4ce2e426918": "Não enfileirado: {key} é o mesmo trabalho que {other}, que já está aguardando."
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
 }
