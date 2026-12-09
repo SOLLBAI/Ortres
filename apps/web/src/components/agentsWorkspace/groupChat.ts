@@ -1958,7 +1958,12 @@ export function settleGroupRequest(
     ...base,
     agents: base.agents.map((candidate) => {
       // A reply that only handed the work on is not an answer yet; the asker hears the real one.
-      if (stoppedByUser && candidate.id === toldOfStop?.id) {
+      // Told already when the stop held the run; Dismiss does not tell it twice.
+      if (
+        stoppedByUser &&
+        candidate.id === toldOfStop?.id &&
+        request.interrupted?.toldManager !== true
+      ) {
         return {
           ...candidate,
           pendingReplies: [

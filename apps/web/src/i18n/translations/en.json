@@ -13944,5 +13944,7 @@
   "16cd30e7ce402614": "@{name} did not get {task}: its session could not start. Hand it out again.",
   "3f389fdfab354039": "Its session could not start.",
   "2bba3cf170113d59": "To stop only @{name}, pick it below: the members it already handed work to keep working.",
-  "496653f87f8a0bbc": "Stop only @{name}"
+  "496653f87f8a0bbc": "Stop only @{name}",
+  "e992d853124eddd4": "You stopped @{name}; press Continue to pick it up.",
+  "d8f5964364eb2adc": "You stopped @{name}; @{manager} was told. Press Continue to pick it up."
 }

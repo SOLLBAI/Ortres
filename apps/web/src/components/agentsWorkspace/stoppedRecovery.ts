@@ -356,7 +356,18 @@ export function waitsForContinue(status: string, failure: RunFailure | undefined
   return (status === "interrupted" || status === "cancelled") && failure === undefined;
 }
 
-/** The request marked as interrupted, with a chat note that it waits for Continue. */
+/** What the asker hears when the user stops a member, which now waits for Continue or Dismiss. */
+function heldStopReplyText(workSoFar: string): string {
+  return [
+    "[The user stopped this run; it waits for the user to press Continue or Dismiss. Do not restart it or hand its task to anyone else unless the user asks]",
+    `Work so far:\n${workSoFar.trim() || "(nothing yet)"}`,
+  ].join("\n");
+}
+
+/**
+ * The request marked as interrupted, with a chat note that it waits for Continue. A run the user
+ * stopped also tells its asker (or the manager) at once, so the manager does not count on it.
+ */
 export function holdInterruptedRequest(
   state: AgentsWorkspaceState,
   input: {
@@ -373,12 +384,31 @@ export function holdInterruptedRequest(
     return state;
   }
   const agent = state.agents.find((candidate) => candidate.id === request.agentId);
+  const byUser = request.stopRequested === true && request.cancelledBy === undefined;
+  const askedBy =
+    state.tasks.find((task) => task.id === request.handoffTaskId)?.assignedBy ??
+    state.groups.find((group) => group.id === request.groupId)?.deputyId;
+  const told = byUser
+    ? state.agents.find(
+        (candidate) =>
+          candidate.id === askedBy &&
+          candidate.id !== request.agentId &&
+          candidate.groupId === request.groupId,
+      )
+    : undefined;
   const note: WorkspaceMessage = {
     id: input.newId(),
     role: "system",
-    text: msg("@{name} was interrupted before finishing; press Continue to pick it up.", {
-      name: agent?.name ?? "",
-    }),
+    text: !byUser
+      ? msg("@{name} was interrupted before finishing; press Continue to pick it up.", {
+          name: agent?.name ?? "",
+        })
+      : told === undefined
+        ? msg("You stopped @{name}; press Continue to pick it up.", { name: agent?.name ?? "" })
+        : msg("You stopped @{name}; @{manager} was told. Press Continue to pick it up.", {
+            name: agent?.name ?? "",
+            manager: told.name,
+          }),
     at: input.at,
     visibility: "group",
   };
@@ -390,6 +420,7 @@ export function holdInterruptedRequest(
       status: input.status,
       workSoFar: input.workSoFar,
       ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
+      ...(told === undefined ? {} : { toldManager: true }),
     },
   };
   // One note per member: its other held requests already said it waits.
@@ -403,6 +434,20 @@ export function holdInterruptedRequest(
   );
   return {
     ...state,
+    agents:
+      told === undefined
+        ? state.agents
+        : state.agents.map((candidate) =>
+            candidate.id === told.id
+              ? {
+                  ...candidate,
+                  pendingReplies: [
+                    ...(candidate.pendingReplies ?? []),
+                    { fromName: agent?.name ?? "", text: heldStopReplyText(input.workSoFar) },
+                  ],
+                }
+              : candidate,
+          ),
     groupRequests: (state.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id ? held : candidate,
     ),

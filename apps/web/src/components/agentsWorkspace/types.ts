@@ -311,6 +311,8 @@ export interface WorkspaceGroupRequest {
     readonly status: string;
     readonly workSoFar: string;
     readonly worktree?: { readonly path: string; readonly branch: string | null };
+    /** The user stopped it and its asker (or the manager) was told then, not only on Dismiss. */
+    readonly toldManager?: boolean;
   };
 }
 
