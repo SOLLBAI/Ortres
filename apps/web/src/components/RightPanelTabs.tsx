@@ -92,6 +92,7 @@ import {
   MenuTrigger,
 } from "~/components/ui/menu";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
+import { usePreviewTabAsleep } from "~/browser/previewSleepStore";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
@@ -952,6 +953,8 @@ function RightPanelTab(
     title: string;
     audio: TabAudioState;
     audioRuntimeTabId: string | null;
+    /** The tab's desktop page id, whose sleep dims the chip. */
+    previewRuntimeTabId: string | null;
     previewUrl: string | null;
     previewCapturedUrl: string | null;
     theme: "light" | "dark";
@@ -991,6 +994,7 @@ function RightPanelTab(
         ? sideChatShell.title
         : formatSubagentDisplayTitle(sideChatShell.title);
   const sideChatState = sideChatTabState(sideChatShell);
+  const asleep = usePreviewTabAsleep(props.previewRuntimeTabId);
   const content = (
     <>
       <PanelTabCloseButton label={gt("Close {title}", { title })} onClick={() => onClose(surface)}>
@@ -1090,6 +1094,8 @@ function RightPanelTab(
                 environmentId={props.environmentId}
                 title={title}
               />
+            ) : asleep ? (
+              gt("{title}, sleeping", { title })
             ) : (
               title
             )}
@@ -1114,6 +1120,7 @@ function RightPanelTab(
         props.active
           ? "bg-accent text-foreground"
           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+        asleep && !props.active && "opacity-60",
         isDragging && "relative z-10",
       )}
     >
@@ -1530,6 +1537,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                       previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
                     )}
                     audioRuntimeTabId={
+                      previewTabId ? (props.previewRuntimeTabId?.(previewTabId) ?? null) : null
+                    }
+                    previewRuntimeTabId={
                       previewTabId ? (props.previewRuntimeTabId?.(previewTabId) ?? null) : null
                     }
                     previewUrl={favicon.url}

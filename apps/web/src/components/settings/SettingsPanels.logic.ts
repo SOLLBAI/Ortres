@@ -104,6 +104,7 @@ export type BrowserDefaultSettings = Pick<
   | "browserSearchEngine"
   | "browserCustomSearchUrl"
   | "browserAutoShowFloatingPreview"
+  | "browserSleepAfterMinutes"
   | "pullRequestLinksOpenInApp"
 >;
 
@@ -151,6 +152,9 @@ export function getChangedBrowserSettingLabels(
     ...(settings.browserAutoShowFloatingPreview !==
     DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview
       ? [resolve(msg("Floating preview"))]
+      : []),
+    ...(settings.browserSleepAfterMinutes !== DEFAULT_UNIFIED_SETTINGS.browserSleepAfterMinutes
+      ? [resolve(msg("Sleep hidden tabs"))]
       : []),
     ...(settings.pullRequestLinksOpenInApp !== DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp
       ? [resolve(msg("Open pull requests in Ortres"))]

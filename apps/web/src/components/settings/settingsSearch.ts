@@ -1291,6 +1291,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("agent opens browser device simulator pop into view hide")],
   },
   {
+    id: "browser-sleep-after",
+    title: msg("Sleep hidden tabs"),
+    to: "/settings/browser",
+    searchTerms: [msg("sleeping tabs memory ram idle unload webview reload background")],
+  },
+  {
     id: "automatic-pull",
     title: msg("Automatically pull"),
     to: "/settings/source-control",
