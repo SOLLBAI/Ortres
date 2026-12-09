@@ -31,7 +31,7 @@ describe("extractToolActivityPresentation", () => {
       toolSource: source,
       input: {
         title: "Restrict the breakpoint to Git actions",
-        code: "await sky.type_text({app:'M3 Code (Nightly)',text:'debug(ga.run)'});",
+        code: "await sky.type_text({app:'Ortres (Nightly)',text:'debug(ga.run)'});",
       },
     };
     expect(extractToolActivityPresentation(item)).toEqual({

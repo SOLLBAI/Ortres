@@ -1,14 +1,17 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { ContextMenuItem, ContextMenuSource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
+import { readLocalApi } from "~/localApi";
 import { useQuietThreadShell } from "~/state/entities";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { AgentAvatar } from "./WorkspaceChrome";
+import { cancelLongPress, consumeLongPress, startLongPress } from "./longPressContextMenu";
 import { formatElapsed, type TeamSession } from "./workspaceChat";
 
 /** What a session row shows: running is green, like a working thread in the chat sidebar. */
@@ -75,6 +78,8 @@ function SessionRow({
   onOpen,
   onPause,
   onResume,
+  onEditAgent,
+  onRemoveFromTeam,
   readOnly = false,
 }: {
   session: TeamSession;
@@ -82,6 +87,8 @@ function SessionRow({
   onOpen: (agentId: string) => void;
   onPause: (agentId: string) => void;
   onResume: (agentId: string) => void;
+  onEditAgent?: ((agentId: string) => void) | undefined;
+  onRemoveFromTeam?: ((agentId: string) => void) | undefined;
   readOnly?: boolean;
 }) {
   const gt = useGT();
@@ -104,20 +111,82 @@ function SessionRow({
             : (shell?.title ?? gt("Idle"));
   // Only simulated work can be paused here; a real session is stopped from its thread.
   const pausable = session.threadId === null && (activity === "running" || activity === "paused");
+  const hasSession = session.threadId !== null;
+
+  const openMenu = async (
+    position: { x: number; y: number },
+    source: ContextMenuSource,
+  ): Promise<void> => {
+    const api = readLocalApi();
+    if (api === undefined) return;
+    const items: ContextMenuItem<"view" | "edit" | "remove">[] = [
+      {
+        id: "view",
+        label: gt("View session"),
+        icon: "message-square",
+        disabled: !hasSession,
+        ...(hasSession ? {} : { detail: gt("No session yet") }),
+      },
+    ];
+    if (!readOnly && onEditAgent !== undefined) {
+      items.push({ id: "edit", label: gt("Edit agent"), icon: "pencil" });
+    }
+    if (!readOnly && onRemoveFromTeam !== undefined) {
+      items.push({
+        id: "remove",
+        label: gt("Remove from team"),
+        icon: "trash",
+        destructive: true,
+        separatorBefore: true,
+      });
+    }
+    const clicked = await api.contextMenu.show(items, position, source);
+    switch (clicked) {
+      case "view":
+        onOpen(session.agentId);
+        return;
+      case "edit":
+        onEditAgent?.(session.agentId);
+        return;
+      case "remove":
+        onRemoveFromTeam?.(session.agentId);
+        return;
+    }
+  };
 
   return (
     <li className="group/session flex items-center gap-1 px-1">
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left enabled:hover:bg-accent/60 disabled:cursor-default"
+        className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left hover:bg-accent/60 aria-disabled:text-muted-foreground"
         aria-label={
           session.threadId === null
             ? gt("{name} has no session yet", { name: session.name })
             : gt("View {name}'s session", { name: session.name })
         }
-        // A member without a session has nothing to view; there is no chat to open here.
-        disabled={session.threadId === null}
-        onClick={() => onOpen(session.agentId)}
+        aria-disabled={session.threadId === null}
+        onClick={(event) => {
+          if (consumeLongPress(event.currentTarget)) {
+            event.preventDefault();
+            return;
+          }
+          // A member without a session has nothing to view; its menu still edits or removes it.
+          if (session.threadId === null) return;
+          onOpen(session.agentId);
+        }}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          void openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+        }}
+        onKeyDown={openContextMenuFromKeyboard}
+        onPointerDown={(event) =>
+          startLongPress(event, (position) => {
+            void openMenu(position, "mouse");
+          })
+        }
+        onPointerUp={cancelLongPress}
+        onPointerCancel={cancelLongPress}
+        onPointerLeave={cancelLongPress}
       >
         <span
           aria-hidden
@@ -190,6 +259,8 @@ export function TeamSessionsBox({
   onOpen,
   onPause,
   onResume,
+  onEditAgent,
+  onRemoveFromTeam,
   readOnly = false,
 }: {
   sessions: ReadonlyArray<TeamSession>;
@@ -197,6 +268,8 @@ export function TeamSessionsBox({
   onOpen: (agentId: string) => void;
   onPause: (agentId: string) => void;
   onResume: (agentId: string) => void;
+  onEditAgent?: ((agentId: string) => void) | undefined;
+  onRemoveFromTeam?: ((agentId: string) => void) | undefined;
   readOnly?: boolean;
 }) {
   if (sessions.length === 0) return null;
@@ -210,6 +283,8 @@ export function TeamSessionsBox({
           onOpen={onOpen}
           onPause={onPause}
           onResume={onResume}
+          onEditAgent={onEditAgent}
+          onRemoveFromTeam={onRemoveFromTeam}
           readOnly={readOnly}
         />
       ))}

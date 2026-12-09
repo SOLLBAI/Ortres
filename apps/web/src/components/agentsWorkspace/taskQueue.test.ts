@@ -12,6 +12,7 @@ import {
   queueDispatch,
   queuedTasks,
   queuedTaskText,
+  queueSummary,
   runQueueOps,
   takeQueuedTask,
   type QueueOp,
@@ -174,7 +175,8 @@ describe("the team's task queue", () => {
     // The manager hears Fast while Slow still works; t4 still waits for whoever is free.
     const wake = inboxTurn(state, "lead", "team");
     expect(wake?.text).toContain("still working: @Slow");
-    expect(wake?.text).toContain("Queue: 2 task(s) waiting (t3, t4).");
+    expect(wake?.text).toContain("Queue: 2 task(s) waiting (t3; t4).");
+    expect(wake?.text).toContain("Still working on: @Slow:");
   });
 
   it("follows `to`, `after` and urgent, and the manager's changes", () => {
@@ -421,6 +423,131 @@ describe("when replies to queued tasks wake the manager", () => {
 
   it("always wakes for a failed task", () => {
     expect(fastFinished(false, 3, true)("low")).toBe(true);
+  });
+});
+
+describe("one member per task", () => {
+  const issue = "Fix GitHub issue #565: Timeline minimap shows every prompt";
+  /** The manager handed the issue to Fast, which is working on it now. */
+  function fastOnIssue() {
+    const newId = ids();
+    const asked = startGroupRequest(base(), {
+      groupId: "team",
+      agentId: "lead",
+      text: "hand out the issues",
+      requestId: "req-lead",
+      at: AT,
+      threadId: "t-lead",
+    });
+    const handed = settleGroupRequest(asked, {
+      requestId: "req-lead",
+      succeeded: true,
+      text: "Handed out.",
+      handoffs: [{ to: "Fast", task: issue }],
+      at: AT,
+      newId,
+    });
+    const task = handed.tasks.find((candidate) => candidate.agentId === "fast")!;
+    return { state: work(handed, "fast", task.id, newId).started, newId };
+  }
+
+  it("does not queue work a member already does, nor the same work twice", () => {
+    const { state, newId } = fastOnIssue();
+    const running = queue(state, [add("issue-565-retry", { task: issue, to: ["Fast"] })], newId);
+    expect(running.notes.join(" ")).toContain("@Fast is already working on issue-565-retry");
+    expect(queuedTasks(running.state.tasks, "team")).toHaveLength(0);
+    const twice = queue(base(), [add("a", { task: "Write A" }), add("b", { task: "write a" })]);
+    expect(twice.notes.join(" ")).toContain("b is the same work as a");
+    expect(queuedTasks(twice.state.tasks, "team").map((task) => task.queue?.key)).toEqual(["a"]);
+  });
+
+  it("keeps queued work a member is already doing from going to a second member", () => {
+    const { state } = fastOnIssue();
+    // Queued before Fast took the same issue directly.
+    const queued = {
+      ...state,
+      tasks: [
+        ...state.tasks,
+        {
+          id: "q-1",
+          agentId: "lead",
+          title: `Continue issue #565`,
+          status: "queued" as const,
+          progress: 0,
+          startedAt: AT,
+          finishedAt: null,
+          result: "",
+          assignedBy: "lead",
+          depth: 1,
+          queue: { groupId: "team", key: "issue-565-retry" },
+        },
+      ],
+    };
+    expect(queueDispatch(queued, { groupId: "team", managerId: "lead" })).toEqual([]);
+    expect(queueSummary(queued, { groupId: "team", managerId: "lead" })).toContain(
+      "issue-565-retry (@Fast is already doing this work",
+    );
+  });
+
+  it("refuses a hand-off of work another member runs, and the same work twice in one reply", () => {
+    const { state, newId } = fastOnIssue();
+    const asked = startGroupRequest(state, {
+      groupId: "team",
+      agentId: "lead",
+      text: "replies came in",
+      requestId: "req-lead-2",
+      at: AT,
+      threadId: "t-lead",
+      statusWake: true,
+    });
+    const settled = settleGroupRequest(asked, {
+      requestId: "req-lead-2",
+      succeeded: true,
+      text: "Slow takes #565 too.",
+      handoffs: [{ to: "Slow", task: `${issue}. Branch fix/issue-565.` }],
+      at: AT,
+      newId,
+    });
+    expect(settled.tasks.filter((task) => task.agentId === "slow")).toHaveLength(0);
+    const log = settled.messages.team ?? [];
+    expect(
+      log.some((message) =>
+        workspaceMessageText(message.text).includes("@Fast is already working on"),
+      ),
+    ).toBe(true);
+    // Nothing went out and nothing was asked, so the status line stays in the session.
+    expect(log.find((message) => message.text === "Slow takes #565 too.")?.visibility).toBe(
+      "session",
+    );
+  });
+
+  it("posts a wake that hands out work or asks the user something", () => {
+    const { state, newId } = fastOnIssue();
+    const wake = (
+      requestId: string,
+      text: string,
+      handoffs = [] as Array<{ to: string; task: string }>,
+    ) =>
+      settleGroupRequest(
+        startGroupRequest(state, {
+          groupId: "team",
+          agentId: "lead",
+          text: "replies came in",
+          requestId,
+          at: AT,
+          threadId: "t-lead",
+          statusWake: true,
+        }),
+        { requestId, succeeded: true, text, handoffs, at: AT, newId },
+      ).messages.team ?? [];
+    const asks = wake("w-1", "Should Slow review it?");
+    expect(asks.find((message) => message.text === "Should Slow review it?")?.visibility).toBe(
+      "group",
+    );
+    const hands = wake("w-2", "Slow takes the docs.", [{ to: "Slow", task: "Write the docs" }]);
+    expect(hands.find((message) => message.text === "Slow takes the docs.")?.visibility).toBe(
+      "group",
+    );
   });
 });
 

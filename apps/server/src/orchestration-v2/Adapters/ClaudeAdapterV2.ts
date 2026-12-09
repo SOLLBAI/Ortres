@@ -1,5 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- the shared library lives under the home directory.
-import * as NodeOS from "node:os";
 import * as AgentAssetsScanner from "../../agentAssets/AgentAssetsScanner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -3942,6 +3940,7 @@ export function claudeEffectiveQueryPolicyKey(
   queryPolicy: ClaudeRuntimeQueryPolicy,
   mcpOverrides: {
     readonly allowedTools?: ReadonlyArray<string>;
+    readonly disallowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
@@ -3958,6 +3957,7 @@ export function claudeEffectiveQueryPolicyKey(
         ? {}
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
+    disallowedTools: mcpOverrides.disallowedTools,
     mcpServers: mcpOverrides.mcpServers,
   });
 }
@@ -4764,7 +4764,7 @@ export function permissionResultFromDecision(input: {
   readonly toolUseID: string;
   readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"];
   readonly feedback?: string;
-  /** Under an administrator's ceiling, M3 Code's mode is the only one; Claude cannot switch it. */
+  /** Under an administrator's ceiling, Ortres's mode is the only one; Claude cannot switch it. */
   readonly managedCeiling?: boolean;
 }): PermissionResult {
   if (input.decision === "accept" || input.decision === "acceptForSession") {
@@ -5986,6 +5986,8 @@ export interface ClaudeAdapterV2Options {
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly environment: NodeJS.ProcessEnv;
   readonly attachmentsDir: string;
+  /** The shared library directory from the server's base dir (skills and MCP servers). */
+  readonly libraryDirectory?: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly random: SecureRandom.SecureRandom["Service"];
@@ -6021,7 +6023,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
+  const { attachmentsDir, libraryDirectory, fileSystem, path, random, idAllocator, queryRunner } =
+    adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
   ).pipe(
@@ -11360,7 +11363,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               failure: makeProviderFailure({
                 class: "provider_error",
                 code: "claude_mod_ui_unsupported",
-                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which M3 Code cannot show. Disable the mod for sessions run from M3 Code, or run the task in the Claude Code terminal.`,
+                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which Ortres cannot show. Disable the mod for sessions run from Ortres, or run the task in the Claude Code terminal.`,
               }),
             });
             // Closing ends the CLI process and abandons the held tool call
@@ -13539,20 +13542,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
-          // Skills and MCP servers installed once in the shared library apply to every session.
+          // Skills and MCP servers installed once in the shared library apply to every session,
+          // filtered to this thread's project and agent and to the tools Marketplace left on.
           const sharedLibrary = yield* Effect.promise(async () => {
-            const dataDirectory = AgentAssetsScanner.dataDirectoryOf({
-              homeDirectory: NodeOS.homedir(),
-            });
-            const [servers, plugin] = await Promise.all([
-              AgentAssetsScanner.readLibraryMcpServerConfigs(dataDirectory).catch(() => ({})),
-              AgentAssetsScanner.ensureLibraryClaudePlugin(dataDirectory).catch(() => null),
+            if (libraryDirectory === undefined) {
+              return { selection: { servers: {}, disallowedTools: [] }, plugin: null };
+            }
+            const [selection, plugin] = await Promise.all([
+              AgentAssetsScanner.readLibraryMcpServerSelection(libraryDirectory, {
+                projectId: turnInput.appThread.projectId,
+                providerInstanceId: turnInput.appThread.providerInstanceId,
+                agentProfileId: turnInput.appThread.agentProfileId ?? null,
+              }).catch(() => ({ servers: {}, disallowedTools: [] })),
+              AgentAssetsScanner.ensureLibraryClaudePlugin(libraryDirectory).catch(() => null),
             ]);
-            return { servers, plugin };
+            return { selection, plugin };
           });
-          const libraryMcpServers = sharedLibrary.servers as NonNullable<
+          const libraryMcpServers = sharedLibrary.selection.servers as NonNullable<
             ClaudeQueryOptions["mcpServers"]
           >;
+          const libraryDisallowedTools = sharedLibrary.selection.disallowedTools;
           const mergedMcpServers =
             Object.keys(libraryMcpServers).length === 0
               ? mcpOverrides.mcpServers
@@ -13563,6 +13572,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             {
               ...mcpOverrides,
               ...(mergedMcpServers === undefined ? {} : { mcpServers: mergedMcpServers }),
+              ...(libraryDisallowedTools.length === 0
+                ? {}
+                : { disallowedTools: libraryDisallowedTools }),
             },
             turnInput.runtimePolicy.workspace,
             sharedLibrary.plugin?.skills,
@@ -13767,6 +13779,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(mcpOverrides.allowedTools === undefined
               ? {}
               : { allowedTools: mcpOverrides.allowedTools }),
+            ...(libraryDisallowedTools.length === 0
+              ? {}
+              : { disallowedTools: libraryDisallowedTools }),
             ...(mergedMcpServers === undefined ? {} : { mcpServers: mergedMcpServers }),
             ...(sharedLibrary.plugin === null
               ? {}
@@ -15638,6 +15653,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       settings: { ...config, enabled, binaryPath },
       environment: claudeEnvironment,
       attachmentsDir: serverConfig.attachmentsDir,
+      libraryDirectory: serverConfig.libraryDir,
       fileSystem,
       path,
       random,

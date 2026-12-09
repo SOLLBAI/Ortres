@@ -5,7 +5,12 @@ import type {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ProviderInstanceId,
+  TEAM_SESSION_THREAD_TAG,
+  ThreadId,
+} from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -280,6 +285,19 @@ describe("omitOlderSettledShells", () => {
   it("keeps threads tied with the 25th newest", () => {
     const result = omit([...newest, row("tie", 2.4), row("older", 2.5)]);
     expect(result.threads.map((thread) => thread.id).slice(25)).toEqual(["tie"]);
+  });
+
+  it("does not count older team sessions or archived threads", () => {
+    const result = omit([
+      ...newest,
+      row("team-old", 30, { tags: [TEAM_SESSION_THREAD_TAG] }),
+      row("archived-old", 30, { archivedAt: DateTime.makeUnsafe(90 * DAY) }),
+      row("real-old", 40),
+    ]);
+    // The hidden rows are still left out of the active list, but they are not in the count.
+    expect(result.threads.map((thread) => thread.id)).not.toContain("team-old");
+    expect(result.threads.map((thread) => thread.id)).not.toContain("archived-old");
+    expect(result.olderSettled.counts).toEqual([{ projectId: "project-a", count: 1 }]);
   });
 
   it("omits nothing with fewer than 25 settled threads, however old", () => {

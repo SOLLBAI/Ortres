@@ -27,6 +27,7 @@ import {
   RuntimeRequestId,
   RunAttemptId,
   RunId,
+  TEAM_SESSION_THREAD_TAG,
   ThreadId,
   TurnItemId,
   type ThreadPullRequestLink,
@@ -3316,6 +3317,8 @@ it.effect("SQL list older settled threads below a cursor", () =>
       readonly subagent?: boolean;
       readonly archived?: boolean;
       readonly snoozedUntilDay?: number;
+      readonly tags?: ReadonlyArray<string>;
+      readonly workflowStep?: boolean;
     }) =>
       store.apply({
         id: EventId.make(`event:older:${input.name}`),
@@ -3339,7 +3342,9 @@ it.effect("SQL list older settled threads below a cursor", () =>
             parentThreadId: input.subagent === true ? id("b") : null,
             relationshipToParent: input.subagent === true ? "subagent" : null,
             rootThreadId: input.subagent === true ? id("b") : id(input.name),
+            ...(input.workflowStep === true ? { workflowStep: true } : {}),
           },
+          ...(input.tags === undefined ? {} : { tags: [...input.tags] }),
           forkedFrom: null,
           createdAt: now,
           updatedAt: now,
@@ -3360,6 +3365,8 @@ it.effect("SQL list older settled threads below a cursor", () =>
     yield* createThread({ name: "unsettled", settledDay: null });
     yield* createThread({ name: "child", settledDay: 1, subagent: true });
     yield* createThread({ name: "archived", settledDay: 1, archived: true });
+    // Hidden from the sidebar, so neither counted nor paged.
+    yield* createThread({ name: "team", settledDay: 1, tags: [TEAM_SESSION_THREAD_TAG] });
 
     const list = (
       before: { readonly settledAt: string; readonly threadId?: ThreadId },
@@ -3369,6 +3376,8 @@ it.effect("SQL list older settled threads below a cursor", () =>
     const before = { settledAt: DateTime.formatIso(at(10)) };
     const first = yield* list(before, 2);
     assert.deepEqual(first, { threadIds: [id("a"), id("b")], counts: [] });
+    const page = yield* list(before, 10);
+    assert.notInclude(page.threadIds, id("team"));
     assert.sameDeepMembers(
       [...(yield* list(before, 0)).counts],
       [
@@ -8241,7 +8250,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   );
 
   it.effect.each([
-    ["M3 Code's idle compaction", "agent", "server", undefined, true, "/compact"],
+    ["Ortres's idle compaction", "agent", "server", undefined, true, "/compact"],
     ["compacting on return", "user", "web", "onReturn", true, "/compact"],
     ["a typed /compact", "user", "mobile", undefined, false, "/compact"],
     ["a normalized idle command", "agent", "server", undefined, true, " \t\u00a0/COMPACT\u3000\n"],

@@ -23,7 +23,8 @@ vi.mock("../chat/GlobalVoiceInputIndicator", () => ({
   GlobalVoiceInputIndicator: () => null,
 }));
 
-const { providerOptions, marketplace, selectConversation, workspace } = vi.hoisted(() => ({
+const { project, providerOptions, marketplace, selectConversation, workspace } = vi.hoisted(() => ({
+  project: { id: "project-one", environmentId: "env-one", workspaceRoot: "/workspace" },
   providerOptions: [
     {
       id: "provider-one",
@@ -34,7 +35,12 @@ const { providerOptions, marketplace, selectConversation, workspace } = vi.hoist
       }>,
     },
   ],
-  marketplace: { items: [] as ReadonlyArray<never> },
+  marketplace: {
+    items: [] as ReadonlyArray<never>,
+    error: null as string | null,
+    loading: false,
+    refresh: vi.fn(),
+  },
   selectConversation: vi.fn(),
   workspace: {
     state: {
@@ -56,6 +62,7 @@ const { providerOptions, marketplace, selectConversation, workspace } = vi.hoist
 vi.mock("./AgentsWorkspaceContext", () => ({
   AgentsWorkspaceProvider: ({ children }: { children: ReactNode }) => children,
   useAgentsWorkspaceContext: () => ({
+    project,
     workspace,
     providerOptions,
     marketplace,

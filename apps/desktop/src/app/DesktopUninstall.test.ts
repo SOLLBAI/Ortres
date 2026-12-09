@@ -16,8 +16,8 @@ it.layer(NodeServices.layer)("DesktopUninstall path resolution", (it) => {
     Effect.gen(function* () {
       const path = yield* Path.Path;
       assert.equal(
-        resolveMacAppBundlePath(path, "/Applications/M3 Code (Beta).app/Contents/MacOS/M3 Code"),
-        "/Applications/M3 Code (Beta).app",
+        resolveMacAppBundlePath(path, "/Applications/Ortres (Beta).app/Contents/MacOS/Ortres"),
+        "/Applications/Ortres (Beta).app",
       );
       assert.isNull(resolveMacAppBundlePath(path, "/usr/local/bin/node"));
     }),
@@ -64,7 +64,7 @@ it.layer(NodeServices.layer)("DesktopUninstall path resolution", (it) => {
         assert.isTrue(
           isSafeRemovalPath({
             path,
-            candidate: "/Applications/M3 Code (Beta).app",
+            candidate: "/Applications/Ortres (Beta).app",
             homeDirectory: home,
             appDataDirectory: appData,
           }),
@@ -83,7 +83,7 @@ it.layer(NodeServices.layer)("DesktopUninstall path resolution", (it) => {
           path,
           platform: "darwin",
           isPackaged: true,
-          executablePath: "/Applications/M3 Code (Beta).app/Contents/MacOS/M3 Code",
+          executablePath: "/Applications/Ortres (Beta).app/Contents/MacOS/Ortres",
           homeDirectory: home,
           appDataDirectory: appData,
           baseDir: `${home}/.m3`,
@@ -94,8 +94,8 @@ it.layer(NodeServices.layer)("DesktopUninstall path resolution", (it) => {
           env: {},
         });
 
-        assert.equal(result.appBundlePath, "/Applications/M3 Code (Beta).app");
-        assert.include(result.paths, "/Applications/M3 Code (Beta).app");
+        assert.equal(result.appBundlePath, "/Applications/Ortres (Beta).app");
+        assert.include(result.paths, "/Applications/Ortres (Beta).app");
         assert.include(result.paths, `${home}/.m3`);
         assert.include(result.paths, `${appData}/t3code-v2`);
         assert.include(result.paths, `${home}/Library/Caches/com.m3code.m3code`);
@@ -121,7 +121,7 @@ it.layer(NodeServices.layer)("DesktopUninstall path resolution", (it) => {
         platform: "darwin",
         isPackaged: false,
         executablePath:
-          "/repo/apps/desktop/.electron-runtime/M3 Code (Dev).app/Contents/MacOS/Electron",
+          "/repo/apps/desktop/.electron-runtime/Ortres (Dev).app/Contents/MacOS/Electron",
         homeDirectory: home,
         appDataDirectory: appData,
         baseDir: `${home}/.m3`,
@@ -133,7 +133,7 @@ it.layer(NodeServices.layer)("DesktopUninstall path resolution", (it) => {
       });
 
       assert.isNull(result.appBundlePath);
-      assert.notInclude(result.paths, "/repo/apps/desktop/.electron-runtime/M3 Code (Dev).app");
+      assert.notInclude(result.paths, "/repo/apps/desktop/.electron-runtime/Ortres (Dev).app");
     }),
   );
 

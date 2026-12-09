@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { InferenceServerId } from "./inference.ts";
 
-/** Built-in local inference engines managed by M3 Code's pluggable engine registry. */
+/** Built-in local inference engines managed by Ortres's pluggable engine registry. */
 export const LocalEngineKind = Schema.Literals([
   "ollama",
   "llama-cpp",

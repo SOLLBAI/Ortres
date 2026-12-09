@@ -5,6 +5,8 @@ import {
   applyWorkflowPreview,
   buildBrief,
   buildMemberBrief,
+  cancelRefusal,
+  handoffDuplicateRefusal,
   handoffRefusal,
   handoffTargetRefusal,
   planTasks,
@@ -380,5 +382,72 @@ describe("one task at a time per member", () => {
     expect(handoffTargetRefusal(doc, group, "m", ["Other"])).toBe(null);
     const done = baseDoc({ groupRequests: [{ ...running("w"), status: "done" }] });
     expect(handoffTargetRefusal(done, group, "m", ["Worker"])).toBe(null);
+  });
+});
+
+describe("one member per task", () => {
+  const running = (agentId: string, text: string, extra: Record<string, unknown> = {}) => ({
+    id: `r-${agentId}`,
+    groupId: "team-1",
+    agentId,
+    threadId: `thread-${agentId}`,
+    status: "running",
+    depth: 1,
+    text,
+    ...extra,
+  });
+  const issue = "Fix GitHub issue #565: Timeline minimap shows every prompt";
+
+  it("refuses handing out work another member is already doing", () => {
+    const doc = baseDoc({ groupRequests: [running("w", issue)] });
+    const refusal = handoffDuplicateRefusal(doc, group, [
+      { to: "Other", task: `${issue}. Branch fix/issue-565.` },
+    ]);
+    expect(refusal).toContain("Worker is already working on");
+    expect(refusal).toContain("team_silent");
+    expect(handoffDuplicateRefusal(doc, group, [{ to: "Other", task: "Fix issue #531" }])).toBe(
+      null,
+    );
+  });
+
+  it("lets a held run's work go to someone else, and a finished one", () => {
+    const held = baseDoc({
+      groupRequests: [running("w", issue, { interrupted: { status: "interrupted" } })],
+    });
+    expect(handoffDuplicateRefusal(held, group, [{ to: "Other", task: issue }])).toBe(null);
+    const done = baseDoc({ groupRequests: [running("w", issue, { status: "done" })] });
+    expect(handoffDuplicateRefusal(done, group, [{ to: "Other", task: issue }])).toBe(null);
+  });
+
+  it("refuses one call that gives the same work to two members", () => {
+    const refusal = handoffDuplicateRefusal(baseDoc(), group, [
+      { to: "Worker", task: issue },
+      { to: "Other", task: "Also take issue #565 please" },
+    ]);
+    expect(refusal).toContain("more than one member");
+  });
+});
+
+describe("the manager cancels a member's run", () => {
+  const running = (agentId: string) => ({
+    id: `r-${agentId}`,
+    groupId: "team-1",
+    agentId,
+    threadId: `thread-${agentId}`,
+    status: "running",
+    depth: 1,
+  });
+
+  it("lets the manager cancel a working member", () => {
+    const doc = baseDoc({ groupRequests: [running("w")] });
+    expect(cancelRefusal(doc, group, "m", ["@worker"])).toBe(null);
+  });
+
+  it("refuses others, unknown names, and members with nothing running", () => {
+    const doc = baseDoc({ groupRequests: [running("w")] });
+    expect(cancelRefusal(doc, group, "w", ["Other"])).toContain("Only the team manager");
+    expect(cancelRefusal(doc, group, "m", ["Nobody"])).toContain("not a member you can cancel");
+    expect(cancelRefusal(doc, group, "m", ["Manager"])).toContain("not a member you can cancel");
+    expect(cancelRefusal(doc, group, "m", ["Worker", "Other"])).toContain("Other has no run going");
   });
 });

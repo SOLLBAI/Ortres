@@ -51,6 +51,8 @@ export function ReadOnlyThreadTimeline(props: {
   readonly markdownCwd?: string | undefined;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
+  /** A team member's session: the strip ticks only prompts the user typed in team chat. */
+  readonly skipAppWrittenMinimap?: boolean | undefined;
   /** Where expanded rows read an item's detail; absent reads it from `environmentId`. */
   readonly turnItemSource?: TurnItemSource | undefined;
   /** Preview URLs for the messages' attachments, keyed by attachment id. */
@@ -126,6 +128,7 @@ export function ReadOnlyThreadTimeline(props: {
               ? {}
               : { turnItemSource: props.turnItemSource })}
             historyControls={props.historyControls}
+            skipAppWrittenMinimap={props.skipAppWrittenMinimap}
             activeThreadEnvironmentId={props.environmentId ?? NO_ENVIRONMENT_ID}
             markdownCwd={props.markdownCwd}
             resolvedTheme={resolvedTheme}

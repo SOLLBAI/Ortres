@@ -80,6 +80,10 @@ import {
 } from "@t3tools/shared/toolActivity";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  readLibraryMcpServers,
+  type LibraryMcpServer,
+} from "@t3tools/provider-core/server/libraryAssets";
 import { acpTextFlushIntervalMs } from "./textFlushInterval.ts";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
@@ -241,6 +245,8 @@ const ACP_PROMPT_ACTIVITY_UPDATES: ReadonlySet<string> = new Set([
 export interface AcpAdapterV2RuntimeInput {
   readonly cwd: string;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  /** The selection the new runtime starts from, so launch flags are per spawn, not per adapter. */
+  readonly modelSelection: ModelSelection;
   readonly extraRoots?: ReadonlyArray<string>;
   readonly mcpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -512,11 +518,6 @@ export interface AcpAdapterV2Flavor {
   /** Values the client shows for options a new session's selection leaves unset. */
   readonly unsetOptionDefaults?: Effect.Effect<NonNullable<ModelSelection["options"]>>;
   readonly resolveModelId?: (selection: ModelSelection) => string | undefined;
-  /**
-   * Agents whose launch arguments encode a model-selection option (Cline's `--thinking`) apply
-   * it here before the runtime starts.
-   */
-  readonly prepareRuntimeSelection?: (selection: ModelSelection) => void;
   /** Whether a changed selection needs a fresh runtime so launch arguments pick it up. */
   readonly selectionRequiresRuntimeRestart?: (
     previous: ModelSelection,
@@ -1109,6 +1110,35 @@ const writeAcpMcpCallLauncher = Effect.fn("AcpAdapterV2.writeAcpMcpCallLauncher"
   );
 });
 
+function libraryAcpMcpServers(servers: ReadonlyArray<LibraryMcpServer>): {
+  readonly stdio: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly http: ReadonlyArray<EffectAcpSchema.McpServer>;
+} {
+  const stdio: EffectAcpSchema.McpServer[] = [];
+  const http: EffectAcpSchema.McpServer[] = [];
+  for (const server of servers) {
+    // The app's own server owns this name; a library entry cannot replace it.
+    if (server.name === "t3-code") continue;
+    if (server.transport === "stdio") {
+      if (server.command === undefined) continue;
+      stdio.push({
+        name: server.name,
+        command: server.command,
+        args: [...server.args],
+        env: Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value })),
+      });
+    } else if (server.url !== undefined) {
+      http.push({
+        type: server.transport,
+        name: server.name,
+        url: server.url,
+        headers: Object.entries(server.headers ?? {}).map(([name, value]) => ({ name, value })),
+      });
+    }
+  }
+  return { stdio, http };
+}
+
 export function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
@@ -1117,9 +1147,11 @@ export function acpMcpContext(
   callLauncher: string | undefined,
   sharedProcess = false,
   nativeBridge: string | undefined = undefined,
+  libraryServers: ReadonlyArray<LibraryMcpServer> = [],
 ): AcpMcpContext {
+  const library = libraryAcpMcpServers(libraryServers);
   if (session === undefined) {
-    return { servers: [], acpServers: [], httpServers: [] };
+    return { servers: library.stdio, acpServers: [], httpServers: library.http };
   }
   const bridgeEnv = [
     { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
@@ -1136,6 +1168,7 @@ export function acpMcpContext(
             env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }, ...bridgeEnv],
           }
         : { name: "t3-code", command: nativeBridge, args: [], env: bridgeEnv },
+      ...library.stdio,
     ],
     // A connection shared by several sessions routes `mcp/connect` to the thread's bridge by id.
     acpServers: [
@@ -1145,11 +1178,11 @@ export function acpMcpContext(
         serverId: sharedProcess ? `t3-code:${session.threadId}` : "t3-code",
       },
     ],
-    httpServers:
-      mcpOverHttp === true
+    httpServers: [
+      ...(mcpOverHttp === true
         ? [
             {
-              type: "http",
+              type: "http" as const,
               name: "t3-code",
               url: session.endpoint,
               headers: [
@@ -1160,7 +1193,9 @@ export function acpMcpContext(
               ],
             },
           ]
-        : [],
+        : []),
+      ...library.http,
+    ],
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
     processEnvironment: {
@@ -2123,26 +2158,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
   const nativeBridge = yield* resolveNativeAcpMcpBridge();
-  const readMcpContext = (threadId: ThreadId | null) =>
-    threadId === null
-      ? Effect.succeed(
-          acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
-        )
-      : mcpSessions
-          .read(threadId)
-          .pipe(
-            Effect.map((session) =>
-              acpMcpContext(
-                session,
-                self,
-                flavor.mcpOverHttp,
-                flavor.deferMcpTools,
-                callLauncher,
-                flavor.supportsMultipleSessionsPerProcess === true,
-                nativeBridge,
-              ),
-            ),
-          );
+  const readMcpContext = Effect.fn("AcpAdapterV2.readMcpContext")(function* (
+    threadId: ThreadId | null,
+  ) {
+    // Library servers are shared with every harness; a failed read just leaves them out.
+    const libraryServers = yield* Effect.promise(() =>
+      readLibraryMcpServers(host.paths.baseDir),
+    ).pipe(Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []));
+    if (threadId === null) {
+      return acpMcpContext(
+        undefined,
+        self,
+        flavor.mcpOverHttp,
+        flavor.deferMcpTools,
+        callLauncher,
+        false,
+        nativeBridge,
+        libraryServers,
+      );
+    }
+    const session = yield* mcpSessions.read(threadId);
+    return acpMcpContext(
+      session,
+      self,
+      flavor.mcpOverHttp,
+      flavor.deferMcpTools,
+      callLauncher,
+      flavor.supportsMultipleSessionsPerProcess === true,
+      nativeBridge,
+      libraryServers,
+    );
+  });
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
   const sharedProcesses =
@@ -2343,6 +2389,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const clientPolicyGrants = makeAcpClientPolicyGrants();
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy =
           input.runtimePolicy;
+        // A runtime spawns from the selection of the turn that asked for it, never from a
+        // value another thread left behind on the shared provider instance.
+        let latestModelSelection: ModelSelection = input.modelSelection;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
@@ -2965,6 +3014,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return {
             cwd: input.runtimePolicy.cwd ?? process.cwd(),
             runtimePolicy: input.runtimePolicy,
+            modelSelection: latestModelSelection,
             ...(input.runtimePolicy.workspace === undefined
               ? {}
               : { extraRoots: input.runtimePolicy.workspace.extraRoots }),
@@ -8250,7 +8300,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         // Read before the session exists: its own config updates replace what the client showed.
         const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
-        flavor.prepareRuntimeSelection?.(input.modelSelection);
         const initialStart = yield* Effect.result(
           startAcpRuntime(input.threadId, input.initialNativeThreadId),
         );
@@ -9190,7 +9239,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 recorded?.failure ??
                   makeProviderFailure({
                     class: "provider_error",
-                    message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so M3 Code stopped the turn and restarted the agent. Send a message to continue.`,
+                    message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so Ortres stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
                 recorded === undefined
                   ? undefined
@@ -9744,6 +9793,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             useProviderThreadIdentity(turnInput.providerThread);
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
+            latestModelSelection = turnInput.modelSelection;
             const previousSelection = yield* Ref.get(activeSelection);
             const selectionNeedsRestart =
               previousSelection !== null &&
@@ -9752,7 +9802,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 previousSelection,
                 turnInput.modelSelection,
               ) === true;
-            flavor.prepareRuntimeSelection?.(turnInput.modelSelection);
             if (selectionNeedsRestart) yield* Ref.set(runtimeRestartRequired, true);
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
             const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(

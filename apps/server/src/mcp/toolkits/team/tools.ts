@@ -64,6 +64,36 @@ const TeamSilentTool = Tool.make("team_silent", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
 
+const TeamCancelTool = Tool.make("team_cancel", {
+  description:
+    "Team manager only: cancel members' runs you started by mistake, such as work handed to the wrong member or the same work handed to two. Their runs end when your turn ends and the group sees your reason; they are free from your next turn. Outside a team chat it does nothing.",
+  parameters: Schema.Struct({
+    members: Schema.Array(
+      Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)).annotate({
+        description: "The member's name, exactly as in the team roster.",
+      }),
+    ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
+    reason: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(500)).annotate({
+      description: "Why, in one sentence; the group sees it.",
+    }),
+  }),
+  success: Schema.Struct({ message: Schema.String }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    TeamWorkspaceService.TeamWorkspaceService,
+  ],
+})
+  .annotate(Tool.Title, "Cancel a team member's run")
+  // It changes nothing on disk itself; the team chat stops the runs.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenOutsideTeams);
+
 const queueDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -400,6 +430,7 @@ export const TeamWorkflowApplyTool = Tool.make("t3_team_workflow_apply", {
 export const TeamToolkit = Toolkit.make(
   TeamHandoffTool,
   TeamSilentTool,
+  TeamCancelTool,
   TeamQueueAddTool,
   TeamQueueEditTool,
   TeamQueueRemoveTool,

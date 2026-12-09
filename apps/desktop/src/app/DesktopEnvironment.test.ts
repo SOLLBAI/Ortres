@@ -13,9 +13,9 @@ const defaultInput = {
   platform: "darwin",
   processArch: "arm64",
   appVersion: "0.0.22",
-  appPath: "/Applications/M3 Code.app/Contents/Resources/app.asar",
+  appPath: "/Applications/Ortres.app/Contents/Resources/app.asar",
   isPackaged: false,
-  resourcesPath: "/Applications/M3 Code.app/Contents/Resources",
+  resourcesPath: "/Applications/Ortres.app/Contents/Resources",
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 

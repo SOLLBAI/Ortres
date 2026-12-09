@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumnIcon,
   ListTodoIcon,
   MessageSquareIcon,
+  PuzzleIcon,
   SettingsIcon,
   StoreIcon,
   type LucideIcon,
@@ -17,16 +18,20 @@ import { useVisibleThreadShells } from "../state/entities";
 import { resolveSettledThreadTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
+import { openM3PluginsManager, useM3PluginsState } from "./m3PluginsStore";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 
 function RailButton({
   active,
+  badge,
   children,
   label,
   onClick,
 }: {
   active: boolean;
+  badge?: number;
   children: ReactNode;
   label: string;
   onClick: () => void;
@@ -38,7 +43,7 @@ function RailButton({
           <Button
             aria-current={active ? "page" : undefined}
             aria-label={label}
-            className="size-10"
+            className="relative size-10"
             onClick={onClick}
             size="icon"
             variant={active ? "secondary" : "ghost"}
@@ -46,6 +51,15 @@ function RailButton({
         }
       >
         {children}
+        {badge !== undefined && badge > 0 ? (
+          <Badge
+            className="pointer-events-none absolute -top-1 -right-1"
+            size="sm"
+            variant="secondary"
+          >
+            {badge}
+          </Badge>
+        ) : null}
       </TooltipTrigger>
       <TooltipPopup side="right">{label}</TooltipPopup>
     </Tooltip>
@@ -66,6 +80,7 @@ export function AppRail() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const pullRequestsSupported = usePullRequestsSupported();
   const threads = useVisibleThreadShells();
+  const { activeCount: pluginCount } = useM3PluginsState();
 
   const threadsActive = isChatPathname(pathname);
 
@@ -167,7 +182,15 @@ export function AppRail() {
           <Icon className="size-5" />
         </RailButton>
       ))}
-      <div className="mt-auto">
+      <div className="mt-auto flex flex-col gap-1.5">
+        <RailButton
+          active={false}
+          badge={pluginCount}
+          label={gt("Plugins")}
+          onClick={openM3PluginsManager}
+        >
+          <PuzzleIcon className="size-5" />
+        </RailButton>
         <RailButton
           active={settingsItem.active}
           label={settingsItem.label}

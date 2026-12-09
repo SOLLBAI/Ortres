@@ -11,6 +11,7 @@ import {
   type TeamEdgeKind,
   type TeamMemberStatus,
 } from "@t3tools/shared/teamPlanning";
+import { sameTeamWork } from "@t3tools/shared/teamWork";
 import {
   delegationManagers,
   layoutWorkflowNodes,
@@ -680,6 +681,9 @@ interface RunningRequest {
   readonly threadId?: unknown;
   readonly status?: unknown;
   readonly depth?: unknown;
+  readonly text?: unknown;
+  readonly groupId?: unknown;
+  readonly interrupted?: unknown;
 }
 
 /**
@@ -749,10 +753,91 @@ export function handoffRefusal(
 
 const handoffName = (name: string) => name.trim().replace(/^@/, "").trim().toLowerCase();
 
+const workHeadline = (task: string) => {
+  const first = task.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return first.length > 80 ? `${first.slice(0, 79).trimEnd()}…` : first;
+};
+
+/**
+ * Why these hand-offs give work a member already runs, or the same work twice, or null when none
+ * do. A held run (interrupted, waiting for Continue) does not count: handing it on is a take-over.
+ */
+export function handoffDuplicateRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>,
+): string | null {
+  const twice = tasks.find((entry, index) =>
+    tasks.some((other, otherIndex) => otherIndex < index && sameTeamWork(other.task, entry.task)),
+  );
+  if (twice !== undefined) {
+    return `Not sent: this call gives the same work ("${workHeadline(twice.task)}") to more than one member. Nothing was handed out. One member per task: call team_handoff again with that work for a single member.`;
+  }
+  const requests = Array.isArray(doc.groupRequests)
+    ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
+    : [];
+  const members = new Map(
+    doc.agents.filter((agent) => agent.groupId === group.id).map((agent) => [agent.id, agent]),
+  );
+  for (const entry of tasks) {
+    const owner = requests.find(
+      (request) =>
+        request.status === "running" &&
+        request.interrupted === undefined &&
+        typeof request.agentId === "string" &&
+        members.has(request.agentId) &&
+        handoffName(members.get(request.agentId)!.name) !== handoffName(entry.to) &&
+        typeof request.text === "string" &&
+        sameTeamWork(request.text, entry.task),
+    );
+    if (owner === undefined) continue;
+    const name = members.get(owner.agentId as string)!.name;
+    return `Not sent: ${name} is already working on "${workHeadline(entry.task)}". Nothing was handed out. One member per task: wait for ${name}'s reply instead of handing the same work to someone else. Hand out other work, or call team_silent if nothing else needs doing.`;
+  }
+  return null;
+}
+
 /**
  * Why these hand-off targets break "one task at a time per member", or null when none do: a call
  * names a member twice, or names a member still running a team-chat task.
  */
+/**
+ * Why a manager's team_cancel would do nothing, or null when every named member has a run to end.
+ * Only the manager cancels, and only a member of its own team that is working or held.
+ */
+export function cancelRefusal(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  memberId: string,
+  targets: ReadonlyArray<string>,
+): string | null {
+  if (managerIdOf(group) !== memberId) return "Only the team manager can cancel a member's run.";
+  const requests = Array.isArray(doc.groupRequests)
+    ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
+    : [];
+  const unknown: Array<string> = [];
+  const idle: Array<string> = [];
+  for (const target of targets) {
+    const agent = doc.agents.find(
+      (candidate) =>
+        candidate.groupId === group.id && handoffName(candidate.name) === handoffName(target),
+    );
+    if (agent === undefined || agent.id === memberId) unknown.push(target);
+    else if (
+      !requests.some((request) => request.status === "running" && request.agentId === agent.id)
+    ) {
+      idle.push(target);
+    }
+  }
+  if (unknown.length > 0) {
+    return `Nothing was cancelled: ${unknown.join(", ")} ${unknown.length === 1 ? "is" : "are"} not a member you can cancel. Use names exactly as in the team roster.`;
+  }
+  if (idle.length > 0) {
+    return `Nothing was cancelled: ${idle.join(", ")} ${idle.length === 1 ? "has" : "have"} no run going. Cancel only members still working.`;
+  }
+  return null;
+}
+
 export function handoffTargetRefusal(
   doc: TeamDocument,
   group: TeamDocumentGroup,

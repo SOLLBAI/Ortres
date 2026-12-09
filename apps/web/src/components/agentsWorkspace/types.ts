@@ -1,3 +1,5 @@
+import { msg } from "gt-react";
+
 export type AgentStatus =
   | "idle"
   | "planning"
@@ -269,12 +271,26 @@ export interface WorkspaceGroupRequest {
   readonly attempt?: number;
   /** The models this request has run on, once it was moved to a backup (see stoppedRecovery). */
   readonly triedModels?: ReadonlyArray<string>;
+  /**
+   * The member's own model and session before this request moved it to a backup. The member
+   * returns to them when the request settles, unless the user picked another model meanwhile.
+   */
+  readonly backupFrom?: {
+    readonly instanceId: string;
+    readonly label: string;
+    readonly model: string;
+    readonly threadId?: string;
+  };
   /** The user pressed Stop: the run ends as stopped, without continuing or a take-over. */
   readonly stopRequested?: boolean;
   /** team_handoff tool items already dispatched early, by item key (see dispatchEarlyHandoffs). */
   readonly dispatchedHandoffs?: ReadonlyArray<string>;
+  /** The manager ended this run with team_cancel; it settles without waiting for Continue. */
+  readonly cancelledBy?: { readonly agentId: string; readonly reason: string };
   /** This turn took over a stopped member's work and should hand it on, not do it. */
   readonly takeover?: boolean;
+  /** A wake while members it asked still work; an answer that does nothing stays in its session. */
+  readonly statusWake?: boolean;
   /** The provider failure that last stopped it (see failureKey), to tell one that repeats. */
   readonly lastFailure?: string;
   /** The session was sent /compact for this request: running while it compacts, then done. */
@@ -337,14 +353,28 @@ export interface AgentsWorkspaceState {
 }
 
 export const AGENT_STATUS_LABELS: Record<AgentStatus, string> = {
-  idle: "Idle",
-  planning: "Planning",
-  running: "Running",
-  waiting: "Waiting",
-  blocked: "Blocked",
-  completed: "Completed",
-  failed: "Failed",
-  paused: "Paused",
+  idle: msg("Idle"),
+  planning: msg("Planning"),
+  running: msg("Running"),
+  waiting: msg("Waiting"),
+  blocked: msg("Blocked"),
+  completed: msg("Completed"),
+  failed: msg("Failed"),
+  paused: msg("Paused"),
+};
+
+export const TASK_STATUS_LABELS: Record<WorkspaceTask["status"], string> = {
+  queued: msg("Queued"),
+  running: msg("Running"),
+  completed: msg("Completed"),
+  failed: msg("Failed"),
+  stopped: msg("Stopped"),
+};
+
+export const EXECUTION_MODE_LABELS: Record<WorkspaceAgent["executionMode"], string> = {
+  manual: msg("Manual"),
+  supervised: msg("Supervised"),
+  autonomous: msg("Autonomous"),
 };
 
 export const AGENT_STATUS_TONES: Record<AgentStatus, string> = {

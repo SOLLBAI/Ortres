@@ -1,9 +1,9 @@
 # Context in portable handoffs
 
-M3 Code transfers conversation context when you switch providers, continue through a portable
+Ortres transfers conversation context when you switch providers, continue through a portable
 restart, or use a fork that the provider cannot resume itself.
 
-Short conversations transfer intact. For longer conversations, M3 Code favors recent requests and
+Short conversations transfer intact. For longer conversations, Ortres favors recent requests and
 answers, the original request, and relevant activity such as command outcomes. Selected messages
 keep their full text, order, and user or assistant role, including partial work from failed or
 interrupted turns. Your new request stays separate and is never shortened to make history fit.
@@ -12,7 +12,7 @@ Codex receives historical messages directly when its installed version supports 
 Other providers receive the same selection as attributed conversation context. A handoff does not
 copy the outgoing provider's reasoning, tool-call state, or attachments.
 
-The handoff includes references to omitted history. The agent can use M3 Code's thread-reading tool
+The handoff includes references to omitted history. The agent can use Ortres's thread-reading tool
 to retrieve saved messages and activity, including the remainder of a long item. For an important
 constraint, you can still repeat it in your next message. A handoff is a budgeted selection, not an
 agent-written summary.
@@ -30,10 +30,10 @@ forward. If the new harness fails, your messages stay in the thread and you can 
 ## Context limits
 
 A handoff must leave room for existing provider context, your request and attachments, instructions,
-tools, and subsequent work. If the target conversation has no room for the handoff, M3 Code starts
+tools, and subsequent work. If the target conversation has no room for the handoff, Ortres starts
 a fresh provider conversation with a bounded selection of saved history and sends your request
 automatically. You do not need to compact manually. If the request and attachments leave too little
-room even in a fresh conversation, shorten the request or select a larger-context model. M3 Code
+room even in a fresh conversation, shorten the request or select a larger-context model. Ortres
 never shortens your request to make it fit.
 
 Recovery leaves running background work intact. Let it finish or stop it before retrying the handoff.
@@ -44,12 +44,12 @@ guarantee. Text accounting conservatively charges one token per UTF-8 byte, incl
 and JSON escaping. Imported history has a separate 64,000-byte ceiling; your current input and
 attachment payloads do not consume that ceiling.
 
-M3 Code uses available capacity information for your selected model and options, together with
+Ortres uses available capacity information for your selected model and options, together with
 provider context usage data. Starting a fresh provider conversation clears prior usage, while keeping
 known model capacity. Changing models or context-window options discards stale usage and compaction
 thresholds.
 
-When no capacity information is available, M3 Code assumes a 128,000-token window. It reserves at
+When no capacity information is available, Ortres assumes a 128,000-token window. It reserves at
 least 16,000 tokens, or a quarter of the window when larger, for instructions, tools, and subsequent
 work. Images reserve an estimated 8,192 tokens each, independent of their file size; other
 attachments reserve 4,096 each for their references. Existing context is estimated from saved

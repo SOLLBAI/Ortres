@@ -1,5 +1,6 @@
 import {
-  isListedThreadLineage,
+  isCountedOlderSettledThreadShell,
+  isListedSidebarThreadShell,
   isOlderSettledThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
@@ -55,7 +56,7 @@ const NO_PAGES: OlderSettledPages = { reads: [], frontier: null, status: "ready"
 
 type OlderSettledRow = Pick<
   OrchestrationV2ThreadShell,
-  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt"
+  "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "archivedAt" | "tags"
 >;
 
 export interface OlderSettledShelfEnvironment {
@@ -93,7 +94,8 @@ export function olderSettledCountKey(
   for (const sequence of removedAt.values()) lastRemoval = Math.max(lastRemoval, sequence);
   const rows: string[] = [];
   for (const thread of threads) {
-    if (!isListedThreadLineage(thread.lineage)) continue;
+    // Hidden rows (team sessions, archived) never affect the server's count.
+    if (!isListedSidebarThreadShell(thread)) continue;
     const older = isOlderSettledThreadShell(thread, beforeMs);
     if (older || DateTime.toEpochMillis(thread.createdAt) < beforeMs) {
       rows.push(`${thread.id}:${thread.projectId}:${older ? 1 : 0}`);
@@ -180,7 +182,7 @@ export function unloadedOlderSettledCount(input: {
       if (
         thread.environmentId === scope.environmentId &&
         (scope.projectIds === null || scope.projectIds.includes(thread.source.projectId)) &&
-        isOlderSettledThreadShell(thread.source, older.beforeMs)
+        isCountedOlderSettledThreadShell(thread.source, older.beforeMs)
       ) {
         unloaded -= 1;
       }

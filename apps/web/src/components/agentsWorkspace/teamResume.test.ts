@@ -8,6 +8,7 @@ import {
   settleGroupRequest,
   startGroupRequest,
 } from "./groupChat";
+import { holdInterruptedRequest } from "./stoppedRecovery";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceTask } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -147,6 +148,39 @@ describe("turns for a busy agent", () => {
     };
     expect(isAgentBusy(withReply, "lead")).toBe(true);
     expect(inboxTurn(withReply, "lead", "team")).toBeNull();
+  });
+
+  it("wakes a manager whose earlier turn waits for Continue, so a member's reply still reaches it", () => {
+    // The user stopped the manager mid-turn and wrote again; a member then finished.
+    const asked = startGroupRequest(teamState([]), {
+      groupId: "team",
+      agentId: "lead",
+      text: "stop the duplicates",
+      requestId: "req-lead",
+      at: AT,
+      threadId: "thread-lead",
+    });
+    const held = holdInterruptedRequest(asked, {
+      requestId: "req-lead",
+      status: "interrupted",
+      workSoFar: "Cancelling…",
+      worktree: undefined,
+      at: AT,
+      newId: () => "note-1",
+    });
+    expect(
+      held.groupRequests?.find((request) => request.id === "req-lead")?.interrupted,
+    ).toBeDefined();
+    const withReply: AgentsWorkspaceState = {
+      ...held,
+      agents: held.agents.map((agent) =>
+        agent.id === "lead"
+          ? { ...agent, pendingReplies: [{ fromName: "Dev", text: "#565 done" }] }
+          : agent,
+      ),
+    };
+    expect(isAgentBusy(withReply, "lead")).toBe(false);
+    expect(inboxTurn(withReply, "lead", "team")).not.toBeNull();
   });
 
   it("merges held take-overs into one turn", () => {
