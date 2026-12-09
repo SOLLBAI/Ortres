@@ -250,6 +250,30 @@ export function hasActiveAgents(state: AgentsWorkspaceState): boolean {
   );
 }
 
+/**
+ * Whether the orchestration tick can move anything: an agent it simulates (a team member that is
+ * not working in a real session) or a simulated request it settles. Session-driven work is settled
+ * by its session, so a team working only in sessions needs no tick.
+ */
+export function hasSimulatedWork(state: AgentsWorkspaceState): boolean {
+  const requests = state.groupRequests ?? [];
+  const sessionDriven = new Set(
+    requests
+      .filter((request) => request.status === "running" && request.threadId !== undefined)
+      .map((request) => request.agentId),
+  );
+  if (requests.some((request) => request.status === "running" && request.threadId === undefined)) {
+    return true;
+  }
+  return state.agents.some(
+    (agent) =>
+      agent.groupId !== null &&
+      !sessionDriven.has(agent.id) &&
+      !isAgentInDeletedGroup(state, agent) &&
+      ["running", "planning", "waiting", "blocked"].includes(agent.status),
+  );
+}
+
 export function pauseAgents(state: AgentsWorkspaceState): AgentsWorkspaceState {
   return {
     ...state,

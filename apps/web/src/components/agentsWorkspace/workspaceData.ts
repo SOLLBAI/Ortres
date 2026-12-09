@@ -1,5 +1,4 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Orchestration events and role templates are user data, not static UI chrome. */
-import { purgeDeletedGroups } from "./teamDeletion";
 import {
   ROLE_COLORS,
   type AgentStatus,
@@ -9,8 +8,6 @@ import {
   type WorkspaceGroup,
   type WorkspaceViewport,
 } from "./types";
-
-const WORKSPACE_STORAGE_PREFIX = "nexus.agents-workspace.v1";
 
 const DEFAULT_VIEWPORT: WorkspaceViewport = { x: 0, y: 0, zoom: 1 };
 
@@ -99,14 +96,6 @@ export function newId(): string {
 
 export function nowIso(): string {
   return new Date().toISOString();
-}
-
-function storageKey(projectId: string): string {
-  return `${WORKSPACE_STORAGE_PREFIX}:${projectId}`;
-}
-
-function pendingKey(projectId: string): string {
-  return `${storageKey(projectId)}:pending`;
 }
 
 export function createAgent(input: {
@@ -335,7 +324,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function normalizeState(value: unknown, projectId: string): AgentsWorkspaceState | null {
+export function normalizeWorkspaceState(
+  value: unknown,
+  projectId: string,
+): AgentsWorkspaceState | null {
   if (!isRecord(value) || !Array.isArray(value.agents) || !Array.isArray(value.edges)) {
     return null;
   }
@@ -356,86 +348,9 @@ function normalizeState(value: unknown, projectId: string): AgentsWorkspaceState
 
 export function parseWorkspaceState(raw: string, projectId: string): AgentsWorkspaceState | null {
   try {
-    return normalizeState(JSON.parse(raw), projectId);
+    return normalizeWorkspaceState(JSON.parse(raw), projectId);
   } catch {
     return null;
-  }
-}
-
-export type LocalWorkspaceLoad = {
-  readonly state: AgentsWorkspaceState;
-  /** This browser held a parseable workspace before the first server read. */
-  readonly localCopy: boolean;
-  /** The local copy holds edits that a server save has not confirmed. */
-  readonly pendingLocalEdits: boolean;
-};
-
-export function loadLocalWorkspace(projectId: string, workspaceRoot: string): LocalWorkspaceLoad {
-  if (typeof window === "undefined") {
-    return {
-      state: seedWorkspace(projectId, workspaceRoot),
-      localCopy: false,
-      pendingLocalEdits: false,
-    };
-  }
-  try {
-    const raw = window.localStorage.getItem(storageKey(projectId));
-    if (raw === null) {
-      return {
-        state: seedWorkspace(projectId, workspaceRoot),
-        localCopy: false,
-        pendingLocalEdits: false,
-      };
-    }
-    const parsed = parseWorkspaceState(raw, projectId);
-    if (parsed === null) {
-      return {
-        state: seedWorkspace(projectId, workspaceRoot),
-        localCopy: false,
-        pendingLocalEdits: false,
-      };
-    }
-    // Closing the app past a deleted team's undo window must not resurrect it on next open.
-    return {
-      state: purgeDeletedGroups(parsed, Date.now()),
-      localCopy: true,
-      pendingLocalEdits: window.localStorage.getItem(pendingKey(projectId)) === "1",
-    };
-  } catch {
-    return {
-      state: seedWorkspace(projectId, workspaceRoot),
-      localCopy: false,
-      pendingLocalEdits: false,
-    };
-  }
-}
-
-/** Marks whether the browser copy may hold edits the server has not confirmed. */
-export function markWorkspacePending(projectId: string, pending: boolean): void {
-  if (typeof window === "undefined") return;
-  try {
-    // Without a local copy there is nothing to prefer over the server.
-    if (pending && window.localStorage.getItem(storageKey(projectId)) === null) return;
-    if (pending) window.localStorage.setItem(pendingKey(projectId), "1");
-    else window.localStorage.removeItem(pendingKey(projectId));
-  } catch {
-    // A full quota must not take the workspace down; in-memory state stays usable.
-  }
-}
-
-export function saveWorkspace(state: AgentsWorkspaceState): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(storageKey(state.projectId), JSON.stringify(state));
-  } catch {
-    // A full quota keeps the last copy that fit, which may be days old. Marked pending, it would
-    // replace the server's newer copy on the next open, so drop it and let the server win.
-    try {
-      window.localStorage.removeItem(storageKey(state.projectId));
-      window.localStorage.removeItem(pendingKey(state.projectId));
-    } catch {
-      // In-memory state stays usable.
-    }
   }
 }
 
