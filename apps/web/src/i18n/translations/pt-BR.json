@@ -13931,5 +13931,9 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "16cd30e7ce402614": "@{name} não recebeu {task}: a sessão não pôde iniciar. Entregue a tarefa de novo.",
+  "3f389fdfab354039": "A sessão não pôde iniciar.",
+  "2bba3cf170113d59": "Para parar só @{name}, escolha abaixo: os membros a quem ele já passou trabalho continuam trabalhando.",
+  "496653f87f8a0bbc": "Parar só @{name}"
 }

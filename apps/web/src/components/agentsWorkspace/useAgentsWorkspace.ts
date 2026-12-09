@@ -70,6 +70,8 @@ import {
   finalizeGroupRequests,
   chainAbove,
   handoffTurnText,
+  failUnstartedTask,
+  workingMembers,
   markStopRequested,
   preparedTurn,
   providerChangedForSession,
@@ -1495,12 +1497,15 @@ export function useAgentsWorkspace(input: {
       supersedesTaskId?: string;
       /** Tasks whose results this turn reports, so a final summary is not repeated. */
       reportsTaskIds?: ReadonlyArray<string> | undefined;
-    }) => {
+    }): Promise<boolean> => {
       const requestId = input.batchedMessageIds?.at(-1) ?? newId();
       // One client runs each request. If another tab holds the lease, it already dispatched it.
       // Claimed before reading state: a manager's hand-offs are sent together, and a snapshot read
-      // before this wait would overwrite the requests the others started meanwhile.
-      if (!(await claimGroupRequest(requestId))) return;
+      // before this wait would overwrite the requests the others started meanwhile. Tried twice,
+      // since many hand-offs claim at once and one failed call must not drop a task.
+      if (!(await claimGroupRequest(requestId)) && !(await claimGroupRequest(requestId))) {
+        return false;
+      }
       const at = nowIso();
       const current = stateRef.current;
       // The user writing to a member whose hand-off failed puts it back on that task.
@@ -1524,7 +1529,7 @@ export function useAgentsWorkspace(input: {
       // A standalone agent's conversation is keyed by its own id and has no team.
       const standalone =
         agent !== undefined && agent.groupId === null && input.groupId === agent.id;
-      if (agent === undefined || (!standalone && group === null)) return;
+      if (agent === undefined || (!standalone && group === null)) return false;
       // A provider switch cannot continue the same harness session: retire it and start fresh.
       const providerSwitched = providerChangedForSession(agent);
       // A member's new task starts a new session, so its context does not pile up across tasks.
@@ -1551,7 +1556,7 @@ export function useAgentsWorkspace(input: {
         threadId,
         turnMessageId,
       });
-      if (next === current) return;
+      if (next === current) return false;
       stateRef.current = next;
       setState(next);
       const turnAgent = newTaskSession
@@ -1587,8 +1592,32 @@ export function useAgentsWorkspace(input: {
         at,
         ...(carryover === undefined ? {} : { carryover }),
       });
+      return true;
     },
     [claimGroupRequest, deliverGroupTurn],
+  );
+
+  /** Sends a handed-out task; one whose session never starts ends as failed instead of waiting. */
+  const sendHandoff = useCallback(
+    async (input: {
+      groupId: string;
+      agentId: string;
+      text: string;
+      handoff: { readonly fromAgentId: string; readonly taskId: string };
+      depth: number;
+    }): Promise<void> => {
+      if (await sendGroupRequest(input)) return;
+      const current = stateRef.current;
+      const next = failUnstartedTask(current, {
+        taskId: input.handoff.taskId,
+        at: nowIso(),
+        newId,
+      });
+      if (next === current) return;
+      stateRef.current = next;
+      setState(next);
+    },
+    [sendGroupRequest],
   );
 
   /** Sends a standalone agent's chat message to its own harness session. */
@@ -1930,7 +1959,7 @@ export function useAgentsWorkspace(input: {
       stateRef.current = next;
       setState(next);
       for (const { agent, task } of picks) {
-        void sendGroupRequest({
+        void sendHandoff({
           groupId,
           agentId: agent.id,
           text: queuedTaskText(task, next.tasks),
@@ -1939,7 +1968,7 @@ export function useAgentsWorkspace(input: {
         });
       }
     },
-    [sendGroupRequest],
+    [sendHandoff],
   );
 
   /**
@@ -2270,7 +2299,7 @@ export function useAgentsWorkspace(input: {
         if (known.has(task.id) || task.assignedBy !== request.agentId || task.queue !== undefined) {
           continue;
         }
-        void sendGroupRequest({
+        void sendHandoff({
           groupId: request.groupId,
           agentId: task.agentId,
           text: task.title,
@@ -2377,6 +2406,7 @@ export function useAgentsWorkspace(input: {
       releaseGroupRequest,
       resumeGroupRequest,
       sendGroupRequest,
+      sendHandoff,
       wakeAsker,
     ],
   );
@@ -2413,7 +2443,7 @@ export function useAgentsWorkspace(input: {
       if (request === undefined) return;
       void Promise.all(
         next.tasks.map((task) =>
-          sendGroupRequest({
+          sendHandoff({
             groupId: request.groupId,
             agentId: task.agentId,
             text: task.title,
@@ -2426,7 +2456,7 @@ export function useAgentsWorkspace(input: {
         if (serverReady) void saveNow();
       });
     },
-    [saveNow, sendGroupRequest, serverReady],
+    [saveNow, sendHandoff, serverReady],
   );
 
   /**
@@ -2462,6 +2492,31 @@ export function useAgentsWorkspace(input: {
       }
     },
     [claimGroupRequest, hookInput.environmentId, settleGroupSessionRequest],
+  );
+
+  /**
+   * Stop all in the team chat: every running request, and every member session that still runs
+   * without one (its start was lost from this view), so nothing keeps working that Stop missed.
+   */
+  const stopTeam = useCallback(
+    (groupId: string) => {
+      const current = stateRef.current;
+      const group = current.groups.find((candidate) => candidate.id === groupId);
+      if (group === undefined) return;
+      const running = workingMembers(current, group);
+      const covered = new Set(running.map((member) => member.agent.id));
+      for (const member of running) void stopGroupRequest(member.requestId);
+      for (const agent of current.agents) {
+        if (agent.groupId !== groupId || covered.has(agent.id) || agent.threadId === undefined) {
+          continue;
+        }
+        void interruptThreadTurnRef.current({
+          environmentId: hookInput.environmentId as never,
+          input: { threadId: agent.threadId as never },
+        });
+      }
+    },
+    [hookInput.environmentId, stopGroupRequest],
   );
 
   /** Ends an interrupted member's request as stopped, without continuing it. */
@@ -2706,6 +2761,7 @@ export function useAgentsWorkspace(input: {
     startQueuedTurn,
     cancelQueuedTurn,
     stopGroupRequest,
+    stopTeam,
     continueInterrupted,
     dismissInterrupted,
     approveProposal,
