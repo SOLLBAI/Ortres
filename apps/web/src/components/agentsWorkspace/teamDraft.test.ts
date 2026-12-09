@@ -5,6 +5,7 @@ import {
   newHarnessMember,
   normalizeDeputy,
   teamDraftProblems,
+  teamNameProblem,
   type TeamDraft,
 } from "./teamDraft";
 import { MANAGER_DEFAULTS } from "./managerPackage";
@@ -35,6 +36,24 @@ describe("teamDraftProblems", () => {
     expect(teamDraftProblems(draft({ name: " " }))).toEqual(["missing-name", "missing-deputy"]);
     const member = harness("Backend", 0);
     expect(teamDraftProblems(draft({ members: [member], deputyKey: member.key }))).toEqual([]);
+  });
+
+  it("rejects a name another team already uses, ignoring case and padding", () => {
+    const teams = [
+      { id: "team-1", name: "Development Team" },
+      { id: "team-2", name: "Design Team" },
+    ];
+    expect(teamNameProblem("  development team ", teams)).toBe("duplicate-name");
+    expect(teamNameProblem("Design Team", teams, "team-2")).toBeNull();
+    expect(teamNameProblem("  ", teams)).toBe("missing-name");
+  });
+
+  it("puts a duplicate name in the draft problems when teams are known", () => {
+    const member = harness("Backend", 0);
+    const teams = [{ id: "team-1", name: "Dev Team" }];
+    expect(teamDraftProblems(draft({ members: [member], deputyKey: member.key }), teams)).toEqual([
+      "duplicate-name",
+    ]);
   });
 
   it("does not accept a deputy that is no longer a member", () => {

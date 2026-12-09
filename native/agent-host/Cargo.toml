@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Native multi-session ACP agent host for M3 Code (issue #491)"
+description = "Native multi-session ACP agent host for Ortres (issue #491)"
 
 [[bin]]
 name = "m3-agent-host"

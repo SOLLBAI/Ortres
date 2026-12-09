@@ -1,4 +1,4 @@
-//! A minimal blocking HTTP/1.1 client: one POST per connection to M3 Code's local
+//! A minimal blocking HTTP/1.1 client: one POST per connection to Ortres's local
 //! MCP endpoint, which is always plain `http://`. The response body streams, so
 //! SSE events reach the agent as they arrive.
 

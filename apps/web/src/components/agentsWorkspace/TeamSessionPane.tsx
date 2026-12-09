@@ -266,6 +266,7 @@ export function TeamSessionPane({
             markdownCwd={cwd}
             projection={thread.projection}
             historyControls={historyControls}
+            skipAppWrittenMinimap
             attachmentUrls={noAttachmentUrls}
             onImageExpand={ignore}
             onFileOpen={ignore}
