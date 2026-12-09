@@ -13935,5 +13935,6 @@
   "16cd30e7ce402614": "@{name} n'a pas reçu {task} : sa session n'a pas pu démarrer. Confiez-la à nouveau.",
   "3f389fdfab354039": "Sa session n'a pas pu démarrer.",
   "2bba3cf170113d59": "Pour arrêter seulement @{name}, choisissez-le ci-dessous : les membres à qui il a déjà confié du travail continuent.",
-  "496653f87f8a0bbc": "Arrêter seulement @{name}"
+  "496653f87f8a0bbc": "Arrêter seulement @{name}",
+  "afa183bafc99fde5": "Non transmis : l'équipe a refusé le transfert de @{from} à {names}. {reason}"
 }

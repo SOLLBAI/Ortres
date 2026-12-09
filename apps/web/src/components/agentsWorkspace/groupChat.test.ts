@@ -28,6 +28,7 @@ import {
   WORK_AFTER_HANDOFF_STOP_REASON,
   workspaceMessageText,
   type SessionTurnView,
+  handoffRefusalReason,
 } from "./groupChat";
 import { deputyInstructions } from "./deputyPolicy";
 import { orchestrationTick } from "./orchestration";
@@ -909,6 +910,42 @@ describe("sessionTurnOutcome", () => {
       silent: false,
       queueOps: [],
       cancels: [],
+    });
+  });
+
+  it("keeps the server's reason with a refused hand-off", () => {
+    const refusal =
+      'Not sent: Kilo Code 9 is already working on "Fix #582". Nothing was handed out. One member per task.';
+    expect(handoffRefusalReason({ isError: true, refusal })).toBe(
+      'Kilo Code 9 is already working on "Fix #582".',
+    );
+    expect(handoffRefusalReason({ isError: true })).toBeUndefined();
+    expect(handoffRefusalReason(undefined)).toBeUndefined();
+    const outcome = sessionTurnOutcome(
+      {
+        runs: [run("completed")],
+        messages: [reply("Tried.")],
+        turnItems: [
+          {
+            runId: "run-1",
+            type: "dynamic_tool",
+            status: "failed",
+            toolName: "t3-code_team_handoff",
+            input: { tasks: [{ to: "Kilo code 10", task: "Fix #582" }] },
+            output: { isError: true, refusal },
+          },
+        ],
+      },
+      "turn-msg-1",
+    );
+    expect(outcome).toMatchObject({
+      refusedHandoffs: [
+        {
+          to: "Kilo code 10",
+          task: "Fix #582",
+          reason: 'Kilo Code 9 is already working on "Fix #582".',
+        },
+      ],
     });
   });
 

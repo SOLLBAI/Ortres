@@ -13935,5 +13935,6 @@
   "16cd30e7ce402614": "@{name} hat {task} nicht bekommen: die Sitzung konnte nicht starten. Gib die Aufgabe erneut aus.",
   "3f389fdfab354039": "Die Sitzung konnte nicht starten.",
   "2bba3cf170113d59": "Um nur @{name} zu stoppen, wähle es unten: Die Mitglieder, denen es bereits Arbeit übergeben hat, arbeiten weiter.",
-  "496653f87f8a0bbc": "Nur @{name} stoppen"
+  "496653f87f8a0bbc": "Nur @{name} stoppen",
+  "afa183bafc99fde5": "Nicht übergeben: Das Team hat die Übergabe von @{from} an {names} abgelehnt. {reason}"
 }
