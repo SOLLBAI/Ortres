@@ -157,6 +157,42 @@ describe("team manager", () => {
     });
   });
 
+  it("edits a member from its actions menu, above Remove from team", async () => {
+    const onEditAgent = vi.fn();
+    await using screen = await render(
+      <TeamOverview
+        group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
+        agent={null}
+        members={[manager, other]}
+        leader={manager}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[]}
+        marketplaceItems={[]}
+        inspectorTab="chat"
+        inspectorAgent={null}
+        onClose={() => {}}
+        onSetInspectorTab={() => {}}
+        onUpdateAgent={() => {}}
+        onUpdateGroup={() => {}}
+        onEditAgent={onEditAgent}
+        onRemoveFromTeam={() => {}}
+        onDissolveTeam={() => {}}
+        onDelete={() => {}}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
+    const labels = page
+      .getByRole("menuitem")
+      .all()
+      .map((item) => item.element().textContent);
+    expect(labels.indexOf("Edit agent")).toBeLessThan(labels.indexOf("Remove from team"));
+    await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
+    expect(onEditAgent).toHaveBeenCalledWith(other.id);
+  });
+
   it("does not offer the manager its own role again", async () => {
     await using screen = await render(
       <TeamOverview

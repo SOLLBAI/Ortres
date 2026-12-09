@@ -1168,6 +1168,7 @@ function AgentsWorkspaceLayout({
                 onRemoveFromTeam={
                   isGroup && !readOnly ? (id) => workspace.removeAgentFromTeam(id) : undefined
                 }
+                onEditAgent={readOnly ? undefined : openEditAgent}
                 onDelete={(id) => {
                   if (readOnly) return;
                   const candidate = state.agents.find((member) => member.id === id);

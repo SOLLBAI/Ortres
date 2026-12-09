@@ -6,6 +6,7 @@ import {
   CircleHelpIcon,
   CrownIcon,
   MoreHorizontalIcon,
+  PencilIcon,
   ShieldIcon,
   Undo2Icon,
   UngroupIcon,
@@ -72,6 +73,7 @@ function MemberRow({
   isLeader,
   isDeputy = false,
   onOpen,
+  onEdit,
   onRemove,
   onMakeManager,
   removalBlock,
@@ -81,6 +83,8 @@ function MemberRow({
   isLeader: boolean;
   isDeputy?: boolean;
   onOpen: () => void;
+  /** Opens the member's editor; omitted when the workspace is read-only. */
+  onEdit?: (() => void) | undefined;
   /** Opens the kick confirmation; omitted outside a team. */
   onRemove?: (() => void) | undefined;
   /** Makes this member the team's manager; omitted for the manager itself. */
@@ -119,7 +123,7 @@ function MemberRow({
         </span>
         <StatusPill status={member.status} />
       </button>
-      {onRemove === undefined && onMakeManager === undefined ? null : (
+      {onEdit === undefined && onRemove === undefined && onMakeManager === undefined ? null : (
         <Menu>
           <MenuTrigger
             aria-label={gt("Actions for {name}", { name: member.name })}
@@ -128,6 +132,12 @@ function MemberRow({
             <MoreHorizontalIcon className="size-3.5" />
           </MenuTrigger>
           <MenuPopup align="end">
+            {onEdit === undefined ? null : (
+              <MenuItem onClick={onEdit}>
+                <PencilIcon className="size-3.5" />
+                <T>Edit agent</T>
+              </MenuItem>
+            )}
             {onMakeManager === undefined ? null : (
               <MenuItem onClick={onMakeManager}>
                 <ShieldIcon className="size-3.5" />
@@ -177,6 +187,7 @@ export function TeamOverview({
   onDesignWorkflow,
   workflowLockReason = null,
   onDissolveTeam,
+  onEditAgent,
   onRemoveFromTeam,
   onDelete,
   readOnly = false,
@@ -218,6 +229,8 @@ export function TeamOverview({
   workflowLockReason?: string | null;
   /** Disbands this team; its agents stay in the workspace as specialists. */
   onDissolveTeam?: (() => void) | undefined;
+  /** Opens one member's editor, above Remove from team in its actions menu. */
+  onEditAgent?: ((id: string) => void) | undefined;
   /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
   onRemoveFromTeam?: ((id: string) => void) | undefined;
   onDelete: (id: string) => void;
@@ -486,6 +499,11 @@ export function TeamOverview({
                         setDetailAgentId(member.id);
                         setDetailsOpen(true);
                       }}
+                      onEdit={
+                        readOnly || onEditAgent === undefined || group === null
+                          ? undefined
+                          : () => onEditAgent(member.id)
+                      }
                       onMakeManager={
                         readOnly ||
                         onUpdateGroup === undefined ||
