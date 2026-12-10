@@ -646,7 +646,15 @@ export const layerWithOptions = (
         yield* Deferred.succeed(previous, undefined);
       });
       const admissionPermit = yield* Semaphore.make(1);
-      const admission = { pendingOpens: 0, reservedBytes: 0 };
+      const admission = {
+        pendingProcesses: 0,
+        reservedBytes: 0,
+        /** In-flight opens that will start a shared process; later opens in other folders join one. */
+        pendingShared: [] as Array<{
+          readonly instanceId: ProviderInstanceId;
+          readonly cwd: string;
+        }>,
+      };
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
         readonly issued: boolean;
@@ -2004,26 +2012,37 @@ export const layerWithOptions = (
 
       interface AdmissionTicket {
         readonly bytes: number;
+        readonly startsProcess: boolean;
+        readonly pendingShared?: { readonly instanceId: ProviderInstanceId; readonly cwd: string };
       }
       /** Reserves room for one more harness process, or answers why not. */
       const tryAdmit = (input: {
         readonly instanceId: ProviderInstanceId;
         readonly driver: string;
+        readonly cwd: string;
+        readonly supportsSharedProcesses: boolean;
         readonly ignoreMemory: boolean;
       }) =>
         admissionPermit.withPermits(1)(
           Effect.gen(function* () {
             const entries = [...(yield* Ref.get(sessions)).values()];
-            // A shared harness of this instance is already running: the session joins it.
-            const joinsSharedProcess = entries.some(
+            // Ask the live runtimes' pool whether this open reuses a process: same launch config,
+            // this folder not already held, and room under its per-process session limit. An
+            // in-flight shared process takes later opens too, so a cold burst reserves it once.
+            const joinsLiveProcess = entries.some(
               (entry) =>
                 entry.runtime.instanceId === input.instanceId &&
-                entry.runtime.sharedProcessKey !== undefined,
+                entry.runtime.willShareProcessWith?.(input.cwd) === true,
             );
+            const joinsPendingProcess = admission.pendingShared.some(
+              (pending) => pending.instanceId === input.instanceId && pending.cwd !== input.cwd,
+            );
+            const joinsSharedProcess = joinsLiveProcess || joinsPendingProcess;
             const candidateBytes = joinsSharedProcess
               ? 0
               : SessionAdmission.estimatedProcessBytes(input.driver);
-            const liveProcesses = new Set(entries.map(processKeyOf)).size + admission.pendingOpens;
+            const liveProcesses =
+              new Set(entries.map(processKeyOf)).size + admission.pendingProcesses;
             const host = input.ignoreMemory ? null : hostMemory.latest;
             const admitted = SessionAdmission.admits({
               host,
@@ -2033,9 +2052,18 @@ export const layerWithOptions = (
               maxLiveProcesses: maxLiveSessions,
             });
             if (!admitted) return { admitted: false as const, entries, liveProcesses, host };
-            admission.pendingOpens += 1;
             admission.reservedBytes += candidateBytes;
-            const ticket: AdmissionTicket = { bytes: candidateBytes };
+            const pendingShared =
+              !joinsSharedProcess && input.supportsSharedProcesses
+                ? { instanceId: input.instanceId, cwd: input.cwd }
+                : undefined;
+            if (!joinsSharedProcess) admission.pendingProcesses += 1;
+            if (pendingShared !== undefined) admission.pendingShared.push(pendingShared);
+            const ticket: AdmissionTicket = {
+              bytes: candidateBytes,
+              startsProcess: !joinsSharedProcess,
+              ...(pendingShared === undefined ? {} : { pendingShared }),
+            };
             return { admitted: true as const, ticket };
           }),
         );
@@ -2044,7 +2072,12 @@ export const layerWithOptions = (
         ticket: AdmissionTicket,
         opened: boolean,
       ) {
-        admission.pendingOpens -= 1;
+        if (ticket.startsProcess) admission.pendingProcesses -= 1;
+        if (ticket.pendingShared !== undefined) {
+          admission.pendingShared = admission.pendingShared.filter(
+            (pending) => pending !== ticket.pendingShared,
+          );
+        }
         const dropReservation = Effect.sync(() => {
           admission.reservedBytes -= ticket.bytes;
         }).pipe(Effect.andThen(signalCapacity));
@@ -2065,6 +2098,8 @@ export const layerWithOptions = (
         readonly instanceId: ProviderInstanceId;
         readonly driver: string;
         readonly providerSessionId: ProviderSessionId;
+        readonly cwd: string;
+        readonly supportsSharedProcesses: boolean;
         readonly onWaiting: Effect.Effect<void> | undefined;
       }) {
         const startedAtMs = yield* Clock.currentTimeMillis;
@@ -3621,6 +3656,8 @@ export const layerWithOptions = (
                 instanceId: input.modelSelection.instanceId,
                 driver: adapter.driver,
                 providerSessionId: input.providerSessionId,
+                cwd: input.runtimePolicy.cwd ?? process.cwd(),
+                supportsSharedProcesses: adapter.supportsSharedProcesses === true,
                 onWaiting: input.onWaitingForCapacity,
               });
               let ticketSettled = false;
