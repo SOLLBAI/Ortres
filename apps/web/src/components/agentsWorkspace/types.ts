@@ -43,6 +43,8 @@ export interface WorkspaceAgent {
   readonly keptWorktree?: { readonly path: string; readonly finished: boolean };
   /** Its session thread carries the team tag, so the chat page's sidebar leaves it out. */
   readonly sessionTagged?: boolean;
+  /** The user paused this member: the queue and hand-offs skip it until resumed. */
+  readonly pausedByUser?: boolean;
   /** Sessions it left for a new one, oldest first; archived once idle (see retiredSessions). */
   readonly pastSessions?: ReadonlyArray<WorkspacePastSession>;
   /** Replies to its hand-offs posted since its last turn; they go in front of the next one. */
@@ -192,6 +194,8 @@ export interface WorkspaceTask {
     readonly key: string;
     /** Members who may take it; absent means any member. */
     readonly pool?: ReadonlyArray<string>;
+    /** Members who may not take it, even when the pool is open. */
+    readonly exclude?: ReadonlyArray<string>;
     /** Keys of queued tasks that must be done first. */
     readonly after?: ReadonlyArray<string>;
     /** The task ids those keys resolved to when this task was queued. */

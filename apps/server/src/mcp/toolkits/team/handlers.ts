@@ -3,6 +3,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { isCancelOnlyTask } from "@t3tools/shared/teamWork";
+
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
 import { quotedIssueReferences, quotedTitleMatches } from "../../../team/issueReferences.ts";
@@ -481,6 +483,12 @@ const handlers = {
       const refusal = yield* queueRefusal();
       if (refusal !== null) return yield* invalid(refusal);
       const tasks = input.tasks.map((entry) => ({ to: entry.to?.join(", "), task: entry.task }));
+      const cancelOnly = tasks.find((entry) => isCancelOnlyTask(entry.task));
+      if (cancelOnly !== undefined) {
+        return yield* invalid(
+          `Not queued: "${cancelOnly.task}" only cancels or stops work, so queuing it would hand a member a task that tells them to stop. Nothing was queued. To stop a run now, use team_cancel; to drop a waiting entry, use team_queue_remove. Queue only new work.`,
+        );
+      }
       const mixUp = yield* issueMixUpRefusal(tasks).pipe(Effect.orElseSucceed(() => null));
       if (mixUp !== null) return yield* invalid(mixUp);
       return { message: queued(`${input.tasks.length} task(s) go in the queue`) };

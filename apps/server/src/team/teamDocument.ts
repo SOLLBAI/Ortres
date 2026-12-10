@@ -860,6 +860,20 @@ export function handoffTargetRefusal(
   if (twice.length > 0) {
     return `Not sent: one task per member at a time, but this call gives ${twice.join(", ")} more than one. Nothing was handed out. Call team_handoff again with a single task for each member, and hand out the next one when it reports back (or queue the rest with team_queue_add).`;
   }
+  const paused = targets.filter((target) => {
+    const agent = doc.agents.find(
+      (candidate) =>
+        candidate.groupId === group.id && handoffName(candidate.name) === handoffName(target),
+    );
+    return (
+      agent !== undefined &&
+      agent.id !== memberId &&
+      (agent as { readonly pausedByUser?: unknown }).pausedByUser === true
+    );
+  });
+  if (paused.length > 0) {
+    return `Not sent: ${paused.join(", ")} ${paused.length === 1 ? "is" : "are"} paused by the user, so nothing was handed out. The user resumes ${paused.length === 1 ? "it" : "them"}; queue work for other members, or with exclude naming ${paused.length === 1 ? "it" : "them"}.`;
+  }
   const requests = Array.isArray(doc.groupRequests)
     ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
     : [];
@@ -872,5 +886,5 @@ export function handoffTargetRefusal(
     return agent !== undefined && agent.id !== memberId && memberHasWorkOut(work, agent.id);
   });
   if (busy.length === 0) return null;
-  return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. Hand ${busy.length === 1 ? "it" : "them"} the next task when the reply comes back, queue it with team_queue_add, or hand out again leaving ${busy.length === 1 ? "that member" : "those members"} out.`;
+  return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. If this was new work, queue it with team_queue_add or hand it out when the reply comes back. If you meant to correct work ${busy.length === 1 ? "that member is" : "those members are"} running, you cannot queue a correction behind it: use team_cancel to stop the run first, and on a free member the correction goes out at once.`;
 }
