@@ -13949,5 +13949,11 @@
   "496653f87f8a0bbc": "Stop only @{name}",
   "e992d853124eddd4": "You stopped @{name}; press Continue to pick it up.",
   "d8f5964364eb2adc": "You stopped @{name}; @{manager} was told. Press Continue to pick it up.",
-  "afa183bafc99fde5": "Not handed out: the team refused @{from}'s hand-off to {names}. {reason}"
+  "afa183bafc99fde5": "Not handed out: the team refused @{from}'s hand-off to {names}. {reason}",
+  "30cc3b0b7c5223f9": "Teams",
+  "b0c4f39c62233688": "{count} members · {status}",
+  "7822634f491db6d0": "Manager · {team}",
+  "b5e0bf3a67265b1c": "{role} · {team}",
+  "c16c65ce4db0278c": "{role} · {provider}",
+  "82a2abcd26a545f8": "Show all {count}"
 }

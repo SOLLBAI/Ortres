@@ -13936,5 +13936,11 @@
   "496653f87f8a0bbc": "Detener solo a @{name}",
   "e992d853124eddd4": "Detuviste a @{name}; pulsa Continuar para retomarlo.",
   "d8f5964364eb2adc": "Detuviste a @{name}; se avisó a @{manager}. Pulsa Continuar para retomarlo.",
-  "afa183bafc99fde5": "No entregado: el equipo rechazó el traspaso de @{from} a {names}. {reason}"
+  "afa183bafc99fde5": "No entregado: el equipo rechazó el traspaso de @{from} a {names}. {reason}",
+  "30cc3b0b7c5223f9": "Teams",
+  "b0c4f39c62233688": "{count} members · {status}",
+  "7822634f491db6d0": "Manager · {team}",
+  "b5e0bf3a67265b1c": "{role} · {team}",
+  "c16c65ce4db0278c": "{role} · {provider}",
+  "82a2abcd26a545f8": "Show all {count}"
 }

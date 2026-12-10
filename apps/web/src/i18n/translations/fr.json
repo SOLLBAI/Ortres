@@ -13940,5 +13940,11 @@
   "496653f87f8a0bbc": "Arrêter seulement @{name}",
   "e992d853124eddd4": "Vous avez arrêté @{name} ; appuyez sur Continuer pour reprendre.",
   "d8f5964364eb2adc": "Vous avez arrêté @{name} ; @{manager} a été prévenu. Appuyez sur Continuer pour reprendre.",
-  "afa183bafc99fde5": "Non transmis : l'équipe a refusé le transfert de @{from} à {names}. {reason}"
+  "afa183bafc99fde5": "Non transmis : l'équipe a refusé le transfert de @{from} à {names}. {reason}",
+  "30cc3b0b7c5223f9": "Teams",
+  "b0c4f39c62233688": "{count} members · {status}",
+  "7822634f491db6d0": "Manager · {team}",
+  "b5e0bf3a67265b1c": "{role} · {team}",
+  "c16c65ce4db0278c": "{role} · {provider}",
+  "82a2abcd26a545f8": "Show all {count}"
 }

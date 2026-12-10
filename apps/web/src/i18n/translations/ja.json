@@ -13888,5 +13888,11 @@
   "496653f87f8a0bbc": "@{name} だけを停止",
   "e992d853124eddd4": "@{name} を停止しました。再開するには「続行」を押してください。",
   "d8f5964364eb2adc": "@{name} を停止し、@{manager} に伝えました。再開するには「続行」を押してください。",
-  "afa183bafc99fde5": "渡されませんでした: チームは @{from} から {names} への引き継ぎを拒否しました。{reason}"
+  "afa183bafc99fde5": "渡されませんでした: チームは @{from} から {names} への引き継ぎを拒否しました。{reason}",
+  "30cc3b0b7c5223f9": "Teams",
+  "b0c4f39c62233688": "{count} members · {status}",
+  "7822634f491db6d0": "Manager · {team}",
+  "b5e0bf3a67265b1c": "{role} · {team}",
+  "c16c65ce4db0278c": "{role} · {provider}",
+  "82a2abcd26a545f8": "Show all {count}"
 }

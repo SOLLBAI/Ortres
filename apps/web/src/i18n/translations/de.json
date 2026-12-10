@@ -13940,5 +13940,11 @@
   "496653f87f8a0bbc": "Nur @{name} stoppen",
   "e992d853124eddd4": "Du hast @{name} gestoppt; klicke auf „Fortsetzen“, um weiterzumachen.",
   "d8f5964364eb2adc": "Du hast @{name} gestoppt; @{manager} wurde informiert. Klicke auf „Fortsetzen“, um weiterzumachen.",
-  "afa183bafc99fde5": "Nicht übergeben: Das Team hat die Übergabe von @{from} an {names} abgelehnt. {reason}"
+  "afa183bafc99fde5": "Nicht übergeben: Das Team hat die Übergabe von @{from} an {names} abgelehnt. {reason}",
+  "30cc3b0b7c5223f9": "Teams",
+  "b0c4f39c62233688": "{count} members · {status}",
+  "7822634f491db6d0": "Manager · {team}",
+  "b5e0bf3a67265b1c": "{role} · {team}",
+  "c16c65ce4db0278c": "{role} · {provider}",
+  "82a2abcd26a545f8": "Show all {count}"
 }
