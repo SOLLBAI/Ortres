@@ -172,6 +172,25 @@ describe("MarketplaceManager MCP config", () => {
     ),
   );
 
+  it.effect("refuses to overwrite an mcp.json it cannot parse", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const configPath = path.join(libraryPath, "mcp.json");
+        const corrupt = `{"mcpServers": {"mine": {"command": "my-server"}},}`;
+        yield* fs.makeDirectory(libraryPath, { recursive: true });
+        yield* fs.writeFileString(configPath, corrupt);
+
+        const error = yield* Effect.flip(marketplace.install(installInput));
+
+        assert.match(error.detail, /mcp\.json is unreadable/);
+        assert.equal(yield* fs.readFileString(configPath), corrupt);
+      }),
+    ),
+  );
+
   it.effect("uninstalls an MCP server when no mcp.json exists", () =>
     withMarketplace(() =>
       Effect.gen(function* () {
