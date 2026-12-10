@@ -91,14 +91,27 @@ const loadTeam = Effect.fn("team.loadTeam")(function* (input: TeamTarget) {
   if (managerId === null || managerId === "") {
     return yield* invalid("This team has no manager.");
   }
-  return { projectId, doc, group: member.group, memberId: member.agent.id, managerId };
+  return {
+    projectId,
+    doc,
+    group: member.group,
+    memberId: member.agent.id,
+    managerId,
+    revision: result.revision,
+  };
 });
 
-const saveTeam = Effect.fn("team.saveTeam")(function* (projectId: ProjectId, doc: TeamDocument) {
+const saveTeam = Effect.fn("team.saveTeam")(function* (
+  projectId: ProjectId,
+  doc: TeamDocument,
+  revision?: string,
+) {
   const store = yield* TeamWorkspaceService.TeamWorkspaceService;
   // @effect-diagnostics-next-line globalJsonInEffect:off - the document is already opaque JSON.
   const state = JSON.stringify(doc);
-  yield* store.save({ projectId, state }).pipe(Effect.mapError(() => unavailable()));
+  yield* store
+    .save({ projectId, state, ...(revision === undefined ? {} : { revision }) })
+    .pipe(Effect.mapError(() => unavailable()));
 });
 
 const summarizeProposals = (doc: TeamDocument) =>
@@ -181,7 +194,7 @@ const plan = Effect.fn("team.plan")(function* (input: PlanInput) {
       at,
     });
     const { doc } = upsertProposal(loaded.doc, proposal, at);
-    yield* saveTeam(loaded.projectId, doc);
+    yield* saveTeam(loaded.projectId, doc, loaded.revision);
     return {
       status: "pending_approval" as const,
       taskIds: [] as ReadonlyArray<string>,
@@ -193,7 +206,7 @@ const plan = Effect.fn("team.plan")(function* (input: PlanInput) {
     return { status: "unchanged" as const, taskIds: [], summary: planned.summary };
   }
   const next = addTasksToDocument(loaded.doc, planned.tasks, at);
-  yield* saveTeam(loaded.projectId, next);
+  yield* saveTeam(loaded.projectId, next, loaded.revision);
   return {
     status: "created" as const,
     taskIds: planned.tasks.map((task) => task.id),
@@ -249,7 +262,7 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
       at,
     });
     const { doc } = upsertProposal(loaded.doc, proposal, at);
-    yield* saveTeam(loaded.projectId, doc);
+    yield* saveTeam(loaded.projectId, doc, loaded.revision);
     return {
       status: "pending_approval" as const,
       summary: proposal.summary,
@@ -298,7 +311,7 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
     };
   }
   const next = applyWorkflowPreview(loaded.doc, loaded.group, preview, at);
-  yield* saveTeam(loaded.projectId, next);
+  yield* saveTeam(loaded.projectId, next, loaded.revision);
   const promptCount = preview.agents.filter(
     (agent) =>
       agent.instructions !== undefined &&

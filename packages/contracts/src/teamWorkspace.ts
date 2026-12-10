@@ -44,12 +44,21 @@ export const TeamWorkspaceSaveInput = Schema.Struct({
   projectId: ProjectId,
   /** Serialized AgentsWorkspaceState. Kept opaque to the server. */
   state: Schema.String.check(Schema.isMaxLength(2_000_000)),
+  /**
+   * The revision returned by the read this save is based on. The server
+   * rejects a save whose revision is stale, so two overlapping writers do
+   * not silently overwrite each other; the writer refetches and retries.
+   * Omit only before any document exists (the first save).
+   */
+  revision: Schema.optional(Schema.String),
 });
 export type TeamWorkspaceSaveInput = typeof TeamWorkspaceSaveInput.Type;
 
 export const TeamWorkspaceResult = Schema.Struct({
   state: Schema.NullOr(Schema.String),
   updatedAt: Schema.NullOr(IsoDateTime),
+  /** The revision a save based on this read must carry; absent until the first save. */
+  revision: Schema.optional(Schema.String),
   /**
    * Conversations whose returned messages are a bounded tail: older messages exist on the server
    * and can be read with a `messagesWindow` request.

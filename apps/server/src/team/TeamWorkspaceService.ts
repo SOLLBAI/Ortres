@@ -261,56 +261,93 @@ export const layer = Layer.effect(
       if (input.messagesWindow !== undefined) {
         const doc = parseDocument(row.state_json);
         if (doc === null) {
-          return { state: null, updatedAt: row.updated_at, messages: {} };
+          return { state: null, updatedAt: row.updated_at, revision: row.updated_at, messages: {} };
         }
         const page = pagedMessages(doc, input.messagesWindow);
         return {
           state: null,
           updatedAt: row.updated_at,
+          revision: row.updated_at,
           messages: page.messages,
           olderMessages: [...page.older],
         };
       }
       if (input.messagesPerConversation === undefined) {
-        return { state: row.state_json, updatedAt: row.updated_at };
+        return { state: row.state_json, updatedAt: row.updated_at, revision: row.updated_at };
       }
       const doc = parseDocument(row.state_json);
-      if (doc === null) return { state: row.state_json, updatedAt: row.updated_at };
+      if (doc === null) {
+        return { state: row.state_json, updatedAt: row.updated_at, revision: row.updated_at };
+      }
       const bounded = boundedDocument(doc, input.messagesPerConversation);
       return {
         // @effect-diagnostics-next-line globalJsonInEffect:off - the workspace document stays opaque JSON.
         state: JSON.stringify(bounded.doc),
         updatedAt: row.updated_at,
+        revision: row.updated_at,
         olderMessages: [...bounded.older],
       };
     });
 
     const save = Effect.fn("TeamWorkspaceService.save")(function* (input: TeamWorkspaceSaveInput) {
-      const timestamp = yield* nowIso;
-      const rows = yield* sql<TeamWorkspaceRow>`
-        SELECT state_json, updated_at
-        FROM agent_team_workspaces
-        WHERE project_id = ${input.projectId}
-      `.pipe(
-        Effect.mapError((cause) =>
-          failure("The team workspace could not be read.", input.projectId, cause),
-        ),
-      );
-      const merged =
-        rows[0] === undefined ? input.state : mergedState(rows[0].state_json, input.state);
-      const state = retainedState(merged);
-      yield* sql`
-        INSERT INTO agent_team_workspaces (project_id, state_json, updated_at)
-        VALUES (${input.projectId}, ${state}, ${timestamp})
-        ON CONFLICT(project_id) DO UPDATE SET
-          state_json = excluded.state_json,
-          updated_at = excluded.updated_at
-      `.pipe(
-        Effect.mapError((cause) =>
-          failure("The team workspace could not be saved.", input.projectId, cause),
-        ),
-      );
-      return { updatedAt: timestamp, revision: timestamp };
+      // One transaction: the read, the revision check and the write cannot
+      // interleave with another save, so a stale writer is refused instead
+      // of silently overwriting the document it never saw.
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const timestamp = yield* nowIso;
+            const rows = yield* sql<TeamWorkspaceRow>`
+              SELECT state_json, updated_at
+              FROM agent_team_workspaces
+              WHERE project_id = ${input.projectId}
+            `.pipe(
+              Effect.mapError((cause) =>
+                failure("The team workspace could not be read.", input.projectId, cause),
+              ),
+            );
+            const existing = rows[0];
+            const currentRevision = existing?.updated_at;
+            if (
+              existing === undefined
+                ? input.revision !== undefined
+                : input.revision !== currentRevision
+            ) {
+              return yield* failure(
+                "That save's revision is stale: the team workspace changed since it was read. Refetch and save again.",
+                input.projectId,
+              );
+            }
+            const merged =
+              existing === undefined ? input.state : mergedState(existing.state_json, input.state);
+            const state = retainedState(merged);
+            // The revision is the write timestamp, so it must advance on every
+            // save; two writes in the same instant would otherwise look equal.
+            const revision =
+              existing !== undefined && timestamp <= existing.updated_at
+                ? new Date(Date.parse(existing.updated_at) + 1).toISOString()
+                : timestamp;
+            yield* sql`
+              INSERT INTO agent_team_workspaces (project_id, state_json, updated_at)
+              VALUES (${input.projectId}, ${state}, ${revision})
+              ON CONFLICT(project_id) DO UPDATE SET
+                state_json = excluded.state_json,
+                updated_at = excluded.updated_at
+            `.pipe(
+              Effect.mapError((cause) =>
+                failure("The team workspace could not be saved.", input.projectId, cause),
+              ),
+            );
+            return { updatedAt: revision, revision };
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            cause instanceof TeamWorkspaceError
+              ? cause
+              : failure("The team workspace could not be saved.", input.projectId, cause),
+          ),
+        );
     });
 
     const claimRequest = Effect.fn("TeamWorkspaceService.claimRequest")(function* (
