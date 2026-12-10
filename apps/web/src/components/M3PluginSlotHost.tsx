@@ -168,6 +168,10 @@ export function M3PluginSlotHost() {
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (!isBridgeCommand(event.data)) return;
+      const sourceIsRegistered = [...iframeRefs.current.values()].some(
+        (frame) => frame.contentWindow === event.source,
+      );
+      if (!sourceIsRegistered) return;
       const msg = event.data;
       const reply = (
         outcome:
@@ -409,7 +413,7 @@ export function M3PluginSlotHost() {
               ref={registerIframe(plugin.manifest.id)}
               title={plugin.manifest.name}
               src={plugin.entryUrl ?? undefined}
-              sandbox="allow-scripts allow-forms allow-same-origin"
+              sandbox="allow-scripts allow-forms"
               style={{
                 height: 32,
                 width: 180,
@@ -439,7 +443,7 @@ export function M3PluginSlotHost() {
               ref={registerIframe(activeRightPlugin.manifest.id)}
               title={activeRightPlugin.manifest.name}
               src={activeRightPlugin.entryUrl}
-              sandbox="allow-scripts allow-forms allow-same-origin"
+              sandbox="allow-scripts allow-forms"
               className="min-h-0 w-full flex-1 border-0"
             />
           </SheetPopup>
@@ -461,7 +465,7 @@ export function M3PluginSlotHost() {
               ref={registerIframe(activeTabPlugin.manifest.id)}
               title={activeTabPlugin.manifest.name}
               src={activeTabPlugin.entryUrl}
-              sandbox="allow-scripts allow-forms allow-same-origin"
+              sandbox="allow-scripts allow-forms"
               className="min-h-0 w-full flex-1 border-0"
             />
           </DialogPopup>
@@ -483,7 +487,7 @@ export function M3PluginSlotHost() {
               ref={registerIframe(activeModalPlugin.manifest.id)}
               title={activeModalPlugin.manifest.name}
               src={activeModalPlugin.entryUrl}
-              sandbox="allow-scripts allow-forms allow-same-origin"
+              sandbox="allow-scripts allow-forms"
               className="min-h-0 w-full flex-1 border-0"
             />
           </DialogPopup>

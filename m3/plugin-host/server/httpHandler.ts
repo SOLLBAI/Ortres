@@ -2,6 +2,8 @@
 import { M3_PLUGIN_SDK_SOURCE } from "../sdk/m3-plugin-sdk.ts";
 import { PluginHostManager } from "./PluginHostManager.ts";
 
+const PLUGIN_CONTENT_SECURITY_POLICY = "sandbox allow-scripts allow-forms";
+
 export interface M3PluginHttpRequest {
   readonly method: string;
   readonly url: string;
@@ -184,6 +186,7 @@ export async function handleM3PluginHttpRequest(
       headers: {
         "content-type": asset.contentType,
         "cache-control": "no-store",
+        "Content-Security-Policy": PLUGIN_CONTENT_SECURITY_POLICY,
       },
       body: asset.bytes,
     };
@@ -195,7 +198,14 @@ export async function handleM3PluginHttpRequest(
     const slashIdx = rest.indexOf("/");
     const pluginId = decodeURIComponent(slashIdx === -1 ? rest : rest.slice(0, slashIdx));
     const subPath = slashIdx === -1 ? "" : rest.slice(slashIdx + 1);
-    return proxyToSidecar(manager, pluginId, subPath, parsedUrl.search, request);
+    const response = await proxyToSidecar(manager, pluginId, subPath, parsedUrl.search, request);
+    return {
+      ...response,
+      headers: {
+        ...response.headers,
+        "Content-Security-Policy": PLUGIN_CONTENT_SECURITY_POLICY,
+      },
+    };
   }
 
   return errorResponse("Unknown M3 plugin endpoint.", 404);
