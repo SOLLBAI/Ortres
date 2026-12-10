@@ -167,7 +167,7 @@ if (-not $version) {
       if (-not $releases) { break }
     }
   }
-  if (-not $tag) { Fail "could not find a $channel release; set ORTRES_VERSION" }
+  if (-not $tag) { Fail "could not find a $channel release at https://github.com/$repo/releases; set ORTRES_VERSION" }
   $version = $tag.Substring(1)
 }
 if ($version -match '-preview\.') {
@@ -198,7 +198,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
     } catch {
       $status = $_.Exception.Response.StatusCode.value__
       if ($status -eq 404) {
-        Fail "t3 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g t3@$version'"
+        Fail "t3 $version has no release archive for win32-$arch at https://github.com/$repo/releases. If no CLI archive fits this machine, use the desktop app from the same releases page."
       }
       throw
     }
