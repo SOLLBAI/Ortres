@@ -35,6 +35,7 @@ import type {
   ThreadStructureVisibleTurnItem,
 } from "./models.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE, type EnvironmentThreadState } from "./threadState.ts";
+import type { ThreadRunDetails } from "./threadRunDetails.ts";
 import {
   createQuestionHistoryProjector,
   derivePendingThreadRequests,
@@ -613,6 +614,12 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.withLabel(`environment-thread-history:${key}`),
     ),
   );
+  const runDetailsAtomFamily = Atom.family((key: string) =>
+    Atom.make((get): ThreadRunDetails => get(threadStateValueAtomFamily(key)).runDetails).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-run-details:${key}`),
+    ),
+  );
 
   const workspaceMutationIdAtomFamily = Atom.family((key: string) =>
     Atom.make((get) =>
@@ -650,5 +657,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
     sequenceAtom: (ref: ScopedThreadRef) => sequenceAtomFamily(threadKey(ref)),
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),
+    runDetailsAtom: (ref: ScopedThreadRef) => runDetailsAtomFamily(threadKey(ref)),
   };
 }
