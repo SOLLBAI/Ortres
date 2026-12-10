@@ -37,8 +37,8 @@ export function EditTeamDialog({
 }: {
   group: WorkspaceGroup;
   open: boolean;
-  /** Every team in the project, including this one. */
-  teams: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">>;
+  /** Every team in the project, including this one and teams still in the undo window. */
+  teams: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name" | "deletedAt">>;
   /** Focuses and selects the name, for the name/pencil entry point. */
   selectName: boolean;
   onClose: () => void;
@@ -55,7 +55,11 @@ export function EditTeamDialog({
       ? gt("Give the team a name.")
       : nameProblem === "duplicate-name"
         ? gt("Another team already has this name.")
-        : null;
+        : nameProblem === "deleted-name"
+          ? gt(
+              "A deleted team still waiting for undo uses this name. Undo it, or pick another name.",
+            )
+          : null;
 
   const save = () => {
     if (nameProblem !== null) {

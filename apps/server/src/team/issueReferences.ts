@@ -24,6 +24,11 @@ export function quotedIssueReferences(text: string): ReadonlyArray<QuotedIssueRe
   const found = new Map<string, string>();
   for (const match of text.matchAll(QUOTED_ISSUE)) {
     const key = match[1]!;
+    // A `Branch:` line names a branch, not the issue's title: a branch name once read as an
+    // issue's title and refused a correct hand-off. A match whose line names a branch before the
+    // quoted text is not a title.
+    const lineStart = text.lastIndexOf("\n", match.index) + 1;
+    if (/\bbranch\s*:/i.test(text.slice(lineStart, match.index + match[0].length))) continue;
     if (!found.has(key)) found.set(key, match[2]!.trim());
     if (found.size >= MAX_REFERENCES) break;
   }

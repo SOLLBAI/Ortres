@@ -10,6 +10,20 @@ import { TeamSessionPane } from "./TeamSessionPane";
 // The pane's own bar is under test; the session's timeline just shows where the composer goes.
 vi.mock("~/state/entities", () => ({
   useThreadProjection: () => ({ projection: { runtimeRequests: [], turnItems: [] } }),
+  useThreadHistory: () => ({
+    historyCursor: null,
+    hasMoreHistory: false,
+    loading: false,
+    error: null,
+    expanded: false,
+    latestLocalTurnOrdinal: null,
+  }),
+  useThreadRunDetails: () => ({
+    runs: [],
+    messages: [],
+    turnItems: [],
+    thread: { worktreePath: null, branch: null },
+  }),
 }));
 vi.mock("~/state/use-orchestration-command", () => ({ useOrchestrationCommand: () => () => {} }));
 vi.mock("../chat/ReadOnlyThreadTimeline", () => ({

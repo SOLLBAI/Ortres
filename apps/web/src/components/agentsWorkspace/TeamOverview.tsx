@@ -103,6 +103,11 @@ function MemberRow({
             ) : isDeputy ? (
               <MemberRoleBadge badge="manager" />
             ) : null}
+            {member.pausedByUser === true ? (
+              <span className="rounded-full bg-muted px-1.5 py-px text-4xs font-medium text-muted-foreground">
+                <T>Paused</T>
+              </span>
+            ) : null}
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
             {member.role.trim() === ""
@@ -189,8 +194,8 @@ export function TeamOverview({
   agent: WorkspaceAgent | null;
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
-  /** Every team in the project, so editing a name can rule out a duplicate. */
-  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">> | undefined;
+  /** Every team in the project, including deleted ones still in the undo window. */
+  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name" | "deletedAt">> | undefined;
   edges: ReadonlyArray<WorkspaceEdge>;
   tasks: ReadonlyArray<WorkspaceTask>;
   events: ReadonlyArray<WorkspaceEvent>;
@@ -548,6 +553,19 @@ export function TeamOverview({
                   onChange={(patch) => onUpdateGroup?.(group.id, patch)}
                   disabled={readOnly || onUpdateGroup === undefined}
                   providers={providerOptions}
+                  environmentId={environmentId}
+                  followingMembers={
+                    members.filter((member) => member.followsTeamAccess === true).length
+                  }
+                  onApplyAccessToAll={() => {
+                    const mode = group.defaultExecutionMode;
+                    if (mode === undefined) return;
+                    for (const member of members) {
+                      if (member.followsTeamAccess === true) {
+                        onUpdateAgent(member.id, { executionMode: mode, followsTeamAccess: false });
+                      }
+                    }
+                  }}
                 />
               </div>
             ) : (

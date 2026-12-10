@@ -586,6 +586,9 @@ export function filterCommandPaletteGroups(
     };
     projectSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     settingsSearchItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** Teams and agents from the synced team workspaces, already matched. */
+    teamSearchItems?: ReadonlyArray<CommandPaletteActionItem>;
+    agentSearchItems?: ReadonlyArray<CommandPaletteActionItem>;
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
@@ -622,7 +625,13 @@ export function filterCommandPaletteGroups(
   if (isActionsFilter) {
     baseGroups = baseGroups.filter((group) => group.value === "actions");
   } else if (!input.isInSubmenu) {
-    baseGroups = baseGroups.filter((group) => group.value !== "recent-threads");
+    // Typing replaces the recent lists with ranked results for each kind.
+    baseGroups = baseGroups.filter(
+      (group) =>
+        group.value !== "recent-threads" &&
+        group.value !== "recent-teams" &&
+        group.value !== "recent-agents",
+    );
   }
 
   const searchableGroups = [...baseGroups];
@@ -635,6 +644,20 @@ export function filterCommandPaletteGroups(
         value: "nested-search",
         label: resolve(msg("Suggestions")),
         items: input.allOptions.nestedItems,
+      });
+    }
+    if (input.teamSearchItems && input.teamSearchItems.length > 0) {
+      searchableGroups.push({
+        value: "teams-search",
+        label: resolve(msg("Teams")),
+        items: input.teamSearchItems,
+      });
+    }
+    if (input.agentSearchItems && input.agentSearchItems.length > 0) {
+      searchableGroups.push({
+        value: "agents-search",
+        label: resolve(msg("Agents")),
+        items: input.agentSearchItems,
       });
     }
     if (input.threadSearchItems.length > 0) {
@@ -814,6 +837,8 @@ export function buildRootGroups(
   input: {
     actionItems: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
     recentThreadItems: ReadonlyArray<CommandPaletteActionItem>;
+    recentTeamItems?: ReadonlyArray<CommandPaletteActionItem>;
+    recentAgentItems?: ReadonlyArray<CommandPaletteActionItem>;
   },
   resolve: MessageResolver = m,
 ): CommandPaletteGroup[] {
@@ -826,6 +851,20 @@ export function buildRootGroups(
       value: "recent-threads",
       label: resolve(msg("Recent Threads")),
       items: input.recentThreadItems,
+    });
+  }
+  if (input.recentTeamItems && input.recentTeamItems.length > 0) {
+    groups.push({
+      value: "recent-teams",
+      label: resolve(msg("Teams")),
+      items: input.recentTeamItems,
+    });
+  }
+  if (input.recentAgentItems && input.recentAgentItems.length > 0) {
+    groups.push({
+      value: "recent-agents",
+      label: resolve(msg("Agents")),
+      items: input.recentAgentItems,
     });
   }
   return groups;

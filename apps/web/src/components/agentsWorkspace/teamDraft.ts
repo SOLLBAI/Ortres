@@ -10,6 +10,8 @@ import {
   type WorkspaceAgent,
   type WorkspaceGroup,
 } from "./types";
+import { normalizedName } from "./nameUniqueness";
+import { isGroupDeletionExpired } from "./teamDeletion";
 import { createAgent, newId } from "./workspaceData";
 
 /** Role label for members that have no role yet. */
@@ -36,6 +38,7 @@ export interface TeamMemberSettings {
   readonly integrations?: ReadonlyArray<string> | undefined;
   readonly memory?: WorkspaceAgent["memory"] | undefined;
   readonly executionMode?: WorkspaceAgent["executionMode"] | undefined;
+  readonly followsTeamAccess?: boolean | undefined;
 }
 
 /** A member picked from the agents the user already has, like adding a contact to a chat group. */
@@ -90,26 +93,36 @@ export interface TeamDraft {
   readonly manager?: Partial<Omit<ManagerSettings, "decidePolicy">>;
 }
 
-export type TeamDraftProblem = "missing-name" | "missing-deputy" | "duplicate-name";
+export type TeamDraftProblem =
+  | "missing-name"
+  | "missing-deputy"
+  | "duplicate-name"
+  | "deleted-name";
 
 /** Longest team name the edit and create forms accept. */
 export const TEAM_NAME_MAX_LENGTH = 80;
 
+export type NamedTeam = Pick<WorkspaceGroup, "id" | "name" | "deletedAt">;
+
 /**
  * Why a team name cannot be used, or null. Names are trimmed and compared case-insensitively,
- * so two teams in one project never differ only by case or padding.
+ * so two teams in one project never differ only by case or padding. A deleted team still inside
+ * its undo window holds its name too: Undo would otherwise bring back a duplicate.
  */
 export function teamNameProblem(
   name: string,
-  teams: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">>,
+  teams: ReadonlyArray<NamedTeam>,
   exceptTeamId?: string,
-): "missing-name" | "duplicate-name" | null {
+  nowMs = Date.now(),
+): "missing-name" | "duplicate-name" | "deleted-name" | null {
   const trimmed = name.trim();
   if (trimmed.length === 0) return "missing-name";
-  const key = trimmed.toLowerCase();
-  if (teams.some((team) => team.id !== exceptTeamId && team.name.trim().toLowerCase() === key)) {
-    return "duplicate-name";
-  }
+  const key = normalizedName(trimmed);
+  const matches = teams.filter(
+    (team) => team.id !== exceptTeamId && normalizedName(team.name) === key,
+  );
+  if (matches.some((team) => team.deletedAt === undefined)) return "duplicate-name";
+  if (matches.some((team) => !isGroupDeletionExpired(team, nowMs))) return "deleted-name";
   return null;
 }
 
@@ -153,7 +166,7 @@ export function uniqueMemberName(name: string, taken: Iterable<string>): string 
 /** Why the team cannot be created yet, in the order the form shows them. */
 export function teamDraftProblems(
   draft: TeamDraft,
-  teams: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">> = [],
+  teams: ReadonlyArray<NamedTeam> = [],
 ): ReadonlyArray<TeamDraftProblem> {
   const problems: TeamDraftProblem[] = [];
   const nameProblem = teamNameProblem(draft.name, teams);
@@ -244,6 +257,10 @@ function buildTeamMemberAgent(
   }
   const settings = definedSettings(entry.settings);
   return createAgent({
+    // A new member with no access chosen follows the team's default.
+    ...(settings.executionMode === undefined && settings.followsTeamAccess === undefined
+      ? { followsTeamAccess: true }
+      : {}),
     name: settings.name?.trim() || entry.name.trim() || entry.providerLabel,
     // Members are addressed by name until a role is set.
     role: settings.role?.trim() || MEMBER_ROLE,

@@ -60,6 +60,7 @@ import {
   TEAM_SESSION_THREAD_TAG,
 } from "@ortres/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
+import { Schema } from "effect";
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -93,6 +94,7 @@ import {
   StoreIcon,
   TextSearchIcon,
   UserPlusIcon,
+  UsersIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
@@ -122,6 +124,21 @@ import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstra
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOpenProjectFolder } from "../hooks/useOpenProjectFolder";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
+import { writeLocalStorageValue } from "../hooks/useLocalStorage";
+import { AgentAvatar } from "./agentsWorkspace/WorkspaceChrome";
+import {
+  AGENTS_WORKSPACE_PROJECT_STORAGE_KEY,
+  agentsWorkspaceProjectKey,
+} from "./agentsWorkspace/agentsProjectSelection";
+import { workspaceLocalStore } from "./agentsWorkspace/workspaceLocalStore";
+import {
+  recentWorkspaceItems,
+  searchWorkspace,
+  WORKSPACE_PREVIEW_LIMIT,
+  type WorkspaceAgentResult,
+  type WorkspaceSearchSource,
+  type WorkspaceTeamResult,
+} from "./agentsWorkspace/workspaceSearch";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import {
   queueWorkspaceFocusFromPalette,
@@ -135,6 +152,7 @@ import {
 import { useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
+import type { Project } from "../types";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
@@ -314,6 +332,8 @@ import { threadRecentUse } from "@ortres/shared/paletteSearch";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const ACTION_PREVIEW_LIMIT = 6;
+/** Same value shape as the chat page's remembered project key, read by the Agents page. */
+const AGENTS_WORKSPACE_PROJECT_KEY_SCHEMA = Schema.NullOr(Schema.String);
 // The actions people reach for most, in the order they should lead the list.
 const PRIMARY_ACTION_VALUES = [
   "action:new-thread",
@@ -503,6 +523,8 @@ function OpenCommandPaletteDialog(props: {
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   // The root list opens on the few actions most people reach for; the rest wait behind More.
   const [actionsExpanded, setActionsExpanded] = useState(false);
+  // Teams and agents show their top few matches; "Show all" opens the rest for this visit.
+  const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
@@ -541,6 +563,48 @@ function OpenCommandPaletteDialog(props: {
     useHandleNewThread();
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
+  // The palette reads each project's synced team workspace from this browser's copy, without
+  // mounting the Agents page. Loading once per palette session keeps typing synchronous.
+  const [workspaceSources, setWorkspaceSources] = useState<
+    ReadonlyArray<WorkspaceSearchSource<Project>>
+  >([]);
+  // Reload only when the set of projects changes, not on every render (test doubles rebuild it).
+  const workspaceProjectKey = projects
+    .map((project) => `${project.environmentId}:${project.id}:${project.workspaceRoot}`)
+    .join("\n");
+  // The loader runs only when that key changes; the ref keeps the latest project rows for it.
+  const workspaceProjectsRef = useRef(projects);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the latest project rows for the loader effect
+  useEffect(() => {
+    workspaceProjectsRef.current = projects;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the browser's workspace copies
+  useEffect(() => {
+    let cancelled = false;
+    // The key names exactly the projects this load covers, even if the ref already moved on.
+    const scopedKeys = new Set(workspaceProjectKey.split("\n"));
+    const activeProjects = workspaceProjectsRef.current.filter(
+      (project) =>
+        project.archivedAt == null &&
+        scopedKeys.has(`${project.environmentId}:${project.id}:${project.workspaceRoot}`),
+    );
+    void Promise.all(
+      activeProjects.map(async (project) => ({
+        project,
+        loaded: await workspaceLocalStore.load(project.id, project.workspaceRoot),
+      })),
+    ).then((rows) => {
+      if (cancelled) return;
+      setWorkspaceSources(
+        rows
+          .filter((row) => row.loaded.localCopy)
+          .map(({ project, loaded }) => ({ project, state: loaded.state })),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceProjectKey]);
   const referenceThreadRef =
     pathname === "/pull-requests"
       ? environments.some((environment) => environment.serverConfig !== null)
@@ -1020,6 +1084,85 @@ function OpenCommandPaletteDialog(props: {
         (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
     )
     .slice(0, RECENT_THREAD_LIMIT);
+
+  const openWorkspaceConversation = async (
+    project: Project,
+    conversation:
+      | { readonly kind: "team"; readonly id: string }
+      | { readonly kind: "agent"; readonly id: string },
+  ) => {
+    // The Agents page opens the project it last showed; point it at this item's project first.
+    writeLocalStorageValue(
+      AGENTS_WORKSPACE_PROJECT_STORAGE_KEY,
+      agentsWorkspaceProjectKey(project),
+      null,
+      AGENTS_WORKSPACE_PROJECT_KEY_SCHEMA,
+    );
+    await navigate({
+      to: "/agents",
+      search: conversation.kind === "team" ? { team: conversation.id } : { agent: conversation.id },
+    });
+  };
+  const teamPaletteItem = (team: WorkspaceTeamResult<Project>): CommandPaletteActionItem => ({
+    kind: "action",
+    value: `workspace-team:${team.project.environmentId}:${team.project.id}:${team.group.id}`,
+    searchTerms: [team.group.name, team.group.description ?? ""],
+    title: team.group.name,
+    description: gt("{count} members · {status}", {
+      count: team.memberCount,
+      status: team.running ? gt("Running") : gt("Idle"),
+    }),
+    icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await openWorkspaceConversation(team.project, { kind: "team", id: team.group.id });
+    },
+  });
+  const agentPaletteItem = (agent: WorkspaceAgentResult<Project>): CommandPaletteActionItem => {
+    const teamName = agent.team?.name ?? null;
+    return {
+      kind: "action",
+      value: `workspace-agent:${agent.project.environmentId}:${agent.project.id}:${agent.agent.id}`,
+      searchTerms: [
+        agent.agent.name,
+        agent.agent.role,
+        agent.agent.description ?? "",
+        agent.agent.providerLabel,
+        agent.agent.model,
+        teamName ?? "",
+      ],
+      title: agent.agent.name,
+      titleLeadingContent: (
+        <AgentAvatar
+          name={agent.agent.name}
+          color={agent.agent.color}
+          avatar={agent.agent.avatar}
+          size="xs"
+        />
+      ),
+      description:
+        agent.manager && teamName !== null
+          ? gt("Manager · {team}", { team: teamName })
+          : teamName !== null
+            ? gt("{role} · {team}", { role: agent.agent.role, team: teamName })
+            : gt("{role} · {provider}", {
+                role: agent.agent.role,
+                provider: agent.agent.providerLabel,
+              }),
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await openWorkspaceConversation(agent.project, { kind: "agent", id: agent.agent.id });
+      },
+    };
+  };
+  const workspaceRecent = recentWorkspaceItems(workspaceSources);
+  const recentTeamItems = workspaceRecent.teams.map(teamPaletteItem);
+  const recentAgentItems = workspaceRecent.agents.map(agentPaletteItem);
+  const workspaceMatches =
+    deferredQuery.trim().length > 0 && !isActionsOnly && currentView === null
+      ? searchWorkspace(workspaceSources, deferredQuery)
+      : { teams: [], agents: [] };
+  const teamSearchItems = workspaceMatches.teams.map(teamPaletteItem);
+  const agentSearchItems = workspaceMatches.agents.map(agentPaletteItem);
 
   const pushPaletteView = useStableCallback((view: CommandPaletteView): void => {
     browseNavigation.invalidate();
@@ -2073,7 +2216,10 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const rootGroups = buildRootGroups(
+    { actionItems, recentThreadItems, recentTeamItems, recentAgentItems },
+    messages,
+  );
   const orderedActionItems = [...actionItems].sort(
     (left, right) => primaryActionRank(left.value) - primaryActionRank(right.value),
   );
@@ -2106,7 +2252,7 @@ function OpenCommandPaletteDialog(props: {
           },
         ];
   const previewRootGroups = buildRootGroups(
-    { actionItems: displayActionItems, recentThreadItems },
+    { actionItems: displayActionItems, recentThreadItems, recentTeamItems, recentAgentItems },
     messages,
   );
   // Every setting goes to the palette's own matcher, so settings get the same
@@ -2184,6 +2330,8 @@ function OpenCommandPaletteDialog(props: {
         : {}),
       projectSearchItems: projectSearchItems,
       settingsSearchItems,
+      teamSearchItems,
+      agentSearchItems,
       threadSearchItems:
         isLinkedThreadSearch && linkedThreadSearch?.linkedThreads
           ? buildLinkedThreadActionItems(
@@ -2227,6 +2375,21 @@ function OpenCommandPaletteDialog(props: {
       ).map((item) => [item.value, item] as const),
     );
     return { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) };
+  });
+  // Teams and agents list their best few; the rest wait behind one row.
+  const limitedGroups = filteredGroups.map((group) => {
+    if (group.value !== "teams-search" && group.value !== "agents-search") return group;
+    if (workspaceExpanded || group.items.length <= WORKSPACE_PREVIEW_LIMIT) return group;
+    const showAll: CommandPaletteActionItem = {
+      kind: "action",
+      value: `workspace-show-all:${group.value}`,
+      searchTerms: [],
+      title: gt("Show all {count}", { count: group.items.length }),
+      icon: <ChevronDownIcon className={ITEM_ICON_CLASS} />,
+      keepOpen: true,
+      run: async () => setWorkspaceExpanded(true),
+    };
+    return { ...group, items: [...group.items.slice(0, WORKSPACE_PREVIEW_LIMIT), showAll] };
   });
 
   const handleAddProjectForEnvironment = async (input: AddProjectAtPathInput) => {
@@ -2687,7 +2850,7 @@ function OpenCommandPaletteDialog(props: {
           },
         ];
 
-  let displayedGroups: CommandPaletteView["groups"] = filteredGroups;
+  let displayedGroups: CommandPaletteView["groups"] = limitedGroups;
   if (newProjectFlow !== null) {
     displayedGroups = [
       ...(newProjectMachineGroup ? [newProjectMachineGroup] : []),

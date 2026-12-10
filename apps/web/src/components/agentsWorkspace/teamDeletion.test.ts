@@ -10,11 +10,13 @@ import {
   purgeDeletedGroups,
   purgedSessionThreadIds,
   restoreGroup,
+  restoreGroupWithFreeName,
   softDeleteGroup,
   visibleWorkspaceState,
 } from "./teamDeletion";
 import { seedWorkspace } from "./workspaceData";
 import { deleteGroupFromWorkspace } from "./workspaceState";
+import type { WorkspaceGroup } from "./types";
 
 const deletedAt = "2026-01-01T00:00:00.000Z";
 const deletedAtMs = Date.parse(deletedAt);
@@ -64,6 +66,33 @@ describe("team deletion helpers", () => {
     const deleted = deleteGroupFromWorkspace(state, group.id, deletedAt);
     expect(isAgentInDeletedGroup(state, member)).toBe(false);
     expect(isAgentInDeletedGroup(deleted, member)).toBe(true);
+  });
+
+  it("restores a name taken in the meantime as a suffixed name, never a duplicate", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const group = state.groups[0]!;
+    const duplicate: WorkspaceGroup = { ...group, id: "other-team" };
+    const withDuplicate = { ...state, groups: [...state.groups, duplicate] };
+    const deleted = deleteGroupFromWorkspace(withDuplicate, group.id, deletedAt);
+    const restored = restoreGroupWithFreeName(deleted, group.id, deletedAtMs + 1_000);
+    expect(restored.renamedTo).toBe(`${group.name} (restored)`);
+    expect(restored.state.groups.find((candidate) => candidate.id === group.id)?.name).toBe(
+      `${group.name} (restored)`,
+    );
+    expect(
+      restored.state.groups.find((candidate) => candidate.id === group.id)?.deletedAt,
+    ).toBeUndefined();
+  });
+
+  it("keeps the original name when it is still free", () => {
+    const state = seedWorkspace("project", "/workspace");
+    const group = state.groups[0]!;
+    const deleted = deleteGroupFromWorkspace(state, group.id, deletedAt);
+    const restored = restoreGroupWithFreeName(deleted, group.id, deletedAtMs + 1_000);
+    expect(restored.renamedTo).toBeNull();
+    expect(restored.state.groups.find((candidate) => candidate.id === group.id)?.name).toBe(
+      group.name,
+    );
   });
 
   it("returns the same state when nothing is deleted", () => {
