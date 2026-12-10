@@ -64,7 +64,7 @@ import {
   type WorkflowSnapshot,
 } from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
-import { interruptedMembers, workingMembers } from "./groupChat";
+import { interruptedMembers, stoppedTaskIds, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
 import { AgentRunControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
@@ -1139,6 +1139,7 @@ function AgentsWorkspaceLayout({
                     />
                     <TeamTasksPanel
                       teamId={activeGroup?.id ?? null}
+                      stoppedTaskIds={stoppedTaskIds(workspace.state)}
                       tasks={conversationTasks}
                       members={members}
                       deputyName={leader?.name ?? null}

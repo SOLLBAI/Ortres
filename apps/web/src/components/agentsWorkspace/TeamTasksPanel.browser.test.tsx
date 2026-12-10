@@ -6,6 +6,8 @@ import { render } from "../../../test/render";
 import {
   DONE_COLLAPSE_THRESHOLD,
   TeamTasksPanel,
+  displayStatus,
+  isActiveTask,
   readCollapsedSections,
   writeCollapsedSections,
 } from "./TeamTasksPanel";
@@ -193,6 +195,78 @@ it("starts a large Done section collapsed and remembers expanding it", async () 
   await userEvent.click(doneHeader);
   await expect.element(doneHeader).toHaveAttribute("aria-expanded", "true");
   await expect.element(page.getByText("Done 0")).toBeVisible();
+});
+
+it("counts a held stopped run as Stopped, not Active", async () => {
+  const deputy = createAgent({ name: "1" });
+  const two = createAgent({ name: "2" });
+  const three = createAgent({ name: "3" });
+  const task = (id: string, agentId: string, title: string, status: WorkspaceTask["status"]) =>
+    ({
+      id,
+      agentId,
+      title,
+      status,
+      progress: 0,
+      startedAt: AT,
+      finishedAt: null,
+      result: "",
+      assignedBy: deputy.id,
+    }) satisfies WorkspaceTask;
+  const tasks = [
+    task("live1", two.id, "Live one", "running"),
+    task("live2", three.id, "Live two", "running"),
+    task("held1", two.id, "Held one", "running"),
+    task("held2", three.id, "Held two", "running"),
+    task("done1", two.id, "Done one", "completed"),
+  ];
+
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        teamId="team-active-count"
+        stoppedTaskIds={new Set(["held1", "held2"])}
+        tasks={tasks}
+        members={[deputy, two, three]}
+        deputyName="1"
+        onSendTask={vi.fn()}
+      />
+    </div>,
+  );
+
+  // Only the two live runs count as Active; the held ones show under Stopped.
+  await expect.element(page.getByRole("tab", { name: /Active 2/ })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Stopped" })).toBeVisible();
+  await expect.element(page.getByText("Held one")).toBeVisible();
+  await expect.element(page.getByText("Held two")).toBeVisible();
+  await expect.element(page.getByText("Live one")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
+  await expect.element(page.getByText("Live one")).toBeVisible();
+  await expect.element(page.getByText("Held one")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Stopped" })).not.toBeInTheDocument();
+});
+
+it("maps held running tasks to stopped for display and activity", () => {
+  const running: WorkspaceTask = {
+    id: "held",
+    agentId: "a",
+    title: "Held",
+    status: "running",
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: "m",
+  };
+  const stopped = new Set(["held"]);
+  expect(displayStatus(running, stopped)).toBe("stopped");
+  expect(isActiveTask(running, stopped)).toBe(false);
+  expect(displayStatus(running, new Set())).toBe("running");
+  expect(isActiveTask(running, new Set())).toBe(true);
+  const done: WorkspaceTask = { ...running, id: "done", status: "completed" };
+  expect(displayStatus(done, new Set(["done"]))).toBe("completed");
+  expect(isActiveTask(done, new Set(["done"]))).toBe(false);
 });
 
 it("stores collapsed sections per team and ignores junk", () => {
