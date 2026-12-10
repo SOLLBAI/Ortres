@@ -25,9 +25,9 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   DesktopHostControlMessage,
   type DesktopHostControlMessage as DesktopHostControlMessageValue,
-} from "@t3tools/contracts";
-import { isRunningDatabaseMigrations } from "@t3tools/shared/databaseMigrationLog";
-import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
+} from "@ortres/contracts";
+import { isRunningDatabaseMigrations } from "@ortres/shared/databaseMigrationLog";
+import { waitForHttpReady as waitForHttpReadyShared } from "@ortres/shared/httpReadiness";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopHostMonitor from "../hostMonitor/DesktopHostMonitor.ts";

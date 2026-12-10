@@ -3,7 +3,7 @@ import {
   type MilestoneFilter,
   type MilestoneId,
   milestoneMatches,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -7,7 +7,7 @@ import {
   type ModelSelection,
   type ProviderInteractionMode,
   type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 export const AGENT_PROFILE_ICON_MAX_LENGTH = 16;
 

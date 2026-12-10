@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { ProviderInstanceId, type ServerProviderModel } from "@t3tools/contracts";
-import * as InferenceGateway from "@t3tools/provider-core/server/inferenceGateway";
-import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import { ProviderInstanceId, type ServerProviderModel } from "@ortres/contracts";
+import * as InferenceGateway from "@ortres/provider-core/server/inferenceGateway";
+import type { McpProviderSessionConfig } from "@ortres/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

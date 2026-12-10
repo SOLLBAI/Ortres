@@ -1,4 +1,4 @@
-import type { MarketplaceItem } from "@t3tools/contracts";
+import type { MarketplaceItem } from "@ortres/contracts";
 
 /**
  * One row in a capability picker. `unavailable` marks an assignment whose marketplace item is

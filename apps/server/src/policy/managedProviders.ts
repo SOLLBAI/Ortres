@@ -14,18 +14,18 @@ import {
   resolveProviderInstanceEnabled,
   type RuntimeMode,
   type ServerSettings,
-} from "@t3tools/contracts";
-import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { cursorClient } from "@t3tools/provider-cursor/client";
-import { fxClient } from "@t3tools/provider-fx/client";
-import { grokClient } from "@t3tools/provider-grok/client";
-import { kiroClient } from "@t3tools/provider-kiro/client";
-import { museClient } from "@t3tools/provider-muse/client";
-import { noNameClient } from "@t3tools/provider-noname/client";
-import { ompClient } from "@t3tools/provider-omp/client";
-import { openCodeClient } from "@t3tools/provider-opencode/client";
-import { piClient } from "@t3tools/provider-pi/client";
-import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+} from "@ortres/contracts";
+import { acpRegistryClient } from "@ortres/provider-acp-registry/client";
+import { cursorClient } from "@ortres/provider-cursor/client";
+import { fxClient } from "@ortres/provider-fx/client";
+import { grokClient } from "@ortres/provider-grok/client";
+import { kiroClient } from "@ortres/provider-kiro/client";
+import { museClient } from "@ortres/provider-muse/client";
+import { noNameClient } from "@ortres/provider-noname/client";
+import { ompClient } from "@ortres/provider-omp/client";
+import { openCodeClient } from "@ortres/provider-opencode/client";
+import { piClient } from "@ortres/provider-pi/client";
+import type { ProviderClientDefinition } from "@ortres/provider-core/client";
 
 interface KnownDriver {
   readonly label: string;

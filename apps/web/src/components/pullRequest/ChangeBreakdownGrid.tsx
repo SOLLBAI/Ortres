@@ -1,5 +1,5 @@
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
+import { formatDiffCount } from "@ortres/client-runtime/diff-count";
+import type { PullRequestChangeBreakdown } from "@ortres/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 
 const KIND_LABELS = {

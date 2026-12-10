@@ -114,6 +114,12 @@ export interface WorkspaceGroup {
   readonly decidePolicy?: DeputyDecisionPolicy;
   /** Seconds the team waits after your last message before sending; 0 sends right away. */
   readonly replyDelaySeconds?: number;
+  /**
+   * Seconds the manager waits after a member's reply, while others still work, so replies that
+   * come in close together wake it once; 0 wakes it on every reply. Apart from replyDelaySeconds,
+   * which only batches the user's own messages.
+   */
+  readonly managerWakeDelaySeconds?: number;
   /** How many rounds of hand-offs one user message may start (the team's round limit). */
   readonly handoffLimit?: number;
   /** A member that stops before finishing hands its work so far to the manager. */
@@ -167,6 +173,12 @@ export interface WorkspaceTask {
    * status count for the original too, so a finished take-over is not reported as a failure.
    */
   readonly supersedes?: string;
+  /**
+   * A manager's take-over of a stopped member's task. The manager only hands the work on, so this
+   * task finishing does not finish the original: the task it hands on (which supersedes this one)
+   * has to.
+   */
+  readonly takeover?: boolean;
   /** Tasks that must finish first (set by a manager's task plan). */
   readonly dependsOn?: ReadonlyArray<string>;
   /** What the manager expects back from this task. */

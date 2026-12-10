@@ -2,7 +2,7 @@ import {
   CLINE_THINKING_OPTION_ID,
   ProviderInstanceId,
   type ModelSelection,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
 import { clineThinkingForSelection } from "./adapter.ts";

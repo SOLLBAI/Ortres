@@ -6,7 +6,7 @@ import type {
   ServerProviderUsageWindow,
   ThreadId,
   UsageLimitSourceSnapshots,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
@@ -15,15 +15,15 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
-} from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+} from "@ortres/shared/usageLimits";
+import { formatDuration, limitsNotice } from "@ortres/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
-import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type { ContextWindowSnapshot } from "@ortres/client-runtime/state/context-window";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import {
   formatLastInferenceRequest,
@@ -31,7 +31,7 @@ import {
   formatLastRequestServer,
   inferenceServerSnapshotName,
   lastRequestObservations,
-} from "@t3tools/client-runtime/state/inference-presentation";
+} from "@ortres/client-runtime/state/inference-presentation";
 import { hasInferenceServersAtom, threadInferenceRequestAtom } from "../../state/inference";
 import { serverEnvironment } from "../../state/server";
 import { cn } from "../../lib/utils";

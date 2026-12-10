@@ -99,22 +99,19 @@ export function SegmentedTabs<T extends string>({
   value,
   onChange,
   className,
-  stretch = true,
 }: {
   tabs: ReadonlyArray<{ id: T; label: ReactNode; badge?: ReactNode }>;
   value: T;
   onChange: (value: T) => void;
   className?: string;
-  /**
-   * Split the width evenly (default). With `false` each tab sizes to its label and badge, so a
-   * label next to a badge is never cut to an ellipsis on a narrow bar.
-   */
-  stretch?: boolean;
 }) {
   return (
     <div
       role="tablist"
-      className={cn("flex items-center gap-0.5 rounded-lg bg-muted/60 p-0.5", className)}
+      className={cn(
+        "@container/segmented-tabs flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/60 p-0.5",
+        className,
+      )}
     >
       {tabs.map((tab) => (
         <button
@@ -123,17 +120,16 @@ export function SegmentedTabs<T extends string>({
           type="button"
           aria-selected={value === tab.id}
           className={cn(
-            "flex items-center justify-center gap-1.5 rounded-md py-1 text-3xs font-medium transition-colors",
-            stretch ? "min-w-0 flex-1 px-2" : "shrink-0 px-2.5",
+            "flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 whitespace-nowrap text-3xs font-medium transition-colors",
             value === tab.id
               ? "bg-background text-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground",
           )}
           onClick={() => onChange(tab.id)}
         >
-          <span className={stretch ? "truncate" : "whitespace-nowrap"}>{tab.label}</span>
+          <span className="whitespace-nowrap">{tab.label}</span>
           {tab.badge === undefined ? null : (
-            <span className="rounded-full bg-muted px-1.5 text-4xs text-muted-foreground">
+            <span className="rounded-full bg-muted px-1.5 text-4xs text-muted-foreground @max-[340px]/segmented-tabs:hidden">
               {tab.badge}
             </span>
           )}
