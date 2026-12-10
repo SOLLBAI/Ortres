@@ -2,6 +2,7 @@ import { purgeDeletedGroups } from "./teamDeletion";
 import type { AgentsWorkspaceState } from "./types";
 import { normalizeWorkspaceState, parseWorkspaceState, seedWorkspace } from "./workspaceData";
 
+const STORAGE_PREFIX = "ortres.agents-workspace.v1";
 const LEGACY_STORAGE_PREFIX = "nexus.agents-workspace.v1";
 const DB_NAME = "ortres-agents-workspace";
 const DB_VERSION = 1;
@@ -19,6 +20,11 @@ export function legacyStorageKey(projectId: string): string {
 }
 
 function pendingKey(projectId: string): string {
+  return `${STORAGE_PREFIX}:${projectId}:pending`;
+}
+
+/** The pending flag as builds before the Ortres rename named it; read as a fallback, then dropped. */
+function legacyPendingKey(projectId: string): string {
   return `${legacyStorageKey(projectId)}:pending`;
 }
 
@@ -193,6 +199,7 @@ export function createWorkspaceLocalStore(options: {
     written.delete(projectId);
     try {
       storage()?.removeItem(pendingKey(projectId));
+      storage()?.removeItem(legacyPendingKey(projectId));
     } catch {
       // In-memory state stays usable.
     }
@@ -210,7 +217,11 @@ export function createWorkspaceLocalStore(options: {
 
   const readPending = (projectId: string): boolean => {
     try {
-      return storage()?.getItem(pendingKey(projectId)) === "1";
+      const flags = storage();
+      return (
+        flags?.getItem(pendingKey(projectId)) === "1" ||
+        flags?.getItem(legacyPendingKey(projectId)) === "1"
+      );
     } catch {
       return false;
     }
@@ -277,6 +288,8 @@ export function createWorkspaceLocalStore(options: {
       if (flags === null) return;
       if (pending) flags.setItem(pendingKey(projectId), "1");
       else flags.removeItem(pendingKey(projectId));
+      // The old name is only read as a fallback; once this build has written, it goes.
+      flags.removeItem(legacyPendingKey(projectId));
     } catch {
       // A full quota must not take the workspace down; in-memory state stays usable.
     }

@@ -78,8 +78,11 @@ export function isActiveTask(task: WorkspaceTask, stoppedTaskIds: ReadonlySet<st
 /** Above this many done tasks the section starts collapsed, so live work stays on screen. */
 export const DONE_COLLAPSE_THRESHOLD = 20;
 
-const storageKeyFor = (teamId: string | null) =>
-  teamId === null ? "nexus.team-tasks.sections" : `nexus.team-tasks.sections:${teamId}`;
+const sectionsKey = (prefix: string, teamId: string | null) =>
+  teamId === null ? `${prefix}.team-tasks.sections` : `${prefix}.team-tasks.sections:${teamId}`;
+const storageKeyFor = (teamId: string | null) => sectionsKey("ortres", teamId);
+/** Where builds before the Ortres rename kept the choice; read once when the new key is empty. */
+const legacyStorageKeyFor = (teamId: string | null) => sectionsKey("nexus", teamId);
 
 /** Which status sections the user collapsed, per team; an absent status counts as open. */
 export function readCollapsedSections(
@@ -88,7 +91,8 @@ export function readCollapsedSections(
 ): ReadonlySet<Status> {
   if (storage === null) return new Set();
   try {
-    const raw = storage.getItem(storageKeyFor(teamId));
+    const raw =
+      storage.getItem(storageKeyFor(teamId)) ?? storage.getItem(legacyStorageKeyFor(teamId));
     if (raw === null) return new Set();
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();

@@ -333,7 +333,7 @@ async function testIntegration(item: MarketplaceItem, token: string): Promise<In
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${token}`,
-          "User-Agent": "Nexus-Marketplace",
+          "User-Agent": "Ortres-Marketplace",
           "X-GitHub-Api-Version": "2022-11-28",
         },
       });
@@ -589,7 +589,7 @@ async function runStdioHandshake(
       params: {
         protocolVersion: "2024-11-05",
         capabilities: {},
-        clientInfo: { name: "nexus-marketplace", version: "1.0.0" },
+        clientInfo: { name: "ortres-marketplace", version: "1.0.0" },
       },
     });
   });
@@ -633,7 +633,7 @@ async function runHttpHandshake(
         params: {
           protocolVersion: "2024-11-05",
           capabilities: {},
-          clientInfo: { name: "nexus-marketplace", version: "1.0.0" },
+          clientInfo: { name: "ortres-marketplace", version: "1.0.0" },
         },
       }),
     },

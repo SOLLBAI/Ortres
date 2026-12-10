@@ -24,7 +24,7 @@ const skillCompatibility = {
 
 const agentCompatibility = {
   platforms: [...DESKTOP_PLATFORMS],
-  harnesses: ["Nexus agents"],
+  harnesses: ["Ortres agents"],
   notes: null,
 } as const;
 
@@ -319,7 +319,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     name: "GitHub",
     summary: "Repositories, issues, pull requests, and account identity.",
     description:
-      "Connect a GitHub account with a personal access token. Nexus can use the account for repository discovery, pull requests, issues, and authenticated GitHub API calls.",
+      "Connect a GitHub account with a personal access token. Ortres can use the account for repository discovery, pull requests, issues, and authenticated GitHub API calls.",
     icon: "github",
     accent: "#8b949e",
     publisher: "GitHub",
@@ -331,7 +331,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     capabilities: ["Repositories", "Issues", "Pull requests", "User identity"],
     compatibility: {
       platforms: [...DESKTOP_PLATFORMS],
-      harnesses: ["Nexus integrations"],
+      harnesses: ["Ortres integrations"],
       notes: "Token scopes determine which repositories and actions are available.",
     },
     permissions: [
@@ -354,7 +354,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
         tokenCredential(
           "token",
           "Personal access token",
-          "A fine-grained or classic token. Nexus verifies it with GitHub before saving.",
+          "A fine-grained or classic token. Ortres verifies it with GitHub before saving.",
           "github_pat_…",
         ),
       ],
@@ -369,7 +369,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     name: "GitLab",
     summary: "Projects, merge requests, issues, and account identity.",
     description:
-      "Connect GitLab with a personal or project access token. Nexus verifies the token with the GitLab API before storing the connection.",
+      "Connect GitLab with a personal or project access token. Ortres verifies the token with the GitLab API before storing the connection.",
     icon: "gitlab",
     accent: "#fc6d26",
     publisher: "GitLab",
@@ -381,7 +381,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     capabilities: ["Projects", "Merge requests", "Issues", "User identity"],
     compatibility: {
       platforms: [...DESKTOP_PLATFORMS],
-      harnesses: ["Nexus integrations"],
+      harnesses: ["Ortres integrations"],
       notes: "GitLab.com is the initial host; the token's scopes determine access.",
     },
     permissions: [
@@ -418,7 +418,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     name: "Slack",
     summary: "Workspace identity, channels, and bot messaging.",
     description:
-      "Connect a Slack app with a bot token. Nexus verifies the workspace and bot identity through Slack's auth.test endpoint.",
+      "Connect a Slack app with a bot token. Ortres verifies the workspace and bot identity through Slack's auth.test endpoint.",
     icon: "slack",
     accent: "#36c5f0",
     publisher: "Slack",
@@ -430,8 +430,8 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     capabilities: ["Workspace identity", "Channels", "Bot messaging"],
     compatibility: {
       platforms: [...DESKTOP_PLATFORMS],
-      harnesses: ["Nexus integrations"],
-      notes: "Scopes are granted on the Slack app, not widened by Nexus.",
+      harnesses: ["Ortres integrations"],
+      notes: "Scopes are granted on the Slack app, not widened by Ortres.",
     },
     permissions: [
       {
@@ -462,7 +462,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     name: "Discord",
     summary: "Bot identity and server access.",
     description:
-      "Connect a Discord bot token. Nexus verifies the bot account through the Discord API before saving the connection.",
+      "Connect a Discord bot token. Ortres verifies the bot account through the Discord API before saving the connection.",
     icon: "discord",
     accent: "#5865f2",
     publisher: "Discord",
@@ -474,7 +474,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     capabilities: ["Bot identity", "Servers", "Channels"],
     compatibility: {
       platforms: [...DESKTOP_PLATFORMS],
-      harnesses: ["Nexus integrations"],
+      harnesses: ["Ortres integrations"],
       notes: "The bot must already be invited to a server for server-level actions.",
     },
     permissions: [
@@ -511,7 +511,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     name: "Telegram",
     summary: "Bot identity and chat automation.",
     description:
-      "Connect a Telegram bot token. Nexus calls getMe to verify the bot before storing the credential.",
+      "Connect a Telegram bot token. Ortres calls getMe to verify the bot before storing the credential.",
     icon: "send",
     accent: "#2aabee",
     publisher: "Telegram",
@@ -523,7 +523,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     capabilities: ["Bot identity", "Messages", "Chats"],
     compatibility: {
       platforms: [...DESKTOP_PLATFORMS],
-      harnesses: ["Nexus integrations"],
+      harnesses: ["Ortres integrations"],
       notes: "A bot can only act in chats where it has been added.",
     },
     permissions: [
@@ -572,7 +572,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     capabilities: ["Pages", "Databases", "Search"],
     compatibility: {
       platforms: [...DESKTOP_PLATFORMS],
-      harnesses: ["Nexus integrations"],
+      harnesses: ["Ortres integrations"],
       notes: "Each page or database must be shared with the integration in Notion.",
     },
     permissions: [
@@ -609,7 +609,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     name: "Linear",
     summary: "Issues, projects, cycles, and team identity.",
     description:
-      "Connect Linear with a personal API key. Nexus verifies the key against Linear's GraphQL viewer query.",
+      "Connect Linear with a personal API key. Ortres verifies the key against Linear's GraphQL viewer query.",
     icon: "layers",
     accent: "#5e6ad2",
     publisher: "Linear",
@@ -621,7 +621,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
     capabilities: ["Issues", "Projects", "Teams", "Viewer identity"],
     compatibility: {
       platforms: [...DESKTOP_PLATFORMS],
-      harnesses: ["Nexus integrations"],
+      harnesses: ["Ortres integrations"],
       notes: "The API key inherits the workspace permissions of its owner.",
     },
     permissions: [
@@ -826,7 +826,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "A disciplined review workflow that traces behavior beyond the diff, verifies findings against source, and reports severity with evidence.",
     icon: "scan-search",
     accent: "#f97316",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -857,7 +857,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "A frontend workflow covering state completeness, existing primitives, interaction quality, responsive layout, and real-client verification.",
     icon: "panels-top-left",
     accent: "#38bdf8",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -888,7 +888,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "A debugging workflow for narrowing a failure to its boundary, adding a failing test, and avoiding timing-based test repairs.",
     icon: "bug",
     accent: "#4ade80",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -919,7 +919,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "A documentation workflow that identifies the reader, verifies commands and paths, and keeps pages current instead of layering revisions.",
     icon: "file-text",
     accent: "#94a3b8",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -951,7 +951,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "A frontend specialist that reuses the design system, covers every UI state, and validates the rendered result on desktop and mobile.",
     icon: "panels-top-left",
     accent: "#38bdf8",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -980,7 +980,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "A backend specialist that keeps orchestration pure, isolates external complexity, and proves success, failure, and recovery paths with service tests.",
     icon: "server",
     accent: "#a78bfa",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -1009,7 +1009,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "An architect that identifies the real constraint, chooses the smallest sufficient model, and documents rejected alternatives, migration, and rollback.",
     icon: "network",
     accent: "#fbbf24",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -1038,7 +1038,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "A quality specialist that builds a test matrix across primary, reverse, permission, responsive, and recovery states and reports defects with reproducible evidence.",
     icon: "badge-check",
     accent: "#4ade80",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -1068,7 +1068,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "A security specialist that verifies authentication, authorization, secret handling, injection, command execution, and network exposure against the source.",
     icon: "shield-check",
     accent: "#fb7185",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -1097,7 +1097,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "An operations specialist that inspects the actual scripts and hosting model before proposing a reproducible release flow, secret plan, and rollback.",
     icon: "workflow",
     accent: "#2dd4bf",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
@@ -1126,7 +1126,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
       "A product specialist that defines the user problem, explicit non-goals, observable acceptance criteria, dependencies, and measurable success signals.",
     icon: "clipboard-list",
     accent: "#f472b6",
-    publisher: "Nexus",
+    publisher: "Ortres",
     version: "1.0.0",
     sourceUrl: null,
     repositoryUrl: null,
