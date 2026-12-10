@@ -405,6 +405,81 @@ it.layer(layer)("TaskService parent links", (it) => {
     }),
   );
 
+  it.effect("addUpdate stores the agent's message alongside a status change", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const part = yield* tasks.create({ projectId, title: "Review me" });
+      const result = yield* tasks.addUpdate({
+        id: part.task.id,
+        kind: "progress",
+        message: "Tests pass, PR opened",
+        status: "in_review",
+        actor: { type: "agent" },
+      });
+      assert.strictEqual(result.task.status, "in_review");
+      const agentUpdate = result.task.updates.find((u) => u.message === "Tests pass, PR opened");
+      assert.isDefined(agentUpdate);
+      assert.strictEqual(agentUpdate?.kind, "progress");
+    }),
+  );
+
+  it.effect("addUpdate with a refused status writes nothing", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      // A part awaiting confirmation it never got: done is refused.
+      const item = yield* tasks.create({
+        projectId,
+        title: "Cannot finish yet",
+        requiresConfirmation: true,
+      });
+
+      const error = yield* Effect.flip(
+        tasks.addUpdate({
+          id: item.task.id,
+          kind: "progress",
+          message: "Trying to finish",
+          status: "done",
+          needsUser: true,
+          artifact: { label: "PR", url: "https://example.com/pr/1" },
+          actor: { type: "agent" },
+        }),
+      );
+      assert.instanceOf(error, TaskError);
+      assert.match(error.message, /waiting for the user to confirm/);
+
+      const after = yield* tasks.detail({ id: item.task.id });
+      assert.strictEqual(after.task.status, "todo");
+      assert.isUndefined(after.task.needsUser);
+      assert.deepStrictEqual(after.task.artifacts, []);
+      assert.isFalse(after.task.updates.some((u) => u.message === "Trying to finish"));
+    }),
+  );
+
+  it.effect("addUpdate blocked uses the message as the blocked reason", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const part = yield* tasks.create({ projectId, title: "Waiting on a key" });
+      const result = yield* tasks.addUpdate({
+        id: part.task.id,
+        kind: "blocker",
+        message: "Need an API key",
+        status: "blocked",
+        actor: { type: "agent" },
+      });
+      assert.strictEqual(result.task.status, "blocked");
+      assert.strictEqual(result.task.blockedReason, "Need an API key");
+      const agentUpdate = result.task.updates.find((u) => u.message === "Need an API key");
+      assert.isDefined(agentUpdate);
+      assert.strictEqual(agentUpdate?.kind, "blocker");
+    }),
+  );
+
   it.effect("a part with a user decision flags its parent until it finishes", () =>
     Effect.gen(function* () {
       yield* runMigrations();
