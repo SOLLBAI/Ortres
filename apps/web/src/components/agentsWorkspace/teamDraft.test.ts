@@ -250,11 +250,12 @@ describe("member names", () => {
 
   it("keeps two quick adds from landing on one name in buildMembersForTeam", () => {
     const entries = [harness("Kilo Code 4", 0), harness("Kilo Code 4", 1)];
-    const built = buildMembersForTeam(entries, [], null, [
-      "Kilo Code 1",
-      "Kilo Code 2",
-      "Kilo Code 3",
-    ]);
+    const built = buildMembersForTeam(
+      entries,
+      [],
+      null,
+      ["Kilo Code 1", "Kilo Code 2", "Kilo Code 3"],
+    );
     expect(built.map((agent) => agent.name)).toEqual(["Kilo Code 4", "Kilo Code 4 2"]);
   });
 });

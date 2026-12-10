@@ -1,11 +1,6 @@
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import { threadRuntimeIsActive } from "@ortres/client-runtime/state/models";
-import type {
-  ContextMenuItem,
-  ContextMenuSource,
-  EnvironmentId,
-  ThreadId,
-} from "@ortres/contracts";
+import type { ContextMenuItem, ContextMenuSource, EnvironmentId, ThreadId } from "@ortres/contracts";
 import { useGT } from "gt-react";
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useState } from "react";
