@@ -457,18 +457,17 @@ export const layer = Layer.effect(
     }, dieUnlessRefused);
 
     /**
-     * The shared write path. Re-checks the lifecycle rules that must hold for
-     * every status change, whoever asked for it.
+     * Validates a status entry against the row and returns the column values
+     * the change writes, without writing anything, so a refused entry leaves
+     * no partial write behind.
      */
-    const persistStatus = Effect.fn("TaskService.persistStatus")(function* (
+    const statusChangeFor = Effect.fn("TaskService.statusChangeFor")(function* (
+      row: TaskRow,
       id: TaskId,
       status: TaskStatus,
       actor: TaskActor,
       options: { readonly blockedReason?: string; readonly progress?: number },
     ) {
-      const row = yield* findRow(id);
-      if (row === null) return yield* taskError("That task no longer exists.", id);
-
       const rollup = status === "done" ? yield* readRollupOf(row) : undefined;
       yield* checkStatusEntry(id, status, actor, {
         ...(options.blockedReason === undefined ? {} : { blockedReason: options.blockedReason }),
@@ -479,21 +478,38 @@ export const layer = Layer.effect(
       });
 
       const timestamp = yield* nowIso;
-      const startedAt =
-        status === "in_progress" && row.started_at === null ? timestamp : row.started_at;
-      // Only a transition into a terminal state dates it; moving back clears it.
-      const completedAt = status === "done" || status === "cancelled" ? timestamp : null;
-      // Leaving Done reopens the decision: the user has to confirm the finished work again.
-      const confirmedAt = row.status === "done" && status !== "done" ? null : row.confirmed_at;
+      return {
+        status,
+        blockedReason: status === "blocked" ? (options.blockedReason ?? row.blocked_reason) : null,
+        progress: status === "done" ? 100 : (options.progress ?? row.progress),
+        startedAt: status === "in_progress" && row.started_at === null ? timestamp : row.started_at,
+        // Only a transition into a terminal state dates it; moving back clears it.
+        completedAt: status === "done" || status === "cancelled" ? timestamp : null,
+        // Leaving Done reopens the decision: the user has to confirm the finished work again.
+        confirmedAt: row.status === "done" && status !== "done" ? null : row.confirmed_at,
+        timestamp,
+      };
+    }, dieUnlessRefused);
+
+    const persistStatus = Effect.fn("TaskService.persistStatus")(function* (
+      id: TaskId,
+      status: TaskStatus,
+      actor: TaskActor,
+      options: { readonly blockedReason?: string; readonly progress?: number },
+    ) {
+      const row = yield* findRow(id);
+      if (row === null) return yield* taskError("That task no longer exists.", id);
+
+      const change = yield* statusChangeFor(row, id, status, actor, options);
 
       yield* sql`UPDATE agent_tasks SET
-          status = ${status},
-          blocked_reason = ${status === "blocked" ? (options.blockedReason ?? row.blocked_reason) : null},
-          progress = ${status === "done" ? 100 : (options.progress ?? row.progress)},
-          started_at = ${startedAt},
-          completed_at = ${completedAt},
-          confirmed_at = ${confirmedAt},
-          updated_at = ${timestamp},
+          status = ${change.status},
+          blocked_reason = ${change.blockedReason},
+          progress = ${change.progress},
+          started_at = ${change.startedAt},
+          completed_at = ${change.completedAt},
+          confirmed_at = ${change.confirmedAt},
+          updated_at = ${change.timestamp},
           updated_by_json = ${encodeJson(actor)}
         WHERE task_id = ${id}`;
 
@@ -838,48 +854,66 @@ export const layer = Layer.effect(
       if (row === null) return yield* taskError("That task no longer exists.", input.id);
       const actor: TaskActor = input.actor ?? { type: "agent" };
 
-      if (input.needsUser !== undefined) {
+      // Validate the status before anything is written, so a refused call
+      // leaves no partial write. A blocker's message doubles as its reason
+      // when none is stored yet.
+      const change =
+        input.status === undefined
+          ? undefined
+          : yield* statusChangeFor(row, input.id, input.status, actor, {
+              ...(input.status === "blocked"
+                ? { blockedReason: row.blocked_reason || input.message }
+                : {}),
+              ...(input.progress === undefined ? {} : { progress: input.progress }),
+            });
+
+      const artifacts =
+        input.artifact === undefined
+          ? undefined
+          : [
+              ...fromJson(
+                decodeArtifactsJson,
+                row.artifacts_json,
+                [] as ReadonlyArray<TaskArtifact>,
+              ),
+              input.artifact,
+            ];
+      const progress = change?.progress ?? input.progress;
+
+      // One UPDATE carries the flag, the artifact, the progress, and the
+      // status columns together, so the whole call lands or none of it does.
+      if (
+        input.needsUser !== undefined ||
+        artifacts !== undefined ||
+        input.progress !== undefined ||
+        change !== undefined
+      ) {
         yield* sql`UPDATE agent_tasks SET
-          needs_user = ${input.needsUser ? 1 : 0},
-          updated_at = ${yield* nowIso},
+          needs_user = ${input.needsUser === undefined ? row.needs_user : input.needsUser ? 1 : 0},
+          artifacts_json = ${artifacts === undefined ? row.artifacts_json : encodeJson(artifacts)},
+          progress = ${progress ?? row.progress},
+          ${
+            change === undefined
+              ? sql``
+              : sql`
+          status = ${change.status},
+          blocked_reason = ${change.blockedReason},
+          started_at = ${change.startedAt},
+          completed_at = ${change.completedAt},
+          confirmed_at = ${change.confirmedAt},`
+          }
+          updated_at = ${change?.timestamp ?? (yield* nowIso)},
           updated_by_json = ${encodeJson(actor)}
         WHERE task_id = ${input.id}`;
-      }
-
-      if (input.artifact !== undefined) {
-        const artifacts = fromJson(
-          decodeArtifactsJson,
-          row.artifacts_json,
-          [] as ReadonlyArray<TaskArtifact>,
-        );
-        yield* sql`UPDATE agent_tasks SET
-          artifacts_json = ${encodeJson([...artifacts, input.artifact])},
-          updated_at = ${yield* nowIso},
-          updated_by_json = ${encodeJson(actor)}
-        WHERE task_id = ${input.id}`;
-      }
-
-      // An agent may carry a status with its update, which still runs the
-      // lifecycle checks rather than trusting the caller.
-      if (input.status !== undefined) {
-        return yield* persistStatus(input.id, input.status, actor, {
-          ...(row.blocked_reason === null ? {} : { blockedReason: row.blocked_reason }),
-          ...(input.progress === undefined ? {} : { progress: input.progress }),
-        });
       }
 
       yield* recordUpdate(input.id, {
         kind: input.kind,
         message: input.message,
         actor,
+        ...(change === undefined ? {} : { status: change.status }),
         ...(input.progress === undefined ? {} : { progress: input.progress }),
       });
-
-      if (input.progress !== undefined) {
-        yield* sql`UPDATE agent_tasks SET
-          progress = ${input.progress}, updated_at = ${yield* nowIso}, updated_by_json = ${encodeJson(actor)}
-        WHERE task_id = ${input.id}`;
-      }
 
       const task = yield* requireTask(input.id);
       yield* notifyChanged;
