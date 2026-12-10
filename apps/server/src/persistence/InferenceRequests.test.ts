@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { InferenceServerId, RunId, ThreadId } from "@t3tools/contracts";
+import { InferenceServerId, RunId, ThreadId } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";

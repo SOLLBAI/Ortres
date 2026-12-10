@@ -1,5 +1,5 @@
-import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@t3tools/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import type { ResolvedKeybindingsConfig, ScopedThreadRef } from "@ortres/contracts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@ortres/shared/keybindings";
 import {
   createMemoryHistory,
   createRootRoute,

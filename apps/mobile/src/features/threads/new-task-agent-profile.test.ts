@@ -1,4 +1,4 @@
-import type { AgentProfile, AgentProfileId } from "@t3tools/contracts";
+import type { AgentProfile, AgentProfileId } from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveNewTaskAgentProfilePicker } from "./new-task-agent-profile";

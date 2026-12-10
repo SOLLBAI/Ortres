@@ -10,8 +10,8 @@ import {
   type TeamBriefTodo,
   type TeamEdgeKind,
   type TeamMemberStatus,
-} from "@t3tools/shared/teamPlanning";
-import { memberHasWorkOut, sameTeamWork } from "@t3tools/shared/teamWork";
+} from "@ortres/shared/teamPlanning";
+import { memberHasWorkOut, sameTeamWork } from "@ortres/shared/teamWork";
 import {
   delegationManagers,
   layoutWorkflowNodes,
@@ -21,7 +21,7 @@ import {
   workflowToMermaid,
   type WorkflowEdgeCondition,
   type WorkflowEdgeKind,
-} from "@t3tools/shared/teamWorkflow";
+} from "@ortres/shared/teamWorkflow";
 
 export interface TeamDocumentAgent {
   readonly id: string;
@@ -761,10 +761,13 @@ const workHeadline = (task: string) => {
 /**
  * Why these hand-offs give work a member already runs, or the same work twice, or null when none
  * do. A held run (interrupted, waiting for Continue) does not count: handing it on is a take-over.
+ * Neither does the caller's own run: a manager's take-over turn carries the stopped member's task,
+ * and handing that work on is what the turn is for.
  */
 export function handoffDuplicateRefusal(
   doc: TeamDocument,
   group: TeamDocumentGroup,
+  callerAgentId: string,
   tasks: ReadonlyArray<{ readonly to: string; readonly task: string }>,
 ): string | null {
   const twice = tasks.find((entry, index) =>
@@ -785,6 +788,7 @@ export function handoffDuplicateRefusal(
         request.status === "running" &&
         request.interrupted === undefined &&
         typeof request.agentId === "string" &&
+        request.agentId !== callerAgentId &&
         members.has(request.agentId) &&
         handoffName(members.get(request.agentId)!.name) !== handoffName(entry.to) &&
         typeof request.text === "string" &&

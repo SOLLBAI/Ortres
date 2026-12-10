@@ -1,1 +1,1 @@
-export { TEAM_SESSION_THREAD_TAG } from "@t3tools/contracts";
+export { TEAM_SESSION_THREAD_TAG } from "@ortres/contracts";

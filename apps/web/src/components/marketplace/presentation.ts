@@ -2,7 +2,7 @@ import type {
   MarketplaceCategory,
   MarketplaceInstallation,
   MarketplaceItem,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 import { msg } from "gt-react";
 import { MARKETPLACE_CATEGORY_LABELS } from "./marketplace.logic";

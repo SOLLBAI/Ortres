@@ -1,5 +1,5 @@
-import type { AgentProfile, ContextMenuItem } from "@t3tools/contracts";
-import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import type { AgentProfile, ContextMenuItem } from "@ortres/contracts";
+import type { SnoozePreset } from "@ortres/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";

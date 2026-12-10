@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@ortres/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

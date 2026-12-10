@@ -1,4 +1,4 @@
-import { InferenceServerId } from "@t3tools/contracts";
+import { InferenceServerId } from "@ortres/contracts";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 

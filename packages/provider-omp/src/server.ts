@@ -1,11 +1,11 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@ortres/contracts";
 import {
   createPiAdapterV2Driver,
   createPiDriver,
   type PiAdapterV2DriverEnv,
   type PiDriverEnv,
   type PiFlavor,
-} from "@t3tools/provider-pi/server";
+} from "@ortres/provider-pi/server";
 import * as Schema from "effect/Schema";
 
 import { OmpSettings } from "./settings.ts";

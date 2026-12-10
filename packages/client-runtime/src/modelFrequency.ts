@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@ortres/contracts";
 
 /** The most models a picker's pinned "Frequently used" section shows. */
 const FREQUENT_MODEL_LIMIT = 5;

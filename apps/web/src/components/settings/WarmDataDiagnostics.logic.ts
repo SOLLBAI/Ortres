@@ -1,4 +1,4 @@
-import type { WarmAtomEntry } from "@t3tools/client-runtime/state/atom-retention";
+import type { WarmAtomEntry } from "@ortres/client-runtime/state/atom-retention";
 
 export interface WarmAtomGroup {
   readonly kind: string;

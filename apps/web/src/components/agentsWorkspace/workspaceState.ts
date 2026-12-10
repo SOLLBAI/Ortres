@@ -1,7 +1,7 @@
 import {
   type AtomCommandResult,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@ortres/client-runtime/state/runtime";
 
 import { enforceTeamManagers } from "./teamManager";
 import { isGroupDeleted, isGroupDeletionExpired } from "./teamDeletion";

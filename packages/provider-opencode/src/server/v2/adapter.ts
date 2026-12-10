@@ -42,7 +42,7 @@ import {
   type ProviderInstanceId,
   type RunId,
   type RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -60,50 +60,50 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import * as InferenceGateway from "@t3tools/provider-core/server/inferenceGateway";
-import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as InferenceGateway from "@ortres/provider-core/server/inferenceGateway";
+import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { t3McpServerName } from "../mcpServerName.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { trustedAppContextInstructions } from "@t3tools/provider-core/server/appContext";
-import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
-import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import * as McpProviderSessions from "@ortres/provider-core/server/McpProviderSessions";
+import { buildRuntimeInstructions } from "@ortres/provider-core/server/runtimeInstructions";
+import { trustedAppContextInstructions } from "@ortres/provider-core/server/appContext";
+import { t3OrchestrationSystemPrompt } from "@ortres/provider-core/server/orchestrationInstructions";
+import { SKILL_MENTION_PATTERN } from "@ortres/shared/composerInlineTokens";
+import { HTML_RENDER_TOOL_NAME } from "@ortres/shared/htmlRender";
 import {
   htmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
   sentMessageFromToolItem,
-} from "@t3tools/shared/toolOutput";
-import { compareSemverVersions } from "@t3tools/shared/semver";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { causeErrorTag } from "@t3tools/shared/errorTag";
+} from "@ortres/shared/toolOutput";
+import { compareSemverVersions } from "@ortres/shared/semver";
+import * as KeyedLock from "@ortres/shared/KeyedLock";
+import { modelSelectionsEqual } from "@ortres/shared/model";
+import { causeErrorTag } from "@ortres/shared/errorTag";
 
 import {
   isProviderNativeImageAttachment,
   providerMessageTextWithAttachmentPaths,
-} from "@t3tools/provider-core/server/attachmentPrompt";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+} from "@ortres/provider-core/server/attachmentPrompt";
+import * as IdAllocator from "@ortres/provider-core/server/IdAllocator";
 import {
   backgroundWorkNotification,
   type BackgroundWorkReport,
-} from "@t3tools/provider-core/server/notification";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+} from "@ortres/provider-core/server/notification";
+import * as ProviderContinuationRequests from "@ortres/provider-core/server/ProviderContinuationRequests";
 import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
-} from "@t3tools/provider-core/server/failure";
+} from "@ortres/provider-core/server/failure";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
-} from "@t3tools/provider-core/server/subagentProjection";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
+} from "@ortres/provider-core/server/subagentProjection";
+import * as ProviderAdapter from "@ortres/provider-core/server/ProviderAdapter";
+import { turnScopedSelectionTransition } from "@ortres/provider-core/server/selectionTransition";
 import { OPENCODE_PROVIDER, openCodePermissionRequestKind } from "../adapter.ts";
 import {
   openCodeCodeModeHtmlRenders,
@@ -1844,7 +1844,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const syncRoster = Effect.fnUntraced(function* (state: ThreadState) {
-      const roster: Array<import("@t3tools/contracts").OrchestrationV2PendingBackgroundTask> =
+      const roster: Array<import("@ortres/contracts").OrchestrationV2PendingBackgroundTask> =
         runningCalls(state)
           .filter((call) => call.background)
           .map((call) => ({

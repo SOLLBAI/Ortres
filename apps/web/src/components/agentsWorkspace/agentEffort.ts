@@ -2,8 +2,8 @@ import type {
   ProviderOptionDescriptor,
   ProviderOptionSelections,
   ServerProvider,
-} from "@t3tools/contracts";
-import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
+} from "@ortres/contracts";
+import { isReasoningSelect } from "@ortres/client-runtime/model-traits";
 
 import { getProviderModelCapabilities } from "~/providerModels";
 
