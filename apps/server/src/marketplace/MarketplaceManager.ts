@@ -195,11 +195,6 @@ async function readJsonFile(path: string): Promise<JsonFileRead> {
   }
 }
 
-async function readJson(path: string): Promise<unknown> {
-  const result = await readJsonFile(path);
-  return result.kind === "ok" ? result.value : null;
-}
-
 async function pathExists(path: string): Promise<boolean> {
   try {
     await NodeFSP.access(path);
@@ -805,9 +800,17 @@ const make = (options: ManagerOptions = {}) =>
       }).pipe(Effect.catch(() => Effect.void));
 
     const readMcpConfig = async (): Promise<Record<string, unknown>> => {
-      const parsed = await readJson(mcpConfigPath);
+      const result = await readJsonFile(mcpConfigPath);
+      if (result.kind === "missing") return { mcpServers: {} };
+      if (result.kind === "invalid") {
+        // A hand-edited syntax error must not read as an empty library that the next write replaces.
+        throw new Error(
+          `The library's mcp.json is unreadable and will not be overwritten: ${bounded(result.reason)}`,
+        );
+      }
+      const parsed = result.value;
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { mcpServers: {} };
+        throw new Error("The library's mcp.json is malformed and will not be overwritten.");
       }
       const record = parsed as Record<string, unknown>;
       const servers =
