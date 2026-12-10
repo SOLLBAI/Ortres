@@ -53,8 +53,21 @@ const STATUS_TONE: Readonly<Record<Status, string>> = {
 };
 
 const isWaiting = (task: WorkspaceTask) => task.status === "queued";
-const isActive = (task: WorkspaceTask) => task.status === "running";
 const isFinished = (task: WorkspaceTask) => task.status === "completed" || task.status === "failed";
+
+/**
+ * The status a task shows in this panel. A run the user stopped is held for Continue with its
+ * request (and task) still `running`, but nobody is working on it: it reads as Stopped, in the
+ * Stopped section and out of the Active count, until Continue resumes it.
+ */
+export function displayStatus(task: WorkspaceTask, stoppedTaskIds: ReadonlySet<string>): Status {
+  return task.status === "running" && stoppedTaskIds.has(task.id) ? "stopped" : task.status;
+}
+
+/** Tasks whose member's run is actually going: running and not held stopped. */
+export function isActiveTask(task: WorkspaceTask, stoppedTaskIds: ReadonlySet<string>): boolean {
+  return displayStatus(task, stoppedTaskIds) === "running";
+}
 
 /** Above this many done tasks the section starts collapsed, so live work stays on screen. */
 export const DONE_COLLAPSE_THRESHOLD = 20;
@@ -111,6 +124,7 @@ function formatTime(value: string | null): string {
  */
 export function TeamTasksPanel({
   teamId = null,
+  stoppedTaskIds = new Set<string>(),
   tasks,
   members,
   deputyName,
@@ -121,6 +135,8 @@ export function TeamTasksPanel({
 }: {
   /** The team's id, so each team's collapsed sections are remembered separately. */
   teamId?: string | null;
+  /** Tasks whose runs the user stopped and that wait for Continue (see stoppedTaskIds). */
+  stoppedTaskIds?: ReadonlySet<string>;
   tasks: ReadonlyArray<WorkspaceTask>;
   members: ReadonlyArray<WorkspaceAgent>;
   deputyName: string | null;
@@ -199,7 +215,7 @@ export function TeamTasksPanel({
   const titleById = new Map(tasks.map((task) => [task.id, task.title]));
   const owners = members.filter((member) => assigned.some((task) => task.agentId === member.id));
   const done = assigned.filter((task) => task.status === "completed").length;
-  const active = assigned.filter(isActive).length;
+  const active = assigned.filter((task) => isActiveTask(task, stoppedTaskIds)).length;
   const waiting = assigned.filter(isWaiting).length;
   const finished = assigned.filter(isFinished).length;
   const filtered = assigned.filter(
@@ -207,7 +223,7 @@ export function TeamTasksPanel({
       (memberId === null || task.agentId === memberId) &&
       (filter === "all" ||
         (filter === "queue" && isWaiting(task)) ||
-        (filter === "active" && isActive(task)) ||
+        (filter === "active" && isActiveTask(task, stoppedTaskIds)) ||
         (filter === "finished" && isFinished(task))),
   );
   // The Queue tab lists tasks in the order they will be given out; the Tasks tab keeps its
@@ -308,7 +324,7 @@ export function TeamTasksPanel({
           </p>
         ) : (
           STATUS_ORDER.map((status) => {
-            const group = shown.filter((task) => task.status === status);
+            const group = shown.filter((task) => displayStatus(task, stoppedTaskIds) === status);
             if (group.length === 0) return null;
             const Icon = STATUS_ICON[status];
             const label = messages(STATUS_LABEL[status]);
@@ -346,6 +362,7 @@ export function TeamTasksPanel({
                     {group.map((task) => (
                       <TaskCard
                         key={task.id}
+                        displayStatus={displayStatus(task, stoppedTaskIds)}
                         task={task}
                         // A queued task is held by the manager until a member takes it.
                         owner={isWaitingInQueue(task) ? null : (byId.get(task.agentId) ?? null)}
@@ -388,6 +405,7 @@ export function TeamTasksPanel({
 }
 
 function TaskCard({
+  displayStatus: shownStatus,
   task,
   owner,
   poolNames,
@@ -396,6 +414,8 @@ function TaskCard({
   onSend,
   queueControls,
 }: {
+  /** The status the card shows; a held stopped run reads stopped, though its task is running. */
+  displayStatus: Status;
   task: WorkspaceTask;
   owner: WorkspaceAgent | null;
   /** Who may take a queued task; empty means any member. */
@@ -408,10 +428,10 @@ function TaskCard({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const Icon = STATUS_ICON[task.status];
+  const Icon = STATUS_ICON[shownStatus];
   const result = task.result.trim();
   const workSoFar = (task.workSoFar ?? "").trim();
-  const finished = !isActive(task);
+  const finished = shownStatus !== "running";
   const time = formatTime(finished ? task.finishedAt : task.startedAt);
   return (
     <li className="rounded-xl border border-border bg-card px-3 py-2.5 shadow-xs">
@@ -419,8 +439,8 @@ function TaskCard({
         <Icon
           className={cn(
             "mt-0.5 size-4 shrink-0",
-            STATUS_TONE[task.status],
-            task.status === "running" && "animate-spin",
+            STATUS_TONE[shownStatus],
+            shownStatus === "running" && "animate-spin",
           )}
         />
         <div className="min-w-0 flex-1">
