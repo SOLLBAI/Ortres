@@ -113,6 +113,76 @@ function work(state: AgentsWorkspaceState, agentId: string, taskId: string, newI
   };
 }
 
+describe("cancel messages and stale leftovers", () => {
+  it("refuses to queue a task that only cancels work", () => {
+    const result = applyQueueOps(base(), {
+      groupId: "team",
+      managerId: "lead",
+      ops: [
+        add("cancel-565", { task: "HỦY task #565 — bỏ qua task này, đừng làm nữa" }),
+        add("real-work", { task: "Fix issue #565: timeline minimap" }),
+      ],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    expect(queuedTasks(result.tasks, "team").map((task) => task.queue?.key)).toEqual(["real-work"]);
+    expect(result.notes.join("\n")).toContain("team_cancel");
+    expect(result.notes.join("\n")).toContain("team_queue_remove");
+  });
+
+  it("drops a waiting entry whose work a member already finished, with a note", () => {
+    // The manager queued "issue-565-retry", then Fast took the same work by hand-off instead and
+    // finished it. The waiting entry is now a leftover.
+    const { state } = queue(base(), [
+      add("issue-565-retry", { task: "Fix issue #565" }),
+      add("other", { task: "Write the changelog" }),
+    ]);
+    const manual = applyQueueOps(
+      {
+        ...state,
+        tasks: [
+          ...state.tasks,
+          {
+            id: "manual-565",
+            agentId: "fast",
+            title: "Fix issue #565",
+            status: "completed" as const,
+            progress: 100,
+            startedAt: AT,
+            finishedAt: AT,
+            result: "done",
+            assignedBy: "lead",
+          },
+        ],
+      },
+      {
+        groupId: "team",
+        managerId: "lead",
+        ops: [{ kind: "reorder", key: "other" }],
+        at: AT,
+        newId: ids(),
+        depth: 1,
+      },
+    );
+    expect(queuedTasks(manual.tasks, "team").map((task) => task.queue?.key)).toEqual(["other"]);
+    expect(manual.notes.join("\n")).toContain("Dropped issue-565-retry");
+  });
+
+  it("still lets the manager remove its own wrongly queued entries by hand", () => {
+    const { state } = queue(base(), [add("wrong"), add("right")]);
+    const result = applyQueueOps(state, {
+      groupId: "team",
+      managerId: "lead",
+      ops: [{ kind: "remove", key: "wrong" }],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    expect(queuedTasks(result.tasks, "team").map((task) => task.queue?.key)).toEqual(["right"]);
+  });
+});
+
 describe("the team's task queue", () => {
   it("reads the manager's queue tool calls, whatever the harness calls them", () => {
     const tool = (toolName: string, input: unknown, status = "completed") => ({

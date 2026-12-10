@@ -378,7 +378,11 @@ describe("one task at a time per member", () => {
 
   it("refuses a member still working on a task, and lets free members through", () => {
     const doc = baseDoc({ groupRequests: [running("m"), running("w")] });
-    expect(handoffTargetRefusal(doc, group, "m", ["Worker"])).toContain("Worker still works");
+    const refusal = handoffTargetRefusal(doc, group, "m", ["Worker"]);
+    expect(refusal).toContain("Worker still works");
+    // A correction cannot queue behind the run it corrects: team_cancel stops it first.
+    expect(refusal).toContain("team_cancel");
+    expect(refusal).toContain("team_queue_add");
     expect(handoffTargetRefusal(doc, group, "m", ["Other"])).toBe(null);
     const done = baseDoc({ groupRequests: [{ ...running("w"), status: "done" }], tasks: [] });
     expect(handoffTargetRefusal(done, group, "m", ["Worker"])).toBe(null);
