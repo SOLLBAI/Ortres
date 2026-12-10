@@ -1,4 +1,4 @@
-import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import { foldSearchQuery } from "@ortres/shared/paletteSearch";
 
 import { visibleWorkspaceState } from "./teamDeletion";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
