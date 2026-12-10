@@ -376,6 +376,20 @@ describe("one task at a time per member", () => {
     expect(refusal).not.toContain("Other");
   });
 
+  it("refuses a member the user paused, with the pause named", () => {
+    const doc = baseDoc({
+      agents: [
+        { id: "m", name: "Manager", groupId: "team-1" },
+        { id: "w", name: "Worker", groupId: "team-1", pausedByUser: true },
+        { id: "o", name: "Other", groupId: "team-1" },
+      ] as never,
+    });
+    const refusal = handoffTargetRefusal(doc, group, "m", ["Worker"]);
+    expect(refusal).toContain("Worker is paused by the user");
+    expect(refusal).toContain("exclude");
+    expect(handoffTargetRefusal(doc, group, "m", ["Other"])).toBe(null);
+  });
+
   it("refuses a member still working on a task, and lets free members through", () => {
     const doc = baseDoc({ groupRequests: [running("m"), running("w")] });
     const refusal = handoffTargetRefusal(doc, group, "m", ["Worker"]);

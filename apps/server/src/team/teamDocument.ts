@@ -860,6 +860,20 @@ export function handoffTargetRefusal(
   if (twice.length > 0) {
     return `Not sent: one task per member at a time, but this call gives ${twice.join(", ")} more than one. Nothing was handed out. Call team_handoff again with a single task for each member, and hand out the next one when it reports back (or queue the rest with team_queue_add).`;
   }
+  const paused = targets.filter((target) => {
+    const agent = doc.agents.find(
+      (candidate) =>
+        candidate.groupId === group.id && handoffName(candidate.name) === handoffName(target),
+    );
+    return (
+      agent !== undefined &&
+      agent.id !== memberId &&
+      (agent as { readonly pausedByUser?: unknown }).pausedByUser === true
+    );
+  });
+  if (paused.length > 0) {
+    return `Not sent: ${paused.join(", ")} ${paused.length === 1 ? "is" : "are"} paused by the user, so nothing was handed out. The user resumes ${paused.length === 1 ? "it" : "them"}; queue work for other members, or with exclude naming ${paused.length === 1 ? "it" : "them"}.`;
+  }
   const requests = Array.isArray(doc.groupRequests)
     ? (doc.groupRequests as ReadonlyArray<RunningRequest>)
     : [];

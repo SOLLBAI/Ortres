@@ -4,6 +4,8 @@ import {
   ChevronUpIcon,
   EyeIcon,
   LoaderCircleIcon,
+  PauseIcon,
+  PlayIcon,
   SquareIcon,
 } from "lucide-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -86,6 +88,7 @@ export function WorkingMembersBar({
   environmentId,
   onStop,
   onOpen,
+  onTogglePaused,
 }: {
   working: ReadonlyArray<WorkingMember>;
   /** Where the members' sessions run, to show each one's latest step. */
@@ -93,6 +96,8 @@ export function WorkingMembersBar({
   onStop: (requestId: string) => void;
   /** Opens the member's live session, drawn like the chat page with its thinking and tools. */
   onOpen?: ((agentId: string) => void) | undefined;
+  /** Pauses or resumes the member: a paused member takes no queued work and no hand-offs. */
+  onTogglePaused?: ((agentId: string) => void) | undefined;
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
@@ -129,12 +134,19 @@ export function WorkingMembersBar({
                 <span className="min-w-0 flex-1 truncate">
                   <span className="font-medium">@{agent.name}</span>{" "}
                   <span className="text-muted-foreground">
-                    {stopping
-                      ? gt("is stopping…")
-                      : isManager
-                        ? gt("(manager) is working…")
-                        : gt("is working…")}
+                    {agent.pausedByUser === true
+                      ? gt("is paused…")
+                      : stopping
+                        ? gt("is stopping…")
+                        : isManager
+                          ? gt("(manager) is working…")
+                          : gt("is working…")}
                   </span>
+                  {agent.pausedByUser === true ? (
+                    <span className="rounded-full bg-muted px-1.5 py-px text-4xs font-medium text-muted-foreground">
+                      <T>Paused</T>
+                    </span>
+                  ) : null}
                   {environmentId === undefined || agent.threadId === undefined ? null : (
                     <LatestStep environmentId={environmentId} threadId={agent.threadId} />
                   )}
@@ -147,6 +159,26 @@ export function WorkingMembersBar({
                 )}
               </button>
               <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-muted-foreground" />
+              {onTogglePaused === undefined || isManager ? null : (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  aria-pressed={agent.pausedByUser === true}
+                  aria-label={
+                    agent.pausedByUser === true
+                      ? gt("Resume {name}", { name: agent.name })
+                      : gt("Pause {name}", { name: agent.name })
+                  }
+                  onClick={() => onTogglePaused(agent.id)}
+                >
+                  {agent.pausedByUser === true ? (
+                    <PlayIcon className="size-3 fill-current" />
+                  ) : (
+                    <PauseIcon className="size-3 fill-current" />
+                  )}
+                  {agent.pausedByUser === true ? <T>Resume</T> : <T>Pause</T>}
+                </Button>
+              )}
               <Button
                 size="xs"
                 variant="outline"

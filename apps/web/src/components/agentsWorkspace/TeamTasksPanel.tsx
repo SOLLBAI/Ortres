@@ -370,6 +370,10 @@ export function TeamTasksPanel({
                           const name = byId.get(id)?.name;
                           return name === undefined ? [] : [name];
                         })}
+                        excludeNames={(task.queue?.exclude ?? []).flatMap((id) => {
+                          const name = byId.get(id)?.name;
+                          return name === undefined ? [] : [name];
+                        })}
                         from={
                           task.assignedBy === undefined ? null : (byId.get(task.assignedBy) ?? null)
                         }
@@ -409,6 +413,7 @@ function TaskCard({
   task,
   owner,
   poolNames,
+  excludeNames,
   from,
   dependsOnTitles,
   onSend,
@@ -420,6 +425,8 @@ function TaskCard({
   owner: WorkspaceAgent | null;
   /** Who may take a queued task; empty means any member. */
   poolNames: ReadonlyArray<string>;
+  /** Members excluded from a queued task; empty means nobody is excluded. */
+  excludeNames: ReadonlyArray<string>;
   from: WorkspaceAgent | null;
   dependsOnTitles: ReadonlyArray<string>;
   onSend: (() => void) | undefined;
@@ -469,7 +476,11 @@ function TaskCard({
                 ) : null}
                 <span>
                   {poolNames.length === 0
-                    ? gt("Any member")
+                    ? excludeNames.length === 0
+                      ? gt("Any member")
+                      : gt("Anyone except {names}", {
+                          names: excludeNames.map((name) => `@${name}`).join(", "),
+                        })
                     : gt("For {names}", { names: poolNames.map((name) => `@${name}`).join(", ") })}
                 </span>
                 {(task.queue.after ?? []).length === 0 ? null : (
@@ -582,7 +593,13 @@ function QueueAddForm({
   const [memberId, setMemberId] = useState("");
   const [urgent, setUrgent] = useState(false);
   const [after, setAfter] = useState("");
-  const member = members.find((candidate) => candidate.id === memberId);
+  const member =
+    memberId.startsWith("except:") === false
+      ? members.find((candidate) => candidate.id === memberId)
+      : undefined;
+  const excluded = memberId.startsWith("except:")
+    ? members.find((candidate) => candidate.id === memberId.slice("except:".length))
+    : undefined;
   const afterKeys = after
     .split(",")
     .map((value) => value.trim())
@@ -600,6 +617,7 @@ function QueueAddForm({
             key: key.trim() === "" ? queueKeyFromTitle(task) : key.trim(),
             task,
             ...(member === undefined ? {} : { to: [member.name] }),
+            ...(excluded === undefined ? {} : { exclude: [excluded.name] }),
             ...(urgent ? { urgent: true } : {}),
             ...(afterKeys.length === 0 ? {} : { after: afterKeys }),
           },
@@ -634,6 +652,11 @@ function QueueAddForm({
         {members.map((option) => (
           <option key={option.id} value={option.id}>
             @{option.name}
+          </option>
+        ))}
+        {members.map((option) => (
+          <option key={`except-${option.id}`} value={`except:${option.id}`}>
+            {gt("Anyone except @{name}", { name: option.name })}
           </option>
         ))}
       </select>
@@ -682,6 +705,7 @@ function QueueControls({
   const before = index > 0 ? peers[index - 1]?.queue?.key : undefined;
   const afterNext = index >= 0 ? peers[index + 2]?.queue?.key : undefined;
   const pool = task.queue?.pool?.[0];
+  const excluded = task.queue?.exclude?.[0];
   const [sendTo, setSendTo] = useState(members[0]?.id ?? "");
   const sendMember = members.find((candidate) => candidate.id === sendTo);
   return (
@@ -722,14 +746,22 @@ function QueueControls({
       <select
         aria-label={gt("Who may take {key}", { key })}
         className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
-        value={pool ?? ""}
+        value={pool ?? (excluded === undefined ? "" : `except:${excluded}`)}
         onChange={(event) => {
-          const member = members.find((candidate) => candidate.id === event.target.value);
+          const value = event.target.value;
+          const exceptMember = value.startsWith("except:")
+            ? members.find((candidate) => candidate.id === value.slice("except:".length))
+            : undefined;
+          const member =
+            exceptMember === undefined && value !== ""
+              ? members.find((candidate) => candidate.id === value)
+              : undefined;
           onOps([
             {
               kind: "edit",
               key,
               to: member === undefined ? [] : [member.name],
+              exclude: exceptMember === undefined ? [] : [exceptMember.name],
             },
           ]);
         }}
@@ -738,6 +770,11 @@ function QueueControls({
         {members.map((member) => (
           <option key={member.id} value={member.id}>
             @{member.name}
+          </option>
+        ))}
+        {members.map((member) => (
+          <option key={`except-${member.id}`} value={`except:${member.id}`}>
+            {gt("Anyone except @{name}", { name: member.name })}
           </option>
         ))}
       </select>

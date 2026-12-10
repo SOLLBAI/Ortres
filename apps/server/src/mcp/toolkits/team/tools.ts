@@ -109,6 +109,12 @@ const QueueTo = Schema.Array(
   description:
     "Members who may take it, by roster name. Empty or left out: any member. Name one only when the task needs that member.",
 });
+const QueueExclude = Schema.Array(
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+).annotate({
+  description:
+    "Members who must not take it, by roster name, for 'anyone except ...'. A paused member never takes queued work either way.",
+});
 const QueueAfter = Schema.Array(QueueKey).annotate({
   description: "Keys of queued tasks that must be done first.",
 });
@@ -134,6 +140,7 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
         key: QueueKey,
         task: QueueTaskText,
         to: Schema.optional(QueueTo),
+        exclude: Schema.optional(QueueExclude),
         after: Schema.optional(QueueAfter),
         urgent: Schema.optional(Schema.Boolean).annotate({
           description: "Goes before the tasks that are not urgent.",
@@ -161,6 +168,7 @@ const TeamQueueEditTool = Tool.make("team_queue_edit", {
     key: QueueKey,
     task: Schema.optional(QueueTaskText),
     to: Schema.optional(QueueTo),
+    exclude: Schema.optional(QueueExclude),
     after: Schema.optional(QueueAfter),
     urgent: Schema.optional(Schema.Boolean),
     review: Schema.optional(QueueReview),

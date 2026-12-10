@@ -12,7 +12,9 @@ import {
   MaximizeIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  PauseIcon,
   Pin as PinIcon,
+  PlayIcon,
   Trash2Icon,
   Undo2Icon,
   UsersIcon,
@@ -939,6 +941,26 @@ function AgentsWorkspaceLayout({
                         {agent !== null ? (
                           <MenuItem
                             disabled={readOnly}
+                            aria-pressed={agent.pausedByUser === true}
+                            onClick={() => {
+                              workspace.updateAgent(agent.id, {
+                                pausedByUser: agent.pausedByUser !== true,
+                              });
+                            }}
+                          >
+                            {agent.pausedByUser === true ? (
+                              <PlayIcon className="size-3.5" />
+                            ) : (
+                              <PauseIcon className="size-3.5" />
+                            )}
+                            <MenuItemLabel>
+                              {agent.pausedByUser === true ? gt("Resume") : gt("Pause")}
+                            </MenuItemLabel>
+                          </MenuItem>
+                        ) : null}
+                        {agent !== null ? (
+                          <MenuItem
+                            disabled={readOnly}
                             onClick={() => {
                               workspace.duplicateAgents([agent.id]);
                             }}
@@ -1078,6 +1100,16 @@ function AgentsWorkspaceLayout({
                             members: workingMembers(workspace.state, activeGroup),
                             onStop: (requestId) => void workspace.stopGroupRequest(requestId),
                             onOpen: openSession,
+                            onTogglePaused: (agentId) => {
+                              const member = workspace.state.agents.find(
+                                (candidate) => candidate.id === agentId,
+                              );
+                              if (member !== undefined) {
+                                workspace.updateAgent(agentId, {
+                                  pausedByUser: member.pausedByUser !== true,
+                                });
+                              }
+                            },
                             onStopAll: () => workspace.stopTeam(activeGroup.id),
                           }
                         : undefined
