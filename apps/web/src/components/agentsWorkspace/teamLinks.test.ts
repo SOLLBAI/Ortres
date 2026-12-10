@@ -9,6 +9,7 @@ import {
   reportBackTurn,
   stoppedWorkTakenBy,
   taskAssignments,
+  freeMemberNames,
   takeoverTurnText,
   turnHeading,
   sessionTurnText,
@@ -221,6 +222,39 @@ describe("talking along workflow links", () => {
     expect(turn).toContain("(nothing yet)");
     expect(turn).toContain("Free members you can hand it to: @2, @4.");
     expect(turn).toContain("Do not edit files, run commands, commit or push yourself");
+  });
+
+  it("counts a crashed or finished member as free, and says the stopped one can work again (#732)", () => {
+    const member = (id: string, status: WorkspaceAgent["status"], extra = {}) =>
+      ({ id, name: id, groupId: "team", status, ...extra }) as unknown as WorkspaceAgent;
+    const state = {
+      agents: [
+        member("lead", "completed"),
+        member("crashed", "failed"),
+        member("done", "completed"),
+        member("busy", "running"),
+        member("paused", "idle", { pausedByUser: true }),
+        member("stopped", "failed"),
+        member("other-team", "idle", { groupId: "else" }),
+      ],
+      groupRequests: [{ id: "r", agentId: "busy", status: "running" }],
+      tasks: [],
+    } as unknown as Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">;
+    expect(freeMemberNames(state, "team", ["lead", "stopped"])).toEqual(["crashed", "done"]);
+
+    const turn = takeoverTurnText({
+      stoppedName: "stopped",
+      task: "fix #664",
+      workSoFar: "",
+      freeNames: ["crashed", "done"],
+      failure: {
+        class: "provider",
+        message: "The provider process exited with code 3221226505.",
+        code: null,
+      },
+    });
+    expect(turn).toContain("@stopped is free again");
+    expect(turn).toContain("Free members you can hand it to: @crashed, @done.");
   });
 
   it("fills in the manager's defaults for older teams", () => {

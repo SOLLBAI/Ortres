@@ -45,6 +45,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@ortres/shared/mcpApp";
 import { toolOutputImages } from "@ortres/shared/toolOutput";
 import { resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -1830,6 +1831,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     promptSuggestions: Effect.Effect<boolean> = Effect.succeed(false),
     onNotification: (method: string) => Effect.Effect<void> = () => Effect.void,
     models?: CodexAdapterV2.CodexAdapterV2Options["models"],
+    prepareBaseDir?: (
+      baseDir: string,
+    ) => Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path>,
   ) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -1837,6 +1841,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
         transcript.scenario,
       ).pipe(Effect.orDie);
+      if (prepareBaseDir !== undefined) yield* prepareBaseDir(serverConfig.baseDir);
       const changes = yield* makeChangeSignal;
       const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
         [];
@@ -2897,6 +2902,116 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           },
         },
       ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("filters library MCP servers by project scope and turns off Marketplace tools", () =>
+    Effect.gen(function* () {
+      const scenario = "library-mcp-scope";
+      const threadId = ThreadId.make(`thread-${scenario}`);
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-library"),
+        threadId,
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        projectId: ProjectId.make("project-in-scope"),
+        agentProfileId: null,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        browserToolsAvailable: true,
+      });
+      const requests: Array<unknown> = [];
+      const preamble = codexReplayPreamble({
+        nativeThreadId: "library-scope-thread",
+        nativeTurnId: "unused",
+        prompt: "unused",
+      });
+      yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario,
+          entries: [
+            ...preamble.slice(0, 3),
+            {
+              type: "expect_outbound",
+              label: "config/read",
+              frame: { id: 2, method: "config/read", params: { includeLayers: false } },
+            },
+            {
+              type: "emit_inbound",
+              label: "config/read",
+              frame: { id: 2, result: { config: { mcp_servers: {} }, origins: {} } },
+            },
+            ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
+          ],
+        }),
+        () => Effect.void,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method === "thread/start") requests.push(params);
+          }),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (baseDir) =>
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const library = path.join(baseDir, "library");
+            yield* fs.makeDirectory(library, { recursive: true });
+            yield* fs.writeFileString(
+              path.join(library, "mcp.json"),
+              JSON.stringify({
+                mcpServers: {
+                  memory: { command: "npx", args: ["-y", "memory"] },
+                  "other-project": { command: "npx", args: ["-y", "other"] },
+                },
+              }),
+            );
+            yield* fs.writeFileString(
+              path.join(library, "marketplace-state.json"),
+              JSON.stringify({
+                installations: {
+                  "mcp:memory": {
+                    itemId: "mcp:memory",
+                    enabled: true,
+                    scope: "project",
+                    projectIds: ["project-in-scope"],
+                    tools: [
+                      { name: "create_entities", enabled: false },
+                      { name: "read_graph", enabled: true },
+                    ],
+                  },
+                  "mcp:other-project": {
+                    itemId: "mcp:other-project",
+                    enabled: true,
+                    scope: "project",
+                    projectIds: ["project-other"],
+                  },
+                },
+              }),
+            );
+          }),
+      );
+      const config = (requests[0] as { config: Record<string, unknown> }).config;
+      assert.notProperty(config, "mcp_servers.other-project");
+      assert.deepEqual(config["mcp_servers.memory"], {
+        command: "npx",
+        args: ["-y", "memory"],
+        disabled_tools: ["create_entities"],
+      });
     }).pipe(
       Effect.scoped,
       Effect.provide(

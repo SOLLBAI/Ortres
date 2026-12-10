@@ -12,12 +12,13 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@ortres/shared/HostProcess";
+import { CLI_RELEASE_NPM_PACKAGE } from "@ortres/shared/cliRelease";
 import { fromJsonStringPretty } from "@ortres/shared/schemaJson";
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
 
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
-export const NPM_LAUNCHER_PACKAGE_NAME = "ortres";
+export const NPM_LAUNCHER_PACKAGE_NAME = CLI_RELEASE_NPM_PACKAGE;
 
 const encodePackageJson = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
 

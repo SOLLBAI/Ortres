@@ -9,6 +9,7 @@ import {
   canSubmitInstall,
   configuredCredentialKeysOf,
   createInstallDialog,
+  marketplaceScopeApplies,
   dependencyInstallToast,
   finishInstallDialog,
   hasValidScopeSelection,
@@ -42,7 +43,7 @@ function installation(overrides: Partial<MarketplaceInstallation> = {}): Marketp
   } as MarketplaceInstallation;
 }
 
-function item(id: string): MarketplaceItem {
+function item(id: string, overrides: Partial<MarketplaceItem> = {}): MarketplaceItem {
   return {
     id,
     name: id,
@@ -65,8 +66,53 @@ function item(id: string): MarketplaceItem {
     skill: null,
     agentTemplate: null,
     installation: null,
+    ...overrides,
   };
 }
+
+describe("install dialog scope", () => {
+  it("resets a stale narrower scope for a category that cannot honour it", () => {
+    const skill = item("skill:review", {
+      installation: installation({ itemId: "skill:review", scope: "project", projectIds: ["a"] }),
+    });
+    const dialog = createInstallDialog(skill);
+
+    expect(dialog.scope).toBe("global");
+    expect(dialog.projectIds).toEqual([]);
+    expect(dialog.agentIds).toEqual([]);
+    expect(canSubmitInstall(dialog, true, [])).toBe(true);
+  });
+
+  it("keeps the scope for an MCP server and still requires its selection", () => {
+    const mcp = item("mcp:memory", {
+      category: "mcp",
+      installation: installation({ itemId: "mcp:memory", scope: "project", projectIds: ["a"] }),
+    });
+    const dialog = createInstallDialog(mcp);
+
+    expect(dialog.scope).toBe("project");
+    expect(dialog.projectIds).toEqual(["a"]);
+    expect(canSubmitInstall({ ...dialog, projectIds: [] }, true, [])).toBe(false);
+  });
+
+  it("hides scope and enable controls for integrations, whose token nothing reads yet", () => {
+    const integration = { ...item("integration:github"), category: "integration" as const };
+    expect(marketplaceScopeApplies(integration)).toBe(false);
+    expect(marketplaceScopeApplies(item("skill:code-review"))).toBe(true);
+    expect(marketplaceScopeApplies({ ...item("mcp:memory"), category: "mcp" as const })).toBe(true);
+  });
+
+  it("forces a global install scope for an integration, ignoring any stored scope", () => {
+    const dialog = createInstallDialog({
+      ...item("integration:github"),
+      category: "integration" as const,
+      installation: installation({ scope: "project", projectIds: ["p1"] }),
+    });
+    expect(dialog.scope).toBe("global");
+    expect(dialog.projectIds).toEqual([]);
+    expect(dialog.agentIds).toEqual([]);
+  });
+});
 
 describe("dependencyInstallToast", () => {
   it("reports success only when every dependency installed", () => {
@@ -278,7 +324,7 @@ describe("canSubmitInstall", () => {
 
   it("disables when project scope has no projects selected", () => {
     const dialog = {
-      ...createInstallDialog(item("a")),
+      ...createInstallDialog(item("a", { category: "mcp" })),
       scope: "project" as const,
       credentials: { token: "abc" },
       projectIds: [],

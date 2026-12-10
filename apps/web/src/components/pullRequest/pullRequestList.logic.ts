@@ -635,7 +635,11 @@ export function mergePullRequestLists(
   };
 }
 
-/** Content equality for coalescing: unchanged rows keep their references, so this stays cheap. */
+/**
+ * Content equality for coalescing: unchanged rows keep their references, so this stays cheap.
+ * Poll bookkeeping is left out: an idle "not modified" poll carries the same rows, and treating
+ * its flip as a new answer would rebuild the list (and re-ask) for no change.
+ */
 export function sameMergedPullRequestList(
   left: MergedPullRequestList | null,
   right: MergedPullRequestList | null,
@@ -649,8 +653,7 @@ export function sameMergedPullRequestList(
     JSON.stringify(left.truncatedEnvironments) !== JSON.stringify(right.truncatedEnvironments) ||
     JSON.stringify(left.providers) !== JSON.stringify(right.providers) ||
     JSON.stringify(left.viewers) !== JSON.stringify(right.viewers) ||
-    JSON.stringify(left.errors) !== JSON.stringify(right.errors) ||
-    JSON.stringify(left.poll) !== JSON.stringify(right.poll)
+    JSON.stringify(left.errors) !== JSON.stringify(right.errors)
   ) {
     return false;
   }

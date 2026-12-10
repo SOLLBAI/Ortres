@@ -59,7 +59,6 @@ apps/web/src/hooks/useAddProjectAtPath.test.ts
 apps/web/src/hooks/useAddProjectAtPath.ts
 apps/web/src/routes/_chat.settings.inference.tsx
 apps/web/src/state/inference.ts
-docs/local-model-improvement-plan.md
 docs/user/encrypted-remote-control.md
 docs/user/network-calls.md
 docs/user/providers-noname.md

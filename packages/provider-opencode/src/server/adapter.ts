@@ -64,11 +64,12 @@ import * as Stream from "effect/Stream";
 import { brokenVersionDetail } from "@ortres/provider-core/server/compatibility";
 import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import {
-  readLibraryMcpServers,
+  readLibraryMcpSelection,
   type LibraryMcpServer,
 } from "@ortres/provider-core/server/libraryAssets";
 import { mcpToolPresentation } from "@ortres/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@ortres/provider-core/server/McpProviderSessions";
+import type { McpProviderSessionConfig } from "@ortres/provider-core/server/mcpSession";
 import * as ProviderEventLoggers from "@ortres/provider-core/server/ProviderEventLoggers";
 import {
   structuralProtocolMethod,
@@ -1086,8 +1087,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-  const readLibraryServers = () =>
-    Effect.promise(() => readLibraryMcpServers(host.paths.baseDir)).pipe(
+  const readLibraryServers = (session: McpProviderSessionConfig | undefined) =>
+    Effect.promise(() => readLibraryMcpSelection(host.paths.baseDir, session)).pipe(
+      Effect.map((selection) => selection.servers),
       Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []),
     );
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
@@ -1212,7 +1214,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           }
         }
         // The shared library reaches every OpenCode session too, scoped to this server process.
-        for (const libraryServer of yield* readLibraryServers()) {
+        for (const libraryServer of yield* readLibraryServers(mcpSession)) {
           if (libraryServer.name === "t3-code" || libraryServer.name === mcpServerName) continue;
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({

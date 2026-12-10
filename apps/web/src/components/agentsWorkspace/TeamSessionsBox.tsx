@@ -1,6 +1,11 @@
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import { threadRuntimeIsActive } from "@ortres/client-runtime/state/models";
-import type { ContextMenuItem, ContextMenuSource, EnvironmentId, ThreadId } from "@ortres/contracts";
+import type {
+  ContextMenuItem,
+  ContextMenuSource,
+  EnvironmentId,
+  ThreadId,
+} from "@ortres/contracts";
 import { useGT } from "gt-react";
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -20,7 +25,7 @@ import { formatElapsed, type TeamSession } from "./workspaceChat";
 type SessionActivity = "running" | "needs-you" | "failed" | "paused" | "idle" | "none";
 
 const ACTIVITY_DOT: Readonly<Record<SessionActivity, string>> = {
-  running: "bg-success animate-pulse",
+  running: "bg-success motion-safe:animate-status-pulse",
   "needs-you": "bg-warning",
   failed: "bg-error",
   paused: "bg-muted-foreground/60",

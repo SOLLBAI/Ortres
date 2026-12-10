@@ -21,6 +21,7 @@ import {
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
+import { requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { useProjects } from "~/state/entities";
@@ -669,6 +670,9 @@ function ProjectTasksContent({
 
   const removeTask = async () => {
     if (editing === null) return;
+    const message = `${gt('Delete "{title}"?', { title: editing.title })}\n${gt("This cannot be undone.")}`;
+    const confirmed = (await requestConfirmDialog(message, { variant: "destructive" })) ?? false;
+    if (!confirmed) return;
     setBusy(true);
     const result = await deleteTask({
       environmentId: project.environmentId as never,

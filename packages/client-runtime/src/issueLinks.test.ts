@@ -7,7 +7,7 @@ import {
 } from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveIssueLinkTarget } from "./issueLinks.ts";
+import { issueClosingReference, resolveIssueLinkTarget } from "./issueLinks.ts";
 
 const project = (id: string, repository: string, origin?: string) =>
   ({
@@ -223,5 +223,59 @@ describe("resolveIssueLinkTarget", () => {
     "https://github.com/acme/web/pull/7",
   ])("leaves %s an ordinary link", (url) => {
     expect(resolveIssueLinkTarget({ url, projects })).toBeNull();
+  });
+});
+
+describe("issueClosingReference", () => {
+  const detail = (overrides: object) =>
+    ({
+      tracker: "github",
+      host: "github.com",
+      scope: "acme/api",
+      key: "12",
+      displayKey: "#12",
+      title: "Broken login",
+      url: "https://github.com/acme/api/issues/12",
+      ...overrides,
+    }) as never;
+
+  it("writes a bare Fixes for a git-host issue in the project's only scope", () => {
+    expect(issueClosingReference(detail({}), [project("p1", "acme/api")])).toBe("#12");
+  });
+
+  it("qualifies with owner/repo when a fork also lends its scope", () => {
+    const fork = project("fork", "acme/web", "me/web");
+    expect(
+      issueClosingReference(detail({ scope: "acme/web", key: "3", displayKey: "#3" }), [fork]),
+    ).toBe("acme/web#3");
+    expect(
+      issueClosingReference(detail({ scope: "me/web", key: "4", displayKey: "#4" }), [fork]),
+    ).toBe("me/web#4");
+  });
+
+  it("writes no closing line for a standalone tracker, whose #N is not the project's", () => {
+    const vikunja = detail({
+      tracker: "vikunja",
+      host: "work.vikunja.example",
+      scope: "7",
+      key: "42",
+      displayKey: "#42",
+      url: "https://work.vikunja.example/tasks/42",
+    });
+    expect(issueClosingReference(vikunja, [project("p1", "acme/api")])).toBeNull();
+    const linear = detail({
+      tracker: "linear",
+      host: "linear.app",
+      scope: "ENG",
+      key: "ENG-9",
+      displayKey: "ENG-9",
+    });
+    expect(issueClosingReference(linear, [project("p1", "acme/api")])).toBeNull();
+  });
+
+  it("writes no closing line for a git-host issue outside the project's scopes", () => {
+    expect(
+      issueClosingReference(detail({ scope: "other/repo" }), [project("p1", "acme/api")]),
+    ).toBeNull();
   });
 });

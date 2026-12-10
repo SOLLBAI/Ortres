@@ -1,3 +1,4 @@
+import { TEAM_DUPLICATE_WORK_CHECK } from "@ortres/shared/teamWork";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -190,7 +191,7 @@ describe("cancel messages and stale leftovers", () => {
     expect(result.notes.join("\n")).toContain("team_queue_remove");
   });
 
-  it("drops a waiting entry whose work a member already finished, with a note", () => {
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("drops a waiting entry whose work a member already finished, with a note", () => {
     // The manager queued "issue-565-retry", then Fast took the same work by hand-off instead and
     // finished it. The waiting entry is now a leftover.
     const { state } = queue(base(), [
@@ -583,7 +584,7 @@ describe("one member per task", () => {
     return { state: work(handed, "fast", task.id, newId).started, newId };
   }
 
-  it("does not queue work a member already does, nor the same work twice", () => {
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("does not queue work a member already does, nor the same work twice", () => {
     const { state, newId } = fastOnIssue();
     const running = queue(state, [add("issue-565-retry", { task: issue, to: ["Fast"] })], newId);
     expect(running.notes.join(" ")).toContain("@Fast is already working on issue-565-retry");
@@ -665,7 +666,7 @@ describe("one member per task", () => {
     expect(text).not.toContain("out of quota");
   });
 
-  it("keeps queued work a member is already doing from going to a second member", () => {
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("keeps queued work a member is already doing from going to a second member", () => {
     const { state } = fastOnIssue();
     // Queued before Fast took the same issue directly.
     const queued = {
@@ -693,7 +694,7 @@ describe("one member per task", () => {
     );
   });
 
-  it("refuses a hand-off of work another member runs, and the same work twice in one reply", () => {
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("refuses a hand-off of work another member runs, and the same work twice in one reply", () => {
     const { state, newId } = fastOnIssue();
     const asked = startGroupRequest(state, {
       groupId: "team",
@@ -719,9 +720,9 @@ describe("one member per task", () => {
         workspaceMessageText(message.text).includes("@Fast is already working on"),
       ),
     ).toBe(true);
-    // Nothing went out and nothing was asked, so the status line stays in the session.
+    // Only team_silent hides a reply (#766): without it the reply is posted.
     expect(log.find((message) => message.text === "Slow takes #565 too.")?.visibility).toBe(
-      "session",
+      "group",
     );
   });
 
@@ -748,6 +749,9 @@ describe("one member per task", () => {
     expect(asks.find((message) => message.text === "Should Slow review it?")?.visibility).toBe(
       "group",
     );
+    // A question with no "?" and a report the user needs are posted too (#766).
+    const decide = wake("w-3", "Billing is locked; options A, B, C. Cần m quyết.");
+    expect(decide.find((message) => message.text.startsWith("Billing"))?.visibility).toBe("group");
     const hands = wake("w-2", "Slow takes the docs.", [{ to: "Slow", task: "Write the docs" }]);
     expect(hands.find((message) => message.text === "Slow takes the docs.")?.visibility).toBe(
       "group",

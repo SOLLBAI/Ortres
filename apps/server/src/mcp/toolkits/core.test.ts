@@ -1624,6 +1624,87 @@ it.effect.each([
   );
 });
 
+it.effect("t3_thread_send_attachments refuses a teammate's thread", () => {
+  const stored = ChatImageAttachment.make({
+    type: "image",
+    id: "owned-image",
+    name: "original.png",
+    mimeType: "image/png",
+    sizeBytes: 12,
+  });
+  teamState = JSON.stringify({
+    agents: [
+      { id: "m", name: "Manager", groupId: "team-1", threadId: sendTargetId },
+      {
+        id: "w",
+        name: "Kilo Code 2",
+        groupId: "team-1",
+        threadId: scope.thread!.threadId,
+      },
+    ],
+    edges: [],
+    groups: [{ id: "team-1", name: "Team", leaderId: "m" }],
+    tasks: [],
+    groupRequests: [],
+    updatedAt: "2026-12-05T00:00:00.000Z",
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (caller: McpInvocationContext.McpInvocationScope) =>
+      server
+        .callTool({
+          name: "t3_thread_send_attachments",
+          arguments: { threadId: sendTargetId, message: "See the file.", attachments: [stored] },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    // The tool is not offered to a team member at all.
+    const hidden = yield* Effect.flip(call(teamScope));
+    expect(hidden).toMatchObject({ _tag: "InvalidParams" });
+
+    // A caller without the team-member capability (a delegated child) still gets the refusal.
+    const failure = declaredFailure(yield* call(scope));
+    teamState = null;
+    expect(failure).toMatchObject({ code: "invalid_request" });
+    expect(failure?.message).toContain("Manager is on your team");
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getProjectThreadRecords: () =>
+              Effect.succeed({
+                ...McpToolAccessTestkit.idleThreadProjection(
+                  McpToolAccessTestkit.liveThreadShell(sendTargetId),
+                ),
+                messages: [{ attachments: [stored] }],
+              } as never),
+            sendToThread: () => Effect.die("a teammate send must be refused before sending"),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(TeamWorkspaceService.TeamWorkspaceService)({
+            get: () => Effect.succeed({ state: teamState, updatedAt: null }),
+          }),
+        ),
+        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-" })),
+        Layer.provide(
+          DocumentText.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+        Layer.provide(NodeCrypto.layer),
+      ),
+    ),
+  );
+});
+
 it.effect(
   "t3_thread_list settled:false with an empty statuses list lists the unsettled threads",
   () => {
