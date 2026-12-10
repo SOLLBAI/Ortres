@@ -36,7 +36,7 @@ export type ElementOverride = Readonly<{
 
 export const GLOBAL_SCOPE = "global" as const;
 
-const STORAGE_KEY = "t3code:theme-element-overrides:v1";
+const STORAGE_KEY = "ortres:theme-element-overrides:v1";
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 /** Transparency for "backdrop-filter" as a percentage, e.g. "40%" (older saves used "12px"). */
 const BLUR_LENGTH = /^(?:\d{1,2}px|(?:100|\d{1,2})%)$/;

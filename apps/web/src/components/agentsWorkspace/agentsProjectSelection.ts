@@ -2,7 +2,7 @@
  * The project whose teams the Agents page shows. A project lives in one environment, so the
  * remembered key includes the environment: two environments can carry the same project id.
  */
-export const AGENTS_WORKSPACE_PROJECT_STORAGE_KEY = "t3code:agents-workspace-project:v1";
+export const AGENTS_WORKSPACE_PROJECT_STORAGE_KEY = "ortres:agents-workspace-project:v1";
 
 export interface AgentsWorkspaceProject {
   readonly environmentId: string;

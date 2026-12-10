@@ -14,7 +14,7 @@ export type ThemeEffects = Readonly<{
   blur?: number;
 }>;
 
-const STORAGE_KEY = "t3code:theme-effects:v1";
+const STORAGE_KEY = "ortres:theme-effects:v1";
 const MAX_BLUR = 24;
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
