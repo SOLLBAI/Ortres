@@ -38,6 +38,7 @@ export interface TeamMemberSettings {
   readonly integrations?: ReadonlyArray<string> | undefined;
   readonly memory?: WorkspaceAgent["memory"] | undefined;
   readonly executionMode?: WorkspaceAgent["executionMode"] | undefined;
+  readonly followsTeamAccess?: boolean | undefined;
 }
 
 /** A member picked from the agents the user already has, like adding a contact to a chat group. */
@@ -256,6 +257,10 @@ function buildTeamMemberAgent(
   }
   const settings = definedSettings(entry.settings);
   return createAgent({
+    // A new member with no access chosen follows the team's default.
+    ...(settings.executionMode === undefined && settings.followsTeamAccess === undefined
+      ? { followsTeamAccess: true }
+      : {}),
     name: settings.name?.trim() || entry.name.trim() || entry.providerLabel,
     // Members are addressed by name until a role is set.
     role: settings.role?.trim() || MEMBER_ROLE,

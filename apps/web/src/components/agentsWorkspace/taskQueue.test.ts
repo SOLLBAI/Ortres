@@ -113,6 +113,135 @@ function work(state: AgentsWorkspaceState, agentId: string, taskId: string, newI
   };
 }
 
+describe("paused members and excluded members", () => {
+  it("never dispatches queued work to a member the user paused", () => {
+    const { state } = queue(base(), [add("issue-531-retry", { task: "Fix issue #531" })]);
+    const paused = {
+      ...state,
+      agents: state.agents.map((agent) =>
+        agent.id === "fast" ? { ...agent, pausedByUser: true } : agent,
+      ),
+    };
+    // Only Slow is free; the paused member is skipped, not picked first.
+    expect(queueDispatch(paused, { groupId: "team", managerId: "lead" })).toEqual([
+      expect.objectContaining({ agent: expect.objectContaining({ id: "slow" }) }),
+    ]);
+    // With every member paused, nothing dispatches.
+    const allPaused = {
+      ...paused,
+      agents: paused.agents.map((agent) =>
+        agent.id === "lead" ? agent : { ...agent, pausedByUser: true },
+      ),
+    };
+    expect(queueDispatch(allPaused, { groupId: "team", managerId: "lead" })).toEqual([]);
+  });
+
+  it("never gives a task to a member it excludes, and stores the exclusion", () => {
+    const { state, notes } = queue(base(), [
+      add("anyone-but-fast", { task: "Do the thing", exclude: ["Fast"] }),
+    ]);
+    expect(notes).toEqual([]);
+    const [queuedTask] = queuedTasks(state.tasks, "team");
+    expect(queuedTask?.queue?.exclude).toEqual(["fast"]);
+    expect(
+      queueDispatch(state, { groupId: "team", managerId: "lead" }).map(({ agent }) => agent.id),
+    ).toEqual(["slow"]);
+  });
+
+  it("edits the exclusion on a waiting task", () => {
+    const { state } = queue(base(), [add("editable")]);
+    const edited = applyQueueOps(state, {
+      groupId: "team",
+      managerId: "lead",
+      ops: [{ kind: "edit", key: "editable", exclude: ["Slow"] }],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    const [queuedTask] = queuedTasks(edited.tasks, "team");
+    expect(queuedTask?.queue?.exclude).toEqual(["slow"]);
+    expect(
+      queueDispatch(
+        edited.tasks.length === state.tasks.length ? state : { ...state, tasks: edited.tasks },
+        {
+          groupId: "team",
+          managerId: "lead",
+        },
+      ).map(({ agent }) => agent.id),
+    ).toEqual(["fast"]);
+  });
+});
+
+describe("cancel messages and stale leftovers", () => {
+  it("refuses to queue a task that only cancels work", () => {
+    const result = applyQueueOps(base(), {
+      groupId: "team",
+      managerId: "lead",
+      ops: [
+        add("cancel-565", { task: "HỦY task #565 — bỏ qua task này, đừng làm nữa" }),
+        add("real-work", { task: "Fix issue #565: timeline minimap" }),
+      ],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    expect(queuedTasks(result.tasks, "team").map((task) => task.queue?.key)).toEqual(["real-work"]);
+    expect(result.notes.join("\n")).toContain("team_cancel");
+    expect(result.notes.join("\n")).toContain("team_queue_remove");
+  });
+
+  it("drops a waiting entry whose work a member already finished, with a note", () => {
+    // The manager queued "issue-565-retry", then Fast took the same work by hand-off instead and
+    // finished it. The waiting entry is now a leftover.
+    const { state } = queue(base(), [
+      add("issue-565-retry", { task: "Fix issue #565" }),
+      add("other", { task: "Write the changelog" }),
+    ]);
+    const manual = applyQueueOps(
+      {
+        ...state,
+        tasks: [
+          ...state.tasks,
+          {
+            id: "manual-565",
+            agentId: "fast",
+            title: "Fix issue #565",
+            status: "completed" as const,
+            progress: 100,
+            startedAt: AT,
+            finishedAt: AT,
+            result: "done",
+            assignedBy: "lead",
+          },
+        ],
+      },
+      {
+        groupId: "team",
+        managerId: "lead",
+        ops: [{ kind: "reorder", key: "other" }],
+        at: AT,
+        newId: ids(),
+        depth: 1,
+      },
+    );
+    expect(queuedTasks(manual.tasks, "team").map((task) => task.queue?.key)).toEqual(["other"]);
+    expect(manual.notes.join("\n")).toContain("Dropped issue-565-retry");
+  });
+
+  it("still lets the manager remove its own wrongly queued entries by hand", () => {
+    const { state } = queue(base(), [add("wrong"), add("right")]);
+    const result = applyQueueOps(state, {
+      groupId: "team",
+      managerId: "lead",
+      ops: [{ kind: "remove", key: "wrong" }],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    expect(queuedTasks(result.tasks, "team").map((task) => task.queue?.key)).toEqual(["right"]);
+  });
+});
+
 describe("the team's task queue", () => {
   it("reads the manager's queue tool calls, whatever the harness calls them", () => {
     const tool = (toolName: string, input: unknown, status = "completed") => ({

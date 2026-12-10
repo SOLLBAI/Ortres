@@ -52,12 +52,12 @@ function QuestionCard({
   const update = (id: string, change: (draft: Draft) => Draft) =>
     setDrafts((current) => ({ ...current, [id]: change(current[id] ?? { picked: [], text: "" }) }));
   return (
-    <div className="rounded-xl border border-warning/40 bg-warning/8 p-3">
-      <p className="mb-2 flex items-center gap-1.5 text-2xs font-medium">
+    <div className="flex max-h-full min-h-0 flex-col rounded-xl border border-warning/40 bg-warning/8 p-3">
+      <p className="mb-2 flex shrink-0 items-center gap-1.5 text-2xs font-medium">
         <CircleHelpIcon className="size-3.5 text-warning" />
         {gt("@{name} is asking you", { name: agentName })}
       </p>
-      <div className="grid gap-3">
+      <div className="grid min-h-0 gap-3 overflow-y-auto">
         {request.questions.map((question) => {
           const draft = drafts[question.id];
           return (
@@ -105,7 +105,7 @@ function QuestionCard({
           );
         })}
       </div>
-      <div className="mt-2 flex justify-end">
+      <div className="sticky bottom-0 mt-2 flex shrink-0 justify-end bg-warning/8 pt-1">
         <Button
           size="xs"
           disabled={!complete || sending}
@@ -142,20 +142,22 @@ function ApprovalCard({
     void onDecide(decision).finally(() => setSending(false));
   };
   return (
-    <div className="rounded-xl border border-warning/40 bg-warning/8 p-3">
-      <p className="mb-1 flex items-center gap-1.5 text-2xs font-medium">
+    <div className="flex max-h-full min-h-0 flex-col rounded-xl border border-warning/40 bg-warning/8 p-3">
+      <p className="mb-1 flex shrink-0 items-center gap-1.5 text-2xs font-medium">
         <ShieldQuestionIcon className="size-3.5 text-warning" />
         {gt("@{name} needs your approval", { name: agentName })}
       </p>
-      {request.detail === undefined ? null : (
-        <pre className="max-h-32 overflow-auto rounded-md bg-muted px-2 py-1 font-mono text-3xs whitespace-pre-wrap">
-          {request.detail}
-        </pre>
-      )}
-      {request.reason === undefined ? null : (
-        <p className="mt-1 text-3xs text-muted-foreground">{request.reason}</p>
-      )}
-      <div className="mt-2 flex justify-end gap-1">
+      <div className="min-h-0 overflow-y-auto">
+        {request.detail === undefined ? null : (
+          <pre className="max-h-32 overflow-auto rounded-md bg-muted px-2 py-1 font-mono text-3xs whitespace-pre-wrap">
+            {request.detail}
+          </pre>
+        )}
+        {request.reason === undefined ? null : (
+          <p className="mt-1 text-3xs text-muted-foreground">{request.reason}</p>
+        )}
+      </div>
+      <div className="sticky bottom-0 mt-2 flex shrink-0 flex-wrap justify-end gap-1 bg-warning/8 pt-1">
         <Button size="xs" variant="outline" disabled={sending} onClick={() => decide("decline")}>
           <T>Deny</T>
         </Button>
@@ -204,7 +206,12 @@ export function MemberRequests({
   const approvals = pending.approvals.filter((request) => request.responseCapability === "live");
   if (questions.length === 0 && approvals.length === 0) return null;
   return (
-    <div className={cn("grid gap-2", className)}>
+    <div
+      className={cn(
+        "relative z-40 grid max-h-[min(40dvh,24rem)] min-h-0 gap-2 overflow-y-auto pb-safe",
+        className,
+      )}
+    >
       {questions.map((request) => (
         <QuestionCard
           key={request.requestId}

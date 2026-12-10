@@ -12,7 +12,9 @@ import {
   MaximizeIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  PauseIcon,
   Pin as PinIcon,
+  PlayIcon,
   Trash2Icon,
   Undo2Icon,
   UsersIcon,
@@ -65,9 +67,9 @@ import {
   type WorkflowSnapshot,
 } from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
-import { interruptedMembers, workingMembers } from "./groupChat";
+import { interruptedMembers, stoppedTaskIds, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
-import { AgentRunControls } from "./AgentRunControls";
+import { AgentAccessMenu, AgentModelControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
 import { EditTeamDialog } from "./EditTeamDialog";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
@@ -981,6 +983,26 @@ function AgentsWorkspaceLayout({
                         {agent !== null ? (
                           <MenuItem
                             disabled={readOnly}
+                            aria-pressed={agent.pausedByUser === true}
+                            onClick={() => {
+                              workspace.updateAgent(agent.id, {
+                                pausedByUser: agent.pausedByUser !== true,
+                              });
+                            }}
+                          >
+                            {agent.pausedByUser === true ? (
+                              <PlayIcon className="size-3.5" />
+                            ) : (
+                              <PauseIcon className="size-3.5" />
+                            )}
+                            <MenuItemLabel>
+                              {agent.pausedByUser === true ? gt("Resume") : gt("Pause")}
+                            </MenuItemLabel>
+                          </MenuItem>
+                        ) : null}
+                        {agent !== null ? (
+                          <MenuItem
+                            disabled={readOnly}
                             onClick={() => {
                               workspace.duplicateAgents([agent.id]);
                             }}
@@ -1088,15 +1110,28 @@ function AgentsWorkspaceLayout({
                     environmentId={project.environmentId}
                     gitCwd={project.workspaceRoot}
                     showSkillsInSlashMenu={showSkillsInSlashMenu}
-                    controls={
+                    composerControls={
                       !isGroup && agent !== null ? (
-                        <AgentRunControls
+                        <AgentModelControls
                           agent={agent}
                           providers={providers}
                           providerOptions={providerOptions}
+                          environmentId={project.environmentId}
+                          workspaceCwd={project.workspaceRoot}
                           modelLocked={!canChangeAgentModel(agent, state.tasks)}
                           disabled={readOnly}
                           onChange={(patch) => workspace.updateAgent(agent.id, patch)}
+                        />
+                      ) : undefined
+                    }
+                    footerControls={
+                      !isGroup && agent !== null ? (
+                        <AgentAccessMenu
+                          executionMode={agent.executionMode}
+                          disabled={readOnly}
+                          onChange={(executionMode) =>
+                            workspace.updateAgent(agent.id, { executionMode })
+                          }
                         />
                       ) : undefined
                     }
@@ -1120,6 +1155,16 @@ function AgentsWorkspaceLayout({
                             members: workingMembers(workspace.state, activeGroup),
                             onStop: (requestId) => void workspace.stopGroupRequest(requestId),
                             onOpen: openSession,
+                            onTogglePaused: (agentId) => {
+                              const member = workspace.state.agents.find(
+                                (candidate) => candidate.id === agentId,
+                              );
+                              if (member !== undefined) {
+                                workspace.updateAgent(agentId, {
+                                  pausedByUser: member.pausedByUser !== true,
+                                });
+                              }
+                            },
                             onStopAll: () => workspace.stopTeam(activeGroup.id),
                           }
                         : undefined
@@ -1181,6 +1226,7 @@ function AgentsWorkspaceLayout({
                     />
                     <TeamTasksPanel
                       teamId={activeGroup?.id ?? null}
+                      stoppedTaskIds={stoppedTaskIds(workspace.state)}
                       tasks={conversationTasks}
                       members={members}
                       deputyName={leader?.name ?? null}

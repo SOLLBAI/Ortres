@@ -14,9 +14,13 @@ export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly t3Home: Option.Option<string>;
+  /** Used when no home is configured: the legacy folder, after a move that had to be left alone. */
+  readonly legacyHome?: Option.Option<string>;
 }): string {
   return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, ".t3"),
+    Option.getOrElse(normalizeConfiguredBaseDir(input.legacyHome ?? Option.none()), () =>
+      input.joinPath(input.homeDirectory, ".ortres"),
+    ),
   );
 }
 

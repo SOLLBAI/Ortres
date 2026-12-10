@@ -46,7 +46,7 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
-import { runtimeModeForExecutionMode } from "./executionMode";
+import { resolveExecutionMode, runtimeModeForExecutionMode } from "./executionMode";
 import { agentEffortSelection } from "./agentEffort";
 import {
   DELETED_TEAM_TTL_MS,
@@ -1412,6 +1412,7 @@ export function useAgentsWorkspace(input: {
         }
         return;
       }
+      const resolvedMode = resolveExecutionMode(agent, group);
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
         input: {
@@ -1423,7 +1424,7 @@ export function useAgentsWorkspace(input: {
             attachments: [],
           },
           modelSelection,
-          runtimeMode: runtimeModeForExecutionMode(agent.executionMode),
+          runtimeMode: runtimeModeForExecutionMode(resolvedMode),
           interactionMode: DEFAULT_INTERACTION_MODE,
           ...(firstTurn
             ? {
@@ -1433,7 +1434,7 @@ export function useAgentsWorkspace(input: {
                     projectId: hookInput.projectId as never,
                     title,
                     modelSelection,
-                    runtimeMode: runtimeModeForExecutionMode(agent.executionMode),
+                    runtimeMode: runtimeModeForExecutionMode(resolvedMode),
                     interactionMode: DEFAULT_INTERACTION_MODE,
                     branch: carriedWorktree?.branch ?? null,
                     worktreePath: carriedWorktree?.path ?? null,

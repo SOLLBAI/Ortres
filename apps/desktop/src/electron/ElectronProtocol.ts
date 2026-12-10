@@ -14,10 +14,20 @@ import * as Electron from "electron";
 
 const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "t3code";
+// The renamed scheme. Old links keep working: both schemes are registered as privileged and
+// serve the same assets; only new links the app creates use the new name.
+const DESKTOP_PRODUCTION_SCHEME_RENAMED = "ortres";
 const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
 
 export function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+}
+
+/** Every scheme the desktop app answers on: the current name plus the legacy one. */
+export function getDesktopSchemes(isDevelopment: boolean): ReadonlyArray<string> {
+  return isDevelopment
+    ? [DESKTOP_DEVELOPMENT_SCHEME]
+    : [DESKTOP_PRODUCTION_SCHEME_RENAMED, DESKTOP_PRODUCTION_SCHEME];
 }
 
 export function getDesktopOrigin(isDevelopment: boolean): string {
@@ -65,6 +75,19 @@ export class ElectronProtocol extends Context.Service<
   }
 >()("@ortres/desktop/electron/ElectronProtocol") {}
 
+const schemePrivileges = (scheme: string, codeCache: boolean) => ({
+  scheme,
+  privileges: {
+    standard: true,
+    secure: true,
+    supportFetchAPI: true,
+    corsEnabled: true,
+    stream: true,
+    // Custom schemes must opt into V8 caching; dev URLs serve changing code.
+    ...(codeCache ? { codeCache: true } : {}),
+  },
+});
+
 function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInput): string {
   const scriptSources = ["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'"];
 
@@ -100,28 +123,9 @@ function withContentSecurityPolicy(response: Response, policy: string): Response
 // Must run synchronously before Electron emits ready.
 function registerDesktopSchemePrivilegesSync(): void {
   Electron.protocol.registerSchemesAsPrivileged([
-    {
-      scheme: DESKTOP_PRODUCTION_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-        stream: true,
-        // Custom schemes must opt into V8 caching; dev URLs serve changing code.
-        codeCache: true,
-      },
-    },
-    {
-      scheme: DESKTOP_DEVELOPMENT_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-        stream: true,
-      },
-    },
+    schemePrivileges(DESKTOP_PRODUCTION_SCHEME_RENAMED, true),
+    schemePrivileges(DESKTOP_PRODUCTION_SCHEME, true),
+    schemePrivileges(DESKTOP_DEVELOPMENT_SCHEME, false),
   ]);
 }
 
@@ -233,13 +237,13 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
 
 /** @public */
 export const make = Effect.gen(function* () {
-  const registered = yield* Ref.make(false);
+  const registered = yield* Ref.make<ReadonlySet<string>>(new Set());
   const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const runPromise = Effect.runPromiseWith(context);
 
   const registerDesktopProtocol = Effect.fn("desktop.electron.protocol.registerDesktopProtocol")(
     function* (input: DesktopProtocolRegistrationInput) {
-      if (yield* Ref.get(registered)) return;
+      if ((yield* Ref.get(registered)).has(input.scheme)) return;
 
       const contentSecurityPolicy = makeDesktopContentSecurityPolicy(input);
 
@@ -263,7 +267,9 @@ export const make = Effect.gen(function* () {
             });
           },
           catch: (cause) => new ElectronProtocolRegistrationError({ scheme: input.scheme, cause }),
-        }).pipe(Effect.andThen(Ref.set(registered, true))),
+        }).pipe(
+          Effect.andThen(Ref.update(registered, (schemes) => new Set([...schemes, input.scheme]))),
+        ),
         () =>
           Effect.try({
             try: () => Electron.protocol.unhandle(input.scheme),
@@ -272,7 +278,16 @@ export const make = Effect.gen(function* () {
                 scheme: input.scheme,
                 cause,
               }),
-          }).pipe(Effect.andThen(Ref.set(registered, false)), Effect.orDie),
+          }).pipe(
+            Effect.andThen(
+              Ref.update(registered, (schemes) => {
+                const next = new Set(schemes);
+                next.delete(input.scheme);
+                return next;
+              }),
+            ),
+            Effect.orDie,
+          ),
       );
     },
   );

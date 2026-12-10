@@ -1,9 +1,31 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The service launcher starts before the CLI runtime.
+// @effect-diagnostics nodeBuiltinImport:off -- The data folder and env names are settled before the CLI runtime exists.
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
+import { migrateLegacyHomeAtStartup } from "@ortres/shared/legacyHomeMigration";
+import { applyOrtresEnvAliases, readConfiguredHome } from "@ortres/shared/ortresEnv";
+
 import { isEntrypoint } from "./entrypoint.ts";
+
+applyOrtresEnvAliases(process.env);
+
+const hasExplicitBaseDir = (): boolean =>
+  process.argv.some((arg) => arg === "--base-dir" || arg.startsWith("--base-dir="));
+
+/** A development server keeps its isolated state; only a real install migrates the user's home. */
+function migrateHomeBeforeCli(): void {
+  if (readConfiguredHome(process.env) !== undefined) return;
+  if (hasExplicitBaseDir() || (process.env.VITE_DEV_SERVER_URL ?? "").trim().length > 0) return;
+  const migration = migrateLegacyHomeAtStartup({ homeDirectory: NodeOS.homedir() });
+  if (migration.message !== null) process.stderr.write(`[server] ${migration.message}\n`);
+  if (migration.keepLegacyHome) {
+    process.env.ORTRES_LEGACY_HOME = NodePath.join(NodeOS.homedir(), ".t3");
+  }
+}
 
 // Loads the CLI outside the launcher's module graph. Packaged builds embed it as a raw asset.
 async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
@@ -45,6 +67,11 @@ if (
   process.stdout.on("error", ignoreOutputError);
   process.stderr.on("error", ignoreOutputError);
 
+  // The old command name still works, with one line saying so.
+  if (/\bt3(?:\.cmd|\.exe)?$/.test(process.argv[1] ?? "")) {
+    process.stderr.write("t3 is deprecated; use ortres instead.\n");
+  }
+
   // The launcher owns shutdown until its child exits, so it bypasses the Effect CLI runtime.
   // A service unit passes nothing, or on Windows the launcher's own flags; help and anything
   // else go through the full CLI.
@@ -58,6 +85,7 @@ if (
     const { runProcessLauncher } = await import("./process/processLauncherWorker.ts");
     runProcessLauncher();
   } else {
+    migrateHomeBeforeCli();
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();
   }

@@ -90,9 +90,11 @@ function dataDirectoryOf(options: ManagerOptions): string {
   if (configured !== undefined && configured !== "") return configured;
   // An empty T3CODE_HOME is a server started without one: fall back, never use a cwd-relative path.
   const fromEnv = process.env.T3CODE_HOME?.trim();
-  return fromEnv !== undefined && fromEnv !== ""
-    ? fromEnv
-    : NodePath.join(options.homeDirectory ?? NodeOS.homedir(), ".t3");
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  const legacyHome = process.env.ORTRES_LEGACY_HOME?.trim();
+  return legacyHome !== undefined && legacyHome !== ""
+    ? legacyHome
+    : NodePath.join(options.homeDirectory ?? NodeOS.homedir(), ".ortres");
 }
 
 function libraryDirectoryOf(options: ManagerOptions): string {
@@ -132,7 +134,7 @@ function errorDetail(cause: unknown): string {
 function bounded(value: string): string {
   const trimmed = value.trim();
   return trimmed.length > MAX_HEALTH_MESSAGE
-    ? `${trimmed.slice(0, MAX_HEALTH_MESSAGE - 1)}…`
+    ? `${trimmed.slice(0, MAX_HEALTH_MESSAGE - 1)}â€¦`
     : trimmed;
 }
 
@@ -365,7 +367,7 @@ async function testIntegration(item: MarketplaceItem, token: string): Promise<In
       const user = stringField(response.body, "user");
       if (team === null && user === null) throw new Error("Slack did not return a workspace.");
       return {
-        accountLabel: [team, user === null ? null : `@${user}`].filter(Boolean).join(" · "),
+        accountLabel: [team, user === null ? null : `@${user}`].filter(Boolean).join(" Â· "),
         message: "Connected to Slack.",
       };
     }

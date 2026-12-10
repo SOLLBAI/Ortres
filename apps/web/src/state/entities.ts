@@ -11,8 +11,10 @@ import type {
 } from "@ortres/client-runtime/state/shell";
 import {
   EMPTY_THREAD_HISTORY_META,
+  EMPTY_THREAD_RUN_DETAILS,
   type EnvironmentThreadStatus,
   type ThreadHistoryMeta,
+  type ThreadRunDetails,
 } from "@ortres/client-runtime/state/threads";
 import {
   arrayElementsEqual,
@@ -84,6 +86,9 @@ const EMPTY_UPDATED_AT_ATOM = Atom.make<DateTime.Utc | null>(null).pipe(
 );
 const EMPTY_THREAD_HISTORY_ATOM = Atom.make<ThreadHistoryMeta>(EMPTY_THREAD_HISTORY_META).pipe(
   Atom.withLabel("web-thread-history:empty"),
+);
+const EMPTY_THREAD_RUN_DETAILS_ATOM = Atom.make<ThreadRunDetails>(EMPTY_THREAD_RUN_DETAILS).pipe(
+  Atom.withLabel("web-thread-run-details:empty"),
 );
 
 export function useThreadRefs(enabled = true): ReadonlyArray<ScopedThreadRef> {
@@ -223,6 +228,13 @@ export function useThreadError(ref: ScopedThreadRef | null): string | null {
 export function useThreadHistory(ref: ScopedThreadRef | null): ThreadHistoryMeta {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_HISTORY_ATOM : environmentThreadDetails.historyAtom(ref),
+  );
+}
+
+/** Run status, answer text, and tool calls for a team watcher, without the transcript. */
+export function useThreadRunDetails(ref: ScopedThreadRef | null): ThreadRunDetails {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_RUN_DETAILS_ATOM : environmentThreadDetails.runDetailsAtom(ref),
   );
 }
 
