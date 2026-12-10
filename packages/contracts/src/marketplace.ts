@@ -13,6 +13,21 @@ export type MarketplaceCategory = typeof MarketplaceCategory.Type;
 export const MarketplaceInstallScope = Schema.Literals(["global", "project", "agent"]);
 export type MarketplaceInstallScope = typeof MarketplaceInstallScope.Type;
 
+/**
+ * Only MCP servers read their install scope. Skills and agent templates are shared by every
+ * session, and integrations run once per machine, so a narrower scope cannot be honoured.
+ */
+export function marketplaceScopeEnforced(category: MarketplaceCategory): boolean {
+  return category === "mcp";
+}
+
+export function effectiveMarketplaceScope(
+  category: MarketplaceCategory,
+  scope: MarketplaceInstallScope,
+): MarketplaceInstallScope {
+  return marketplaceScopeEnforced(category) ? scope : "global";
+}
+
 export const MarketplaceHealth = Schema.Literals([
   "ready",
   "needs-setup",

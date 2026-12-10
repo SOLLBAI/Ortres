@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import { MARKETPLACE_CATALOG } from "./catalog.ts";
 import * as MarketplaceManager from "./MarketplaceManager.ts";
 
 const withMarketplace = <A, E>(
@@ -50,6 +51,17 @@ const installInput = {
   configuration: [],
   credentials: [],
 } as const;
+
+describe("MarketplaceManager catalog copy", () => {
+  it("says plainly that an integration token is verified and stored, not used", () => {
+    for (const item of MARKETPLACE_CATALOG.filter((entry) => entry.category === "integration")) {
+      assert.match(item.description, /verif/i, item.id);
+      assert.match(item.description, /store/i, item.id);
+      assert.isFalse(/can use/i.test(item.description), item.id);
+      assert.isFalse(/Nexus/i.test(item.description), item.id);
+    }
+  });
+});
 
 describe("MarketplaceManager MCP test", () => {
   it("runs npx through cmd.exe on Windows and directly elsewhere", () => {
@@ -695,6 +707,36 @@ describe("MarketplaceManager scope enforcement", () => {
         });
         const installation = installationOf(yield* marketplace.list(), "mcp:memory");
         assert.equal(installation?.enabled, true);
+        assert.equal(installation?.scope, "project");
+        assert.deepEqual(installation?.projectIds, ["proj-1"]);
+      }),
+    ),
+  );
+
+  it.effect("ignores a narrower scope for a category that cannot honour it", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "skill:code-review",
+          scope: "project",
+          projectIds: ["proj-1"],
+        });
+        const installed = installationOf(yield* marketplace.list(), "skill:code-review");
+        assert.equal(installed?.scope, "global");
+        assert.deepEqual(installed?.projectIds, []);
+
+        yield* marketplace.assign({
+          itemId: "skill:code-review",
+          scope: "agent",
+          projectIds: [],
+          agentIds: ["agent-1"],
+        });
+        const assigned = installationOf(yield* marketplace.list(), "skill:code-review");
+        assert.equal(assigned?.scope, "global");
+        assert.deepEqual(assigned?.agentIds, []);
       }),
     ),
   );

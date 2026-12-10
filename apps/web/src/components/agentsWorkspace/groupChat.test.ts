@@ -1329,7 +1329,7 @@ describe("sessionTurnText", () => {
       firstTurn: true,
     });
     expect(deputy.text).toContain("How you decide");
-    expect(deputy.text).toContain("Decide almost everything yourself");
+    expect(deputy.text).toContain("Do not stop to ask which option the user prefers");
     const member = sessionTurnText({
       agent: techLead,
       group: userLed("decide"),
@@ -1361,7 +1361,7 @@ describe("sessionTurnText", () => {
     });
     expect(later.text).toContain("Team update");
     expect(later.text).toContain("Ask the user before answering any question");
-    expect(later.text).not.toContain("Decide almost everything yourself");
+    expect(later.text).not.toContain("Do not stop to ask which option the user prefers");
   });
 
   it("drops the rule an older team wrote into the deputy's instructions", () => {
@@ -1378,7 +1378,7 @@ describe("sessionTurnText", () => {
       firstTurn: true,
     });
     expect(turn.text).toContain("Your instructions:\nOwn the plan.");
-    expect(turn.text).not.toContain("Decide almost everything yourself");
+    expect(turn.text).not.toContain("Do not stop to ask which option the user prefers");
   });
 });
 
@@ -1651,5 +1651,20 @@ describe("preparedTurn", () => {
     expect(deliverPrepared(settled, startTurn)).toBe("settled");
     expect(deliverPrepared(state(), startTurn)).toBe("settled");
     expect(startTurn).not.toHaveBeenCalled();
+  });
+});
+
+describe("deputy decision modes (#736)", () => {
+  it("lets Decide and report settle design choices, asking only for what cannot be undone", () => {
+    const decide = deputyInstructions("decide");
+    expect(decide).toContain("which option to take when a member offers several");
+    expect(decide).toContain("Ask the user only for what cannot be undone");
+    // The fixed ask list that overrode this mode is gone from it.
+    expect(decide).not.toContain("public API");
+    expect(decide).not.toContain("Ask the user: scope");
+    expect(deputyInstructions("balanced")).toContain("Ask the user: scope or product changes");
+    expect(deputyInstructions("ask")).toContain(
+      "Ask the user before answering any question that changes the plan or the result.",
+    );
   });
 });
