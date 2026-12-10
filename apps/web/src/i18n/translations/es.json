@@ -4046,10 +4046,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ],
+      "c": [" ", "en el ordenador que abrió esta página"],
       "i": 2,
       "t": "span"
     }
@@ -4061,10 +4058,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ],
+      "c": [" ", "· quien lo ejecute obtiene este acceso"],
       "i": 2,
       "t": "span"
     }
@@ -14007,5 +14001,6 @@
   "b5e0bf3a67265b1c": "{role} · {team}",
   "c16c65ce4db0278c": "{role} · {provider}",
   "82a2abcd26a545f8": "Show all {count}",
-  "66539927e5ff4d71": "Un cambio se aplica después de este turno."
+  "66539927e5ff4d71": "Un cambio se aplica después de este turno.",
+  "d62d1f1ee553da41": "Más ajustes"
 }

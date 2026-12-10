@@ -518,10 +518,15 @@ export function TeamOverview({
                         setDetailAgentId(member.id);
                         setDetailsOpen(true);
                       }}
+                      // The same settings as a left-click, on their tab: one place to edit a member.
                       onEdit={
-                        readOnly || onEditAgent === undefined
+                        readOnly
                           ? undefined
-                          : () => onEditAgent(member.id)
+                          : () => {
+                              setDetailAgentId(member.id);
+                              onSetInspectorTab("settings");
+                              setDetailsOpen(true);
+                            }
                       }
                       onMakeManager={
                         readOnly ||
