@@ -719,9 +719,9 @@ describe("one member per task", () => {
         workspaceMessageText(message.text).includes("@Fast is already working on"),
       ),
     ).toBe(true);
-    // Nothing went out and nothing was asked, so the status line stays in the session.
+    // Only team_silent hides a reply (#766): without it the reply is posted.
     expect(log.find((message) => message.text === "Slow takes #565 too.")?.visibility).toBe(
-      "session",
+      "group",
     );
   });
 
@@ -748,6 +748,9 @@ describe("one member per task", () => {
     expect(asks.find((message) => message.text === "Should Slow review it?")?.visibility).toBe(
       "group",
     );
+    // A question with no "?" and a report the user needs are posted too (#766).
+    const decide = wake("w-3", "Billing is locked; options A, B, C. Cần m quyết.");
+    expect(decide.find((message) => message.text.startsWith("Billing"))?.visibility).toBe("group");
     const hands = wake("w-2", "Slow takes the docs.", [{ to: "Slow", task: "Write the docs" }]);
     expect(hands.find((message) => message.text === "Slow takes the docs.")?.visibility).toBe(
       "group",
