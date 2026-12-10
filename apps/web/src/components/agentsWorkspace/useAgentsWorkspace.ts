@@ -675,6 +675,8 @@ export function useAgentsWorkspace(input: {
   const saveSchedulerRef = useRef<WorkspaceSaveScheduler | null>(null);
   /** Only the latest queued save may clear the local pending-edits marker. */
   const saveGeneration = useRef(0);
+  /** The revision this tab last read; every save echoes it so the server can reject a stale write. */
+  const serverRevision = useRef<string | null>(null);
 
   /**
    * Pulls what a manager's MCP tools wrote during a turn: task plans, proposals and the workflow
@@ -697,6 +699,7 @@ export function useAgentsWorkspace(input: {
         },
       });
       if (result._tag !== "Success" || result.value.state === null) return;
+      serverRevision.current = result.value.revision ?? result.value.updatedAt ?? null;
       const remote = parseWorkspaceState(result.value.state, input.projectId);
       if (remote === null) return;
       const older = result.value.olderMessages ?? [];
@@ -709,6 +712,49 @@ export function useAgentsWorkspace(input: {
     [input.environmentId, input.projectId],
   );
 
+  /**
+   * Saves with the revision this tab last read. A stale revision means a manager tool or another
+   * tab committed first: read that copy, merge this tab's edits onto it, then retry once.
+   */
+  const saveWorkspaceWithRevision = useCallback(
+    async (stateToSave: AgentsWorkspaceState, scopeGroupIds?: ReadonlySet<string>) => {
+      const attempt = (state: AgentsWorkspaceState) =>
+        saveTeamWorkspaceRef.current({
+          environmentId: input.environmentId as never,
+          input: {
+            projectId: input.projectId as never,
+            state: saveJson(state),
+            ...(serverRevision.current === null
+              ? {}
+              : { revision: serverRevision.current as never }),
+          },
+        });
+      const first = await attempt(stateToSave);
+      if (first._tag === "Success") {
+        serverRevision.current = first.value.revision;
+        return first;
+      }
+      const outcome = workspaceSaveResult(first);
+      if (outcome.ok || !(outcome.message ?? "").includes("revision")) return first;
+      const refreshed = await getTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: {
+          projectId: input.projectId as never,
+          messagesPerConversation: INITIAL_MESSAGE_PAGE,
+        },
+      });
+      if (refreshed._tag !== "Success" || refreshed.value.state === null) return first;
+      const remote = parseWorkspaceState(refreshed.value.state, input.projectId);
+      if (remote === null) return first;
+      serverRevision.current = refreshed.value.revision ?? refreshed.value.updatedAt ?? null;
+      const merged = mergeTeamWorkspaceFromServer(stateToSave, remote, scopeGroupIds);
+      writeState.current((current) => mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds));
+      const retry = await attempt(merged);
+      if (retry._tag === "Success") serverRevision.current = retry.value.revision;
+      return retry;
+    },
+    [input.environmentId, input.projectId, saveJson],
+  );
   // The server is the source of truth. A browser with no local copy opens it unchanged; a read
   // that fails or returns a document this client cannot parse never enables saving over it.
   useEffect(() => {
@@ -723,6 +769,9 @@ export function useAgentsWorkspace(input: {
         },
       });
       if (cancelled) return;
+      if (result._tag === "Success") {
+        serverRevision.current = result.value.revision ?? result.value.updatedAt ?? null;
+      }
 
       let server: FirstServerRead;
       if (result._tag !== "Success") {
@@ -753,13 +802,7 @@ export function useAgentsWorkspace(input: {
         // The server has no copy yet; this browser's starter team creates the first one. Only
         // this project's document is seeded; another project's state must never be written here.
         if (canOperate && stateRef.current.projectId === input.projectId) {
-          const saved = await saveTeamWorkspaceRef.current({
-            environmentId: input.environmentId as never,
-            input: {
-              projectId: input.projectId as never,
-              state: workspaceSaveJson(stateRef.current),
-            },
-          });
+          const saved = await saveWorkspaceWithRevision(stateRef.current);
           reportBackgroundSave(workspaceSaveResult(saved));
           if (saved._tag === "Success") localStoreRef.current.markPending(input.projectId, false);
         }
@@ -770,13 +813,7 @@ export function useAgentsWorkspace(input: {
           void localStoreRef.current.save(resolved.state);
           localStoreRef.current.markPending(input.projectId, false);
         } else if (canOperate) {
-          const saved = await saveTeamWorkspaceRef.current({
-            environmentId: input.environmentId as never,
-            input: {
-              projectId: input.projectId as never,
-              state: workspaceSaveJson(resolved.state),
-            },
-          });
+          const saved = await saveWorkspaceWithRevision(resolved.state);
           reportBackgroundSave(workspaceSaveResult(saved));
           if (saved._tag === "Success") localStoreRef.current.markPending(input.projectId, false);
         }
@@ -797,6 +834,7 @@ export function useAgentsWorkspace(input: {
     input.environmentId,
     input.projectId,
     reportBackgroundSave,
+    saveWorkspaceWithRevision,
   ]);
 
   // Persist after edits settle so progress ticks do not write on every frame. Every save goes
@@ -832,10 +870,7 @@ export function useAgentsWorkspace(input: {
           );
         }
       }
-      const result = await saveTeamWorkspaceRef.current({
-        environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: saveJson(toSave) },
-      });
+      const result = await saveWorkspaceWithRevision(toSave, runningTeams);
       reportBackgroundSave(workspaceSaveResult(result));
       if (result._tag !== "Success") return;
       confirmedMessages.current = toSave.messages;
@@ -851,7 +886,7 @@ export function useAgentsWorkspace(input: {
       writeState.current((current) => (current === latest ? trimmed : current));
       setOlderConversations((current) => new Set([...current, ...conversations]));
     })();
-  }, [input.environmentId, input.projectId, reportBackgroundSave, saveJson]);
+  }, [input.environmentId, input.projectId, reportBackgroundSave, saveWorkspaceWithRevision]);
 
   // Debounced with a max wait, so a run that keeps changing state still saves at a bounded rate,
   // and a pending save is flushed when the page is hidden or the workspace unmounts.
@@ -933,10 +968,7 @@ export function useAgentsWorkspace(input: {
     const current = stateRef.current;
     void localStoreRef.current.save(current);
     localStoreRef.current.markPending(input.projectId, true);
-    const result = await saveTeamWorkspaceRef.current({
-      environmentId: input.environmentId as never,
-      input: { projectId: input.projectId as never, state: saveJson(current) },
-    });
+    const result = await saveWorkspaceWithRevision(current);
     if (result._tag === "Success") {
       confirmedMessages.current = current.messages;
       localStoreRef.current.markPending(input.projectId, false);
@@ -944,7 +976,7 @@ export function useAgentsWorkspace(input: {
     const outcome = workspaceSaveResult(result);
     setSaveError(outcome.ok ? null : (outcome.message ?? ""));
     return outcome;
-  }, [canOperate, input.environmentId, input.projectId, saveJson]);
+  }, [canOperate, input.projectId, saveWorkspaceWithRevision]);
 
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
     const current = stateRef.current;
@@ -993,10 +1025,7 @@ export function useAgentsWorkspace(input: {
         void localStoreRef.current.save(next);
       }
       localStoreRef.current.markPending(input.projectId, true);
-      const result = await saveTeamWorkspaceRef.current({
-        environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: saveJson(next) },
-      });
+      const result = await saveWorkspaceWithRevision(next);
       if (result._tag === "Success") {
         confirmedMessages.current = next.messages;
         localStoreRef.current.markPending(input.projectId, false);
@@ -1005,7 +1034,7 @@ export function useAgentsWorkspace(input: {
       setSaveError(outcome.ok ? null : (outcome.message ?? ""));
       return outcome;
     },
-    [canOperate, input.environmentId, input.projectId, saveJson],
+    [canOperate, input.projectId, saveWorkspaceWithRevision],
   );
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
