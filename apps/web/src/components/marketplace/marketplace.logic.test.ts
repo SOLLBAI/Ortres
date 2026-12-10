@@ -9,6 +9,7 @@ import {
   canSubmitInstall,
   configuredCredentialKeysOf,
   createInstallDialog,
+  marketplaceScopeApplies,
   dependencyInstallToast,
   finishInstallDialog,
   hasValidScopeSelection,
@@ -92,6 +93,24 @@ describe("install dialog scope", () => {
     expect(dialog.scope).toBe("project");
     expect(dialog.projectIds).toEqual(["a"]);
     expect(canSubmitInstall({ ...dialog, projectIds: [] }, true, [])).toBe(false);
+  });
+
+  it("hides scope and enable controls for integrations, whose token nothing reads yet", () => {
+    const integration = { ...item("integration:github"), category: "integration" as const };
+    expect(marketplaceScopeApplies(integration)).toBe(false);
+    expect(marketplaceScopeApplies(item("skill:code-review"))).toBe(true);
+    expect(marketplaceScopeApplies({ ...item("mcp:memory"), category: "mcp" as const })).toBe(true);
+  });
+
+  it("forces a global install scope for an integration, ignoring any stored scope", () => {
+    const dialog = createInstallDialog({
+      ...item("integration:github"),
+      category: "integration" as const,
+      installation: installation({ scope: "project", projectIds: ["p1"] }),
+    });
+    expect(dialog.scope).toBe("global");
+    expect(dialog.projectIds).toEqual([]);
+    expect(dialog.agentIds).toEqual([]);
   });
 });
 

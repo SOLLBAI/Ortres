@@ -32,7 +32,7 @@ export const MARKETPLACE_SECTION_LABELS: Readonly<Record<MarketplaceSection, str
 
 export const MARKETPLACE_CATEGORY_DESCRIPTIONS: Readonly<Record<MarketplaceCategory, string>> = {
   integration: msg(
-    "Connect external services with explicit credentials and test the account before agents can use it.",
+    "Connect an external service with a token. Ortres verifies and stores it; nothing uses it yet.",
   ),
   mcp: msg("Install MCP servers, discover their tools, and decide which tools stay available."),
   skill: msg(
@@ -106,6 +106,14 @@ export interface MarketplaceInstallDialogState {
   readonly clearedCredentialKeys: ReadonlySet<string>;
   readonly error: string | null;
   readonly submitting: boolean;
+}
+
+/**
+ * Whether scope and Enable controls mean anything for this item. Integrations store a
+ * verified token that nothing reads yet, so scoping or toggling them changes nothing.
+ */
+export function marketplaceScopeApplies(item: MarketplaceItem): boolean {
+  return item.category !== "integration";
 }
 
 export function createInstallDialog(item: MarketplaceItem): MarketplaceInstallDialogState {

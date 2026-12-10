@@ -89,6 +89,7 @@ import {
   missingRequiredCredentials,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
+  marketplaceScopeApplies,
   notifyMarketplaceUpdated,
   resolveMarketplaceEnvironmentId,
   searchSuggestions,
@@ -1214,16 +1215,18 @@ export function MarketplacePage() {
                           <Settings2Icon className="size-3.5" />
                           {gt("Configure")}
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            void toggleEnabled(selectedItem, !selectedItem.installation?.enabled)
-                          }
-                          disabled={!canOperate || busyItemIds.has(selectedItem.id)}
-                        >
-                          {selectedItem.installation?.enabled ? gt("Disable") : gt("Enable")}
-                        </Button>
+                        {marketplaceScopeApplies(selectedItem) ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              void toggleEnabled(selectedItem, !selectedItem.installation?.enabled)
+                            }
+                            disabled={!canOperate || busyItemIds.has(selectedItem.id)}
+                          >
+                            {selectedItem.installation?.enabled ? gt("Disable") : gt("Enable")}
+                          </Button>
+                        ) : null}
                         {selectedItem.installation.updateAvailable ? (
                           <Button
                             size="sm"

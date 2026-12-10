@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import { MARKETPLACE_CATALOG } from "./catalog.ts";
 import * as MarketplaceManager from "./MarketplaceManager.ts";
 
 const withMarketplace = <A, E>(
@@ -50,6 +51,17 @@ const installInput = {
   configuration: [],
   credentials: [],
 } as const;
+
+describe("MarketplaceManager catalog copy", () => {
+  it("says plainly that an integration token is verified and stored, not used", () => {
+    for (const item of MARKETPLACE_CATALOG.filter((entry) => entry.category === "integration")) {
+      assert.match(item.description, /verif/i, item.id);
+      assert.match(item.description, /store/i, item.id);
+      assert.isFalse(/can use/i.test(item.description), item.id);
+      assert.isFalse(/Nexus/i.test(item.description), item.id);
+    }
+  });
+});
 
 describe("MarketplaceManager MCP test", () => {
   it("runs npx through cmd.exe on Windows and directly elsewhere", () => {
