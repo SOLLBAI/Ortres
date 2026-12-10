@@ -124,7 +124,8 @@ export function TeamChat({
   draftKey = "chat",
   hasOlder = false,
   onLoadOlder,
-  controls,
+  composerControls,
+  footerControls,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -197,8 +198,10 @@ export function TeamChat({
         readonly onOpen: () => void;
       }
     | undefined;
-  /** Quick provider/model/effort/access controls for a single agent's chat. */
-  controls?: ReactNode;
+  /** Provider/model/effort controls for a single agent's chat, at the composer's bottom right. */
+  composerControls?: ReactNode;
+  /** The access mode menu, on the footer line beside the project picker. */
+  footerControls?: ReactNode;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState(() => composerDraft(draftKey));
@@ -704,7 +707,6 @@ export function TeamChat({
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
-        {controls}
         {/* A member whose harness asks something waits until it is answered here. */}
         {working === undefined || environmentId === undefined
           ? null
@@ -837,7 +839,7 @@ export function TeamChat({
             }
             aria-label={gt("Message team or @ one agent")}
             placeholder={readOnly ? gt("Read-only") : gt("Message team or @ one agent")}
-            className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
+            className="max-h-28 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
             onChange={(event) => {
               const value = event.target.value;
               setDraft(value);
@@ -932,6 +934,7 @@ export function TeamChat({
           >
             <SmileIcon className="size-4" />
           </Button>
+          {composerControls}
           {/* While the team works and nothing is typed, Send becomes Stop, like a chat. */}
           {stoppable.length > 0 && draft.trim().length === 0 ? (
             <StopAllButton
@@ -973,6 +976,7 @@ export function TeamChat({
             onSelect={onSelectProject}
             disabled={readOnly}
           />
+          {footerControls}
           <p className="min-w-0 truncate px-1 text-4xs text-muted-foreground">
             {mentionTarget.mention
               ? gt("Routing to @{name}", { name: mentionTarget.mention })
