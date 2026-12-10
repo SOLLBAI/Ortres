@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - builds a file database to race two clients.
 import { assert, it } from "@effect/vitest";
 import { ProjectId, TaskError, TaskId, TASK_LIST_MAX_LIMIT } from "@ortres/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -9,6 +10,10 @@ import * as Layer from "effect/Layer";
 import * as Deferred from "effect/Deferred";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as TaskService from "./TaskService.ts";
@@ -20,6 +25,70 @@ const layer = TaskService.layer.pipe(
 );
 
 const projectId = ProjectId.make("project-1");
+
+/** Two clients on one file, so their claims genuinely run on separate connections. */
+const fileLayer = (filename: string) =>
+  TaskService.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        NodeSqliteClient.layer({ filename, readerWorker: false, writerWorker: true }),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+const claimWith = (filename: string, teamId: string) =>
+  Effect.gen(function* () {
+    const tasks = yield* TaskService.TaskService;
+    return yield* tasks.claim({
+      id: TaskId.make("raced-backlog"),
+      teamId,
+      actor: { type: "agent" },
+    });
+  }).pipe(Effect.provide(fileLayer(filename)));
+
+it.effect("only one of two concurrent claims on separate connections wins", () => {
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ortres-task-claim-"));
+  const filename = NodePath.join(directory, "tasks.sqlite");
+  return Effect.gen(function* () {
+    // WAL lets both claims read the empty team_id while the first holds its write.
+    const setup = new NodeSqlite.DatabaseSync(filename);
+    setup.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    setup.close();
+
+    yield* Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      yield* tasks.create({
+        id: TaskId.make("raced-backlog"),
+        projectId,
+        title: "Race across connections",
+      });
+    }).pipe(Effect.provide(fileLayer(filename)));
+
+    const claims = yield* Effect.all(
+      [Effect.exit(claimWith(filename, "team-a")), Effect.exit(claimWith(filename, "team-b"))],
+      { concurrency: 2 },
+    );
+    assert.strictEqual(claims.filter(Exit.isSuccess).length, 1);
+    const winner = Exit.isSuccess(claims[0]!) ? "team-a" : "team-b";
+
+    const detail = yield* Effect.gen(function* () {
+      const tasks = yield* TaskService.TaskService;
+      return yield* tasks.detail({ id: TaskId.make("raced-backlog") });
+    }).pipe(Effect.provide(fileLayer(filename)));
+    assert.strictEqual(detail.task.teamId, winner);
+
+    const loser = claims.find(Exit.isFailure);
+    if (loser !== undefined && Exit.isFailure(loser)) {
+      const error = Cause.squash(loser.cause);
+      assert.instanceOf(error, TaskError);
+      assert.match(error.message, /another team/);
+    }
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true }))),
+  );
+});
 
 it.layer(layer)("TaskService parent links", (it) => {
   it.effect("rolls parts up, enforces one team, and confirms a backlog item", () =>
@@ -402,6 +471,81 @@ it.layer(layer)("TaskService parent links", (it) => {
       yield* tasks.create({ projectId: mine, title: "Mine again" });
       yield* Deferred.await(secondEmission);
       assert.strictEqual(yield* Ref.get(emissions), 2);
+    }),
+  );
+
+  it.effect("addUpdate stores the agent's message alongside a status change", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const part = yield* tasks.create({ projectId, title: "Review me" });
+      const result = yield* tasks.addUpdate({
+        id: part.task.id,
+        kind: "progress",
+        message: "Tests pass, PR opened",
+        status: "in_review",
+        actor: { type: "agent" },
+      });
+      assert.strictEqual(result.task.status, "in_review");
+      const agentUpdate = result.task.updates.find((u) => u.message === "Tests pass, PR opened");
+      assert.isDefined(agentUpdate);
+      assert.strictEqual(agentUpdate?.kind, "progress");
+    }),
+  );
+
+  it.effect("addUpdate with a refused status writes nothing", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      // A part awaiting confirmation it never got: done is refused.
+      const item = yield* tasks.create({
+        projectId,
+        title: "Cannot finish yet",
+        requiresConfirmation: true,
+      });
+
+      const error = yield* Effect.flip(
+        tasks.addUpdate({
+          id: item.task.id,
+          kind: "progress",
+          message: "Trying to finish",
+          status: "done",
+          needsUser: true,
+          artifact: { label: "PR", url: "https://example.com/pr/1" },
+          actor: { type: "agent" },
+        }),
+      );
+      assert.instanceOf(error, TaskError);
+      assert.match(error.message, /waiting for the user to confirm/);
+
+      const after = yield* tasks.detail({ id: item.task.id });
+      assert.strictEqual(after.task.status, "todo");
+      assert.isUndefined(after.task.needsUser);
+      assert.deepStrictEqual(after.task.artifacts, []);
+      assert.isFalse(after.task.updates.some((u) => u.message === "Trying to finish"));
+    }),
+  );
+
+  it.effect("addUpdate blocked uses the message as the blocked reason", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const part = yield* tasks.create({ projectId, title: "Waiting on a key" });
+      const result = yield* tasks.addUpdate({
+        id: part.task.id,
+        kind: "blocker",
+        message: "Need an API key",
+        status: "blocked",
+        actor: { type: "agent" },
+      });
+      assert.strictEqual(result.task.status, "blocked");
+      assert.strictEqual(result.task.blockedReason, "Need an API key");
+      const agentUpdate = result.task.updates.find((u) => u.message === "Need an API key");
+      assert.isDefined(agentUpdate);
+      assert.strictEqual(agentUpdate?.kind, "blocker");
     }),
   );
 
