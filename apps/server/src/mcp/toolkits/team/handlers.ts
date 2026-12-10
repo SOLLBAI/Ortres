@@ -378,7 +378,7 @@ const issueMixUpRefusal = Effect.fn("team.issueMixUpRefusal")(function* (
       if (actual === null || actual === undefined) continue;
       if (quotedTitleMatches(reference.quotedTitle, actual)) continue;
       const who = entry.to === undefined || entry.to === "" ? "a task" : `the task for ${entry.to}`;
-      return `Nothing in this call went out: ${who} names issue #${reference.key} as "${reference.quotedTitle}", but #${reference.key} is "${actual}". Read the issues you hand out (read_issue or list_issues) and give each task the number and title the tracker shows, then call again.`;
+      return `Nothing in this call went out: ${who} names issue #${reference.key} as "${reference.quotedTitle}", but #${reference.key} is "${actual}". Read the issues you hand out (read_issue or list_issues) and give each task the number and title the tracker shows, written as #N: 'title', then call again. If that text is not meant as the title, put no quote right after the number.`;
     }
   }
   return null;

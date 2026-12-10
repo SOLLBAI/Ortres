@@ -21,7 +21,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
         }),
         task: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
           description:
-            "One task: the goal, the details, and what done looks like. They see only this.",
+            "One task: the goal, the details, and what done looks like. They see only this. To name an issue with its title, write `#N: 'exact title from the tracker'`: the team checks that pair against the tracker and refuses the whole call if the title is another issue's. Elsewhere, such as a commit or PR template, write the number without quotes right after it.",
         }),
       }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),

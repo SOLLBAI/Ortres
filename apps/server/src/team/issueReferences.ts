@@ -7,8 +7,11 @@
 
 const OPENING_QUOTES = `'"“‘\``;
 const CLOSING_QUOTES = `'"”’\``;
+// Only a colon or dash may sit between the number and the quote, as in `#303: 'Title'`. Allowing
+// any text there read `(#661)`), then push…` as a quoted title (the backtick closing a code
+// span) and refused a correct hand-off to the whole team.
 const QUOTED_ISSUE = new RegExp(
-  `#(\\d{1,7})\\b[^${OPENING_QUOTES}\\n]{0,80}?[${OPENING_QUOTES}]([^${CLOSING_QUOTES}\\n]{8,300})`,
+  `#(\\d{1,7})\\b\\s*(?:[:\\-–—]\\s*)?[${OPENING_QUOTES}]([^${CLOSING_QUOTES}\\n]{8,300})`,
   "g",
 );
 const MAX_REFERENCES = 20;
