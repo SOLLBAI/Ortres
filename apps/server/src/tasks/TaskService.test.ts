@@ -316,4 +316,92 @@ it.layer(layer)("TaskService parent links", (it) => {
       assert.strictEqual(cleared.task.rollup?.needsDecision, false);
     }),
   );
+
+  it.effect("a backlog item with no parts can be confirmed", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const parent = yield* tasks.create({
+        id: TaskId.make("backlog-no-parts"),
+        projectId,
+        title: "No parts to track",
+        requiresConfirmation: true,
+        actor: { type: "agent" },
+      });
+
+      const premature = yield* Effect.flip(
+        tasks.setStatus({
+          id: parent.task.id,
+          status: "done",
+          actor: { type: "agent" },
+        }),
+      );
+      assert.instanceOf(premature, TaskError);
+      assert.match(premature.message, /waiting for the user to confirm/);
+
+      const listed = yield* tasks.list({ projectId });
+      const waiting = listed.tasks.find((task) => task.id === parent.task.id);
+      assert.deepStrictEqual(waiting?.rollup, {
+        partsTotal: 0,
+        partsDone: 0,
+        needsDecision: false,
+        awaitingConfirmation: true,
+      });
+
+      const confirmed = yield* tasks.confirm({ id: parent.task.id });
+      assert.strictEqual(confirmed.task.status, "done");
+      assert.isDefined(confirmed.task.confirmedAt);
+    }),
+  );
+
+  it.effect("a cancelled part does not block confirmation", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+
+      const parent = yield* tasks.create({
+        id: TaskId.make("backlog-cancelled-part"),
+        projectId,
+        title: "Only some parts remain",
+        requiresConfirmation: true,
+      });
+      yield* tasks.create({
+        id: TaskId.make("backlog-cancelled-part-a"),
+        projectId,
+        title: "Part A",
+        parentTaskId: parent.task.id,
+      });
+      yield* tasks.create({
+        id: TaskId.make("backlog-cancelled-part-b"),
+        projectId,
+        title: "Part B",
+        parentTaskId: parent.task.id,
+      });
+
+      yield* tasks.setStatus({
+        id: TaskId.make("backlog-cancelled-part-a"),
+        status: "done",
+        actor: { type: "agent" },
+      });
+      yield* tasks.setStatus({
+        id: TaskId.make("backlog-cancelled-part-b"),
+        status: "cancelled",
+        actor: { type: "user" },
+      });
+
+      const listed = yield* tasks.list({ projectId });
+      const waiting = listed.tasks.find((task) => task.id === parent.task.id);
+      assert.deepStrictEqual(waiting?.rollup, {
+        partsTotal: 2,
+        partsDone: 1,
+        needsDecision: false,
+        awaitingConfirmation: true,
+      });
+
+      const confirmed = yield* tasks.confirm({ id: parent.task.id });
+      assert.strictEqual(confirmed.task.status, "done");
+      assert.isDefined(confirmed.task.confirmedAt);
+    }),
+  );
 });

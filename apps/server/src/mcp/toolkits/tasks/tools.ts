@@ -66,7 +66,7 @@ const TaskClaimTool = Tool.make("t3_task_claim", {
 const TaskSetStatusTool = Tool.make("t3_task_set_status", {
   ...shared,
   description:
-    "Move a task to another status. A backlog item can be marked done only after every part is done and, when it requires confirmation, only after the user confirms it.",
+    "Move a task to another status. A backlog item can be marked done only after every part is done or cancelled; a backlog item with no parts is ready. Cancelled parts do not block completion, but failed parts still do. When it requires confirmation, it can be marked done only after the user confirms it.",
   parameters: TaskStatusInput.mapFields(Struct.omit(["actor"])),
   success: TaskMutationResult,
 }).annotate(Tool.Destructive, true);

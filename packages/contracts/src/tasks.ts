@@ -105,7 +105,7 @@ export const TaskRollup = Schema.Struct({
   partsDone: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** A part is waiting on a user decision. */
   needsDecision: Schema.Boolean,
-  /** Every part is done and the backlog item still needs the user's confirmation. */
+  /** Every part is done or cancelled, or there are no parts; user confirmation is still needed. */
   awaitingConfirmation: Schema.Boolean,
 });
 export type TaskRollup = typeof TaskRollup.Type;
@@ -132,7 +132,7 @@ export const Task = Schema.Struct({
   confirmedAt: Schema.optional(IsoDateTime),
   /** This part is waiting on a user decision, which bubbles up to its parent. */
   needsUser: Schema.optional(Schema.Boolean),
-  /** Present when this task has parts; derived by the server. */
+  /** Present when this task has parts or awaits confirmation; derived by the server. */
   rollup: Schema.optional(TaskRollup),
   /** The agent label, not a provider id: the user reads names, not adapter keys. */
   assignedAgent: Schema.optional(TrimmedNonEmptyString),

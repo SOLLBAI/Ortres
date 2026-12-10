@@ -99,6 +99,43 @@ describe("buildTaskRollups", () => {
     assert.strictEqual(finished.get("backlog")?.needsDecision, false);
   });
 
+  it("waits for confirmation when a task has no parts", () => {
+    const rollups = buildTaskRollups([
+      task("backlog", "in_review", { requiresConfirmation: true }),
+    ]);
+
+    assert.deepStrictEqual(rollups.get("backlog"), {
+      partsTotal: 0,
+      partsDone: 0,
+      needsDecision: false,
+      awaitingConfirmation: true,
+    });
+  });
+
+  it("treats cancelled parts as not blocking confirmation", () => {
+    const rollups = buildTaskRollups([
+      task("backlog", "in_progress", { requiresConfirmation: true }),
+      task("api", "done", { parentTaskId: "backlog" }),
+      task("tests", "cancelled", { parentTaskId: "backlog" }),
+    ]);
+
+    assert.deepStrictEqual(rollups.get("backlog"), {
+      partsTotal: 2,
+      partsDone: 1,
+      needsDecision: false,
+      awaitingConfirmation: true,
+    });
+  });
+
+  it("keeps failed parts blocking confirmation", () => {
+    const rollups = buildTaskRollups([
+      task("backlog", "in_progress", { requiresConfirmation: true }),
+      task("api", "failed", { parentTaskId: "backlog" }),
+    ]);
+
+    assert.strictEqual(rollups.get("backlog")?.awaitingConfirmation, false);
+  });
+
   it("does not roll up ad-hoc work", () => {
     const rollups = buildTaskRollups([task("standalone", "todo")]);
 
