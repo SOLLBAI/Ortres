@@ -1,11 +1,14 @@
 import { assert, it } from "@effect/vitest";
-import { ProjectId, TaskError, TaskId } from "@ortres/contracts";
+import { ProjectId, TaskError, TaskId, TASK_LIST_MAX_LIMIT } from "@ortres/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeSqliteClient from "@ortres/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Deferred from "effect/Deferred";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as TaskService from "./TaskService.ts";
@@ -283,6 +286,122 @@ it.layer(layer)("TaskService parent links", (it) => {
       assert.strictEqual(done.task.status, "done");
       assert.isDefined(done.task.completedAt);
       assert.strictEqual(done.task.progress, 100);
+    }),
+  );
+
+  it.effect("list pages by limit and cursor, caps the limit, and bounds updates per task", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const project = ProjectId.make("project-paging");
+
+      for (let index = 0; index < 5; index++) {
+        const created = yield* tasks.create({
+          id: TaskId.make(`page-${index}`),
+          projectId: project,
+          title: `Page ${index}`,
+        });
+        yield* tasks.addUpdate({
+          id: created.task.id,
+          kind: "note",
+          message: `update ${index}`,
+          actor: { type: "agent" },
+        });
+      }
+
+      const first = yield* tasks.list({ projectId: project, limit: 2, updatesPerTask: 0 });
+      assert.strictEqual(first.tasks.length, 2);
+      assert.isDefined(first.nextCursor);
+      assert.deepStrictEqual(
+        first.tasks.map((task) => task.updates.length),
+        [0, 0],
+      );
+
+      const second = yield* tasks.list({
+        projectId: project,
+        limit: 2,
+        cursor: first.nextCursor,
+        updatesPerTask: 2,
+      });
+      assert.strictEqual(second.tasks.length, 2);
+      // Each task carries its created entry plus the note added after.
+      assert.deepStrictEqual(
+        second.tasks.map((task) =>
+          task.updates.map((update) => update.message).filter((m) => m.startsWith("update")),
+        ),
+        [["update 2"], ["update 3"]],
+      );
+
+      const capped = yield* tasks.list({ projectId: project, limit: 10_000 });
+      assert.strictEqual(capped.tasks.length, 5);
+      assert.isUndefined(capped.nextCursor);
+      assert.isTrue(TASK_LIST_MAX_LIMIT >= 5);
+    }),
+  );
+
+  it.effect("detail returns the whole update history, past the list bound", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const project = ProjectId.make("project-history");
+
+      const created = yield* tasks.create({ projectId: project, title: "Chatty" });
+      for (let index = 0; index < 55; index++) {
+        yield* tasks.addUpdate({
+          id: created.task.id,
+          kind: "note",
+          message: `note ${index}`,
+          actor: { type: "agent" },
+        });
+      }
+
+      const detail = yield* tasks.detail({ id: created.task.id });
+      const notes = detail.task.updates.filter((update) => update.message.startsWith("note "));
+      assert.strictEqual(notes.length, 55);
+      assert.strictEqual(notes[0]?.message, "note 0");
+
+      const listed = yield* tasks.list({ projectId: project, updatesPerTask: 3 });
+      assert.strictEqual(listed.tasks[0]?.updates.length, 3);
+      assert.strictEqual(listed.tasks[0]?.updates[2]?.message, "note 54");
+    }),
+  );
+
+  it.effect("subscribeList only wakes for its own project", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const mine = ProjectId.make("project-mine");
+      const theirs = ProjectId.make("project-theirs");
+
+      yield* tasks.create({ projectId: mine, title: "Mine" });
+
+      const emissions = yield* Ref.make(0);
+      const firstEmission = yield* Deferred.make<void>();
+      const secondEmission = yield* Deferred.make<void>();
+      yield* tasks.subscribeList({ projectId: mine }).pipe(
+        Stream.tap(() =>
+          Ref.updateAndGet(emissions, (count) => count + 1).pipe(
+            Effect.tap((count) =>
+              count >= 2
+                ? Deferred.succeed(secondEmission, undefined)
+                : Deferred.succeed(firstEmission, undefined),
+            ),
+          ),
+        ),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+
+      // Wait for the initial read, so the subscription is live before writing.
+      yield* Deferred.await(firstEmission);
+
+      yield* tasks.create({ projectId: theirs, title: "Theirs" });
+      yield* Effect.yieldNow;
+      assert.strictEqual(yield* Ref.get(emissions), 1);
+
+      yield* tasks.create({ projectId: mine, title: "Mine again" });
+      yield* Deferred.await(secondEmission);
+      assert.strictEqual(yield* Ref.get(emissions), 2);
     }),
   );
 
