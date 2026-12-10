@@ -1,6 +1,7 @@
 import { T, Var, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
+import { fetchPrimaryEnvironment } from "../environments/primary/environmentFetch";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   setM3PluginsActiveCount,
@@ -106,7 +107,7 @@ export function M3PluginSlotHost() {
 
   const fetchPlugins = async () => {
     try {
-      const response = await fetch(API_BASE, { cache: "no-store" });
+      const response = await fetchPrimaryEnvironment(API_BASE, { cache: "no-store" });
       if (!response.ok) return;
       const data = (await response.json()) as PluginListResponse;
       setPlugins(data.plugins ?? []);
@@ -236,7 +237,7 @@ export function M3PluginSlotHost() {
     if (!source) return;
     setBusy(true);
     try {
-      const response = await fetch(`${API_BASE}/install`, {
+      const response = await fetchPrimaryEnvironment(`${API_BASE}/install`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ source, link: installLink }),
@@ -261,7 +262,7 @@ export function M3PluginSlotHost() {
   const handleToggle = async (pluginId: string, enabled: boolean) => {
     setBusy(true);
     try {
-      await fetch(`${API_BASE}/toggle`, {
+      await fetchPrimaryEnvironment(`${API_BASE}/toggle`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ pluginId, enabled }),
@@ -276,7 +277,7 @@ export function M3PluginSlotHost() {
   const handleUninstall = async (pluginId: string) => {
     setBusy(true);
     try {
-      await fetch(`${API_BASE}/uninstall`, {
+      await fetchPrimaryEnvironment(`${API_BASE}/uninstall`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ pluginId }),
@@ -294,7 +295,7 @@ export function M3PluginSlotHost() {
   const handleReload = async () => {
     setBusy(true);
     try {
-      await fetch(`${API_BASE}/reload`, { method: "POST" });
+      await fetchPrimaryEnvironment(`${API_BASE}/reload`, { method: "POST" });
       await fetchPlugins();
       toastManager.add({ type: "success", title: gt("Plugins reloaded") });
     } catch {
