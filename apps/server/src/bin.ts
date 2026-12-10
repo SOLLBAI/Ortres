@@ -6,8 +6,8 @@ import * as NodePath from "node:path";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
-import { migrateLegacyHomeAtStartup } from "@t3tools/shared/legacyHomeMigration";
-import { applyOrtresEnvAliases, readConfiguredHome } from "@t3tools/shared/ortresEnv";
+import { migrateLegacyHomeAtStartup } from "@ortres/shared/legacyHomeMigration";
+import { applyOrtresEnvAliases, readConfiguredHome } from "@ortres/shared/ortresEnv";
 
 import { isEntrypoint } from "./entrypoint.ts";
 

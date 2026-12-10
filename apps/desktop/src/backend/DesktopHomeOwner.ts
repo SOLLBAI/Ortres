@@ -1,4 +1,4 @@
-import { homeOwnershipLockedAt } from "@t3tools/shared/legacyHomeMigration";
+import { homeOwnershipLockedAt } from "@ortres/shared/legacyHomeMigration";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
