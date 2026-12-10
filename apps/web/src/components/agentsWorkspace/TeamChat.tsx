@@ -744,6 +744,7 @@ export function TeamChat({
             working={working.members}
             environmentId={environmentId}
             onStop={working.onStop}
+            onStopAll={working.onStopAll}
             onOpen={working.onOpen}
           />
         )}
