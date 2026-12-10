@@ -1,7 +1,8 @@
 import "~/index.css";
+import { RegistryContext } from "@effect/atom-react";
 import { TaskError, type Task } from "@ortres/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -45,7 +46,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
   }) as never,
 }));
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { ToastProvider } from "../ui/toast";
 import { ProjectTasksPage } from "./ProjectTasksPage";
 
@@ -119,4 +120,46 @@ it("keeps the dialog open with the typed input when the save fails", async () =>
   await expect.element(dialog).toBeVisible();
   await expect.element(title).toHaveValue("Final draft");
   expect(state.calls.map((call) => call.label)).toEqual(["update", "status"]);
+});
+
+it("saves only an edited title and keeps a status and assignee an agent set under the open dialog", async () => {
+  const open = makeTask("task", "Draft", "todo");
+  setup([open]);
+  const registry = AtomRegistry.make();
+  try {
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ToastProvider timeout={0}>
+          <ProjectTasksPage />
+        </ToastProvider>
+      </RegistryContext.Provider>,
+    );
+
+    await screen.getByText("Draft").click();
+    const dialog = page.getByRole("dialog", { name: "Edit task" });
+    await expect.element(dialog).toBeVisible();
+
+    // An agent claims the task while the dialog is open; the form still shows To do.
+    await act(() =>
+      registry.set(
+        state.tasks as never,
+        AsyncResult.success({
+          tasks: [{ ...open, status: "in_progress", assignedAgent: "Kilo Code 1" }],
+        }) as never,
+      ),
+    );
+
+    const title = dialog.getByRole("textbox", { name: "Task title" });
+    await userEvent.clear(title);
+    await userEvent.type(title, "Final draft");
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+
+    await vi.waitFor(() =>
+      expect(state.calls).toEqual([
+        { label: "update", input: { id: "task", title: "Final draft" } },
+      ]),
+    );
+  } finally {
+    registry.dispose();
+  }
 });

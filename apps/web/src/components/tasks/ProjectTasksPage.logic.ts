@@ -1,4 +1,4 @@
-import type { Task, TaskStatus } from "@ortres/contracts";
+import type { Task, TaskPhase, TaskPriority, TaskStatus } from "@ortres/contracts";
 
 const BOARD_PLACE = {
   todo: "open",
@@ -42,6 +42,29 @@ export function taskBoardCounts(
   const closed = tasks.filter((task) => isClosedTaskStatus(task.status)).length;
   const inColumns = tasks.filter((task) => columnStatuses.includes(task.status)).length;
   return { shown: inColumns + closed, closed };
+}
+
+export interface TaskEditValues {
+  readonly title: string;
+  readonly description: string;
+  readonly priority: TaskPriority;
+  readonly phase: TaskPhase;
+  readonly assignedAgent: string | null;
+}
+
+// The dialog keeps its opening values, so a save may write over a change another
+// actor made meanwhile. Send only what the user edited, measured against opening.
+export function taskDetailPatch(
+  initial: TaskEditValues,
+  edited: TaskEditValues,
+): Partial<TaskEditValues> {
+  const patch: Partial<TaskEditValues> = {};
+  if (edited.title !== initial.title) patch.title = edited.title;
+  if (edited.description !== initial.description) patch.description = edited.description;
+  if (edited.priority !== initial.priority) patch.priority = edited.priority;
+  if (edited.phase !== initial.phase) patch.phase = edited.phase;
+  if (edited.assignedAgent !== initial.assignedAgent) patch.assignedAgent = edited.assignedAgent;
+  return patch;
 }
 
 export function taskStatusChange(
