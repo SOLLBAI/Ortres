@@ -12,9 +12,30 @@ import {
   M3_PLUGIN_BRIDGE_VERSION,
 } from "./bridgeProtocol.ts";
 import { validatePluginManifest } from "./manifest.ts";
-import { PluginHostManager } from "./server/PluginHostManager.ts";
+import { isGitSource, PluginHostManager } from "./server/PluginHostManager.ts";
 
 describe("m3/plugin-host", () => {
+  it("only treats explicit git URLs as clone sources, never option-like paths", () => {
+    for (const source of [
+      "github:owner/repo",
+      "https://github.com/owner/repo.git",
+      "http://example.com/repo",
+      "git@github.com:owner/repo.git",
+      "ssh://git@example.com/repo.git",
+    ]) {
+      assert.strictEqual(isGitSource(source), true, source);
+    }
+    for (const source of [
+      "--upload-pack=touch.git",
+      "--config=core.sshCommand=id.git",
+      "./local.git",
+      "/tmp/plugin.git",
+      "C:\\plugins\\local.git",
+    ]) {
+      assert.strictEqual(isGitSource(source), false, source);
+    }
+  });
+
   it("validates static and sidecar plugin.json manifests and rejects path traversal", () => {
     const validStatic = validatePluginManifest({
       id: "prompt-dashboard",
