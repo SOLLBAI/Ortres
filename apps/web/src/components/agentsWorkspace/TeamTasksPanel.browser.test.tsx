@@ -278,3 +278,83 @@ it("has a Queue tab that lists waiting work in dispatch order and lets the user 
     }),
   ]);
 });
+
+it("sends a queued task to the member it is for, not the first in the list", async () => {
+  const deputy = createAgent({ name: "1" });
+  const first = createAgent({ name: "A" });
+  const target = createAgent({ name: "B" });
+  const onQueueOps = vi.fn();
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[
+          {
+            id: "q1",
+            agentId: deputy.id,
+            title: "Review the payment flow",
+            status: "queued",
+            progress: 0,
+            startedAt: AT,
+            finishedAt: null,
+            result: "",
+            assignedBy: deputy.id,
+            queue: { groupId: "team-a", key: "pay", pool: [target.id] },
+          },
+        ]}
+        members={[first, target]}
+        deputyName="1"
+        managerId={deputy.id}
+        onSendTask={vi.fn()}
+        onQueueOps={onQueueOps}
+      />
+    </div>,
+  );
+
+  await userEvent.click(screen.getByRole("tab", { name: /Queue/ }));
+
+  expect((screen.getByLabelText("Send pay now to").element() as HTMLSelectElement).value).toBe(
+    target.id,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Send pay now" }));
+  expect(onQueueOps).toHaveBeenCalledWith([{ kind: "send", key: "pay", to: target.name }]);
+});
+
+it("defaults an open task's Send now to the first idle member", async () => {
+  const deputy = createAgent({ name: "1" });
+  const idle = createAgent({ name: "A" });
+  const busy = createAgent({ name: "B", status: "running" });
+  const onQueueOps = vi.fn();
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[
+          {
+            id: "q1",
+            agentId: deputy.id,
+            title: "Write the API",
+            status: "queued",
+            progress: 0,
+            startedAt: AT,
+            finishedAt: null,
+            result: "",
+            assignedBy: deputy.id,
+            queue: { groupId: "team-a", key: "api" },
+          },
+        ]}
+        members={[busy, idle]}
+        deputyName="1"
+        managerId={deputy.id}
+        onSendTask={vi.fn()}
+        onQueueOps={onQueueOps}
+      />
+    </div>,
+  );
+
+  await userEvent.click(screen.getByRole("tab", { name: /Queue/ }));
+
+  expect((screen.getByLabelText("Send api now to").element() as HTMLSelectElement).value).toBe(
+    idle.id,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Send api now" }));
+  expect(onQueueOps).toHaveBeenCalledWith([{ kind: "send", key: "api", to: idle.name }]);
+});
