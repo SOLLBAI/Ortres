@@ -14004,5 +14004,11 @@
   "6848686ec40ee487": "Pause",
   "5d18825f2153587b": "Restauré sous « {name} » car ce nom est déjà utilisé.",
   "0f0cfe0e693a3163": "Une équipe supprimée qui attend encore d'être annulée utilise ce nom. Annulez la suppression ou choisissez un autre nom.",
-  "1b7cd070cfcc53b0": "Une équipe supprimée qui attend encore d'être annulée utilise ce nom. Annulez la suppression ou choisissez un autre nom."
+  "1b7cd070cfcc53b0": "Une équipe supprimée qui attend encore d'être annulée utilise ce nom. Annulez la suppression ou choisissez un autre nom.",
+  "30cc3b0b7c5223f9": "Teams",
+  "b0c4f39c62233688": "{count} members · {status}",
+  "7822634f491db6d0": "Manager · {team}",
+  "b5e0bf3a67265b1c": "{role} · {team}",
+  "c16c65ce4db0278c": "{role} · {provider}",
+  "82a2abcd26a545f8": "Show all {count}"
 }

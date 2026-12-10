@@ -14000,5 +14000,11 @@
   "6848686ec40ee487": "Pause",
   "5d18825f2153587b": "Restaurado como \"{name}\" porque el nombre ya está en uso.",
   "0f0cfe0e693a3163": "Un equipo eliminado que aún espera para deshacerse usa este nombre. Deshaga la eliminación o elija otro nombre.",
-  "1b7cd070cfcc53b0": "Un equipo eliminado que aún espera para deshacerse usa este nombre. Deshaga la eliminación o elija otro nombre."
+  "1b7cd070cfcc53b0": "Un equipo eliminado que aún espera para deshacerse usa este nombre. Deshaga la eliminación o elija otro nombre.",
+  "30cc3b0b7c5223f9": "Teams",
+  "b0c4f39c62233688": "{count} members · {status}",
+  "7822634f491db6d0": "Manager · {team}",
+  "b5e0bf3a67265b1c": "{role} · {team}",
+  "c16c65ce4db0278c": "{role} · {provider}",
+  "82a2abcd26a545f8": "Show all {count}"
 }
