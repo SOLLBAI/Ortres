@@ -11,6 +11,9 @@ import { toastManager } from "./ui/toast";
 
 const M3_PLUGIN_BRIDGE_VERSION = 1 as const;
 const API_BASE = "/api/m3-plugins";
+// Omitting allow-same-origin keeps plugin frames on an opaque origin so their
+// scripts cannot read app storage or send the session cookie to the API.
+const PLUGIN_IFRAME_SANDBOX = "allow-scripts allow-forms";
 
 type M3PluginSlot = "sidebar-tab" | "right-panel" | "thread-toolbar" | "modal";
 
@@ -147,6 +150,12 @@ export function M3PluginSlotHost() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window postMessage listener for sandboxed plugin iframes
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
+      // Only frames this host rendered may drive the bridge; any other frame on
+      // the page (an MCP app, a document preview) is not a plugin.
+      const isPluginFrame = [...iframeRefs.current.values()].some(
+        (frame) => frame.contentWindow !== null && frame.contentWindow === event.source,
+      );
+      if (!isPluginFrame) return;
       if (!isBridgeCommand(event.data)) return;
       const msg = event.data;
       const reply = (
@@ -323,7 +332,7 @@ export function M3PluginSlotHost() {
               ref={registerIframe(plugin.manifest.id)}
               title={plugin.manifest.name}
               src={plugin.entryUrl ?? undefined}
-              sandbox="allow-scripts allow-forms allow-same-origin"
+              sandbox={PLUGIN_IFRAME_SANDBOX}
               style={{
                 height: 32,
                 width: 180,
@@ -380,7 +389,7 @@ export function M3PluginSlotHost() {
             ref={registerIframe(activeRightPlugin.manifest.id)}
             title={activeRightPlugin.manifest.name}
             src={activeRightPlugin.entryUrl}
-            sandbox="allow-scripts allow-forms allow-same-origin"
+            sandbox={PLUGIN_IFRAME_SANDBOX}
             style={{ flex: 1, width: "100%", border: 0 }}
           />
         </aside>
@@ -426,7 +435,7 @@ export function M3PluginSlotHost() {
             ref={registerIframe(activeTabPlugin.manifest.id)}
             title={activeTabPlugin.manifest.name}
             src={activeTabPlugin.entryUrl}
-            sandbox="allow-scripts allow-forms allow-same-origin"
+            sandbox={PLUGIN_IFRAME_SANDBOX}
             style={{ flex: 1, width: "100%", border: 0 }}
           />
         </div>
@@ -484,7 +493,7 @@ export function M3PluginSlotHost() {
               ref={registerIframe(activeModalPlugin.manifest.id)}
               title={activeModalPlugin.manifest.name}
               src={activeModalPlugin.entryUrl}
-              sandbox="allow-scripts allow-forms allow-same-origin"
+              sandbox={PLUGIN_IFRAME_SANDBOX}
               style={{ flex: 1, width: "100%", border: 0 }}
             />
           </div>
