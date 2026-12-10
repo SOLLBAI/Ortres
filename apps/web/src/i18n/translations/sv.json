@@ -3663,6 +3663,8 @@
   "443c679f419274b9": "Omgångar",
   "29056f2112d3e456": "Hur många omgångar av överlämningar ett meddelande kan börja. En hand-off till en annan medlem är en omgång; efter så många slutar teamet att föra arbetet vidare och rapporterar tillbaka.",
   "8005972001645f6c": "Upp till {count}",
+  "af443fdcfb9ea50e": "Väck chefen när en medlem svarar",
+  "f2578c1ca0051f65": "Medan andra medlemmar fortfarande arbetar väcker svar som kommer inom denna väntetid chefen en gång. Direkt berättar om varje svar så fort det kommer. Det sista svaret väcker den alltid direkt.",
   "41de604e78599efc": "Väck chefen för köade uppgifter",
   "816fe1ef4d64f737": "Att väcka den oftare kontrollerar resultaten tidigare och kostar mer tokens.",
   "7e6865d125e14c87": "Bara för problem och slutet",

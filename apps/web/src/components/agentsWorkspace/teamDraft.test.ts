@@ -159,6 +159,7 @@ describe("buildTeamFromDraft", () => {
     const plain = buildTeamFromDraft(draft({ members: [deputy], deputyKey: deputy.key }), []);
     expect(plain!.group).toMatchObject({
       replyDelaySeconds: MANAGER_DEFAULTS.replyDelaySeconds,
+      managerWakeDelaySeconds: 0,
       handoffLimit: MANAGER_DEFAULTS.handoffLimit,
       takeOverStopped: true,
     });

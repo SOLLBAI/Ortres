@@ -3663,6 +3663,8 @@
   "443c679f419274b9": "Rondas",
   "29056f2112d3e456": "Cuántas rondas de transferencias puede iniciar un mensaje. Un traspaso a otro miembro es una ronda; Después de tantos, el equipo deja de pasar el trabajo e informa.",
   "8005972001645f6c": "Hasta {count}",
+  "af443fdcfb9ea50e": "Despertar al gestor cuando un miembro responde",
+  "f2578c1ca0051f65": "Mientras otros miembros siguen trabajando, las respuestas que llegan dentro de esta espera despiertan al gestor una sola vez. De inmediato le avisa de cada respuesta en cuanto llega. La última respuesta siempre lo despierta de inmediato.",
   "41de604e78599efc": "Despierte al administrador para tareas en cola",
   "816fe1ef4d64f737": "Activarlo con más frecuencia verifica los resultados antes y cuesta más tokens.",
   "7e6865d125e14c87": "Sólo para los problemas y el final.",

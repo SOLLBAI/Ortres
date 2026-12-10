@@ -3663,6 +3663,8 @@
   "443c679f419274b9": "Tours",
   "29056f2112d3e456": "Combien de cycles de transferts un message peut démarrer. Un transfert à un autre membre équivaut à un tour ; après autant de temps, l'équipe arrête de transmettre le travail et rend compte.",
   "8005972001645f6c": "Jusqu'à {count}",
+  "af443fdcfb9ea50e": "Réveiller le manager après la réponse d'un membre",
+  "f2578c1ca0051f65": "Tant que d'autres membres travaillent encore, les réponses reçues pendant cette attente ne réveillent le manager qu'une fois. Immédiatement le prévient de chaque réponse dès son arrivée. La dernière réponse le réveille toujours immédiatement.",
   "41de604e78599efc": "Réveiller le gestionnaire pour les tâches en file d'attente",
   "816fe1ef4d64f737": "Le réveiller plus souvent vérifie les résultats plus tôt et coûte plus de jetons.",
   "7e6865d125e14c87": "Seulement pour les problèmes et la fin",
