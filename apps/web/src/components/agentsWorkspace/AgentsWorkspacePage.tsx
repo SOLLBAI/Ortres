@@ -90,6 +90,7 @@ import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import { type AgentStatus, type AgentsWorkspaceState, type WorkspaceAgent } from "./types";
 import type { WorkspaceTask } from "./types";
+import { teamAccessState } from "./executionMode";
 import { withoutLeadingMention } from "./teamChatMentions";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
@@ -1215,6 +1216,25 @@ function AgentsWorkspaceLayout({
                           }
                         : undefined
                     }
+                    teamAccess={
+                      isGroup && activeGroup !== null && !readOnly
+                        ? {
+                            value: teamAccessState(members, activeGroup),
+                            memberCount: members.length,
+                            environmentId: project.environmentId,
+                            // Every member follows the team from now on, so ones added later match.
+                            onChange: (mode) => {
+                              workspace.updateGroup(activeGroup.id, { defaultExecutionMode: mode });
+                              for (const member of members) {
+                                workspace.updateAgent(member.id, {
+                                  executionMode: mode,
+                                  followsTeamAccess: true,
+                                });
+                              }
+                            },
+                          }
+                        : undefined
+                    }
                     projectChoices={projectChoices}
                     selectedProjectKey={selectedProjectKey}
                     onSelectProject={onSelectProject}
@@ -1399,7 +1419,17 @@ function AgentsWorkspaceLayout({
                 parent,
                 takenNames,
               )) {
-                void workspace.addAgent({ ...member, groupId: activeGroup.id });
+                // A team with an access level set gives it to members added later.
+                void workspace.addAgent({
+                  ...member,
+                  groupId: activeGroup.id,
+                  ...(activeGroup.defaultExecutionMode === undefined
+                    ? {}
+                    : {
+                        executionMode: activeGroup.defaultExecutionMode,
+                        followsTeamAccess: true,
+                      }),
+                });
               }
             }}
           />

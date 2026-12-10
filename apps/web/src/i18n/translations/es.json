@@ -14010,5 +14010,10 @@
   "66539927e5ff4d71": "Un cambio se aplica después de este turno.",
   "683dc8c4b42d1a89": "Harness",
   "c4f6e40eb19d01ae": "Profundidad de delegación",
-  "e7e9e1e6b983fed5": "Superior"
+  "e7e9e1e6b983fed5": "Superior",
+  "e845657abe2ceca4": "Acceso mixto",
+  "79374d24757f474c": "Los {count} miembros de este equipo podrán ejecutar comandos y editar archivos sin preguntar.",
+  "7e8b854727e3ce9d": "Acceso del equipo: {mode}",
+  "c73401b90853ed1e": "Acceso para todos los miembros de este equipo",
+  "89383b601ccc49a3": "Un miembro que esté trabajando cambia al terminar su turno actual."
 }
