@@ -14,7 +14,7 @@ import {
   StarIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useId, useState, type ComponentType, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -56,6 +56,47 @@ const isWaiting = (task: WorkspaceTask) => task.status === "queued";
 const isActive = (task: WorkspaceTask) => task.status === "running";
 const isFinished = (task: WorkspaceTask) => task.status === "completed" || task.status === "failed";
 
+/** Above this many done tasks the section starts collapsed, so live work stays on screen. */
+export const DONE_COLLAPSE_THRESHOLD = 20;
+
+const storageKeyFor = (teamId: string | null) =>
+  teamId === null ? "nexus.team-tasks.sections" : `nexus.team-tasks.sections:${teamId}`;
+
+/** Which status sections the user collapsed, per team; an absent status counts as open. */
+export function readCollapsedSections(
+  storage: Pick<Storage, "getItem"> | null,
+  teamId: string | null,
+): ReadonlySet<Status> {
+  if (storage === null) return new Set();
+  try {
+    const raw = storage.getItem(storageKeyFor(teamId));
+    if (raw === null) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter(
+        (value): value is Status =>
+          typeof value === "string" && (STATUS_ORDER as ReadonlyArray<string>).includes(value),
+      ),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeCollapsedSections(
+  storage: Pick<Storage, "setItem"> | null,
+  teamId: string | null,
+  collapsed: ReadonlySet<Status>,
+): void {
+  if (storage === null) return;
+  try {
+    storage.setItem(storageKeyFor(teamId), JSON.stringify([...collapsed]));
+  } catch {
+    // Storage full or blocked: the sections just start open next visit.
+  }
+}
+
 function formatTime(value: string | null): string {
   if (value === null) return "";
   const date = new Date(value);
@@ -69,6 +110,7 @@ function formatTime(value: string | null): string {
  * and, once finished, what they answered.
  */
 export function TeamTasksPanel({
+  teamId = null,
   tasks,
   members,
   deputyName,
@@ -77,6 +119,8 @@ export function TeamTasksPanel({
   managerId = null,
   readOnly = false,
 }: {
+  /** The team's id, so each team's collapsed sections are remembered separately. */
+  teamId?: string | null;
   tasks: ReadonlyArray<WorkspaceTask>;
   members: ReadonlyArray<WorkspaceAgent>;
   deputyName: string | null;
@@ -90,8 +134,46 @@ export function TeamTasksPanel({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const headingId = useId();
   const [filter, setFilter] = useState<Filter>("all");
   const [memberId, setMemberId] = useState<string | null>(null);
+  // Sections the user collapsed, tagged with the team they belong to so switching teams
+  // re-reads that team's remembered sections during render; absent means open.
+  const [collapsedState, setCollapsedState] = useState<{
+    teamId: string | null;
+    collapsed: ReadonlySet<Status>;
+  }>(() => ({
+    teamId,
+    collapsed: readCollapsedSections(
+      typeof window === "undefined" ? null : window.localStorage,
+      teamId,
+    ),
+  }));
+  const collapsed =
+    collapsedState.teamId === teamId
+      ? collapsedState.collapsed
+      : readCollapsedSections(typeof window === "undefined" ? null : window.localStorage, teamId);
+  // Sections the user explicitly opened, so expanding a default-closed one sticks.
+  const [expandedState, setExpandedState] = useState<{
+    teamId: string | null;
+    expanded: ReadonlySet<Status>;
+  }>({ teamId, expanded: new Set() });
+  const expanded = expandedState.teamId === teamId ? expandedState.expanded : new Set<Status>();
+
+  const toggleSection = (status: Status, isCollapsed: boolean) => {
+    const next = new Set(collapsed);
+    if (isCollapsed) next.delete(status);
+    else next.add(status);
+    writeCollapsedSections(
+      typeof window === "undefined" ? null : window.localStorage,
+      teamId,
+      next,
+    );
+    setCollapsedState({ teamId, collapsed: next });
+    if (isCollapsed) {
+      setExpandedState({ teamId, expanded: new Set(expanded).add(status) });
+    }
+  };
   const assigned = tasks.filter((task) => task.assignedBy !== undefined);
   if (assigned.length === 0) {
     return (
@@ -145,7 +227,7 @@ export function TeamTasksPanel({
     >
       <div className="shrink-0 space-y-2.5 border-b border-border px-3 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="min-w-40 flex-1">
+          <div className="min-w-40 flex-1 basis-56">
             <p className="text-xs font-medium">
               {gt("{done} of {count} tasks done", { done, count: assigned.length })}
             </p>
@@ -163,7 +245,7 @@ export function TeamTasksPanel({
             </div>
           </div>
           <SegmentedTabs
-            className="w-64 shrink-0"
+            className="min-w-0 max-w-full flex-1 basis-64"
             value={filter}
             onChange={setFilter}
             tabs={[
@@ -229,46 +311,73 @@ export function TeamTasksPanel({
             const group = shown.filter((task) => task.status === status);
             if (group.length === 0) return null;
             const Icon = STATUS_ICON[status];
+            const label = messages(STATUS_LABEL[status]);
+            // Done starts collapsed only when it is large; a choice the user made always wins.
+            const startsCollapsed =
+              status === "completed" && group.length > DONE_COLLAPSE_THRESHOLD;
+            const isCollapsed = startsCollapsed
+              ? collapsed.has(status) || !expanded.has(status)
+              : collapsed.has(status);
+            const regionId = `${headingId}-${status}`;
             return (
-              <section key={status} aria-label={messages(STATUS_LABEL[status])}>
-                <h3 className="mb-1.5 flex items-center gap-1.5 px-0.5 text-4xs font-semibold uppercase tracking-widest text-muted-foreground">
-                  <Icon className={cn("size-3", STATUS_TONE[status])} />
-                  {messages(STATUS_LABEL[status])}
-                  <span className="tabular-nums">{group.length}</span>
-                </h3>
-                <ul className="space-y-1.5">
-                  {group.map((task) => (
-                    <TaskCard
-                      key={task.id}
-                      task={task}
-                      // A queued task is held by the manager until a member takes it.
-                      owner={isWaitingInQueue(task) ? null : (byId.get(task.agentId) ?? null)}
-                      poolNames={(task.queue?.pool ?? []).flatMap((id) => {
-                        const name = byId.get(id)?.name;
-                        return name === undefined ? [] : [name];
-                      })}
-                      from={
-                        task.assignedBy === undefined ? null : (byId.get(task.assignedBy) ?? null)
-                      }
-                      dependsOnTitles={(task.dependsOn ?? []).map((id) => titleById.get(id) ?? id)}
-                      onSend={
-                        readOnly || isWaitingInQueue(task) ? undefined : () => onSendTask(task)
-                      }
-                      queueControls={
-                        onQueueOps === undefined ||
-                        readOnly ||
-                        !isWaitingInQueue(task) ? undefined : (
-                          <QueueControls
-                            task={task}
-                            queue={waitingForTeam}
-                            members={members.filter((member) => member.id !== managerId)}
-                            onOps={onQueueOps}
-                          />
-                        )
-                      }
+              <section key={status} aria-label={label}>
+                <h3 id={regionId}>
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
+                    aria-controls={`${regionId}-tasks`}
+                    onClick={() => toggleSection(status, isCollapsed)}
+                    className={cn(
+                      "mb-1.5 flex items-center gap-1.5 rounded px-0.5 text-4xs font-semibold uppercase tracking-widest text-muted-foreground hover:text-foreground",
+                      isCollapsed && "mb-0",
+                    )}
+                  >
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={cn("size-3 transition-transform", isCollapsed && "-rotate-90")}
                     />
-                  ))}
-                </ul>
+                    <Icon className={cn("size-3", STATUS_TONE[status])} />
+                    {label}
+                    <span className="tabular-nums">{group.length}</span>
+                  </button>
+                </h3>
+                {isCollapsed ? null : (
+                  <ul id={`${regionId}-tasks`} className="space-y-1.5">
+                    {group.map((task) => (
+                      <TaskCard
+                        key={task.id}
+                        task={task}
+                        // A queued task is held by the manager until a member takes it.
+                        owner={isWaitingInQueue(task) ? null : (byId.get(task.agentId) ?? null)}
+                        poolNames={(task.queue?.pool ?? []).flatMap((id) => {
+                          const name = byId.get(id)?.name;
+                          return name === undefined ? [] : [name];
+                        })}
+                        from={
+                          task.assignedBy === undefined ? null : (byId.get(task.assignedBy) ?? null)
+                        }
+                        dependsOnTitles={(task.dependsOn ?? []).map(
+                          (id) => titleById.get(id) ?? id,
+                        )}
+                        onSend={
+                          readOnly || isWaitingInQueue(task) ? undefined : () => onSendTask(task)
+                        }
+                        queueControls={
+                          onQueueOps === undefined ||
+                          readOnly ||
+                          !isWaitingInQueue(task) ? undefined : (
+                            <QueueControls
+                              task={task}
+                              queue={waitingForTeam}
+                              members={members.filter((member) => member.id !== managerId)}
+                              onOps={onQueueOps}
+                            />
+                          )
+                        }
+                      />
+                    ))}
+                  </ul>
+                )}
               </section>
             );
           })
