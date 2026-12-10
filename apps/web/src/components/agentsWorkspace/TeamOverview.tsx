@@ -103,6 +103,11 @@ function MemberRow({
             ) : isDeputy ? (
               <MemberRoleBadge badge="manager" />
             ) : null}
+            {member.pausedByUser === true ? (
+              <span className="rounded-full bg-muted px-1.5 py-px text-4xs font-medium text-muted-foreground">
+                <T>Paused</T>
+              </span>
+            ) : null}
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
             {member.role.trim() === ""

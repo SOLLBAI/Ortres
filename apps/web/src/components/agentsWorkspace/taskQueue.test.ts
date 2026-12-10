@@ -113,6 +113,65 @@ function work(state: AgentsWorkspaceState, agentId: string, taskId: string, newI
   };
 }
 
+describe("paused members and excluded members", () => {
+  it("never dispatches queued work to a member the user paused", () => {
+    const { state } = queue(base(), [add("issue-531-retry", { task: "Fix issue #531" })]);
+    const paused = {
+      ...state,
+      agents: state.agents.map((agent) =>
+        agent.id === "fast" ? { ...agent, pausedByUser: true } : agent,
+      ),
+    };
+    // Only Slow is free; the paused member is skipped, not picked first.
+    expect(queueDispatch(paused, { groupId: "team", managerId: "lead" })).toEqual([
+      expect.objectContaining({ agent: expect.objectContaining({ id: "slow" }) }),
+    ]);
+    // With every member paused, nothing dispatches.
+    const allPaused = {
+      ...paused,
+      agents: paused.agents.map((agent) =>
+        agent.id === "lead" ? agent : { ...agent, pausedByUser: true },
+      ),
+    };
+    expect(queueDispatch(allPaused, { groupId: "team", managerId: "lead" })).toEqual([]);
+  });
+
+  it("never gives a task to a member it excludes, and stores the exclusion", () => {
+    const { state, notes } = queue(base(), [
+      add("anyone-but-fast", { task: "Do the thing", exclude: ["Fast"] }),
+    ]);
+    expect(notes).toEqual([]);
+    const [queuedTask] = queuedTasks(state.tasks, "team");
+    expect(queuedTask?.queue?.exclude).toEqual(["fast"]);
+    expect(
+      queueDispatch(state, { groupId: "team", managerId: "lead" }).map(({ agent }) => agent.id),
+    ).toEqual(["slow"]);
+  });
+
+  it("edits the exclusion on a waiting task", () => {
+    const { state } = queue(base(), [add("editable")]);
+    const edited = applyQueueOps(state, {
+      groupId: "team",
+      managerId: "lead",
+      ops: [{ kind: "edit", key: "editable", exclude: ["Slow"] }],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    const [queuedTask] = queuedTasks(edited.tasks, "team");
+    expect(queuedTask?.queue?.exclude).toEqual(["slow"]);
+    expect(
+      queueDispatch(
+        edited.tasks.length === state.tasks.length ? state : { ...state, tasks: edited.tasks },
+        {
+          groupId: "team",
+          managerId: "lead",
+        },
+      ).map(({ agent }) => agent.id),
+    ).toEqual(["fast"]);
+  });
+});
+
 describe("cancel messages and stale leftovers", () => {
   it("refuses to queue a task that only cancels work", () => {
     const result = applyQueueOps(base(), {

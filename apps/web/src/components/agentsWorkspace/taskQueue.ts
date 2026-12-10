@@ -23,6 +23,7 @@ export type QueueOp =
       readonly key: string;
       readonly task: string;
       readonly to?: ReadonlyArray<string>;
+      readonly exclude?: ReadonlyArray<string>;
       readonly after?: ReadonlyArray<string>;
       readonly urgent?: boolean;
       readonly review?: boolean;
@@ -32,6 +33,7 @@ export type QueueOp =
       readonly key: string;
       readonly task?: string;
       readonly to?: ReadonlyArray<string>;
+      readonly exclude?: ReadonlyArray<string>;
       readonly after?: ReadonlyArray<string>;
       readonly urgent?: boolean;
       readonly review?: boolean;
@@ -93,6 +95,7 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
             task,
             ...given({
               to: names(entry.to),
+              exclude: names(entry.exclude),
               after: names(entry.after),
               urgent: flag(entry.urgent),
               review: flag(entry.review),
@@ -110,6 +113,7 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
           ...given({
             task: text(input.task),
             to: names(input.to),
+            exclude: names(input.exclude),
             after: names(input.after),
             urgent: flag(input.urgent),
             review: flag(input.review),
@@ -277,6 +281,7 @@ export function applyQueueOps(
         continue;
       }
       const pool = idsOf(op.to) ?? [];
+      const exclude = idsOf(op.exclude) ?? [];
       const id = input.newId();
       resolveAfter.add(id);
       tasks.push({
@@ -296,6 +301,7 @@ export function applyQueueOps(
           groupId: input.groupId,
           key: op.key,
           ...(pool.length === 0 ? {} : { pool }),
+          ...(exclude.length === 0 ? {} : { exclude }),
           ...(op.after === undefined || op.after.length === 0 ? {} : { after: op.after }),
           ...(op.urgent === true ? { urgent: true } : {}),
           ...(op.review === true ? { review: true } : {}),
@@ -342,8 +348,10 @@ export function applyQueueOps(
       continue;
     }
     const pool = idsOf(op.to);
+    const exclude = idsOf(op.exclude);
     const {
       pool: _pool,
+      exclude: _exclude,
       after: _after,
       afterIds: _afterIds,
       urgent: _urgent,
@@ -352,6 +360,7 @@ export function applyQueueOps(
     } = current.queue;
     if (op.after !== undefined) resolveAfter.add(current.id);
     const nextPool = pool ?? current.queue.pool ?? [];
+    const nextExclude = exclude ?? current.queue.exclude ?? [];
     const nextAfter = op.after ?? current.queue.after ?? [];
     const nextUrgent = op.urgent ?? current.queue.urgent ?? false;
     const nextReview = op.review ?? current.queue.review ?? false;
@@ -361,6 +370,7 @@ export function applyQueueOps(
       queue: {
         ...rest,
         ...(nextPool.length === 0 ? {} : { pool: nextPool }),
+        ...(nextExclude.length === 0 ? {} : { exclude: nextExclude }),
         ...(nextAfter.length === 0 ? {} : { after: nextAfter }),
         ...(nextUrgent ? { urgent: true } : {}),
         ...(nextReview ? { review: true } : {}),
@@ -461,8 +471,9 @@ export function queuedTasks(
 }
 
 /**
- * Which free member takes which waiting task now. A member is free when it is not the manager
- * and has no request running. Each takes the first task it may: one named for it or for anyone.
+ * Which free member takes which waiting task now. A member is free when it is not the manager,
+ * is not paused by the user, and has no request running. Each takes the first task it may: one
+ * named for it or for anyone, never one that excludes it.
  */
 export function queueDispatch(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
@@ -480,7 +491,10 @@ export function queueDispatch(
   );
   const free = state.agents.filter(
     (agent) =>
-      agent.groupId === input.groupId && agent.id !== input.managerId && !busy.has(agent.id),
+      agent.groupId === input.groupId &&
+      agent.id !== input.managerId &&
+      agent.pausedByUser !== true &&
+      !busy.has(agent.id),
   );
   const taken = new Set<string>();
   const out: Array<{ agent: WorkspaceAgent; task: WorkspaceTask }> = [];
@@ -496,8 +510,12 @@ export function queueDispatch(
   );
   for (const task of waiting) {
     const pool = task.queue?.pool ?? [];
+    const exclude = task.queue?.exclude ?? [];
     const agent = free.find(
-      (candidate) => !taken.has(candidate.id) && (pool.length === 0 || pool.includes(candidate.id)),
+      (candidate) =>
+        !taken.has(candidate.id) &&
+        !exclude.includes(candidate.id) &&
+        (pool.length === 0 || pool.includes(candidate.id)),
     );
     if (agent === undefined) continue;
     taken.add(agent.id);

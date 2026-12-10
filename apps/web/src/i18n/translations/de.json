@@ -13980,5 +13980,14 @@
   "27d76249d09eb69f": "Review-Leitfaden bereit",
   "faa3bb26abb39c93": "Review-Leitfaden fehlgeschlagen",
   "b7df38b7d8792d78": "Leitfaden öffnen",
-  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden"
+  "9e91e9a77b664e4e": "Review-Leitfaden konnte nicht gestartet werden",
+  "4cbc7c43dd33c363": "Resume",
+  "2ca561694eb0463f": "Pause",
+  "5634434c54081f3c": "Dropped {key} from the queue: that work is already running or done.",
+  "4b727c3dd2f39e5a": "Not queued: {key} only cancels work. Use team_cancel to stop a run, or team_queue_remove to drop a waiting entry.",
+  "6e1cf7870eb5af9c": "Paused",
+  "e7018f0a9ce52d5b": "Anyone except {names}",
+  "a860c43bcdbbe690": "Anyone except @{name}",
+  "bde0c0b7d9cf71fc": "is paused…",
+  "6848686ec40ee487": "Pause"
 }

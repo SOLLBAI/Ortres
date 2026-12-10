@@ -178,6 +178,8 @@ export function TeamChat({
         readonly onStopAll: () => void;
         /** Opens a member's live session to watch it think and work. */
         readonly onOpen?: ((agentId: string) => void) | undefined;
+        /** Pauses or resumes a member: a paused member takes no queued work and no hand-offs. */
+        readonly onTogglePaused?: ((agentId: string) => void) | undefined;
       }
     | undefined;
   /** Members whose runs were interrupted, each waiting for Continue; absent hides the bar. */
@@ -746,6 +748,7 @@ export function TeamChat({
             onStop={working.onStop}
             onStopAll={working.onStopAll}
             onOpen={working.onOpen}
+            onTogglePaused={working.onTogglePaused}
           />
         )}
         {replyDelay === undefined || replyDelay.deadline === null ? null : (
