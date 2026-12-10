@@ -11,8 +11,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
-import { type DesktopSnapShotEvent, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
-import { ortresMarkSvg, ortresWordmarkSvg } from "@t3tools/shared/ortresBrand";
+import { type DesktopSnapShotEvent, DEFAULT_CLIENT_SETTINGS } from "@ortres/contracts";
+import { ortresMarkSvg, ortresWordmarkSvg } from "@ortres/shared/ortresBrand";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -148,7 +148,7 @@ export class DesktopWindow extends Context.Service<
     readonly runMainContentsCommand: (command: MainWindowContentsCommand) => Effect.Effect<void>;
     readonly syncAppearance: Effect.Effect<void>;
   }
->()("@t3tools/desktop/window/DesktopWindow") {}
+>()("@ortres/desktop/window/DesktopWindow") {}
 
 const { logInfo: logWindowInfo, logWarning: logWindowWarning } =
   makeComponentLogger("desktop-window");

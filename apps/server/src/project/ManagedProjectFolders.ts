@@ -5,8 +5,8 @@ import {
   ProjectId,
   type ThreadId,
   VcsProcessSpawnError,
-} from "@t3tools/contracts";
-import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
+} from "@ortres/contracts";
+import { foldLatinDiacritics, newProjectFolderName } from "@ortres/shared/path";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

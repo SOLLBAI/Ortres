@@ -1,11 +1,11 @@
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeNet from "node:net";
-import type { DeviceHostConfig, SshDeviceHostConfig } from "@t3tools/contracts";
+import type { DeviceHostConfig, SshDeviceHostConfig } from "@ortres/contracts";
 import * as NodeOS from "node:os";
 import * as Context from "effect/Context";
-import { runSshCommand } from "@t3tools/ssh/command";
+import { runSshCommand } from "@ortres/ssh/command";
 import * as Effect from "effect/Effect";
-import { HostnameLookupError } from "@t3tools/shared/HostProcess";
+import { HostnameLookupError } from "@ortres/shared/HostProcess";
 
 export const LocalDeviceHostAddresses = Context.Reference<ReadonlySet<string>>(
   "LocalDeviceHostAddresses",

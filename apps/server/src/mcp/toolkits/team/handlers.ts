@@ -1,9 +1,9 @@
-import { OrchestratorMcpFailure, type ProjectId, type TaskListResult } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ProjectId, type TaskListResult } from "@ortres/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { isCancelOnlyTask } from "@t3tools/shared/teamWork";
+import { isCancelOnlyTask } from "@ortres/shared/teamWork";
 
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";

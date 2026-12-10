@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { symlinksSupported } from "@ortres/shared/testing/symlinks";
 
 import {
   importLibrarySkill,

@@ -4,7 +4,7 @@ import {
   type WorkflowIssue,
   type WorkflowIssueCode,
   type WorkflowLimits,
-} from "@t3tools/shared/teamWorkflow";
+} from "@ortres/shared/teamWorkflow";
 
 import type { WorkspaceAgent, WorkspaceEdge } from "./types";
 

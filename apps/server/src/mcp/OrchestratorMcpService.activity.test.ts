@@ -14,7 +14,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -468,7 +468,7 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
-it("readThread does not attribute the /compact T3 Code sends before a stale send to the user", async () => {
+it("readThread does not attribute the /compact Ortres sends before a stale send to the user", async () => {
   const compactRunId = RunId.make("run-mcp-compact-on-return");
   const sendRunId = RunId.make("run-mcp-held-send");
   const compactMessageId = MessageId.make("message-mcp-compact-on-return");
@@ -692,7 +692,7 @@ it("readThread returns the newest items that fit the response budget", async () 
         thread: undefined,
         client: {
           sessionId: "laptop",
-          label: "T3 Code · laptop",
+          label: "Ortres · laptop",
           access: "auto",
           linked: true,
         },

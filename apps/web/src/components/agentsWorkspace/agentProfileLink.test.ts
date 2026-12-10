@@ -1,4 +1,4 @@
-import type { AgentProfile } from "@t3tools/contracts";
+import type { AgentProfile } from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

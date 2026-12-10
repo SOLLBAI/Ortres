@@ -1,5 +1,5 @@
 import { buildHostedPairingUrl } from "../../hostedPairing";
-import { setPairingServerKeyOnUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { setPairingServerKeyOnUrl, setPairingTokenOnUrl } from "@ortres/shared/remote";
 
 export function resolveDesktopPairingUrl(
   endpointUrl: string,

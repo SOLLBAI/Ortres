@@ -26,7 +26,7 @@ export async function runCliCommand() {
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
   } else if (command === "noname-acp") {
-    const { runNoNameAcpBridgeCli } = await import("@t3tools/provider-noname/bridge");
+    const { runNoNameAcpBridgeCli } = await import("@ortres/provider-noname/bridge");
     runNoNameAcpBridgeCli();
   } else if (command === "__speech-worker") {
     const mode = process.argv[3];
@@ -36,7 +36,7 @@ export async function runCliCommand() {
   } else if (command === "__cursor-sdk-worker") {
     const [NodeServices, { runCursorSdkWorker }] = await Promise.all([
       import("@effect/platform-node/NodeServices"),
-      import("@t3tools/provider-cursor/server/worker"),
+      import("@ortres/provider-cursor/server/worker"),
     ]);
     await runCursorSdkWorker(NodeServices.layer);
   } else {

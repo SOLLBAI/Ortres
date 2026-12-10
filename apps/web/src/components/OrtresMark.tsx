@@ -5,7 +5,7 @@ import {
   ortresNetworkPath,
   ortresNeuron,
   ortresSignalPath,
-} from "@t3tools/shared/ortresBrand";
+} from "@ortres/shared/ortresBrand";
 import { useId, type SVGProps } from "react";
 
 const NETWORK_PATH = ortresNetworkPath();

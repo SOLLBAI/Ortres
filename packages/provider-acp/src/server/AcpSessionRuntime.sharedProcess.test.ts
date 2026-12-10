@@ -10,8 +10,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as EffectAcpSchema from "effect-acp/compat";
-import { ThreadId } from "@t3tools/contracts";
-import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import { ThreadId } from "@ortres/contracts";
+import type { McpProviderSessionConfig } from "@ortres/provider-core/server/mcpSession";
 
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import { acpMcpContext } from "./adapter.ts";

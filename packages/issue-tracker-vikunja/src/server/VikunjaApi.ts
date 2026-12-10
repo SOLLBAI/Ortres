@@ -10,8 +10,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest } from "effect/http";
-import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
-import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
+import { IssueTrackerError } from "@ortres/source-control-core/server/IssueTracker";
+import * as IssueTrackerHost from "@ortres/source-control-core/server/IssueTrackerHost";
 
 import { normalizeVikunjaBaseUrl, VIKUNJA_KIND } from "../shared/issueUrl.ts";
 
@@ -186,7 +186,7 @@ export class VikunjaApi extends Context.Service<
       value: string,
     ) => Effect.Effect<void, IssueTrackerError>;
   }
->()("@t3tools/issue-tracker-vikunja/server/VikunjaApi") {}
+>()("@ortres/issue-tracker-vikunja/server/VikunjaApi") {}
 
 const fail = (
   operation: string,

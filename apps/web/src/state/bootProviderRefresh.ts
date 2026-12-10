@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@ortres/contracts";
 
 /** Environments whose providers were re-discovered by this page load. */
 const refreshedEnvironmentIds = new Set<EnvironmentId>();

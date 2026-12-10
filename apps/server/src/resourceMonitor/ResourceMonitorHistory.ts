@@ -6,7 +6,7 @@ import type {
   ResourceMonitorHistoryBucket,
   ResourceMonitorProcess,
   ResourceMonitorProcessSummary,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 

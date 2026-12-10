@@ -1,4 +1,4 @@
-import type { Task, TaskId, TaskRollup } from "@t3tools/contracts";
+import type { Task, TaskId, TaskRollup } from "@ortres/contracts";
 
 export type RollupSource = Pick<
   Task,

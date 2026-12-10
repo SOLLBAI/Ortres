@@ -1,4 +1,4 @@
-import type { ModelPreferences } from "@t3tools/contracts/settings";
+import type { ModelPreferences } from "@ortres/contracts/settings";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_SERVER_SETTINGS,
@@ -26,7 +26,7 @@ import {
   type ServerSettingsPatch,
   type TextGenerationFallback,
   withIdleCompaction,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Predicate from "effect/Predicate";
 import { deepMerge } from "./Struct.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";

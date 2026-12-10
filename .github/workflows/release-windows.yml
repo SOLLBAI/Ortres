@@ -1,0 +1,181 @@
+# Builds the Windows installer on a GitHub-hosted runner and publishes it as a
+# GitHub Release. Ship a build by merging main into the `release` branch and
+# pushing it; the tag is created only after the installer builds.
+#
+#   git push origin origin/main:release
+#
+# "Run workflow" in the Actions tab builds any branch by hand, with a version
+# bump choice or an exact version.
+name: Release Windows
+
+on:
+  push:
+    branches:
+      - release
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version part to raise from the latest tag"
+        required: false
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      version:
+        description: "Exact version instead of a bump (for example 0.2.0 or 0.2.0-beta.1)"
+        required: false
+        type: string
+      prerelease:
+        description: "Publish as a beta pre-release"
+        required: false
+        default: true
+        type: boolean
+
+# One release at a time, so two pushes never pick the same version.
+concurrency:
+  group: release-windows
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build and publish Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # Pushes to `release` publish a beta with the next patch number. A manual
+      # run can raise minor or major, set an exact version, or publish a stable.
+      - name: Resolve version
+        id: version
+        shell: bash
+        env:
+          INPUT_BUMP: ${{ inputs.bump || 'patch' }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ github.event_name == 'push' && 'true' || inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${INPUT_VERSION// /}" ]]; then
+            version="${INPUT_VERSION#v}"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+              echo "::error::Invalid version: $INPUT_VERSION"
+              exit 1
+            fi
+          else
+            latest="$(git tag -l 'v[0-9]*' | sed -E 's/^v//; s/-.*$//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+            latest="${latest:-0.0.0}"
+            IFS=. read -r major minor patch <<< "$latest"
+            case "$INPUT_BUMP" in
+              major) major=$((major + 1)); minor=0; patch=0 ;;
+              minor) minor=$((minor + 1)); patch=0 ;;
+              *) patch=$((patch + 1)) ;;
+            esac
+            version="$major.$minor.$patch"
+            if [[ "$INPUT_PRERELEASE" == "true" ]]; then
+              version="$version-beta.1"
+            fi
+          fi
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::Tag v$version already exists. Pick another version."
+            exit 1
+          fi
+          prerelease=false
+          if [[ "$version" == *-* ]]; then
+            prerelease=true
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "Building v$version (prerelease: $prerelease) from $(git rev-parse --short HEAD)"
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Resolve package cache path
+        id: package_cache_path
+        shell: pwsh
+        run: '"path=$(vp pm cache dir)" >> $env:GITHUB_OUTPUT'
+
+      - name: Cache packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.package_cache_path.outputs.path }}
+          key: release-windows-packages-v1-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: release-windows-packages-v1-
+
+      - name: Install
+        run: vp install
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      # The native helpers rebuild only when their sources change.
+      - name: Cache native helpers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            native/resource-monitor/target
+            native/agent-host/target
+            native/acp-mcp-bridge/target
+          key: release-windows-native-v1-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/src/**', 'native/agent-host/Cargo.lock', 'native/agent-host/src/**', 'native/acp-mcp-bridge/Cargo.lock', 'native/acp-mcp-bridge/src/**') }}
+          restore-keys: release-windows-native-v1-
+
+      - name: Ensure Electron runtime is installed
+        run: vp run --filter "@t3tools/desktop" ensure:electron
+
+      # Unsigned: Windows SmartScreen shows "Unknown publisher" until a code
+      # signing certificate is added.
+      - name: Build installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/build-desktop-artifact.ts \
+            --platform win \
+            --target nsis \
+            --arch x64 \
+            --build-version "${{ steps.version.outputs.version }}" \
+            --verbose
+          ls -la release
+
+      - name: Upload installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ortres-windows-x64-${{ steps.version.outputs.version }}
+          path: release/*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+      # Creates the tag on the built commit, so a failed build leaves no tag.
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          flags=(--title "Ortres $TAG" --target "$GITHUB_SHA" --generate-notes)
+          if [[ "$PRERELEASE" == "true" ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" release/*.exe "${flags[@]}"

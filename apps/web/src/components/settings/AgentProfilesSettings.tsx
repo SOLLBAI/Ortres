@@ -11,12 +11,12 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
   resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@ortres/client-runtime/state/runtime";
 import {
   ChevronDownIcon,
   MoreHorizontalIcon,

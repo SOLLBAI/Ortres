@@ -4,7 +4,7 @@ import type {
   InferenceServerConfig,
   InferenceServerId,
   InferenceServerSnapshot,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import {
   describeInferenceModelContext,
   describeInferencePromptCache,
@@ -15,9 +15,9 @@ import {
   inferenceServerDisplayName,
   inferenceServerRequestHealth,
   presentInferenceServers,
-} from "@t3tools/client-runtime/state/inference-presentation";
-import { INFERENCE_SERVER_STATUS_LABELS } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+} from "@ortres/client-runtime/state/inference-presentation";
+import { INFERENCE_SERVER_STATUS_LABELS } from "@ortres/client-runtime/state/provider-instance-display";
+import { resolveServerBackgroundActivitySettings } from "@ortres/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactNode, use, useState, useSyncExternalStore } from "react";

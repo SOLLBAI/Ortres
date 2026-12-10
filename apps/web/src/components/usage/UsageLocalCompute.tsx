@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Legacy local-compute section was not localized; diagnostics come from server-owned bounded categories. */
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, InferenceUsageRow, InferenceUsageWindow } from "@t3tools/contracts";
-import { formatCount, formatTokens } from "@t3tools/shared/usageFormat";
+import type { EnvironmentId, InferenceUsageRow, InferenceUsageWindow } from "@ortres/contracts";
+import { formatCount, formatTokens } from "@ortres/shared/usageFormat";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 
@@ -20,7 +20,7 @@ import {
   localComputeCachedShare,
   sumLocalCompute,
   type LocalComputeTotals,
-} from "@t3tools/client-runtime/state/inference-presentation";
+} from "@ortres/client-runtime/state/inference-presentation";
 
 const COLUMN_COUNT = 8;
 

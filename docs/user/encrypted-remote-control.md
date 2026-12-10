@@ -2,7 +2,7 @@
 
 Controlling Ortres from another device sends your prompts, files and agent output over the
 network. Two optional settings protect that traffic. Both are off by default, so nothing changes
-until you turn them on, and the official T3 Code mobile app keeps working.
+until you turn them on, and the official Ortres mobile app keeps working.
 
 Both live in **Settings → Sharing & access**, in the section for the machine you are hosting from.
 
@@ -40,7 +40,7 @@ client also checks the host's identity, so someone in the middle cannot pose as 
 - **Turning it off.** Flip the same switch. Devices that saved the key stop connecting until
   you pair them again, and the app warns you about this.
 - **Require it.** To also refuse devices that do not encrypt, set `"e2eeMode": "require"` in the
-  host's `settings.json`. The official T3 Code mobile app cannot connect then.
+  host's `settings.json`. The official Ortres mobile app cannot connect then.
 - **New key.** Stop the host, delete the `e2ee-identity-seed-v1` secret, start it again and
   re-pair every device.
 - **Not covered.** Only the live session is encrypted. File and image uploads and downloads

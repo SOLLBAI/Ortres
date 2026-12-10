@@ -10,8 +10,8 @@ import {
   type TeamBriefTodo,
   type TeamEdgeKind,
   type TeamMemberStatus,
-} from "@t3tools/shared/teamPlanning";
-import { memberHasWorkOut, sameTeamWork } from "@t3tools/shared/teamWork";
+} from "@ortres/shared/teamPlanning";
+import { memberHasWorkOut, sameTeamWork } from "@ortres/shared/teamWork";
 import {
   delegationManagers,
   layoutWorkflowNodes,
@@ -21,7 +21,7 @@ import {
   workflowToMermaid,
   type WorkflowEdgeCondition,
   type WorkflowEdgeKind,
-} from "@t3tools/shared/teamWorkflow";
+} from "@ortres/shared/teamWorkflow";
 
 export interface TeamDocumentAgent {
   readonly id: string;

@@ -1,5 +1,5 @@
-import type { RelayAgentActivityAggregateState } from "@t3tools/contracts/relay";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+import type { RelayAgentActivityAggregateState } from "@ortres/contracts/relay";
+import { compareSemverVersions, parseSemver } from "@ortres/shared/semver";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Hex from "effect/encoding/Hex";
 import {
