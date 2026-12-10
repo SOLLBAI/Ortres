@@ -1954,7 +1954,7 @@
   "24adf508b4c5d6b5": "Configurações do projeto",
   "2bf4f10378be9c8a": "Mostrar menos ações",
   "5f576b82404361e3": "Mais ações...",
-  "60e47b3da5901619": "Configurações · {section}",
+  "7162752eea964d8f": "Settings Â· {section}",
   "82a2abcd26a545f8": "Show all {count}",
   "f807845a21f3ed62": "Nome do repositório incompleto",
   "7ff1a34a54fd254b": "Falha ao procurar o repositório",
@@ -1999,7 +1999,7 @@
   "a92130f53da62803": "Informe o caminho de um repositório e pressione Enter para procurá-lo.",
   "55f8c06adf17ca74": "Escolha um caminho de destino e pressione Enter para clonar.",
   "c4cc9287fd765442": "Pressione Enter para criar esta pasta e adicioná-la como projeto.",
-  "889266d70ae46113": "Pesquisando nas mensagens das threads…",
+  "4e24754cd2c399d7": "Searching thread messagesâ€¦",
   "82fef397e837ceb0": "Não foi possível pesquisar nas mensagens das threads.",
   "1fe6afb5ec4534b7": "Configuração necessária",
   "cd33738b793eb8a6": [
@@ -2015,7 +2015,7 @@
       "t": "span"
     }
   ],
-  "dbc0288da29ce1d4": "Pesquisando mensagens…",
+  "0e25014a856e4053": "Searching messagesâ€¦",
   "360702bf29668cf7": "Carregando pastas...",
   "159c7333f9276090": "Host do novo repositório",
   "63a1741dd56c681b": "Cria {path}",
@@ -2856,6 +2856,7 @@
   "a46a6467883575a4": "Pesquisar projetos...",
   "fdc0e086438a3045": "Configurações do projeto {project}",
   "4c1197b422538300": "Resultados da pesquisa de threads",
+  "889266d70ae46113": "Pesquisando nas mensagens das threads…",
   "792fd010fcd31023": "Não foi possível pesquisar nas mensagens das threads",
   "c1ebd6fc41cec538": "Nenhuma thread encontrada",
   "e3cf66218e1e3fda": "Nenhuma thread ativa nestes projetos",
@@ -4078,7 +4079,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "no computador que abriu esta página"],
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4090,7 +4094,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quem executar recebe este acesso"],
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -13390,6 +13397,17 @@
   "31e4cd294be7530f": "Alto",
   "b2ac3183408cf717": "Médio",
   "af3d81238e8baedd": "Baixo",
+  "8da6072f5854cc90": "Implementation",
+  "119f85abd1a42c19": "Testing",
+  "4cd3a0ae6907eec5": "Review",
+  "e8e9452d4193e9e7": "Completion",
+  "575dda6ce74f9dc5": "Unscheduled",
+  "c55dcb8c0cd7cb3e": "Created",
+  "663d7fdbb3d14d45": "Assignment",
+  "bdbc3800fcc2daab": "Progress",
+  "33eef0a69af81792": "Artifact",
+  "2b8e4b16af2b3f45": "Blocker",
+  "f1dc143e456929a4": "{count, plural, one {{count} dep} other {{count} deps}}",
   "cb2b79738f64138d": "Título da tarefa",
   "b9cc5d66d3139d54": "O que precisa acontecer?",
   "68bf5787bed4e1ee": "Agente atribuído",

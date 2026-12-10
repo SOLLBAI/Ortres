@@ -1953,7 +1953,7 @@
   "24adf508b4c5d6b5": "Projekteinstellungen",
   "2bf4f10378be9c8a": "Weniger Aktionen anzeigen",
   "5f576b82404361e3": "Weitere Aktionen...",
-  "60e47b3da5901619": "Einstellungen · {section}",
+  "7162752eea964d8f": "Settings Â· {section}",
   "82a2abcd26a545f8": "Show all {count}",
   "f807845a21f3ed62": "Repository-Name unvollständig",
   "7ff1a34a54fd254b": "Repository-Suche fehlgeschlagen",
@@ -1998,7 +1998,7 @@
   "a92130f53da62803": "Gib einen Repository-Pfad ein und drücke Enter, um ihn nachzuschlagen.",
   "55f8c06adf17ca74": "Wähle einen Zielpfad und drücke Enter zum Klonen.",
   "c4cc9287fd765442": "Drücke Enter, um diesen Ordner zu erstellen und als Projekt hinzuzufügen.",
-  "889266d70ae46113": "Thread-Nachrichten werden durchsucht…",
+  "4e24754cd2c399d7": "Searching thread messagesâ€¦",
   "82fef397e837ceb0": "Thread-Nachrichten konnten nicht durchsucht werden.",
   "1fe6afb5ec4534b7": "Einrichtung erforderlich",
   "cd33738b793eb8a6": [
@@ -2014,7 +2014,7 @@
       "t": "span"
     }
   ],
-  "dbc0288da29ce1d4": "Nachrichten werden durchsucht…",
+  "0e25014a856e4053": "Searching messagesâ€¦",
   "360702bf29668cf7": "Ordner werden geladen...",
   "159c7333f9276090": "Host für das neue Repository",
   "63a1741dd56c681b": "Erstellt {path}",
@@ -2856,6 +2856,7 @@
   "a46a6467883575a4": "Projekte durchsuchen...",
   "fdc0e086438a3045": "Projekteinstellungen für {project}",
   "4c1197b422538300": "Suchergebnisse für Threads",
+  "889266d70ae46113": "Thread-Nachrichten werden durchsucht…",
   "792fd010fcd31023": "Thread-Nachrichten konnten nicht durchsucht werden",
   "c1ebd6fc41cec538": "Keine Threads gefunden",
   "e3cf66218e1e3fda": "Keine aktiven Threads in diesen Projekten",
@@ -4079,7 +4080,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4091,7 +4095,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -13392,6 +13399,17 @@
   "31e4cd294be7530f": "Hoch",
   "b2ac3183408cf717": "Mittel",
   "af3d81238e8baedd": "Niedrig",
+  "8da6072f5854cc90": "Implementation",
+  "119f85abd1a42c19": "Testing",
+  "4cd3a0ae6907eec5": "Review",
+  "e8e9452d4193e9e7": "Completion",
+  "575dda6ce74f9dc5": "Unscheduled",
+  "c55dcb8c0cd7cb3e": "Created",
+  "663d7fdbb3d14d45": "Assignment",
+  "bdbc3800fcc2daab": "Progress",
+  "33eef0a69af81792": "Artifact",
+  "2b8e4b16af2b3f45": "Blocker",
+  "f1dc143e456929a4": "{count, plural, one {{count} dep} other {{count} deps}}",
   "cb2b79738f64138d": "Aufgabentitel",
   "b9cc5d66d3139d54": "Was muss passieren?",
   "68bf5787bed4e1ee": "Zugewiesener Agent",
