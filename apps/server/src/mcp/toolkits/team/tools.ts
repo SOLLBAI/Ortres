@@ -107,7 +107,7 @@ const QueueTo = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
 ).annotate({
   description:
-    "Members who may take it, by roster name. Empty or left out: any member. Name one only when the task needs that member.",
+    "Who takes it, by roster name exactly as in the roster. Left out or empty: the first member that is free takes it, whoever that is. One name: only that member takes it; if it is busy now, the task waits in the queue and goes to it as soon as it finishes its current task. Several names: the first of them that is free. Set it whenever you want a particular member, for example one a hand-off just refused because it was still working.",
 });
 const QueueExclude = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
@@ -133,7 +133,7 @@ const QueueResult = Schema.Struct({ message: Schema.String });
 
 const TeamQueueAddTool = Tool.make("team_queue_add", {
   description:
-    "Team manager only: put tasks in the team's queue. Whenever a member is free, the team chat gives it the next task it may take: urgent ones first, then in order, once the tasks it waits for are done. The member's reply comes back to you. Use it for several tasks; for one task to a member now, use team_handoff.",
+    "Team manager only: put tasks in the team's queue. Whenever a member is free, the team chat gives it the next task it may take: urgent ones first, then in order, once the tasks it waits for are done. Who may take a task is set by `to`: without it, any free member takes it; with a member's name, it waits for that member and is sent to it when it finishes its current work. The member's reply comes back to you. Use it for several tasks, or to line up work for a member that is busy; for one task to a free member now, use team_handoff.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
