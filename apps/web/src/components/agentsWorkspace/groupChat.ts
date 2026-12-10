@@ -18,6 +18,7 @@ import {
 } from "./taskQueue";
 import {
   HELD_STOP_NOTICE,
+  failureKey,
   providerOutOfCapacity,
   releaseBackupModel,
   type RunFailure,
@@ -656,6 +657,7 @@ export function inboxTurn(
       text: [
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
         `Still working on: ${[...working].map(([name, title]) => `@${name}: ${title}`).join(" | ")}`,
+        ...teamStatusLines(state, groupId, agentId),
         `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member. If nothing here needs ${target}, call the team_silent tool, so this turn stays out of the chat. Report to ${target} once everyone has replied.`,
         queue,
       ]
@@ -889,6 +891,49 @@ export function freeMemberNames(
         !memberHasWorkOut(state, agent.id),
     )
     .map((agent) => agent.name);
+}
+
+/**
+ * Where the rest of the team stands, for a wake while some members still work: who is free now,
+ * and who stopped on an error with that error. Without it a manager answered only the member that
+ * just replied and left free members idle for up to 18 minutes (#775).
+ */
+export function teamStatusLines(
+  state: Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">,
+  groupId: string,
+  managerId: string,
+): ReadonlyArray<string> {
+  const free = freeMemberNames(state, groupId, [managerId]);
+  const lastRequest = (agentId: string) =>
+    (state.groupRequests ?? [])
+      .filter((request) => request.agentId === agentId)
+      .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))
+      .at(-1);
+  const failed = state.agents
+    .filter((agent) => agent.groupId === groupId && free.includes(agent.name))
+    .flatMap((agent) => {
+      const request = lastRequest(agent.id);
+      if (agent.status !== "failed" && request?.status !== "failed") return [];
+      const [kind = "", code = "", ...message] = (request?.lastFailure ?? "").split("|");
+      const error = [kind, code === "" ? "" : `code ${code}`, message.join("|")]
+        .filter((part) => part !== "")
+        .join(", ");
+      return [`@${agent.name} (${error === "" ? "failed, no error recorded" : error})`];
+    });
+  const paused = state.agents
+    .filter(
+      (agent) => agent.groupId === groupId && agent.id !== managerId && agent.pausedByUser === true,
+    )
+    .map((agent) => `@${agent.name}`);
+  return [
+    free.length === 0
+      ? "Free now: nobody."
+      : `Free now: ${free.map((name) => `@${name}`).join(", ")}. Give each free member its next task (team_handoff, or team_queue_add with \`to\`), or say why it should wait.`,
+    failed.length === 0
+      ? ""
+      : `Their last run stopped on an error (they are free again and can take work): ${failed.join("; ")}.`,
+    paused.length === 0 ? "" : `Paused by the user (do not hand them work): ${paused.join(", ")}.`,
+  ].filter((line) => line !== "");
 }
 
 /** The turn that hands a stopped member's work, with what it did so far, to whoever takes over. */
@@ -1715,6 +1760,8 @@ export function settleGroupRequest(
   input: {
     readonly requestId: string;
     readonly succeeded: boolean;
+    /** Why the run failed, when the provider said. */
+    readonly failure?: RunFailure | undefined;
     readonly text: string;
     /** A stopped run's partial work, kept apart from its final answer. */
     readonly workSoFar?: string;
@@ -2198,7 +2245,14 @@ export function settleGroupRequest(
     },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
-        ? { ...candidate, status: input.succeeded ? ("done" as const) : ("failed" as const) }
+        ? {
+            ...candidate,
+            status: input.succeeded ? ("done" as const) : ("failed" as const),
+            // Kept so the manager's wake can say why a member stopped (#775).
+            ...(input.succeeded || input.failure === undefined
+              ? {}
+              : { lastFailure: failureKey(input.failure) }),
+          }
         : candidate,
     ),
     updatedAt: input.at,

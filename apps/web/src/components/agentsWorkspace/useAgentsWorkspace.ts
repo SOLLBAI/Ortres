@@ -2274,6 +2274,7 @@ export function useAgentsWorkspace(input: {
         ...(outcome.silent === true ? { silent: true } : {}),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
+        ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
         at: nowIso(),
         newId,
         harness: harness ?? null,
