@@ -902,8 +902,32 @@ const make = (options: ManagerOptions = {}) =>
       }
     };
 
-    const removeSkill = async (itemId: string): Promise<void> => {
-      const slug = slugOf(itemId);
+    /**
+     * Whether the folder still holds exactly what Marketplace wrote for this item.
+     * A stale record (the folder was removed elsewhere and the user added their own
+     * skill under the same name) must not let uninstall delete the user's copy.
+     */
+    const skillFolderMatchesCatalog = async (item: MarketplaceItem): Promise<boolean> => {
+      if (item.skill === null) return false;
+      const slug = slugOf(item.id);
+      for (const folder of [skillsDirectory, disabledDirectory]) {
+        const root = NodePath.join(folder, slug);
+        if (!(await pathExists(root))) continue;
+        for (const file of item.skill.files) {
+          const target = NodePath.resolve(root, file.path);
+          const relative = NodePath.relative(root, target);
+          if (relative.startsWith("..") || NodePath.isAbsolute(relative)) return false;
+          const contents = await NodeFSP.readFile(target, "utf8").catch(() => null);
+          if (contents !== file.contents) return false;
+        }
+        return true;
+      }
+      return true;
+    };
+
+    const removeSkill = async (item: MarketplaceItem): Promise<void> => {
+      if (!(await skillFolderMatchesCatalog(item))) return;
+      const slug = slugOf(item.id);
       await NodeFSP.rm(NodePath.join(skillsDirectory, slug), { recursive: true, force: true });
       await NodeFSP.rm(NodePath.join(disabledDirectory, slug), { recursive: true, force: true });
     };
@@ -1555,7 +1579,7 @@ const make = (options: ManagerOptions = {}) =>
         if (item.category === "mcp") {
           yield* withLibraryWrite(() => removeMcpServer(item.id));
         } else if (item.category === "skill") {
-          yield* withLibraryWrite(() => removeSkill(item.id));
+          yield* withLibraryWrite(() => removeSkill(item));
         } else if (item.category === "agent-template") {
           yield* withLibraryWrite(() => removeTemplate(item.id));
         }

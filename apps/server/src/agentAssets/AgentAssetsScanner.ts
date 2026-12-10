@@ -10,6 +10,7 @@ import {
   type AgentAssetsResult,
 } from "@ortres/contracts";
 import {
+  forgetMarketplaceSkillInstallation,
   marketplaceInstallationAppliesToSession,
   readMarketplaceMcpInstallations,
   type MarketplaceMcpSessionScope,
@@ -382,6 +383,12 @@ export function makeLayer(
             detail: `Could not remove ${slug} from the app library.`,
           });
         }
+        // The folder is gone, so any Marketplace record for it is stale: drop it, or
+        // Marketplace keeps showing the skill installed (and could later uninstall a
+        // same-named skill the user adds themselves).
+        yield* Effect.promise(() =>
+          forgetMarketplaceSkillInstallation(NodePath.join(dataDirectory, "library"), skill.name),
+        );
         return yield* scan({ projectRoots: requestedRoots ?? [] });
       });
       const updateSkill = Effect.fn("AgentAssetsScanner.updateSkill")(function* (
