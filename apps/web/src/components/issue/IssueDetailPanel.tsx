@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { issueClosingReference } from "@ortres/client-runtime/issue-links";
 import { issueEventSentence, issueWriteAccess } from "@ortres/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@ortres/client-runtime/state/issues";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@ortres/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@ortres/client-runtime/pull-request-selection";
 import { executeAtomQuery, squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@ortres/contracts";
 import type {
   EnvironmentId,
   IssueAssigneeCandidate,
@@ -46,6 +48,8 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentScope } from "~/state/session";
+import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
@@ -439,6 +443,8 @@ export function IssueDetailPanel({
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;
   const canWrite = useAtomValue(issueEnvironment.comment.permissionAtom(environmentId));
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const linkIssue = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
   const projects = useProjects();
   const cwd =
     projects.find((p) => p.environmentId === environmentId && p.id === reference.projectId)
@@ -628,20 +634,45 @@ export function IssueDetailPanel({
             </InlineButton>
             <span className="flex-1" />
             {stateControl}
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt("Start a thread on this issue")}
-              disabled={reference.projectId === undefined}
-              onClick={() => {
-                if (reference.projectId === undefined) return;
-                void startThread(scopeProjectRef(environmentId, reference.projectId), {
-                  prompt: `Fix ${detail.displayKey}: ${detail.title}\n\n${detail.url}\n\nFixes ${detail.displayKey}`,
-                });
-              }}
-            >
-              <MessageSquarePlusIcon aria-hidden className="size-3.5" />
-            </Button>
+            {canOperate ? (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt("Start a thread on this issue")}
+                disabled={reference.projectId === undefined}
+                onClick={async () => {
+                  if (reference.projectId === undefined) return;
+                  const closingRef = issueClosingReference(
+                    detail,
+                    projects.filter((project) => project.environmentId === environmentId),
+                  );
+                  const started = await startThread(
+                    scopeProjectRef(environmentId, reference.projectId),
+                    {
+                      prompt: `Fix ${detail.displayKey}: ${detail.title}\n\n${detail.url}${closingRef === null ? "" : `\n\nFixes ${closingRef}`}`,
+                    },
+                  );
+                  if (started === null) return;
+                  await linkIssue({
+                    environmentId,
+                    input: {
+                      threadId: started.threadId,
+                      tracker: reference.tracker,
+                      host: reference.host ?? detail.host,
+                      scope: reference.scope,
+                      key: reference.key,
+                      projectId: reference.projectId,
+                      url: detail.url,
+                      displayKey: detail.displayKey,
+                      title: detail.title,
+                      source: "manual",
+                    },
+                  });
+                }}
+              >
+                <MessageSquarePlusIcon aria-hidden className="size-3.5" />
+              </Button>
+            ) : null}
             <IssueThreadLinks
               key={`${environmentId}:${detail.url}`}
               environmentId={environmentId}
