@@ -55,6 +55,7 @@ import { EMPTY_THREAD_HISTORY_META } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  EMPTY_THREAD_RUN_DETAILS,
   makeEnvironmentThreadState,
   type EnvironmentThreadState,
   type ThreadSnapshotLoadResult,
@@ -1631,6 +1632,7 @@ describe("EnvironmentThreads", () => {
               error: Option.none(),
               history: { ...EMPTY_THREAD_HISTORY_META, historyCursor: null, expanded: true },
               sequence: CACHED_SNAPSHOT_SEQUENCE,
+              runDetails: EMPTY_THREAD_RUN_DETAILS,
             },
             sequence: CACHED_SNAPSHOT_SEQUENCE,
             persisted: true,

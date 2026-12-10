@@ -3,7 +3,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useEffect, useRef } from "react";
 
-import { useThreadProjection } from "~/state/entities";
+import { useThreadRunDetails } from "~/state/entities";
 import {
   handoffCalls,
   sessionTurnOutcome,
@@ -94,16 +94,16 @@ function GroupSessionWatcher({
     });
   };
   const ref = scopeThreadRef(environmentId as EnvironmentId, request.threadId as ThreadId);
-  const thread = useThreadProjection(ref);
+  const runDetails = useThreadRunDetails(ref);
   const outcome =
-    thread === null
+    runDetails.runs.length === 0
       ? null
-      : sessionTurnOutcome(thread.projection, request.turnMessageId, {
+      : sessionTurnOutcome(runDetails, request.turnMessageId, {
           takeover: request.takeover === true,
         });
-  const worktreePath = thread?.projection.thread.worktreePath ?? null;
-  const worktreeBranch = thread?.projection.thread.branch ?? null;
-  const calls = thread === null ? [] : handoffCalls(thread.projection, request.turnMessageId);
+  const worktreePath = runDetails.thread.worktreePath;
+  const worktreeBranch = runDetails.thread.branch;
+  const calls = runDetails.runs.length === 0 ? [] : handoffCalls(runDetails, request.turnMessageId);
   /** The early path takes the same lease as settling, so two tabs do not both hand out. */
   const earlyClaiming = useRef(false);
   const earlyClaimed = useRef(false);

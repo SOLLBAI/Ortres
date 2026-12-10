@@ -333,6 +333,35 @@ describe("threadHistoryPaging", () => {
     expect(latest.hasMoreHistory).toBe(true);
   });
 
+  it("caps a team member's first window by bytes as well as rows", () => {
+    const turn = Array.from({ length: 180 }, (_, index) => makeRow(index, { outputBytes: 4_000 }));
+    turn[0] = {
+      ...turn[0]!,
+      item: {
+        ...turn[0]!.item,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        messageId: MessageId.make("hand-off"),
+        text: "Fix the issue",
+        attachments: [],
+      },
+    } as OrchestrationV2ProjectedTurnItem;
+    const member = {
+      ...makeProjection(turn),
+      thread: { ...makeProjection(turn).thread, tags: ["agents-team-session"] },
+    };
+
+    const latest = buildBoundedThreadProjection({ projection: member, snapshotSequence: 1 });
+
+    expect(latest.projection.visibleTurnItems.length).toBeLessThanOrEqual(
+      THREAD_HISTORY_PAGE_POLICY.maxItems,
+    );
+    expect(boundedTimelineEncodedBytes(latest.projection)).toBeLessThanOrEqual(256 * 1_024);
+    expect(latest.hasMoreHistory).toBe(true);
+  });
+
   it("keeps background turns with user turns, with main's 150-turn fan-out ceiling", () => {
     const items = Array.from({ length: 161 }, (_, turn) => {
       const row = makeRow(turn * 2);

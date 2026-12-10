@@ -3,6 +3,7 @@ import type { MFunctionType } from "gt-i18n/types";
 import {
   isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WS_METHODS,
+  TEAM_SESSION_THREAD_TAG,
   type EnvironmentId as EnvironmentIdType,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadProjection,
@@ -44,7 +45,10 @@ import {
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS,
+} from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
@@ -52,6 +56,7 @@ import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
 import {
   applyHistoryPageMeta,
   clearActiveHistoryLoading,
+  encodeThreadHistoryCursor,
   EMPTY_THREAD_HISTORY_META,
   isActiveHistoryRequestCursor,
   mergeOlderHistoryIntoProjection,
@@ -60,6 +65,12 @@ import {
 } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { makeThreadRequestsResolvedAnnouncer } from "./threadRequests.ts";
+import {
+  applyThreadRunDetailsEvent,
+  EMPTY_THREAD_RUN_DETAILS,
+  mergeThreadRunDetailsItems,
+  threadRunDetailsFromProjection,
+} from "./threadRunDetails.ts";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
@@ -227,6 +238,7 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
         : statusWithoutLiveData(value.data),
     error: Option.none(),
     history: { ...value.history, loading: false, error: null },
+    runDetails: EMPTY_THREAD_RUN_DETAILS,
   };
 }
 
@@ -307,6 +319,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           onSome: historyMetaFromCachedSnapshot,
         }),
         sequence: initialSequence,
+        runDetails: EMPTY_THREAD_RUN_DETAILS,
       };
   const state = yield* SubscriptionRef.make(initialState);
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
@@ -465,6 +478,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     options?: {
       readonly resetHistory?: boolean;
       readonly history?: ThreadHistoryMeta;
+      /** Rebuilt from a snapshot; omitted when only the projection changes. */
+      readonly runDetails?: EnvironmentThreadState["runDetails"];
     },
   ) {
     const waiting = yield* Ref.get(awaitingCompletion);
@@ -490,6 +505,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         error: previous.error,
         history,
         sequence,
+        runDetails: options?.runDetails ?? previous.runDetails,
       };
     });
     // Active projections can update many times per second and retain large tool
@@ -522,6 +538,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       error: Option.none(),
       history: EMPTY_THREAD_HISTORY_META,
       sequence: yield* SubscriptionRef.get(lastSequence),
+      runDetails: EMPTY_THREAD_RUN_DETAILS,
     });
     yield* remember;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
@@ -615,16 +632,38 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
       // Incomplete progressive windows only (hasMore or open cursor). Do not
       // use expanded: it remains true after the last page as a cache marker.
-      const partial =
-        current.history.hasMoreHistory || current.history.historyCursor !== null
-          ? {
-              partialTimeline: true as const,
-              latestLocalTurnOrdinal: current.history.latestLocalTurnOrdinal,
-            }
-          : undefined;
-      const next = applyOrchestrationV2ProjectionEvent(current.data.value, item.event, partial);
+      const hasProgressiveWindow =
+        current.history.hasMoreHistory || current.history.historyCursor !== null;
+      // A team session can start complete and grow past the live window while its member runs.
+      // It still needs the cap, and its first trim creates the cursor that pages the rows back.
+      const trimLiveWindow =
+        !current.history.expanded &&
+        (hasProgressiveWindow ||
+          (current.data.value.thread.tags ?? []).includes(TEAM_SESSION_THREAD_TAG));
+      const partial = hasProgressiveWindow
+        ? {
+            partialTimeline: true as const,
+            latestLocalTurnOrdinal: current.history.latestLocalTurnOrdinal,
+            // Once the reader pages older history in, a streamed row must not discard it.
+            trimLiveWindow,
+          }
+        : undefined;
+      const eventOptions = partial ?? (trimLiveWindow ? { trimLiveWindow: true } : undefined);
+      const next = applyOrchestrationV2ProjectionEvent(
+        current.data.value,
+        item.event,
+        eventOptions,
+      );
+      const runDetails = applyThreadRunDetailsEvent(
+        current.runDetails,
+        item.event,
+        next ?? current.data.value,
+      );
       if (next === null || next === current.data.value) {
-        return [{ _tag: "noop" }, current];
+        return [
+          { _tag: "noop" },
+          runDetails === current.runDetails ? current : { ...current, runDetails },
+        ];
       }
 
       let history = current.history;
@@ -635,6 +674,34 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           history = { ...history, latestLocalTurnOrdinal: ordinal };
         }
       }
+      // The live window dropped rows off the front. Move the cursor to the new oldest row so
+      // scrolling back fetches them instead of leaving a gap.
+      if (
+        eventOptions?.trimLiveWindow === true &&
+        next.visibleTurnItems.length === PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS
+      ) {
+        const beforeRows = current.data.value.visibleTurnItems;
+        const oldest = next.visibleTurnItems[0];
+        const previousOldest = beforeRows[0];
+        if (
+          beforeRows.length >= PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS &&
+          oldest !== undefined &&
+          (previousOldest === undefined ||
+            `${previousOldest.sourceThreadId}:${previousOldest.sourceItemId}` !==
+              `${oldest.sourceThreadId}:${oldest.sourceItemId}`)
+        ) {
+          history = {
+            ...history,
+            historyCursor: encodeThreadHistoryCursor({
+              snapshotSequence: item.sequence,
+              sourceThreadId: String(oldest.sourceThreadId),
+              sourceItemId: String(oldest.sourceItemId),
+              position: oldest.position,
+            }),
+            hasMoreHistory: true,
+          };
+        }
+      }
 
       const updated: EnvironmentThreadState = {
         ...current,
@@ -642,6 +709,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         status: waiting ? "synchronizing" : "live",
         error: Option.none(),
         history,
+        runDetails,
       };
       return [{ _tag: "applied", projection: next, history: updated.history }, updated];
     };
@@ -701,8 +769,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         item.historyCursor !== undefined ||
         item.hasMoreHistory !== undefined ||
         item.latestLocalTurnOrdinal !== undefined;
+      const projection = boundedSnapshotProjection(item);
       yield* setThread(
-        boundedSnapshotProjection(item),
+        projection,
         hasProgressiveHistory
           ? {
               history: {
@@ -713,8 +782,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 expanded: false,
                 latestLocalTurnOrdinal: item.latestLocalTurnOrdinal ?? null,
               },
+              runDetails: threadRunDetailsFromProjection(projection),
             }
-          : { resetHistory: true },
+          : {
+              resetHistory: true,
+              runDetails: threadRunDetailsFromProjection(projection),
+            },
       );
       return;
     }
@@ -916,6 +989,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                       workAnchorId === undefined && complete
                         ? { ...applyHistoryPageMeta(latest.history, page), loading: keepPaging }
                         : { ...latest.history, expanded: true },
+                    runDetails: mergeThreadRunDetailsItems(
+                      latest.runDetails,
+                      page.items.map((row) => row.item),
+                    ),
                   },
                 ];
               },
@@ -1147,7 +1224,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                           latestLocalTurnOrdinal: httpResult.history.latestLocalTurnOrdinal ?? null,
                         }
                       : EMPTY_THREAD_HISTORY_META;
-                  yield* setThread(httpResult.snapshot.projection, { history });
+                  yield* setThread(httpResult.snapshot.projection, {
+                    history,
+                    runDetails: threadRunDetailsFromProjection(httpResult.snapshot.projection),
+                  });
                   yield* remember;
                 }),
               );
@@ -1320,4 +1400,5 @@ export * from "./threadFamilies.ts";
 export * from "./olderSettledThreads.ts";
 export * from "./threadShell.ts";
 export * from "./threadState.ts";
+export * from "./threadRunDetails.ts";
 export * from "./threadTagFilter.ts";

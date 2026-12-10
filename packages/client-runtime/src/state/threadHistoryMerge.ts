@@ -4,6 +4,7 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
+import * as Base64Url from "effect/encoding/Base64Url";
 
 export type ThreadHistoryMeta = {
   readonly historyCursor: string | null;
@@ -22,6 +23,27 @@ export const EMPTY_THREAD_HISTORY_META: ThreadHistoryMeta = {
   expanded: false,
   latestLocalTurnOrdinal: null,
 };
+
+/**
+ * The server's cursor format, for a live window that dropped rows the server still has. The
+ * next history page starts before this row, so the dropped rows can be fetched again.
+ */
+export function encodeThreadHistoryCursor(input: {
+  readonly snapshotSequence: number;
+  readonly sourceThreadId: string;
+  readonly sourceItemId: string;
+  readonly position: number;
+}): string {
+  return Base64Url.encode(
+    JSON.stringify({
+      v: 1,
+      seq: input.snapshotSequence,
+      st: input.sourceThreadId,
+      si: input.sourceItemId,
+      p: input.position,
+    }),
+  );
+}
 
 export function isActiveHistoryRequestCursor(
   requestCursor: string,

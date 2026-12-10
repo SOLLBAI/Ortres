@@ -28,6 +28,8 @@ export const THREAD_HISTORY_PAGE_POLICY = {
 const TEAM_SESSION_HISTORY_PAGE_POLICY: ThreadHistoryPagePolicy = {
   ...THREAD_HISTORY_PAGE_POLICY,
   maxTurnItems: THREAD_HISTORY_PAGE_POLICY.maxItems,
+  // A manager's rows carry large tool outputs, so the row cap alone can still be several MB.
+  maxEncodedBytes: 256 * 1_024,
 };
 
 export const THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT = 150;

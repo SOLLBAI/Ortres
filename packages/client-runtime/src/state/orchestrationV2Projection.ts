@@ -1,6 +1,7 @@
 import { applyThreadPullRequestLinkUpdate } from "../threadPullRequests.ts";
 import {
   applyOrchestrationV2ThreadVisit,
+  isOrchestrationV2WorkActive,
   isQueuedProviderThreadPlaceholder,
 } from "@t3tools/contracts";
 import type {
@@ -22,7 +23,15 @@ import {
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;
   readonly latestLocalTurnOrdinal?: number | null;
+  /**
+   * A partial timeline keeps only its newest rows while it follows the live end. Set false once
+   * the reader has paged older history in, so a streamed row does not discard what they loaded.
+   */
+  readonly trimLiveWindow?: boolean;
 };
+
+/** Rows a partial timeline keeps while a member runs; older rows return through history paging. */
+export const PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS = 150;
 
 // Only this exact pair differs at one index. Both keys are weak so hints
 // neither retain streaming history nor apply to replacement snapshots.
@@ -283,7 +292,7 @@ function restoreQueuedUserItems(
   return visibleTurnItems;
 }
 
-export function applyOrchestrationV2ProjectionEvent(
+function applyOrchestrationV2ProjectionEventUnchecked(
   projection: OrchestrationV2ThreadProjection | null,
   event: OrchestrationV2DomainEvent,
   options?: ApplyOrchestrationV2ProjectionEventOptions,
@@ -477,4 +486,100 @@ export function applyOrchestrationV2ProjectionEvent(
     case "context-transfer.updated":
       return { ...base, contextTransfers: upsertEntity(base.contextTransfers, event.payload) };
   }
+}
+
+function isLocalProjectedRow(
+  projection: OrchestrationV2ThreadProjection,
+  row: OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+): boolean {
+  return row.visibility === "local" || String(row.sourceThreadId) === String(projection.thread.id);
+}
+
+function isRetainedDependency(
+  item: OrchestrationV2TurnItem,
+  pendingRequestIds: ReadonlySet<string>,
+): boolean {
+  return (
+    item.type === "run_interrupt_request" ||
+    ((item.type === "user_input_request" || item.type === "approval_request") &&
+      pendingRequestIds.has(String(item.requestId)))
+  );
+}
+
+/**
+ * Keeps a partial timeline's live window bounded. Rows that fall off the front stay reachable:
+ * the thread state moves its history cursor to the new oldest row, so scrolling back pages them
+ * in again. Items and messages that only the dropped rows used go with them.
+ */
+function trimPartialTimeline(
+  projection: OrchestrationV2ThreadProjection,
+  maxItems: number,
+): OrchestrationV2ThreadProjection {
+  const rows = projection.visibleTurnItems;
+  const visible =
+    rows.length > maxItems ? renumberVisibleItems(rows.slice(rows.length - maxItems)) : rows;
+  const visibleLocalIds = new Set<string>();
+  for (const row of visible) {
+    if (isLocalProjectedRow(projection, row)) visibleLocalIds.add(String(row.sourceItemId));
+  }
+  const pendingRequestIds = new Set(
+    projection.runtimeRequests
+      .filter((request) => request.status === "pending")
+      .map((request) => String(request.id)),
+  );
+  const turnItems = projection.turnItems.filter(
+    (item) =>
+      visibleLocalIds.has(String(item.id)) ||
+      isRetainedDependency(item, pendingRequestIds) ||
+      // A queued run's hidden user item is restored when the run starts.
+      (item.type === "user_message" && item.inputIntent === "queued_turn") ||
+      // Stop and pending-work readers need in-flight items even outside the visible window.
+      isOrchestrationV2WorkActive(item.status),
+  );
+  const retainedMessageIds = new Set<string>();
+  for (const item of turnItems) {
+    if ("messageId" in item) retainedMessageIds.add(String(item.messageId));
+  }
+  const latestRun = projection.runs.reduce<(typeof projection.runs)[number] | null>(
+    (latest, run) => (latest === null || run.ordinal > latest.ordinal ? run : latest),
+    null,
+  );
+  const retainedRunIds = new Set<string>();
+  for (const run of projection.runs) {
+    if (run.id === latestRun?.id || UNFINISHED_RUN_STATUSES.has(run.status)) {
+      retainedRunIds.add(String(run.id));
+      retainedMessageIds.add(String(run.userMessageId));
+    }
+  }
+  const messages = projection.messages.filter(
+    (message) =>
+      retainedMessageIds.has(String(message.id)) ||
+      (message.runId !== null && retainedRunIds.has(String(message.runId))) ||
+      message.delegatedCompletion !== undefined ||
+      message.workflowScript === true,
+  );
+  if (
+    visible === rows &&
+    turnItems.length === projection.turnItems.length &&
+    messages.length === projection.messages.length
+  ) {
+    return projection;
+  }
+  return { ...projection, messages, turnItems, visibleTurnItems: visible };
+}
+
+export function applyOrchestrationV2ProjectionEvent(
+  projection: OrchestrationV2ThreadProjection | null,
+  event: OrchestrationV2DomainEvent,
+  options?: ApplyOrchestrationV2ProjectionEventOptions,
+): OrchestrationV2ThreadProjection | null {
+  const next = applyOrchestrationV2ProjectionEventUnchecked(projection, event, options);
+  if (next === null) return next;
+  if (options?.trimLiveWindow === true) {
+    return trimPartialTimeline(next, PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS);
+  }
+  if (options?.partialTimeline === true && options.trimLiveWindow !== false) {
+    return trimPartialTimeline(next, PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS);
+  }
+  return next;
 }

@@ -18,7 +18,10 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS,
+} from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");
@@ -624,6 +627,109 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     const next = applyOrchestrationV2ProjectionEvent(projection, event);
     expect(next?.visibleTurnItems).toEqual([inheritedRow]);
     expect(next?.visibleTurnItems[0]).toBe(inheritedRow);
+  });
+});
+
+describe("partial timeline live window", () => {
+  const oldRun = { ...run, status: "completed" } as const;
+  const newerRun = {
+    ...run,
+    id: RunId.make("run-newer"),
+    ordinal: 2,
+    status: "completed",
+  } as const;
+  const liveItem = (index: number) =>
+    commandItem(`live-item-${index}`, `output-${index}`, index + 1);
+  const liveRow = (item: OrchestrationV2TurnItem, position: number) => ({
+    position,
+    visibility: "local" as const,
+    sourceThreadId: threadId,
+    sourceItemId: item.id,
+    item,
+  });
+  const event = (payload: OrchestrationV2TurnItem) =>
+    ({
+      id: `event-${payload.id}`,
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload,
+    }) as OrchestrationV2DomainEvent;
+  const windowOf = (items: ReadonlyArray<OrchestrationV2TurnItem>) => ({
+    ...emptyProjection,
+    runs: [oldRun, newerRun],
+    turnItems: items,
+    visibleTurnItems: items.map((item, position) => liveRow(item, position)),
+  });
+
+  it("drops rows, items and messages that fall off the live window", () => {
+    const items = Array.from({ length: PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS }, (_, index) =>
+      liveItem(index),
+    );
+    const messages = items.map((item, index) => ({
+      id: MessageId.make(`live-message-${index}`),
+      threadId,
+      runId,
+      nodeId: null,
+      role: "assistant" as const,
+      text: `reply ${index}`,
+      attachments: [],
+      streaming: false,
+      createdBy: "agent" as const,
+      creationSource: "provider" as const,
+      createdAt: now,
+      updatedAt: now,
+    }));
+    const projection = { ...windowOf(items), messages };
+    const nextItem = liveItem(PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS);
+
+    const next = applyOrchestrationV2ProjectionEvent(projection, event(nextItem), {
+      partialTimeline: true,
+      latestLocalTurnOrdinal: 1_000,
+    });
+
+    expect(next?.visibleTurnItems).toHaveLength(PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS);
+    expect(next?.visibleTurnItems[0]?.item.id).toBe(items[1]?.id);
+    expect(next?.visibleTurnItems.at(-1)?.item.id).toBe(nextItem.id);
+    expect(next?.visibleTurnItems.map((row) => row.position)).toEqual(
+      Array.from({ length: PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS }, (_, index) => index),
+    );
+    expect(next?.turnItems.map((item) => item.id)).not.toContain(items[0]?.id);
+    expect(next?.turnItems.map((item) => item.id)).toContain(nextItem.id);
+    expect(next?.messages.map((message) => message.id)).not.toContain(messages[0]?.id);
+  });
+
+  it("trims a complete team-session window once live rows exceed the cap", () => {
+    const items = Array.from({ length: PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS }, (_, index) =>
+      liveItem(index),
+    );
+    const projection = windowOf(items);
+    const nextItem = liveItem(PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS);
+
+    const next = applyOrchestrationV2ProjectionEvent(projection, event(nextItem), {
+      trimLiveWindow: true,
+    });
+
+    expect(next?.visibleTurnItems).toHaveLength(PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS);
+    expect(next?.visibleTurnItems[0]?.item.id).toBe(items[1]?.id);
+    expect(next?.visibleTurnItems.at(-1)?.item.id).toBe(nextItem.id);
+  });
+
+  it("keeps loaded history alone once the reader pages back", () => {
+    const items = Array.from({ length: PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS }, (_, index) =>
+      liveItem(index),
+    );
+    const projection = windowOf(items);
+    const nextItem = liveItem(PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS);
+
+    const next = applyOrchestrationV2ProjectionEvent(projection, event(nextItem), {
+      partialTimeline: true,
+      latestLocalTurnOrdinal: 1_000,
+      trimLiveWindow: false,
+    });
+
+    expect(next?.visibleTurnItems).toHaveLength(PARTIAL_TIMELINE_LIVE_WINDOW_ITEMS + 1);
+    expect(next?.visibleTurnItems[0]?.item.id).toBe(items[0]?.id);
   });
 });
 

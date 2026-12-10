@@ -915,15 +915,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onCitationListLoad();
     setFindListReady(true);
   };
-  // History pages in as the reader reaches the start, so a long thread opens on
-  // its recent turn without fetching or mounting every earlier message. The
-  // header control remains for threads that fit in the viewport.
+  // One reach of the start loads one page; a prepend must not re-arm the same gesture.
+  // The first layout can already be at the start, so loading waits until the reader leaves it.
+  const historyLoadArmed = useRef(false);
+  const historyLoadConsumed = useRef(false);
+  const requestEarlierHistory = useStableCallback((throughEntryId?: string) => {
+    historyLoadArmed.current = false;
+    historyLoadConsumed.current = true;
+    historyControls?.onLoadEarlier(throughEntryId);
+  });
   const loadEarlierOnReachStart = useStableCallback(() => {
     if (
       historyControls === undefined ||
       !historyControls.hasMoreHistory ||
       historyControls.loading ||
       historyControls.error !== null ||
+      !historyLoadArmed.current ||
+      historyLoadConsumed.current ||
       liveFollowEnabled ||
       findActive ||
       restoringThreadPosition ||
@@ -931,7 +939,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ) {
       return;
     }
-    historyControls.onLoadEarlier();
+    requestEarlierHistory();
   });
   const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
@@ -1110,7 +1118,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       !minimapLoadingOlder
     ) {
       setMinimapWantsOlder({ identity: listIdentityKey });
-      historyControls.onLoadEarlier();
+      requestEarlierHistory();
     }
   }
 
@@ -1164,7 +1172,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   const handleScroll = () => {
-    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
+    const listState = listRef.current?.getState?.();
+    // Re-arm one-page-per-reach after the reader leaves the start (or a prepend moves it).
+    // This runs before the restore/data guards: reaching the end during a restore is still
+    // proof that the reader has been away from the start. LegendList leaves `isStartReached`
+    // undefined until the start is first reached, so the scroll offset is the reliable signal.
+    if (listState?.isStartReached === false || (listState?.scroll ?? 0) > 1) {
+      historyLoadArmed.current = true;
+      historyLoadConsumed.current = false;
+    }
+    if (restoringThreadPosition || listState?.data !== rows) return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
       onIsAtEndChange(isAtEnd);
@@ -1373,7 +1390,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const listHeader = (
     <>
       {parentThreadLink === null ? listHeaderLeadingContent : null}
-      {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
+      {historyControls ? (
+        <TimelineHistoryControl {...historyControls} onLoadEarlier={requestEarlierHistory} />
+      ) : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
     </>
   );
