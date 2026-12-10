@@ -24,6 +24,19 @@ export function resolveExecutionMode(
   return agent.executionMode;
 }
 
+/**
+ * The access level the team chat shows for a team: the one every member runs with, or "mixed"
+ * while they differ. A team with no members shows its default.
+ */
+export function teamAccessState(
+  members: ReadonlyArray<Pick<WorkspaceAgent, "executionMode" | "followsTeamAccess">>,
+  group: Pick<WorkspaceGroup, "defaultExecutionMode"> | null | undefined,
+): ExecutionMode | "mixed" {
+  const modes = new Set(members.map((member) => resolveExecutionMode(member, group)));
+  if (modes.size > 1) return "mixed";
+  return [...modes][0] ?? group?.defaultExecutionMode ?? "supervised";
+}
+
 export function runtimeModeForExecutionMode(executionMode: ExecutionMode): RuntimeMode {
   switch (executionMode) {
     case "manual":

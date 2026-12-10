@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveExecutionMode, runtimeModeForExecutionMode } from "./executionMode";
+import {
+  resolveExecutionMode,
+  runtimeModeForExecutionMode,
+  teamAccessState,
+} from "./executionMode";
 
 describe("resolveExecutionMode", () => {
   it("lets an explicit member choice win over the team default", () => {
@@ -42,5 +46,26 @@ describe("resolveExecutionMode", () => {
         ),
       ),
     ).toBe("approval-required");
+  });
+});
+
+describe("teamAccessState", () => {
+  const team = { defaultExecutionMode: "autonomous" as const };
+  it("shows the level every member runs with", () => {
+    expect(
+      teamAccessState(
+        [{ executionMode: "manual", followsTeamAccess: true }, { executionMode: "autonomous" }],
+        team,
+      ),
+    ).toBe("autonomous");
+  });
+  it("is mixed while members differ", () => {
+    expect(
+      teamAccessState([{ executionMode: "manual" }, { executionMode: "supervised" }], team),
+    ).toBe("mixed");
+  });
+  it("falls back to the team default, then supervised, with no members", () => {
+    expect(teamAccessState([], team)).toBe("autonomous");
+    expect(teamAccessState([], null)).toBe("supervised");
   });
 });

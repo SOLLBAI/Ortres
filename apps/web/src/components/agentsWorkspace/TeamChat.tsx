@@ -43,6 +43,8 @@ import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
 import { ProjectPickerMenu, type ProjectChoice } from "./ProjectPickerMenu";
+import { TeamAccessMenu } from "./TeamAccessMenu";
+import type { ExecutionMode } from "./executionMode";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import { MemberRequests } from "./MemberRequests";
 import { InterruptedMembersBar, type InterruptedMember } from "./InterruptedMembersBar";
@@ -126,6 +128,7 @@ export function TeamChat({
   onLoadOlder,
   composerControls,
   footerControls,
+  teamAccess,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -204,6 +207,15 @@ export function TeamChat({
   composerControls?: ReactNode;
   /** The access mode menu, on the footer line beside the project picker. */
   footerControls?: ReactNode;
+  /** The team's access level, set for every member at once; shown right of the project picker. */
+  teamAccess?:
+    | {
+        readonly value: ExecutionMode | "mixed";
+        readonly memberCount: number;
+        readonly environmentId: string;
+        readonly onChange: (mode: ExecutionMode) => void;
+      }
+    | undefined;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState(() => composerDraft(draftKey));
@@ -980,6 +992,15 @@ export function TeamChat({
             onSelect={onSelectProject}
             disabled={readOnly}
           />
+          {teamAccess === undefined ? null : (
+            <TeamAccessMenu
+              value={teamAccess.value}
+              memberCount={teamAccess.memberCount}
+              environmentId={teamAccess.environmentId}
+              onChange={teamAccess.onChange}
+              disabled={readOnly}
+            />
+          )}
           {footerControls}
           <p className="min-w-0 truncate px-1 text-4xs text-muted-foreground">
             {mentionTarget.mention
