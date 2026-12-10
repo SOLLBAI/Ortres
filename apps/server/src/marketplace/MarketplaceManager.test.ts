@@ -269,6 +269,35 @@ describe("MarketplaceManager ownership", () => {
     ),
   );
 
+  it.effect(
+    "uninstall does not delete a same-named skill the user wrote after the install was removed",
+    () =>
+      withMarketplace((libraryPath) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const marketplace = yield* MarketplaceManager.MarketplaceManager;
+          const skillDirectory = path.join(libraryPath, "skills", "code-review");
+          const skillFile = path.join(skillDirectory, "SKILL.md");
+
+          yield* marketplace.install({ ...installInput, itemId: "skill:code-review" });
+          assert.isTrue(yield* fs.exists(skillFile));
+
+          // The installed folder goes away outside Marketplace (Settings Remove), and the
+          // user adds their own skill under the same name. The record is stale now.
+          yield* fs.remove(skillDirectory, { recursive: true });
+          yield* fs.makeDirectory(skillDirectory, { recursive: true });
+          yield* fs.writeFileString(skillFile, "my own review steps");
+
+          const snapshot = yield* marketplace.uninstall("skill:code-review");
+          assert.equal(yield* fs.readFileString(skillFile), "my own review steps");
+          assert.isNull(
+            snapshot.items.find((item) => item.id === "skill:code-review")?.installation ?? null,
+          );
+        }),
+      ),
+  );
+
   it.effect("refuses to replace an MCP server the user added under the same name", () =>
     withMarketplace((libraryPath) =>
       Effect.gen(function* () {
