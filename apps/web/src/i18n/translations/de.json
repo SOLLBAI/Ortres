@@ -14014,5 +14014,10 @@
   "66539927e5ff4d71": "Eine Änderung gilt nach diesem Durchlauf.",
   "683dc8c4b42d1a89": "Harness",
   "c4f6e40eb19d01ae": "Delegationstiefe",
-  "e7e9e1e6b983fed5": "Übergeordnet"
+  "e7e9e1e6b983fed5": "Übergeordnet",
+  "e845657abe2ceca4": "Gemischter Zugriff",
+  "79374d24757f474c": "Alle {count} Mitglieder dieses Teams können ohne Nachfrage Befehle ausführen und Dateien bearbeiten.",
+  "7e8b854727e3ce9d": "Teamzugriff: {mode}",
+  "c73401b90853ed1e": "Zugriff für alle Mitglieder dieses Teams",
+  "89383b601ccc49a3": "Ein Mitglied, das gerade arbeitet, wechselt nach seinem aktuellen Zug."
 }
