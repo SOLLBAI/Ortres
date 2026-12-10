@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
+import { IssueTrackerError } from "@ortres/source-control-core/server/IssueTracker";
 
 import {
   normalizeVikunjaBaseUrl,

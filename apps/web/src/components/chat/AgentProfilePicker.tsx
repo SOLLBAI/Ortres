@@ -1,4 +1,4 @@
-import type { AgentProfile, EnvironmentId, RuntimeMode } from "@t3tools/contracts";
+import type { AgentProfile, EnvironmentId, RuntimeMode } from "@ortres/contracts";
 import { useGT } from "gt-react";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";

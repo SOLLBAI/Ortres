@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderDriverKind, type ProviderInstanceConfig } from "@t3tools/contracts";
+import { EnvironmentId, ProviderDriverKind, type ProviderInstanceConfig } from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

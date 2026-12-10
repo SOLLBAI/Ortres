@@ -1,5 +1,5 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
+import type { OfficePreviewKind } from "@ortres/shared/filePreview";
 import { msg, T, useGT } from "gt-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { m } from "~/i18n/messages";

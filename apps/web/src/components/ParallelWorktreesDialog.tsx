@@ -1,6 +1,6 @@
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { ThreadId } from "@t3tools/contracts";
+import { deriveThreadTitleSeed } from "@ortres/client-runtime/operations";
+import { scopeThreadRef } from "@ortres/client-runtime/environment";
+import type { ThreadId } from "@ortres/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { LayersIcon } from "lucide-react";

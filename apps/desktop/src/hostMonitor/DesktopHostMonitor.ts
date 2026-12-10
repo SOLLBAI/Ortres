@@ -9,7 +9,7 @@ import {
   type DesktopHostRequestDesktopUpdate,
   type DesktopUpdateStatusReport,
   type HostPowerSnapshot,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -81,7 +81,7 @@ export class DesktopHostMonitor extends Context.Service<
     readonly updateCommits: Stream.Stream<DesktopHostCommitDesktopUpdate>;
     readonly updateCancellations: Stream.Stream<DesktopHostCancelDesktopUpdate>;
   }
->()("@t3tools/desktop/hostMonitor/DesktopHostMonitor") {}
+>()("@ortres/desktop/hostMonitor/DesktopHostMonitor") {}
 
 function booleanState(value: boolean): HostPowerSnapshot["onBattery"] {
   return value ? "true" : "false";

@@ -1,4 +1,4 @@
-import type { AgentProfile } from "@t3tools/contracts";
+import type { AgentProfile } from "@ortres/contracts";
 
 /** The profiles a new thread may start as: every one not archived, for every harness. */
 export function selectableAgentProfiles(

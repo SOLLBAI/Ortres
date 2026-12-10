@@ -1,5 +1,5 @@
 import { Atom } from "effect/reactivity";
-import { listWarmAtoms } from "@t3tools/client-runtime/state/atom-retention";
+import { listWarmAtoms } from "@ortres/client-runtime/state/atom-retention";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";

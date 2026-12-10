@@ -3,11 +3,11 @@ import {
   type InferenceServerConfig,
   type InferenceThinkingLevel,
   type SecretReference,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import {
   presentInferenceServers,
   type InferenceServers,
-} from "@t3tools/client-runtime/state/inference-presentation";
+} from "@ortres/client-runtime/state/inference-presentation";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";

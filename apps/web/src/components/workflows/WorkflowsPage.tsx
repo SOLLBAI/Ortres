@@ -1,4 +1,4 @@
-import { EnvironmentId, type WorkflowRunReference } from "@t3tools/contracts";
+import { EnvironmentId, type WorkflowRunReference } from "@ortres/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FileCode2Icon } from "lucide-react";

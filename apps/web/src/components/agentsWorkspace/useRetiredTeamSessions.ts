@@ -1,6 +1,6 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { scopeProjectRef } from "@ortres/client-runtime/environment";
+import { threadRuntimeCanArchive } from "@ortres/client-runtime/state/models";
+import type { EnvironmentId, ProjectId } from "@ortres/contracts";
 import { useEffect, useRef } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";

@@ -10,7 +10,7 @@ import {
   type TeamWorkspaceResult,
   type TeamWorkspaceSaveInput,
   type TeamWorkspaceSaveResult,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

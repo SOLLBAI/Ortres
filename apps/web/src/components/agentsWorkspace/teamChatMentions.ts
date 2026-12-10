@@ -1,7 +1,7 @@
 import {
   formatComposerContextHref,
   parseComposerContextHref,
-} from "@t3tools/shared/composerContextReferences";
+} from "@ortres/shared/composerContextReferences";
 
 import type { WorkspaceAgent, WorkspaceMessage } from "./types";
 

@@ -2,7 +2,7 @@ import {
   InferenceServerId,
   type InferenceServerSnapshot,
   type InferenceUsageRow,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

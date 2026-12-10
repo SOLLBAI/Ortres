@@ -4,7 +4,7 @@ import {
   type UsageResolution,
   type UsageSource,
   type UsageSummaryInput,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 const CURRENCY = new Intl.NumberFormat("en-US", {
   style: "currency",

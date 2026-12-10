@@ -1,7 +1,7 @@
 import { Toolbar } from "@base-ui/react/toolbar";
-import { type EnvironmentId, type ProviderInstanceId } from "@t3tools/contracts";
+import { type EnvironmentId, type ProviderInstanceId } from "@ortres/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { providerInstanceInferenceLabel } from "@t3tools/client-runtime/state/provider-instance-display";
+import { providerInstanceInferenceLabel } from "@ortres/client-runtime/state/provider-instance-display";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useMessages } from "gt-react";
 import { StarIcon } from "lucide-react";

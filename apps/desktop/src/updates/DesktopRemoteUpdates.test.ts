@@ -4,7 +4,7 @@ import type {
   DesktopHostCommitDesktopUpdate,
   DesktopHostCancelDesktopUpdate,
   DesktopUpdateStatusReport,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

@@ -5,7 +5,7 @@
  * than a slow one, instead of the team waiting on the slowest.
  */
 
-import { sameTeamWork } from "@t3tools/shared/teamWork";
+import { sameTeamWork } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
