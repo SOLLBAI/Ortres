@@ -2,7 +2,7 @@
 # Installs the Ortres CLI from a GitHub Release archive. Needs only sh, tar,
 # sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
 #
-#   curl -fsSL https://t3.codes/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/SOLLBAI/Ortres/main/scripts/install.sh | sh
 #
 # Environment:
 #   ORTRES_CHANNEL           release train to follow: stable, nightly, or preview
@@ -17,7 +17,8 @@
 # instead of fetching the release again.
 set -eu
 
-repo="pingdotgg/t3code"
+# Keep in sync with CLI_RELEASE_REPOSITORY in packages/shared/src/cliRelease.ts.
+repo="SOLLBAI/Ortres"
 base_url="${ORTRES_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
 t3_home="${ORTRES_HOME:-$HOME/.t3}"
 case "$t3_home" in
