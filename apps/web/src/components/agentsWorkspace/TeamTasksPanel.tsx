@@ -55,6 +55,12 @@ const STATUS_TONE: Readonly<Record<Status, string>> = {
 const isWaiting = (task: WorkspaceTask) => task.status === "queued";
 const isFinished = (task: WorkspaceTask) => task.status === "completed" || task.status === "failed";
 
+/** Newest first for work that ended: what just failed or finished is what people look for. */
+function newestFinishedFirst(a: WorkspaceTask, b: WorkspaceTask): number {
+  const at = (task: WorkspaceTask) => Date.parse(task.finishedAt ?? task.startedAt) || 0;
+  return at(b) - at(a);
+}
+
 /**
  * The status a task shows in this panel. A run the user stopped is held for Continue with its
  * request (and task) still `running`, but nobody is working on it: it reads as Stopped, in the
@@ -326,6 +332,11 @@ export function TeamTasksPanel({
           STATUS_ORDER.map((status) => {
             const group = shown.filter((task) => displayStatus(task, stoppedTaskIds) === status);
             if (group.length === 0) return null;
+            // In progress and waiting keep their order (the queue order for waiting).
+            const ordered =
+              status === "running" || status === "queued"
+                ? group
+                : [...group].sort(newestFinishedFirst);
             const Icon = STATUS_ICON[status];
             const label = messages(STATUS_LABEL[status]);
             // Done starts collapsed only when it is large; a choice the user made always wins.
@@ -359,7 +370,7 @@ export function TeamTasksPanel({
                 </h3>
                 {isCollapsed ? null : (
                   <ul id={`${regionId}-tasks`} className="space-y-1.5">
-                    {group.map((task) => (
+                    {ordered.map((task) => (
                       <TaskCard
                         key={task.id}
                         displayStatus={displayStatus(task, stoppedTaskIds)}
