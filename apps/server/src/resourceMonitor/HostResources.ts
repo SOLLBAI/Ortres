@@ -1,5 +1,6 @@
 import * as NodeOS from "node:os";
 import type { HostResourcesSnapshot } from "@ortres/contracts";
+import { darwinAvailableMemory, linuxMemAvailableBytes } from "@ortres/shared/availableMemory";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -52,17 +53,6 @@ function readCpu() {
     { idle: 0, total: 0 },
   );
   return { ...cpu, count: cpus.length };
-}
-
-function darwinAvailableMemory(output: string): number | null {
-  const pageSize = /page size of (\d+) bytes/.exec(output)?.[1];
-  const free = /^Pages free:\s+(\d+)\./m.exec(output)?.[1];
-  const inactive = /^Pages inactive:\s+(\d+)\./m.exec(output)?.[1];
-  const speculative = /^Pages speculative:\s+(\d+)\./m.exec(output)?.[1];
-  if (!pageSize || !free || !inactive || !speculative) return null;
-  // vm_stat excludes speculative from free; add it once, without overlapping purgeable pages.
-  const available = (Number(free) + Number(inactive) + Number(speculative)) * Number(pageSize);
-  return Number.isSafeInteger(available) && Number(pageSize) > 0 ? available : null;
 }
 
 function cgroupNumber(text: string, pattern: RegExp): number | null {
@@ -143,8 +133,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     let availableMemoryBytes = NodeOS.freemem();
     if (platform === "linux") {
       const meminfo = yield* readFile("/proc/meminfo");
-      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-      if (available) availableMemoryBytes = Number(available) * 1024;
+      availableMemoryBytes = linuxMemAvailableBytes(meminfo) ?? availableMemoryBytes;
     } else if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
