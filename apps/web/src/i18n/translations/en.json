@@ -3663,6 +3663,8 @@
   "443c679f419274b9": "Rounds",
   "29056f2112d3e456": "How many rounds of hand-offs one message may start. A hand-off to another member is one round; after this many, the team stops passing work on and reports back.",
   "8005972001645f6c": "Up to {count}",
+  "af443fdcfb9ea50e": "Wake the manager after a member replies",
+  "f2578c1ca0051f65": "While other members still work, replies that come in within this wait wake the manager once. Right away tells it about each reply as it comes in. The last reply always wakes it right away.",
   "41de604e78599efc": "Wake the manager for queued tasks",
   "816fe1ef4d64f737": "Waking it more often checks results sooner and costs more tokens.",
   "7e6865d125e14c87": "Only for problems and the end",

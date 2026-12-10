@@ -21,6 +21,8 @@ export interface ManagerSettings {
   readonly decidePolicy: DeputyDecisionPolicy;
   /** Seconds the team waits after the user's last message before answering. */
   readonly replyDelaySeconds: number;
+  /** Seconds a member's reply waits, while others still work, before it wakes the manager. */
+  readonly managerWakeDelaySeconds: number;
   /** How many rounds of hand-offs one user message may start before the team stops. */
   readonly handoffLimit: number;
   /** When a member stops before finishing, its work so far goes to the manager to hand on. */
@@ -42,6 +44,8 @@ export interface ManagerSettings {
 export const MANAGER_DEFAULTS: ManagerSettings = {
   decidePolicy: "balanced",
   replyDelaySeconds: DEFAULT_REPLY_DELAY_SECONDS,
+  // Each member's reply reaches the manager as soon as it comes in.
+  managerWakeDelaySeconds: 0,
   handoffLimit: 6,
   takeOverStopped: true,
   managerInvolvement: "balanced",
@@ -52,6 +56,18 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   backupModels: [],
   requireApproval: false,
 };
+
+export const MANAGER_WAKE_DELAY_CHOICES: ReadonlyArray<number> = [0, 15, 30, 60];
+
+/** The team's wait before a member's reply wakes the manager (see managerWakeDelaySeconds). */
+export function managerWakeDelaySeconds(
+  group: Pick<WorkspaceGroup, "managerWakeDelaySeconds">,
+): number {
+  const seconds = group.managerWakeDelaySeconds;
+  return seconds === undefined || !Number.isFinite(seconds) || seconds < 0
+    ? MANAGER_DEFAULTS.managerWakeDelaySeconds
+    : seconds;
+}
 
 export const HANDOFF_LIMIT_CHOICES: ReadonlyArray<number> = [3, 6, 10];
 
@@ -78,6 +94,7 @@ export function managerSettings(
     WorkspaceGroup,
     | "decidePolicy"
     | "replyDelaySeconds"
+    | "managerWakeDelaySeconds"
     | "handoffLimit"
     | "takeOverStopped"
     | "managerInvolvement"
@@ -93,6 +110,7 @@ export function managerSettings(
   return {
     decidePolicy: group.decidePolicy ?? MANAGER_DEFAULTS.decidePolicy,
     replyDelaySeconds: replyDelaySeconds(group),
+    managerWakeDelaySeconds: managerWakeDelaySeconds(group),
     handoffLimit:
       limit === undefined || !Number.isInteger(limit) || limit < 1
         ? MANAGER_DEFAULTS.handoffLimit

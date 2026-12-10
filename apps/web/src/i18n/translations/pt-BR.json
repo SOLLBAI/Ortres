@@ -3663,6 +3663,8 @@
   "443c679f419274b9": "Rodadas",
   "29056f2112d3e456": "Quantas rodadas de transferências uma mensagem pode iniciar. A transferência para outro membro dura uma rodada; depois de tantos, a equipe para de repassar o trabalho e reporta de volta.",
   "8005972001645f6c": "Até {count}",
+  "af443fdcfb9ea50e": "Acordar o gerente quando um membro responde",
+  "f2578c1ca0051f65": "Enquanto outros membros ainda trabalham, as respostas que chegam dentro desta espera acordam o gerente uma só vez. Imediatamente avisa sobre cada resposta assim que chega. A última resposta sempre o acorda imediatamente.",
   "41de604e78599efc": "Acorde o gerente para tarefas na fila",
   "816fe1ef4d64f737": "Acordá-lo com mais frequência verifica os resultados mais cedo e custa mais tokens.",
   "7e6865d125e14c87": "Somente para problemas e o fim",

@@ -270,6 +270,8 @@ export function buildTeamFromDraft(
     ownerIsUser: true,
     decidePolicy: draft.decidePolicy ?? MANAGER_DEFAULTS.decidePolicy,
     replyDelaySeconds: draft.manager?.replyDelaySeconds ?? MANAGER_DEFAULTS.replyDelaySeconds,
+    managerWakeDelaySeconds:
+      draft.manager?.managerWakeDelaySeconds ?? MANAGER_DEFAULTS.managerWakeDelaySeconds,
     handoffLimit: draft.manager?.handoffLimit ?? MANAGER_DEFAULTS.handoffLimit,
     takeOverStopped: draft.manager?.takeOverStopped ?? MANAGER_DEFAULTS.takeOverStopped,
     managerInvolvement: draft.manager?.managerInvolvement ?? MANAGER_DEFAULTS.managerInvolvement,

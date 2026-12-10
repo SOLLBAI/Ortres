@@ -114,6 +114,12 @@ export interface WorkspaceGroup {
   readonly decidePolicy?: DeputyDecisionPolicy;
   /** Seconds the team waits after your last message before sending; 0 sends right away. */
   readonly replyDelaySeconds?: number;
+  /**
+   * Seconds the manager waits after a member's reply, while others still work, so replies that
+   * come in close together wake it once; 0 wakes it on every reply. Apart from replyDelaySeconds,
+   * which only batches the user's own messages.
+   */
+  readonly managerWakeDelaySeconds?: number;
   /** How many rounds of hand-offs one user message may start (the team's round limit). */
   readonly handoffLimit?: number;
   /** A member that stops before finishing hands its work so far to the manager. */
