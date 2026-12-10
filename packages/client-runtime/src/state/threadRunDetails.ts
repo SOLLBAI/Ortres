@@ -3,7 +3,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 /**
  * The part of a thread a team watcher needs: run status, the answer text, and the tool calls of

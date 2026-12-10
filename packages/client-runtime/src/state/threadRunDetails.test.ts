@@ -5,7 +5,7 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
