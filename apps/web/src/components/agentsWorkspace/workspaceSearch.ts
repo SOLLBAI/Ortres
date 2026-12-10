@@ -1,6 +1,7 @@
 import { foldSearchQuery } from "@ortres/shared/paletteSearch";
 
 import { visibleWorkspaceState } from "./teamDeletion";
+import { shownAgentStatus } from "./heldRuns";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 
 /** A project's synced team workspace, as the command palette reads it. */
@@ -75,10 +76,11 @@ function compareRecent<
 }
 
 function teamIsRunning(state: AgentsWorkspaceState, groupId: string): boolean {
-  return state.agents.some(
-    (agent) =>
-      agent.groupId === groupId && (agent.status === "running" || agent.status === "planning"),
-  );
+  return state.agents.some((agent) => {
+    if (agent.groupId !== groupId) return false;
+    const status = shownAgentStatus(agent, state.groupRequests);
+    return status === "running" || status === "planning";
+  });
 }
 
 function projectTeams<TProject>(

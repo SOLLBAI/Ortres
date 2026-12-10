@@ -1,12 +1,14 @@
 import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
 
 import { agentHarnessLabel } from "./agentModelLabels";
+import { shownAgentStatus } from "./heldRuns";
 import type {
   AgentStatus,
   TeamMemberBadge,
   WorkspaceAgent,
   WorkspaceEdge,
   WorkspaceGroup,
+  WorkspaceGroupRequest,
   WorkspaceTask,
 } from "./types";
 
@@ -122,8 +124,17 @@ export function teamLeader(
   return members.find((agent) => agent.parentId === null) ?? members[0] ?? null;
 }
 
-export function teamStatus(members: ReadonlyArray<WorkspaceAgent>): AgentStatus {
+export function teamStatus(
+  members: ReadonlyArray<WorkspaceAgent>,
+  groupRequests?: ReadonlyArray<WorkspaceGroupRequest>,
+): AgentStatus {
   if (members.length === 0) return "idle";
+  // A member stopped by the user waits for Continue: it shows as paused, not running (#779).
+  if (groupRequests !== undefined) {
+    return teamStatus(
+      members.map((agent) => ({ ...agent, status: shownAgentStatus(agent, groupRequests) })),
+    );
+  }
   if (members.some((agent) => agent.status === "running" || agent.status === "planning")) {
     return "running";
   }
