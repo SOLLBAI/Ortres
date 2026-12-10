@@ -46,7 +46,7 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
-import { runtimeModeForExecutionMode } from "./executionMode";
+import { resolveExecutionMode, runtimeModeForExecutionMode } from "./executionMode";
 import { agentEffortSelection } from "./agentEffort";
 import {
   DELETED_TEAM_TTL_MS,
@@ -55,7 +55,7 @@ import {
   purgeDeletedGroups,
   purgedMemberSessions,
   purgedSessionThreadIds,
-  restoreGroup,
+  restoreGroupWithFreeName,
   softDeleteGroup,
 } from "./teamDeletion";
 import {
@@ -1093,8 +1093,14 @@ export function useAgentsWorkspace(input: {
     writeState.current((current) => softDeleteGroup(current, id, Date.now(), deleteSessions));
   }, []);
 
-  const undoRemoveGroup = useCallback((id: string) => {
-    writeState.current((current) => restoreGroup(current, id));
+  const undoRemoveGroup = useCallback((id: string): { readonly renamedTo: string | null } => {
+    let renamedTo: string | null = null;
+    writeState.current((current) => {
+      const restored = restoreGroupWithFreeName(current, id);
+      renamedTo = restored.renamedTo;
+      return restored.state;
+    });
+    return { renamedTo };
   }, []);
 
   // The soft-delete view expects the reversible names.
@@ -1406,6 +1412,7 @@ export function useAgentsWorkspace(input: {
         }
         return;
       }
+      const resolvedMode = resolveExecutionMode(agent, group);
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
         input: {
@@ -1417,7 +1424,7 @@ export function useAgentsWorkspace(input: {
             attachments: [],
           },
           modelSelection,
-          runtimeMode: runtimeModeForExecutionMode(agent.executionMode),
+          runtimeMode: runtimeModeForExecutionMode(resolvedMode),
           interactionMode: DEFAULT_INTERACTION_MODE,
           ...(firstTurn
             ? {
@@ -1427,7 +1434,7 @@ export function useAgentsWorkspace(input: {
                     projectId: hookInput.projectId as never,
                     title,
                     modelSelection,
-                    runtimeMode: runtimeModeForExecutionMode(agent.executionMode),
+                    runtimeMode: runtimeModeForExecutionMode(resolvedMode),
                     interactionMode: DEFAULT_INTERACTION_MODE,
                     branch: carriedWorktree?.branch ?? null,
                     worktreePath: carriedWorktree?.path ?? null,

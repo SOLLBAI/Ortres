@@ -261,7 +261,12 @@ export const expandHomePath = Effect.fn(function* (input: string) {
 export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   const { join, resolve } = yield* Path.Path;
   if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".t3");
+    // Set when the home move was skipped or failed, so this release keeps reading the old folder.
+    // @effect-diagnostics-next-line processEnvInEffect:off -- Startup fallback set before Config exists.
+    const legacyHome = process.env.ORTRES_LEGACY_HOME?.trim();
+    return legacyHome !== undefined && legacyHome.length > 0
+      ? resolve(legacyHome)
+      : join(yield* HostProcess.HomeDirectory, ".ortres");
   }
   return resolve(yield* expandHomePath(raw.trim()));
 });

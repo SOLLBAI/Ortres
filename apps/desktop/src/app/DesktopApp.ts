@@ -207,12 +207,14 @@ const startLocalBackend = Effect.gen(function* () {
 
   const settings = yield* desktopSettings.get;
   const electronProtocol = yield* ElectronProtocol.ElectronProtocol;
-  yield* electronProtocol.registerDesktopProtocol({
-    scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
-    ...(environment.isDevelopment
-      ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }
-      : { assetDirectory: environment.clientAssetsDir }),
-  });
+  for (const scheme of ElectronProtocol.getDesktopSchemes(environment.isDevelopment)) {
+    yield* electronProtocol.registerDesktopProtocol({
+      scheme,
+      ...(environment.isDevelopment
+        ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }
+        : { assetDirectory: environment.clientAssetsDir }),
+    });
+  }
   yield* installDesktopIpcHandlers();
   yield* logBootstrapInfo("bootstrap ipc handlers registered");
   // Before any window: the preload merges these items before the app reads storage.

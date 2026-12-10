@@ -2592,6 +2592,70 @@ describe("MessagesTimeline lazy transcript", () => {
     await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
   });
 
+  it("does not page in history on mount when the window fits the viewport", async () => {
+    setup();
+    const props = baseProps();
+    const onLoadEarlier = vi.fn();
+    await using _screen = await renderTimeline(
+      [message("Only one", { role: "assistant" }, "only-one")],
+      {
+        ...props,
+        liveFollowEnabled: false,
+        historyControls: {
+          hasMoreHistory: true,
+          loading: false,
+          error: null,
+          onLoadEarlier,
+        },
+      },
+    );
+    await vi.waitFor(() =>
+      expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(true),
+    );
+    await vi.waitFor(() => expect(props.listRef.current!.getState().isStartReached).toBe(true));
+    expect(onLoadEarlier).not.toHaveBeenCalled();
+  });
+
+  it("loads one page per reach of the start", async () => {
+    setup();
+    const props = baseProps();
+    const onLoadEarlier = vi.fn();
+    const historyControls = {
+      hasMoreHistory: true,
+      loading: false,
+      error: null,
+      onLoadEarlier,
+    };
+    const entries = Array.from({ length: 80 }, (_, index) =>
+      message(`Message ${index}`, {}, `page-${index}`),
+    );
+    await using screen = await renderTimeline(entries, {
+      ...props,
+      liveFollowEnabled: false,
+      historyControls,
+    });
+    await vi.waitFor(() =>
+      expect(resolveTimelineIsAtEnd(props.listRef.current!.getState())).toBe(true),
+    );
+    await act(async () => {
+      await props.listRef.current!.scrollToOffset({ offset: 0, animated: false });
+    });
+    await vi.waitFor(() => expect(onLoadEarlier).toHaveBeenCalledTimes(1));
+
+    const withOlder = [message("Older", { role: "assistant" }, "older-0"), ...entries];
+    const nextProps = {
+      ...props,
+      timelineEntries: withOlder,
+      liveFollowEnabled: false,
+      historyControls,
+    };
+    await screen.rerender(<MessagesTimeline {...nextProps} />);
+    await vi.waitFor(() =>
+      expect(nextProps.listRef.current!.getState().data).toHaveLength(withOlder.length),
+    );
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the latest 15 minimap ticks and adds 15 when the oldest is selected", async () => {
     setup();
     const entries = Array.from({ length: 40 }, (_, index) =>

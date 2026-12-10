@@ -41,7 +41,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     const path = yield* Path.Path;
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
-      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
+      : { current: "ortres", legacy: "t3code-v2" };
     const destinationPath = path.join(input.appDataDirectory, names.current);
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>
@@ -55,14 +55,20 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     if (input.isDevelopment) {
       return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
     }
-    // Chromium databases require their own profile for each running version.
-    if (input.platform !== "win32") return destinationPath;
+    // Another profile name once meant the same app: keep using it rather than starting empty.
+    if (input.platform !== "win32") {
+      if (yield* inspect(path.join(destinationPath, "Local State"))) return destinationPath;
+      return (yield* inspect(legacyPath)) ? legacyPath : destinationPath;
+    }
     const destinationState = path.join(destinationPath, "Local State");
     if (yield* inspect(destinationState)) return destinationPath;
     const legacyState = path.join(legacyPath, "Local State");
+    const alphaState = path.join(input.appDataDirectory, "T3 Code (Alpha)", "Local State");
     const sourceState = (yield* inspect(legacyState))
       ? legacyState
-      : path.join(input.appDataDirectory, "t3code", "Local State");
+      : (yield* inspect(alphaState))
+        ? alphaState
+        : path.join(input.appDataDirectory, "t3code", "Local State");
     if (!(yield* inspect(sourceState))) return destinationPath;
     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
     const state = yield* fs

@@ -119,6 +119,7 @@ export function createAgent(input: {
   integrations?: ReadonlyArray<string>;
   memory?: WorkspaceAgent["memory"];
   executionMode?: WorkspaceAgent["executionMode"];
+  followsTeamAccess?: boolean;
   maxDelegationDepth?: number;
   parentId?: string | null;
   groupId?: string | null;
@@ -154,6 +155,9 @@ export function createAgent(input: {
     integrations: input.integrations ?? [],
     memory: input.memory ?? "session",
     executionMode: input.executionMode ?? "supervised",
+    ...(input.followsTeamAccess === undefined
+      ? {}
+      : { followsTeamAccess: input.followsTeamAccess }),
     maxDelegationDepth: input.maxDelegationDepth ?? 2,
     parentId: input.parentId ?? null,
     groupId: input.groupId ?? null,
