@@ -175,7 +175,12 @@ import {
   type WorkspaceLocalStore,
 } from "./workspaceLocalStore";
 import { retainWorkspaceState, workspaceSaveJson } from "./workspaceRetention";
-import { createWorkspaceSaveScheduler, type WorkspaceSaveScheduler } from "./workspaceSave";
+import {
+  createWorkspaceSaveScheduler,
+  workOutIds,
+  workSettled,
+  type WorkspaceSaveScheduler,
+} from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
 import {
   addAgentToWorkspace,
@@ -673,6 +678,7 @@ export function useAgentsWorkspace(input: {
   const [connectMode, setConnectMode] = useState(false);
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
   const saveSchedulerRef = useRef<WorkspaceSaveScheduler | null>(null);
+  const workOutRef = useRef<ReadonlySet<string>>(new Set());
   /** Only the latest queued save may clear the local pending-edits marker. */
   const saveGeneration = useRef(0);
   /** The revision this tab last read; every save echoes it so the server can reject a stale write. */
@@ -908,6 +914,11 @@ export function useAgentsWorkspace(input: {
     // A document belongs to the project it was loaded for; never save it under another id.
     if (state.projectId !== input.projectId) return;
     saveSchedulerRef.current?.schedule();
+    // A member's work ending is saved at once: the manager woken by its reply hands it the next
+    // task, and the server must not still see it busy (#772).
+    const out = workOutIds(state);
+    if (workSettled(workOutRef.current, out)) saveSchedulerRef.current?.flush();
+    workOutRef.current = out;
   }, [canOperate, input.projectId, serverReady, state]);
 
   const active = hasActiveAgents(state);
