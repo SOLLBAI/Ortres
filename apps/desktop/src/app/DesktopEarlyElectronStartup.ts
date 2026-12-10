@@ -58,6 +58,7 @@ function resolveEarlyDesktopSettingsPath(input: {
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
     t3Home,
+    legacyHome: Option.fromUndefinedOr(input.env.ORTRES_LEGACY_HOME),
   });
   const stateDir = resolveDesktopStateDir({
     baseDir,

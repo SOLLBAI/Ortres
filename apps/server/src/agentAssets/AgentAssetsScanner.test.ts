@@ -176,7 +176,7 @@ describe("dataDirectoryOf", () => {
     process.env.T3CODE_HOME = "";
     try {
       expect(AgentAssetsScanner.dataDirectoryOf({ homeDirectory: home })).toBe(
-        NodePath.join(home, ".t3"),
+        NodePath.join(home, ".ortres"),
       );
     } finally {
       if (original === undefined) delete process.env.T3CODE_HOME;

@@ -12,6 +12,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - Version output must flush before Electron exits, without acquiring the runtime.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Finds the legacy desktop home before any Effect service exists.
+import * as NodePath from "node:path";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -22,6 +24,8 @@ import * as Electron from "electron";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { applyOrtresEnvAliases, readConfiguredHome } from "@t3tools/shared/ortresEnv";
+import { migrateLegacyHomeAtStartup } from "@t3tools/shared/legacyHomeMigration";
 import type { RemoteT3RunnerOptions } from "@t3tools/ssh/tunnel";
 
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
@@ -91,6 +95,19 @@ if (process.argv.includes("--version")) {
     if (!(error instanceof Error) || !("code" in error) || error.code !== "EPIPE") throw error;
   }
   Electron.app.exit(0);
+}
+
+applyOrtresEnvAliases(process.env);
+const legacyHome = NodePath.join(NodeOS.homedir(), ".t3");
+if (readConfiguredHome(process.env) === undefined) {
+  if (Electron.app.isPackaged) {
+    const migration = migrateLegacyHomeAtStartup({ homeDirectory: NodeOS.homedir() });
+    if (migration.message !== null) process.stdout.write(`[desktop] ${migration.message}\n`);
+    if (migration.keepLegacyHome) process.env.ORTRES_LEGACY_HOME = legacyHome;
+  } else if (NodeFS.existsSync(legacyHome)) {
+    // A development checkout keeps its isolated state where it is until the packaged app migrates it.
+    process.env.ORTRES_LEGACY_HOME = legacyHome;
+  }
 }
 
 const layerDesktopEnvironment = Layer.unwrap(

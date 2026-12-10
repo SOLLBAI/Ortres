@@ -57,9 +57,11 @@ export function dataDirectoryOf(
   if (configured !== undefined && configured !== "") return configured;
   // An empty T3CODE_HOME is a server started without one: fall back, never use a cwd-relative path.
   const fromEnv = process.env.T3CODE_HOME?.trim();
-  return fromEnv !== undefined && fromEnv !== ""
-    ? fromEnv
-    : NodePath.join(input.homeDirectory, ".t3");
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  const legacyHome = process.env.ORTRES_LEGACY_HOME?.trim();
+  return legacyHome !== undefined && legacyHome !== ""
+    ? legacyHome
+    : NodePath.join(input.homeDirectory, ".ortres");
 }
 
 async function readFileOrNull(path: string): Promise<string | null> {
@@ -165,7 +167,7 @@ async function scanProjectAssets(
   root: AgentAssetsProjectRoot,
   scannedPaths: string[],
 ): Promise<{ skills: AgentAssetSkill[]; mcpServers: AgentAssetMcpServer[] }> {
-  const source = bounded(`Project · ${root.title}`) || "Project";
+  const source = bounded(`Project Â· ${root.title}`) || "Project";
   const skillsDirectory = NodePath.join(root.path, ".claude", "skills");
   const skills = [...(await scanSkillDirectory(skillsDirectory, source, "project"))];
   if (skills.length > 0) scannedPaths.push(skillsDirectory);

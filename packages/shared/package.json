@@ -423,6 +423,14 @@
       "types": "./src/devHome.ts",
       "import": "./src/devHome.ts"
     },
+    "./ortresEnv": {
+      "types": "./src/ortresEnv.ts",
+      "import": "./src/ortresEnv.ts"
+    },
+    "./legacyHomeMigration": {
+      "types": "./src/legacyHomeMigration.ts",
+      "import": "./src/legacyHomeMigration.ts"
+    },
     "./devProxy": {
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
