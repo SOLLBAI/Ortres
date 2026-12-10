@@ -18,4 +18,19 @@ describe("quotedIssueReferences", () => {
       { key: "531", quotedTitle: "Threads rail renders half the threads" },
     ]);
   });
+
+  it("does not read a closing code-span backtick as the start of a title", () => {
+    const task = [
+      "GitHub issue #661: Plugins: /api/m3-plugins has no authentication",
+      "4) Commit referencing the issue (e.g. `fix: <plain-language fix> (#661)`), then PUSH the branch.",
+      'Open a PR with --body "... Closes #661 ..."',
+    ].join("\n");
+    expect(quotedIssueReferences(task)).toEqual([]);
+  });
+
+  it("reads a title introduced by a dash", () => {
+    expect(quotedIssueReferences('Issue #42 — "Sidebar loses scroll position"')).toEqual([
+      { key: "42", quotedTitle: "Sidebar loses scroll position" },
+    ]);
+  });
 });
