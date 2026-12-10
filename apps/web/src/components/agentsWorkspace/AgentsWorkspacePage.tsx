@@ -68,7 +68,7 @@ import {
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
 import { interruptedMembers, stoppedTaskIds, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
-import { AgentRunControls } from "./AgentRunControls";
+import { AgentAccessMenu, AgentModelControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
 import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
@@ -1068,15 +1068,28 @@ function AgentsWorkspaceLayout({
                     environmentId={project.environmentId}
                     gitCwd={project.workspaceRoot}
                     showSkillsInSlashMenu={showSkillsInSlashMenu}
-                    controls={
+                    composerControls={
                       !isGroup && agent !== null ? (
-                        <AgentRunControls
+                        <AgentModelControls
                           agent={agent}
                           providers={providers}
                           providerOptions={providerOptions}
+                          environmentId={project.environmentId}
+                          workspaceCwd={project.workspaceRoot}
                           modelLocked={!canChangeAgentModel(agent, state.tasks)}
                           disabled={readOnly}
                           onChange={(patch) => workspace.updateAgent(agent.id, patch)}
+                        />
+                      ) : undefined
+                    }
+                    footerControls={
+                      !isGroup && agent !== null ? (
+                        <AgentAccessMenu
+                          executionMode={agent.executionMode}
+                          disabled={readOnly}
+                          onChange={(executionMode) =>
+                            workspace.updateAgent(agent.id, { executionMode })
+                          }
                         />
                       ) : undefined
                     }
