@@ -105,7 +105,7 @@ it.live("keeps migration warnings out of JSON thread output", () =>
           "--base-dir",
           root,
         ],
-        { env: { T3CODE_HOME: root } },
+        { env: { ORTRES_HOME: root } },
       ),
     );
     const { stdout, stderr, exitCode } = yield* Effect.all(

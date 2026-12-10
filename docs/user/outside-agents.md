@@ -152,7 +152,7 @@ away longer, or reconnects after a restart, is told some may be missing and
 should reread what it cares about. Webhooks go only to public `https` addresses,
 a subscription lasts at most an hour before the bot must renew it, and signing
 the bot out ends its subscriptions. To test with a receiver on your own machine
-or network, start the environment with `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS` set to
+or network, start the environment with `ORTRES_MCP_WEBHOOK_ALLOWED_HOSTS` set to
 its host names, for example `localhost,127.0.0.1`; those hosts may also use
 plain `http`.
 

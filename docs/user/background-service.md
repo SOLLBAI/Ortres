@@ -45,7 +45,7 @@ under T3 home. Pass `--yes` from a script.
 On first start after upgrading, an existing `~/.t3` folder is moved to `~/.ortres`. A running
 server is never moved: stop it (or the background service) first. The old folder keeps a
 link back to the new one. Configuration uses `ORTRES_*` (`ORTRES_HOME`, `ORTRES_PORT`, and
-so on); the old `T3CODE_*` names keep working for one release.
+so on); the old `ORTRES_*` names keep working for one release.
 
 ## Local network access
 

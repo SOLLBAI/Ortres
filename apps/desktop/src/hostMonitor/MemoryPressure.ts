@@ -18,7 +18,7 @@ export const MEMORY_PRESSURE_THRESHOLDS = {
 export const PRESSURE_SAMPLE_INTERVAL = Duration.seconds(5);
 
 /** Set to a percentage, such as 5, to make the monitor read that share of memory as free. */
-export const SIMULATED_FREE_MEMORY_ENV = "T3CODE_SIMULATE_FREE_MEMORY_PERCENT";
+export const SIMULATED_FREE_MEMORY_ENV = "ORTRES_SIMULATE_FREE_MEMORY_PERCENT";
 
 export interface SystemMemoryReading {
   readonly freeBytes: number;

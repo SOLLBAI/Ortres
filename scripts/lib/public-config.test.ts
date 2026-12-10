@@ -4,7 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { loadRepoEnv } from "./public-config.ts";
+import { loadRepoEnv, withOrtresNames } from "./public-config.ts";
 
 const temporaryDirectories: string[] = [];
 
@@ -19,36 +19,36 @@ describe("loadRepoEnv", () => {
     const repoRoot = makeTemporaryDirectory();
     NodeFS.writeFileSync(
       NodePath.join(repoRoot, ".env"),
-      "T3CODE_CLERK_PUBLISHABLE_KEY=pk_root\nT3CODE_CLERK_JWT_TEMPLATE=template_root\nT3CODE_CLERK_CLI_OAUTH_CLIENT_ID=oauth_root\nT3CODE_RELAY_URL=https://root.example.test\n",
+      "ORTRES_CLERK_PUBLISHABLE_KEY=pk_root\nORTRES_CLERK_JWT_TEMPLATE=template_root\nORTRES_CLERK_CLI_OAUTH_CLIENT_ID=oauth_root\nORTRES_RELAY_URL=https://root.example.test\n",
     );
     NodeFS.writeFileSync(
       NodePath.join(repoRoot, ".env.local"),
-      "T3CODE_CLERK_PUBLISHABLE_KEY=pk_local\nT3CODE_CLERK_JWT_TEMPLATE=template_local\nT3CODE_CLERK_CLI_OAUTH_CLIENT_ID=oauth_local\nT3CODE_RELAY_URL=https://local.example.test\n",
+      "ORTRES_CLERK_PUBLISHABLE_KEY=pk_local\nORTRES_CLERK_JWT_TEMPLATE=template_local\nORTRES_CLERK_CLI_OAUTH_CLIENT_ID=oauth_local\nORTRES_RELAY_URL=https://local.example.test\n",
     );
 
-    expect(loadRepoEnv({ baseEnv: {}, repoRoot }).T3CODE_RELAY_URL).toBe(
+    expect(loadRepoEnv({ baseEnv: {}, repoRoot }).ORTRES_RELAY_URL).toBe(
       "https://local.example.test",
     );
     expect(
       loadRepoEnv({
         baseEnv: {
-          T3CODE_CLERK_PUBLISHABLE_KEY: "pk_ci",
-          T3CODE_CLERK_JWT_TEMPLATE: "template_ci",
-          T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_ci",
-          T3CODE_RELAY_URL: "https://ci.example.test",
+          ORTRES_CLERK_PUBLISHABLE_KEY: "pk_ci",
+          ORTRES_CLERK_JWT_TEMPLATE: "template_ci",
+          ORTRES_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_ci",
+          ORTRES_RELAY_URL: "https://ci.example.test",
         },
         repoRoot,
       }),
     ).toMatchObject({
-      T3CODE_CLERK_PUBLISHABLE_KEY: "pk_ci",
-      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_ci",
+      ORTRES_CLERK_PUBLISHABLE_KEY: "pk_ci",
+      ORTRES_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_ci",
       VITE_CLERK_PUBLISHABLE_KEY: "pk_ci",
       EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_ci",
-      T3CODE_CLERK_JWT_TEMPLATE: "template_ci",
+      ORTRES_CLERK_JWT_TEMPLATE: "template_ci",
       VITE_CLERK_JWT_TEMPLATE: "template_ci",
       EXPO_PUBLIC_CLERK_JWT_TEMPLATE: "template_ci",
-      T3CODE_RELAY_URL: "https://ci.example.test",
-      VITE_T3CODE_RELAY_URL: "https://ci.example.test",
+      ORTRES_RELAY_URL: "https://ci.example.test",
+      VITE_ORTRES_RELAY_URL: "https://ci.example.test",
     });
   });
 });
@@ -58,3 +58,16 @@ function makeTemporaryDirectory() {
   temporaryDirectories.push(directory);
   return directory;
 }
+
+describe("withOrtresNames", () => {
+  it("copies an old T3CODE_ value to its ORTRES_ name, and the new name wins", () => {
+    const env = withOrtresNames({
+      T3CODE_MOBILE_VERSION: "1.0.0",
+      T3CODE_IOS_PERSONAL_TEAM: "1",
+      ORTRES_IOS_PERSONAL_TEAM: "0",
+    });
+    expect(env.ORTRES_MOBILE_VERSION).toBe("1.0.0");
+    expect(env.ORTRES_IOS_PERSONAL_TEAM).toBe("0");
+    expect(env.T3CODE_MOBILE_VERSION).toBe("1.0.0");
+  });
+});

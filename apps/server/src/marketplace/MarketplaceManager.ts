@@ -88,8 +88,8 @@ const EMPTY_STATE: MarketplaceState = { version: 1, installations: {} };
 function dataDirectoryOf(options: ManagerOptions): string {
   const configured = options.dataDirectory?.trim();
   if (configured !== undefined && configured !== "") return configured;
-  // An empty T3CODE_HOME is a server started without one: fall back, never use a cwd-relative path.
-  const fromEnv = process.env.T3CODE_HOME?.trim();
+  // An empty ORTRES_HOME is a server started without one: fall back, never use a cwd-relative path.
+  const fromEnv = process.env.ORTRES_HOME?.trim();
   if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
   const legacyHome = process.env.ORTRES_LEGACY_HOME?.trim();
   return legacyHome !== undefined && legacyHome !== ""

@@ -170,23 +170,23 @@ describe("scanAgentAssets", () => {
 });
 
 describe("dataDirectoryOf", () => {
-  it("treats an empty T3CODE_HOME as unset", () => {
+  it("treats an empty ORTRES_HOME as unset", () => {
     const home = NodePath.join(NodeOS.tmpdir(), "t3-home-for-data-dir");
-    const original = process.env.T3CODE_HOME;
-    process.env.T3CODE_HOME = "";
+    const original = process.env.ORTRES_HOME;
+    process.env.ORTRES_HOME = "";
     try {
       expect(AgentAssetsScanner.dataDirectoryOf({ homeDirectory: home })).toBe(
         NodePath.join(home, ".ortres"),
       );
     } finally {
-      if (original === undefined) delete process.env.T3CODE_HOME;
-      else process.env.T3CODE_HOME = original;
+      if (original === undefined) delete process.env.ORTRES_HOME;
+      else process.env.ORTRES_HOME = original;
     }
   });
 
   it("uses an injected data directory over the environment", () => {
-    const original = process.env.T3CODE_HOME;
-    process.env.T3CODE_HOME = NodePath.join(NodeOS.tmpdir(), "t3-env-home");
+    const original = process.env.ORTRES_HOME;
+    process.env.ORTRES_HOME = NodePath.join(NodeOS.tmpdir(), "t3-env-home");
     try {
       expect(
         AgentAssetsScanner.dataDirectoryOf({
@@ -195,8 +195,8 @@ describe("dataDirectoryOf", () => {
         }),
       ).toBe(NodePath.join(NodeOS.tmpdir(), "server-base"));
     } finally {
-      if (original === undefined) delete process.env.T3CODE_HOME;
-      else process.env.T3CODE_HOME = original;
+      if (original === undefined) delete process.env.ORTRES_HOME;
+      else process.env.ORTRES_HOME = original;
     }
   });
 });
