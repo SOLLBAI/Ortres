@@ -145,7 +145,7 @@ export function TeamTasksPanel({
     >
       <div className="shrink-0 space-y-2.5 border-b border-border px-3 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="min-w-40 flex-1">
+          <div className="min-w-40 flex-1 basis-56">
             <p className="text-xs font-medium">
               {gt("{done} of {count} tasks done", { done, count: assigned.length })}
             </p>
@@ -163,7 +163,7 @@ export function TeamTasksPanel({
             </div>
           </div>
           <SegmentedTabs
-            className="w-64 shrink-0"
+            className="min-w-0 max-w-full flex-1 basis-64"
             value={filter}
             onChange={setFilter}
             tabs={[
