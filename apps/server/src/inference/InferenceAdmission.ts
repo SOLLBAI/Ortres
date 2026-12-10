@@ -46,7 +46,7 @@ export class InferenceAdmission extends Context.Service<
       ticket: AdmissionTicket,
     ) => Effect.Effect<void, InferenceAdmissionError, Scope.Scope>;
   }
->()("t3/inference/InferenceAdmission") {}
+>()("ortres/inference/InferenceAdmission") {}
 
 interface Entry {
   readonly seq: number;

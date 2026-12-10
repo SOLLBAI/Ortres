@@ -49,6 +49,20 @@ const decodeInstallManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(I
  * `ORTRES_NPM_LAUNCHER_PATH` is inherited by child shells, so accept it only for this package
  * version to avoid claiming another `t3` invocation is the npm install.
  */
+/** The npm package is `ortres`; installs from before the rename are named `t3`. */
+const NPM_PACKAGE_NAMES: ReadonlySet<string> = new Set(["ortres", "t3"]);
+
+const findGlobalPackageRoot = Effect.fn("cli.findGlobalPackageRoot")(function* (prefix: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of NPM_PACKAGE_NAMES) {
+    const root = path.join(prefix, "lib/node_modules", name);
+    if (yield* fs.exists(path.join(root, "package.json")).pipe(Effect.orElseSucceed(() => false)))
+      return root;
+  }
+  return null;
+});
+
 export const resolveEntryPath = Effect.gen(function* () {
   const npmLauncher = (yield* HostProcess.Environment).ORTRES_NPM_LAUNCHER_PATH?.trim();
   if (npmLauncher) {
@@ -59,7 +73,7 @@ export const resolveEntryPath = Effect.gen(function* () {
       .pipe(Effect.flatMap(decodeInstallManifest), Effect.option);
     if (
       Option.isSome(manifest) &&
-      manifest.value.name === "t3" &&
+      NPM_PACKAGE_NAMES.has(manifest.value.name) &&
       manifest.value.version === packageJson.version
     ) {
       return npmLauncher;
@@ -116,11 +130,12 @@ export const resolveServerInstallation = Effect.gen(function* () {
   )
     return null;
 
-  const packageRoot = path.join(prefix, "lib/node_modules/t3");
+  const packageRoot = yield* findGlobalPackageRoot(prefix);
+  if (packageRoot === null) return null;
   const manifest = yield* fs
     .readFileString(path.join(packageRoot, "package.json"))
     .pipe(Effect.flatMap(decodeInstallManifest));
-  if (manifest.name !== "t3" || !manifest.bin) return null;
+  if (!NPM_PACKAGE_NAMES.has(manifest.name) || !manifest.bin) return null;
   const bin = yield* fs.realPath(path.join(packageRoot, manifest.bin.t3));
   const globalBin = yield* fs.realPath(path.join(prefix, "bin/t3"));
   if (globalBin !== bin || bin !== entry) return null;
@@ -130,7 +145,7 @@ export const resolveServerInstallation = Effect.gen(function* () {
 /** The original package spec is unavailable at startup; infer its channel from the version. */
 function suggestedPackageSpec(version: string): string {
   const channel = /^[^-+]+-(nightly|preview)\./.exec(version)?.[1];
-  return channel === undefined ? "t3" : `t3@${channel}`;
+  return channel === undefined ? "ortres" : `ortres@${channel}`;
 }
 
 function formatCliCommand(input: {

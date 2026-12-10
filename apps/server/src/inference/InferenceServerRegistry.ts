@@ -49,7 +49,7 @@ export class InferenceServerRegistry extends Context.Service<
       queue: InferenceGatewayQueue,
     ) => Effect.Effect<void>;
   }
->()("t3/inference/InferenceServerRegistry") {}
+>()("ortres/inference/InferenceServerRegistry") {}
 
 const MODELS_TIMEOUT = Duration.seconds(5);
 const ENRICHMENT_TIMEOUT = Duration.seconds(3);

@@ -110,7 +110,7 @@ export class LocalEngineManager extends Context.Service<
       input: LocalEngineGetLogsInput,
     ) => Effect.Effect<LocalEngineGetLogsResult, LocalEngineError>;
   }
->()("t3/inference/LocalEngineManager") {}
+>()("ortres/inference/LocalEngineManager") {}
 
 function extraSearchDirs(): ReadonlyArray<string> {
   const home = NodeOS.homedir();

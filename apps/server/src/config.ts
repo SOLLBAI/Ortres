@@ -89,7 +89,7 @@ export class ServerConfig extends Context.Service<
     readonly tlsKeyPath?: string | undefined;
     readonly tlsCaPath?: string | undefined;
   }
->()("t3/config/ServerConfig") {
+>()("ortres/config/ServerConfig") {
   static readonly layerTest = (
     cwd: string,
     baseDirOrPrefix: string | { readonly prefix: string },

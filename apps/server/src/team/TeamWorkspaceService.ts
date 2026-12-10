@@ -239,7 +239,7 @@ export class TeamWorkspaceService extends Context.Service<
       input: TeamWorkspaceReleaseRequestInput,
     ) => Effect.Effect<TeamWorkspaceReleaseRequestResult, TeamWorkspaceError>;
   }
->()("t3/team/TeamWorkspaceService") {}
+>()("ortres/team/TeamWorkspaceService") {}
 
 export const layer = Layer.effect(
   TeamWorkspaceService,

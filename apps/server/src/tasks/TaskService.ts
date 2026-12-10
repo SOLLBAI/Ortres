@@ -244,7 +244,7 @@ export class TaskService extends Context.Service<
     ) => Effect.Effect<TaskMutationResult, TaskError>;
     readonly delete: (input: TaskDeleteInput) => Effect.Effect<TaskDeleteResult, TaskError>;
   }
->()("t3/tasks/TaskService") {}
+>()("ortres/tasks/TaskService") {}
 
 export const layer = Layer.effect(
   TaskService,
