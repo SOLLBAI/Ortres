@@ -1,10 +1,10 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { LEAN_MCP_TOOL_NAMES } from "@t3tools/provider-core/server/mcpToolProfile";
+import { LEAN_MCP_TOOL_NAMES } from "@ortres/provider-core/server/mcpToolProfile";
 import {
   T3_CODE_LEAN_ORCHESTRATION_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
-} from "@t3tools/provider-core/server/orchestrationInstructions";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+} from "@ortres/provider-core/server/orchestrationInstructions";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@ortres/provider-core/server/runtimeInstructions";
 import { PI_T3_CACHE_COMPACTION_SNIPPET } from "./cacheCompactionExtensionSource.ts";
 import { PI_T3_GATEWAY_PROVIDER_SNIPPET } from "./gatewayExtensionSource.ts";
 

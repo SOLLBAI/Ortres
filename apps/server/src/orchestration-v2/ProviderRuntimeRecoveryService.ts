@@ -1,4 +1,4 @@
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveProjectSettings } from "@ortres/shared/projectSettings";
 import {
   CommandId,
   isProviderNativeSubagentThread,
@@ -11,7 +11,7 @@ import {
   isOrchestrationV2WorkActive,
   TEAM_SESSION_THREAD_TAG,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -22,7 +22,7 @@ import * as Schema from "effect/Schema";
 
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as IdAllocator from "@ortres/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -35,7 +35,7 @@ import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
-} from "@t3tools/provider-core/server/subagentProjection";
+} from "@ortres/provider-core/server/subagentProjection";
 import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,

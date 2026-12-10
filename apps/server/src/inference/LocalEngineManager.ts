@@ -5,7 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@ortres/shared/HostProcess";
 
 import {
   InferenceServerId,
@@ -27,7 +27,7 @@ import {
   type LocalEngineUpdateInput,
   type LocalEngineUpdateResult,
   type LocalHostHardware,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

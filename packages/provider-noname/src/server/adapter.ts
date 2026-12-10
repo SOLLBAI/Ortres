@@ -1,10 +1,10 @@
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import {
   resolveSelfInvocation,
   type SelfInvocation,
   selfInvocationArgs,
-} from "@t3tools/shared/nodeRuntime";
-import { ProviderDriverKind, type OrchestrationV2ProviderCapabilities } from "@t3tools/contracts";
+} from "@ortres/shared/nodeRuntime";
+import { ProviderDriverKind, type OrchestrationV2ProviderCapabilities } from "@ortres/contracts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -13,24 +13,24 @@ import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import * as AcpSessionRuntime from "@ortres/provider-acp/server/AcpSessionRuntime";
 import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
-} from "@t3tools/provider-acp/server/adapter";
-import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+} from "@ortres/provider-acp/server/adapter";
+import { makeAcpNativeLoggerFactory } from "@ortres/provider-acp/server/nativeLogging";
 import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
-} from "@t3tools/provider-core/server/adapterDriver";
-import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
-import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+} from "@ortres/provider-core/server/adapterDriver";
+import type * as IdAllocator from "@ortres/provider-core/server/IdAllocator";
+import { mergeProviderInstanceEnvironment } from "@ortres/provider-core/server/instanceEnvironment";
+import type * as McpProviderSessions from "@ortres/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@ortres/provider-core/server/ProviderEventLoggers";
+import type * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import { NONAME_URL_ENV } from "../bridge.ts";
 import { NoNameSettings, noNameServerUrl } from "../settings.ts";
 

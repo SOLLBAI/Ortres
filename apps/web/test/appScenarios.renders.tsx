@@ -3,9 +3,9 @@
 // chat and settings routes, the sidebar and the right panel, through the same stores and
 // atoms the app reads. See renderScenarios.renders.tsx for the counting rules.
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { NodeId, RuntimeRequestId, TurnItemId, type ThreadId } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { scopeProjectRef, scopeThreadRef } from "@ortres/client-runtime/environment";
+import { NodeId, RuntimeRequestId, TurnItemId, type ThreadId } from "@ortres/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@ortres/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";

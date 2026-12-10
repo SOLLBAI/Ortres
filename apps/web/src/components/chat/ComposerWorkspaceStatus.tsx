@@ -10,7 +10,7 @@ import {
 import {
   resolveThreadWorkspaceStatus,
   shortWorkspaceCommit,
-} from "@t3tools/client-runtime/workspace-status";
+} from "@ortres/client-runtime/workspace-status";
 
 import { cn } from "~/lib/utils";
 import { MiddleTruncate } from "../ui/middle-truncate";

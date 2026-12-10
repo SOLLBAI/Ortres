@@ -1,4 +1,4 @@
-import { ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
+import { ProviderDriverKind, TextGenerationError } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -6,17 +6,17 @@ import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
   type ProviderInstance,
-} from "@t3tools/provider-core/server/driver";
-import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
-import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
-import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+} from "@ortres/provider-core/server/driver";
+import { ProviderDriverError } from "@ortres/provider-core/server/errors";
+import { withInstanceIdentity } from "@ortres/provider-core/server/instanceIdentity";
+import { makeManualOnlyProviderMaintenanceCapabilities } from "@ortres/provider-core/server/maintenanceResolver";
+import { makeManagedServerProvider } from "@ortres/provider-core/server/managedProvider";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
-} from "@t3tools/provider-core/server/snapshotSettings";
-import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
+} from "@ortres/provider-core/server/snapshotSettings";
+import type { ProviderTextGeneration } from "@ortres/provider-core/server/textGeneration";
 import { NoNameSettings } from "../settings.ts";
 import { NoNameAdapterV2Driver, type NoNameAdapterV2DriverEnv } from "./adapter.ts";
 import { buildInitialNoNameProviderSnapshot, checkNoNameProviderStatus } from "./status.ts";

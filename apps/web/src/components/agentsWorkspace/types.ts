@@ -173,6 +173,12 @@ export interface WorkspaceTask {
    * status count for the original too, so a finished take-over is not reported as a failure.
    */
   readonly supersedes?: string;
+  /**
+   * A manager's take-over of a stopped member's task. The manager only hands the work on, so this
+   * task finishing does not finish the original: the task it hands on (which supersedes this one)
+   * has to.
+   */
+  readonly takeover?: boolean;
   /** Tasks that must finish first (set by a manager's task plan). */
   readonly dependsOn?: ReadonlyArray<string>;
   /** What the manager expects back from this task. */

@@ -9,10 +9,10 @@ import {
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isWildcardHost,
-} from "@t3tools/shared/hostClassification";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { QrCode } from "@t3tools/shared/qrCode";
-import { buildPairingAppLink, setPairingServerKeyOnUrl } from "@t3tools/shared/remote";
+} from "@ortres/shared/hostClassification";
+import * as HostProcess from "@ortres/shared/HostProcess";
+import { QrCode } from "@ortres/shared/qrCode";
+import { buildPairingAppLink, setPairingServerKeyOnUrl } from "@ortres/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { HttpServer } from "effect/http";

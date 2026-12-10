@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, TaskError, type TaskActor } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, TaskError, type TaskActor } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 
 import * as TaskService from "../../../tasks/TaskService.ts";

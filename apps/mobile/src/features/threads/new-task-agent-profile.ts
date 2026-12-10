@@ -1,5 +1,5 @@
-import { selectableAgentProfiles } from "@t3tools/client-runtime/agent-profiles";
-import type { AgentProfile, AgentProfileId } from "@t3tools/contracts";
+import { selectableAgentProfiles } from "@ortres/client-runtime/agent-profiles";
+import type { AgentProfile, AgentProfileId } from "@ortres/contracts";
 
 export function agentProfileDisplayName(profile: AgentProfile): string {
   return profile.icon ? `${profile.icon} ${profile.name}` : profile.name;

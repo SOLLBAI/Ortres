@@ -1,4 +1,4 @@
-import { parseGoalCommand } from "@t3tools/contracts";
+import { parseGoalCommand } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
 import * as Result from "effect/Result";

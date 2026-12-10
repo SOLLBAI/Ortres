@@ -10,7 +10,7 @@ import {
   type UsageSourceFingerprint,
   type UsageSummary,
   type UsageTokenTotals,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 // Harnesses log either "model" or "provider/model", so both forms match.
 function usageModelKeys(model: string): ReadonlyArray<string> {

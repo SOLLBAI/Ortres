@@ -6,8 +6,8 @@ import type {
   InferenceDiscoveryInput,
   InferenceDiscoveryResult,
   InferenceServerId,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@ortres/contracts";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

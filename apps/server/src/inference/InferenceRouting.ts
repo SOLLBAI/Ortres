@@ -4,8 +4,8 @@ import type {
   InferenceServerId,
   ServerSettings,
   ThreadId,
-} from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+} from "@ortres/contracts";
+import * as SecretResolver from "@ortres/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

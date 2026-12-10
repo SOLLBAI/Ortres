@@ -1,4 +1,4 @@
-import { InferenceServerId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { InferenceServerId, ProviderDriverKind, ProviderInstanceId } from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -2,9 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   inboxTurn,
+  resumableTask,
+  sessionTurnText,
   settleGroupRequest,
   startGroupRequest,
   taskAssignments,
+  takeoversNotHandedOn,
   unknownTaskNames,
   workspaceMessageText,
 } from "./groupChat";
@@ -190,6 +193,56 @@ describe("replaced and late tasks", () => {
     });
   }
 
+  /** The manager's take-over turn for a failed task, as the app starts it. */
+  function takeOver(current: AgentsWorkspaceState, failedTaskId: string) {
+    return startGroupRequest(current, {
+      groupId: "team",
+      agentId: "lead",
+      text: "[@2 stopped before finishing: its provider failed]",
+      requestId: "req-takeover",
+      at: AT,
+      threadId: "t",
+      supersedesTaskId: failedTaskId,
+    });
+  }
+
+  it("keeps a failed task open when the manager's take-over hands nothing on", () => {
+    const { newId, planned, a, b } = handedOut();
+    let state = running(planned, "two", a.id, "req-a", "t-two");
+    state = running(state, "three", b.id, "req-b", "t-three");
+    state = settleGroupRequest(state, {
+      requestId: "req-a",
+      succeeded: false,
+      text: "Internal error: OpenCode service failure",
+      at: AT,
+      newId,
+    });
+    // Nobody is free, so the manager only says it will hand the work out later.
+    state = takeOver(state, a.id);
+    state = settleGroupRequest(state, {
+      requestId: "req-takeover",
+      succeeded: true,
+      text: "No member is free; I will hand Task A out once someone finishes.",
+      at: AT,
+      newId,
+    });
+    expect(state.tasks.find((task) => task.id === a.id)?.status).toBe("failed");
+    expect(takeoversNotHandedOn(state.tasks).map((task) => task.id)).toEqual([a.id]);
+    // The manager's next turn still lists the work, so it can hand it out.
+    const { text: manager } = sessionTurnText({
+      agent: state.agents.find((agent) => agent.id === "lead")!,
+      group: state.groups[0]!,
+      members: state.agents,
+      edges: state.edges,
+      tasks: state.tasks,
+      text: "[Team update]",
+      firstTurn: true,
+    });
+    expect(manager).toContain("Task A -> @2 (failed, not handed on yet");
+    // And the user writing to the member puts it back on that task.
+    expect(resumableTask(state, "two")?.id).toBe(a.id);
+  });
+
   it("counts a taken-over task as done once the taker finishes", () => {
     const { newId, planned, a, b } = handedOut();
     let state = running(planned, "two", a.id, "req-a", "t-two");
@@ -210,18 +263,21 @@ describe("replaced and late tasks", () => {
     });
     expect(state.tasks.find((task) => task.id === a.id)?.status).toBe("failed");
 
-    // The manager hands the failed work to the other member, linked to the failed task.
-    state = startGroupRequest(state, {
-      groupId: "team",
-      agentId: "three",
-      text: "Continue Task A.",
-      requestId: "req-takeover",
-      at: AT,
-      threadId: "t-takeover",
-      supersedesTaskId: a.id,
-    });
+    // The manager takes the failed work over and hands it to the other member.
+    state = takeOver(state, a.id);
     state = settleGroupRequest(state, {
       requestId: "req-takeover",
+      succeeded: true,
+      text: "```tasks\n@3: Continue Task A.\n```",
+      at: AT,
+      newId,
+    });
+    // The manager only handed it on: the failed task waits for the member's answer.
+    expect(state.tasks.find((task) => task.id === a.id)?.status).toBe("failed");
+    const handed = state.tasks.find((task) => task.title === "Continue Task A.")!;
+    state = running(state, "three", handed.id, "req-retry", "t-retry");
+    state = settleGroupRequest(state, {
+      requestId: "req-retry",
       succeeded: true,
       text: "Task A done on take-over.",
       at: AT,

@@ -19,7 +19,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiScalar from "effect/http-api/HttpApiScalar";
 
-import { RelayApi } from "@t3tools/contracts/relay";
+import { RelayApi } from "@ortres/contracts/relay";
 
 import { RELAY_HTTP_ROUTER_CONFIG, withRelayRequestDeadline } from "./http/Api.ts";
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";

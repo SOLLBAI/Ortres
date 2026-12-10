@@ -17,8 +17,8 @@ import {
   type AgentProfileUpdateInput,
   agentProfileIdFromName,
   isAgentProfileId,
-} from "@t3tools/contracts";
-import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+} from "@ortres/contracts";
+import { fromJsonStringPretty } from "@ortres/shared/schemaJson";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

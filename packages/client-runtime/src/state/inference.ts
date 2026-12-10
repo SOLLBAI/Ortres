@@ -1,4 +1,4 @@
-import type { EnvironmentId, InferenceUsageWindow, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, InferenceUsageWindow, ThreadId } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 
