@@ -205,7 +205,8 @@ export function CreateWorkspaceFrame({
   const providerHasNoModels =
     selectedProvider !== undefined && selectedProvider.models.length === 0;
   const providerLocked =
-    editingAgent !== null && !canChangeAgentModel(editingAgent, visibleState.tasks);
+    editingAgent !== null &&
+    !canChangeAgentModel(editingAgent, visibleState.tasks, visibleState.groupRequests);
   const effortDescriptor = reasoningEffortDescriptor(
     providers,
     draft.providerInstanceId,

@@ -58,6 +58,7 @@ import {
 import { modelLabelForSlug } from "./agentModelLabels";
 import { backupModelBadge } from "./stoppedRecovery";
 import { canChangeAgentModel } from "./agentModelLock";
+import { shownAgentStatus } from "./heldRuns";
 import { TeamSessionPane } from "./TeamSessionPane";
 import { useSessionOpening } from "./useSessionOpening";
 import {
@@ -400,7 +401,7 @@ function AgentsWorkspaceLayout({
         avatar: group.avatar,
         subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
         color: group.color,
-        status: teamStatus(groupMembers),
+        status: teamStatus(groupMembers, state.groupRequests),
         favorite: group.favorite ?? false,
         groupId: null,
         editable: group.ownerIsUser === true,
@@ -448,7 +449,7 @@ function AgentsWorkspaceLayout({
           avatar: group.avatar,
           subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
           color: group.color,
-          status: teamStatus(groupMembers),
+          status: teamStatus(groupMembers, state.groupRequests),
           favorite: group.favorite ?? false,
           groupId: null,
           deletedAt: group.deletedAt!,
@@ -489,7 +490,11 @@ function AgentsWorkspaceLayout({
     return state.events.filter((event) => event.agentId === null || event.agentId === agent?.id);
   }, [activeGroup, agent, isGroup, members, state.events]);
 
-  const status: AgentStatus = isGroup ? teamStatus(members) : (agent?.status ?? "idle");
+  const status: AgentStatus = isGroup
+    ? teamStatus(members, state.groupRequests)
+    : agent === null || agent === undefined
+      ? "idle"
+      : shownAgentStatus(agent, state.groupRequests);
   const favorite = activeGroup?.favorite ?? agent?.favorite ?? false;
 
   const openCreate = (search?: string) => {
@@ -527,7 +532,7 @@ function AgentsWorkspaceLayout({
             models:
               providerOptions.find((option) => option.id === viewedSession.providerInstanceId)
                 ?.models ?? [],
-            locked: !canChangeAgentModel(viewedSession, state.tasks),
+            locked: !canChangeAgentModel(viewedSession, state.tasks, state.groupRequests),
           },
     [providerOptions, state.tasks, viewedSession],
   );
@@ -1140,7 +1145,9 @@ function AgentsWorkspaceLayout({
                           providerOptions={providerOptions}
                           environmentId={project.environmentId}
                           workspaceCwd={project.workspaceRoot}
-                          modelLocked={!canChangeAgentModel(agent, state.tasks)}
+                          modelLocked={
+                            !canChangeAgentModel(agent, state.tasks, state.groupRequests)
+                          }
                           disabled={readOnly}
                           onChange={(patch) => workspace.updateAgent(agent.id, patch)}
                         />
