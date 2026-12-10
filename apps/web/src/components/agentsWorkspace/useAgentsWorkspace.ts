@@ -38,6 +38,7 @@ import {
   type AgentsWorkspaceState,
   type EdgeCondition,
   type EdgeKind,
+  type ExecutionMode,
   type WorkspaceAgent,
   type WorkspaceEdge,
   type WorkspaceGroup,
@@ -46,7 +47,7 @@ import {
   type WorkspaceViewport,
 } from "./types";
 import { enforceTeamManagers } from "./teamManager";
-import { runtimeModeForExecutionMode } from "./executionMode";
+import { resolveExecutionMode, runtimeModeForExecutionMode } from "./executionMode";
 import { agentEffortSelection } from "./agentEffort";
 import {
   DELETED_TEAM_TTL_MS,
@@ -1417,7 +1418,7 @@ export function useAgentsWorkspace(input: {
             attachments: [],
           },
           modelSelection,
-          runtimeMode: runtimeModeForExecutionMode(agent.executionMode),
+          runtimeMode: runtimeModeForExecutionMode(resolveExecutionMode(agent, group)),
           interactionMode: DEFAULT_INTERACTION_MODE,
           ...(firstTurn
             ? {
@@ -1427,7 +1428,7 @@ export function useAgentsWorkspace(input: {
                     projectId: hookInput.projectId as never,
                     title,
                     modelSelection,
-                    runtimeMode: runtimeModeForExecutionMode(agent.executionMode),
+                    runtimeMode: runtimeModeForExecutionMode(resolveExecutionMode(agent, group)),
                     interactionMode: DEFAULT_INTERACTION_MODE,
                     branch: carriedWorktree?.branch ?? null,
                     worktreePath: carriedWorktree?.path ?? null,
@@ -1896,6 +1897,29 @@ export function useAgentsWorkspace(input: {
     },
     [rescheduleGroupBatches],
   );
+
+  /**
+   * Sets the team's access mode and makes it explicit on every current member, all in one write.
+   * Members added later start on the team value (`executionModeSource: "team"`).
+   */
+  const setTeamExecutionMode = useCallback((groupId: string, mode: ExecutionMode) => {
+    const current = stateRef.current;
+    if (!current.groups.some((group) => group.id === groupId)) return;
+    const next: AgentsWorkspaceState = {
+      ...current,
+      groups: current.groups.map((group) =>
+        group.id === groupId ? { ...group, executionMode: mode } : group,
+      ),
+      agents: current.agents.map((agent) =>
+        agent.groupId === groupId
+          ? { ...agent, executionMode: mode, executionModeSource: "member" }
+          : agent,
+      ),
+      updatedAt: nowIso(),
+    };
+    stateRef.current = next;
+    writeState.current(next);
+  }, []);
 
   // Messages left waiting by a reload go out when their wait ends (right away if it already has).
   // They wait for the server copy first, so a stale local batch is not sent over it.
@@ -2789,6 +2813,7 @@ export function useAgentsWorkspace(input: {
     removeEdge,
     groupAgents,
     updateGroup,
+    setTeamExecutionMode,
     removeGroup,
     deleteGroup,
     undoDeleteGroup,

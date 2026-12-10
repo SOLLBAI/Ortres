@@ -363,7 +363,7 @@ export function CreateWorkspaceFrame({
       agent = buildAgentFromDraft(draft);
       // Opened from a team's menu: the agent joins that team, not the standalone canvas.
       if (placementGroup !== null) {
-        agent = { ...agent, groupId: placementGroup.id };
+        agent = { ...agent, groupId: placementGroup.id, executionModeSource: "team" };
       }
       const result = await workspace.addAgent(agent);
       if (leaving.current) return;

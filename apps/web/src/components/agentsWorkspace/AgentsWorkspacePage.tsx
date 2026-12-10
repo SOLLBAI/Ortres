@@ -86,6 +86,12 @@ import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import { type AgentStatus, type AgentsWorkspaceState, type WorkspaceAgent } from "./types";
 import type { WorkspaceTask } from "./types";
+import {
+  DEFAULT_EXECUTION_MODE,
+  followsTeamExecutionMode,
+  resolveExecutionMode,
+  teamExecutionMode,
+} from "./executionMode";
 import { withoutLeadingMention } from "./teamChatMentions";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
@@ -450,6 +456,10 @@ function AgentsWorkspaceLayout({
 
   const chatMembers = isGroup ? members : agent === null ? [] : [agent];
   const chatLeader = isGroup ? leader : agent;
+  const teamAccess = useMemo(
+    () => (isGroup && activeGroup !== null ? teamExecutionMode(chatMembers, activeGroup) : null),
+    [isGroup, activeGroup, chatMembers],
+  );
   const workflowScope = useMemo(
     () =>
       scopeWorkflowToConversation(isDeleted ? state : visibleState, {
@@ -517,6 +527,18 @@ function AgentsWorkspaceLayout({
             locked: !canChangeAgentModel(viewedSession, state.tasks),
           },
     [providerOptions, state.tasks, viewedSession],
+  );
+  const sessionAccess = useMemo(
+    () =>
+      viewedSession === null
+        ? null
+        : {
+            value: resolveExecutionMode(viewedSession, activeGroup),
+            selected: followsTeamExecutionMode(viewedSession, activeGroup)
+              ? ("team" as const)
+              : viewedSession.executionMode,
+          },
+    [viewedSession, activeGroup],
   );
 
   const openDesigner = () => {
@@ -982,6 +1004,24 @@ function AgentsWorkspaceLayout({
                   models={sessionModel?.models ?? []}
                   modelLocked={readOnly || (sessionModel?.locked ?? false)}
                   backup={backupModelBadge(state, viewedSession.id)}
+                  accessMode={{
+                    value: sessionAccess?.value ?? viewedSession.executionMode,
+                    selected: sessionAccess?.selected ?? viewedSession.executionMode,
+                    teamMode: activeGroup?.executionMode ?? DEFAULT_EXECUTION_MODE,
+                    disabled: readOnly,
+                    running: sessionModel?.locked === true,
+                    onChange: (mode) => {
+                      if (readOnly) return;
+                      workspace.updateAgent(viewedSession.id, {
+                        executionMode: mode,
+                        executionModeSource: "member",
+                      });
+                    },
+                    onUseTeam: () => {
+                      if (readOnly) return;
+                      workspace.updateAgent(viewedSession.id, { executionModeSource: "team" });
+                    },
+                  }}
                   onModelChange={(model) =>
                     readOnly
                       ? { changed: false, reason: "busy" }
@@ -1111,6 +1151,15 @@ function AgentsWorkspaceLayout({
                     projectChoices={projectChoices}
                     selectedProjectKey={selectedProjectKey}
                     onSelectProject={onSelectProject}
+                    accessMode={
+                      isGroup && activeGroup !== null && !readOnly && teamAccess !== null
+                        ? {
+                            value: teamAccess,
+                            onChange: (mode) =>
+                              workspace.setTeamExecutionMode(activeGroup.id, mode),
+                          }
+                        : undefined
+                    }
                   />
                 </>
               ) : null}
@@ -1275,7 +1324,11 @@ function AgentsWorkspaceLayout({
             onAdd={(entries) => {
               const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
               for (const member of buildMembersForTeam(entries, visibleState.agents, parent)) {
-                void workspace.addAgent({ ...member, groupId: activeGroup.id });
+                void workspace.addAgent({
+                  ...member,
+                  groupId: activeGroup.id,
+                  executionModeSource: "team",
+                });
               }
             }}
           />

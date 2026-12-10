@@ -19,6 +19,13 @@ export type EdgeCondition = "always" | "success" | "failure" | "approval";
 /** How often the deputy brings a question to the user instead of deciding it. */
 export type DeputyDecisionPolicy = "decide" | "balanced" | "ask";
 
+/**
+ * The access mode a member (or its team) runs turns in: ask every time, accept edits, or run
+ * without prompts. `WorkspaceAgent.executionModeSource` says whether a member owns its value or
+ * follows the team's.
+ */
+export type ExecutionMode = "manual" | "supervised" | "autonomous";
+
 export interface WorkspaceAgent {
   readonly id: string;
   readonly name: string;
@@ -70,7 +77,9 @@ export interface WorkspaceAgent {
   readonly mcpTools?: ReadonlyArray<string>;
   readonly integrations?: ReadonlyArray<string>;
   readonly memory: "session" | "project" | "persistent";
-  readonly executionMode: "manual" | "supervised" | "autonomous";
+  readonly executionMode: ExecutionMode;
+  /** `team` follows the team's access mode; unset (or `member`) is this member's own choice. */
+  readonly executionModeSource?: "member" | "team";
   readonly maxDelegationDepth: number;
   readonly parentId: string | null;
   readonly groupId: string | null;
@@ -112,6 +121,8 @@ export interface WorkspaceGroup {
   readonly ownerIsUser?: boolean;
   /** Decide-vs-ask policy the deputy follows for questions it could answer itself. */
   readonly decidePolicy?: DeputyDecisionPolicy;
+  /** The team's access mode; members that follow the team resolve to this. */
+  readonly executionMode?: ExecutionMode;
   /** Seconds the team waits after your last message before sending; 0 sends right away. */
   readonly replyDelaySeconds?: number;
   /**

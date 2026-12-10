@@ -25,9 +25,10 @@ import type { AgentModelChange } from "./agentModelLock";
 import { modelOptionTriggerLabel } from "./agentModelLabels";
 import type { AgentModelOption } from "./agentForm";
 import { MemberRequests } from "./MemberRequests";
+import { AccessModeMenu } from "./AccessModeMenu";
 import { ModelPicker } from "./ModelPicker";
 import { pastSessionsNewestFirst } from "./retiredSessions";
-import type { AgentStatus, WorkspacePastSession } from "./types";
+import type { AgentStatus, ExecutionMode, WorkspacePastSession } from "./types";
 import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
 
 /**
@@ -80,6 +81,7 @@ export function TeamSessionPane({
   modelLocked,
   onModelChange,
   backup,
+  accessMode,
 }: {
   agent: {
     readonly name: string;
@@ -107,6 +109,16 @@ export function TeamSessionPane({
   onModelChange: (model: string) => AgentModelChange;
   /** The backup model it runs on now, and its own model to return to after this request. */
   backup?: { readonly model: string; readonly original: string } | undefined;
+  /** This member's access mode row, under Model; it changes only this member. */
+  accessMode?: {
+    readonly value: ExecutionMode;
+    readonly selected: ExecutionMode | "team";
+    readonly teamMode: ExecutionMode;
+    readonly onChange: (mode: ExecutionMode) => void;
+    readonly onUseTeam: () => void;
+    readonly disabled: boolean;
+    readonly running: boolean;
+  };
 }) {
   const gt = useGT();
   const [refused, setRefused] = useState(false);
@@ -150,9 +162,9 @@ export function TeamSessionPane({
     if (modelLocked) return;
     setRefused(!onModelChange(model).changed);
   };
-  // Under the read-only bar, like a composer's toolbar: the session's state and its model.
+  // Under the read-only bar, like a composer's toolbar: the session's state, its model, access.
   const modelBar = (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-start gap-2">
       <StatusPill status={agent.status} />
       {agent.providerLabel === "" ? null : (
         <span className="max-w-32 truncate text-4xs text-muted-foreground">
@@ -175,20 +187,41 @@ export function TeamSessionPane({
           <T>Model can only be changed while this agent is idle.</T>
         </span>
       ) : null}
-      <div className="ms-auto flex min-w-0 items-center gap-2">
-        <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
-          <T>Model</T>
-        </span>
-        <div className="w-56 max-w-full">
-          <ModelPicker
-            models={models}
-            value={agent.model}
-            disabled={modelLocked}
-            formatLabel={(slug) => sessionModelLabel(models, slug)}
-            onChange={changeModel}
-            ariaLabel={gt("Model")}
-          />
+      <div className="ms-auto flex min-w-0 flex-col items-end gap-1">
+        <div className="flex w-full min-w-0 items-center justify-end gap-2">
+          <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+            <T>Model</T>
+          </span>
+          <div className="w-56 max-w-full">
+            <ModelPicker
+              models={models}
+              value={agent.model}
+              disabled={modelLocked}
+              formatLabel={(slug) => sessionModelLabel(models, slug)}
+              onChange={changeModel}
+              ariaLabel={gt("Model")}
+            />
+          </div>
         </div>
+        {accessMode === undefined ? null : (
+          <div className="flex w-full min-w-0 items-center justify-end gap-2">
+            <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+              <T>Access</T>
+            </span>
+            <AccessModeMenu
+              scope="member"
+              mode={accessMode.value}
+              selected={accessMode.selected}
+              teamMode={accessMode.teamMode}
+              memberName={agent.name}
+              environmentId={environmentId}
+              onChange={accessMode.onChange}
+              onUseTeam={accessMode.onUseTeam}
+              disabled={accessMode.disabled || past !== null}
+              running={accessMode.running}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

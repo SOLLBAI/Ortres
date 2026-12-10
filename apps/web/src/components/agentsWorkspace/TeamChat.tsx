@@ -42,13 +42,19 @@ import { composerDraft, rememberComposerDraft } from "./composerDrafts";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
+import { AccessModeMenu } from "./AccessModeMenu";
 import { ProjectPickerMenu, type ProjectChoice } from "./ProjectPickerMenu";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import { MemberRequests } from "./MemberRequests";
 import { InterruptedMembersBar, type InterruptedMember } from "./InterruptedMembersBar";
 import { StopAllButton } from "./StopAllButton";
 import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
-import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
+import type {
+  DeputyDecisionPolicy,
+  ExecutionMode,
+  WorkspaceAgent,
+  WorkspaceMessage,
+} from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
 import { agentHarnessLabel } from "./agentModelLabels";
@@ -118,6 +124,7 @@ export function TeamChat({
   projectChoices,
   selectedProjectKey,
   onSelectProject,
+  accessMode,
   working,
   interrupted,
   queue,
@@ -169,6 +176,13 @@ export function TeamChat({
   projectChoices?: ReadonlyArray<ProjectChoice> | undefined;
   selectedProjectKey?: string | undefined;
   onSelectProject?: ((key: string) => void) | undefined;
+  /** The team's access mode, shown beside the project picker; it applies to every member. */
+  accessMode?:
+    | {
+        readonly value: ExecutionMode | "mixed";
+        readonly onChange: (mode: ExecutionMode) => void;
+      }
+    | undefined;
   /** Members whose sessions are running now, each with Stop; absent hides the bar. */
   working?:
     | {
@@ -973,6 +987,19 @@ export function TeamChat({
             onSelect={onSelectProject}
             disabled={readOnly}
           />
+          {accessMode === undefined ? null : (
+            <AccessModeMenu
+              scope="team"
+              mode={accessMode.value}
+              selected={accessMode.value}
+              memberCount={members.length}
+              environmentId={environmentId}
+              onChange={accessMode.onChange}
+              onUseTeam={undefined}
+              disabled={readOnly}
+              running={(working?.members.length ?? 0) > 0}
+            />
+          )}
           <p className="min-w-0 truncate px-1 text-4xs text-muted-foreground">
             {mentionTarget.mention
               ? gt("Routing to @{name}", { name: mentionTarget.mention })
