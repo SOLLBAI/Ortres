@@ -306,7 +306,9 @@ describe("team manager", () => {
       .map((item) => item.element().textContent);
     expect(labels.indexOf("Edit agent")).toBeLessThan(labels.indexOf("Remove from team"));
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
-    expect(onEditAgent).toHaveBeenCalledWith(other.id);
+    // It opens the same Agent details as a left-click, not a second settings dialog.
+    await expect.element(page.getByText("Agent details")).toBeVisible();
+    expect(onEditAgent).not.toHaveBeenCalled();
   });
 
   it("does not offer the manager its own role again", async () => {
@@ -367,7 +369,11 @@ describe("team manager", () => {
     await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
 
-    expect(onEditAgent).toHaveBeenCalledWith(other.id);
+    // It opens the same Agent details as a left-click, not a second settings dialog.
+
+    await expect.element(page.getByText("Agent details")).toBeVisible();
+
+    expect(onEditAgent).not.toHaveBeenCalled();
   });
 });
 
@@ -413,7 +419,9 @@ describe("member actions", () => {
     await expect.element(items.nth(2)).toHaveTextContent("Remove from team");
 
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
-    expect(onEditAgent).toHaveBeenCalledWith(other.id);
+    // It opens the same Agent details as a left-click, not a second settings dialog.
+    await expect.element(page.getByText("Agent details")).toBeVisible();
+    expect(onEditAgent).not.toHaveBeenCalled();
   });
 
   it("keeps Edit agent enabled on the manager even though Remove is blocked", async () => {
@@ -446,7 +454,8 @@ describe("member actions", () => {
     await expect.element(page.getByRole("menuitem", { name: "Edit agent" })).toBeEnabled();
     await expect.element(page.getByRole("menuitem", { name: "Remove from team" })).toBeDisabled();
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
-    expect(onEditAgent).toHaveBeenCalledWith(manager.id);
+    await expect.element(page.getByText("Agent details")).toBeVisible();
+    expect(onEditAgent).not.toHaveBeenCalled();
   });
 });
 

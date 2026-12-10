@@ -276,9 +276,11 @@ export function AgentInspector(props: AgentInspectorProps) {
             />
           ) : null}
           {props.onEdit === undefined ? null : (
+            // Opens the full editor for what this panel does not show (access mode, reasoning
+            // effort, delegation, placement, worktree, color), so it is not a second "Edit agent".
             <Button size="sm" variant="outline" onClick={props.onEdit}>
               <PencilIcon className="size-3.5" />
-              <T>Edit agent</T>
+              <T>More settings</T>
             </Button>
           )}
           <Button

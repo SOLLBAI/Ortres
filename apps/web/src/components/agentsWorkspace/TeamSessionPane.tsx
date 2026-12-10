@@ -1,4 +1,4 @@
-import { AccessLevelPicker } from "./AccessLevelPicker";
+import { MemberAccessControl } from "./MemberAccessControl";
 import type { ExecutionMode } from "./executionMode";
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import { threadKey } from "@ortres/client-runtime/state/entities";
@@ -190,23 +190,10 @@ export function TeamSessionPane({
           <T>Model can only be changed while this agent is idle.</T>
         </span>
       ) : null}
-      <div className="ms-auto flex min-w-0 items-center gap-2">
-        {access === undefined ? null : (
-          <span title={running === undefined ? undefined : gt("A change applies after this turn.")}>
-            <AccessLevelPicker
-              agent={access.agent}
-              group={access.group}
-              environmentId={environmentId}
-              disabled={access.disabled}
-              onChange={access.onChange}
-            />
-          </span>
-        )}
-        <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
-          <T>Model</T>
-        </span>
-        <div className="w-56 max-w-full">
+      <div className="ms-auto flex min-w-0 items-center">
+        <div className="min-w-0">
           <ModelPicker
+            variant="composer"
             models={models}
             value={agent.model}
             disabled={modelLocked}
@@ -349,6 +336,23 @@ export function TeamSessionPane({
                     </div>
                     {modelBar}
                   </div>
+                  {access === undefined ? null : (
+                    // Under the box, where the composer shows its permissions chip.
+                    <div
+                      className="chat-content-lane mt-1 flex justify-end"
+                      title={
+                        running === undefined ? undefined : gt("A change applies after this turn.")
+                      }
+                    >
+                      <MemberAccessControl
+                        agent={access.agent}
+                        group={access.group}
+                        environmentId={environmentId}
+                        disabled={access.disabled}
+                        onChange={access.onChange}
+                      />
+                    </div>
+                  )}
                 </div>
               )
             }

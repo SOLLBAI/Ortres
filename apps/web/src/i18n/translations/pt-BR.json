@@ -4046,10 +4046,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ],
+      "c": [" ", "no computador que abriu esta página"],
       "i": 2,
       "t": "span"
     }
@@ -4061,10 +4058,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ],
+      "c": [" ", "· quem executar recebe este acesso"],
       "i": 2,
       "t": "span"
     }
@@ -14011,5 +14005,6 @@
   "b5e0bf3a67265b1c": "{role} · {team}",
   "c16c65ce4db0278c": "{role} · {provider}",
   "82a2abcd26a545f8": "Show all {count}",
-  "66539927e5ff4d71": "Uma alteração vale depois deste turno."
+  "66539927e5ff4d71": "Uma alteração vale depois deste turno.",
+  "d62d1f1ee553da41": "Mais configurações"
 }

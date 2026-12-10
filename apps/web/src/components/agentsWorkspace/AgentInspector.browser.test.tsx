@@ -127,10 +127,10 @@ it("keeps every settings field inside the panel, with a long model id", async ()
   expect(nameFontSize).toBeLessThanOrEqual(13);
 });
 
-it("opens the full edit wizard from the details header", async () => {
+it("opens the full editor from More settings in the details header", async () => {
   const onEdit = vi.fn();
   await using _screen = await render(inspector({}, () => {}, "settings", onEdit));
-  await userEvent.click(page.getByRole("button", { name: "Edit agent" }));
+  await userEvent.click(page.getByRole("button", { name: "More settings" }));
   expect(onEdit).toHaveBeenCalledTimes(1);
 });
 

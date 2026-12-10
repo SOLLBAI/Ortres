@@ -222,9 +222,9 @@ it("changes the member's access level from its session bar", async () => {
       }}
     />,
   );
-  const picker = screen.getByRole("combobox", { name: "Access level" });
-  await expect.element(picker).toHaveTextContent("Auto-accept edits");
-  await userEvent.click(picker);
-  await userEvent.click(page.getByRole("option", { name: "Full access" }));
+  const chip = screen.getByRole("button", { name: "Permissions: Auto-accept edits" });
+  await expect.element(chip).toBeVisible();
+  await userEvent.click(chip);
+  await userEvent.click(page.getByRole("menuitemradio", { name: "Full access" }));
   expect(onChange).toHaveBeenCalledWith({ executionMode: "autonomous", followsTeamAccess: false });
 });
