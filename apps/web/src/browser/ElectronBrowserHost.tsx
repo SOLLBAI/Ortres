@@ -1,14 +1,14 @@
-import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey } from "@ortres/client-runtime/environment";
 import {
   AuthPreviewOperateScope,
   type DesktopPreviewBridge,
   type DesktopPreviewOpenLinkEvent,
   type EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import { runAtomCommand } from "@ortres/client-runtime/state/runtime";
+import { threadRuntimeIsActive } from "@ortres/client-runtime/state/models";
 import { type ComponentProps, useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 

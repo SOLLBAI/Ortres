@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProviderDriverKind, ProviderInstanceConfig } from "@t3tools/contracts";
+import type { EnvironmentId, ProviderDriverKind, ProviderInstanceConfig } from "@ortres/contracts";
 
 /**
  * A harness scan belongs to the machine it ran on. When the selected environment changes, drop the

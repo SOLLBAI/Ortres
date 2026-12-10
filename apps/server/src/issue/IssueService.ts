@@ -37,8 +37,8 @@ import {
   type IssueUpdateInput,
   type OrchestrationProjectShell,
   type ProjectId,
-} from "@t3tools/contracts";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+} from "@ortres/contracts";
+import * as SourceControlRateLimit from "@ortres/source-control-core/server/SourceControlRateLimit";
 import {
   IssueTrackerError,
   isStandaloneIssueTracker,
@@ -46,12 +46,12 @@ import {
   type IssueTrackerApi,
   type TrackerIssueDetail,
   type TrackerIssueLink,
-} from "@t3tools/source-control-core/server/IssueTracker";
+} from "@ortres/source-control-core/server/IssueTracker";
 import {
   IssueTrackerAccount,
   asIssueTrackerAccount,
-} from "@t3tools/source-control-core/server/IssueTrackerHost";
-import { parseUrl } from "@t3tools/shared/url";
+} from "@ortres/source-control-core/server/IssueTrackerHost";
+import { parseUrl } from "@ortres/shared/url";
 
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -936,7 +936,7 @@ const make = Effect.gen(function* () {
         if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",
-            detail: `No project in T3 Code is on ${link.host}. Add any ${link.host} project to read its issues.`,
+            detail: `No project in Ortres is on ${link.host}. Add any ${link.host} project to read its issues.`,
           });
         }
         return found.resolved;

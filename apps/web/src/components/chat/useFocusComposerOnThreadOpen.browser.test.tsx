@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@ortres/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@ortres/contracts";
 import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 

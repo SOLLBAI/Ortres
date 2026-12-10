@@ -1,4 +1,4 @@
-import { IssueTrackerKind } from "@t3tools/contracts";
+import { IssueTrackerKind } from "@ortres/contracts";
 
 export const VIKUNJA_KIND = IssueTrackerKind.make("vikunja");
 export const VIKUNJA_DEFAULT_HOST = "vikunja.io";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { ResourceMonitorProcess } from "@t3tools/contracts";
+import type { ResourceMonitorProcess } from "@ortres/contracts";
 import * as DateTime from "effect/DateTime";
 
 import {

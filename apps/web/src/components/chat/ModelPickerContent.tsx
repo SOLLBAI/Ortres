@@ -7,14 +7,14 @@ import {
   type ProviderDriverKind,
   type ResolvedKeybindingsConfig,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-} from "@t3tools/contracts";
-import { resolveSelectableModel } from "@t3tools/shared/model";
+} from "@ortres/contracts";
+import { resolveSelectableModel } from "@ortres/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
   providerUpdateChannelLags,
-} from "@t3tools/client-runtime/providerUpdateRequiredModels";
-import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
+} from "@ortres/client-runtime/providerUpdateRequiredModels";
+import { groupModelsBySubProvider } from "@ortres/client-runtime/providerSubProviders";
 import { useNavigate } from "@tanstack/react-router";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import {
@@ -28,7 +28,7 @@ import {
   type RefObject,
 } from "react";
 import { CheckIcon, ChevronRightIcon } from "lucide-react";
-import { rankFrequentlyUsedModels } from "@t3tools/client-runtime/model-frequency";
+import { rankFrequentlyUsedModels } from "@ortres/client-runtime/model-frequency";
 import { ModelListRow } from "./ModelListRow";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
@@ -41,7 +41,7 @@ import {
   parseModelPickerLegacySectionKey,
   parseModelPickerModelKey,
 } from "./modelPickerKeys";
-import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { rankModelPickerSearch } from "@ortres/client-runtime/model-search";
 import {
   Combobox,
   ComboboxEmpty,

@@ -119,3 +119,24 @@ it("still adds a harness member with a name", async () => {
     }),
   ]);
 });
+
+it("suffixes a typed name that the team already uses", async () => {
+  const onChange = vi.fn();
+  await using _screen = await render(
+    <TeamMemberPicker
+      agents={[]}
+      providerOptions={providerOptions}
+      members={[]}
+      onChange={onChange}
+      takenNames={["Alex"]}
+    />,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  await userEvent.type(page.getByPlaceholder("What the team calls it, e.g. Alex"), "Alex");
+  await userEvent.click(page.getByRole("button", { name: "Add to team" }));
+
+  expect(onChange).toHaveBeenLastCalledWith([
+    expect.objectContaining({ kind: "harness", name: "Alex 2" }),
+  ]);
+});

@@ -1,8 +1,8 @@
-import type { ProviderInstanceId, ServerProviderModel } from "@t3tools/contracts";
-import * as InferenceGateway from "@t3tools/provider-core/server/inferenceGateway";
-import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
-import { createModelCapabilities } from "@t3tools/shared/model";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import type { ProviderInstanceId, ServerProviderModel } from "@ortres/contracts";
+import * as InferenceGateway from "@ortres/provider-core/server/inferenceGateway";
+import type { McpProviderSessionConfig } from "@ortres/provider-core/server/mcpSession";
+import { createModelCapabilities } from "@ortres/shared/model";
+import { compareSemverVersions } from "@ortres/shared/semver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Hash from "effect/Hash";

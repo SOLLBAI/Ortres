@@ -1,4 +1,4 @@
-import type { InferenceApiProtocol, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type { InferenceApiProtocol, ProviderInstanceId, ThreadId } from "@ortres/contracts";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -81,4 +81,4 @@ export class InferenceGatewayAccess extends Context.Service<
       threadOf: (harnessSessionId: string) => ThreadId | undefined,
     ) => Effect.Effect<void, never, Scope.Scope>;
   }
->()("@t3tools/provider-core/server/inferenceGateway/InferenceGatewayAccess") {}
+>()("@ortres/provider-core/server/inferenceGateway/InferenceGatewayAccess") {}

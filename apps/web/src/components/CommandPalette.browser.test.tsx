@@ -1,12 +1,12 @@
-import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { scopedProjectKey, scopeProjectRef } from "@ortres/client-runtime/environment";
+import { threadKey } from "@ortres/client-runtime/state/entities";
 import {
   type AgentProfile,
   type AgentProfileId,
   EnvironmentId,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -36,8 +36,8 @@ vi.mock("./chat/useAgentProfiles", () => ({
 vi.mock("../state/server", async (original) => {
   const actual = await original<typeof import("../state/server")>();
   const { Atom } = await import("effect/reactivity");
-  const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
-  const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@t3tools/contracts");
+  const { compileResolvedKeybindingsConfig } = await import("@ortres/shared/keybindings");
+  const { THREAD_JUMP_KEYBINDING_COMMANDS } = await import("@ortres/contracts");
   // The default jump bindings are desktop-only; these hold in the browser too.
   const jumpBindings = compileResolvedKeybindingsConfig(
     THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({

@@ -5,7 +5,7 @@ import {
   type ServerProviderUsageLimits,
   type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

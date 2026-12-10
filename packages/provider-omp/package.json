@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/provider-omp",
+  "name": "@ortres/provider-omp",
   "private": true,
   "type": "module",
   "exports": {
@@ -21,9 +21,9 @@
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
-    "@t3tools/contracts": "workspace:*",
-    "@t3tools/provider-core": "workspace:*",
-    "@t3tools/provider-pi": "workspace:*",
+    "@ortres/contracts": "workspace:*",
+    "@ortres/provider-core": "workspace:*",
+    "@ortres/provider-pi": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

@@ -1,4 +1,4 @@
-import type { ResourceMonitorProcess, ResourceMonitorSourceStatus } from "@t3tools/contracts";
+import type { ResourceMonitorProcess, ResourceMonitorSourceStatus } from "@ortres/contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";

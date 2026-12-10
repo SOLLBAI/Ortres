@@ -4,8 +4,8 @@ import {
   ProviderInstanceId,
   type ModelSelection,
   type ServerProvider,
-} from "@t3tools/contracts";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+} from "@ortres/contracts";
+import type { ProviderInstance } from "@ortres/provider-core/server/driver";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

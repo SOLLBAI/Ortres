@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Standalone CLI library: no Effect runtime is involved.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as NodePath from "node:path";
 import { parse as parseYamlDocument } from "yaml";
 

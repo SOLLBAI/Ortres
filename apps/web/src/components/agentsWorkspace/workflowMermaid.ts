@@ -9,7 +9,7 @@ import {
   type ParsedWorkflow,
   type WorkflowLink,
   type WorkflowNode,
-} from "@t3tools/shared/teamWorkflow";
+} from "@ortres/shared/teamWorkflow";
 
 import {
   ROLE_COLORS,

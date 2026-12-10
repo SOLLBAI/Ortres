@@ -3,7 +3,7 @@ import {
   ORTRES_WORDMARK,
   ortresNeuron,
   ortresSignalPath,
-} from "@t3tools/shared/ortresBrand";
+} from "@ortres/shared/ortresBrand";
 import type { ColorValue } from "react-native";
 import Svg, { Circle, ClipPath, Defs, G, Path, Rect } from "react-native-svg";
 import { withUniwind } from "uniwind";

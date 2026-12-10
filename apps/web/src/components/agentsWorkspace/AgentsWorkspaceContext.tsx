@@ -10,8 +10,8 @@ import {
   type ReactNode,
 } from "react";
 
-import type { ServerProvider } from "@t3tools/contracts";
-import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import type { ServerProvider } from "@ortres/contracts";
+import type { UnifiedSettings } from "@ortres/contracts/settings";
 
 import { getAppModelOptionsForInstance } from "~/modelSelection";
 import { useProjects } from "~/state/entities";

@@ -175,3 +175,25 @@ it("only offers standalone agents when adding members to a team that already exi
     expect.objectContaining({ kind: "existing", agentId: standalone.id }),
   ]);
 });
+
+it("numbers a new harness member past the names the team already uses", async () => {
+  await using _screen = await render(
+    <AddTeamMembersDialog
+      open
+      onOpenChange={() => {}}
+      teamName="Development Team"
+      agents={[]}
+      takenNames={["Kilo Code 1", "Kilo Code 2", "Kilo Code 3"]}
+      providerOptions={[
+        { id: "kilo", label: "Kilo Code", models: [{ slug: "kilo-1", name: "Kilo 1" }] },
+      ]}
+      onAdd={() => {}}
+    />,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  await userEvent.click(page.getByRole("button", { name: "Add to team" }));
+
+  await expect.element(page.getByText("Kilo Code 4")).toBeVisible();
+  await expect.element(page.getByText("Kilo Code 1")).not.toBeInTheDocument();
+});
