@@ -9,6 +9,12 @@ import {
   type AgentAssetsProjectRoot,
   type AgentAssetsResult,
 } from "@ortres/contracts";
+import {
+  forgetMarketplaceSkillInstallation,
+  marketplaceInstallationAppliesToSession,
+  readMarketplaceMcpInstallations,
+  type MarketplaceMcpSessionScope,
+} from "@ortres/provider-core/server/mcpScope";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@ortres/shared/path";
 import * as Context from "effect/Context";
@@ -16,11 +22,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  marketplaceInstallationAppliesToSession,
-  readMarketplaceMcpInstallations,
-  type MarketplaceMcpSessionScope,
-} from "../marketplace/mcpScope.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import {
   importLibrarySkill,
@@ -382,6 +383,12 @@ export function makeLayer(
             detail: `Could not remove ${slug} from the app library.`,
           });
         }
+        // The folder is gone, so any Marketplace record for it is stale: drop it, or
+        // Marketplace keeps showing the skill installed (and could later uninstall a
+        // same-named skill the user adds themselves).
+        yield* Effect.promise(() =>
+          forgetMarketplaceSkillInstallation(NodePath.join(dataDirectory, "library"), skill.name),
+        );
         return yield* scan({ projectRoots: requestedRoots ?? [] });
       });
       const updateSkill = Effect.fn("AgentAssetsScanner.updateSkill")(function* (

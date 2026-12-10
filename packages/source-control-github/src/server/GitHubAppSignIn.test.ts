@@ -642,6 +642,57 @@ describe("GitHubAppAccess", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("keeps later installations after one hits the page cap and still sorts", () => {
+    let largePage = 0;
+    const { layer } = harness({
+      signIns: { "github.com": session() },
+      handle: (sent) => {
+        if (sent.path === "/user/installations") {
+          return {
+            body: {
+              installations: [
+                { id: 1, repository_selection: "selected", account: { login: "acme" } },
+                { id: 2, repository_selection: "all", account: { login: "pingdotgg" } },
+              ],
+            },
+          };
+        }
+        if (sent.path === "/user/installations/1/repositories") {
+          largePage += 1;
+          return {
+            body: {
+              repositories: Array.from({ length: 100 }, (_, index) => ({
+                full_name: `acme/repo-${largePage}-${index}`,
+                private: false,
+              })),
+            },
+          };
+        }
+        if (sent.path === "/user/installations/2/repositories") {
+          return { body: { repositories: [{ full_name: "pingdotgg/t3code", private: false }] } };
+        }
+        return { status: 404, body: {} };
+      },
+    });
+    return Effect.gen(function* () {
+      const access = yield* GitHubAppAccess.GitHubAppAccess;
+      const repositories = yield* access.repositories("github.com");
+      // The first installation fills all ten pages, then the second one is still listed.
+      expect(largePage).toBe(10);
+      expect(repositories).toHaveLength(10 * 100 + 1);
+      expect(repositories.at(-1)).toEqual({
+        nameWithOwner: "pingdotgg/t3code",
+        account: "pingdotgg",
+        private: false,
+      });
+      expect(repositories[0]).toEqual({
+        nameWithOwner: "acme/repo-1-0",
+        account: "acme",
+        private: false,
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("names the account the app sign-in acts as", () => {
     const { layer } = harness({
       signIns: { "github.com": session() },

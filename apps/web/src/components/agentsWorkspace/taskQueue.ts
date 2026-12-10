@@ -45,7 +45,9 @@ export type QueueOp =
       /** Put it before this waiting task; left out places it at the end of the queue. */
       readonly before?: string;
     }
-  | { readonly kind: "send"; readonly key: string; readonly to: string };
+  | { readonly kind: "send"; readonly key: string; readonly to: string }
+  /** A call whose input arrived cut down (a summary), so nothing in it can be applied. */
+  | { readonly kind: "unreadable"; readonly tool: string };
 
 // Harnesses name MCP tools differently: "t3-code.team_queue_add", "mcp__t3-code__team_queue_add",
 // and Kilo's "t3-code_team_queue_add".
@@ -79,7 +81,18 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
   return (view.turnItems ?? []).flatMap((item): ReadonlyArray<QueueOp> => {
     if (item.runId !== runId || item.type !== "dynamic_tool" || item.status === "failed") return [];
     const kind = QUEUE_TOOL.exec(item.toolName ?? "")?.[1]?.toLowerCase();
-    const input = (item.input ?? {}) as Record<string, unknown>;
+    if (kind === undefined) return [];
+    const raw = item.input;
+    // A cut-down input is a string or { summary, truncated }: report it instead of reading nothing.
+    if (
+      typeof raw === "string" ||
+      (typeof raw === "object" &&
+        raw !== null &&
+        (raw as { truncated?: unknown }).truncated === true)
+    ) {
+      return [{ kind: "unreadable", tool: `team_queue_${kind}` }];
+    }
+    const input = (raw ?? {}) as Record<string, unknown>;
     if (kind === "add") {
       const tasks = Array.isArray(input.tasks)
         ? (input.tasks as Array<Record<string, unknown>>)
@@ -233,6 +246,15 @@ export function applyQueueOps(
         sameKey(task.queue.key, key),
     );
   for (const op of input.ops) {
+    if (op.kind === "unreadable") {
+      notes.push(
+        msg(
+          "A {tool} call was too large to read, so the queue did not change. Queue fewer tasks per call.",
+          { tool: op.tool },
+        ),
+      );
+      continue;
+    }
     if (op.kind === "add") {
       if (tooDeep) continue;
       // A task that only cancels work is not new work: stop the run with team_cancel, or remove

@@ -2,6 +2,7 @@ import {
   IssueTrackerKind,
   issueTrackerBindingScopes,
   type IssueRef,
+  type IssueSummary,
   type IssueTrackerConnectionList,
   type RepositoryIdentity,
 } from "@ortres/contracts";
@@ -89,6 +90,29 @@ function parseStandaloneIssueLink(url: string, trackers?: IssueTrackerConnection
 /** Whether `url` is a standalone tracker's issue link, which only bindings can resolve. */
 export function isStandaloneIssueLink(url: string): boolean {
   return parseStandaloneIssueLink(url) !== null;
+}
+
+/**
+ * The reference a closing keyword may name for this issue, or null when none
+ * is safe: only the project's own git host gets one, qualified `owner/repo#N`
+ * when a fork lends a second scope. The caller adds the keyword itself.
+ */
+export function issueClosingReference(
+  issue: Pick<IssueSummary, "tracker" | "host" | "scope" | "key" | "displayKey">,
+  projects: ReadonlyArray<LinkProject>,
+): string | null {
+  const host = issue.host.toLowerCase();
+  let scopesOnHost = 0;
+  let ownScope = false;
+  for (const project of projects) {
+    const bindings = projectIssueBindings(project).filter(
+      (binding) => String(binding.tracker) === issue.tracker && binding.host === host,
+    );
+    scopesOnHost += bindings.length;
+    if (bindings.some((binding) => binding.scope === issue.scope.toLowerCase())) ownScope = true;
+  }
+  if (!ownScope) return null;
+  return scopesOnHost > 1 ? `${issue.scope}#${issue.key}` : issue.displayKey;
 }
 
 /** A cheap pre-check, so text without such a link never asks for the bindings. */

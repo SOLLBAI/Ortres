@@ -120,3 +120,64 @@ it("keeps the dialog open with the typed input when the save fails", async () =>
   await expect.element(title).toHaveValue("Final draft");
   expect(state.calls.map((call) => call.label)).toEqual(["update", "status"]);
 });
+
+it("translates the task card phase and dependency count", async () => {
+  setup([
+    {
+      ...makeTask("task", "Draft", "todo"),
+      dependencies: ["dep-a", "dep-b"],
+    } as Task,
+  ]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  await expect.element(screen.getByText("Implementation", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("2 deps", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("implementation", { exact: true })).not.toBeInTheDocument();
+});
+
+it("shows translated labels in the create dialog pickers", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  await screen.getByRole("button", { name: "Create task" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create task" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("Medium", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("Implementation", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("To do", { exact: true })).toBeVisible();
+});
+
+it("translates the update kind in the edit dialog", async () => {
+  setup([
+    {
+      ...makeTask("task", "Draft", "todo"),
+      updates: [
+        {
+          id: "update",
+          at: "2026-01-01T00:00:00.000Z",
+          actor: { type: "user" },
+          kind: "assignment",
+          message: "Assigned.",
+        },
+      ],
+    } as unknown as Task,
+  ]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  await screen.getByText("Draft").click();
+  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText(/^Assignment/)).toBeVisible();
+});

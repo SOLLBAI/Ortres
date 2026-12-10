@@ -11,14 +11,20 @@ launch Ortres and configure providers afterwards.
 ## Command line
 
 ```bash
-curl -fsSL https://t3.codes/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/SOLLBAI/Ortres/main/scripts/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://t3.codes/install.ps1 | iex
+irm https://raw.githubusercontent.com/SOLLBAI/Ortres/main/scripts/install.ps1 | iex
 ```
+
+Both installers download the `t3` archives from
+[this project's releases](https://github.com/SOLLBAI/Ortres/releases). Until the
+project publishes CLI archives there, they stop with a message that says so
+instead of falling back to another product. If no CLI archive is available for
+your machine, use the desktop app below.
 
 This installs the `t3` command to `~/.local/bin`. If that folder is not on your
 `PATH` yet, the installer says so and, for zsh, bash on Linux, and fish, prints
@@ -47,12 +53,12 @@ command it names and open the pairing URL to connect to that server. Stop it
 before starting a replacement, or use a different `--base-dir` for an
 independent server.
 
-To try Ortres once without installing it, run `npx t3@latest` instead (needs
+To try Ortres once without installing it, run `npx ortres@latest` instead (needs
 Node.js for `npx`). It offers to install the `t3` command first. If you say no,
-it asks again at the next minor release, and `npx t3 install` installs it later.
-`npx t3` always runs the version npm picked, even when a `t3` is installed. On
+it asks again at the next minor release, and `npx ortres install` installs it later.
+`npx ortres` always runs the version npm picked, even when a `t3` is installed. On
 the nightly train, run your installed `t3` (for example `t3 connect`), not
-`npx t3`, which runs the latest stable release.
+`npx ortres`, which runs the latest stable release.
 
 ### Intel Macs
 

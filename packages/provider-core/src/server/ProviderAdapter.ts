@@ -777,6 +777,12 @@ export interface ProviderAdapterV2SessionRuntime {
    * control counts their memory once. Unset means the session owns its own process.
    */
   readonly sharedProcessKey?: string;
+  /**
+   * Whether an open in `cwd` joins this session's shared process: same launch config, the folder
+   * is not already held, and the process is under its session limit. Unset means the session owns
+   * its own process.
+   */
+  readonly willShareProcessWith?: (cwd: string) => boolean;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
   readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
@@ -888,6 +894,8 @@ export class ProviderAdapterV2 extends Context.Service<
   {
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
+    /** Set when opens may share one harness process, so admission counts its memory once. */
+    readonly supportsSharedProcesses?: boolean;
     /**
      * Set when `openSession` rates the version the runtime reports at its handshake. The host then
      * skips its own check, which only knows the version from the last status probe.

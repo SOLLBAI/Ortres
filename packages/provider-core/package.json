@@ -206,6 +206,10 @@
     "./server/libraryAssets": {
       "types": "./src/server/libraryAssets.ts",
       "import": "./src/server/libraryAssets.ts"
+    },
+    "./server/mcpScope": {
+      "types": "./src/server/mcpScope.ts",
+      "import": "./src/server/mcpScope.ts"
     }
   },
   "scripts": {

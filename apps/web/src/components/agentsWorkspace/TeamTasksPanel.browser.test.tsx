@@ -498,6 +498,40 @@ it("sends a queued task to the member it is for, not the first in the list", asy
   expect(onQueueOps).toHaveBeenCalledWith([{ kind: "send", key: "pay", to: target.name }]);
 });
 
+it("uses a duty-cycled, reduced-motion-safe spinner for running tasks", async () => {
+  const member = createAgent({ name: "Member" });
+  const running: WorkspaceTask = {
+    id: "running-animation",
+    agentId: member.id,
+    title: "Running animation",
+    status: "running",
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: member.id,
+  };
+
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[running]}
+        members={[member]}
+        deputyName={member.name}
+        onSendTask={vi.fn()}
+      />
+    </div>,
+  );
+
+  await expect.element(screen.getByText("Running animation")).toBeVisible();
+  const icon = screen.container.querySelector('section[aria-label="In progress"] li svg');
+  const classes = icon?.getAttribute("class")?.split(/\s+/) ?? [];
+  expect(classes).toContain("motion-safe:animate-status-spin");
+  expect(classes).toContain("motion-reduce:animate-none");
+  expect(classes).not.toContain("animate-spin");
+  expect(getComputedStyle(icon!).animationName).toBe("status-spin");
+});
+
 it("defaults an open task's Send now to the first idle member", async () => {
   const deputy = createAgent({ name: "1" });
   const idle = createAgent({ name: "A" });

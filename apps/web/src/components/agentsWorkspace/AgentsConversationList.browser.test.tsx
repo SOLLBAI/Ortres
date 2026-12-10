@@ -20,7 +20,7 @@ function session(
   return {
     threadId: null,
     color: "#5b8cff",
-    runtime: "Codex Â· gpt-5",
+    runtime: "Codex · gpt-5",
     status: "running",
     role: "Engineer",
     badge: null,
@@ -36,7 +36,7 @@ function groupRow(
 ): ConversationRow {
   return {
     kind: "group",
-    subtitle: "2 members Ã¢â‚¬Â¢ 1 tasks",
+    subtitle: "2 members • 1 tasks",
     color: "#5b8cff",
     status: "running",
     favorite: false,

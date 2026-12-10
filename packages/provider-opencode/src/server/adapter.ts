@@ -64,11 +64,12 @@ import * as Stream from "effect/Stream";
 import { brokenVersionDetail } from "@ortres/provider-core/server/compatibility";
 import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import {
-  readLibraryMcpServers,
+  readLibraryMcpSelection,
   type LibraryMcpServer,
 } from "@ortres/provider-core/server/libraryAssets";
 import { mcpToolPresentation } from "@ortres/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@ortres/provider-core/server/McpProviderSessions";
+import type { McpProviderSessionConfig } from "@ortres/provider-core/server/mcpSession";
 import * as ProviderEventLoggers from "@ortres/provider-core/server/ProviderEventLoggers";
 import {
   structuralProtocolMethod,
@@ -1086,11 +1087,18 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-  const readLibraryServers = () =>
-    Effect.promise(() => readLibraryMcpServers(host.paths.baseDir)).pipe(
+  const readLibraryServers = (session: McpProviderSessionConfig | undefined) =>
+    Effect.promise(() => readLibraryMcpSelection(host.paths.baseDir, session)).pipe(
+      Effect.map((selection) => selection.servers),
       Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []),
     );
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
+  /**
+   * Live sessions per shared library MCP server, keyed by server URL, folder
+   * and name. Threads in one folder share these servers by name, so a session
+   * may only disconnect one when the last user closes.
+   */
+  const libraryServerUsers = yield* Ref.make(new Map<string, number>());
   const gateway = options.gateway ?? unmanagedOpenCodeGatewaySource;
   const serverPassword = settingsSecretLiteral(options.settings.serverPassword);
   // A configured server is the user's; otherwise sessions share one pooled `serve` (with the
@@ -1212,7 +1220,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           }
         }
         // The shared library reaches every OpenCode session too, scoped to this server process.
-        for (const libraryServer of yield* readLibraryServers()) {
+        for (const libraryServer of yield* readLibraryServers(mcpSession)) {
           if (libraryServer.name === "t3-code" || libraryServer.name === mcpServerName) continue;
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
@@ -1237,11 +1245,27 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             }),
           ).pipe(Effect.ignore({ log: true }));
           if (shared) {
+            const key = `${connection.url}\n${cwd}\n${libraryServer.name}`;
+            yield* Ref.update(libraryServerUsers, (users) => {
+              const next = new Map(users);
+              next.set(key, (next.get(key) ?? 0) + 1);
+              return next;
+            });
             yield* Scope.addFinalizer(
               scope,
-              OpenCodeRuntime.runOpenCodeSdk("mcp.disconnect", (signal) =>
-                client.mcp.disconnect({ name: libraryServer.name }, { signal }),
-              ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true })),
+              Effect.gen(function* () {
+                const remaining = yield* Ref.modify(libraryServerUsers, (users) => {
+                  const next = new Map(users);
+                  const count = (next.get(key) ?? 1) - 1;
+                  if (count <= 0) next.delete(key);
+                  else next.set(key, count);
+                  return [count, next] as const;
+                });
+                if (remaining > 0) return;
+                yield* OpenCodeRuntime.runOpenCodeSdk("mcp.disconnect", (signal) =>
+                  client.mcp.disconnect({ name: libraryServer.name }, { signal }),
+                ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: true }));
+              }),
             );
           }
         }

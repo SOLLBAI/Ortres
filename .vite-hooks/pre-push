@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+# The repo's fast checks; CI has no pull-request gate. Emergency skip: VP_GIT_HOOKS=0 git push
+vp run check:changed

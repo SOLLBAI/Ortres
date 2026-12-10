@@ -125,6 +125,13 @@ impl Shared {
             h.cancel.lock().unwrap().cancel();
         }
     }
+
+    /// Stop the session task and free its history and MCP clients.
+    pub fn close(&self, id: &str) {
+        if let Some(h) = self.sessions.lock().unwrap().remove(id) {
+            h.cancel.lock().unwrap().cancel();
+        }
+    }
 }
 
 struct SessionState {
@@ -511,5 +518,37 @@ pub fn replay(history: &[Message], id: &str, notify: &Notify) {
             Role::Tool => continue,
         };
         notify(SessionNotification::new(id.to_string(), update));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    #[tokio::test]
+    async fn close_removes_the_session_from_the_map() {
+        let cfg = Config::load(None).unwrap();
+        let llm = cfg.llm.clone();
+        let shared = Shared::new(cfg, Store::open_in_memory().unwrap());
+        let notify: Notify = Arc::new(|_| {});
+        shared.spawn_session(
+            SessionInit {
+                id: "s1".into(),
+                cwd: std::env::temp_dir(),
+                llm,
+                mcp_servers: vec![],
+                history: vec![],
+            },
+            notify,
+        );
+        assert_eq!(shared.live_sessions(), 1);
+
+        shared.close("s1");
+
+        assert_eq!(shared.live_sessions(), 0);
+        // Closing an unknown or already-closed session is a no-op.
+        shared.close("s1");
+        assert_eq!(shared.live_sessions(), 0);
     }
 }
