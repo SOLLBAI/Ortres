@@ -1,7 +1,7 @@
 import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { msg } from "gt-react";
 
-import { layoutWorkflowNodes } from "@t3tools/shared/teamWorkflow";
+import { layoutWorkflowNodes } from "@ortres/shared/teamWorkflow";
 
 import { m } from "~/i18n/messages";
 import {
@@ -112,6 +112,43 @@ export function teamNameProblem(
     return "duplicate-name";
   }
   return null;
+}
+
+/** Members are compared by name ignoring padding and case, so two never look alike. */
+function normalizeMemberName(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/** True when `name` already belongs to one of `taken`. */
+export function memberNameTaken(name: string, taken: Iterable<string>): boolean {
+  const key = normalizeMemberName(name);
+  if (key.length === 0) return false;
+  for (const other of taken) {
+    if (normalizeMemberName(other) === key) return true;
+  }
+  return false;
+}
+
+/**
+ * First `Label N` the team is free to use. A gap is filled: with 1 and 3 taken it returns
+ * `Label 2`, and with 1..3 taken it returns `Label 4`.
+ */
+export function nextFreeMemberName(label: string, taken: Iterable<string>): string {
+  const base = label.trim();
+  const used = new Set([...taken].map(normalizeMemberName));
+  let number = 1;
+  while (used.has(normalizeMemberName(`${base} ${number}`))) number += 1;
+  return `${base} ${number}`;
+}
+
+/** `name` when it is free, otherwise `name 2`, `name 3`, ... so a typed name never clashes. */
+export function uniqueMemberName(name: string, taken: Iterable<string>): string {
+  const trimmed = name.trim();
+  const used = [...taken];
+  if (!memberNameTaken(trimmed, used)) return trimmed;
+  let number = 2;
+  while (memberNameTaken(`${trimmed} ${number}`, used)) number += 1;
+  return `${trimmed} ${number}`;
 }
 
 /** Why the team cannot be created yet, in the order the form shows them. */
@@ -308,8 +345,16 @@ export function buildMembersForTeam(
   entries: ReadonlyArray<TeamMemberEntry>,
   existingAgents: ReadonlyArray<WorkspaceAgent>,
   parentId: string | null,
+  /** Names already used in the team, so a quick double add cannot land two members with one name. */
+  takenNames: ReadonlyArray<string> = [],
 ): ReadonlyArray<WorkspaceAgent> {
+  const taken = [...takenNames];
   return entries
     .map((entry) => buildTeamMemberAgent(entry, existingAgents, parentId))
-    .filter((agent): agent is WorkspaceAgent => agent !== null);
+    .filter((agent): agent is WorkspaceAgent => agent !== null)
+    .map((agent) => {
+      const name = uniqueMemberName(agent.name, taken);
+      taken.push(name);
+      return name === agent.name ? agent : { ...agent, name };
+    });
 }

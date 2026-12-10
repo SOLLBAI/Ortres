@@ -4,7 +4,7 @@ import type {
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { create } from "zustand";
 
 /** Everything a fan-out needs from the thread the person started it in. */

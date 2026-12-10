@@ -1,12 +1,12 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@ortres/client-runtime/errors";
 import { useNavigate } from "@tanstack/react-router";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
-import { unseenConnectDevices } from "@t3tools/client-runtime/connect-device-notices";
+} from "@ortres/client-runtime/state/runtime";
+import { AuthAccessWriteScope, type EnvironmentId } from "@ortres/contracts";
+import { unseenConnectDevices } from "@ortres/client-runtime/connect-device-notices";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";

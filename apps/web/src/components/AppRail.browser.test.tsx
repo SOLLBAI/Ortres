@@ -1,6 +1,6 @@
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@ortres/client-runtime/environment";
 
 import { render } from "../../test/render";
 import { TEAM_SESSION_THREAD_TAG } from "./agentsWorkspace/teamSessionTag";

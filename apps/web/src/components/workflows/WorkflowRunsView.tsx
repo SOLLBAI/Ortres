@@ -1,4 +1,4 @@
-import { type EnvironmentId, type WorkflowRunReference } from "@t3tools/contracts";
+import { type EnvironmentId, type WorkflowRunReference } from "@ortres/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
@@ -36,7 +36,7 @@ import {
   type WorkflowListTab,
   type WorkflowRunNode,
   workflowRunInvolves,
-} from "@t3tools/client-runtime/workflows";
+} from "@ortres/client-runtime/workflows";
 
 const WORKFLOWS_GUIDE_URL = "https://github.com/SOLLBAI/Ortres/blob/main/docs/user/workflows.md";
 const EVERY_WORKFLOW = "";

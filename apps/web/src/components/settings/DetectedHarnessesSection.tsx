@@ -3,15 +3,15 @@ import type {
   EnvironmentId,
   HarnessDiscoveryResult,
   HarnessInstall,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { RegistryContext } from "@effect/atom-react";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
 import { useContext, useEffect, useRef, useState } from "react";
 import { T, msg, useGT } from "gt-react";
 

@@ -34,7 +34,7 @@ Send `/compact` to compact a thread yourself.
 Leave **Server URL** empty to let Ortres start OpenCode locally. A password in
 provider settings applies to both that server and Ortres's connection. With no
 password setting, the local server uses `OPENCODE_SERVER_PASSWORD` from its
-environment, and with neither T3 Code generates a password for it.
+environment, and with neither Ortres generates a password for it.
 
 To use an existing OpenCode server, set **Server URL** and its password in provider
 settings. Ortres uses only that configured password for an external server; it

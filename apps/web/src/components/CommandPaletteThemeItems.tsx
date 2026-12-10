@@ -1,5 +1,5 @@
-import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
-import type { DarkStyle } from "@t3tools/contracts/settings";
+import { BUILT_IN_THEMES } from "@ortres/shared/themePalettes";
+import type { DarkStyle } from "@ortres/contracts/settings";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { MonitorIcon, MoonIcon, MoonStarIcon, PaletteIcon, SunIcon } from "lucide-react";
 

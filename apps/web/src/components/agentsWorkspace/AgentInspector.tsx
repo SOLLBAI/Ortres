@@ -1,4 +1,4 @@
-import type { EnvironmentId, MarketplaceItem } from "@t3tools/contracts";
+import type { EnvironmentId, MarketplaceItem } from "@ortres/contracts";
 import { BotIcon, PencilIcon, Settings2Icon, SquarePenIcon, Trash2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";

@@ -1,4 +1,4 @@
-import type { AgentProfileId, EnvironmentId } from "@t3tools/contracts";
+import type { AgentProfileId, EnvironmentId } from "@ortres/contracts";
 import { useGT } from "gt-react";
 import { BotIcon } from "lucide-react";
 

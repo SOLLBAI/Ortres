@@ -23,7 +23,7 @@ import {
   WorkflowIcon,
   type LucideIcon,
 } from "lucide-react";
-import type { MarketplaceItem } from "@t3tools/contracts";
+import type { MarketplaceItem } from "@ortres/contracts";
 import { useGT, useMessages } from "gt-react";
 
 import { cn } from "~/lib/utils";
