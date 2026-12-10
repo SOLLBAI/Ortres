@@ -230,7 +230,8 @@ const config: ExpoConfig = {
   name: variant.appName,
   slug: "t3-code",
   platforms: ["ios", "android"],
-  scheme: variant.scheme,
+  // The Ortres scheme plus the pre-rename one, which older desktop builds and QR codes still use.
+  scheme: [variant.scheme.replace(/^t3code/, "ortres"), variant.scheme],
   version: repoEnv.ORTRES_MOBILE_VERSION ?? "2.3.0",
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
