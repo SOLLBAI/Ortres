@@ -1,4 +1,4 @@
-import type { MarketplaceItem } from "@t3tools/contracts";
+import type { MarketplaceItem } from "@ortres/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,

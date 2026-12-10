@@ -1,4 +1,4 @@
-import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
+import type { ContextMenuItem, ContextMenuSource } from "@ortres/contracts";
 import { T, useGT } from "gt-react";
 import {
   ChevronDownIcon,

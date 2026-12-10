@@ -1305,10 +1305,21 @@ function AgentsWorkspaceLayout({
             onOpenChange={setAddMembersOpen}
             teamName={activeGroup.name}
             agents={visibleState.agents}
+            takenNames={visibleState.agents
+              .filter((agent) => agent.groupId === activeGroup.id)
+              .map((agent) => agent.name)}
             providerOptions={providerOptions}
             onAdd={(entries) => {
               const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
-              for (const member of buildMembersForTeam(entries, visibleState.agents, parent)) {
+              const takenNames = visibleState.agents
+                .filter((agent) => agent.groupId === activeGroup.id)
+                .map((agent) => agent.name);
+              for (const member of buildMembersForTeam(
+                entries,
+                visibleState.agents,
+                parent,
+                takenNames,
+              )) {
                 void workspace.addAgent({ ...member, groupId: activeGroup.id });
               }
             }}

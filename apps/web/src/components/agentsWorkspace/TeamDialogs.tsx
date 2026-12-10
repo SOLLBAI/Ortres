@@ -33,6 +33,7 @@ export function AddTeamMembersDialog({
   onOpenChange,
   teamName,
   agents,
+  takenNames = [],
   providerOptions,
   onAdd,
 }: {
@@ -41,6 +42,8 @@ export function AddTeamMembersDialog({
   teamName: string;
   /** Agents that can still join a team: standalone ones, not in any team. */
   agents: ReadonlyArray<WorkspaceAgent>;
+  /** Names of the team's current members, so new members never reuse one. */
+  takenNames?: ReadonlyArray<string>;
   providerOptions: ReadonlyArray<ProviderOption>;
   onAdd: (members: ReadonlyArray<TeamMemberEntry>) => void;
 }) {
@@ -110,6 +113,7 @@ export function AddTeamMembersDialog({
             providerOptions={providerOptions}
             members={members}
             onChange={setMembers}
+            takenNames={takenNames}
           />
         </DialogPanel>
         <DialogFooter>

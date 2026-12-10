@@ -1,4 +1,4 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@ortres/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 
 import { TEAM_SESSION_THREAD_TAG } from "./agentsWorkspace/teamSessionTag";

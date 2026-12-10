@@ -1,4 +1,4 @@
-import type { EnvironmentId, MarketplaceItem } from "@t3tools/contracts";
+import type { EnvironmentId, MarketplaceItem } from "@ortres/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,

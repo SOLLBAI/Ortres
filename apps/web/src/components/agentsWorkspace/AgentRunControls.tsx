@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@ortres/contracts";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

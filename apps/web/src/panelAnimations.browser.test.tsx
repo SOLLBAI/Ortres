@@ -1,4 +1,4 @@
-import type { PanelAnimationDurationMs } from "@t3tools/contracts/settings";
+import type { PanelAnimationDurationMs } from "@ortres/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../test/render";

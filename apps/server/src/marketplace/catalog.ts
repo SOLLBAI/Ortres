@@ -4,7 +4,7 @@ import type {
   MarketplaceItem,
   MarketplaceMcpDetails,
   MarketplaceSkillDetails,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 const DESKTOP_PLATFORMS = ["macOS", "Windows", "Linux"] as const;
 const MCP_HARNESSES = ["Claude Code", "Codex", "Cursor", "OpenCode", "Muse", "ACP agents"] as const;

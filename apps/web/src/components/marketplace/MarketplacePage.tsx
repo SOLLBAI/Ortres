@@ -1,11 +1,11 @@
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type MarketplaceCredentialField,
   type MarketplaceInstallScope,
   type MarketplaceItem,
   type MarketplaceSnapshot,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react";
 import { msg } from "gt-react";

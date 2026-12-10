@@ -3,9 +3,9 @@ import type {
   AgentAssetSkill,
   AgentAssetsResult,
   EnvironmentId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand, squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { msg, T, useGT } from "gt-react";
 import { FolderPlusIcon, PuzzleIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";

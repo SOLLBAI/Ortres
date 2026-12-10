@@ -1,4 +1,4 @@
-import type { PullRequestBodySegment } from "@t3tools/client-runtime/pull-request-markdown";
+import type { PullRequestBodySegment } from "@ortres/client-runtime/pull-request-markdown";
 import { msg } from "gt-react-native";
 import type { MarkdownNode } from "../../lib/markdownDocument";
 import { m, type MessageResolver } from "../../i18n/messages";

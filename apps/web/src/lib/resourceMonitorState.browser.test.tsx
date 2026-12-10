@@ -3,7 +3,7 @@ import {
   EnvironmentId,
   type ResourceMonitorHistory,
   type ResourceMonitorSnapshot,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";

@@ -10,7 +10,12 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { modelAfterProviderSwitch, type ProviderOption } from "./agentForm";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
-import { newHarnessMember, type TeamMemberEntry } from "./teamDraft";
+import {
+  newHarnessMember,
+  nextFreeMemberName,
+  uniqueMemberName,
+  type TeamMemberEntry,
+} from "./teamDraft";
 import { agentHarnessLabel } from "./agentModelLabels";
 import type { WorkspaceAgent } from "./types";
 
@@ -27,12 +32,15 @@ export function TeamMemberPicker({
   providerOptions,
   members,
   onChange,
+  takenNames = [],
   embedded = false,
 }: {
   agents: ReadonlyArray<WorkspaceAgent>;
   providerOptions: ReadonlyArray<ProviderOption>;
   members: ReadonlyArray<TeamMemberEntry>;
   onChange: (members: ReadonlyArray<TeamMemberEntry>) => void;
+  /** Names already used by the team being edited; new names stay clear of them. */
+  takenNames?: ReadonlyArray<string>;
   /** Renders without its own section wrapper so it can sit inside an existing section. */
   embedded?: boolean;
 }) {
@@ -53,6 +61,16 @@ export function TeamMemberPicker({
   const pickedAgentIds = new Set(
     members.flatMap((member) => (member.kind === "existing" ? [member.agentId] : [])),
   );
+  // Names the team already holds, plus the picks in this dialog. Numbering and typed names
+  // both stay clear of them, so two members can never end up sharing one name.
+  const usedNames = [
+    ...takenNames,
+    ...members.flatMap((member) =>
+      member.kind === "harness"
+        ? [member.name]
+        : [agents.find((agent) => agent.id === member.agentId)?.name ?? ""],
+    ),
+  ];
   const normalizedQuery = query.trim().toLowerCase();
   const visibleAgents = standaloneAgents.filter(
     (agent) =>
@@ -80,10 +98,14 @@ export function TeamMemberPicker({
 
   const addHarnessMember = () => {
     if (harness === undefined) return;
+    const typedName = harnessName.trim();
     setMemberList([
       ...members,
       newHarnessMember({
-        name: harnessName.trim() || `${harness.label} ${members.length + 1}`,
+        name:
+          typedName.length > 0
+            ? uniqueMemberName(typedName, usedNames)
+            : nextFreeMemberName(harness.label, usedNames),
         providerInstanceId: harness.id,
         providerLabel: harness.label,
         model: harnessModel,
