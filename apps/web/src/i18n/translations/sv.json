@@ -4046,7 +4046,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "på datorn som öppnade den här sidan"],
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4058,7 +4061,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· den som kör den får den här åtkomsten"],
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -14014,5 +14020,7 @@
   "c16c65ce4db0278c": "{role} · {provider}",
   "82a2abcd26a545f8": "Show all {count}",
   "66539927e5ff4d71": "En ändring gäller efter den här omgången.",
-  "d62d1f1ee553da41": "Fler inställningar"
+  "683dc8c4b42d1a89": "Harness",
+  "c4f6e40eb19d01ae": "Delegeringsdjup",
+  "e7e9e1e6b983fed5": "Överordnad"
 }

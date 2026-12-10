@@ -1,5 +1,5 @@
-import type { EnvironmentId, MarketplaceItem } from "@ortres/contracts";
-import { BotIcon, PencilIcon, Settings2Icon, SquarePenIcon, Trash2Icon } from "lucide-react";
+import type { EnvironmentId, MarketplaceItem, ServerProvider } from "@ortres/contracts";
+import { BotIcon, Settings2Icon, SquarePenIcon, Trash2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
@@ -14,8 +14,12 @@ import {
   TASK_STATUS_LABELS,
   type AgentStatus,
   type WorkspaceAgent,
+  type WorkspaceGroup,
   type WorkspaceTask,
 } from "./types";
+import { AccessLevelPicker } from "./AccessLevelPicker";
+import { reasoningEffortDescriptor } from "./agentEffort";
+import { ColorField } from "./ColorField";
 import { AvatarPicker } from "./AvatarPicker";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
@@ -58,8 +62,12 @@ interface AgentInspectorProps {
   onDelete: () => void;
   onTabChange: (tab: InspectorTab) => void;
   onUpdate: (patch: Partial<WorkspaceAgent>) => void;
-  /** Opens the full edit wizard for this agent. */
-  onEdit?: (() => void) | undefined;
+  /** Server providers, for the model's reasoning effort choices. */
+  providers?: ReadonlyArray<ServerProvider> | undefined;
+  /** The agent's team, so the access level can show and follow the team default. */
+  group?: WorkspaceGroup | null | undefined;
+  /** Agents this one may be nested under. */
+  parentOptions?: ReadonlyArray<Pick<WorkspaceAgent, "id" | "name">> | undefined;
 }
 
 const TABS: ReadonlyArray<{
@@ -146,6 +154,16 @@ export function AgentInspector(props: AgentInspectorProps) {
 
   const agent = props.agent;
   const provider = props.providerOptions.find((option) => option.id === agent.providerInstanceId);
+  const effortDescriptor = reasoningEffortDescriptor(
+    props.providers ?? [],
+    agent.providerInstanceId,
+    agent.model,
+  );
+  const effortValue =
+    agent.effort ||
+    effortDescriptor?.currentValue ||
+    effortDescriptor?.options.find((option) => option.isDefault)?.id ||
+    "";
   // Older saved tabs (chat, worktree, files) are gone; they open on the instructions.
   const activeTab = TABS.some((candidate) => candidate.id === props.tab) ? props.tab : "context";
   const scope = { projectId: props.projectId ?? null, agentId: agent.id };
@@ -275,14 +293,6 @@ export function AgentInspector(props: AgentInspectorProps) {
               onLinked={(profileId) => props.onUpdate({ profileId })}
             />
           ) : null}
-          {props.onEdit === undefined ? null : (
-            // Opens the full editor for what this panel does not show (access mode, reasoning
-            // effort, delegation, placement, worktree, color), so it is not a second "Edit agent".
-            <Button size="sm" variant="outline" onClick={props.onEdit}>
-              <PencilIcon className="size-3.5" />
-              <T>More settings</T>
-            </Button>
-          )}
           <Button
             size="icon"
             variant="ghost-muted"
@@ -415,6 +425,11 @@ export function AgentInspector(props: AgentInspectorProps) {
                     onChange={(event) => props.onUpdate({ description: event.target.value })}
                   />
                 </Field>
+                <ColorField
+                  label={gt("Agent color")}
+                  value={agent.color}
+                  onChange={(color) => props.onUpdate({ color })}
+                />
               </section>
 
               <section className="grid min-w-0 gap-2">
@@ -451,6 +466,105 @@ export function AgentInspector(props: AgentInspectorProps) {
                     ariaLabel={gt("Model")}
                   />
                 </Field>
+                {effortDescriptor === null ? null : (
+                  <Field label={gt("Reasoning effort")}>
+                    <Select
+                      value={effortValue}
+                      onValueChange={(value) => {
+                        if (value !== null) props.onUpdate({ effort: value });
+                      }}
+                    >
+                      <SelectTrigger size="sm">
+                        <SelectValue placeholder={gt("Choose effort")}>
+                          {effortDescriptor.options.find((option) => option.id === effortValue)
+                            ?.label ?? gt("Choose effort")}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {effortDescriptor.options.map((option) => (
+                          <SelectItem key={option.id} value={option.id}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  </Field>
+                )}
+                <Field label={gt("Harness")}>
+                  <Input
+                    size="compact"
+                    value={agent.harness}
+                    onValueChange={(value) => props.onUpdate({ harness: value })}
+                  />
+                </Field>
+                <Field label={gt("Worktree")}>
+                  <Input
+                    size="compact"
+                    value={agent.worktree}
+                    placeholder={gt("Optional worktree path")}
+                    onValueChange={(value) => props.onUpdate({ worktree: value })}
+                  />
+                </Field>
+              </section>
+
+              <section className="grid min-w-0 gap-2">
+                <SectionLabel>
+                  <T>Behaviour</T>
+                </SectionLabel>
+                {props.environmentId === undefined ? null : (
+                  <CaptionField label={gt("Access mode")}>
+                    <AccessLevelPicker
+                      agent={agent}
+                      group={props.group ?? null}
+                      environmentId={props.environmentId}
+                      disabled={false}
+                      onChange={(patch) => props.onUpdate(patch)}
+                    />
+                  </CaptionField>
+                )}
+                <Field label={gt("Delegation depth")}>
+                  <Input
+                    size="compact"
+                    type="number"
+                    min={0}
+                    max={8}
+                    value={agent.maxDelegationDepth}
+                    onValueChange={(value) =>
+                      props.onUpdate({ maxDelegationDepth: Number(value) || 0 })
+                    }
+                  />
+                </Field>
+                {props.parentOptions === undefined ? null : (
+                  <Field label={gt("Parent")}>
+                    <Select
+                      value={agent.parentId ?? "root"}
+                      onValueChange={(value) =>
+                        props.onUpdate({
+                          parentId: value === null || value === "root" ? null : value,
+                        })
+                      }
+                    >
+                      <SelectTrigger size="sm">
+                        <SelectValue>
+                          {agent.parentId == null
+                            ? gt("Root agent")
+                            : (props.parentOptions.find((option) => option.id === agent.parentId)
+                                ?.name ?? gt("Parent agent"))}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="root">{gt("Root agent")}</SelectItem>
+                        {props.parentOptions
+                          .filter((option) => option.id !== agent.id)
+                          .map((option) => (
+                            <SelectItem key={option.id} value={option.id}>
+                              {option.name}
+                            </SelectItem>
+                          ))}
+                      </SelectPopup>
+                    </Select>
+                  </Field>
+                )}
               </section>
 
               <section className="grid min-w-0 gap-2">

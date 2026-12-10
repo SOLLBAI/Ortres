@@ -56,6 +56,7 @@ import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { CreateTeamForm } from "./CreateTeamForm";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
+import { ColorField } from "./ColorField";
 import { draftAgentFromDescription, executionModeOptions, roleTemplates } from "./workspaceData";
 import { findWorkspaceTemplate } from "./workspaceTemplates";
 
@@ -1130,40 +1131,6 @@ export function CreateWorkspaceFrame({
         )}
       </div>
     </AppRouteModal>
-  );
-}
-
-function ColorField({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (color: string) => void;
-}) {
-  return (
-    <div className="grid gap-1 sm:col-span-2">
-      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-        {label}
-      </span>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {ROLE_COLORS.map((color) => (
-          <button
-            key={color}
-            type="button"
-            aria-label={color}
-            aria-pressed={value === color}
-            className={cn(
-              "size-6 rounded-full border-2 transition-transform",
-              value === color ? "scale-110 border-foreground" : "border-transparent",
-            )}
-            style={{ backgroundColor: color }}
-            onClick={() => onChange(color)}
-          />
-        ))}
-      </div>
-    </div>
   );
 }
 

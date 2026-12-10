@@ -4046,7 +4046,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "no computador que abriu esta página"],
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4058,7 +4061,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quem executar recebe este acesso"],
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -14006,5 +14012,7 @@
   "c16c65ce4db0278c": "{role} · {provider}",
   "82a2abcd26a545f8": "Show all {count}",
   "66539927e5ff4d71": "Uma alteração vale depois deste turno.",
-  "d62d1f1ee553da41": "Mais configurações"
+  "683dc8c4b42d1a89": "Harness",
+  "c4f6e40eb19d01ae": "Profundidade de delegação",
+  "e7e9e1e6b983fed5": "Superior"
 }

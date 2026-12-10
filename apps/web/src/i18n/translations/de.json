@@ -4047,7 +4047,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4059,7 +4062,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -14006,5 +14012,7 @@
   "c16c65ce4db0278c": "{role} · {provider}",
   "82a2abcd26a545f8": "Show all {count}",
   "66539927e5ff4d71": "Eine Änderung gilt nach diesem Durchlauf.",
-  "d62d1f1ee553da41": "Weitere Einstellungen"
+  "683dc8c4b42d1a89": "Harness",
+  "c4f6e40eb19d01ae": "Delegationstiefe",
+  "e7e9e1e6b983fed5": "Übergeordnet"
 }

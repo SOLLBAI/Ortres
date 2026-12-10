@@ -557,9 +557,23 @@ function AgentsWorkspaceLayout({
     setMobilePane("chat");
   };
 
+  /**
+   * Edit agent opens Agent details on its Settings tab, in the overview of the agent's team (or of
+   * the agent itself), so every agent setting is edited in one place.
+   */
+  const [detailsRequest, setDetailsRequest] = useState<{ readonly agentId: string } | null>(null);
   const openEditAgent = (agentId: string) => {
     if (readOnly) return;
-    void navigate({ href: `/agents/${agentId}/edit` });
+    const target = state.agents.find((candidate) => candidate.id === agentId);
+    if (target === undefined) return;
+    selectConversation(
+      target.groupId == null
+        ? { kind: "agent", id: target.id }
+        : { kind: "group", id: target.groupId },
+    );
+    workspace.setInspectorTab("settings");
+    setOverviewPreference(true);
+    setDetailsRequest({ agentId });
   };
 
   /**
@@ -1309,7 +1323,11 @@ function AgentsWorkspaceLayout({
                 onRemoveFromTeam={
                   isGroup && !readOnly ? (id) => workspace.removeAgentFromTeam(id) : undefined
                 }
-                onEditAgent={readOnly ? undefined : openEditAgent}
+                providers={providers}
+                parentOptions={visibleState.agents.filter(
+                  (candidate) => (candidate.groupId ?? null) === (isGroup ? activeGroup.id : null),
+                )}
+                detailsRequest={detailsRequest}
                 onDelete={(id) => {
                   if (readOnly) return;
                   const candidate = state.agents.find((member) => member.id === id);
