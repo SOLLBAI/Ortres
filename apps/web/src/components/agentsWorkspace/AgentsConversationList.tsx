@@ -381,100 +381,100 @@ export function AgentsConversationList({
                   <div className="mx-1 my-1.5 h-px bg-border" />
                 ) : null}
                 <div className="group/row relative">
-                  <button
-                    ref={(node) => {
-                      rowRefs.current[index] = node;
-                    }}
-                    type="button"
-                    aria-current={selected ? "true" : undefined}
-                    className={cn(
-                      "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors",
-                      row.kind === "group" ? "pe-9" : "pe-2",
-                      selected ? "bg-accent" : "hover:bg-accent/60",
-                    )}
-                    onClick={(event) => {
-                      if (consumeLongPress(event.currentTarget)) {
-                        event.preventDefault();
-                        return;
-                      }
-                      openRow(row);
-                    }}
-                    onContextMenu={(event) => {
-                      event.preventDefault();
-                      void openRowMenu(
-                        row,
-                        { x: event.clientX, y: event.clientY },
-                        contextMenuSourceOf(event),
-                      );
-                    }}
-                    onKeyDown={openContextMenuFromKeyboard}
-                    onPointerDown={(event) =>
-                      startLongPress(event, (position) => {
-                        void openRowMenu(row, position, "mouse");
-                      })
-                    }
-                    onPointerUp={cancelLongPress}
-                    onPointerCancel={cancelLongPress}
-                    onPointerLeave={cancelLongPress}
-                  >
-                    <AgentAvatar
-                      name={row.name}
-                      color={row.color}
-                      avatar={row.avatar}
-                      square={row.kind === "group"}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1">
-                        <span className="truncate text-xs font-medium text-foreground">
-                          {row.name}
-                        </span>
-                        {row.favorite ? (
-                          <PinIcon className="size-2.5 shrink-0 fill-current text-primary" />
-                        ) : null}
-                      </span>
-                      <span className="block truncate text-3xs text-muted-foreground">
-                        {row.subtitle}
-                      </span>
-                    </span>
-                    {row.kind === "group" ? (
-                      <StatusPill status={row.status} />
-                    ) : (
-                      <StatusDot status={row.status} />
-                    )}
-                  </button>
-                  {row.kind === "group" && row.sessions !== undefined && row.sessions.length > 0 ? (
-                    <div className="absolute end-1.5 top-3.5">
-                      <Button
-                        aria-expanded={!collapsedTeams.has(row.key)}
-                        aria-label={
-                          collapsedTeams.has(row.key)
-                            ? gt("Show {name}'s sessions", { name: row.name })
-                            : gt("Hide {name}'s sessions", { name: row.name })
-                        }
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        onClick={() => toggleSessions(row.key)}
-                      >
-                        {collapsedTeams.has(row.key) ? (
-                          <ChevronRightIcon className="size-3.5" />
-                        ) : (
-                          <ChevronDownIcon className="size-3.5" />
-                        )}
-                      </Button>
-                    </div>
-                  ) : null}
-                  {row.sessions === undefined || collapsedTeams.has(row.key) ? null : (
-                    <TeamSessionsBox
-                      sessions={row.sessions}
-                      environmentId={environmentId}
-                      onOpen={onOpenSession}
-                      onPause={onPauseSession}
-                      onResume={onResumeSession}
-                      onEditAgent={onEditAgent}
-                      onRemoveFromTeam={onRemoveFromTeam}
-                      readOnly={readOnly}
-                    />
+                <button
+                  ref={(node) => {
+                    rowRefs.current[index] = node;
+                  }}
+                  type="button"
+                  aria-current={selected ? "true" : undefined}
+                  className={cn(
+                    "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors",
+                    row.kind === "group" ? "pe-9" : "pe-2",
+                    selected ? "bg-accent" : "hover:bg-accent/60",
                   )}
+                  onClick={(event) => {
+                    if (consumeLongPress(event.currentTarget)) {
+                      event.preventDefault();
+                      return;
+                    }
+                    openRow(row);
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    void openRowMenu(
+                      row,
+                      { x: event.clientX, y: event.clientY },
+                      contextMenuSourceOf(event),
+                    );
+                  }}
+                  onKeyDown={openContextMenuFromKeyboard}
+                  onPointerDown={(event) =>
+                    startLongPress(event, (position) => {
+                      void openRowMenu(row, position, "mouse");
+                    })
+                  }
+                  onPointerUp={cancelLongPress}
+                  onPointerCancel={cancelLongPress}
+                  onPointerLeave={cancelLongPress}
+                >
+                  <AgentAvatar
+                    name={row.name}
+                    color={row.color}
+                    avatar={row.avatar}
+                    square={row.kind === "group"}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1">
+                      <span className="truncate text-xs font-medium text-foreground">
+                        {row.name}
+                      </span>
+                      {row.favorite ? (
+                        <PinIcon className="size-2.5 shrink-0 fill-current text-primary" />
+                      ) : null}
+                    </span>
+                    <span className="block truncate text-3xs text-muted-foreground">
+                      {row.subtitle}
+                    </span>
+                  </span>
+                  {row.kind === "group" ? (
+                    <StatusPill status={row.status} />
+                  ) : (
+                    <StatusDot status={row.status} />
+                  )}
+                </button>
+                {row.kind === "group" && row.sessions !== undefined && row.sessions.length > 0 ? (
+                  <div className="absolute end-1.5 top-3.5">
+                    <Button
+                      aria-expanded={!collapsedTeams.has(row.key)}
+                      aria-label={
+                        collapsedTeams.has(row.key)
+                          ? gt("Show {name}'s sessions", { name: row.name })
+                          : gt("Hide {name}'s sessions", { name: row.name })
+                      }
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      onClick={() => toggleSessions(row.key)}
+                    >
+                      {collapsedTeams.has(row.key) ? (
+                        <ChevronRightIcon className="size-3.5" />
+                      ) : (
+                        <ChevronDownIcon className="size-3.5" />
+                      )}
+                    </Button>
+                  </div>
+                ) : null}
+                {row.sessions === undefined || collapsedTeams.has(row.key) ? null : (
+                  <TeamSessionsBox
+                    sessions={row.sessions}
+                    environmentId={environmentId}
+                    onOpen={onOpenSession}
+                    onPause={onPauseSession}
+                    onResume={onResumeSession}
+                    onEditAgent={onEditAgent}
+                    onRemoveFromTeam={onRemoveFromTeam}
+                    readOnly={readOnly}
+                  />
+                )}
                 </div>
               </Fragment>
             );
