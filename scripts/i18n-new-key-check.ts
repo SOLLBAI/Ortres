@@ -129,17 +129,25 @@ if (baseCatalog.status !== 0) {
 }
 const base: Record<string, unknown> = JSON.parse(baseCatalog.stdout);
 const source = readJson(NodePath.join(catalogDir, "en.json"));
-// The app was renamed from M3 Code to Ortres. A string that only changed the product name is
-// not new copy, so it keeps whatever translation status it had at the base.
+// The app was renamed from M3 Code (and earlier T3 Code) to Ortres. A string that only changed
+// the product name is not new copy, so it keeps whatever translation status it had at the base.
 const baseTexts = new Set(Object.values(base).map((value) => JSON.stringify(value)));
 const beforeRename = (value: unknown) => {
   const text = JSON.stringify(value).replaceAll("Ortres Plugins", "M3 Plugins");
-  return [
+  const variants = [
     text.replaceAll("Ortres", "M3 Code"),
     text
       .replace(/\b(an|An) Ortres/g, (_, article: string) => `${article[0]} M3 Code`)
       .replaceAll("Ortres", "M3 Code"),
   ];
+  // Also match strings that only changed T3 Code -> Ortres since the base.
+  variants.push(
+    text
+      .replace(/\b(an|An) Ortres/g, (_, article: string) => `${article[0]} T3 Code`)
+      .replaceAll("Ortres", "T3 Code"),
+    text.replaceAll("Ortres", "T3 Code"),
+  );
+  return variants;
 };
 const renamedOnly = (value: unknown) => beforeRename(value).some((text) => baseTexts.has(text));
 const newKeys = Object.keys(source).filter(

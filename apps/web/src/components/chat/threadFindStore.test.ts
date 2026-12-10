@@ -1,5 +1,5 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@ortres/client-runtime/environment";
+import { EnvironmentId, MessageId, ThreadId } from "@ortres/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { hostRightPanel } from "../../rightPanelStore";

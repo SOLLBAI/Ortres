@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildMembersForTeam,
   buildTeamFromDraft,
+  memberNameTaken,
   newHarnessMember,
+  nextFreeMemberName,
   normalizeDeputy,
   teamDraftProblems,
   teamNameProblem,
+  uniqueMemberName,
   type TeamDraft,
 } from "./teamDraft";
 import { MANAGER_DEFAULTS } from "./managerPackage";
@@ -179,6 +183,7 @@ describe("buildTeamFromDraft", () => {
     const plain = buildTeamFromDraft(draft({ members: [deputy], deputyKey: deputy.key }), []);
     expect(plain!.group).toMatchObject({
       replyDelaySeconds: MANAGER_DEFAULTS.replyDelaySeconds,
+      managerWakeDelaySeconds: 0,
       handoffLimit: MANAGER_DEFAULTS.handoffLimit,
       takeOverStopped: true,
     });
@@ -219,5 +224,38 @@ describe("buildTeamFromDraft", () => {
     expect(team!.group.decidePolicy).toBe("ask");
     const coordinator = team!.agents.find((agent) => agent.id === team!.deputyId)!;
     expect(coordinator.instructions).toBe("Own the plan.");
+  });
+});
+
+describe("member names", () => {
+  it("picks the first free number, skipping the ones the team already uses", () => {
+    expect(nextFreeMemberName("Kilo Code", ["Kilo Code 1", "Kilo Code 2", "Kilo Code 3"])).toBe(
+      "Kilo Code 4",
+    );
+  });
+
+  it("fills the lowest gap rather than counting past it", () => {
+    expect(nextFreeMemberName("Kilo Code", ["Kilo Code 1", "Kilo Code 3"])).toBe("Kilo Code 2");
+  });
+
+  it("compares names ignoring case and padding", () => {
+    expect(memberNameTaken("  kilo code 2 ", ["Kilo Code 2"])).toBe(true);
+    expect(uniqueMemberName("  kilo code 2 ", ["Kilo Code 2"])).toBe("kilo code 2 2");
+  });
+
+  it("suffixes a typed name that a member already holds", () => {
+    expect(uniqueMemberName("Alex", ["Alex", "Alex 2"])).toBe("Alex 3");
+    expect(uniqueMemberName("Alex", ["Sam"])).toBe("Alex");
+  });
+
+  it("keeps two quick adds from landing on one name in buildMembersForTeam", () => {
+    const entries = [harness("Kilo Code 4", 0), harness("Kilo Code 4", 1)];
+    const built = buildMembersForTeam(
+      entries,
+      [],
+      null,
+      ["Kilo Code 1", "Kilo Code 2", "Kilo Code 3"],
+    );
+    expect(built.map((agent) => agent.name)).toEqual(["Kilo Code 4", "Kilo Code 4 2"]);
   });
 });

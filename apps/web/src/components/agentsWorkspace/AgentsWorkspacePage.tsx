@@ -1038,7 +1038,7 @@ function AgentsWorkspaceLayout({
               ) : (
                 <div className="flex h-9 shrink-0 items-center border-b border-border px-2">
                   <SegmentedTabs
-                    className="max-w-xl"
+                    className="min-w-0 w-fit max-w-full"
                     value={middleTab}
                     onChange={setMiddleTab}
                     tabs={conversationHeaderTabs({
@@ -1180,6 +1180,7 @@ function AgentsWorkspaceLayout({
                       readOnly={readOnly}
                     />
                     <TeamTasksPanel
+                      teamId={activeGroup?.id ?? null}
                       tasks={conversationTasks}
                       members={members}
                       deputyName={leader?.name ?? null}
@@ -1313,10 +1314,21 @@ function AgentsWorkspaceLayout({
             onOpenChange={setAddMembersOpen}
             teamName={activeGroup.name}
             agents={visibleState.agents}
+            takenNames={visibleState.agents
+              .filter((agent) => agent.groupId === activeGroup.id)
+              .map((agent) => agent.name)}
             providerOptions={providerOptions}
             onAdd={(entries) => {
               const parent = activeGroup.deputyId ?? activeGroup.leaderId ?? leader?.id ?? null;
-              for (const member of buildMembersForTeam(entries, visibleState.agents, parent)) {
+              const takenNames = visibleState.agents
+                .filter((agent) => agent.groupId === activeGroup.id)
+                .map((agent) => agent.name);
+              for (const member of buildMembersForTeam(
+                entries,
+                visibleState.agents,
+                parent,
+                takenNames,
+              )) {
                 void workspace.addAgent({ ...member, groupId: activeGroup.id });
               }
             }}

@@ -1,5 +1,5 @@
-import { cutLineNote } from "@t3tools/shared/diffCutLines";
-import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { cutLineNote } from "@ortres/shared/diffCutLines";
+import { unquoteGitPatchPath } from "@ortres/shared/gitPatchPath";
 
 const ENTRY = "diff --git ";
 const QUOTE = '"';

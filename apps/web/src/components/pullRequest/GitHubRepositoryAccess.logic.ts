@@ -1,4 +1,4 @@
-import type { SourceControlAppRepository } from "@t3tools/contracts";
+import type { SourceControlAppRepository } from "@ortres/contracts";
 
 export function normalizeGitHubRepository(repository: string): string {
   return repository

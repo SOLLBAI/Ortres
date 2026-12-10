@@ -4,7 +4,7 @@ import { Alert, Pressable, View } from "react-native";
 import {
   shortWorkspaceCommit,
   type ThreadWorkspaceStatus,
-} from "@t3tools/client-runtime/workspace-status";
+} from "@ortres/client-runtime/workspace-status";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";

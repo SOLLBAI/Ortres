@@ -1,5 +1,5 @@
 import "~/index.css";
-import { TaskError, type Task } from "@t3tools/contracts";
+import { TaskError, type Task } from "@ortres/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";

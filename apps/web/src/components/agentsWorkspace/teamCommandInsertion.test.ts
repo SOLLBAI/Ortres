@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@ortres/contracts";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { ComposerCommandItem } from "../chat/ComposerCommandMenu";

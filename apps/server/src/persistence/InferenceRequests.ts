@@ -8,7 +8,7 @@ import {
   type InferenceUsageWindow,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { inferenceFailureAdvice } from "../inference/InferenceDiagnostics.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

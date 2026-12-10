@@ -1,4 +1,4 @@
-import { countRegistryAtoms, listWarmAtoms } from "@t3tools/client-runtime/state/atom-retention";
+import { countRegistryAtoms, listWarmAtoms } from "@ortres/client-runtime/state/atom-retention";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 

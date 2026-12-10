@@ -1,4 +1,4 @@
-import { setManagedRelaySession } from "@t3tools/client-runtime/relay";
+import { setManagedRelaySession } from "@ortres/client-runtime/relay";
 import type { ReactNode } from "react";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";

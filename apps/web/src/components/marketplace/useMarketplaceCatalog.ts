@@ -1,4 +1,4 @@
-import type { EnvironmentId, MarketplaceItem } from "@t3tools/contracts";
+import type { EnvironmentId, MarketplaceItem } from "@ortres/contracts";
 
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";

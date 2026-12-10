@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { DesktopHostSnapshot, ResourceMonitorSnapshotEvent } from "@t3tools/contracts";
+import type { DesktopHostSnapshot, ResourceMonitorSnapshotEvent } from "@ortres/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

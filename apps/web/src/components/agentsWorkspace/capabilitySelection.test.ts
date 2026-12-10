@@ -1,4 +1,4 @@
-import type { MarketplaceItem } from "@t3tools/contracts";
+import type { MarketplaceItem } from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -7,7 +7,7 @@ import { AppRouteModalClose } from "../AppRouteModal";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
-import type { MarketplaceItem } from "@t3tools/contracts";
+import type { MarketplaceItem } from "@ortres/contracts";
 import type { ProviderOption } from "./agentForm";
 import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
 import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";

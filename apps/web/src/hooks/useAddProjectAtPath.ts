@@ -1,19 +1,19 @@
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { canCreateProjectInEnvironment } from "@t3tools/client-runtime/operations/projects";
+import { scopeProjectRef, scopeThreadRef } from "@ortres/client-runtime/environment";
+import { canCreateProjectInEnvironment } from "@ortres/client-runtime/operations/projects";
 import {
   findProjectByPath,
   inferProjectTitleFromPath,
   isExplicitRelativeProjectPath,
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
-} from "@t3tools/client-runtime/state/projects";
+} from "@ortres/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { getLatestThreadForProject } from "@t3tools/client-runtime/state/thread-sort";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+} from "@ortres/client-runtime/state/runtime";
+import { getLatestThreadForProject } from "@ortres/client-runtime/state/thread-sort";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@ortres/contracts";
 import { useNavigate } from "@tanstack/react-router";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
