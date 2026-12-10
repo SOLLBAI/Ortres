@@ -18,6 +18,7 @@ import {
   AGENT_PROFILE_DESCRIPTION_MAX_LENGTH,
   AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
   AGENT_PROFILE_NAME_MAX_LENGTH,
+  effectiveMarketplaceScope,
   MarketplaceError,
   type MarketplaceInstallInput,
   type MarketplaceInstallation,
@@ -1117,15 +1118,16 @@ const make = (options: ManagerOptions = {}) =>
         }
 
         const timestamp = nowIso();
+        const scope = effectiveMarketplaceScope(item.category, input.scope);
         const snapshot = yield* saveUpdatedState(item.id, (current) => ({
           itemId: item.id,
           version: item.version,
           installedAt: current?.installedAt ?? timestamp,
           updatedAt: timestamp,
           enabled: true,
-          scope: input.scope,
-          projectIds: [...input.projectIds],
-          agentIds: [...input.agentIds],
+          scope,
+          projectIds: scope === "project" ? [...input.projectIds] : [],
+          agentIds: scope === "agent" ? [...input.agentIds] : [],
           health,
           healthMessage,
           accountLabel,
@@ -1228,12 +1230,15 @@ const make = (options: ManagerOptions = {}) =>
         if (current === undefined) {
           return yield* new MarketplaceError({ detail: "This resource is not installed." });
         }
-        if (input.scope === "project" && input.projectIds.length === 0) {
+        const item = findMarketplaceItem(input.itemId);
+        const scope =
+          item === undefined ? input.scope : effectiveMarketplaceScope(item.category, input.scope);
+        if (scope === "project" && input.projectIds.length === 0) {
           return yield* new MarketplaceError({
             detail: "Select at least one project for this scope.",
           });
         }
-        if (input.scope === "agent" && input.agentIds.length === 0) {
+        if (scope === "agent" && input.agentIds.length === 0) {
           return yield* new MarketplaceError({
             detail: "Select at least one agent for this scope.",
           });
@@ -1244,9 +1249,9 @@ const make = (options: ManagerOptions = {}) =>
             : {
                 ...stored,
                 updatedAt: nowIso(),
-                scope: input.scope,
-                projectIds: [...input.projectIds],
-                agentIds: [...input.agentIds],
+                scope,
+                projectIds: scope === "project" ? [...input.projectIds] : [],
+                agentIds: scope === "agent" ? [...input.agentIds] : [],
               },
         );
       });

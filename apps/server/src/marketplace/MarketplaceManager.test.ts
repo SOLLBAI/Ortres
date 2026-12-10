@@ -695,6 +695,36 @@ describe("MarketplaceManager scope enforcement", () => {
         });
         const installation = installationOf(yield* marketplace.list(), "mcp:memory");
         assert.equal(installation?.enabled, true);
+        assert.equal(installation?.scope, "project");
+        assert.deepEqual(installation?.projectIds, ["proj-1"]);
+      }),
+    ),
+  );
+
+  it.effect("ignores a narrower scope for a category that cannot honour it", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "skill:code-review",
+          scope: "project",
+          projectIds: ["proj-1"],
+        });
+        const installed = installationOf(yield* marketplace.list(), "skill:code-review");
+        assert.equal(installed?.scope, "global");
+        assert.deepEqual(installed?.projectIds, []);
+
+        yield* marketplace.assign({
+          itemId: "skill:code-review",
+          scope: "agent",
+          projectIds: [],
+          agentIds: ["agent-1"],
+        });
+        const assigned = installationOf(yield* marketplace.list(), "skill:code-review");
+        assert.equal(assigned?.scope, "global");
+        assert.deepEqual(assigned?.agentIds, []);
       }),
     ),
   );

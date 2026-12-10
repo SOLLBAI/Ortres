@@ -1,10 +1,11 @@
-import type {
-  EnvironmentId,
-  MarketplaceCategory,
-  MarketplaceCredentialField,
-  MarketplaceInstallScope,
-  MarketplaceInstallation,
-  MarketplaceItem,
+import {
+  effectiveMarketplaceScope,
+  type EnvironmentId,
+  type MarketplaceCategory,
+  type MarketplaceCredentialField,
+  type MarketplaceInstallScope,
+  type MarketplaceInstallation,
+  type MarketplaceItem,
 } from "@ortres/contracts";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -108,11 +109,13 @@ export interface MarketplaceInstallDialogState {
 }
 
 export function createInstallDialog(item: MarketplaceItem): MarketplaceInstallDialogState {
+  const scope = effectiveMarketplaceScope(item.category, item.installation?.scope ?? "global");
+  const scoped = scope !== "global";
   return {
     item,
-    scope: item.installation?.scope ?? "global",
-    projectIds: [...(item.installation?.projectIds ?? [])],
-    agentIds: [...(item.installation?.agentIds ?? [])],
+    scope,
+    projectIds: scoped ? [...(item.installation?.projectIds ?? [])] : [],
+    agentIds: scoped ? [...(item.installation?.agentIds ?? [])] : [],
     credentials: {},
     clearedCredentialKeys: new Set<string>(),
     error: null,
@@ -199,7 +202,8 @@ export function canSubmitInstall(
 ): boolean {
   if (current === null || !canOperate || current.submitting) return false;
   if (missingRequiredCredentials(fields, current.credentials).length > 0) return false;
-  if (!hasValidScopeSelection(current.scope, current.projectIds, current.agentIds)) return false;
+  const scope = effectiveMarketplaceScope(current.item.category, current.scope);
+  if (!hasValidScopeSelection(scope, current.projectIds, current.agentIds)) return false;
   return true;
 }
 
