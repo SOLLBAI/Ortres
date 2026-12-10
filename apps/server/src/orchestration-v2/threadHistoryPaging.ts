@@ -5,7 +5,7 @@ import {
   type OrchestrationV2TurnItem,
   type ThreadId,
   type TurnItemId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Schema from "effect/Schema";
 
 /**

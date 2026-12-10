@@ -1,11 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@ortres/contracts";
+import * as IdAllocator from "@ortres/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@ortres/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@ortres/provider-core/server/ProviderAdapter";
+import * as TestProviderHost from "@ortres/provider-testing/TestProviderHost";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

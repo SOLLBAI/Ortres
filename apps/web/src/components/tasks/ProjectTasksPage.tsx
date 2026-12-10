@@ -1,11 +1,11 @@
 /* oxlint-disable shadcn/no-arbitrary-values -- Task columns use status tone colors for priority and progress, and the board uses its own compact density. */
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage } from "@ortres/client-runtime/errors";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { Task, TaskPhase, TaskPriority, TaskStatus } from "@t3tools/contracts";
+} from "@ortres/client-runtime/state/runtime";
+import type { Task, TaskPhase, TaskPriority, TaskStatus } from "@ortres/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ChevronRightIcon,

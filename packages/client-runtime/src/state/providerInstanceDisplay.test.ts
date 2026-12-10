@@ -2,8 +2,8 @@ import {
   InferenceServerId,
   ProviderDriverKind,
   type InferenceServerSnapshot,
-} from "@t3tools/contracts";
-import { collectLocalUsageModels } from "@t3tools/shared/usageMerge";
+} from "@ortres/contracts";
+import { collectLocalUsageModels } from "@ortres/shared/usageMerge";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

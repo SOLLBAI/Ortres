@@ -1,6 +1,6 @@
 import { resolveTextScaleVariables } from "./appearancePreferences";
 import { resolveUniwindFontFamilyVariables } from "./fontFamilies";
-import { BUILT_IN_THEME_IDS, type BuiltInThemeId } from "@t3tools/shared/themePalettes";
+import { BUILT_IN_THEME_IDS, type BuiltInThemeId } from "@ortres/shared/themePalettes";
 import {
   DEFAULT_MOBILE_THEME_ID,
   type MobileThemeAppearance,

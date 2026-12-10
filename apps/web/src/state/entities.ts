@@ -8,20 +8,20 @@ import type {
   EnvironmentThreadStructure,
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
-} from "@t3tools/client-runtime/state/shell";
+} from "@ortres/client-runtime/state/shell";
 import {
   EMPTY_THREAD_HISTORY_META,
   EMPTY_THREAD_RUN_DETAILS,
   type EnvironmentThreadStatus,
   type ThreadHistoryMeta,
   type ThreadRunDetails,
-} from "@t3tools/client-runtime/state/threads";
+} from "@ortres/client-runtime/state/threads";
 import {
   arrayElementsEqual,
   parseThreadKey,
   threadKey,
-} from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+} from "@ortres/client-runtime/state/entities";
+import type { ScopedProjectRef, ScopedThreadRef } from "@ortres/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -30,8 +30,8 @@ import type {
   NodeId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+} from "@ortres/contracts";
+import type { ThreadCheckpointSummary } from "@ortres/client-runtime/state/thread-checkpoints";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";

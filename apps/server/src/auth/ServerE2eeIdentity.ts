@@ -8,7 +8,7 @@ import {
   encodeIdentityKey,
   identityFingerprint,
   identityPublicKeyFromSeed,
-} from "@t3tools/shared/socketE2ee";
+} from "@ortres/shared/socketE2ee";
 import { SecureRandom } from "effect/crypto";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 

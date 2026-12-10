@@ -10,9 +10,9 @@ import {
   type InferenceServerSnapshot,
   type ProviderInstanceConfig,
   type ServerSettings,
-} from "@t3tools/contracts";
-import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+} from "@ortres/contracts";
+import { resolveServerBackgroundActivitySettings } from "@ortres/shared/backgroundActivitySettings";
+import * as SecretResolver from "@ortres/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

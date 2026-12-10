@@ -21,6 +21,7 @@ import {
   HANDOFF_LIMIT_CHOICES,
   MANAGER_BUILT_INS,
   MANAGER_INVOLVEMENT_CHOICES,
+  MANAGER_WAKE_DELAY_CHOICES,
   RETRY_STOPPED_CHOICES,
   type ManagerSettings,
 } from "./managerPackage";
@@ -204,6 +205,20 @@ export function ManagerSettingsPanel({
             options={HANDOFF_LIMIT_CHOICES}
             onChange={(handoffLimit) => onChange({ handoffLimit })}
             format={(count) => gt("Up to {count}", { count })}
+          />
+        </Field>
+        <Field
+          label={gt("Wake the manager after a member replies")}
+          hint={gt(
+            "While other members still work, replies that come in within this wait wake the manager once. Right away tells it about each reply as it comes in. The last reply always wakes it right away.",
+          )}
+        >
+          <Choices
+            label={gt("Wake the manager after a member replies")}
+            value={value.managerWakeDelaySeconds}
+            options={MANAGER_WAKE_DELAY_CHOICES}
+            onChange={(managerWakeDelaySeconds) => onChange({ managerWakeDelaySeconds })}
+            format={delayLabel}
           />
         </Field>
         <Field

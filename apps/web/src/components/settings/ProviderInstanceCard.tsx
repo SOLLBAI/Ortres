@@ -33,13 +33,13 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type UnifiedSettings,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 import {
   type CustomModelDefinition,
   readCustomModelEntries,
   toCustomModelSetting,
-} from "@t3tools/shared/model";
+} from "@ortres/shared/model";
 import { cn } from "../../lib/utils";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -53,13 +53,13 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
-import { disallowedProviderMessage, isManagedDriverAllowed } from "@t3tools/contracts";
+import { disallowedProviderMessage, isManagedDriverAllowed } from "@ortres/contracts";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type {
   ProviderClientDefinition,
   ProviderEnvironmentField,
-} from "@t3tools/provider-core/client";
+} from "@ortres/provider-core/client";
 import {
   deriveProviderSettingsFields,
   ProviderSettingsForm,
@@ -78,7 +78,7 @@ import {
   inferenceServerDisplayName,
   presentInferenceServers,
   resolveInferenceServerLink,
-} from "@t3tools/client-runtime/state/inference-presentation";
+} from "@ortres/client-runtime/state/inference-presentation";
 import {
   type CustomModelSave,
   customModelsKey,

@@ -1,4 +1,4 @@
-import type { AgentProfile, RuntimeMode } from "@t3tools/contracts";
+import type { AgentProfile, RuntimeMode } from "@ortres/contracts";
 
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { agentProfilePrefill } from "./agentProfiles.logic";

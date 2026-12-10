@@ -1,0 +1,57 @@
+import { expect, it } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { SegmentedTabs } from "./WorkspaceChrome";
+
+it("shows full tab labels before badges when the tab group is squeezed", async () => {
+  await using screen = await render(
+    <div className="w-[280px]">
+      <SegmentedTabs
+        value="finished"
+        onChange={() => undefined}
+        tabs={[
+          { id: "all", label: "All", badge: 241 },
+          { id: "queue", label: "Queue", badge: 0 },
+          { id: "active", label: "Active", badge: 8 },
+          { id: "finished", label: "Finished", badge: 163 },
+        ]}
+      />
+    </div>,
+  );
+
+  for (const label of ["All", "Queue", "Active", "Finished"]) {
+    const tab = page.getByRole("tab", { name: new RegExp(label) });
+    await expect.element(tab).toBeVisible();
+    const span = tab.element().querySelector("span");
+    expect(span?.textContent).toBe(label);
+    // Not ellipsized: the full label fits the space its span occupies.
+    expect(span?.scrollWidth ?? 0).toBeLessThanOrEqual((span?.clientWidth ?? 0) + 1);
+    expect(getComputedStyle(span!).whiteSpace).toBe("nowrap");
+    expect(span?.className).not.toContain("truncate");
+  }
+  // The badge is the first thing dropped at this width.
+  expect(screen.getByText("163").element()).not.toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: /Finished/ })).toBeVisible();
+});
+
+it("keeps badges next to full labels when there is room", async () => {
+  await using screen = await render(
+    <div className="w-[480px]">
+      <SegmentedTabs
+        value="tasks"
+        onChange={() => undefined}
+        tabs={[
+          { id: "chat", label: "Team Chat" },
+          { id: "workflow", label: "Workflow" },
+          { id: "tasks", label: "Tasks", badge: 241 },
+        ]}
+      />
+    </div>,
+  );
+
+  await expect.element(page.getByRole("tab", { name: /Team Chat/ })).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: /Tasks 241/ })).toBeVisible();
+  expect(screen.getByText("241").element()).toBeVisible();
+});

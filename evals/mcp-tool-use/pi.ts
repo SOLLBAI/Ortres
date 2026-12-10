@@ -4,7 +4,7 @@
  * checkout. The bridge eagerly declares every T3 tool for `openai-completions` models, so they are
  * all direct here too.
  */
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@ortres/provider-core/server/orchestrationInstructions";
 
 export const OPENAI_COMPATIBLE_PREFIX = "openai-compatible:";
 export type OpenAiCompatibleModel = `openai-compatible:${string}`;

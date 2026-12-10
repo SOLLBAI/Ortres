@@ -2,8 +2,8 @@ import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
-import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
+} from "@ortres/contracts";
+import { isOrchestrationV2TurnItemVisible } from "@ortres/shared/orchestrationV2Timeline";
 import * as Base64Url from "effect/encoding/Base64Url";
 
 export type ThreadHistoryMeta = {

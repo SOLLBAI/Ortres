@@ -3,9 +3,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { ServerProvider } from "@t3tools/contracts";
-import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
+import { squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
+import type { ServerProvider } from "@ortres/contracts";
+import { buildTemporaryWorktreeBranchName } from "@ortres/shared/git";
 
 import { m } from "~/i18n/messages";
 import { newMessageId, newThreadId } from "~/lib/utils";
@@ -103,7 +103,7 @@ import {
 import { addTeamToState, removeAgentFromTeamInState } from "./teamWorkspace";
 import { TEAM_SESSION_THREAD_TAG } from "./teamSessionTag";
 import { useRetiredTeamSessions } from "./useRetiredTeamSessions";
-import { managerSettings } from "./managerPackage";
+import { managerSettings, managerWakeDelaySeconds } from "./managerPackage";
 import {
   memberTaskSettled,
   recoveryWorktree,
@@ -1928,20 +1928,19 @@ export function useAgentsWorkspace(input: {
     [hookInput.isGitRepo],
   );
 
-  /** One timer per team and asker: replies that come in within the team's reply delay wake it once. */
+  /** One timer per team and asker: replies that come in within the manager wake delay wake it once. */
   const wakeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   /**
-   * Wakes whoever asked, to act on the replies waiting for it. While others it asked are still
-   * working, it waits for the team's reply delay so replies that come in close together are read
-   * in one turn; the wait runs from the first reply, so a steady stream cannot hold it back. The
-   * last reply wakes it right away.
+   * Wakes whoever asked. While others still work it waits the team's manager wake delay (not the
+   * user's reply delay), timed from the first reply so close replies are read in one turn and a
+   * steady stream cannot hold it back. The last reply wakes it right away.
    */
   const wakeAsker = useCallback(
     (turn: InboxTurn) => {
       const key = batchKey(turn.groupId, turn.agentId);
       const group = stateRef.current.groups.find((candidate) => candidate.id === turn.groupId);
-      const delayMs = group === undefined ? 0 : replyDelaySeconds(group) * 1000;
+      const delayMs = group === undefined ? 0 : managerWakeDelaySeconds(group) * 1000;
       const send = ({ stillWorking, ...due }: InboxTurn) =>
         void sendGroupRequest({
           ...due,

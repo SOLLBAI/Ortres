@@ -1,4 +1,4 @@
-import { managedCapabilityDenial, type ServerConfig } from "@t3tools/contracts";
+import { managedCapabilityDenial, type ServerConfig } from "@ortres/contracts";
 
 export function canShareWithGuest(
   permitted: boolean,
