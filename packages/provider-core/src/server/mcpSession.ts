@@ -1,4 +1,10 @@
-import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@ortres/contracts";
+import type {
+  AgentProfileId,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@ortres/contracts";
 import type * as Effect from "effect/Effect";
 
 /**
@@ -12,6 +18,9 @@ export interface McpProviderSessionConfig {
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
+  /** The thread's project and agent profile, so Marketplace-scoped library servers apply here. */
+  readonly projectId?: ProjectId | null;
+  readonly agentProfileId?: AgentProfileId | null;
   readonly endpoint: string;
   readonly authorizationHeader: string;
   /** Omit preview_* instructions when the user withholds agent browser access. */

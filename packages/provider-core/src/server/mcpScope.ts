@@ -1,4 +1,4 @@
-﻿// @effect-diagnostics nodeBuiltinImport:off -- Reads the marketplace state stored beside mcp.json.
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the marketplace state stored beside mcp.json.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
