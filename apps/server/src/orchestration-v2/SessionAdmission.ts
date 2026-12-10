@@ -48,8 +48,16 @@ export interface AdmissionInput {
 }
 
 export function admits(input: AdmissionInput): boolean {
+  // The process cap applies before the zero-byte shortcut: a candidate that starts a process
+  // must fit the cap. A candidate that joins a live process adds none, so the cap allows it.
+  if (
+    input.candidateBytes > 0 &&
+    input.maxLiveProcesses > 0 &&
+    input.liveProcesses >= input.maxLiveProcesses
+  ) {
+    return false;
+  }
   if (input.candidateBytes === 0) return true;
-  if (input.maxLiveProcesses > 0 && input.liveProcesses >= input.maxLiveProcesses) return false;
   // One harness always runs, so a small or busy machine still makes progress.
   if (input.host === null || (input.liveProcesses === 0 && input.reservedBytes === 0)) return true;
   const floor = input.floorBytes ?? input.host.totalMemoryBytes * FREE_MEMORY_FLOOR_RATIO;

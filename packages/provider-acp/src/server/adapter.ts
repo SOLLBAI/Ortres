@@ -2202,6 +2202,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
     driver,
+    supportsSharedProcesses: sharedProcesses !== undefined,
     checksVersionAtHandshake: flavor.checksVersionAtHandshake === true,
     getCapabilities: Effect.fn("AcpAdapter.getCapabilities")(function* () {
       return yield* readCapabilities;
@@ -11352,6 +11353,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           Object.defineProperty(sessionRuntime, "sharedProcessKey", {
             enumerable: true,
             get: () => (runtimeScope === undefined ? undefined : runtime.sharedProcessKey),
+          });
+          Object.defineProperty(sessionRuntime, "willShareProcessWith", {
+            enumerable: true,
+            value: (cwd: string) => {
+              const key = runtimeScope === undefined ? undefined : runtime.sharedProcessKey;
+              return key !== undefined && sharedProcesses.canJoin(key, cwd);
+            },
           });
         }
         return sessionRuntime;
