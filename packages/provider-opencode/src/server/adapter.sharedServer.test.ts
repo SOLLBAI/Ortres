@@ -1,7 +1,9 @@
+import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@ortres/contracts";
+import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import * as IdAllocator from "@ortres/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@ortres/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@ortres/provider-core/server/ProviderAdapter";
@@ -9,7 +11,9 @@ import * as TestProviderHost from "@ortres/provider-testing/TestProviderHost";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -188,6 +192,118 @@ it.effect("runs every 1.x session on one pooled serve with a per-thread MCP serv
         IdAllocator.layer,
         McpProviderSessions.layer,
         TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
+      ),
+    ),
+  ),
+);
+
+it.effect("closing one session does not disconnect a library server another session uses", () =>
+  Effect.gen(function* () {
+    const host = yield* ProviderHost.ProviderHost;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const libraryDir = path.join(host.paths.baseDir, "library");
+    yield* fileSystem.makeDirectory(libraryDir, { recursive: true });
+    yield* fileSystem.writeFileString(
+      path.join(libraryDir, "mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          github: { command: "github-mcp-server", args: ["stdio"] },
+        },
+      }),
+    );
+
+    const disconnected: Array<{ directory: string; name: string }> = [];
+    const runtime: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
+      startOpenCodeServerProcess: () =>
+        Effect.succeed({
+          url: "http://127.0.0.1:4096",
+          version: "1.14.19",
+          isRunning: Effect.succeed(true),
+          exitCode: Effect.never,
+        }),
+      connectToOpenCodeServer: () => Effect.die("connectToOpenCodeServer is not used"),
+      runOpenCodeCommand: () => Effect.die("runOpenCodeCommand is not used"),
+      createOpenCodeSdkClient: ({ directory }) =>
+        ({
+          event: {
+            subscribe: async (_input: unknown, options?: { readonly signal?: AbortSignal }) =>
+              neverEndingEvents(options),
+          },
+          mcp: {
+            add: async () => ({ data: {} }),
+            disconnect: async (input: { name: string }) => {
+              disconnected.push({ directory, name: input.name });
+              return { data: true };
+            },
+          },
+          session: {
+            create: async () => ({
+              data: { id: `ses_${directory}`, time: { created: 1, updated: 1 } },
+            }),
+            update: async () => ({ data: {} }),
+            abort: async () => ({ data: true }),
+            children: async () => ({ data: [] }),
+          },
+        }) as unknown as OpencodeClient,
+      loadOpenCodeInventory: () => Effect.die("loadOpenCodeInventory is not used"),
+      loadOpenCodeSkills: () => Effect.die("loadOpenCodeSkills is not used"),
+    };
+
+    const instanceId = ProviderInstanceId.make("kilo");
+    const adapter = yield* makeOpenCodeAdapterV2({
+      instanceId,
+      settings: POOLED_SETTINGS,
+      environment: {},
+    }).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime));
+
+    const folder = "/worktrees/shared-folder";
+    const open = (name: string) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(`thread-${name}`);
+        const scope = yield* Scope.make();
+        const policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: folder,
+        });
+        const modelSelection = { instanceId, model: "anthropic/claude-sonnet", options: [] };
+        const session = yield* adapter
+          .openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make(`session-${name}`),
+            modelSelection,
+            runtimePolicy: policy,
+          })
+          .pipe(Effect.provideService(Scope.Scope, scope));
+        yield* session.ensureThread({ threadId, modelSelection, runtimePolicy: policy });
+        return scope;
+      });
+
+    const first = yield* open("alpha");
+    const second = yield* open("beta");
+
+    yield* Scope.close(first, Exit.void);
+    assert.deepStrictEqual(
+      disconnected.filter((entry) => entry.name === "github"),
+      [],
+      "the library server stays connected while the second session uses it",
+    );
+
+    yield* Scope.close(second, Exit.void);
+    assert.deepStrictEqual(
+      disconnected.filter((entry) => entry.name === "github"),
+      [{ directory: folder, name: "github" }],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        IdAllocator.layer,
+        McpProviderSessions.layer,
+        TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
+        NodeFileSystem.layer,
+        NodePath.layer,
       ),
     ),
   ),
