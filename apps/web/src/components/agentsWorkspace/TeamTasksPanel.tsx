@@ -553,8 +553,17 @@ function QueueControls({
   const before = index > 0 ? peers[index - 1]?.queue?.key : undefined;
   const afterNext = index >= 0 ? peers[index + 2]?.queue?.key : undefined;
   const pool = task.queue?.pool?.[0];
-  const [sendTo, setSendTo] = useState(members[0]?.id ?? "");
-  const sendMember = members.find((candidate) => candidate.id === sendTo);
+  // "Send now" defaults to the member the task is for: its pool member, else the first idle
+  // member. A hand-picked target sticks even after the pool changes, but falls back if its
+  // member left the list.
+  const poolMember = pool === undefined ? undefined : members.find((member) => member.id === pool);
+  const fallbackMember = members.find((member) => member.status === "idle") ?? members[0];
+  const [manualSendTo, setManualSendTo] = useState<string | null>(null);
+  const sendMember =
+    (manualSendTo === null ? undefined : members.find((member) => member.id === manualSendTo)) ??
+    poolMember ??
+    fallbackMember;
+  const sendTo = sendMember?.id ?? "";
   return (
     <div className="mt-2 flex flex-wrap items-center gap-1 ps-6.5 text-4xs">
       <Button
@@ -590,40 +599,50 @@ function QueueControls({
       >
         <StarIcon className={cn("size-3", task.queue?.urgent === true && "fill-current")} />
       </Button>
-      <select
-        aria-label={gt("Who may take {key}", { key })}
-        className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
-        value={pool ?? ""}
-        onChange={(event) => {
-          const member = members.find((candidate) => candidate.id === event.target.value);
-          onOps([
-            {
-              kind: "edit",
-              key,
-              to: member === undefined ? [] : [member.name],
-            },
-          ]);
-        }}
-      >
-        <option value="">{gt("Any member")}</option>
-        {members.map((member) => (
-          <option key={member.id} value={member.id}>
-            @{member.name}
-          </option>
-        ))}
-      </select>
-      <select
-        aria-label={gt("Send {key} now to", { key })}
-        className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
-        value={sendTo}
-        onChange={(event) => setSendTo(event.target.value)}
-      >
-        {members.map((member) => (
-          <option key={member.id} value={member.id}>
-            @{member.name}
-          </option>
-        ))}
-      </select>
+      <label className="flex items-center gap-1 whitespace-nowrap">
+        <span className="text-muted-foreground">
+          <T>For</T>
+        </span>
+        <select
+          aria-label={gt("Who may take {key}", { key })}
+          className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
+          value={pool ?? ""}
+          onChange={(event) => {
+            const member = members.find((candidate) => candidate.id === event.target.value);
+            onOps([
+              {
+                kind: "edit",
+                key,
+                to: member === undefined ? [] : [member.name],
+              },
+            ]);
+          }}
+        >
+          <option value="">{gt("Any member")}</option>
+          {members.map((member) => (
+            <option key={member.id} value={member.id}>
+              @{member.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-1 whitespace-nowrap">
+        <span className="text-muted-foreground">
+          <T>Send to</T>
+        </span>
+        <select
+          aria-label={gt("Send {key} now to", { key })}
+          className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
+          value={sendTo}
+          onChange={(event) => setManualSendTo(event.target.value)}
+        >
+          {members.map((member) => (
+            <option key={member.id} value={member.id}>
+              @{member.name}
+            </option>
+          ))}
+        </select>
+      </label>
       <Button
         size="xs"
         variant="outline"
