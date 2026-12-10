@@ -1,14 +1,22 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { isCancelOnlyTask, primaryIssueReference, sameTeamWork } from "./teamWork.ts";
+import {
+  TEAM_DUPLICATE_WORK_CHECK,
+  isCancelOnlyTask,
+  primaryIssueReference,
+  sameTeamWork,
+} from "./teamWork.ts";
 
 describe("sameTeamWork", () => {
-  it("matches the same text, whatever its case and spacing", () => {
-    expect(sameTeamWork("Write the  release notes", "write the release notes\n")).toBe(true);
-    expect(sameTeamWork("Write the release notes", "Write the changelog")).toBe(false);
-  });
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
+    "matches the same text, whatever its case and spacing",
+    () => {
+      expect(sameTeamWork("Write the  release notes", "write the release notes\n")).toBe(true);
+      expect(sameTeamWork("Write the release notes", "Write the changelog")).toBe(false);
+    },
+  );
 
-  it("matches tasks that name the same issue first", () => {
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("matches tasks that name the same issue first", () => {
     const first =
       "Fix GitHub issue #565 on SOLLBAI/Ortres: 'Timeline minimap…'. Branch: fix/issue-565";
     const again = "Continue issue #565 from where it stopped; see #531 for the pattern.";

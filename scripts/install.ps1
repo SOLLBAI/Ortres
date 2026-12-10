@@ -1,7 +1,7 @@
 # Installs the Ortres CLI from a GitHub Release archive on Windows. Needs
 # only PowerShell 5.1+; no Node, npm, or compiler.
 #
-#   irm https://t3.codes/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/SOLLBAI/Ortres/main/scripts/install.ps1 | iex
 #
 # Environment:
 #   ORTRES_CHANNEL           release train to follow: stable, nightly, or preview
@@ -16,7 +16,8 @@
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$repo = "pingdotgg/t3code"
+# Keep in sync with CLI_RELEASE_REPOSITORY in packages/shared/src/cliRelease.ts.
+$repo = "SOLLBAI/Ortres"
 $baseUrl = if ($env:ORTRES_RELEASE_BASE_URL) { $env:ORTRES_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
 $t3Home = if ($env:ORTRES_HOME) { $env:ORTRES_HOME } else { Join-Path $HOME ".t3" }
 $binDir = if ($env:ORTRES_INSTALL_BIN_DIR) { $env:ORTRES_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
@@ -166,7 +167,7 @@ if (-not $version) {
       if (-not $releases) { break }
     }
   }
-  if (-not $tag) { Fail "could not find a $channel release; set ORTRES_VERSION" }
+  if (-not $tag) { Fail "could not find a $channel release at https://github.com/$repo/releases; set ORTRES_VERSION" }
   $version = $tag.Substring(1)
 }
 if ($version -match '-preview\.') {
@@ -197,7 +198,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
     } catch {
       $status = $_.Exception.Response.StatusCode.value__
       if ($status -eq 404) {
-        Fail "t3 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g t3@$version'"
+        Fail "t3 $version has no release archive for win32-$arch at https://github.com/$repo/releases. If no CLI archive fits this machine, use the desktop app from the same releases page."
       }
       throw
     }

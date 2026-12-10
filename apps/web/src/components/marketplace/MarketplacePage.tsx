@@ -1,6 +1,8 @@
 import { runAtomCommand, squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
 import {
+  effectiveMarketplaceScope,
   type EnvironmentId,
+  marketplaceScopeEnforced,
   type MarketplaceCredentialField,
   type MarketplaceInstallScope,
   type MarketplaceItem,
@@ -87,6 +89,7 @@ import {
   missingRequiredCredentials,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
+  marketplaceScopeApplies,
   notifyMarketplaceUpdated,
   resolveMarketplaceEnvironmentId,
   searchSuggestions,
@@ -303,16 +306,10 @@ export function MarketplacePage() {
       );
       return;
     }
-    if (
-      !hasValidScopeSelection(installDialog.scope, installDialog.projectIds, installDialog.agentIds)
-    ) {
+    const scope = effectiveMarketplaceScope(item.category, installDialog.scope);
+    if (!hasValidScopeSelection(scope, installDialog.projectIds, installDialog.agentIds)) {
       setInstallDialog((current) =>
-        setInstallDialogBusy(
-          current,
-          itemId,
-          false,
-          gt("Select at least one {scope}.", { scope: installDialog.scope }),
-        ),
+        setInstallDialogBusy(current, itemId, false, gt("Select at least one {scope}.", { scope })),
       );
       return;
     }
@@ -327,9 +324,9 @@ export function MarketplacePage() {
     const installed = item.installation !== null;
     const input = {
       itemId,
-      scope: installDialog.scope,
-      projectIds: installDialog.scope === "project" ? installDialog.projectIds : [],
-      agentIds: installDialog.scope === "agent" ? installDialog.agentIds : [],
+      scope,
+      projectIds: scope === "project" ? installDialog.projectIds : [],
+      agentIds: scope === "agent" ? installDialog.agentIds : [],
       configuration: [],
       credentials: credentialEntries,
     };
@@ -356,9 +353,9 @@ export function MarketplacePage() {
           environmentId,
           input: {
             itemId,
-            scope: installDialog.scope,
-            projectIds: installDialog.scope === "project" ? installDialog.projectIds : [],
-            agentIds: installDialog.scope === "agent" ? installDialog.agentIds : [],
+            scope,
+            projectIds: scope === "project" ? installDialog.projectIds : [],
+            agentIds: scope === "agent" ? installDialog.agentIds : [],
           },
         });
         if (result._tag !== "Success") {
@@ -1137,11 +1134,13 @@ export function MarketplacePage() {
                             version: selectedItem.installation.version ?? gt("Unknown"),
                           })}
                         </p>
-                        <p>
-                          {gt("Scope: {scope}", {
-                            scope: installedScopeLabel(selectedItem.installation, m),
-                          })}
-                        </p>
+                        {marketplaceScopeEnforced(selectedItem.category) ? (
+                          <p>
+                            {gt("Scope: {scope}", {
+                              scope: installedScopeLabel(selectedItem.installation, m),
+                            })}
+                          </p>
+                        ) : null}
                         <p>
                           {gt("Updated: {date}", {
                             date: new Date(selectedItem.installation.updatedAt).toLocaleString(
@@ -1216,16 +1215,18 @@ export function MarketplacePage() {
                           <Settings2Icon className="size-3.5" />
                           {gt("Configure")}
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            void toggleEnabled(selectedItem, !selectedItem.installation?.enabled)
-                          }
-                          disabled={!canOperate || busyItemIds.has(selectedItem.id)}
-                        >
-                          {selectedItem.installation?.enabled ? gt("Disable") : gt("Enable")}
-                        </Button>
+                        {marketplaceScopeApplies(selectedItem) ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              void toggleEnabled(selectedItem, !selectedItem.installation?.enabled)
+                            }
+                            disabled={!canOperate || busyItemIds.has(selectedItem.id)}
+                          >
+                            {selectedItem.installation?.enabled ? gt("Disable") : gt("Enable")}
+                          </Button>
+                        ) : null}
                         {selectedItem.installation.updateAvailable ? (
                           <Button
                             size="sm"
@@ -1402,83 +1403,89 @@ export function MarketplacePage() {
                 );
               })}
 
-              <div className="space-y-2">
-                <label className="text-sm font-medium">{gt("Scope")}</label>
-                <Select
-                  value={installDialog?.scope ?? "global"}
-                  onValueChange={(value) =>
-                    updateInstallDialog({ scope: value as MarketplaceInstallScope })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectPopup>
-                    <SelectItem value="global">{gt("Global")}</SelectItem>
-                    <SelectItem value="project">{gt("Project")}</SelectItem>
-                    <SelectItem value="agent">{gt("Agent-specific")}</SelectItem>
-                  </SelectPopup>
-                </Select>
-              </div>
+              {installDialog !== null && marketplaceScopeEnforced(installDialog.item.category) ? (
+                <>
+                  <div className="space-y-2">
+                    <label className="text-sm font-medium">{gt("Scope")}</label>
+                    <Select
+                      value={installDialog?.scope ?? "global"}
+                      onValueChange={(value) =>
+                        updateInstallDialog({ scope: value as MarketplaceInstallScope })
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="global">{gt("Global")}</SelectItem>
+                        <SelectItem value="project">{gt("Project")}</SelectItem>
+                        <SelectItem value="agent">{gt("Agent-specific")}</SelectItem>
+                      </SelectPopup>
+                    </Select>
+                  </div>
 
-              {installDialog?.scope === "project" ? (
-                <div className="space-y-2">
-                  <p className="text-sm font-medium">{gt("Projects")}</p>
-                  {projectOptions.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">{gt("No projects available.")}</p>
-                  ) : (
-                    <div className="max-h-48 space-y-2 overflow-auto rounded-lg border border-border/70 p-3">
-                      {projectOptions.map((project) => (
-                        <label key={project.id} className="flex items-center gap-2 text-sm">
-                          <input
-                            checked={(installDialog?.projectIds ?? []).includes(project.id)}
-                            onChange={(event) => {
-                              const current = installDialog?.projectIds ?? [];
-                              updateInstallDialog({
-                                projectIds: event.target.checked
-                                  ? [...current, project.id]
-                                  : current.filter((id) => id !== project.id),
-                              });
-                            }}
-                            type="checkbox"
-                          />
-                          {project.label}
-                        </label>
-                      ))}
+                  {installDialog?.scope === "project" ? (
+                    <div className="space-y-2">
+                      <p className="text-sm font-medium">{gt("Projects")}</p>
+                      {projectOptions.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">
+                          {gt("No projects available.")}
+                        </p>
+                      ) : (
+                        <div className="max-h-48 space-y-2 overflow-auto rounded-lg border border-border/70 p-3">
+                          {projectOptions.map((project) => (
+                            <label key={project.id} className="flex items-center gap-2 text-sm">
+                              <input
+                                checked={(installDialog?.projectIds ?? []).includes(project.id)}
+                                onChange={(event) => {
+                                  const current = installDialog?.projectIds ?? [];
+                                  updateInstallDialog({
+                                    projectIds: event.target.checked
+                                      ? [...current, project.id]
+                                      : current.filter((id) => id !== project.id),
+                                  });
+                                }}
+                                type="checkbox"
+                              />
+                              {project.label}
+                            </label>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              ) : null}
+                  ) : null}
 
-              {installDialog?.scope === "agent" ? (
-                <div className="space-y-2">
-                  <p className="text-sm font-medium">{gt("Agents")}</p>
-                  {agentOptions.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      {gt("No agent providers available.")}
-                    </p>
-                  ) : (
-                    <div className="max-h-48 space-y-2 overflow-auto rounded-lg border border-border/70 p-3">
-                      {agentOptions.map((agent) => (
-                        <label key={agent.id} className="flex items-center gap-2 text-sm">
-                          <input
-                            checked={(installDialog?.agentIds ?? []).includes(agent.id)}
-                            onChange={(event) => {
-                              const current = installDialog?.agentIds ?? [];
-                              updateInstallDialog({
-                                agentIds: event.target.checked
-                                  ? [...current, agent.id]
-                                  : current.filter((id) => id !== agent.id),
-                              });
-                            }}
-                            type="checkbox"
-                          />
-                          {agent.label}
-                        </label>
-                      ))}
+                  {installDialog?.scope === "agent" ? (
+                    <div className="space-y-2">
+                      <p className="text-sm font-medium">{gt("Agents")}</p>
+                      {agentOptions.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">
+                          {gt("No agent providers available.")}
+                        </p>
+                      ) : (
+                        <div className="max-h-48 space-y-2 overflow-auto rounded-lg border border-border/70 p-3">
+                          {agentOptions.map((agent) => (
+                            <label key={agent.id} className="flex items-center gap-2 text-sm">
+                              <input
+                                checked={(installDialog?.agentIds ?? []).includes(agent.id)}
+                                onChange={(event) => {
+                                  const current = installDialog?.agentIds ?? [];
+                                  updateInstallDialog({
+                                    agentIds: event.target.checked
+                                      ? [...current, agent.id]
+                                      : current.filter((id) => id !== agent.id),
+                                  });
+                                }}
+                                type="checkbox"
+                              />
+                              {agent.label}
+                            </label>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  ) : null}
+                </>
               ) : null}
             </div>
           </ScrollArea>

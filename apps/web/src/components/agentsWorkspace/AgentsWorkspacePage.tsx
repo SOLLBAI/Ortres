@@ -1081,7 +1081,8 @@ function AgentsWorkspaceLayout({
               ) : (
                 <div className="flex h-9 shrink-0 items-center border-b border-border px-2">
                   <SegmentedTabs
-                    className="min-w-0 w-fit max-w-full"
+                    className="min-w-0 flex-1"
+                    fit
                     value={middleTab}
                     onChange={setMiddleTab}
                     tabs={conversationHeaderTabs({

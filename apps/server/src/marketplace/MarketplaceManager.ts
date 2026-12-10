@@ -18,6 +18,7 @@ import {
   AGENT_PROFILE_DESCRIPTION_MAX_LENGTH,
   AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
   AGENT_PROFILE_NAME_MAX_LENGTH,
+  effectiveMarketplaceScope,
   MarketplaceError,
   type MarketplaceInstallInput,
   type MarketplaceInstallation,
@@ -192,11 +193,6 @@ async function readJsonFile(path: string): Promise<JsonFileRead> {
   } catch (cause) {
     return { kind: "invalid", reason: errorDetail(cause) };
   }
-}
-
-async function readJson(path: string): Promise<unknown> {
-  const result = await readJsonFile(path);
-  return result.kind === "ok" ? result.value : null;
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -613,43 +609,74 @@ export function mcpRequestHeaders(
   return filled;
 }
 
-async function runHttpHandshake(
+interface McpHttpReply {
+  readonly status: number;
+  readonly message: RpcMessage | null;
+}
+
+/** Posts one JSON-RPC message and reads a JSON or Streamable HTTP SSE reply. */
+async function postMcpHttp(
   url: string,
   headers: Readonly<Record<string, string>>,
-): Promise<ReadonlyArray<MarketplaceTool>> {
-  const response = await fetchJson(
-    url,
-    {
+  body: unknown,
+): Promise<McpHttpReply> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
       method: "POST",
       headers: {
         ...headers,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
       },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "ortres-marketplace", version: "1.0.0" },
-        },
-      }),
-    },
-    20_000,
-  );
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(`The MCP server rejected the connection (HTTP ${response.status}).`);
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw new Error("The provider could not be reached.");
   }
-  const result =
-    response.body !== null && typeof response.body === "object"
-      ? Reflect.get(response.body, "result")
-      : null;
-  if (result === null) throw new Error("The MCP server did not complete the initialize handshake.");
-  throw new Error(
-    "The remote MCP server initialized, but this build only performs full tool discovery over stdio.",
-  );
+  let message: RpcMessage | null = null;
+  try {
+    if ((response.headers.get("content-type") ?? "").includes("text/event-stream")) {
+      // Streamable HTTP wraps the JSON-RPC message in `data:` lines.
+      for (const line of (await response.text()).split(/\r?\n/)) {
+        if (!line.startsWith("data:")) continue;
+        const parsed = JSON.parse(line.slice("data:".length).trim()) as unknown;
+        if (typeof parsed === "object" && parsed !== null) {
+          message = parsed as RpcMessage;
+          if (typeof message.id === "number") break;
+        }
+      }
+    } else {
+      message = (await response.json()) as RpcMessage;
+    }
+  } catch {
+    message = null;
+  }
+  return { status: response.status, message };
+}
+
+async function runHttpInitialize(
+  url: string,
+  headers: Readonly<Record<string, string>>,
+): Promise<void> {
+  const reply = await postMcpHttp(url, headers, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "ortres-marketplace", version: "1.0.0" },
+    },
+  });
+  if (reply.status < 200 || reply.status >= 300) {
+    throw new Error(`The MCP server rejected the connection (HTTP ${reply.status}).`);
+  }
+  const response = reply.message === null ? null : parseMcpResponse(reply.message);
+  if (response === null || response.error !== undefined || response.result === undefined) {
+    throw new Error("The MCP server did not complete the initialize handshake.");
+  }
 }
 
 export class MarketplaceManager extends Context.Service<
@@ -773,9 +800,17 @@ const make = (options: ManagerOptions = {}) =>
       }).pipe(Effect.catch(() => Effect.void));
 
     const readMcpConfig = async (): Promise<Record<string, unknown>> => {
-      const parsed = await readJson(mcpConfigPath);
+      const result = await readJsonFile(mcpConfigPath);
+      if (result.kind === "missing") return { mcpServers: {} };
+      if (result.kind === "invalid") {
+        // A hand-edited syntax error must not read as an empty library that the next write replaces.
+        throw new Error(
+          `The library's mcp.json is unreadable and will not be overwritten: ${bounded(result.reason)}`,
+        );
+      }
+      const parsed = result.value;
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { mcpServers: {} };
+        throw new Error("The library's mcp.json is malformed and will not be overwritten.");
       }
       const record = parsed as Record<string, unknown>;
       const servers =
@@ -867,8 +902,32 @@ const make = (options: ManagerOptions = {}) =>
       }
     };
 
-    const removeSkill = async (itemId: string): Promise<void> => {
-      const slug = slugOf(itemId);
+    /**
+     * Whether the folder still holds exactly what Marketplace wrote for this item.
+     * A stale record (the folder was removed elsewhere and the user added their own
+     * skill under the same name) must not let uninstall delete the user's copy.
+     */
+    const skillFolderMatchesCatalog = async (item: MarketplaceItem): Promise<boolean> => {
+      if (item.skill === null) return false;
+      const slug = slugOf(item.id);
+      for (const folder of [skillsDirectory, disabledDirectory]) {
+        const root = NodePath.join(folder, slug);
+        if (!(await pathExists(root))) continue;
+        for (const file of item.skill.files) {
+          const target = NodePath.resolve(root, file.path);
+          const relative = NodePath.relative(root, target);
+          if (relative.startsWith("..") || NodePath.isAbsolute(relative)) return false;
+          const contents = await NodeFSP.readFile(target, "utf8").catch(() => null);
+          if (contents !== file.contents) return false;
+        }
+        return true;
+      }
+      return true;
+    };
+
+    const removeSkill = async (item: MarketplaceItem): Promise<void> => {
+      if (!(await skillFolderMatchesCatalog(item))) return;
+      const slug = slugOf(item.id);
       await NodeFSP.rm(NodePath.join(skillsDirectory, slug), { recursive: true, force: true });
       await NodeFSP.rm(NodePath.join(disabledDirectory, slug), { recursive: true, force: true });
     };
@@ -922,7 +981,10 @@ const make = (options: ManagerOptions = {}) =>
         if (item.mcp?.url === null || item.mcp?.url === undefined) {
           throw new Error("The remote MCP server has no URL.");
         }
-        return runHttpHandshake(item.mcp.url, mcpRequestHeaders(item.mcp.headers, credentials));
+        await runHttpInitialize(item.mcp.url, mcpRequestHeaders(item.mcp.headers, credentials));
+        // This build validates the HTTP handshake but only lists tools over stdio;
+        // seed the catalog's declared tools so the user can still turn them off.
+        return [...(item.mcp.tools ?? [])];
       });
       return [...tools];
     });
@@ -1117,15 +1179,16 @@ const make = (options: ManagerOptions = {}) =>
         }
 
         const timestamp = nowIso();
+        const scope = effectiveMarketplaceScope(item.category, input.scope);
         const snapshot = yield* saveUpdatedState(item.id, (current) => ({
           itemId: item.id,
           version: item.version,
           installedAt: current?.installedAt ?? timestamp,
           updatedAt: timestamp,
           enabled: true,
-          scope: input.scope,
-          projectIds: [...input.projectIds],
-          agentIds: [...input.agentIds],
+          scope,
+          projectIds: scope === "project" ? [...input.projectIds] : [],
+          agentIds: scope === "agent" ? [...input.agentIds] : [],
           health,
           healthMessage,
           accountLabel,
@@ -1228,12 +1291,15 @@ const make = (options: ManagerOptions = {}) =>
         if (current === undefined) {
           return yield* new MarketplaceError({ detail: "This resource is not installed." });
         }
-        if (input.scope === "project" && input.projectIds.length === 0) {
+        const item = findMarketplaceItem(input.itemId);
+        const scope =
+          item === undefined ? input.scope : effectiveMarketplaceScope(item.category, input.scope);
+        if (scope === "project" && input.projectIds.length === 0) {
           return yield* new MarketplaceError({
             detail: "Select at least one project for this scope.",
           });
         }
-        if (input.scope === "agent" && input.agentIds.length === 0) {
+        if (scope === "agent" && input.agentIds.length === 0) {
           return yield* new MarketplaceError({
             detail: "Select at least one agent for this scope.",
           });
@@ -1244,9 +1310,9 @@ const make = (options: ManagerOptions = {}) =>
             : {
                 ...stored,
                 updatedAt: nowIso(),
-                scope: input.scope,
-                projectIds: [...input.projectIds],
-                agentIds: [...input.agentIds],
+                scope,
+                projectIds: scope === "project" ? [...input.projectIds] : [],
+                agentIds: scope === "agent" ? [...input.agentIds] : [],
               },
         );
       });
@@ -1381,7 +1447,9 @@ const make = (options: ManagerOptions = {}) =>
                 message:
                   discovered.length === 0
                     ? "Connected, but the server reported no tools."
-                    : `Connected. Discovered ${discovered.length} tool${discovered.length === 1 ? "" : "s"}.`,
+                    : item.mcp?.transport === "http"
+                      ? `Connected. Seeded ${discovered.length} catalog tool${discovered.length === 1 ? "" : "s"}; live discovery over HTTP is not available yet.`
+                      : `Connected. Discovered ${discovered.length} tool${discovered.length === 1 ? "" : "s"}.`,
                 accountLabel: null,
                 tools: discovered.map((tool) => ({
                   ...tool,
@@ -1511,7 +1579,7 @@ const make = (options: ManagerOptions = {}) =>
         if (item.category === "mcp") {
           yield* withLibraryWrite(() => removeMcpServer(item.id));
         } else if (item.category === "skill") {
-          yield* withLibraryWrite(() => removeSkill(item.id));
+          yield* withLibraryWrite(() => removeSkill(item));
         } else if (item.category === "agent-template") {
           yield* withLibraryWrite(() => removeTemplate(item.id));
         }

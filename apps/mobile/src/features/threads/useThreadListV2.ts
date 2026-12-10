@@ -1,5 +1,5 @@
 import type { OlderSettledScope } from "@ortres/client-runtime/state/threads";
-import type { EnvironmentId } from "@ortres/contracts";
+import { isListedSidebarThreadShell, type EnvironmentId } from "@ortres/contracts";
 import { useMemo, useSyncExternalStore } from "react";
 
 import { keepMarked } from "../../i18n/messages";
@@ -136,7 +136,7 @@ export function useThreadListV2(input: {
     () =>
       buildThreadListV2Items({
         pendingOrder: input.pendingOrder,
-        threads: threads.filter((thread) => thread.archivedAt === null),
+        threads: threads.filter((thread) => isListedSidebarThreadShell(thread)),
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
@@ -157,7 +157,7 @@ export function useThreadListV2(input: {
         unloadedSettledCount: unloadedCount(
           threads.filter(
             (thread) =>
-              thread.archivedAt === null &&
+              isListedSidebarThreadShell(thread) &&
               scopes.some(
                 (scope) =>
                   scope.environmentId === thread.environmentId &&

@@ -594,6 +594,8 @@ jobs:
           ORTRES_DESKTOP_REUSE_ACP_MCP_BRIDGE: true
           ORTRES_DESKTOP_REUSE_LINUX_CAPTURE_HELPERS: ${{ steps.capture_helper_cache.outputs.cache-hit == 'true' }}
           ORTRES_DESKTOP_UNTRUSTED_BUNDLE: ${{ inputs.untrusted_bundle }}
+          # This workflow uploads latest.yml and the blockmaps, so its builds opt in to the feed.
+          ORTRES_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
