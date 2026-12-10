@@ -5,7 +5,7 @@
  * than a slow one, instead of the team waiting on the slowest.
  */
 
-import { sameTeamWork } from "@t3tools/shared/teamWork";
+import { isCancelOnlyTask, sameTeamWork } from "@t3tools/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
@@ -201,6 +201,26 @@ export function applyQueueOps(
     });
   };
   let tasks = [...state.tasks];
+  // Leftovers: a waiting entry whose work a member already runs or has finished elsewhere is
+  // stale. Drop it (with a note) instead of leaving the manager to notice and remove it by hand.
+  const settledTitles = tasks.filter(
+    (task) =>
+      !isWaitingInQueue(task) &&
+      (task.status === "running" || task.status === "completed" || task.status === "failed") &&
+      members.some((member) => member.id === task.agentId),
+  );
+  for (const stale of tasks.filter(
+    (task) => isWaitingInQueue(task) && task.queue?.groupId === input.groupId,
+  )) {
+    if (settledTitles.some((done) => sameTeamWork(done.title, stale.title))) {
+      tasks = tasks.filter((task) => task.id !== stale.id);
+      notes.push(
+        msg("Dropped {key} from the queue: that work is already running or done.", {
+          key: stale.queue!.key,
+        }),
+      );
+    }
+  }
   const waiting = (key: string) =>
     tasks.findIndex(
       (task) =>
@@ -211,6 +231,17 @@ export function applyQueueOps(
   for (const op of input.ops) {
     if (op.kind === "add") {
       if (tooDeep) continue;
+      // A task that only cancels work is not new work: stop the run with team_cancel, or remove
+      // the waiting entry with team_queue_remove, instead of queueing the instruction itself.
+      if (isCancelOnlyTask(op.task)) {
+        notes.push(
+          msg(
+            "Not queued: {key} only cancels work. Use team_cancel to stop a run, or team_queue_remove to drop a waiting entry.",
+            { key: op.key },
+          ),
+        );
+        continue;
+      }
       if (waiting(op.key) !== -1) {
         notes.push(msg("The queue already has a task called {key}.", { key: op.key }));
         continue;

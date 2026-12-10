@@ -872,5 +872,5 @@ export function handoffTargetRefusal(
     return agent !== undefined && agent.id !== memberId && memberHasWorkOut(work, agent.id);
   });
   if (busy.length === 0) return null;
-  return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. Hand ${busy.length === 1 ? "it" : "them"} the next task when the reply comes back, queue it with team_queue_add, or hand out again leaving ${busy.length === 1 ? "that member" : "those members"} out.`;
+  return `Not sent: ${busy.join(", ")} still ${busy.length === 1 ? "works" : "work"} on a task, and a member takes one task at a time. Nothing was handed out. If this was new work, queue it with team_queue_add or hand it out when the reply comes back. If you meant to correct work ${busy.length === 1 ? "that member is" : "those members are"} running, you cannot queue a correction behind it: use team_cancel to stop the run first, and on a free member the correction goes out at once.`;
 }
