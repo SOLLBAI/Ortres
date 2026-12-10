@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { cliArchiveTarCommand, newestCliReleaseVersion, parseChecksums } from "./cliRelease.ts";
+import {
+  CLI_RELEASE_NPM_PACKAGE,
+  CLI_RELEASE_REPOSITORY,
+  CLI_RELEASES_PAGE_URL,
+  cliArchiveTarCommand,
+  newestCliReleaseVersion,
+  parseChecksums,
+} from "./cliRelease.ts";
 
 describe("cliRelease", () => {
+  it("downloads from this project's releases, never upstream or a third party", () => {
+    expect(CLI_RELEASE_REPOSITORY).toBe("SOLLBAI/Ortres");
+    expect(CLI_RELEASES_PAGE_URL).toBe("https://github.com/SOLLBAI/Ortres/releases");
+    expect(CLI_RELEASE_NPM_PACKAGE).toBe("ortres");
+  });
   it("parses sha256sum output including binary-mode markers", () => {
     const checksums = parseChecksums(
       [
