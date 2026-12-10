@@ -3664,6 +3664,8 @@
   "443c679f419274b9": "Runden",
   "29056f2112d3e456": "Wie viele Übergaberunden eine Nachricht starten darf. Eine Übergabe an ein anderes Mitglied dauert eine Runde; Nach dieser Anzahl hört das Team auf, die Arbeit weiterzugeben, und erstattet Bericht.",
   "8005972001645f6c": "Bis zu {count}",
+  "af443fdcfb9ea50e": "Manager nach einer Mitgliedsantwort wecken",
+  "f2578c1ca0051f65": "Solange andere Mitglieder noch arbeiten, wecken Antworten innerhalb dieser Wartezeit den Manager nur einmal. Sofort informiert ihn über jede Antwort, sobald sie eintrifft. Die letzte Antwort weckt ihn immer sofort.",
   "41de604e78599efc": "Wecken Sie den Manager für Aufgaben in der Warteschlange",
   "816fe1ef4d64f737": "Wenn Sie es häufiger aktivieren, werden die Ergebnisse früher überprüft und es kostet mehr Token.",
   "7e6865d125e14c87": "Nur für Probleme und das Ende",
