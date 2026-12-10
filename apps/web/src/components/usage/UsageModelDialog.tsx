@@ -1,10 +1,10 @@
 import {
   type LocalUsageModels,
   localUsageModelCost,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+} from "@ortres/client-runtime/state/provider-instance-display";
 import { T, useGT, useLocale, Var } from "gt-react";
-import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
+import { formatPercent, formatTokens, formatUsd } from "@ortres/shared/usageFormat";
+import { isModelCostUnknown, type ModelTotals } from "@ortres/shared/usageMerge";
 
 import { mergeAnsweredUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";

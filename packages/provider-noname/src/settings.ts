@@ -1,5 +1,5 @@
 // Shared with the client settings form; keep schema code browser-safe.
-import { CustomModelSetting, makeProviderSettingsSchema, TrimmedString } from "@t3tools/contracts";
+import { CustomModelSetting, makeProviderSettingsSchema, TrimmedString } from "@ortres/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

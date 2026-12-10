@@ -5,9 +5,9 @@ import {
   type HarnessDiscoveryInput,
   type HarnessDiscoveryResult,
   type HarnessInstall,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveCommandPath, resolveCommandPaths } from "@t3tools/shared/shell";
+} from "@ortres/contracts";
+import * as HostProcess from "@ortres/shared/HostProcess";
+import { resolveCommandPath, resolveCommandPaths } from "@ortres/shared/shell";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

@@ -207,7 +207,7 @@ const captureCodex = async (scratch: string) => {
     });
   try {
     await request("initialize", {
-      clientInfo: { name: "t3code", title: "T3 Code", version: "0.0.0" },
+      clientInfo: { name: "t3code", title: "Ortres", version: "0.0.0" },
       capabilities: { experimentalApi: true },
     });
     child.stdin.write(`${JSON.stringify({ method: "initialized" })}\n`);

@@ -1,11 +1,11 @@
 import { msg } from "gt-react-native";
-import { unseenConnectDevices } from "@t3tools/client-runtime/connect-device-notices";
+import { unseenConnectDevices } from "@ortres/client-runtime/connect-device-notices";
 import {
   AuthAccessWriteScope,
   type AuthConnectDevice,
   type AuthPairingLink,
   type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { Fragment, useEffect, useEffectEvent } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -102,13 +102,13 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, ans
       unseen.length === 1
         ? m(
             msg(
-              "{device} connected through {product}. If this was not you, remove it in Settings → Access in T3 Code on that computer.",
+              "{device} connected through {product}. If this was not you, remove it in Settings → Access in Ortres on that computer.",
               { device: firstDevice, product: "T3 Connect" },
             ),
           )
         : m(
             msg(
-              "{count, plural, one {{count} device} other {{count} devices}} connected through {product}. If this was not you, remove them in Settings → Access in T3 Code on that computer.",
+              "{count, plural, one {{count} device} other {{count} devices}} connected through {product}. If this was not you, remove them in Settings → Access in Ortres on that computer.",
               { count: unseen.length, product: "T3 Connect" },
             ),
           ),

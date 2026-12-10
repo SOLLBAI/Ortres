@@ -8,14 +8,14 @@ import {
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2UserMessageInputIntent,
   ScheduledTaskId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { imageMimeType } from "@t3tools/shared/image";
-import { videoMimeType } from "@t3tools/shared/video";
+} from "@ortres/shared/composerContextReferences";
+import { filePreviewKind } from "@ortres/shared/filePreview";
+import { imageMimeType } from "@ortres/shared/image";
+import { videoMimeType } from "@ortres/shared/video";
 import { msg } from "gt-i18n";
 
 /** The working row while Ortres's own compaction runs. */

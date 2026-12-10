@@ -1,7 +1,7 @@
 import { decodeOptions, msg } from "gt-react";
 
-import { membersLinkedInWorkflow } from "@t3tools/shared/teamPlanning";
-import { memberHasWorkOut, sameTeamWork } from "@t3tools/shared/teamWork";
+import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
+import { memberHasWorkOut, sameTeamWork } from "@ortres/shared/teamWork";
 
 import { m } from "~/i18n/messages";
 

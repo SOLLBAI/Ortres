@@ -12,7 +12,7 @@ import {
   ortresMarkSvg,
   ortresWordmarkSvg,
   type OrtresMarkSvgOptions,
-} from "@t3tools/shared/ortresBrand";
+} from "@ortres/shared/ortresBrand";
 import sharp from "sharp";
 
 import { BRAND_ASSET_PATHS } from "./lib/brand-assets.ts";

@@ -1,9 +1,9 @@
-import type { ServerDirectEndpoint } from "@t3tools/contracts";
+import type { ServerDirectEndpoint } from "@ortres/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
   readTailscaleStatus,
-} from "@t3tools/tailscale";
+} from "@ortres/tailscale";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -16,12 +16,12 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import {
   formatHostForUrl,
   isTailnetHost,
   isWildcardHost,
-} from "@t3tools/shared/hostClassification";
+} from "@ortres/shared/hostClassification";
 
 import { isMtlsEnabled } from "../auth/MtlsServer.ts";
 import * as ServerConfig from "../config.ts";

@@ -1,5 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
-import { evictIdleAtoms } from "@t3tools/client-runtime/state/atom-retention";
+import { evictIdleAtoms } from "@ortres/client-runtime/state/atom-retention";
 import { type Atom, AtomRegistry } from "effect/reactivity";
 import { createElement } from "react";
 

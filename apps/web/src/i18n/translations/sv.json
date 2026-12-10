@@ -478,7 +478,7 @@
   "bc24c300d53d61c5": "{host} svarade inte på någon sparad rutt.",
   "b0dd3cd876937ca8": "Anslutningsprofilen {connectionId} är inte tillgänglig.",
   "5ce46783e79ca9d1": "Autentiseringsuppgiften för anslutningen {connectionId} är inte tillgänglig.",
-  "b39d1428ec8b23f5": "Den här adressen kör nu en annan T3 Code-installation ({actual}, inte {expected}). Ta bort anslutningen och lägg till den igen.",
+  "3c7d3faf16f2a5ae": "Den här adressen kör nu en annan Ortres-installation ({actual}, inte {expected}). Ta bort anslutningen och lägg till den igen.",
   "ea0d3e4e51d5706f": "Miljöns autentiseringsuppgift är ogiltig.",
   "7283ebfd16d09677": "Miljöns autentiseringsuppgift ger inte den åtkomst som krävs.",
   "d3e9a9cb543b4b7b": "Miljön avvisade autentiseringsbegäran.",
@@ -3939,12 +3939,15 @@
   "a58d477549e41a30": "Arbetsflödeskontroller godkända.",
   "eaec17bdcf1cc82c": "Teamet jobbar. Du kan redigera arbetsflödet när allt arbete är klart.",
   "dca97769941ecb36": "Steg {count}: {step}",
-  "de2ea6565006e299": "Jobbar nu",
+  "f06d35716c5f3765": "latest: @{name} · {step}",
+  "69e7bf79ddff05e2": "@{name} is working",
+  "f9bbc0b8eca3a345": "@{name} is working: {step}",
   "a10039237ac2a8a0": "Se {name}s session",
   "49633d63420ea0ff": "slutar...",
   "d10d61aac62a8020": "(chef) jobbar...",
   "41af884831789118": "jobbar...",
-  "31e3e8d137ca1b40": "Visa {count} till",
+  "de2ea6565006e299": "Jobbar nu",
+  "81fa61925c575579": "{count} members working",
   "550e1e91212c98f2": "Titta",
   "43c5fbd02c6f330a": "Visa mindre",
   "3390ccb5fd19771c": "Det gick inte att spara agentprofilen",
@@ -4042,7 +4045,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "på datorn som öppnade den här sidan"],
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4054,7 +4060,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· den som kör den får den här åtkomsten"],
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -5249,6 +5258,7 @@
   "de32074f2533fdb1": "Läser in repon...",
   "d06b245de9f82dbc": "Repon visas här när den här tråden ändrar dem.",
   "7909594ab2cece2c": "Den här tråden har inga repo-worktrees än.",
+  "31e3e8d137ca1b40": "Visa {count} till",
   "bc4afae4a7710ea1": "Andra repon...",
   "91ca78c041783a3e": "Lägger till en worktree av {name}...",
   "e89974d6fdbe5552": "Ta bort från den här tråden",
@@ -13291,7 +13301,7 @@
       "v": "v"
     }
   ],
-  "f13e08bd3614112e": "uppdatera T3 Code på den datorn",
+  "4b4deb5f17be6497": "uppdatera Ortres på den datorn",
   "9bca02be2b4d612a": "inte ansluten",
   "2dcc418b6a13b83c": "behöver uppdateras manuellt",
   "fa8faa732a2688ef": "på kanalen {channel}",
@@ -13847,7 +13857,7 @@
   "5d8d278ff828102d": "Alla arbetsflöden",
   "3b0f1659172107e4": "Alla typer",
   "290e0ab40b87dc17": "Brödsmulor för arbetsflöden",
-  "683dd9831e54edc0": "Miljö",
+  "9d0839cdfed1ad95": "Environment",
   "34ad53646f06ed80": "Arbetsflöden är avstängda",
   "8f6589c9e0ac5d4e": "Ingen miljö ansluten",
   "744127f8dfad7d22": "Anslut en miljö för att se dess arbetsflödeskörningar.",

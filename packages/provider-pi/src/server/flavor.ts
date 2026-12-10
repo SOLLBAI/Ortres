@@ -1,4 +1,4 @@
-import { ProviderDriverKind, type UsageProviderKind } from "@t3tools/contracts";
+import { ProviderDriverKind, type UsageProviderKind } from "@ortres/contracts";
 
 export interface PiFlavor {
   readonly driverKind: ProviderDriverKind;

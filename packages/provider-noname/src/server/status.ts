@@ -3,8 +3,8 @@ import {
   ProviderDriverKind,
   type RuntimeMode,
   type ServerProviderModel,
-} from "@t3tools/contracts";
-import { createModelCapabilities } from "@t3tools/shared/model";
+} from "@ortres/contracts";
+import { createModelCapabilities } from "@ortres/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -14,7 +14,7 @@ import {
   type ProviderProbeResult,
   providerModelsFromSettings,
   type ServerProviderDraft,
-} from "@t3tools/provider-core/server/snapshotProbe";
+} from "@ortres/provider-core/server/snapshotProbe";
 import { type NoNameSettings, noNameServerUrl } from "../settings.ts";
 import { makeNoNameClient, noNameModelChoices } from "./api.ts";
 import { NONAME_DEFAULT_MODEL } from "./bridge.ts";

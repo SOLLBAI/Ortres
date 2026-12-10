@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@ortres/provider-core/server/orchestrationInstructions";
 
 import { chatMessages, fromChatCompletion, piParameters, piSystemPrompt } from "./pi.ts";
 import { normalizeToolName } from "./run.ts";

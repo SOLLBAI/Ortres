@@ -478,7 +478,7 @@
   "bc24c300d53d61c5": "{host} no respondió en ninguna de las rutas guardadas.",
   "b0dd3cd876937ca8": "El perfil de conexión {connectionId} no está disponible.",
   "5ce46783e79ca9d1": "La credencial de conexión {connectionId} no está disponible.",
-  "b39d1428ec8b23f5": "Esta dirección ahora ejecuta otra instalación de T3 Code ({actual}, no {expected}). Elimina esta conexión y vuelve a añadirla.",
+  "3c7d3faf16f2a5ae": "Esta dirección ahora ejecuta otra instalación de Ortres ({actual}, no {expected}). Elimina esta conexión y vuelve a añadirla.",
   "ea0d3e4e51d5706f": "La credencial del entorno no es válida.",
   "7283ebfd16d09677": "La credencial del entorno no concede el acceso necesario.",
   "d3e9a9cb543b4b7b": "El entorno rechazó la solicitud de autenticación.",
@@ -3939,12 +3939,15 @@
   "a58d477549e41a30": "Se aprobaron las comprobaciones del flujo de trabajo.",
   "eaec17bdcf1cc82c": "El equipo está trabajando. Puede editar el flujo de trabajo cuando finalice todo el trabajo.",
   "dca97769941ecb36": "Paso {count}: {step}",
-  "de2ea6565006e299": "Trabajando ahora",
+  "f06d35716c5f3765": "latest: @{name} · {step}",
+  "69e7bf79ddff05e2": "@{name} is working",
+  "f9bbc0b8eca3a345": "@{name} is working: {step}",
   "a10039237ac2a8a0": "Mira la sesión de {name}",
   "49633d63420ea0ff": "esta parando…",
   "d10d61aac62a8020": "(gerente) está trabajando...",
   "41af884831789118": "está funcionando…",
-  "31e3e8d137ca1b40": "Mostrar {count} más",
+  "de2ea6565006e299": "Trabajando ahora",
+  "81fa61925c575579": "{count} members working",
   "550e1e91212c98f2": "Mirar",
   "43c5fbd02c6f330a": "Mostrar menos",
   "3390ccb5fd19771c": "No se pudo guardar el perfil del agente",
@@ -4042,7 +4045,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "en el ordenador que abrió esta página"],
+      "c": [
+        " ",
+        "en el ordenador que abrió esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4054,7 +4060,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quien lo ejecute obtiene este acceso"],
+      "c": [
+        " ",
+        "· quien lo ejecute obtiene este acceso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -5248,6 +5257,7 @@
   "de32074f2533fdb1": "Cargando repositorios...",
   "d06b245de9f82dbc": "Los repositorios aparecen aquí cuando este hilo los modifica.",
   "7909594ab2cece2c": "Este hilo aún no tiene worktrees de repositorio.",
+  "31e3e8d137ca1b40": "Mostrar {count} más",
   "bc4afae4a7710ea1": "Otros repositorios...",
   "91ca78c041783a3e": "Añadiendo un worktree de {name}...",
   "e89974d6fdbe5552": "Quitar de este hilo",
@@ -13278,7 +13288,7 @@
       "v": "v"
     }
   ],
-  "f13e08bd3614112e": "actualiza T3 Code en ese equipo",
+  "4b4deb5f17be6497": "actualiza Ortres en ese equipo",
   "9bca02be2b4d612a": "sin conexión",
   "2dcc418b6a13b83c": "requiere una actualización manual",
   "fa8faa732a2688ef": "en el canal {channel}",
@@ -13834,7 +13844,7 @@
   "5d8d278ff828102d": "Todos los flujos de trabajo",
   "3b0f1659172107e4": "Todos los tipos",
   "290e0ab40b87dc17": "Ruta de navegación de flujos de trabajo",
-  "683dd9831e54edc0": "Entorno",
+  "9d0839cdfed1ad95": "Environment",
   "34ad53646f06ed80": "Los flujos de trabajo están desactivados",
   "8f6589c9e0ac5d4e": "Ningún entorno conectado",
   "744127f8dfad7d22": "Conecta un entorno para ver sus ejecuciones de flujos de trabajo.",

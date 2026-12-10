@@ -478,7 +478,7 @@
   "bc24c300d53d61c5": "{host} n’a répondu sur aucune route enregistrée.",
   "b0dd3cd876937ca8": "Le profil de connexion {connectionId} n’est pas disponible.",
   "5ce46783e79ca9d1": "Les identifiants de connexion {connectionId} ne sont pas disponibles.",
-  "b39d1428ec8b23f5": "Cette adresse exécute désormais une autre installation de T3 Code ({actual}, et non {expected}). Supprimez cette connexion et ajoutez-la à nouveau.",
+  "3c7d3faf16f2a5ae": "Cette adresse exécute désormais une autre installation de Ortres ({actual}, et non {expected}). Supprimez cette connexion et ajoutez-la à nouveau.",
   "ea0d3e4e51d5706f": "Les identifiants de l’environnement ne sont pas valides.",
   "7283ebfd16d09677": "Les identifiants de l’environnement n’accordent pas l’accès requis.",
   "d3e9a9cb543b4b7b": "L’environnement a rejeté la demande d’authentification.",
@@ -3939,12 +3939,15 @@
   "a58d477549e41a30": "Vérifications du flux de travail réussies.",
   "eaec17bdcf1cc82c": "L'équipe travaille. Vous pouvez modifier le flux de travail une fois tout le travail terminé.",
   "dca97769941ecb36": "Étape {count} : {step}",
-  "de2ea6565006e299": "Je travaille maintenant",
+  "f06d35716c5f3765": "latest: @{name} · {step}",
+  "69e7bf79ddff05e2": "@{name} is working",
+  "f9bbc0b8eca3a345": "@{name} is working: {step}",
   "a10039237ac2a8a0": "Regardez la session de {name}",
   "49633d63420ea0ff": "s'arrête…",
   "d10d61aac62a8020": "(manager) travaille…",
   "41af884831789118": "ça marche…",
-  "31e3e8d137ca1b40": "Afficher {count} de plus",
+  "de2ea6565006e299": "Je travaille maintenant",
+  "81fa61925c575579": "{count} members working",
   "550e1e91212c98f2": "Montre",
   "43c5fbd02c6f330a": "Afficher moins",
   "3390ccb5fd19771c": "Impossible d'enregistrer le profil de l'agent",
@@ -4042,7 +4045,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"],
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4054,7 +4060,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quiconque l’exécute obtient cet accès"],
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -5249,6 +5258,7 @@
   "de32074f2533fdb1": "Chargement des dépôts...",
   "d06b245de9f82dbc": "Les dépôts apparaissent ici dès que ce fil les modifie.",
   "7909594ab2cece2c": "Ce fil n’a pas encore de worktrees de dépôt.",
+  "31e3e8d137ca1b40": "Afficher {count} de plus",
   "bc4afae4a7710ea1": "Autres dépôts...",
   "91ca78c041783a3e": "Ajout d’un worktree de {name}...",
   "e89974d6fdbe5552": "Retirer de ce fil",
@@ -13282,7 +13292,7 @@
       "v": "v"
     }
   ],
-  "f13e08bd3614112e": "mettez à jour T3 Code sur cette machine",
+  "4b4deb5f17be6497": "mettez à jour Ortres sur cette machine",
   "9bca02be2b4d612a": "non connecté",
   "2dcc418b6a13b83c": "nécessite une mise à jour manuelle",
   "fa8faa732a2688ef": "sur le canal {channel}",
@@ -13838,7 +13848,7 @@
   "5d8d278ff828102d": "Tous les workflows",
   "3b0f1659172107e4": "Tous les types",
   "290e0ab40b87dc17": "Fil d’Ariane des workflows",
-  "683dd9831e54edc0": "Environnement",
+  "9d0839cdfed1ad95": "Environment",
   "34ad53646f06ed80": "Les workflows sont désactivés",
   "8f6589c9e0ac5d4e": "Aucun environnement connecté",
   "744127f8dfad7d22": "Connectez un environnement pour voir ses exécutions de workflow.",

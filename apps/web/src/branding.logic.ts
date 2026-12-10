@@ -1,4 +1,4 @@
-import { formatProductDisplayName } from "@t3tools/shared/productName";
+import { formatProductDisplayName } from "@ortres/shared/productName";
 
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 

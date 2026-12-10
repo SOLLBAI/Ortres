@@ -1,18 +1,18 @@
 import * as Mime from "effect/http/Mime";
-import { EnvironmentHttpApi } from "@t3tools/contracts";
-import { isDevProxiedPath } from "@t3tools/shared/devProxy";
+import { EnvironmentHttpApi } from "@ortres/contracts";
+import { isDevProxiedPath } from "@ortres/shared/devProxy";
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
-} from "@t3tools/shared/mcpApp";
-import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+} from "@ortres/shared/mcpApp";
+import { FILE_PREVIEW_SCROLL_SCRIPT } from "@ortres/shared/htmlRender";
 import {
   DESKTOP_READINESS_CHALLENGE_MAX_LENGTH,
   DESKTOP_READINESS_CHALLENGE_PARAM,
   DESKTOP_READINESS_PROOF_PATH,
   desktopReadinessProof,
-} from "@t3tools/shared/desktopReadinessProof";
+} from "@ortres/shared/desktopReadinessProof";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

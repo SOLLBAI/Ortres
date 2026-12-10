@@ -1,12 +1,12 @@
-import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
+import { tokenizeCliArgs } from "@ortres/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
-import type { ManagedInferenceServer } from "@t3tools/provider-core/server/inferenceGateway";
+import type { ManagedInferenceServer } from "@ortres/provider-core/server/inferenceGateway";
 import type {
   InferenceGatewayCredential,
   McpProviderSessionConfig,
-} from "@t3tools/provider-core/server/mcpSession";
+} from "@ortres/provider-core/server/mcpSession";
 import {
   PI_T3_GATEWAY_EXTENSION_FILENAME,
   PI_T3_GATEWAY_EXTENSION_SOURCE,
@@ -15,7 +15,7 @@ import {
   T3_GATEWAY_TOKEN_ENV,
   T3_GATEWAY_URL_ENV,
 } from "./gatewayExtensionSource.ts";
-import type { McpToolProfile } from "@t3tools/provider-core/server/mcpToolProfile";
+import type { McpToolProfile } from "@ortres/provider-core/server/mcpToolProfile";
 import {
   PI_T3_MCP_EXTENSION_FILENAME,
   PI_T3_MCP_EXTENSION_SOURCE,

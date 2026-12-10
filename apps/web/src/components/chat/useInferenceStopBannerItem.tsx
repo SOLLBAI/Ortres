@@ -1,5 +1,5 @@
-import type { EnvironmentId, InferenceStopReason, ThreadId } from "@t3tools/contracts";
-import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentId, InferenceStopReason, ThreadId } from "@ortres/contracts";
+import type { ThreadRunSummary } from "@ortres/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";

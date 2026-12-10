@@ -3,7 +3,7 @@ import type {
   InferenceRequestPurpose,
   InferenceServerId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

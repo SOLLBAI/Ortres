@@ -3,9 +3,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { ServerProvider } from "@t3tools/contracts";
-import { buildTemporaryWorktreeBranchName } from "@t3tools/shared/git";
+import { squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
+import type { ServerProvider } from "@ortres/contracts";
+import { buildTemporaryWorktreeBranchName } from "@ortres/shared/git";
 
 import { m } from "~/i18n/messages";
 import { newMessageId, newThreadId } from "~/lib/utils";

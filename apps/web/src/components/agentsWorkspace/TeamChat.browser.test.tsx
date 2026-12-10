@@ -1,4 +1,4 @@
-import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId, ServerProvider } from "@ortres/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -523,13 +523,15 @@ it("folds a long list of working members, and opens it again", async () => {
     </div>,
   );
 
+  // Folded, five members share one summary line, so no single name is picked out.
+  await expect.element(page.getByText("5 members working")).toBeVisible();
+  expect(page.getByText("@Kilo Code 2").query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: /5 members working/ }));
   const list = page.getByRole("list", { name: "Working now" });
-  await expect.element(list.getByText("@Kilo Code 2")).toBeVisible();
-  expect(list.getByText("@Kilo Code 3").query()).toBeNull();
-  await userEvent.click(page.getByRole("button", { name: "Show 3 more" }));
   await expect.element(list.getByText("@Kilo Code 5")).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Show less" }));
   expect(list.getByText("@Kilo Code 5").query()).toBeNull();
+  await expect.element(page.getByText("5 members working")).toBeVisible();
 });
 
 it("shows who is working above the composer, each with Stop", async () => {
@@ -564,6 +566,8 @@ it("shows who is working above the composer, each with Stop", async () => {
     </div>,
   );
 
+  // Two members fold into one summary; expanding shows each with its own Watch and Stop.
+  await userEvent.click(page.getByRole("button", { name: /2 members working/ }));
   await expect.element(page.getByText("(manager) is working…")).toBeVisible();
   // A row opens that member's live session, with its thinking, like the chat page.
   await userEvent.click(page.getByRole("button", { name: "Watch Kilo Code 3's session" }));
@@ -575,6 +579,7 @@ it("shows who is working above the composer, each with Stop", async () => {
   expect(onStop).toHaveBeenLastCalledWith("r1");
 
   // With nothing typed, Send is Stop for the whole team. It asks first; one member's Stop did not.
+  await userEvent.clear(page.getByRole("textbox"));
   await userEvent.click(page.getByRole("button", { name: "Stop all 2 running sessions" }));
   const confirm = page.getByRole("alertdialog");
   await expect.element(confirm.getByText("Stop all 2 running sessions?")).toBeVisible();

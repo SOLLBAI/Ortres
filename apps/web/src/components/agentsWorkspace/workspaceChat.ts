@@ -1,4 +1,4 @@
-import { membersLinkedInWorkflow } from "@t3tools/shared/teamPlanning";
+import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
 
 import { agentHarnessLabel } from "./agentModelLabels";
 import type {

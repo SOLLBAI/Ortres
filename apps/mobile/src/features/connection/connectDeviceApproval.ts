@@ -1,4 +1,4 @@
-import type { AuthClientMetadata, AuthPairingLink } from "@t3tools/contracts";
+import type { AuthClientMetadata, AuthPairingLink } from "@ortres/contracts";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";

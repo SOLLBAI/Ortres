@@ -1,4 +1,4 @@
-import type { DesktopMemoryPressure, DesktopMemoryPressureLevel } from "@t3tools/contracts";
+import type { DesktopMemoryPressure, DesktopMemoryPressureLevel } from "@ortres/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
