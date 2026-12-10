@@ -142,7 +142,7 @@ export const harnessPrompt = (protocol: "chat-completions" | "responses", body: 
     toolJsonChars: JSON.stringify(body.tools ?? []).length,
     t3DirectTools: t3Direct.length,
     t3NameExample: t3Direct.find((tool) => tool.endsWith("delegate_task")) ?? t3Direct[0] ?? "-",
-    t3InstructionsPresent: systemText.includes("T3 Code orchestration"),
+    t3InstructionsPresent: systemText.includes("Ortres orchestration"),
     reasoning:
       protocol === "responses"
         ? isRecord(body.reasoning)
