@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { orchestrationTick, startAgents } from "./orchestration";
 import type { AgentsWorkspaceState } from "./types";
 import { seedWorkspace } from "./workspaceData";
-import { createWorkspaceSaveScheduler, SAVE_MAX_WAIT_MS, SAVE_WAIT_MS } from "./workspaceSave";
+import {
+  createWorkspaceSaveScheduler,
+  SAVE_MAX_WAIT_MS,
+  SAVE_WAIT_MS,
+  workOutIds,
+  workSettled,
+} from "./workspaceSave";
 
 function sessionDrivenWorkspace() {
   const state = seedWorkspace("project", "/workspace");
@@ -106,5 +112,28 @@ describe("workspace save scheduler", () => {
     scheduler.dispose();
     vi.advanceTimersByTime(SAVE_WAIT_MS * 2);
     expect(saves).toBe(1);
+  });
+});
+
+describe("saving as soon as a member's work ends (#772)", () => {
+  it("sees a request or task that left running, and ignores new work", () => {
+    const running = workOutIds({
+      groupRequests: [{ id: "r1", status: "running" }],
+      tasks: [{ id: "t1", status: "running" }],
+    });
+    const replied = workOutIds({
+      groupRequests: [{ id: "r1", status: "done" }],
+      tasks: [{ id: "t1", status: "completed" }],
+    });
+    expect(workSettled(running, replied)).toBe(true);
+    const more = workOutIds({
+      groupRequests: [
+        { id: "r1", status: "running" },
+        { id: "r2", status: "running" },
+      ],
+      tasks: [{ id: "t1", status: "running" }],
+    });
+    expect(workSettled(running, more)).toBe(false);
+    expect(workSettled(new Set(), running)).toBe(false);
   });
 });
