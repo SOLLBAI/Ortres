@@ -1069,6 +1069,12 @@ describe("sameMergedPullRequestList", () => {
       }),
     ).toBe(false);
   });
+
+  it("treats an answer differing only in poll bookkeeping as equal", () => {
+    const polled = { ...base, poll: { version: 1, notModified: false, intervalMs: 45_000 } };
+    const idle = { ...base, poll: { version: 1, notModified: true, intervalMs: 45_000 } };
+    expect(sameMergedPullRequestList(polled, idle)).toBe(true);
+  });
 });
 
 describe("repository access", () => {

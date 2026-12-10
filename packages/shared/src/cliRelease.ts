@@ -3,9 +3,12 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-// Fork: runtime downloads (`t3 service install`, `t3 update`, SSH fallback) must come from this
-// fork. Upstream's releases share version numbers with ours and would install upstream T3 Code.
-const CLI_RELEASE_REPOSITORY = "MiaAI-Lab/m3code";
+// Fork: every install and update path must fetch from this project's releases, never upstream
+// or another product (version numbers collide). scripts/install.sh, scripts/install.ps1 and
+// scripts/npm-launcher/t3.mjs repeat CLI_RELEASE_REPOSITORY; scripts/check-fork-invariants.sh
+// asserts they match.
+export const CLI_RELEASE_REPOSITORY = "SOLLBAI/Ortres";
+export const CLI_RELEASE_NPM_PACKAGE = "ortres";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "ORTRES_RELEASE_BASE_URL";

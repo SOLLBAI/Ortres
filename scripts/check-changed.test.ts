@@ -49,6 +49,11 @@ describe("check:changed", () => {
     assert.deepStrictEqual(decide(["docs/user/install.md"], packages, false).affected, []);
   });
 
+  it("leaves hook files inert, so a hook change does not run every job", () => {
+    const packages = readWorkspace();
+    assert.deepStrictEqual(decide([".vite-hooks/pre-push"], packages, false).affected, []);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>

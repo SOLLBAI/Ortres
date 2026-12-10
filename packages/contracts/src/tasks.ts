@@ -105,7 +105,7 @@ export const TaskRollup = Schema.Struct({
   partsDone: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** A part is waiting on a user decision. */
   needsDecision: Schema.Boolean,
-  /** Every part is done and the backlog item still needs the user's confirmation. */
+  /** Every part is done or cancelled, or there are no parts; user confirmation is still needed. */
   awaitingConfirmation: Schema.Boolean,
 });
 export type TaskRollup = typeof TaskRollup.Type;
@@ -132,7 +132,7 @@ export const Task = Schema.Struct({
   confirmedAt: Schema.optional(IsoDateTime),
   /** This part is waiting on a user decision, which bubbles up to its parent. */
   needsUser: Schema.optional(Schema.Boolean),
-  /** Present when this task has parts; derived by the server. */
+  /** Present when this task has parts or awaits confirmation; derived by the server. */
   rollup: Schema.optional(TaskRollup),
   /** The agent label, not a provider id: the user reads names, not adapter keys. */
   assignedAgent: Schema.optional(TrimmedNonEmptyString),
@@ -162,8 +162,13 @@ export const Task = Schema.Struct({
 });
 export type Task = typeof Task.Type;
 
-/** The list carries the newest updates; the detail read carries all of them. */
+/**
+ * Default newest-updates bound per listed task; the detail read carries all of them.
+ */
 export const TASK_LIST_UPDATE_LIMIT = 50;
+
+/** Server-side cap on one list page; larger asks are clamped to it. */
+export const TASK_LIST_MAX_LIMIT = 500;
 
 export const TaskListInput = Schema.Struct({
   projectId: ProjectId,
@@ -175,11 +180,22 @@ export const TaskListInput = Schema.Struct({
   parentTaskId: Schema.optional(TaskId),
   /** Set to read the backlog items one team owns. */
   teamId: Schema.optional(TrimmedNonEmptyString),
+  /** Page size; omitted reads one capped page, larger asks clamp to TASK_LIST_MAX_LIMIT. */
+  limit: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** Opaque keyset cursor from the previous page's nextCursor. */
+  cursor: Schema.optional(Schema.String),
+  /**
+   * Newest updates carried per task: 0 for none. Omitted keeps the
+   * TASK_LIST_UPDATE_LIMIT newest; agents asking for a light list pass 0 or 1.
+   */
+  updatesPerTask: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TaskListInput = typeof TaskListInput.Type;
 
 export const TaskListResult = Schema.Struct({
   tasks: ForwardCompatibleArray(Task),
+  /** Set when more tasks follow this page; pass it back as cursor. */
+  nextCursor: Schema.optional(Schema.String),
 });
 export type TaskListResult = typeof TaskListResult.Type;
 

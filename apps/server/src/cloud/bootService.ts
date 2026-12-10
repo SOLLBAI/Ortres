@@ -15,7 +15,7 @@ import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as Schema from "effect/Schema";
 
-import { CLI_RELEASE_BASE_URL_ENV } from "@ortres/shared/cliRelease";
+import { CLI_RELEASE_BASE_URL_ENV, CLI_RELEASES_PAGE_URL } from "@ortres/shared/cliRelease";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
@@ -646,9 +646,13 @@ export class BootServiceCommandError extends Schema.TaggedError<BootServiceComma
   },
 ) {
   override get message(): string {
-    return this.exitCode === undefined
-      ? `Background setup failed while ${this.step}.`
-      : `Background setup failed while ${this.step} (exit code ${this.exitCode}).`;
+    const failure =
+      this.exitCode === undefined
+        ? `Background setup failed while ${this.step}.`
+        : `Background setup failed while ${this.step} (exit code ${this.exitCode}).`;
+    return this.step.startsWith("downloading the t3 release")
+      ? `${failure} This release's CLI archives are listed at ${CLI_RELEASES_PAGE_URL}; if none fits this machine, use the desktop app instead.`
+      : failure;
   }
 }
 

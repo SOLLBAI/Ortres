@@ -24,10 +24,30 @@ if [ -n "$hits" ]; then echo "Telemetry dependencies present:"; echo "$hits"; ba
 files=$(git ls-files -- 'packages/shared/src/observability.ts' 'packages/shared/src/otelEnvironment.ts' 'packages/shared/src/telemetryId.ts')
 if [ -n "$files" ]; then echo "Telemetry modules present:"; echo "$files"; bad=1; fi
 
-# Runtime downloads must not come from upstream's releases: they share version numbers with this
-# fork, so `t3 service install` / `t3 update` would silently install upstream T3 Code.
-if ! grep -qE '^const CLI_RELEASE_REPOSITORY = "MiaAI-Lab/m3code";' packages/shared/src/cliRelease.ts; then
-  echo "packages/shared/src/cliRelease.ts: CLI_RELEASE_REPOSITORY must be MiaAI-Lab/m3code"; bad=1
+# Runtime downloads must not come from upstream's or a third party's releases: they share version
+# numbers with this fork, so `t3 service install` / `t3 update` would silently install another
+# product. `CLI_RELEASE_REPOSITORY` / `CLI_RELEASE_NPM_PACKAGE` in cliRelease.ts are the source of
+# truth; the shell and npm-launcher copies below must match them.
+release_repository="SOLLBAI/Ortres"
+release_npm_package="ortres"
+if ! grep -qE "^export const CLI_RELEASE_REPOSITORY = \"${release_repository}\";" packages/shared/src/cliRelease.ts; then
+  echo "packages/shared/src/cliRelease.ts: CLI_RELEASE_REPOSITORY must be ${release_repository}"; bad=1
+fi
+if ! grep -qE "^export const CLI_RELEASE_NPM_PACKAGE = \"${release_npm_package}\";" packages/shared/src/cliRelease.ts; then
+  echo "packages/shared/src/cliRelease.ts: CLI_RELEASE_NPM_PACKAGE must be ${release_npm_package}"; bad=1
+fi
+if ! grep -qE '^repo="'"${release_repository}"'"$' scripts/install.sh; then
+  echo "scripts/install.sh: repo must be ${release_repository}"; bad=1
+fi
+if ! grep -qE "^\\\$repo = \"${release_repository}\"$" scripts/install.ps1; then
+  echo "scripts/install.ps1: repo must be ${release_repository}"; bad=1
+fi
+if ! grep -qE "https://github.com/${release_repository}/releases/download" scripts/npm-launcher/t3.mjs; then
+  echo "scripts/npm-launcher/t3.mjs: default release base must be ${release_repository}"; bad=1
+fi
+# npmRelease.ts must name the package through the shared constant, not hard-code a registry path.
+if grep -qE "registry\.npmjs\.org/t3/|t3@\\\$\{spec\}" apps/server/src/cloud/npmRelease.ts; then
+  echo "apps/server/src/cloud/npmRelease.ts: npm lookups must use CLI_RELEASE_NPM_PACKAGE"; bad=1
 fi
 
 exit $bad

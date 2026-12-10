@@ -4,9 +4,13 @@
 //!
 //! * Windows: a Job Object with `JOB_OBJECT_LIMIT_JOB_MEMORY` and
 //!   `KILL_ON_JOB_CLOSE`; timeout / cancel calls `TerminateJobObject`.
-//! * Unix: the child gets its own process group and `RLIMIT_AS`; timeout /
-//!   cancel sends `SIGKILL` to the group. cgroups v2 would be stricter but need
-//!   a delegated hierarchy, so rlimits are the best-effort default.
+//! * Unix: the child gets its own process group; timeout / cancel sends
+//!   `SIGKILL` to the group. On Linux the governor also polls the tree's
+//!   resident memory and kills it past the cap. It deliberately does not use
+//!   `RLIMIT_AS`: that caps reserved address space, which the JVM and V8/Bun
+//!   inflate far beyond real use, so such tools failed to even start. cgroups
+//!   v2 would be stricter but need a delegated hierarchy.
+//! * macOS: group kill only; no resident-memory supervision (no `/proc`).
 
 use std::path::Path;
 use std::process::Stdio;
@@ -30,6 +34,21 @@ pub struct ShellOutput {
     pub stderr: String,
     pub timed_out: bool,
     pub cancelled: bool,
+    /// The tree's resident memory passed the cap and the group was killed.
+    pub memory_exceeded: bool,
+}
+
+impl ShellOutput {
+    fn blank(cancelled: bool) -> Self {
+        ShellOutput {
+            exit_code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            timed_out: false,
+            cancelled,
+            memory_exceeded: false,
+        }
+    }
 }
 
 const MAX_CAPTURE: usize = 256 * 1024;
@@ -56,7 +75,7 @@ impl Governor {
     ) -> anyhow::Result<ShellOutput> {
         let _permit = tokio::select! {
             p = self.permits.clone().acquire_owned() => p?,
-            _ = cancel.cancelled() => return Ok(ShellOutput { exit_code: None, stdout: String::new(), stderr: String::new(), timed_out: false, cancelled: true }),
+            _ = cancel.cancelled() => return Ok(ShellOutput::blank(true)),
         };
         let timeout = timeout
             .unwrap_or(self.default_timeout)
@@ -72,24 +91,33 @@ impl Governor {
         let mut child = cmd.spawn()?;
         let tree = platform::attach(guard, &child)?;
 
+        let child_pid = child.id().unwrap_or(0);
         let mut out = child.stdout.take().unwrap();
         let mut err = child.stderr.take().unwrap();
         let read_out = async move { read_capped(&mut out).await };
         let read_err = async move { read_capped(&mut err).await };
         let io = async { tokio::join!(read_out, read_err, child.wait()) };
+        let over_limit = platform::watch_memory_limit(child_pid, self.memory_limit);
 
         tokio::select! {
             (o, e, status) = io => {
                 let status = status?;
-                Ok(ShellOutput { exit_code: status.code(), stdout: o, stderr: e, timed_out: false, cancelled: false })
+                Ok(ShellOutput { exit_code: status.code(), stdout: o, stderr: e, timed_out: false, cancelled: false, memory_exceeded: false })
             }
             _ = tokio::time::sleep(timeout) => {
                 tree.kill();
-                Ok(ShellOutput { exit_code: None, stdout: String::new(), stderr: format!("command timed out after {}s; process tree killed", timeout.as_secs()), timed_out: true, cancelled: false })
+                Ok(ShellOutput { exit_code: None, stdout: String::new(), stderr: format!("command timed out after {}s; process tree killed", timeout.as_secs()), timed_out: true, cancelled: false, memory_exceeded: false })
             }
             _ = cancel.cancelled() => {
                 tree.kill();
-                Ok(ShellOutput { exit_code: None, stdout: String::new(), stderr: "cancelled; process tree killed".into(), timed_out: false, cancelled: true })
+                Ok(ShellOutput { exit_code: None, stdout: String::new(), stderr: "cancelled; process tree killed".into(), timed_out: false, cancelled: true, memory_exceeded: false })
+            }
+            _ = over_limit => {
+                tree.kill();
+                let mut out = ShellOutput::blank(false);
+                out.stderr = format!("command exceeded the {} MiB memory limit; process tree killed", self.memory_limit / (1024 * 1024));
+                out.memory_exceeded = true;
+                Ok(out)
             }
         }
     }
@@ -186,6 +214,11 @@ mod platform {
         }
     }
 
+    /// Windows enforces the cap in the Job Object itself; nothing to poll.
+    pub async fn watch_memory_limit(_root_pid: u32, _limit: u64) {
+        std::future::pending::<()>().await
+    }
+
     pub fn attach(job: Option<Job>, child: &tokio::process::Child) -> anyhow::Result<Tree> {
         if let (Some(job), Some(handle)) = (&job, child.raw_handle()) {
             // The child is assigned right after spawn; a grandchild started in
@@ -222,31 +255,139 @@ mod platform {
         }
     }
 
-    pub fn prepare(cmd: &mut tokio::process::Command, memory_limit: u64) -> Option<()> {
+    pub fn prepare(cmd: &mut tokio::process::Command, _memory_limit: u64) -> Option<()> {
+        // No RLIMIT_AS: it caps reserved address space, not use, and stops
+        // the JVM/V8 from starting at all. Resident memory is supervised
+        // from watch_memory_limit instead.
         cmd.process_group(0);
-        let limit = memory_limit as libc::rlim_t;
-        unsafe {
-            cmd.pre_exec(move || {
-                let rl = libc::rlimit {
-                    rlim_cur: limit,
-                    rlim_max: limit,
-                };
-                // Best effort: RLIMIT_AS is per process, not per tree.
-                libc::setrlimit(libc::RLIMIT_AS, &rl);
-                Ok(())
-            });
-        }
         Some(())
     }
 
     pub fn attach(_: Option<()>, child: &tokio::process::Child) -> anyhow::Result<Tree> {
         Ok(Tree(child.id().map(|p| p as i32)))
     }
+
+    /// Resolves once the tree's resident memory passes `limit`. Linux walks
+    /// `/proc`; other Unixes have no `/proc`, so this never resolves there
+    /// and only the process-group kill bounds the tree.
+    pub async fn watch_memory_limit(root_pid: u32, limit: u64) {
+        #[cfg(target_os = "linux")]
+        {
+            loop {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if tree_rss_bytes(root_pid).is_some_and(|rss| limit > 0 && rss > limit) {
+                    return;
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (root_pid, limit);
+            std::future::pending::<()>().await
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn tree_rss_bytes(root: u32) -> Option<u64> {
+        use std::collections::{HashMap, HashSet, VecDeque};
+        // status lines: Name, PPid and VmRSS (kB) per process.
+        let mut entries: HashMap<u32, (u32, u64)> = HashMap::new();
+        for entry in std::fs::read_dir("/proc").ok()? {
+            let Ok(entry) = entry else { continue };
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let Ok(status) = std::fs::read_to_string(entry.path().join("status")) else {
+                continue;
+            };
+            let mut ppid = 0u32;
+            let mut rss_kib = 0u64;
+            for line in status.lines() {
+                let Some((key, value)) = line.split_once(':') else {
+                    continue;
+                };
+                let value = value.trim();
+                match key {
+                    "PPid" => ppid = value.parse().unwrap_or(0),
+                    "VmRSS" => {
+                        rss_kib = value
+                            .strip_suffix("kB")
+                            .and_then(|v| v.trim().parse().ok())
+                            .unwrap_or(0)
+                    }
+                    _ => {}
+                }
+            }
+            entries.insert(pid, (ppid, rss_kib * 1024));
+        }
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (pid, (ppid, _)) in &entries {
+            children.entry(*ppid).or_default().push(*pid);
+        }
+        let mut seen = HashSet::new();
+        let mut queue = VecDeque::from([root]);
+        let mut total = 0u64;
+        let mut any = false;
+        while let Some(pid) = queue.pop_front() {
+            if !seen.insert(pid) {
+                continue;
+            }
+            if let Some((_, rss)) = entries.get(&pid) {
+                total = total.saturating_add(*rss);
+                any = true;
+            }
+            if let Some(kids) = children.get(&pid) {
+                queue.extend(kids.iter().copied());
+            }
+        }
+        any.then_some(total)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A large virtual reservation with small resident use (the JVM shape)
+    /// must start and finish under the default cap; actually touching past
+    /// the cap is killed and reported.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn reserves_much_but_uses_little_under_the_cap() {
+        let cwd = std::env::current_dir().unwrap();
+        let tok = CancellationToken::new();
+        let g = Governor::new(2, 256 * 1024 * 1024, 30);
+
+        // Reserves 2 GiB of address space, touches one page, exits 0.
+        let reserve = "python3 -c 'import mmap; m = mmap.mmap(-1, 2 * 1024 * 1024 * 1024); m[0] = 1; print(\"reserved\")'";
+        let out = g.run(reserve, &cwd, None, &tok).await.unwrap();
+        if out.exit_code == Some(0) {
+            assert!(out.stdout.contains("reserved"), "stderr: {}", out.stderr);
+            assert!(!out.memory_exceeded);
+        } else if out.stderr.contains("No such file") {
+            // python3 unavailable in this environment; nothing to verify.
+            return;
+        } else {
+            panic!(
+                "reserve run failed: exit={:?} stderr={}",
+                out.exit_code, out.stderr
+            );
+        }
+
+        // Touches ~512 MiB of resident memory: past the 256 MiB cap.
+        let hog = "python3 -c 'x = bytearray(512 * 1024 * 1024); x[::4096] = b\"\\x01\" * (len(x) // 4096); print(len(x))'";
+        let out = g.run(hog, &cwd, None, &tok).await.unwrap();
+        assert!(
+            out.memory_exceeded,
+            "expected memory kill, got {:?}",
+            out.exit_code
+        );
+        assert!(
+            out.stderr.contains("memory limit"),
+            "stderr: {}",
+            out.stderr
+        );
+    }
 
     #[tokio::test]
     async fn runs_and_times_out() {

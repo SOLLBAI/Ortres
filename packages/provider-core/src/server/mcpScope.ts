@@ -1,4 +1,4 @@
-﻿// @effect-diagnostics nodeBuiltinImport:off -- Reads the marketplace state stored beside mcp.json.
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the marketplace state stored beside mcp.json.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -82,6 +82,45 @@ export async function readMarketplaceMcpInstallations(
     });
   }
   return installations;
+}
+
+/**
+ * Drops skill installations for one library folder slug from the state file, so a skill removed
+ * in Settings stops reading as Marketplace-installed. Best-effort: an unreadable state file is
+ * left alone rather than overwritten.
+ */
+export async function forgetMarketplaceSkillInstallation(
+  libraryDirectory: string,
+  slug: string,
+): Promise<void> {
+  const statePath = NodePath.join(libraryDirectory, MARKETPLACE_STATE_FILE_NAME);
+  let raw: string;
+  try {
+    raw = await NodeFSP.readFile(statePath, "utf8");
+  } catch {
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return;
+  }
+  if (!isRecord(parsed) || !isRecord(parsed.installations)) return;
+  const installations = { ...parsed.installations };
+  let changed = false;
+  for (const [key, stored] of Object.entries(installations)) {
+    if (!isRecord(stored)) continue;
+    const itemId = typeof stored.itemId === "string" ? stored.itemId : key;
+    if (!itemId.startsWith("skill:")) continue;
+    if (marketplaceServerName(itemId) !== slug) continue;
+    delete installations[key];
+    changed = true;
+  }
+  if (!changed) return;
+  await NodeFSP.writeFile(statePath, JSON.stringify({ ...parsed, installations }), "utf8").catch(
+    () => undefined,
+  );
 }
 
 /**
