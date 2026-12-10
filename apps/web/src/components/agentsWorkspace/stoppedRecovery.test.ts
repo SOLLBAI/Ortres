@@ -16,7 +16,7 @@ import {
   waitsForContinue,
 } from "./stoppedRecovery";
 import { interruptedMembers } from "./groupChat";
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup, WorkspaceTask } from "./types";
 
 const AT = "2026-01-01T10:00:00.000Z";
 const team: WorkspaceGroup = {
@@ -497,6 +497,52 @@ describe("a member the user stopped", () => {
       manager?: string;
     } | null;
     expect(note?.manager).toBe("Lead");
+  });
+
+  it("shows its task as stopped while it waits, and running again after Continue", () => {
+    const task: WorkspaceTask = {
+      id: "t1",
+      agentId: "three",
+      title: "Solve x^2 = 4",
+      status: "running",
+      progress: 0,
+      startedAt: AT,
+      finishedAt: null,
+      result: "",
+      assignedBy: "lead",
+    };
+    const base: AgentsWorkspaceState = {
+      ...stateWith({ stopRequested: true, handoffTaskId: "t1" }),
+      tasks: [task],
+    };
+    const held = holdInterruptedRequest(base, {
+      requestId: "req",
+      status: "interrupted",
+      workSoFar: "x = 2",
+      worktree: undefined,
+      at: AT,
+      newId: ids(),
+    });
+    // A held run's task is stopped, so the Tasks tab does not count it as active.
+    expect(held.tasks[0]).toMatchObject({
+      status: "stopped",
+      workSoFar: "x = 2",
+      finishedAt: AT,
+      result: "",
+    });
+
+    const continued = resumeStoppedRequest(held, {
+      requestId: "req",
+      step: { kind: "continue" },
+      status: "interrupted",
+      at: AT,
+      turnMessageId: "turn-2",
+      threadId: undefined,
+      byUser: true,
+      newId: ids(),
+    })!;
+    expect(continued.state.tasks[0]).toMatchObject({ status: "running", finishedAt: null });
+    expect(continued.state.tasks[0]?.workSoFar).toBeUndefined();
   });
 
   it("does not tell the manager when the app, not the user, cut the run short", () => {

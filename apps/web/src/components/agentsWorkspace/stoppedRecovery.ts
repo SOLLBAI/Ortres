@@ -245,6 +245,12 @@ export function resumeStoppedRequest(
     state: {
       ...state,
       agents: state.agents.map((candidate) => (candidate.id === agent.id ? movedAgent : candidate)),
+      // Continuing a held run puts its task back to running, so it counts as active again.
+      tasks: state.tasks.map((task) => {
+        if (task.id !== request.handoffTaskId || task.status !== "stopped") return task;
+        const { workSoFar: _work, ...withoutWork } = task;
+        return { ...withoutWork, status: "running" as const, finishedAt: null };
+      }),
       groupRequests: (state.groupRequests ?? []).map((candidate) =>
         candidate.id === request.id ? resumed : candidate,
       ),
@@ -432,8 +438,21 @@ export function holdInterruptedRequest(
       candidate.status === "running" &&
       candidate.interrupted !== undefined,
   );
+  // Its task shows as stopped while the run waits, so it is not counted as active work.
+  const tasks = state.tasks.map((task) =>
+    task.id === request.handoffTaskId && task.status === "running"
+      ? {
+          ...task,
+          status: "stopped" as const,
+          finishedAt: input.at,
+          result: "",
+          ...(input.workSoFar.trim() === "" ? {} : { workSoFar: input.workSoFar }),
+        }
+      : task,
+  );
   return {
     ...state,
+    tasks,
     agents:
       told === undefined
         ? state.agents

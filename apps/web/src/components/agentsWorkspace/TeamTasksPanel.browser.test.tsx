@@ -285,6 +285,44 @@ it("stores collapsed sections per team and ignores junk", () => {
   expect(readCollapsedSections(null, "team-a").size).toBe(0);
 });
 
+it("counts only running tasks as Active, not a run stopped for Continue", async () => {
+  const deputy = createAgent({ name: "1" });
+  const two = createAgent({ name: "2" });
+  const base = {
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: deputy.id,
+  } as const;
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[
+          { ...base, id: "t1", agentId: two.id, title: "Still running work", status: "running" },
+          {
+            ...base,
+            id: "t2",
+            agentId: two.id,
+            title: "Stopped work waiting for Continue",
+            status: "stopped",
+            workSoFar: "half done",
+          },
+        ]}
+        members={[deputy, two]}
+        deputyName="1"
+        onSendTask={vi.fn()}
+      />
+    </div>,
+  );
+
+  await expect.element(screen.getByRole("tab", { name: "Active 1" })).toBeVisible();
+  await expect.element(screen.getByRole("region", { name: "Stopped" })).toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
+  await expect.element(screen.getByText("Still running work")).toBeVisible();
+  await expect.element(screen.getByText("Stopped work waiting for Continue")).not.toBeInTheDocument();
+});
+
 it("has a Queue tab that lists waiting work in dispatch order and lets the user edit it", async () => {
   const deputy = createAgent({ name: "1" });
   const two = createAgent({ name: "2" });
