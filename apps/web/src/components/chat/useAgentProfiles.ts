@@ -1,4 +1,4 @@
-import type { AgentProfile, AgentProfileListResult, EnvironmentId } from "@t3tools/contracts";
+import type { AgentProfile, AgentProfileListResult, EnvironmentId } from "@ortres/contracts";
 import type { AsyncResult } from "effect/reactivity";
 
 import { useEnvironmentQuerySelector } from "../../state/query";

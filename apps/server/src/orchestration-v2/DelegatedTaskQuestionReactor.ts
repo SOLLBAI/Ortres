@@ -6,15 +6,15 @@ import {
   type OrchestrationV2Subagent,
   type RuntimeRequestId,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { reportLabel } from "@t3tools/provider-core/server/notification";
-import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { reportLabel } from "@ortres/provider-core/server/notification";
+import * as KeyedLock from "@ortres/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";

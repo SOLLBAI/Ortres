@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@ortres/contracts";
 import {
   formatLastInferenceRequestMeasures,
   formatLastRequestServer,
   inferenceServerSnapshotName,
   lastRequestObservations,
-} from "@t3tools/client-runtime/state/inference-presentation";
+} from "@ortres/client-runtime/state/inference-presentation";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { View } from "react-native";
 

@@ -1,13 +1,13 @@
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
+import { enabledEnvironmentIds } from "@ortres/client-runtime/state/connections";
 import {
   createEnvironmentShellAtoms,
   createEnvironmentShellSummaryAtom,
   createEnvironmentSnapshotAtom,
   EMPTY_SHELL_STATE,
   type EnvironmentShellState,
-} from "@t3tools/client-runtime/state/shell";
+} from "@ortres/client-runtime/state/shell";
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@ortres/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 

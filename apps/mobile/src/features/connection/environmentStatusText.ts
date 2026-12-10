@@ -5,13 +5,13 @@ import {
   connectionStatusText,
   type EnvironmentConnectionPhase,
   type EnvironmentConnectionPresentation,
-} from "@t3tools/client-runtime/connection";
+} from "@ortres/client-runtime/connection";
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
-} from "@t3tools/client-runtime/connection";
+} from "@ortres/client-runtime/connection";
 import * as Option from "effect/Option";
-import type { MarkedText } from "@t3tools/client-runtime/errors";
+import type { MarkedText } from "@ortres/client-runtime/errors";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 

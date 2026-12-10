@@ -1,4 +1,4 @@
-import { formatModelSlugName } from "@t3tools/shared/model";
+import { formatModelSlugName } from "@ortres/shared/model";
 
 import { getDisplayModelName, getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import type { AgentModelOption, ProviderOption } from "./agentForm";

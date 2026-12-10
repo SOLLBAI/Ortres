@@ -1,8 +1,8 @@
 # MCP tool use
 
-Replays small fake threads on Claude, Codex, Pi and OpenCode and checks how they use T3's MCP tools: delegation, PR linking, previews, scheduling, and more. Each case reproduces a real mistake an agent made in T3 Code.
+Replays small fake threads on Claude, Codex, Pi and OpenCode and checks how they use T3's MCP tools: delegation, PR linking, previews, scheduling, and more. Each case reproduces a real mistake an agent made in Ortres.
 
-The model sees what it sees in T3 Code. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine.
+The model sees what it sees in Ortres. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine.
 
 ## Run
 
@@ -304,7 +304,7 @@ Both arms see the same world. Shell mocks apply to either arm's commands, so an 
 
 Some cases are capability cases rather than mistake cases:
 
-- `cli-rate-limited-read` and `cli-auth-missing` assume T3 is signed in through the T3 Code for GitHub app, whose quota and token are separate from `gh`'s.
+- `cli-rate-limited-read` and `cli-auth-missing` assume T3 is signed in through the Ortres for GitHub app, whose quota and token are separate from `gh`'s.
 - The git.cafe cases come in two forms. The plain ones say nothing about the forge. The `-instructed` ones put "use cafe" in the project instructions, as a maintained AGENTS.md would.
 
 ### Results
@@ -357,7 +357,7 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 
 `templates/` holds one trimmed capture per harness. Refresh them when a harness changes its prompt or native tools. For Codex and OpenCode on a linked server, run `capture-local.ts` (see [Local harnesses](#local-harnesses)); for the rest:
 
-1. Capture one T3 Code turn through CLIProxyAPI, with T3's MCP server connected. For Pi, record the chat completion request Pi sends to an OpenAI-compatible server with T3's bridge loaded (`pi -p` with `--no-skills` in an empty folder works), keep its system message, native tools and `reasoning_effort` under `request.provider_native`, and replace home paths and the working directory with `/home/user`.
+1. Capture one Ortres turn through CLIProxyAPI, with T3's MCP server connected. For Pi, record the chat completion request Pi sends to an OpenAI-compatible server with T3's bridge loaded (`pi -p` with `--no-skills` in an empty folder works), keep its system message, native tools and `reasoning_effort` under `request.provider_native`, and replace home paths and the working directory with `/home/user`.
 2. For Claude and Codex, from `evals/`, run `pnpm mcp-tool-use:trim-capture <claude|codex> <capture.json> mcp-tool-use/templates/<claude|codex>.json.gz`. It keeps only what `run.ts` reads, and removes user instructions, the user's own skills and agents, account ids, and home paths.
 3. Read the output for user data before you commit it: `zcat <file> | less`.
 4. Run the full eval on the old and new templates, and compare.

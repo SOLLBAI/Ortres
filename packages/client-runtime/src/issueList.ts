@@ -8,7 +8,7 @@ import type {
   IssueScopeRef,
   IssueTrackerSummary,
   SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 import { issueListIdentityKey, mergeIssueListPage } from "./state/issues.ts";
 export { mergeIssueListDelta } from "./state/issues.ts";

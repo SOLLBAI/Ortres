@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, InferenceUsageRow, InferenceUsageWindow } from "@t3tools/contracts";
+import type { EnvironmentId, InferenceUsageRow, InferenceUsageWindow } from "@ortres/contracts";
 import {
   INFERENCE_PURPOSE_LABELS,
   LOCAL_COMPUTE_FOOTNOTE,
@@ -11,8 +11,8 @@ import {
   localComputeCachedShare,
   sumLocalCompute,
   type LocalComputeGroup,
-} from "@t3tools/client-runtime/state/inference-presentation";
-import { formatCount, formatTokens } from "@t3tools/shared/usageFormat";
+} from "@ortres/client-runtime/state/inference-presentation";
+import { formatCount, formatTokens } from "@ortres/shared/usageFormat";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useState } from "react";
 import { View } from "react-native";
