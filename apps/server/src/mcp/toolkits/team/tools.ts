@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, ProjectId, TrimmedNonEmptyString } from "@ortres/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 

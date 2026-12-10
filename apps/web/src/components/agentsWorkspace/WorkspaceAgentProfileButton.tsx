@@ -2,8 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+} from "@ortres/client-runtime/state/runtime";
+import type { EnvironmentId } from "@ortres/contracts";
 import { useGT, useMessages } from "gt-react";
 import { UserRoundCogIcon } from "lucide-react";
 import { useState } from "react";

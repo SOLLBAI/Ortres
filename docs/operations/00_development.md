@@ -63,7 +63,7 @@ vp run start:desktop   # runs Electron on the build, with no Vite and no DevTool
 
 - Run `vp run build:desktop` again after you pull or change code. Nothing rebuilds on its own in this mode.
 - The built app counts as production, so it uses the same profile as an installed Ortres (`~/.t3/userdata`). Quit the installed app first. To keep a separate profile, set `T3CODE_HOME=<dir>` and the app uses `<dir>/userdata`.
-- If Electron does not start after an install that skipped scripts, run `vp run --filter @t3tools/desktop ensure:electron`.
+- If Electron does not start after an install that skipped scripts, run `vp run --filter @ortres/desktop ensure:electron`.
 - To get an installer instead, see [Desktop artifacts](#desktop-artifacts).
 
 ### Many agent sessions

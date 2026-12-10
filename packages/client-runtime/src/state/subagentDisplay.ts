@@ -4,9 +4,9 @@ import type {
   OrchestrationV2ThreadShell,
   OrchestrationProjectShell,
   ServerProvider,
-} from "@t3tools/contracts";
-import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { fileDisplayName } from "@t3tools/shared/path";
+} from "@ortres/contracts";
+import { formatModelSlugName, resolveSelectableModel } from "@ortres/shared/model";
+import { fileDisplayName } from "@ortres/shared/path";
 import { resolveModelShortName } from "../providerClients.ts";
 import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 import { mFallback, msg } from "gt-i18n";

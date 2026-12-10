@@ -5,8 +5,8 @@ import {
   pullRequestAgentThread,
   pullRequestAgentThreadActions,
 } from "./pullRequestAgentTasks";
-import { IsoDateTime, ProjectId, ThreadId } from "@t3tools/contracts";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { IsoDateTime, ProjectId, ThreadId } from "@ortres/contracts";
+import { sourceControlClients } from "@ortres/client-runtime/source-control-clients";
 
 const GITHUB = sourceControlClients.get("github").changeRequest;
 

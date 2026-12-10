@@ -1,5 +1,5 @@
-import type { DesktopAppleSpeechResult } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { DesktopAppleSpeechResult } from "@ortres/contracts";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -70,7 +70,7 @@ export class AppleSpeech extends Context.Service<
       pcm: Uint8Array,
     ) => Effect.Effect<DesktopAppleSpeechResult>;
   }
->()("@t3tools/desktop/speech/AppleSpeech") {}
+>()("@ortres/desktop/speech/AppleSpeech") {}
 
 const unavailable: DesktopAppleSpeechResult = { ok: false, code: "unavailable" };
 const failed: DesktopAppleSpeechResult = { ok: false, code: "failed" };

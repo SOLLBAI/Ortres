@@ -9,7 +9,7 @@ import {
   TaskStatusInput,
   TaskUpdateActionInput,
   OrchestratorMcpFailure,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { Tool, Toolkit } from "effect/ai";
 import * as Struct from "effect/Struct";
 

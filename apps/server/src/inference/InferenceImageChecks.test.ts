@@ -1,5 +1,5 @@
-import { InferenceServerId, type InferenceServerSnapshot } from "@t3tools/contracts";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { InferenceServerId, type InferenceServerSnapshot } from "@ortres/contracts";
+import * as SecretResolver from "@ortres/secret-provider-core/server/SecretResolver";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

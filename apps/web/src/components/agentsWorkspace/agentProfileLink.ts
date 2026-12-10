@@ -5,7 +5,7 @@ import {
   type AgentProfile,
   type AgentProfileFields,
   ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Schema from "effect/Schema";
 
 import type { WorkspaceAgent } from "./types";

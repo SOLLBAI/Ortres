@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import type { AgentSessionScanResult, EnvironmentId } from "@t3tools/contracts";
+import type { AgentSessionScanResult, EnvironmentId } from "@ortres/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "gt-react";
 import { useContext } from "react";

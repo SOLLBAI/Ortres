@@ -1,7 +1,7 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { sourceControlClients } from "@ortres/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
-import { resolvePullRequestAuthorFilter } from "@t3tools/contracts";
+import { resolvePullRequestAuthorFilter } from "@ortres/contracts";
 import type {
   EnvironmentId,
   PullRequestListEntry,
@@ -20,13 +20,13 @@ import type {
   PullRequestState,
   PullRequestSummary,
   ListPollMetadata,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
-import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
-import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { isStalePullRequestReply } from "@ortres/client-runtime/pull-request-reply";
+import { toSortableTimestamp } from "@ortres/client-runtime/state/thread-sort";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
-export { mergePullRequestListDelta } from "@t3tools/client-runtime/state/pull-requests";
+export { mergePullRequestListDelta } from "@ortres/client-runtime/state/pull-requests";
 
 export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
   readonly environmentId: EnvironmentId;

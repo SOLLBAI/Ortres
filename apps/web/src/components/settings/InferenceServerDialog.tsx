@@ -1,4 +1,4 @@
-import type { EnvironmentId, InferenceServerConfig, InferenceServerId } from "@t3tools/contracts";
+import type { EnvironmentId, InferenceServerConfig, InferenceServerId } from "@ortres/contracts";
 import * as Result from "effect/Result";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
@@ -25,7 +25,7 @@ import {
   inferenceServerFromDraft,
   type InferenceServerDraft,
 } from "./InferenceSettings.logic";
-import { inferenceServerDisplayName } from "@t3tools/client-runtime/state/inference-presentation";
+import { inferenceServerDisplayName } from "@ortres/client-runtime/state/inference-presentation";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 
 function FieldError({

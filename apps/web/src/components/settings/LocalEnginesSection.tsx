@@ -6,7 +6,7 @@ import type {
   LocalEnginesListResult,
   LocalEngineStatus,
   LocalHostHardware,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Plural, T, useGT, Var } from "gt-react";
 import {

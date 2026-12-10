@@ -4,7 +4,7 @@ import type {
   ModelSelection,
   ProviderInteractionMode,
   RuntimeMode,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 export function selectableAgentProfiles(
   profiles: ReadonlyArray<AgentProfile> | null,
