@@ -12,11 +12,11 @@ import * as Semaphore from "effect/Semaphore";
 import * as NodePath from "node:path";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
-import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
-import type { SourceControlProviderContext } from "@t3tools/source-control-core/server/SourceControlProvider";
+import { decodeJsonResult } from "@ortres/shared/schemaJson";
+import * as HostProcess from "@ortres/shared/HostProcess";
+import * as SourceControlHost from "@ortres/source-control-core/server/SourceControlHost";
+import { collectUint8StreamText } from "@ortres/provider-core/server/collectStreamText";
+import type { SourceControlProviderContext } from "@ortres/source-control-core/server/SourceControlProvider";
 
 // A Gitea list page can hold 50 pull request bodies; CLI output is otherwise capped at 1 MB.
 const API_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -180,7 +180,7 @@ export class ForgejoCli extends Context.Service<
       input: ForgejoApiInput,
     ) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, ForgejoCliError>;
   }
->()("@t3tools/source-control-forgejo/server/ForgejoCli") {}
+>()("@ortres/source-control-forgejo/server/ForgejoCli") {}
 
 export function parseForgejoRemote(value: string) {
   if (/^(?:https?|ssh):\/\//i.test(value)) {

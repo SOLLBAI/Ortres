@@ -4,10 +4,10 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ThreadId } from "@t3tools/contracts";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeAsyncRotatingFileSink } from "@t3tools/shared/logging";
-import { errorTag } from "@t3tools/shared/errorTag";
+import type { ThreadId } from "@ortres/contracts";
+import type * as ProviderEventLoggers from "@ortres/provider-core/server/ProviderEventLoggers";
+import { makeAsyncRotatingFileSink } from "@ortres/shared/logging";
+import { errorTag } from "@ortres/shared/errorTag";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

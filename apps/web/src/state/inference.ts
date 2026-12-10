@@ -1,5 +1,5 @@
-import { createInferenceAtoms } from "@t3tools/client-runtime/state/inference";
-import { makeLocalUsageModelsAtom } from "@t3tools/client-runtime/state/provider-instance-display";
+import { createInferenceAtoms } from "@ortres/client-runtime/state/inference";
+import { makeLocalUsageModelsAtom } from "@ortres/client-runtime/state/provider-instance-display";
 
 import { serverEnvironment } from "./server";
 

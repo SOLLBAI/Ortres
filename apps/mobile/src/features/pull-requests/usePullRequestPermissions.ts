@@ -3,9 +3,9 @@ import {
   canEditPullRequestChangeRequest,
   canEditPullRequestComment,
   canEditPullRequestMaintainerEdits,
-} from "@t3tools/client-runtime/pull-request-editing";
-import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
-import type { PullRequestComment, PullRequestDetail } from "@t3tools/contracts";
+} from "@ortres/client-runtime/pull-request-editing";
+import { canReactPullRequestComment } from "@ortres/client-runtime/pull-request-reactions";
+import type { PullRequestComment, PullRequestDetail } from "@ortres/contracts";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { composerPullRequests } from "../../state/pull-requests";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";

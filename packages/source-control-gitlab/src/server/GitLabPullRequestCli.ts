@@ -1,9 +1,9 @@
-import { removeAgentCredits } from "@t3tools/source-control-core/server/mergeMessage";
-import { isCommitSha } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { removeAgentCredits } from "@ortres/source-control-core/server/mergeMessage";
+import { isCommitSha } from "@ortres/source-control-core/server/pullRequestUtils";
 import {
   diffFileSection,
   truncateLongDiffLines,
-} from "@t3tools/source-control-core/server/diffFileRevisions";
+} from "@ortres/source-control-core/server/diffFileRevisions";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -12,8 +12,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { resolvePullRequestAuthorFilter, VcsProcessExitError } from "@t3tools/contracts";
-import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { resolvePullRequestAuthorFilter, VcsProcessExitError } from "@ortres/contracts";
+import { quoteGitPatchPath } from "@ortres/shared/gitPatchPath";
 import type {
   PullRequestAction,
   PullRequestActor,
@@ -37,7 +37,7 @@ import type {
   PullRequestConversationThread,
   PullRequestReviewVerdict,
   PullRequestReviewerCandidateList,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 
 import * as GitLabCli from "./GitLabCli.ts";
 import {
@@ -99,7 +99,7 @@ import type {
   ProviderChangeRequestWatchFingerprint,
   ProviderFileStats,
   ProviderListCursor,
-} from "@t3tools/source-control-core/server/PullRequestProvider";
+} from "@ortres/source-control-core/server/PullRequestProvider";
 
 export class GitLabMergeRequestReadError extends Schema.TaggedError<GitLabMergeRequestReadError>()(
   "GitLabMergeRequestReadError",
@@ -692,7 +692,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly reacted: boolean;
     }) => Effect.Effect<void, GitLabPullRequestCliError>;
   }
->()("@t3tools/source-control-gitlab/server/GitLabPullRequestCli") {}
+>()("@ortres/source-control-gitlab/server/GitLabPullRequestCli") {}
 
 function projectPath(repository: string): string {
   return encodeURIComponent(repository.trim());

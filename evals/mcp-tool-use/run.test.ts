@@ -12,8 +12,8 @@ import {
   EnvironmentId,
   PreviewAutomationUnavailableError,
   ThreadId,
-} from "@t3tools/contracts";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+} from "@ortres/contracts";
+import { projectComposerContextForProvider } from "@ortres/shared/composerContextReferences";
 
 import {
   answerToolCall,

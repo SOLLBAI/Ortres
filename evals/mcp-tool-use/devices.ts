@@ -18,8 +18,8 @@ import {
   LOCAL_DEVICE_HOST_LABEL,
   ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+} from "@ortres/contracts";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -537,7 +537,7 @@ const decodeDeviceError = Schema.decodeUnknownOption(DeviceError);
 export const deviceFailure = (mock: unknown) => Option.getOrUndefined(decodeDeviceError(mock));
 
 const Injected = Context.Reference<DeviceError | undefined>(
-  "@t3tools/evals/mcp-tool-use/devices/Injected",
+  "@ortres/evals/mcp-tool-use/devices/Injected",
   { defaultValue: () => undefined },
 );
 const failing = <A, R>(effect: Effect.Effect<A, DeviceError, R>) =>

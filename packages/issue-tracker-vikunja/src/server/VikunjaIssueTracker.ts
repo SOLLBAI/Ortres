@@ -15,13 +15,13 @@ import {
   type IssueState,
   type IssueViewerPermissions,
   type StandaloneIssueTrackerDescriptor,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import {
   IssueTrackerError,
   type IssueInvolvementFilter,
   type StandaloneIssueTrackerApi,
   type TrackerIssueSummary,
-} from "@t3tools/source-control-core/server/IssueTracker";
+} from "@ortres/source-control-core/server/IssueTracker";
 
 import {
   normalizeVikunjaBaseUrl,

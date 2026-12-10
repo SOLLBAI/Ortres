@@ -1,4 +1,4 @@
-import type { Task, TaskStatus } from "@t3tools/contracts";
+import type { Task, TaskStatus } from "@ortres/contracts";
 
 const BOARD_PLACE = {
   todo: "open",

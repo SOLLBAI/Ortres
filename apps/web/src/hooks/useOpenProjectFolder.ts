@@ -1,8 +1,8 @@
 import {
   canCreateProjectInEnvironment,
   getAddProjectInitialQuery,
-} from "@t3tools/client-runtime/operations/projects";
-import type { EnvironmentId } from "@t3tools/contracts";
+} from "@ortres/client-runtime/operations/projects";
+import type { EnvironmentId } from "@ortres/contracts";
 import { useGT } from "gt-react";
 
 import { getEnvironmentBrowsePlatform } from "../components/CommandPalette.logic";

@@ -6,12 +6,12 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import {
   collectLocalUsageModels,
   isLocalUsageModel,
   type ModelTotals,
-} from "@t3tools/shared/usageMerge";
+} from "@ortres/shared/usageMerge";
 import { Atom } from "effect/reactivity";
 
 function humanizeSlug(slug: string): string {

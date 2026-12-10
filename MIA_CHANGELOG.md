@@ -21,7 +21,7 @@ the official T3 Code mobile app keeps working against this fork's server.
   members in a row. `team_handoff` now refuses work another member is running (same text, or the
   same issue number named first), or the same work twice in one call, and says who has it. The
   team chat refuses the same for hand-offs written as a tasks block, and the queue refuses to add
-  or hand out work a member already runs. Helper: `sameTeamWork` in `@t3tools/shared/teamWork`.
+  or hand out work a member already runs. Helper: `sameTeamWork` in `@ortres/shared/teamWork`.
 - **The manager's wake says who does what**: "Still working on: @member: task" for every member
   it waits on, and each queued task names who it waits for and whether that work is already
   being done.
@@ -44,7 +44,7 @@ the official T3 Code mobile app keeps working against this fork's server.
   name changed). "M3 Plugins" became "Ortres Plugins".
 - **The suffix follows the release channel**: stable builds are plain "Ortres", nightly/preview
   builds are "Ortres (Beta)", development builds "Ortres (Dev)". The stable stage label is now
-  `Stable` instead of `Beta`; `formatProductDisplayName` in `@t3tools/shared/productName` maps a
+  `Stable` instead of `Beta`; `formatProductDisplayName` in `@ortres/shared/productName` maps a
   stage to its display name for desktop and web. Mobile shows no badge on store builds.
 - **Nothing moves on disk**: userData directories, `~/.t3`, the `t3` CLI, `t3code://` and the app
   ids keep their names. The uninstaller also removes folders named after Ortres, and the Windows
@@ -219,7 +219,7 @@ Fixed runtime and typecheck bugs on `main`:
 
 ## 2026-11-24: Add Oh My Pi (OMP) provider
 
-- **New `@t3tools/provider-omp` package**: first-class OMP (`omp --mode rpc`) provider reusing `@t3tools/provider-pi`'s JSONL RPC adapter and status/text-generation/usage engine with OMP defaults (`driver: "omp"`, `binaryPath: "omp"`, `~/.omp/agent/sessions` usage transcripts, `DO_NOT_TRACK=1`, zero trackers).
+- **New `@ortres/provider-omp` package**: first-class OMP (`omp --mode rpc`) provider reusing `@ortres/provider-pi`'s JSONL RPC adapter and status/text-generation/usage engine with OMP defaults (`driver: "omp"`, `binaryPath: "omp"`, `~/.omp/agent/sessions` usage transcripts, `DO_NOT_TRACK=1`, zero trackers).
 - **Auto-detection & multi-surface wiring**: auto-enables `omp` when `omp` is on `PATH`, added to `packages/contracts`, `packages/client-runtime`, `apps/server`, `apps/web`, and `apps/mobile` (model picker, local model setup, custom model editor, and usage dashboard).
 
 ## 2026-11-24: LLM Gateway text generator

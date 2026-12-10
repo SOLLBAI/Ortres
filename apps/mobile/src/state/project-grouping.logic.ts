@@ -1,5 +1,5 @@
-import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
+import type { ProjectGroupingSettings } from "@ortres/client-runtime/state/project-grouping";
+import type { SidebarProjectGroupingMode } from "@ortres/contracts";
 
 import type { Preferences } from "../persistence/mobile-preferences";
 

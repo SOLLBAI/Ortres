@@ -6,8 +6,8 @@ import {
   LoaderCircleIcon,
   SquareIcon,
 } from "lucide-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@ortres/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@ortres/contracts";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";

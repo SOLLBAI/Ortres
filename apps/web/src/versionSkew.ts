@@ -3,9 +3,9 @@ import type {
   ServerConfig,
   ServerInstallation,
   ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
-import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+} from "@ortres/contracts";
+import type { ServerUpdateState } from "@ortres/client-runtime/state/server";
+import { compareSemverVersions, parseSemver } from "@ortres/shared/semver";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 

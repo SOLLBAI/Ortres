@@ -4,8 +4,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-} from "@t3tools/contracts";
-import { createModelCapabilities } from "@t3tools/shared/model";
+} from "@ortres/contracts";
+import { createModelCapabilities } from "@ortres/shared/model";
 import { assert, it } from "@effect/vitest";
 
 import {

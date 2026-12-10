@@ -103,7 +103,7 @@ export class ElectronDialog extends Context.Service<
     ) => Effect.Effect<Electron.MessageBoxReturnValue, ElectronDialogShowMessageBoxError>;
     readonly showErrorBox: (title: string, content: string) => Effect.Effect<void>;
   }
->()("@t3tools/desktop/electron/ElectronDialog") {}
+>()("@ortres/desktop/electron/ElectronDialog") {}
 
 /**
  * One native dialog at a time. A second open while one is in flight would stack a second

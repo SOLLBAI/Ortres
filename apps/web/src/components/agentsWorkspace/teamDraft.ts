@@ -1,7 +1,7 @@
 import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { msg } from "gt-react";
 
-import { layoutWorkflowNodes } from "@t3tools/shared/teamWorkflow";
+import { layoutWorkflowNodes } from "@ortres/shared/teamWorkflow";
 
 import { m } from "~/i18n/messages";
 import {

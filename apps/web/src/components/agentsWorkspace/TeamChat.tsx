@@ -2,11 +2,11 @@ import {
   type EnvironmentId,
   type ProviderDriverKind,
   type ServerProvider,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
-} from "@t3tools/client-runtime/providerSkills";
+} from "@ortres/client-runtime/providerSkills";
 import { T, useGT } from "gt-react";
 import {
   ArrowDownIcon,

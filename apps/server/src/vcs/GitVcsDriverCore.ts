@@ -36,13 +36,13 @@ import {
   type ReviewDiffPreviewSource,
   trimAsciiWhitespace,
   type VcsRef,
-} from "@t3tools/contracts";
-import { dedupeRemoteBranchesWithLocalMatches } from "@t3tools/shared/git";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
-import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shell";
-import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
-import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
+} from "@ortres/contracts";
+import { dedupeRemoteBranchesWithLocalMatches } from "@ortres/shared/git";
+import * as HostProcess from "@ortres/shared/HostProcess";
+import { decodeJsonResult } from "@ortres/shared/schemaJson";
+import { resolveSpawnCommand, runsGitWithoutConsole } from "@ortres/shared/shell";
+import { parseT3ProjectFile } from "@ortres/shared/t3ProjectFile";
+import { resolveProjectFileBackedSetting } from "@ortres/shared/projectSettings";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
