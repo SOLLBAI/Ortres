@@ -23,6 +23,12 @@ const HOST_CODE_WRITE_PATHS = new Set([
 const requiredScopeFor = (pathname: string) =>
   HOST_CODE_WRITE_PATHS.has(pathname) ? AuthTerminalOperateScope : AuthOrchestrationReadScope;
 
+// Plugin iframes run on an opaque origin (no allow-same-origin), so their
+// subresource requests carry no session cookie. Only read-only files of an
+// already-installed plugin are public; every management path still authenticates.
+const isPublicPluginPath = (pathname: string) =>
+  pathname === "/api/m3-plugins/sdk.js" || pathname.startsWith("/api/m3-plugins/static/");
+
 /**
  * Thin Effect HttpRouter bridge to the standalone `m3/plugin-host` server.
  * Kept in its own file so upstream `apps/server/src/server.ts` only needs one line.
@@ -40,7 +46,9 @@ export const routeLayer = Layer.unwrap(
         onNone: () => "",
         onSome: (value) => value.pathname,
       });
-      yield* authenticateMediaRequestWith(serverAuth, request, requiredScopeFor(pathname));
+      if (!isPublicPluginPath(pathname)) {
+        yield* authenticateMediaRequestWith(serverAuth, request, requiredScopeFor(pathname));
+      }
       const hasBody = request.method !== "GET" && request.method !== "HEAD";
       const rawBytes = hasBody
         ? new Uint8Array(

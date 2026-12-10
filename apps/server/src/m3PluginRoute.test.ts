@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- tests create temporary plugin fixtures on disk.
 import {
   AuthOrchestrationReadScope,
   AuthSessionId,
@@ -32,8 +33,12 @@ const makeAuthLayer = (scopes: ReadonlyArray<AuthEnvironmentScope>, missingCrede
 const makeFixture = async (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   missingCredential = false,
+  existingBaseDir?: string,
 ) => {
-  const baseDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-m3-plugin-route-"));
+  const ownsBaseDir = existingBaseDir === undefined;
+  const baseDir =
+    existingBaseDir ??
+    (await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-m3-plugin-route-")));
   const configLayer = Layer.succeed(ServerConfig.ServerConfig, {
     baseDir,
   } as ServerConfig.ServerConfig["Service"]);
@@ -49,7 +54,7 @@ const makeFixture = async (
     handler,
     dispose: async () => {
       await dispose();
-      await NodeFSP.rm(baseDir, { recursive: true, force: true });
+      if (ownsBaseDir) await NodeFSP.rm(baseDir, { recursive: true, force: true });
     },
   };
 };
@@ -79,22 +84,27 @@ const installRequest = (source: string) =>
   });
 
 describe("m3 plugin route", () => {
-  it("rejects list, install and static requests without a session", async () => {
+  it("serves the SDK and static files without a session but keeps management paths closed", async () => {
     const fixture = await makeFixture([], true);
     const source = await makePluginSource(fixture.baseDir);
     try {
-      const responses = await Promise.all([
+      const [list, install, sdk, staticAsset] = await Promise.all([
         fixture.handler(new Request("http://t3.test/api/m3-plugins")),
         fixture.handler(installRequest(source)),
+        fixture.handler(new Request("http://t3.test/api/m3-plugins/sdk.js")),
         fixture.handler(new Request("http://t3.test/api/m3-plugins/static/demo-plugin/")),
       ]);
-      expect(responses.map((response) => response.status)).toEqual([401, 401, 401]);
+      expect([list.status, install.status]).toEqual([401, 401]);
+      expect(sdk.status).toBe(200);
+      expect(sdk.headers.get("content-type")).toContain("javascript");
+      // Public read-only path, but no plugin is installed for this credential-less session.
+      expect(staticAsset.status).toBe(404);
     } finally {
       await fixture.dispose();
     }
   });
 
-  it("rejects reads without read scope and host-code writes without terminal scope", async () => {
+  it("rejects management reads without read scope and host-code writes without terminal scope", async () => {
     const noScopes = await makeFixture([]);
     const readOnly = await makeFixture([AuthOrchestrationReadScope]);
     const source = NodePath.join(readOnly.baseDir, "source");
@@ -103,7 +113,11 @@ describe("m3 plugin route", () => {
         403,
       );
       expect(
-        (await noScopes.handler(new Request("http://t3.test/api/m3-plugins/static/x/"))).status,
+        (
+          await noScopes.handler(
+            new Request("http://t3.test/api/m3-plugins/sidecar/demo-plugin/health"),
+          )
+        ).status,
       ).toBe(403);
       expect((await readOnly.handler(installRequest(source))).status).toBe(403);
       expect((await readOnly.handler(new Request("http://t3.test/api/m3-plugins"))).status).toBe(
@@ -115,10 +129,12 @@ describe("m3 plugin route", () => {
     }
   });
 
-  it("lists, installs and serves static content for a session with both scopes", async () => {
+  it("serves an installed plugin's static files and SDK without a session, and blocks traversal", async () => {
     const scopes = [AuthOrchestrationReadScope, AuthTerminalOperateScope];
     const fixture = await makeFixture(scopes);
     const source = await makePluginSource(fixture.baseDir);
+    await NodeFSP.writeFile(NodePath.join(fixture.baseDir, "outside.txt"), "secret");
+    let anonymous: Awaited<ReturnType<typeof makeFixture>> | undefined;
     try {
       const installed = await fixture.handler(installRequest(source));
       expect(installed.status).toBe(200);
@@ -127,7 +143,9 @@ describe("m3 plugin route", () => {
       const listed = await fixture.handler(new Request("http://t3.test/api/m3-plugins"));
       expect(listed.status).toBe(200);
       expect(await listed.json()).toMatchObject({
-        plugins: [expect.objectContaining({ manifest: expect.objectContaining({ id: "demo-plugin" }) })],
+        plugins: [
+          expect.objectContaining({ manifest: expect.objectContaining({ id: "demo-plugin" }) }),
+        ],
       });
 
       const asset = await fixture.handler(
@@ -135,7 +153,29 @@ describe("m3 plugin route", () => {
       );
       expect(asset.status).toBe(200);
       expect(await asset.text()).toBe("<h1>demo</h1>");
+
+      // A session with no credential can read the installed plugin and its SDK.
+      anonymous = await makeFixture([], true, fixture.baseDir);
+      const [anonymousAsset, anonymousSdk, traversal, absolute] = await Promise.all([
+        anonymous.handler(
+          new Request("http://t3.test/api/m3-plugins/static/demo-plugin/index.html"),
+        ),
+        anonymous.handler(new Request("http://t3.test/api/m3-plugins/sdk.js")),
+        anonymous.handler(
+          new Request("http://t3.test/api/m3-plugins/static/demo-plugin/..%2F..%2Foutside.txt"),
+        ),
+        anonymous.handler(
+          new Request("http://t3.test/api/m3-plugins/static/demo-plugin/%2Fetc%2Fpasswd"),
+        ),
+      ]);
+      expect(anonymousAsset.status).toBe(200);
+      expect(await anonymousAsset.text()).toBe("<h1>demo</h1>");
+      expect(anonymousSdk.status).toBe(200);
+      expect(traversal.status).toBe(404);
+      expect(await traversal.text()).not.toContain("secret");
+      expect(absolute.status).toBe(404);
     } finally {
+      await anonymous?.dispose();
       await fixture.dispose();
     }
   });
