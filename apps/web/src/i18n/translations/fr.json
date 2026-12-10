@@ -14019,5 +14019,6 @@
   "79374d24757f474c": "Les {count} membres de cette équipe pourront exécuter des commandes et modifier des fichiers sans demander.",
   "7e8b854727e3ce9d": "Accès de l’équipe : {mode}",
   "c73401b90853ed1e": "Accès pour tous les membres de cette équipe",
-  "89383b601ccc49a3": "Un membre en cours de travail change après son tour actuel."
+  "89383b601ccc49a3": "Un membre en cours de travail change après son tour actuel.",
+  "a5577935a220cbc9": "Un appel {tool} était trop volumineux pour être lu, la file n’a donc pas changé. Mettez moins de tâches par appel."
 }

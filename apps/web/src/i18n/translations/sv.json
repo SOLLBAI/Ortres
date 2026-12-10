@@ -14027,5 +14027,6 @@
   "79374d24757f474c": "Alla {count} medlemmar i teamet kan köra kommandon och redigera filer utan att fråga.",
   "7e8b854727e3ce9d": "Teamåtkomst: {mode}",
   "c73401b90853ed1e": "Åtkomst för alla medlemmar i teamet",
-  "89383b601ccc49a3": "En medlem som arbetar byter efter sin pågående tur."
+  "89383b601ccc49a3": "En medlem som arbetar byter efter sin pågående tur.",
+  "a5577935a220cbc9": "Ett {tool}-anrop var för stort att läsa, så kön ändrades inte. Köa färre uppgifter per anrop."
 }

@@ -14019,5 +14019,6 @@
   "79374d24757f474c": "Alle {count} Mitglieder dieses Teams können ohne Nachfrage Befehle ausführen und Dateien bearbeiten.",
   "7e8b854727e3ce9d": "Teamzugriff: {mode}",
   "c73401b90853ed1e": "Zugriff für alle Mitglieder dieses Teams",
-  "89383b601ccc49a3": "Ein Mitglied, das gerade arbeitet, wechselt nach seinem aktuellen Zug."
+  "89383b601ccc49a3": "Ein Mitglied, das gerade arbeitet, wechselt nach seinem aktuellen Zug.",
+  "a5577935a220cbc9": "Ein {tool}-Aufruf war zu groß zum Lesen, daher wurde die Warteschlange nicht geändert. Weniger Aufgaben pro Aufruf einreihen."
 }

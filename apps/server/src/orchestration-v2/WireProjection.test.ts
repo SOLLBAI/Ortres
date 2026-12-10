@@ -186,6 +186,26 @@ describe("orchestration V2 wire projection", () => {
     });
   });
 
+  it("sends a large team queue or hand-off input whole, since the team chat acts on it (#727)", () => {
+    const tasks = Array.from({ length: 26 }, (_, index) => ({
+      key: `issue-${671 + index}`,
+      task: `GitHub issue #${671 + index} ` + "x".repeat(800),
+    }));
+    for (const toolName of [
+      "t3-code_team_queue_add",
+      "mcp__t3-code__team_handoff",
+      "t3-code.team_queue_edit",
+    ]) {
+      const item = { ...base, toolName, input: { tasks } };
+      expect(JSON.stringify(item.input).length).toBeGreaterThan(16_384);
+      const projected = projectTurnItemForWire(item);
+      expect(projected.type === "dynamic_tool" ? projected.input : null).toEqual({ tasks });
+    }
+    // Other tools keep the summary.
+    const other = projectTurnItemForWire({ ...base, input: { tasks } });
+    expect(other.type === "dynamic_tool" ? other.input : null).toMatchObject({ truncated: true });
+  });
+
   it("truncates detail at a UTF-8 boundary without changing the source", () => {
     const marker = "\n… output truncated for transport";
     const prefixBytes = 32_768 - Buffer.byteLength(marker);

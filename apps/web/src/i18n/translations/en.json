@@ -14028,5 +14028,6 @@
   "79374d24757f474c": "All {count} members of this team can run commands and edit files without asking.",
   "7e8b854727e3ce9d": "Team access: {mode}",
   "c73401b90853ed1e": "Access for every member of this team",
-  "89383b601ccc49a3": "A member that is working switches after its current turn."
+  "89383b601ccc49a3": "A member that is working switches after its current turn.",
+  "a5577935a220cbc9": "A {tool} call was too large to read, so the queue did not change. Queue fewer tasks per call."
 }
