@@ -56,6 +56,12 @@ const isWaiting = (task: WorkspaceTask) => task.status === "queued";
 const isActive = (task: WorkspaceTask) => task.status === "running";
 const isFinished = (task: WorkspaceTask) => task.status === "completed" || task.status === "failed";
 
+/** Newest first for work that ended: what just failed or finished is what people look for. */
+function newestFinishedFirst(a: WorkspaceTask, b: WorkspaceTask): number {
+  const at = (task: WorkspaceTask) => Date.parse(task.finishedAt ?? task.startedAt) || 0;
+  return at(b) - at(a);
+}
+
 function formatTime(value: string | null): string {
   if (value === null) return "";
   const date = new Date(value);
@@ -163,7 +169,8 @@ export function TeamTasksPanel({
             </div>
           </div>
           <SegmentedTabs
-            className="w-64 shrink-0"
+            className="max-w-full shrink-0"
+            stretch={false}
             value={filter}
             onChange={setFilter}
             tabs={[
@@ -228,6 +235,11 @@ export function TeamTasksPanel({
           STATUS_ORDER.map((status) => {
             const group = shown.filter((task) => task.status === status);
             if (group.length === 0) return null;
+            // In progress and waiting keep their order (the queue order for waiting).
+            const ordered =
+              status === "running" || status === "queued"
+                ? group
+                : [...group].sort(newestFinishedFirst);
             const Icon = STATUS_ICON[status];
             return (
               <section key={status} aria-label={messages(STATUS_LABEL[status])}>
@@ -237,7 +249,7 @@ export function TeamTasksPanel({
                   <span className="tabular-nums">{group.length}</span>
                 </h3>
                 <ul className="space-y-1.5">
-                  {group.map((task) => (
+                  {ordered.map((task) => (
                     <TaskCard
                       key={task.id}
                       task={task}

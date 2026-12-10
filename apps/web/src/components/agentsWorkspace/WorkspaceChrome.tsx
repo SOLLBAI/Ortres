@@ -99,11 +99,17 @@ export function SegmentedTabs<T extends string>({
   value,
   onChange,
   className,
+  stretch = true,
 }: {
   tabs: ReadonlyArray<{ id: T; label: ReactNode; badge?: ReactNode }>;
   value: T;
   onChange: (value: T) => void;
   className?: string;
+  /**
+   * Split the width evenly (default). With `false` each tab sizes to its label and badge, so a
+   * label next to a badge is never cut to an ellipsis on a narrow bar.
+   */
+  stretch?: boolean;
 }) {
   return (
     <div
@@ -117,14 +123,15 @@ export function SegmentedTabs<T extends string>({
           type="button"
           aria-selected={value === tab.id}
           className={cn(
-            "flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-3xs font-medium transition-colors",
+            "flex items-center justify-center gap-1.5 rounded-md py-1 text-3xs font-medium transition-colors",
+            stretch ? "min-w-0 flex-1 px-2" : "shrink-0 px-2.5",
             value === tab.id
               ? "bg-background text-foreground shadow-sm"
               : "text-muted-foreground hover:text-foreground",
           )}
           onClick={() => onChange(tab.id)}
         >
-          <span className="truncate">{tab.label}</span>
+          <span className={stretch ? "truncate" : "whitespace-nowrap"}>{tab.label}</span>
           {tab.badge === undefined ? null : (
             <span className="rounded-full bg-muted px-1.5 text-4xs text-muted-foreground">
               {tab.badge}

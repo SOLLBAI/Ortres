@@ -82,6 +82,66 @@ it("groups the deputy's tasks by status, filters them and folds answers", async 
   await userEvent.click(screen.getByRole("button", { name: /@2/ }));
 });
 
+it("shows the Finished tab in full and lists ended work newest first", async () => {
+  const deputy = createAgent({ name: "1" });
+  const two = createAgent({ name: "2" });
+  const finished = (
+    id: string,
+    title: string,
+    status: WorkspaceTask["status"],
+    finishedAt: string,
+  ) =>
+    ({
+      id,
+      agentId: two.id,
+      title,
+      status,
+      progress: status === "completed" ? 100 : 0,
+      startedAt: "2026-01-01T09:00:00.000Z",
+      finishedAt,
+      result: "",
+      assignedBy: deputy.id,
+    }) satisfies WorkspaceTask;
+
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[
+          finished("d1", "Done older", "completed", "2026-01-01T10:00:00.000Z"),
+          finished("d2", "Done newer", "completed", "2026-01-01T13:00:00.000Z"),
+          finished("f1", "Failed older", "failed", "2026-01-01T09:30:00.000Z"),
+          finished("f2", "Failed newer", "failed", "2026-01-01T12:00:00.000Z"),
+          finished("s1", "Stopped older", "stopped", "2026-01-01T09:15:00.000Z"),
+          finished("s2", "Stopped newer", "stopped", "2026-01-01T11:00:00.000Z"),
+        ]}
+        members={[deputy, two]}
+        deputyName="1"
+        onSendTask={vi.fn()}
+      />
+    </div>,
+  );
+
+  await expect.element(page.getByRole("tab", { name: /Finished/ })).toBeVisible();
+  const tab = screen.getByRole("tab", { name: /Finished/ });
+  const label = tab.element().querySelector("span");
+  // A cut label reports a wider scroll box than its visible box.
+  expect(label!.scrollWidth).toBeLessThanOrEqual(label!.clientWidth);
+
+  await userEvent.click(tab);
+  const titles = (name: string) =>
+    page
+      .getByRole("region", { name })
+      .getByRole("listitem")
+      .all()
+      .map((item) => item.element().querySelector("p")?.textContent);
+  expect(titles("Done")).toEqual(["Done newer", "Done older"]);
+  expect(titles("Failed")).toEqual(["Failed newer", "Failed older"]);
+
+  // Stopped work is not part of the Finished filter; it still reads newest first under All.
+  await userEvent.click(screen.getByRole("tab", { name: /All/ }));
+  expect(titles("Stopped")).toEqual(["Stopped newer", "Stopped older"]);
+});
+
 it("has a Queue tab that lists waiting work in dispatch order and lets the user edit it", async () => {
   const deputy = createAgent({ name: "1" });
   const two = createAgent({ name: "2" });
