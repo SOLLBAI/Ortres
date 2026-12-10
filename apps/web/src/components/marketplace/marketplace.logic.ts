@@ -94,7 +94,7 @@ export function installedMarketplaceItems(
   );
 }
 
-export const MARKETPLACE_UPDATED_EVENT = "nexus:marketplace-updated";
+export const MARKETPLACE_UPDATED_EVENT = "ortres:marketplace-updated";
 
 export interface MarketplaceInstallDialogState {
   readonly item: MarketplaceItem;

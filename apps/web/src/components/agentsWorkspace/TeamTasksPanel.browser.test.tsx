@@ -132,7 +132,7 @@ it("collapses and expands a status section, keeps its count visible and remember
   // The count stays visible while the tasks disappear.
   await expect.element(header("In progress 1")).toBeVisible();
   await expect.element(page.getByText("Running work")).not.toBeInTheDocument();
-  expect(window.localStorage.getItem("nexus.team-tasks.sections:team-collapse")).toContain(
+  expect(window.localStorage.getItem("ortres.team-tasks.sections:team-collapse")).toContain(
     "running",
   );
 
@@ -278,11 +278,16 @@ it("stores collapsed sections per team and ignores junk", () => {
   writeCollapsedSections(storage, "team-a", new Set(["running", "completed"]));
   expect([...readCollapsedSections(storage, "team-a")].sort()).toEqual(["completed", "running"]);
   expect(readCollapsedSections(storage, "team-b").size).toBe(0);
-  items.set("nexus.team-tasks.sections:team-a", JSON.stringify(["bogus", 3]));
+  items.set("ortres.team-tasks.sections:team-a", JSON.stringify(["bogus", 3]));
   expect(readCollapsedSections(storage, "team-a").size).toBe(0);
-  items.set("nexus.team-tasks.sections:team-a", "not json");
+  items.set("ortres.team-tasks.sections:team-a", "not json");
   expect(readCollapsedSections(storage, "team-a").size).toBe(0);
   expect(readCollapsedSections(null, "team-a").size).toBe(0);
+  // A choice saved before the Ortres rename still applies until the new key is written.
+  items.set("nexus.team-tasks.sections:team-old", JSON.stringify(["failed"]));
+  expect([...readCollapsedSections(storage, "team-old")]).toEqual(["failed"]);
+  writeCollapsedSections(storage, "team-old", new Set());
+  expect(readCollapsedSections(storage, "team-old").size).toBe(0);
 });
 
 it("counts only running tasks as Active, not a run stopped for Continue", async () => {
@@ -320,7 +325,9 @@ it("counts only running tasks as Active, not a run stopped for Continue", async 
   await expect.element(screen.getByRole("region", { name: "Stopped" })).toBeVisible();
   await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
   await expect.element(screen.getByText("Still running work")).toBeVisible();
-  await expect.element(screen.getByText("Stopped work waiting for Continue")).not.toBeInTheDocument();
+  await expect
+    .element(screen.getByText("Stopped work waiting for Continue"))
+    .not.toBeInTheDocument();
 });
 
 it("shows the Finished tab in full and lists ended work newest first", async () => {
