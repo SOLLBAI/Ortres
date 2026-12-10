@@ -422,27 +422,41 @@ export const layer = Layer.effect(
       const rows = yield* sql<{
         total: number;
         done: number;
+        cancelled: number;
         needs: number;
       }>`
           SELECT
             COUNT(*) AS total,
             COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done,
+            COALESCE(SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END), 0) AS cancelled,
             COALESCE(SUM(CASE WHEN needs_user = 1 AND status NOT IN ('done', 'cancelled', 'failed')
               THEN 1 ELSE 0 END), 0) AS needs
           FROM agent_tasks WHERE parent_task_id = ${row.task_id}
         `;
       const counts = rows[0];
-      if (counts === undefined || counts.total === 0) return undefined;
+      if (counts === undefined) return undefined;
+      const parentAwaitingConfirmation =
+        row.requires_confirmation === 1 &&
+        row.confirmed_at === null &&
+        row.status !== "done" &&
+        row.status !== "cancelled";
+      if (counts.total === 0) {
+        if (row.requires_confirmation !== 1) return undefined;
+        return {
+          partsTotal: 0,
+          partsDone: 0,
+          partsCancelled: 0,
+          needsDecision: false,
+          awaitingConfirmation: parentAwaitingConfirmation,
+        };
+      }
       return {
         partsTotal: counts.total,
         partsDone: counts.done,
+        partsCancelled: counts.cancelled,
         needsDecision: counts.needs > 0,
         awaitingConfirmation:
-          row.requires_confirmation === 1 &&
-          row.confirmed_at === null &&
-          row.status !== "done" &&
-          row.status !== "cancelled" &&
-          counts.done === counts.total,
+          parentAwaitingConfirmation && counts.done + counts.cancelled === counts.total,
       };
     }, Effect.orDie);
 
@@ -468,7 +482,17 @@ export const layer = Layer.effect(
         fullHistory ? updates : updates.slice(-TASK_LIST_UPDATE_LIMIT),
       );
       const rollup = yield* readRollupOf(row);
-      return rollup === undefined ? task : { ...task, rollup };
+      return rollup === undefined
+        ? task
+        : {
+            ...task,
+            rollup: {
+              partsTotal: rollup.partsTotal,
+              partsDone: rollup.partsDone,
+              needsDecision: rollup.needsDecision,
+              awaitingConfirmation: rollup.awaitingConfirmation,
+            },
+          };
     }, dieUnlessRefused);
 
     const recordUpdate = Effect.fn("TaskService.recordUpdate")(function* (
@@ -503,7 +527,11 @@ export const layer = Layer.effect(
         readonly existingBlockedReason?: string | null;
         readonly requiresConfirmation?: boolean;
         readonly confirmedAt?: string | null;
-        readonly rollup?: { readonly partsTotal: number; readonly partsDone: number };
+        readonly rollup?: {
+          readonly partsTotal: number;
+          readonly partsDone: number;
+          readonly partsCancelled: number;
+        };
       },
     ) {
       // A person may only move a task sideways; only an agent can enter the
@@ -531,8 +559,11 @@ export const layer = Layer.effect(
             id,
           );
         }
-        if (context.rollup !== undefined && context.rollup.partsDone < context.rollup.partsTotal) {
-          return yield* taskError("Every part has to be done first.", id);
+        if (
+          context.rollup !== undefined &&
+          context.rollup.partsDone + context.rollup.partsCancelled < context.rollup.partsTotal
+        ) {
+          return yield* taskError("Every part has to be done or cancelled first.", id);
         }
         if (context.requiresConfirmation === true && (context.confirmedAt ?? null) === null) {
           return yield* taskError("This task is waiting for the user to confirm it.", id);
@@ -678,7 +709,7 @@ export const layer = Layer.effect(
       return { task };
     }, dieUnlessRefused);
 
-    /** The user closes a backlog item whose parts are all done. */
+    /** The user closes a backlog item whose parts are done or cancelled, or which has no parts. */
     const confirm = Effect.fn("TaskService.confirm")(function* (input: TaskConfirmInput) {
       const row = yield* findRow(input.id);
       if (row === null) return yield* taskError("That task no longer exists.", input.id);
@@ -690,8 +721,8 @@ export const layer = Layer.effect(
         return yield* taskError("This task does not wait for confirmation.", input.id);
       }
       const rollup = yield* readRollupOf(row);
-      if (rollup === undefined || rollup.partsDone !== rollup.partsTotal) {
-        return yield* taskError("Every part has to be done first.", input.id);
+      if (rollup !== undefined && rollup.partsDone + rollup.partsCancelled < rollup.partsTotal) {
+        return yield* taskError("Every part has to be done or cancelled first.", input.id);
       }
       if (row.status === "done" && row.confirmed_at !== null) {
         return { task: yield* requireTask(input.id) };
