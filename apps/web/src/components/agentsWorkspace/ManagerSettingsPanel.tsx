@@ -152,7 +152,7 @@ export function ManagerSettingsPanel({
   /** The harnesses and models a stopped member can be moved to. */
   providers?: ReadonlyArray<ProviderOption>;
   /** Managed policy caps the team access choices, as in the composer. */
-  environmentId?: string;
+  environmentId?: string | undefined;
   /** Members following the team default, for the apply-to-all count. */
   followingMembers?: number;
   /** Marks every following member explicit at the team default. */
