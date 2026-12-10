@@ -66,8 +66,8 @@ export function CreateTeamForm({
   onCreate,
 }: {
   agents: ReadonlyArray<WorkspaceAgent>;
-  /** Existing teams, so a new team cannot reuse a name (case-insensitive, trimmed). */
-  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">>;
+  /** Existing teams, including deleted ones still in the undo window: their names are taken. */
+  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name" | "deletedAt">>;
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
   /** The project whose scoped marketplace installs apply. */
@@ -230,6 +230,14 @@ export function CreateTeamForm({
                 {problems.includes("duplicate-name") ? (
                   <span role="alert" className="text-2xs text-destructive">
                     <T>Another team already has this name.</T>
+                  </span>
+                ) : null}
+                {problems.includes("deleted-name") ? (
+                  <span role="alert" className="text-2xs text-destructive">
+                    <T>
+                      A deleted team still waiting for undo uses this name. Undo it, or pick another
+                      name.
+                    </T>
                   </span>
                 ) : null}
               </label>
@@ -422,6 +430,10 @@ export function CreateTeamForm({
             gt("Name the team to continue.")
           ) : problems.includes("duplicate-name") ? (
             gt("Another team already has this name.")
+          ) : problems.includes("deleted-name") ? (
+            gt(
+              "A deleted team still waiting for undo uses this name. Undo it, or pick another name.",
+            )
           ) : problems.includes("missing-deputy") ? (
             gt("Add an AI member to be your manager.")
           ) : (

@@ -13938,5 +13938,8 @@
   "496653f87f8a0bbc": "Nur @{name} stoppen",
   "e992d853124eddd4": "Du hast @{name} gestoppt; klicke auf „Fortsetzen“, um weiterzumachen.",
   "d8f5964364eb2adc": "Du hast @{name} gestoppt; @{manager} wurde informiert. Klicke auf „Fortsetzen“, um weiterzumachen.",
-  "afa183bafc99fde5": "Nicht übergeben: Das Team hat die Übergabe von @{from} an {names} abgelehnt. {reason}"
+  "afa183bafc99fde5": "Nicht übergeben: Das Team hat die Übergabe von @{from} an {names} abgelehnt. {reason}",
+  "5d18825f2153587b": "Wiederhergestellt als \"{name}\", weil der Name bereits verwendet wird.",
+  "0f0cfe0e693a3163": "Ein gelöschtes Team, das noch auf Rückgängig wartet, verwendet diesen Namen. Machen Sie die Löschung rückgängig oder wählen Sie einen anderen Namen.",
+  "1b7cd070cfcc53b0": "Ein gelöschtes Team, das noch auf Rückgängig wartet, verwendet diesen Namen. Machen Sie die Löschung rückgängig oder wählen Sie einen anderen Namen."
 }

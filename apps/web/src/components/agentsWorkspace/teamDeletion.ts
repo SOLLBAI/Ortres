@@ -5,6 +5,7 @@ import type {
   WorkspaceMessage,
 } from "./types";
 import { managerSettings } from "./managerPackage";
+import { nextRestoredName, normalizedName } from "./nameUniqueness";
 import { addTombstones } from "./teamWorkspaceSync";
 
 /** A deleted team stays undoable for an hour, then it is purged with its agents. */
@@ -52,23 +53,59 @@ export function softDeleteGroup(
   };
 }
 
-/** Undoes a soft delete, restoring the exact team and its members. */
+export interface RestoreGroupResult {
+  readonly state: AgentsWorkspaceState;
+  /** The name the team came back under when its old name was taken, otherwise null. */
+  readonly renamedTo: string | null;
+}
+
+/**
+ * Undoes a soft delete. If another live team took the name while this one waited, the restored
+ * team keeps its work but comes back under "{name} (restored)" so two teams never share a name.
+ */
+export function restoreGroupWithFreeName(
+  state: AgentsWorkspaceState,
+  groupId: string,
+  nowMs = Date.now(),
+): RestoreGroupResult {
+  const group = state.groups.find((candidate) => candidate.id === groupId);
+  if (group === undefined || group.deletedAt === undefined) {
+    return { state, renamedTo: null };
+  }
+  const liveNames = new Set(
+    state.groups
+      .filter((candidate) => candidate.id !== groupId && candidate.deletedAt === undefined)
+      .map((candidate) => normalizedName(candidate.name)),
+  );
+  const renamedTo = liveNames.has(normalizedName(group.name))
+    ? nextRestoredName(group.name, (candidate) => liveNames.has(normalizedName(candidate)))
+    : null;
+  return {
+    state: {
+      ...state,
+      groups: state.groups.map((candidate) =>
+        candidate.id === groupId
+          ? {
+              ...candidate,
+              ...(renamedTo === null ? {} : { name: renamedTo }),
+              deletedAt: undefined,
+              deleteSessions: undefined,
+            }
+          : candidate,
+      ),
+      updatedAt: timestamp(nowMs),
+    },
+    renamedTo,
+  };
+}
+
+/** Undoes a soft delete, restoring the team and its members without ever duplicating a name. */
 export function restoreGroup(
   state: AgentsWorkspaceState,
   groupId: string,
   nowMs = Date.now(),
 ): AgentsWorkspaceState {
-  const group = state.groups.find((candidate) => candidate.id === groupId);
-  if (group === undefined || group.deletedAt === undefined) return state;
-  return {
-    ...state,
-    groups: state.groups.map((candidate) =>
-      candidate.id === groupId
-        ? { ...candidate, deletedAt: undefined, deleteSessions: undefined }
-        : candidate,
-    ),
-    updatedAt: timestamp(nowMs),
-  };
+  return restoreGroupWithFreeName(state, groupId, nowMs).state;
 }
 
 function deletionDeadline(group: WorkspaceGroup): number | null {

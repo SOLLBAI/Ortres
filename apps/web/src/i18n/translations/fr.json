@@ -13938,5 +13938,8 @@
   "496653f87f8a0bbc": "Arrêter seulement @{name}",
   "e992d853124eddd4": "Vous avez arrêté @{name} ; appuyez sur Continuer pour reprendre.",
   "d8f5964364eb2adc": "Vous avez arrêté @{name} ; @{manager} a été prévenu. Appuyez sur Continuer pour reprendre.",
-  "afa183bafc99fde5": "Non transmis : l'équipe a refusé le transfert de @{from} à {names}. {reason}"
+  "afa183bafc99fde5": "Non transmis : l'équipe a refusé le transfert de @{from} à {names}. {reason}",
+  "5d18825f2153587b": "Restauré sous « {name} » car ce nom est déjà utilisé.",
+  "0f0cfe0e693a3163": "Une équipe supprimée qui attend encore d'être annulée utilise ce nom. Annulez la suppression ou choisissez un autre nom.",
+  "1b7cd070cfcc53b0": "Une équipe supprimée qui attend encore d'être annulée utilise ce nom. Annulez la suppression ou choisissez un autre nom."
 }

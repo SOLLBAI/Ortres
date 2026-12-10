@@ -13938,5 +13938,8 @@
   "496653f87f8a0bbc": "Parar só @{name}",
   "e992d853124eddd4": "Você parou @{name}; pressione Continuar para retomar.",
   "d8f5964364eb2adc": "Você parou @{name}; @{manager} foi avisado. Pressione Continuar para retomar.",
-  "afa183bafc99fde5": "Não entregue: a equipe recusou a passagem de @{from} para {names}. {reason}"
+  "afa183bafc99fde5": "Não entregue: a equipe recusou a passagem de @{from} para {names}. {reason}",
+  "5d18825f2153587b": "Restaurado como \"{name}\" porque o nome já está em uso.",
+  "0f0cfe0e693a3163": "Uma equipe excluída que ainda aguarda desfazer usa este nome. Desfaça a exclusão ou escolha outro nome.",
+  "1b7cd070cfcc53b0": "Uma equipe excluída que ainda aguarda desfazer usa este nome. Desfaça a exclusão ou escolha outro nome."
 }

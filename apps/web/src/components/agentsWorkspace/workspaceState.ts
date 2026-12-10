@@ -5,6 +5,7 @@ import {
 
 import { enforceTeamManagers } from "./teamManager";
 import { isGroupDeleted, isGroupDeletionExpired } from "./teamDeletion";
+import { nextRestoredName, normalizedName } from "./nameUniqueness";
 import type { AgentsWorkspaceState, WorkspaceAgent } from "./types";
 import { newId, nowIso } from "./workspaceData";
 
@@ -121,10 +122,53 @@ export function restoreRemovedAgent(
   before: AgentsWorkspaceState,
   agentId: string,
 ): AgentsWorkspaceState {
+  return restoreRemovedAgentWithFreeName(state, before, agentId).state;
+}
+
+export interface RestoreRemovedAgentResult {
+  readonly state: AgentsWorkspaceState;
+  /** The name the agent came back under when its old name was taken, otherwise null. */
+  readonly renamedTo: string | null;
+}
+
+/**
+ * Restores one standalone agent and its own work. When a new agent took its name while it was in
+ * the undo window, it comes back as "{name} (restored)" so two agents never share a name.
+ */
+export function restoreRemovedAgentWithFreeName(
+  state: AgentsWorkspaceState,
+  before: AgentsWorkspaceState,
+  agentId: string,
+): RestoreRemovedAgentResult {
   const agent = before.agents.find((candidate) => candidate.id === agentId);
   if (agent === undefined || state.agents.some((candidate) => candidate.id === agentId)) {
-    return state;
+    return { state, renamedTo: null };
   }
+  const taken = new Set(
+    state.agents
+      .filter((candidate) => candidate.groupId === null)
+      .map((candidate) => normalizedName(candidate.name)),
+  );
+  const renamedTo = taken.has(normalizedName(agent.name))
+    ? nextRestoredName(agent.name, (candidate) => taken.has(normalizedName(candidate)))
+    : null;
+  return {
+    state: restoreAgentOnce(
+      state,
+      before,
+      agentId,
+      renamedTo === null ? agent : { ...agent, name: renamedTo },
+    ),
+    renamedTo,
+  };
+}
+
+function restoreAgentOnce(
+  state: AgentsWorkspaceState,
+  before: AgentsWorkspaceState,
+  agentId: string,
+  agent: WorkspaceAgent,
+): AgentsWorkspaceState {
   const knownTasks = new Set(state.tasks.map((task) => task.id));
   const knownEdges = new Set(state.edges.map((edge) => edge.id));
   return enforceTeamManagers({

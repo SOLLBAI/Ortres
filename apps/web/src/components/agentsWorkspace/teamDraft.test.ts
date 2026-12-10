@@ -56,6 +56,26 @@ describe("teamDraftProblems", () => {
     ]);
   });
 
+  it("reserves a deleted team's name until its undo window ends", () => {
+    const deletedAt = "2026-01-01T00:00:00.000Z";
+    const deletedAtMs = Date.parse(deletedAt);
+    const teams = [{ id: "team-1", name: "Development Team", deletedAt }];
+    expect(teamNameProblem("  development team ", teams, undefined, deletedAtMs + 1_000)).toBe(
+      "deleted-name",
+    );
+    expect(
+      teamNameProblem("Development Team", teams, undefined, deletedAtMs + 60 * 60 * 1000),
+    ).toBeNull();
+  });
+
+  it("reports an active team before a deleted team with the same name", () => {
+    const teams = [
+      { id: "team-1", name: "Dev Team" },
+      { id: "team-2", name: "Dev Team", deletedAt: "2026-01-01T00:00:00.000Z" },
+    ];
+    expect(teamNameProblem("Dev Team", teams)).toBe("duplicate-name");
+  });
+
   it("does not accept a deputy that is no longer a member", () => {
     const member = harness("Backend", 0);
     expect(teamDraftProblems(draft({ members: [member], deputyKey: "gone" }))).toEqual([
@@ -115,7 +135,7 @@ describe("buildTeamFromDraft", () => {
     expect(copied.worktree).toBe("");
     expect(copied.artifacts).toEqual([]);
     const created = agents.find((agent) => agent.id === deputyId)!;
-    expect(created.role).toBe("Deputy");
+    expect(created.role).toBe("Manager");
     expect(copied.role).toBe("QA Engineer");
     expect(created.skills).toEqual([]);
     expect(created.mcpServers).toEqual([]);

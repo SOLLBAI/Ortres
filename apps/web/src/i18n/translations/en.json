@@ -13947,5 +13947,8 @@
   "496653f87f8a0bbc": "Stop only @{name}",
   "e992d853124eddd4": "You stopped @{name}; press Continue to pick it up.",
   "d8f5964364eb2adc": "You stopped @{name}; @{manager} was told. Press Continue to pick it up.",
-  "afa183bafc99fde5": "Not handed out: the team refused @{from}'s hand-off to {names}. {reason}"
+  "afa183bafc99fde5": "Not handed out: the team refused @{from}'s hand-off to {names}. {reason}",
+  "5d18825f2153587b": "Restored as \"{name}\" because the name is in use.",
+  "0f0cfe0e693a3163": "A deleted team still waiting for undo uses this name. Undo it, or pick another name.",
+  "1b7cd070cfcc53b0": "A deleted team still waiting for undo uses this name. Undo it, or pick another name."
 }

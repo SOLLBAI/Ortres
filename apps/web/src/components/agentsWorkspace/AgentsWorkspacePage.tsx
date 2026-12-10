@@ -31,6 +31,7 @@ import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import {
@@ -68,6 +69,7 @@ import { interruptedMembers, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
 import { AgentRunControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
+import { EditTeamDialog } from "./EditTeamDialog";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
 import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
 import { TeamProposalsPanel } from "./TeamProposalsPanel";
@@ -80,7 +82,7 @@ import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
 import { groupActivityEvents } from "./teamActivity";
 import { conversationHeaderTabs } from "./conversationTabs";
-import { restoreRemovedAgent } from "./workspaceState";
+import { restoreRemovedAgentWithFreeName } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
@@ -230,6 +232,8 @@ function AgentsWorkspaceLayout({
   /** The team's workflow as it was when the designer opened, for Save / Cancel. */
   const [designerSnapshot, setDesignerSnapshot] = useState<WorkflowSnapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
+  /** The team whose name the user asked to edit from an undo toast. */
+  const [renameTeamId, setRenameTeamId] = useState<string | null>(null);
   /** The standalone agent just deleted, with the workspace it was in, for the undo window. */
   const [agentUndo, setAgentUndo] = useState<{
     agent: WorkspaceAgent;
@@ -321,6 +325,12 @@ function AgentsWorkspaceLayout({
   // team), the list takes over instead of a landing view that has no way back on a phone.
   const shownMobilePane = conversation === null ? "list" : mobilePane;
   const visibleState = visibleWorkspaceState(state);
+  const renameTeam =
+    renameTeamId === null
+      ? null
+      : (state.groups.find(
+          (candidate) => candidate.id === renameTeamId && candidate.deletedAt === undefined,
+        ) ?? null);
   // New members created from Mermaid code use the first available harness.
   const firstHarness = providerOptions[0];
   const mermaidHarness =
@@ -550,6 +560,24 @@ function AgentsWorkspaceLayout({
     void navigate({ href: `/agents/${agentId}/edit` });
   };
 
+  /**
+   * Undoes a team deletion. If the name was taken while it waited, the team comes back renamed
+   * and the toast offers the rename dialog so the name can be tidied up.
+   */
+  const undoTeam = (id: string) => {
+    const { renamedTo } = workspace.undoDeleteGroup(id);
+    if (renamedTo === null) return;
+    setRenameTeamId(id);
+    toastManager.add({
+      type: "success",
+      title: gt('Restored as "{name}" because the name is in use.', { name: renamedTo }),
+      actionProps: {
+        children: gt("Rename"),
+        onClick: () => setRenameTeamId(id),
+      },
+    });
+  };
+
   const deleteAgent = async (candidate: WorkspaceAgent) => {
     if (readOnly || candidate.groupId !== null) return;
     const confirmed = await (requestConfirmDialog(
@@ -571,8 +599,22 @@ function AgentsWorkspaceLayout({
   const undoDeleteAgent = () => {
     if (agentUndo === null) return;
     const { agent, before } = agentUndo;
-    workspace.setState((current) => restoreRemovedAgent(current, before, agent.id));
+    let renamedTo: string | null = null;
+    workspace.setState((current) => {
+      const restored = restoreRemovedAgentWithFreeName(current, before, agent.id);
+      renamedTo = restored.renamedTo;
+      return restored.state;
+    });
     setAgentUndo(null);
+    if (renamedTo === null) return;
+    toastManager.add({
+      type: "success",
+      title: gt('Restored as "{name}" because the name is in use.', { name: renamedTo }),
+      actionProps: {
+        children: gt("Rename"),
+        onClick: () => openEditAgent(agent.id),
+      },
+    });
   };
 
   useEffect(() => {
@@ -695,7 +737,7 @@ function AgentsWorkspaceLayout({
               if (!readOnly) workspace.updateAgent(id, { status: "running" });
             }}
             deletedRows={deletedRows}
-            onUndoDelete={readOnly ? undefined : (id) => workspace.undoDeleteGroup(id)}
+            onUndoDelete={readOnly ? undefined : undoTeam}
             onEditAgent={readOnly ? undefined : openEditAgent}
             onDeleteAgent={
               readOnly
@@ -899,7 +941,7 @@ function AgentsWorkspaceLayout({
                       ) : (
                         <MenuItem
                           onClick={() => {
-                            workspace.undoDeleteGroup(activeGroup.id);
+                            undoTeam(activeGroup.id);
                           }}
                         >
                           <Undo2Icon className="size-3.5" />
@@ -1174,7 +1216,7 @@ function AgentsWorkspaceLayout({
                 agent={isGroup ? null : agent}
                 members={members}
                 leader={leader}
-                teams={visibleState.groups}
+                teams={state.groups}
                 edges={isDeleted ? state.edges : visibleState.edges}
                 tasks={conversationTasks}
                 events={conversationEvents}
@@ -1192,7 +1234,7 @@ function AgentsWorkspaceLayout({
                 readOnly={readOnly}
                 onUndoDelete={
                   isDeleted && activeGroup !== null && !deletedExpired
-                    ? () => workspace.undoDeleteGroup(activeGroup.id)
+                    ? () => undoTeam(activeGroup.id)
                     : undefined
                 }
                 onClose={() => setOverviewPreference(false)}
@@ -1292,6 +1334,20 @@ function AgentsWorkspaceLayout({
             <T>Undo deletion</T>
           </Button>
         </div>
+      ) : null}
+      {renameTeam !== null ? (
+        <EditTeamDialog
+          key={renameTeam.id}
+          group={renameTeam}
+          teams={state.groups}
+          open
+          selectName
+          onClose={() => setRenameTeamId(null)}
+          onSave={(patch) => {
+            workspace.updateGroup(renameTeam.id, patch);
+            setRenameTeamId(null);
+          }}
+        />
       ) : null}
       <DeleteTeamDialog
         open={deleteTarget !== null}

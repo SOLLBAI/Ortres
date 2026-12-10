@@ -515,7 +515,7 @@ export function CreateWorkspaceFrame({
         {kind === "team" ? (
           <CreateTeamForm
             agents={visibleState.agents}
-            teams={visibleState.groups}
+            teams={workspace.state.groups}
             providerOptions={providerOptions}
             marketplaceItems={marketplace.items}
             projectId={project.id}
