@@ -29,7 +29,7 @@ export class InferenceDiscovery extends Context.Service<
     /** Model servers answering on this machine or a registered host. Probes never carry a saved key. */
     readonly discover: (input: InferenceDiscoveryInput) => Effect.Effect<InferenceDiscoveryResult>;
   }
->()("t3/inference/InferenceDiscovery") {}
+>()("ortres/inference/InferenceDiscovery") {}
 
 // Ollama, LM Studio, llama.cpp, vLLM, SGLang.
 export const WELL_KNOWN_PORTS: ReadonlyArray<number> = [11434, 1234, 8080, 8000, 30000];

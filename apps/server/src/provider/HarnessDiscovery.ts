@@ -30,7 +30,7 @@ export class HarnessDiscovery extends Context.Service<
   {
     readonly discover: (input: HarnessDiscoveryInput) => Effect.Effect<HarnessDiscoveryResult>;
   }
->()("t3/provider/HarnessDiscovery") {}
+>()("ortres/provider/HarnessDiscovery") {}
 
 interface HarnessCatalogueEntry {
   readonly id: string;

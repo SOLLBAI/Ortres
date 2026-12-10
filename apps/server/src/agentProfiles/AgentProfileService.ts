@@ -117,7 +117,7 @@ export class AgentProfileService extends Context.Service<
     /** Subscribes before reading to retain changes during connection. */
     readonly streamChanges: Stream.Stream<AgentProfileSnapshot>;
   }
->()("t3/agentProfiles/AgentProfileService") {}
+>()("ortres/agentProfiles/AgentProfileService") {}
 
 const agentProfileRevision = (contents: string): string =>
   NodeCrypto.createHash("sha256").update(contents).digest("base64url").slice(0, 16);

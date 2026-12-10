@@ -141,7 +141,7 @@ export class InferenceImageChecks extends Context.Service<
   {
     readonly check: (input: InferenceImageCheckInput) => Effect.Effect<InferenceImageCheckResult>;
   }
->()("t3/inference/InferenceImageChecks") {}
+>()("ortres/inference/InferenceImageChecks") {}
 
 export const make = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;

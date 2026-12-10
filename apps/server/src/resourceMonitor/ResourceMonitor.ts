@@ -68,7 +68,7 @@ export class ResourceMonitor extends Context.Service<
     readonly refresh: Effect.Effect<ResourceMonitorSnapshot, ResourceMonitorRefreshFailed>;
     readonly retry: Effect.Effect<ResourceMonitorRetryResult>;
   }
->()("t3/resourceMonitor/ResourceMonitor") {}
+>()("ortres/resourceMonitor/ResourceMonitor") {}
 
 interface MonitorState {
   readonly nativeSnapshot: Option.Option<ResourceMonitorSnapshotEvent>;

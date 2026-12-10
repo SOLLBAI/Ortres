@@ -281,7 +281,7 @@ export class AgentAssetsScanner extends Context.Service<
       projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
     ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
   }
->()("t3/agentAssets/AgentAssetsScanner") {}
+>()("ortres/agentAssets/AgentAssetsScanner") {}
 
 export function makeLayer(
   options: {

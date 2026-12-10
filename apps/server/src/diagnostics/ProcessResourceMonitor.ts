@@ -17,7 +17,7 @@ export class ProcessResourceMonitor extends Context.Service<
       input: ServerProcessResourceHistoryInput,
     ) => Effect.Effect<ServerProcessResourceHistoryResult>;
   }
->()("t3/diagnostics/ProcessResourceMonitor") {}
+>()("ortres/diagnostics/ProcessResourceMonitor") {}
 
 function isLegacyBackendCategory(category: ResourceMonitorProcessCategory): boolean {
   return (

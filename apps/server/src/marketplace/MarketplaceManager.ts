@@ -685,7 +685,7 @@ export class MarketplaceManager extends Context.Service<
     /** Emits the current snapshot, then one per change to the state file or library. */
     readonly streamChanges: Stream.Stream<MarketplaceSnapshot>;
   }
->()("t3/marketplace/MarketplaceManager") {}
+>()("ortres/marketplace/MarketplaceManager") {}
 
 const make = (options: ManagerOptions = {}) =>
   Effect.gen(function* () {

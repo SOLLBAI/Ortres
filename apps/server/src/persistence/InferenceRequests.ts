@@ -74,7 +74,7 @@ export class InferenceRequestLog extends Context.Service<
       threadId: ThreadId,
     ) => Effect.Effect<InferenceThreadLastRequest | null>;
   }
->()("t3/persistence/InferenceRequests/InferenceRequestLog") {}
+>()("ortres/persistence/InferenceRequests/InferenceRequestLog") {}
 
 const Row = Schema.Struct({
   request_id: Schema.String,

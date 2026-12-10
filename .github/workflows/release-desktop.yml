@@ -173,7 +173,7 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=@ortres/desktop... --filter=t3... --filter=@ortres/scripts...
+          install-args: --filter=@ortres/desktop... --filter=ortres... --filter=@ortres/scripts...
           save-pnpm-store: ${{ inputs.save_pnpm_store }}
         env:
           pnpm_config_cache_dir: ${{ runner.temp }}/pnpm-metadata

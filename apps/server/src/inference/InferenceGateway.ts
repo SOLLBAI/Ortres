@@ -246,7 +246,7 @@ export class InferenceGateway extends Context.Service<
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, Scope.Scope>;
   }
->()("t3/inference/InferenceGateway") {}
+>()("ortres/inference/InferenceGateway") {}
 
 const make = Effect.gen(function* () {
   const credentials = yield* McpSessionRegistry.McpSessionRegistry;

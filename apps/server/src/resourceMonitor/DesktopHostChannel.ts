@@ -205,7 +205,7 @@ export class DesktopHostChannel extends Context.Service<
       Scope.Scope
     >;
   }
->()("t3/resourceMonitor/DesktopHostChannel") {}
+>()("ortres/resourceMonitor/DesktopHostChannel") {}
 
 class DesktopShellCertificatesUpdateFailed extends Schema.TaggedError<DesktopShellCertificatesUpdateFailed>()(
   "DesktopShellCertificatesUpdateFailed",
