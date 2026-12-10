@@ -3928,12 +3928,15 @@
   "a58d477549e41a30": "Workflow checks passed.",
   "eaec17bdcf1cc82c": "The team is working. You can edit the workflow when all work finishes.",
   "dca97769941ecb36": "Step {count}: {step}",
-  "de2ea6565006e299": "Working now",
+  "f06d35716c5f3765": "latest: @{name} · {step}",
+  "69e7bf79ddff05e2": "@{name} is working",
+  "f9bbc0b8eca3a345": "@{name} is working: {step}",
   "a10039237ac2a8a0": "Watch {name}'s session",
   "49633d63420ea0ff": "is stopping…",
   "d10d61aac62a8020": "(manager) is working…",
   "41af884831789118": "is working…",
-  "31e3e8d137ca1b40": "Show {count} more",
+  "de2ea6565006e299": "Working now",
+  "81fa61925c575579": "{count} members working",
   "550e1e91212c98f2": "Watch",
   "43c5fbd02c6f330a": "Show less",
   "3390ccb5fd19771c": "Could not save the agent profile",
@@ -4033,7 +4036,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4045,7 +4051,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -5239,6 +5248,7 @@
   "de32074f2533fdb1": "Loading repositories...",
   "d06b245de9f82dbc": "Repositories appear here once this thread changes them.",
   "7909594ab2cece2c": "This thread has no repository worktrees yet.",
+  "31e3e8d137ca1b40": "Show {count} more",
   "bc4afae4a7710ea1": "Other repositories...",
   "91ca78c041783a3e": "Adding a worktree of {name}...",
   "e89974d6fdbe5552": "Remove from this thread",
