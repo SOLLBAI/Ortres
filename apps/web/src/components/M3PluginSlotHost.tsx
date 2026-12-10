@@ -8,10 +8,23 @@ import {
   setM3PluginsManagerOpen,
   useM3PluginsState,
 } from "./m3PluginsStore";
+import { Dialog, DialogPopup, DialogTitle } from "./ui/dialog";
+import { Sheet, SheetPopup, SheetTitle } from "./ui/sheet";
 import { toastManager } from "./ui/toast";
 
 const M3_PLUGIN_BRIDGE_VERSION = 1 as const;
 const API_BASE = "/api/m3-plugins";
+
+/** The server's `error` field, or a status-based fallback for a failed plugin action. */
+async function responseError(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.clone().json()) as { error?: unknown };
+    if (typeof body.error === "string" && body.error.trim().length > 0) return body.error;
+  } catch {
+    // Not JSON; fall through to the status.
+  }
+  return `${fallback} (${response.status})`;
+}
 
 type M3PluginSlot = "sidebar-tab" | "right-panel" | "thread-toolbar" | "modal";
 
@@ -102,18 +115,24 @@ export function M3PluginSlotHost() {
   const [installSource, setInstallSource] = useState("");
   const [installLink, setInstallLink] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** Set when the list request fails, so the empty state cannot claim no plugins are installed. */
+  const [listError, setListError] = useState<string | null>(null);
 
   const iframeRefs = useRef<Map<string, HTMLIFrameElement>>(new Map());
 
   const fetchPlugins = async () => {
     try {
       const response = await fetchPrimaryEnvironment(API_BASE, { cache: "no-store" });
-      if (!response.ok) return;
+      if (!response.ok) {
+        setListError(await responseError(response, gt("Action failed")));
+        return;
+      }
       const data = (await response.json()) as PluginListResponse;
+      setListError(null);
       setPlugins(data.plugins ?? []);
       if (data.pluginsDir) setPluginsDir(data.pluginsDir);
-    } catch {
-      // Server may still be booting.
+    } catch (error) {
+      setListError(error instanceof Error && error.message ? error.message : gt("Action failed"));
     }
   };
   const fetchPluginsStable = useStableCallback(fetchPlugins);
@@ -232,6 +251,21 @@ export function M3PluginSlotHost() {
     else iframeRefs.current.delete(pluginId);
   };
 
+  const reportActionFailure = (title: string, message: string) => {
+    toastManager.add({ type: "error", title, description: message });
+  };
+
+  const actionError = async (
+    response: Response,
+    json: { error?: unknown } | null,
+    fallback: string,
+  ): Promise<string> => {
+    if (json !== null && typeof json.error === "string" && json.error.trim().length > 0) {
+      return json.error;
+    }
+    return responseError(response, fallback);
+  };
+
   const handleInstall = async () => {
     const source = installSource.trim();
     if (!source) return;
@@ -242,66 +276,117 @@ export function M3PluginSlotHost() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ source, link: installLink }),
       });
-      const json = (await response.json()) as { ok?: boolean; error?: string };
-      if (!response.ok || !json.ok) {
-        toastManager.add({
-          type: "error",
-          title: json.error ?? gt("Install failed"),
-        });
-      } else {
-        setInstallSource("");
-        await fetchPlugins();
-        broadcastEvent("plugins:reloaded", { source });
+      const json = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!response.ok || json?.ok !== true) {
+        reportActionFailure(
+          gt("Install failed"),
+          await actionError(response, json, gt("Install failed")),
+        );
+        return;
       }
-    } catch {
-      // Ignore transient network errors during install.
+      setInstallSource("");
+      await fetchPlugins();
+      broadcastEvent("plugins:reloaded", { source });
+    } catch (error) {
+      reportActionFailure(
+        gt("Install failed"),
+        error instanceof Error && error.message ? error.message : gt("Install failed"),
+      );
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   const handleToggle = async (pluginId: string, enabled: boolean) => {
     setBusy(true);
     try {
-      await fetchPrimaryEnvironment(`${API_BASE}/toggle`, {
+      const response = await fetchPrimaryEnvironment(`${API_BASE}/toggle`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ pluginId, enabled }),
       });
+      const json = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!response.ok || json?.ok !== true) {
+        reportActionFailure(
+          gt("Action failed"),
+          await actionError(response, json, gt("Action failed")),
+        );
+      }
       await fetchPlugins();
-    } catch {
-      // Ignore transient network errors during toggle.
+    } catch (error) {
+      reportActionFailure(
+        gt("Action failed"),
+        error instanceof Error && error.message ? error.message : gt("Action failed"),
+      );
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   const handleUninstall = async (pluginId: string) => {
     setBusy(true);
     try {
-      await fetchPrimaryEnvironment(`${API_BASE}/uninstall`, {
+      const response = await fetchPrimaryEnvironment(`${API_BASE}/uninstall`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ pluginId }),
       });
+      const json = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!response.ok || json?.ok !== true) {
+        reportActionFailure(
+          gt("Action failed"),
+          await actionError(response, json, gt("Action failed")),
+        );
+        return;
+      }
       if (activeRightPluginId === pluginId) setActiveRightPluginId(null);
       if (activeTabPluginId === pluginId) setActiveTabPluginId(null);
       if (activeModalPluginId === pluginId) setActiveModalPluginId(null);
       await fetchPlugins();
-    } catch {
-      // Ignore transient network errors during uninstall.
+    } catch (error) {
+      reportActionFailure(
+        gt("Action failed"),
+        error instanceof Error && error.message ? error.message : gt("Action failed"),
+      );
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   const handleReload = async () => {
     setBusy(true);
     try {
-      await fetchPrimaryEnvironment(`${API_BASE}/reload`, { method: "POST" });
+      const response = await fetchPrimaryEnvironment(`${API_BASE}/reload`, { method: "POST" });
+      const json = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!response.ok || json?.ok !== true) {
+        reportActionFailure(
+          gt("Action failed"),
+          await actionError(response, json, gt("Action failed")),
+        );
+        return;
+      }
       await fetchPlugins();
       toastManager.add({ type: "success", title: gt("Plugins reloaded") });
-    } catch {
-      // Ignore transient network errors during reload.
+    } catch (error) {
+      reportActionFailure(
+        gt("Action failed"),
+        error instanceof Error && error.message ? error.message : gt("Action failed"),
+      );
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   };
 
   return (
@@ -338,196 +423,80 @@ export function M3PluginSlotHost() {
       ) : null}
 
       {activeRightPlugin?.entryUrl ? (
-        <aside
-          aria-label={activeRightPlugin.manifest.name}
-          style={{
-            position: "fixed",
-            top: 0,
-            right: 0,
-            bottom: 0,
-            width: 420,
-            maxWidth: "90vw",
-            zIndex: 55,
-            display: "flex",
-            flexDirection: "column",
-            background: "var(--background, #09090b)",
-            borderLeft: "1px solid var(--border, #27272a)",
-            boxShadow: "-8px 0 32px rgba(0,0,0,0.35)",
+        <Sheet
+          open
+          onOpenChange={(open) => {
+            if (!open) setActiveRightPluginId(null);
           }}
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "8px 12px",
-              borderBottom: "1px solid var(--border, #27272a)",
-              fontSize: 12,
-              fontWeight: 600,
-            }}
-          >
-            <span>
-              {activeRightPlugin.manifest.name} (v{activeRightPlugin.manifest.version})
-            </span>
-            <button
-              type="button"
-              onClick={() => setActiveRightPluginId(null)}
-              style={{ cursor: "pointer", padding: "2px 6px", fontSize: 12 }}
-            >
-              ✕
-            </button>
-          </div>
-          <iframe
-            ref={registerIframe(activeRightPlugin.manifest.id)}
-            title={activeRightPlugin.manifest.name}
-            src={activeRightPlugin.entryUrl}
-            sandbox="allow-scripts allow-forms allow-same-origin"
-            style={{ flex: 1, width: "100%", border: 0 }}
-          />
-        </aside>
+          <SheetPopup side="right" className="w-[420px] max-w-[90vw] overflow-hidden">
+            <div className="flex items-center border-b px-3 py-2 pe-10">
+              <SheetTitle>
+                {activeRightPlugin.manifest.name} (v{activeRightPlugin.manifest.version})
+              </SheetTitle>
+            </div>
+            <iframe
+              ref={registerIframe(activeRightPlugin.manifest.id)}
+              title={activeRightPlugin.manifest.name}
+              src={activeRightPlugin.entryUrl}
+              sandbox="allow-scripts allow-forms allow-same-origin"
+              className="min-h-0 w-full flex-1 border-0"
+            />
+          </SheetPopup>
+        </Sheet>
       ) : null}
 
       {activeTabPlugin?.entryUrl ? (
-        <div
-          aria-label={activeTabPlugin.manifest.name}
-          style={{
-            position: "fixed",
-            inset: 24,
-            zIndex: 60,
-            display: "flex",
-            flexDirection: "column",
-            borderRadius: 12,
-            overflow: "hidden",
-            background: "var(--background, #09090b)",
-            border: "1px solid var(--border, #27272a)",
-            boxShadow: "0 16px 48px rgba(0,0,0,0.5)",
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setActiveTabPluginId(null);
           }}
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "10px 14px",
-              borderBottom: "1px solid var(--border, #27272a)",
-              fontSize: 13,
-              fontWeight: 600,
-            }}
-          >
-            <span>{activeTabPlugin.manifest.name}</span>
-            <button
-              type="button"
-              onClick={() => setActiveTabPluginId(null)}
-              style={{ cursor: "pointer", padding: "2px 8px", fontSize: 12 }}
-            >
-              ✕
-            </button>
-          </div>
-          <iframe
-            ref={registerIframe(activeTabPlugin.manifest.id)}
-            title={activeTabPlugin.manifest.name}
-            src={activeTabPlugin.entryUrl}
-            sandbox="allow-scripts allow-forms allow-same-origin"
-            style={{ flex: 1, width: "100%", border: 0 }}
-          />
-        </div>
+          <DialogPopup className="flex h-[calc(100dvh-3rem)] w-[calc(100vw-3rem)] max-w-none flex-col overflow-hidden">
+            <div className="flex items-center border-b px-4 py-2.5 pe-10">
+              <DialogTitle size="compact">{activeTabPlugin.manifest.name}</DialogTitle>
+            </div>
+            <iframe
+              ref={registerIframe(activeTabPlugin.manifest.id)}
+              title={activeTabPlugin.manifest.name}
+              src={activeTabPlugin.entryUrl}
+              sandbox="allow-scripts allow-forms allow-same-origin"
+              className="min-h-0 w-full flex-1 border-0"
+            />
+          </DialogPopup>
+        </Dialog>
       ) : null}
 
       {activeModalPlugin?.entryUrl ? (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 65,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,0.55)",
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setActiveModalPluginId(null);
           }}
-          onClick={() => setActiveModalPluginId(null)}
         >
-          <div
-            style={{
-              width: 640,
-              maxWidth: "92vw",
-              height: 480,
-              maxHeight: "85vh",
-              display: "flex",
-              flexDirection: "column",
-              borderRadius: 12,
-              overflow: "hidden",
-              background: "var(--background, #09090b)",
-              border: "1px solid var(--border, #27272a)",
-            }}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                padding: "10px 14px",
-                borderBottom: "1px solid var(--border, #27272a)",
-                fontSize: 13,
-                fontWeight: 600,
-              }}
-            >
-              <span>{activeModalPlugin.manifest.name}</span>
-              <button
-                type="button"
-                onClick={() => setActiveModalPluginId(null)}
-                style={{ cursor: "pointer", padding: "2px 8px", fontSize: 12 }}
-              >
-                ✕
-              </button>
+          <DialogPopup className="flex h-[480px] max-h-[85vh] w-[640px] max-w-[92vw] flex-col overflow-hidden">
+            <div className="flex items-center border-b px-4 py-2.5 pe-10">
+              <DialogTitle size="compact">{activeModalPlugin.manifest.name}</DialogTitle>
             </div>
             <iframe
               ref={registerIframe(activeModalPlugin.manifest.id)}
               title={activeModalPlugin.manifest.name}
               src={activeModalPlugin.entryUrl}
               sandbox="allow-scripts allow-forms allow-same-origin"
-              style={{ flex: 1, width: "100%", border: 0 }}
+              className="min-h-0 w-full flex-1 border-0"
             />
-          </div>
-        </div>
+          </DialogPopup>
+        </Dialog>
       ) : null}
-
-      {managerOpen ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={gt("Ortres Plugins")}
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 68,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            background: "rgba(0,0,0,0.55)",
-          }}
-          onClick={() => setM3PluginsManagerOpen(false)}
-        >
-          <div
-            style={{
-              width: 640,
-              maxWidth: "92vw",
-              maxHeight: "82vh",
-              overflow: "auto",
-              borderRadius: 12,
-              padding: 18,
-              background: "var(--background, #09090b)",
-              color: "var(--foreground, #fafafa)",
-              border: "1px solid var(--border, #27272a)",
-              boxShadow: "0 16px 48px rgba(0,0,0,0.55)",
-            }}
-            onClick={(event) => event.stopPropagation()}
-          >
+      <Dialog open={managerOpen} onOpenChange={setM3PluginsManagerOpen}>
+        <DialogPopup className="max-h-[82vh] w-[640px] max-w-[92vw] overflow-auto sm:max-w-2xl">
+          <div className="p-4 pe-10">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
-                <h2 style={{ fontSize: 15, fontWeight: 600, margin: 0 }}>
+                <DialogTitle size="compact">
                   <T>Ortres Plugins</T>
-                </h2>
+                </DialogTitle>
                 <p style={{ fontSize: 11, opacity: 0.7, margin: "2px 0 0" }}>
                   <T>
                     User-space plugins loaded from{" "}
@@ -551,13 +520,6 @@ export function M3PluginSlotHost() {
                   }}
                 >
                   <T>Reload</T>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setM3PluginsManagerOpen(false)}
-                  style={{ fontSize: 12, padding: "4px 8px", borderRadius: 6, cursor: "pointer" }}
-                >
-                  ✕
                 </button>
               </div>
             </div>
@@ -602,7 +564,36 @@ export function M3PluginSlotHost() {
             </div>
 
             <div style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 8 }}>
-              {plugins.length === 0 ? (
+              {listError !== null ? (
+                <div
+                  role="alert"
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: "24px 0",
+                    fontSize: 12,
+                    textAlign: "center",
+                  }}
+                >
+                  <p style={{ margin: 0, color: "#f87171" }}>{listError}</p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void fetchPlugins()}
+                    style={{
+                      fontSize: 12,
+                      padding: "4px 10px",
+                      borderRadius: 6,
+                      border: "1px solid var(--border, #27272a)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <T>Retry</T>
+                  </button>
+                </div>
+              ) : plugins.length === 0 ? (
                 <p style={{ fontSize: 12, opacity: 0.7, textAlign: "center", padding: "24px 0" }}>
                   <T>
                     Drop a folder with <code>plugin.json</code> into{" "}
@@ -747,8 +738,8 @@ export function M3PluginSlotHost() {
               )}
             </div>
           </div>
-        </div>
-      ) : null}
+        </DialogPopup>
+      </Dialog>
     </>
   );
 }
