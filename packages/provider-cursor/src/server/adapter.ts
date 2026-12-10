@@ -47,7 +47,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderContinuationRequests from "@ortres/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import {
-  readLibraryMcpServers,
+  readLibraryMcpSelection,
   type LibraryMcpServer,
 } from "@ortres/provider-core/server/libraryAssets";
 import { backgroundWorkNotification } from "@ortres/provider-core/server/notification";
@@ -1093,10 +1093,15 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-  const readLibraryServers = () =>
-    Effect.promise(() => readLibraryMcpServers(host.paths.baseDir)).pipe(
+  const readLibraryServers = Effect.fn("CursorAdapterV2.readLibraryServers")(function* (
+    threadId: ThreadId,
+  ) {
+    const session = yield* mcpSessions.read(threadId);
+    return yield* Effect.promise(() => readLibraryMcpSelection(host.paths.baseDir, session)).pipe(
+      Effect.map((selection) => selection.servers),
       Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []),
     );
+  });
   const adapterOptions = options;
   const apiKey = adapterOptions.environment.CURSOR_API_KEY?.trim() || undefined;
 
@@ -2830,7 +2835,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             platform,
             threadId: openInput.threadId,
             mcpSession: yield* mcpSessions.read(openInput.threadId),
-            libraryMcpServers: yield* readLibraryServers(),
+            libraryMcpServers: yield* readLibraryServers(openInput.threadId),
           });
           if (
             platform === "win32" &&
@@ -3011,7 +3016,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               runtimePolicy: turnInput.runtimePolicy,
             });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const mcpServers = cursorMcpServers(mcpSession, yield* readLibraryServers());
+            const mcpServers = cursorMcpServers(
+              mcpSession,
+              yield* readLibraryServers(turnInput.threadId),
+            );
             const hasDeviceTools =
               mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
             const known = yield* Ref.get(told);

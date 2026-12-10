@@ -1,6 +1,7 @@
 import * as NetAddress from "effect/net/NetAddress";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeOS from "node:os";
 import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@ortres/shared/AgentScope";
 import {
@@ -497,9 +498,12 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly spawnBeforeOpen?: boolean;
     readonly scopeCloseReached?: Deferred.Deferred<void>;
     readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
+    readonly sharedProcessKeyFor?: (cwd: string) => string | undefined;
   } = {},
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  /** Folders the shared process already serves, as the real pool tracks them. */
+  const sharedDirectories = new Set<string>();
   const countClose = Effect.addFinalizer(() =>
     Ref.update(state, (current) => ({
       ...current,
@@ -520,6 +524,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: ProviderInstanceId.make("codex"),
     driver: CODEX_DRIVER,
+    supportsSharedProcesses: options.sharedProcessKeyFor !== undefined,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
@@ -540,6 +545,16 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           yield* Ref.update(options.mcpConfigs, (configs) => [...configs, mcpConfig]);
         }
         const now = yield* DateTime.now;
+        const cwd = input.runtimePolicy.cwd ?? process.cwd();
+        const sharedProcessKey = options.sharedProcessKeyFor?.(cwd);
+        if (sharedProcessKey !== undefined) {
+          sharedDirectories.add(cwd);
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              sharedDirectories.delete(cwd);
+            }),
+          );
+        }
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
         let session: OrchestrationV2ProviderSession = {
           ...makeProviderSession({
@@ -569,6 +584,14 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           instanceId: ProviderInstanceId.make("codex"),
           driver: CODEX_DRIVER,
           providerSessionId: input.providerSessionId,
+          ...(sharedProcessKey === undefined
+            ? {}
+            : {
+                sharedProcessKey,
+                willShareProcessWith: (otherCwd: string) =>
+                  options.sharedProcessKeyFor?.(otherCwd) === sharedProcessKey &&
+                  !sharedDirectories.has(otherCwd),
+              }),
           ...(options.normalizeThreadLoadModelSelection === undefined
             ? {}
             : { normalizeThreadLoadModelSelection: options.normalizeThreadLoadModelSelection }),
@@ -693,6 +716,7 @@ function layerTest(input: {
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly maxLiveSessions?: number;
   readonly hostMemory?: Ref.Ref<{ availableMemoryBytes: number; totalMemoryBytes: number }>;
+  readonly sharedProcessKeyFor?: (cwd: string) => string | undefined;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -745,6 +769,9 @@ function layerTest(input: {
       ...(input.eventStreamsEnded === undefined
         ? {}
         : { eventStreamsEnded: input.eventStreamsEnded }),
+      ...(input.sharedProcessKeyFor === undefined
+        ? {}
+        : { sharedProcessKeyFor: input.sharedProcessKeyFor }),
     }).pipe(Effect.map(ProviderAdapterRegistry.layerSingle)),
   );
   const layerConfiguredMcpRegistry =
@@ -6426,6 +6453,146 @@ it.effect("ProviderSessionManagerV2 queues an open at the process cap instead of
   }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 charges a second session in a folder the shared process already holds",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const [first, second] = yield* openAdmissionThreads([
+          "thread-admission-shared-folder-a",
+          "thread-admission-shared-folder-b",
+        ]);
+        if (first === undefined || second === undefined) return assert.fail("threads missing");
+        const policy = { ...runtimePolicy, cwd: process.cwd() };
+        yield* manager.open({ ...first, modelSelection, runtimePolicy: policy });
+
+        // The pool refuses a second session in a held folder, so this open starts a process and
+        // the cap must stop it. The old instance-id shortcut let it through at 0 bytes.
+        const waiting = yield* Deferred.make<void>();
+        const opening = yield* manager
+          .open({
+            ...second,
+            modelSelection,
+            runtimePolicy: policy,
+            onWaitingForCapacity: Deferred.succeed(waiting, undefined).pipe(Effect.asVoid),
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(waiting);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        assert.isFalse(yield* manager.isLive(second.providerSessionId));
+
+        yield* manager.close(first.providerSessionId);
+        yield* Fiber.join(opening);
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+        assert.isTrue(yield* manager.isLive(second.providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            maxLiveSessions: 1,
+            sharedProcessKeyFor: () => "kilo:shared",
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect("ProviderSessionManagerV2 admits a new folder into a shared process for free", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const hostMemory = yield* Ref.make({
+      availableMemoryBytes: 1 * GiB,
+      totalMemoryBytes: 16 * GiB,
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first, second] = yield* openAdmissionThreads([
+        "thread-admission-join-folder-a",
+        "thread-admission-join-folder-b",
+      ]);
+      if (first === undefined || second === undefined) return assert.fail("threads missing");
+      yield* manager.open({
+        ...first,
+        modelSelection,
+        runtimePolicy: { ...runtimePolicy, cwd: process.cwd() },
+      });
+      // Let admission sample the tight host memory.
+      yield* TestClock.adjust("5 seconds");
+
+      const opening = yield* manager
+        .open({
+          ...second,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, cwd: NodeOS.tmpdir() },
+        })
+        .pipe(Effect.forkChild);
+      yield* Fiber.join(opening);
+      assert.isTrue(yield* manager.isLive(second.providerSessionId));
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          hostMemory,
+          hasPendingBackgroundWork: Effect.succeed(true),
+          sharedProcessKeyFor: () => "kilo:shared",
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 reserves one process for a burst of cold shared opens", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const started = yield* Queue.unbounded<void>();
+    const release = yield* Deferred.make<void>();
+    // Hold both opens after admission, before either registers a live process.
+    const holdOpen = Queue.offer(started, undefined).pipe(Effect.andThen(Deferred.await(release)));
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first, second] = yield* openAdmissionThreads([
+        "thread-admission-burst-a",
+        "thread-admission-burst-b",
+      ]);
+      if (first === undefined || second === undefined) return assert.fail("threads missing");
+      const openingFirst = yield* manager
+        .open({
+          ...first,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, cwd: process.cwd() },
+        })
+        .pipe(Effect.forkChild);
+      yield* Queue.take(started);
+      const openingSecond = yield* manager
+        .open({
+          ...second,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, cwd: NodeOS.tmpdir() },
+        })
+        .pipe(Effect.forkChild);
+      // At the cap, the second open may only proceed because it reserves no second process.
+      yield* Queue.take(started);
+
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(openingFirst);
+      yield* Fiber.join(openingSecond);
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          maxLiveSessions: 1,
+          beforeOpen: () => holdOpen,
+          sharedProcessKeyFor: () => "kilo:shared",
+        }),
+      ),
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 evicts an idle process to admit a new one", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
@@ -6501,6 +6668,114 @@ it.effect("ProviderSessionManagerV2 waits for free memory before starting anothe
         layerTest({ state, hostMemory, hasPendingBackgroundWork: Effect.succeed(true) }),
       ),
     );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 takes a reading for a cold burst of opens (#673)", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const hostMemory = yield* Ref.make({
+      // Floor 1.12 GiB on a 16 GiB host, 0.5 GiB per process: three opens fit, the fourth does not.
+      availableMemoryBytes: 3 * GiB,
+      totalMemoryBytes: 16 * GiB,
+    });
+    const gate = yield* Deferred.make<void>();
+    const reached = yield* Ref.make(0);
+    const threeReached = yield* Deferred.make<void>();
+    const onReached = Ref.updateAndGet(reached, (count) => count + 1).pipe(
+      Effect.flatMap((count) =>
+        count === 3 ? Deferred.succeed(threeReached, undefined).pipe(Effect.asVoid) : Effect.void,
+      ),
+      Effect.andThen(Deferred.await(gate)),
+    );
+    const waitingCount = yield* Ref.make(0);
+    const allWaiting = yield* Deferred.make<void>();
+    const onWaiting = Ref.updateAndGet(waitingCount, (count) => count + 1).pipe(
+      Effect.flatMap((count) =>
+        count === 7 ? Deferred.succeed(allWaiting, undefined).pipe(Effect.asVoid) : Effect.void,
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threads = yield* openAdmissionThreads(
+        Array.from({ length: 10 }, (_, index) => `thread-admission-burst-${index}`),
+      );
+      const openings = [];
+      for (const thread of threads) {
+        openings.push(
+          yield* manager
+            .open({
+              ...thread,
+              modelSelection,
+              runtimePolicy,
+              onWaitingForCapacity: onWaiting,
+            })
+            .pipe(Effect.forkChild),
+        );
+      }
+      // Every open past the third waits, decided from a reading taken for the burst.
+      yield* Deferred.await(allWaiting);
+      // Exactly three reached the provider; the rest were held back by the reading.
+      yield* Deferred.await(threeReached);
+      assert.equal(yield* Ref.get(reached), 3);
+      assert.equal((yield* Ref.get(state)).openCount, 0);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+      yield* Deferred.succeed(gate, undefined);
+      yield* Ref.set(hostMemory, { availableMemoryBytes: 16 * GiB, totalMemoryBytes: 16 * GiB });
+      yield* TestClock.adjust("60 seconds");
+      yield* Effect.forEach(openings, Fiber.join, { discard: true });
+      assert.equal((yield* Ref.get(state)).openCount, 10);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          hostMemory,
+          beforeOpen: () => onReached,
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 releases one idle process per reading (#673)", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const hostMemory = yield* Ref.make({
+      availableMemoryBytes: 3 * GiB,
+      totalMemoryBytes: 4 * GiB,
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first, second, third] = yield* openAdmissionThreads([
+        "thread-admission-one-release-a",
+        "thread-admission-one-release-b",
+        "thread-admission-one-release-c",
+      ]);
+      if (first === undefined || second === undefined || third === undefined) {
+        return assert.fail("threads missing");
+      }
+      yield* manager.open({ ...first, modelSelection, runtimePolicy });
+      yield* manager.open({ ...second, modelSelection, runtimePolicy });
+      // Both are idle past the eviction grace.
+      yield* TestClock.adjust("75 seconds");
+      // Below the floor for another 0.5 GiB process, above the pressure level, so the wait
+      // itself is what releases an idle process.
+      yield* Ref.set(hostMemory, {
+        availableMemoryBytes: (7 / 10) * GiB,
+        totalMemoryBytes: 4 * GiB,
+      });
+      // Let the sampler record that reading; the release decision then starts from it.
+      yield* TestClock.adjust("5 seconds");
+
+      yield* manager.open({ ...third, modelSelection, runtimePolicy });
+      // The release's estimate covers the new process; a second release would decide on the
+      // same stale reading and free what the reading already counted as gone.
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+      assert.equal((yield* Ref.get(state)).openCount, 3);
+      assert.isFalse(yield* manager.isLive(first.providerSessionId));
+      assert.isTrue(yield* manager.isLive(third.providerSessionId));
+    }).pipe(Effect.provide(layerTest({ state, hostMemory })));
   }),
 );
 

@@ -462,7 +462,8 @@ function TaskCard({
           className={cn(
             "mt-0.5 size-4 shrink-0",
             STATUS_TONE[shownStatus],
-            shownStatus === "running" && "animate-spin",
+            shownStatus === "running" &&
+              "motion-safe:animate-status-spin motion-reduce:animate-none",
           )}
         />
         <div className="min-w-0 flex-1">

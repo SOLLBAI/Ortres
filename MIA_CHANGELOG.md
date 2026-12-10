@@ -5,6 +5,19 @@ changes on top of upstream [T3 Code](https://github.com/pingdotgg/t3code). It is
 `b90e554e0` (2026-11-06). Newest first. Every change to the client–server protocol is additive, so
 the official T3 Code mobile app keeps working against this fork's server.
 
+## 2026-12-10: Install and update paths use this project's releases
+
+- **One release source**: `CLI_RELEASE_REPOSITORY = "SOLLBAI/Ortres"` and
+  `CLI_RELEASE_NPM_PACKAGE = "ortres"` in `packages/shared/src/cliRelease.ts`.
+  `install.sh`, `install.ps1`, `scripts/npm-launcher/t3.mjs`, `t3 update`,
+  `t3 service install`, the SSH fallback and `npmRelease.ts` now all read from this project,
+  never upstream `pingdotgg/t3code`, `MiaAI-Lab/m3code` or the public `t3` npm package.
+- **Install docs** now curl this repo's `scripts/install.sh` / `install.ps1` and use
+  `npx ortres`, and say the installers stop with a message while no CLI archives are published.
+- **Actionable failures**: a missing release or archive names the release page, and a failed
+  service download points at it too.
+- **`scripts/check-fork-invariants.sh`** asserts the repository and npm package in every copy.
+
 ## 2026-12-09: The team manager can cancel a member's run
 
 - **`team_cancel`** (manager only): ends the runs of members it handed work by mistake, such as

@@ -180,7 +180,7 @@ it("puts the model picker under the Team chat button, not in the header", async 
   const teamChatBottom = teamChat.element().getBoundingClientRect().bottom;
   expect(picker.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(teamChatBottom);
 });
-it("names a member's model the way the picker does instead of showing the raw slug", async () => {
+it("names a member's model by its short name, like the chat composer", async () => {
   await using _screen = await render(
     <TeamSessionPane
       agent={{ ...agent, model: "11/deepseek/deepseek-v4.1-flash-1017-free" }}
@@ -198,8 +198,9 @@ it("names a member's model the way the picker does instead of showing the raw sl
       onModelChange={() => ({ changed: true })}
     />,
   );
+  // Like the chat composer's chip: the short name, not the routed path.
   await expect
-    .element(page.getByText("Tokenrouter1/deepseek/deepseek-v4.1-flash-1017-free"))
+    .element(page.getByText("deepseek-v4.1-flash-1017-free", { exact: true }))
     .toBeVisible();
 });
 

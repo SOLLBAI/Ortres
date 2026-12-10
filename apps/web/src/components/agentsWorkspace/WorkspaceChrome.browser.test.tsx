@@ -55,3 +55,27 @@ it("keeps badges next to full labels when there is room", async () => {
   await expect.element(page.getByRole("tab", { name: /Tasks 241/ })).toBeVisible();
   expect(screen.getByText("241").element()).toBeVisible();
 });
+
+it("keeps content-sized header tabs visible (#722)", async () => {
+  await using _screen = await render(
+    <div className="flex h-9 w-[600px] items-center px-2">
+      <SegmentedTabs
+        className="min-w-0 flex-1"
+        fit
+        value="chat"
+        onChange={() => {}}
+        tabs={[
+          { id: "chat", label: "Team Chat" },
+          { id: "workflow", label: "Workflow" },
+          { id: "tasks", label: "Tasks", badge: 3 },
+        ]}
+      />
+    </div>,
+  );
+  const list = page.getByRole("tablist").element() as HTMLElement;
+  // Sized to its labels: wider than nothing, narrower than the strip, with nothing scrolled away.
+  expect(list.clientWidth).toBeGreaterThan(150);
+  expect(list.clientWidth).toBeLessThan(600);
+  expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth + 1);
+  await expect.element(page.getByRole("tab", { name: "Workflow" })).toBeVisible();
+});

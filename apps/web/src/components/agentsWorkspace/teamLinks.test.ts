@@ -9,6 +9,8 @@ import {
   reportBackTurn,
   stoppedWorkTakenBy,
   taskAssignments,
+  freeMemberNames,
+  teamStatusLines,
   takeoverTurnText,
   turnHeading,
   sessionTurnText,
@@ -221,6 +223,39 @@ describe("talking along workflow links", () => {
     expect(turn).toContain("(nothing yet)");
     expect(turn).toContain("Free members you can hand it to: @2, @4.");
     expect(turn).toContain("Do not edit files, run commands, commit or push yourself");
+  });
+
+  it("counts a crashed or finished member as free, and says the stopped one can work again (#732)", () => {
+    const member = (id: string, status: WorkspaceAgent["status"], extra = {}) =>
+      ({ id, name: id, groupId: "team", status, ...extra }) as unknown as WorkspaceAgent;
+    const state = {
+      agents: [
+        member("lead", "completed"),
+        member("crashed", "failed"),
+        member("done", "completed"),
+        member("busy", "running"),
+        member("paused", "idle", { pausedByUser: true }),
+        member("stopped", "failed"),
+        member("other-team", "idle", { groupId: "else" }),
+      ],
+      groupRequests: [{ id: "r", agentId: "busy", status: "running" }],
+      tasks: [],
+    } as unknown as Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">;
+    expect(freeMemberNames(state, "team", ["lead", "stopped"])).toEqual(["crashed", "done"]);
+
+    const turn = takeoverTurnText({
+      stoppedName: "stopped",
+      task: "fix #664",
+      workSoFar: "",
+      freeNames: ["crashed", "done"],
+      failure: {
+        class: "provider",
+        message: "The provider process exited with code 3221226505.",
+        code: null,
+      },
+    });
+    expect(turn).toContain("@stopped is free again");
+    expect(turn).toContain("Free members you can hand it to: @crashed, @done.");
   });
 
   it("fills in the manager's defaults for older teams", () => {
@@ -933,5 +968,39 @@ describe("take-over turns", () => {
         note.includes("took over a stopped member's work and did it itself"),
       ),
     ).toBe(true);
+  });
+});
+
+describe("the team's state in a wake (#775)", () => {
+  it("lists free members, failed ones with their error, and paused ones", () => {
+    const member = (id: string, status: WorkspaceAgent["status"], extra = {}) =>
+      ({ id, name: id, groupId: "team", status, ...extra }) as unknown as WorkspaceAgent;
+    const state = {
+      agents: [
+        member("lead", "running"),
+        member("busy", "running"),
+        member("done", "completed"),
+        member("crashed", "failed"),
+        member("paused", "idle", { pausedByUser: true }),
+      ],
+      groupRequests: [
+        { id: "r1", agentId: "busy", status: "running", createdAt: "2026-01-01T10:00:00Z" },
+        {
+          id: "r2",
+          agentId: "crashed",
+          status: "failed",
+          createdAt: "2026-01-01T10:00:00Z",
+          lastFailure: "provider_error|-32603|Internal error: request timed out",
+        },
+      ],
+      tasks: [],
+    } as unknown as Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">;
+    const lines = teamStatusLines(state, "team", "lead").join("\n");
+    expect(lines).toContain("Free now: @done, @crashed.");
+    expect(lines).toContain(
+      "@crashed (provider_error, code -32603, Internal error: request timed out)",
+    );
+    expect(lines).toContain("Paused by the user (do not hand them work): @paused.");
+    expect(lines).not.toContain("@busy");
   });
 });

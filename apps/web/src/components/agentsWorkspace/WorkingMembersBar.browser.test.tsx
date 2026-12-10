@@ -103,6 +103,36 @@ it("folds nine members to a one-line summary and keeps it open as members change
   expect(screen.getByRole("button", { name: "Show less" }).query()).not.toBeNull();
 });
 
+it("uses duty-cycled, reduced-motion-safe spinners in full-row and summary states", async () => {
+  const element = (count: number) => (
+    <WorkingMembersBar
+      working={working(count)}
+      environmentId={environmentId}
+      onStop={() => {}}
+      onStopAll={() => {}}
+      onOpen={() => {}}
+    />
+  );
+  await using screen = await render(element(1));
+
+  const classesFor = (node: Element) => node.getAttribute("class")?.split(/\s+/) ?? [];
+  const assertStatusSpinner = () => {
+    const spinners = [...screen.container.querySelectorAll("svg")].filter((node) =>
+      classesFor(node).includes("motion-safe:animate-status-spin"),
+    );
+    expect(spinners).toHaveLength(1);
+    expect(classesFor(spinners[0]!)).toContain("motion-reduce:animate-none");
+    expect(classesFor(spinners[0]!)).not.toContain("animate-spin");
+  };
+
+  await expect.element(screen.getByText("@Kilo Code 1")).toBeVisible();
+  assertStatusSpinner();
+
+  await screen.rerender(element(2));
+  await expect.element(screen.getByText("2 members working")).toBeVisible();
+  assertStatusSpinner();
+});
+
 it("offers Pause next to Stop and reports the paused state", async () => {
   const onStop = vi.fn();
   const onTogglePaused = vi.fn();

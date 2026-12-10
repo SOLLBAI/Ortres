@@ -1,9 +1,18 @@
 /**
+ * Off for now (#770): the check refused real work (two tasks that both mention #695 counted as
+ * one) and a team may want several members on one task to pick the best result. Every duplicate
+ * refusal, in the server and the browser, goes through sameTeamWork, so this one switch turns
+ * them all off. Set it to true to bring the check back.
+ */
+export const TEAM_DUPLICATE_WORK_CHECK = false;
+
+/**
  * Whether two team tasks are the same work, so a second member is not handed what one already
  * runs. Same text (ignoring case and spacing), or the same issue number named first in both: one
  * issue handed to five members in a row was one task.
  */
 export function sameTeamWork(left: string, right: string): boolean {
+  if (!TEAM_DUPLICATE_WORK_CHECK) return false;
   const a = normalizeTeamWork(left);
   const b = normalizeTeamWork(right);
   if (a === "" || b === "") return false;

@@ -24,11 +24,12 @@ export function buildTaskRollups(
   }
 
   const rollups = new Map<string, TaskRollup>();
-  for (const [parentId, children] of childrenByParent) {
-    const parent = byId.get(parentId);
-    if (parent === undefined) continue;
+  for (const parent of byId.values()) {
+    const children = childrenByParent.get(parent.id) ?? [];
+    if (children.length === 0 && parent.requiresConfirmation !== true) continue;
     const partsTotal = children.length;
     const partsDone = children.filter((child) => child.status === "done").length;
+    const partsCancelled = children.filter((child) => child.status === "cancelled").length;
     const needsDecision = children.some(
       (child) => child.needsUser === true && !FINISHED_FOR_DECISION.has(child.status),
     );
@@ -37,9 +38,8 @@ export function buildTaskRollups(
       parent.confirmedAt === undefined &&
       parent.status !== "done" &&
       parent.status !== "cancelled" &&
-      partsTotal > 0 &&
-      partsDone === partsTotal;
-    rollups.set(parentId, { partsTotal, partsDone, needsDecision, awaitingConfirmation });
+      partsDone + partsCancelled === partsTotal;
+    rollups.set(parent.id, { partsTotal, partsDone, needsDecision, awaitingConfirmation });
   }
   return rollups;
 }

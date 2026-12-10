@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import { MARKETPLACE_CATALOG } from "./catalog.ts";
 import * as MarketplaceManager from "./MarketplaceManager.ts";
 
 const withMarketplace = <A, E>(
@@ -50,6 +51,17 @@ const installInput = {
   configuration: [],
   credentials: [],
 } as const;
+
+describe("MarketplaceManager catalog copy", () => {
+  it("says plainly that an integration token is verified and stored, not used", () => {
+    for (const item of MARKETPLACE_CATALOG.filter((entry) => entry.category === "integration")) {
+      assert.match(item.description, /verif/i, item.id);
+      assert.match(item.description, /store/i, item.id);
+      assert.isFalse(/can use/i.test(item.description), item.id);
+      assert.isFalse(/Nexus/i.test(item.description), item.id);
+    }
+  });
+});
 
 describe("MarketplaceManager MCP test", () => {
   it("runs npx through cmd.exe on Windows and directly elsewhere", () => {
@@ -172,6 +184,25 @@ describe("MarketplaceManager MCP config", () => {
     ),
   );
 
+  it.effect("refuses to overwrite an mcp.json it cannot parse", () =>
+    withMarketplace((libraryPath) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        const configPath = path.join(libraryPath, "mcp.json");
+        const corrupt = `{"mcpServers": {"mine": {"command": "my-server"}},}`;
+        yield* fs.makeDirectory(libraryPath, { recursive: true });
+        yield* fs.writeFileString(configPath, corrupt);
+
+        const error = yield* Effect.flip(marketplace.install(installInput));
+
+        assert.match(error.detail, /mcp\.json is unreadable/);
+        assert.equal(yield* fs.readFileString(configPath), corrupt);
+      }),
+    ),
+  );
+
   it.effect("uninstalls an MCP server when no mcp.json exists", () =>
     withMarketplace(() =>
       Effect.gen(function* () {
@@ -267,6 +298,35 @@ describe("MarketplaceManager ownership", () => {
         assert.equal(yield* fs.readFileString(skillFile), "my own review steps");
       }),
     ),
+  );
+
+  it.effect(
+    "uninstall does not delete a same-named skill the user wrote after the install was removed",
+    () =>
+      withMarketplace((libraryPath) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const marketplace = yield* MarketplaceManager.MarketplaceManager;
+          const skillDirectory = path.join(libraryPath, "skills", "code-review");
+          const skillFile = path.join(skillDirectory, "SKILL.md");
+
+          yield* marketplace.install({ ...installInput, itemId: "skill:code-review" });
+          assert.isTrue(yield* fs.exists(skillFile));
+
+          // The installed folder goes away outside Marketplace (Settings Remove), and the
+          // user adds their own skill under the same name. The record is stale now.
+          yield* fs.remove(skillDirectory, { recursive: true });
+          yield* fs.makeDirectory(skillDirectory, { recursive: true });
+          yield* fs.writeFileString(skillFile, "my own review steps");
+
+          const snapshot = yield* marketplace.uninstall("skill:code-review");
+          assert.equal(yield* fs.readFileString(skillFile), "my own review steps");
+          assert.isNull(
+            snapshot.items.find((item) => item.id === "skill:code-review")?.installation ?? null,
+          );
+        }),
+      ),
   );
 
   it.effect("refuses to replace an MCP server the user added under the same name", () =>
@@ -695,6 +755,36 @@ describe("MarketplaceManager scope enforcement", () => {
         });
         const installation = installationOf(yield* marketplace.list(), "mcp:memory");
         assert.equal(installation?.enabled, true);
+        assert.equal(installation?.scope, "project");
+        assert.deepEqual(installation?.projectIds, ["proj-1"]);
+      }),
+    ),
+  );
+
+  it.effect("ignores a narrower scope for a category that cannot honour it", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "skill:code-review",
+          scope: "project",
+          projectIds: ["proj-1"],
+        });
+        const installed = installationOf(yield* marketplace.list(), "skill:code-review");
+        assert.equal(installed?.scope, "global");
+        assert.deepEqual(installed?.projectIds, []);
+
+        yield* marketplace.assign({
+          itemId: "skill:code-review",
+          scope: "agent",
+          projectIds: [],
+          agentIds: ["agent-1"],
+        });
+        const assigned = installationOf(yield* marketplace.list(), "skill:code-review");
+        assert.equal(assigned?.scope, "global");
+        assert.deepEqual(assigned?.agentIds, []);
       }),
     ),
   );

@@ -141,10 +141,13 @@ jobs:
           restore-keys: release-windows-native-v1-
 
       - name: Ensure Electron runtime is installed
-        run: vp run --filter "@t3tools/desktop" ensure:electron
+        run: vp run --filter "@ortres/desktop" ensure:electron
 
       # Unsigned: Windows SmartScreen shows "Unknown publisher" until a code
       # signing certificate is added.
+      # Automatic updates stay off here: this workflow publishes only the
+      # installer, so no ORTRES_DESKTOP_UPDATE_REPOSITORY is set and the app
+      # reports updates as unavailable instead of pointing at a missing feed.
       - name: Build installer
         shell: bash
         run: |
@@ -156,6 +159,31 @@ jobs:
             --build-version "${{ steps.version.outputs.version }}" \
             --verbose
           ls -la release
+
+      # Artifact names carry the built app version, so this catches a build whose
+      # version drifted from the tag before anything is published.
+      - name: Check the installer version
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          installer="release/Ortres-${VERSION}-x64.exe"
+          if [[ ! -f "$installer" ]]; then
+            printf '::error::Expected %s, found:\n' "$installer" >&2
+            ls -la release >&2
+            exit 1
+          fi
+
+      - name: Ensure the build carries no update feed
+        shell: bash
+        run: |
+          set -euo pipefail
+          feeds=$(find release -maxdepth 1 -name '*.yml' ! -name 'builder-debug.yml' -print)
+          if [[ -n "$feeds" ]]; then
+            printf '::error::This release publishes no update feed, but the build wrote: %s\n' "$feeds" >&2
+            exit 1
+          fi
 
       - name: Upload installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

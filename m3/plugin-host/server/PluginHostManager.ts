@@ -83,14 +83,13 @@ function allocateLoopbackPort(): Promise<number> {
   });
 }
 
-function isGitSource(source: string): boolean {
+export function isGitSource(source: string): boolean {
   return (
     source.startsWith("github:") ||
     source.startsWith("https://") ||
     source.startsWith("http://") ||
     source.startsWith("git@") ||
-    source.startsWith("ssh://") ||
-    source.endsWith(".git")
+    source.startsWith("ssh://")
   );
 }
 
@@ -113,7 +112,7 @@ function inferIdFromSource(source: string): string {
 
 function runGitClone(url: string, targetDir: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn("git", ["clone", "--depth", "1", url, targetDir], {
+    const child = NodeChildProcess.spawn("git", ["clone", "--depth", "1", "--", url, targetDir], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stderr = "";
