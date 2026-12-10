@@ -31,7 +31,7 @@ const shared = {
 const TaskListTool = Tool.make("t3_task_list", {
   ...shared,
   description:
-    "List a project's tasks with their parent rollup. Team parts carry a parentTaskId; ad-hoc work has none.",
+    "List a project's tasks with their parent rollup, one bounded page at a time (default 500, pass limit and cursor to page further). Each task carries only its newest updatesPerTask entries (default 50; pass 0 or 1 for a light list). Use t3_task_get for a task's full history. Team parts carry a parentTaskId; ad-hoc work has none.",
   parameters: TaskListInput,
   success: TaskListResult,
 })
