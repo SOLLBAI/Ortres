@@ -281,6 +281,29 @@ describe("the team's task queue", () => {
     ]);
   });
 
+  it("says so in the chat when a queue call arrived cut down, instead of dropping it (#727)", () => {
+    const ops = runQueueOps(
+      {
+        runs: [],
+        messages: [],
+        turnItems: [
+          {
+            runId: "run-1",
+            type: "dynamic_tool",
+            status: "completed",
+            toolName: "t3-code_team_queue_add",
+            input: { summary: '{"tasks":[{"key":"issue-671"…', truncated: true },
+          },
+        ],
+      },
+      "run-1",
+    );
+    expect(ops).toEqual([{ kind: "unreadable", tool: "team_queue_add" }]);
+    const { state, notes } = queue(base(), ops);
+    expect(state.tasks.filter((task) => task.queue !== undefined)).toEqual([]);
+    expect(notes).toHaveLength(1);
+  });
+
   it("gives the next task to whichever member is free, so a fast member takes more", () => {
     const newId = ids();
     let { state } = queue(base(), [add("t1"), add("t2"), add("t3"), add("t4")], newId);
