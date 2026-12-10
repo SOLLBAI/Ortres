@@ -1,7 +1,7 @@
 import * as NodePath from "@effect/platform-node/NodePath";
 import { describe, expect, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
-import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import { ThreadId } from "@ortres/contracts";
+import type { McpProviderSessionConfig } from "@ortres/provider-core/server/mcpSession";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 

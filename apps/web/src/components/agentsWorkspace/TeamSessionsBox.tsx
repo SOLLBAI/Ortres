@@ -1,6 +1,6 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
-import type { ContextMenuItem, ContextMenuSource, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@ortres/client-runtime/environment";
+import { threadRuntimeIsActive } from "@ortres/client-runtime/state/models";
+import type { ContextMenuItem, ContextMenuSource, EnvironmentId, ThreadId } from "@ortres/contracts";
 import { useGT } from "gt-react";
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useState } from "react";

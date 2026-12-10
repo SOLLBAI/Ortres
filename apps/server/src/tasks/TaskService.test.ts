@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { ProjectId, TaskError, TaskId } from "@t3tools/contracts";
+import { ProjectId, TaskError, TaskId } from "@ortres/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as NodeSqliteClient from "@ortres/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

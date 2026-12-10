@@ -4,7 +4,7 @@ import {
   ORTRES_WORDMARK_PAD,
   ORTRES_WORDMARK_TONES,
   type OrtresWordmarkTone,
-} from "@t3tools/shared/ortresBrand";
+} from "@ortres/shared/ortresBrand";
 import { useId, type SVGProps } from "react";
 
 const W = ORTRES_WORDMARK;

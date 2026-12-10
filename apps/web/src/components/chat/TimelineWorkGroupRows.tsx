@@ -1,13 +1,13 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { type ToolActivityIcon } from "@t3tools/contracts";
+import type { WorktreeSetupSnapshot } from "@ortres/contracts";
+import { type ToolActivityIcon } from "@ortres/contracts";
 import {
   liveThoughtLine,
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
-} from "@t3tools/client-runtime/work-log/presentation";
-import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
+} from "@ortres/client-runtime/work-log/presentation";
+import { resolveWorkGroupScrollAnchor } from "@ortres/client-runtime/work-log/scroll-anchor";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
@@ -33,7 +33,7 @@ import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { InferenceWaitStatus } from "./InferenceWaitStatus";
 import { cn } from "~/lib/utils";
-import { type TimestampFormat } from "@t3tools/contracts/settings";
+import { type TimestampFormat } from "@ortres/contracts/settings";
 import {
   TimelineRowCtx,
   TimelineRowActivityCtx,

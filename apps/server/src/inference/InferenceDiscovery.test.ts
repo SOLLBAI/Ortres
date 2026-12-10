@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { InferenceServerId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import { InferenceServerId } from "@ortres/contracts";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

@@ -1,4 +1,4 @@
-import type { RemoteTransportPolicy } from "@t3tools/contracts";
+import type { RemoteTransportPolicy } from "@ortres/contracts";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Option from "effect/Option";
 
@@ -6,7 +6,7 @@ import {
   isLocalLoopbackHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
-} from "@t3tools/shared/hostClassification";
+} from "@ortres/shared/hostClassification";
 
 /**
  * How a request reached this server. SSH port-forwards present as loopback

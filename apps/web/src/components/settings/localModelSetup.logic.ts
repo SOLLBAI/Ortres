@@ -9,7 +9,7 @@ import {
   type ProviderInstanceMutation,
   type ServerProvider,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

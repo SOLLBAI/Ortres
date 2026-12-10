@@ -1,5 +1,5 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { DesktopUninstallPlan } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@ortres/client-runtime/errors";
+import type { DesktopUninstallPlan } from "@ortres/contracts";
 import { msg, T, useGT } from "gt-react";
 import { Trash2Icon } from "lucide-react";
 import { useState } from "react";

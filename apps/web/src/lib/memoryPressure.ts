@@ -2,7 +2,7 @@ import type {
   DesktopBridge,
   DesktopMemoryPressure,
   DesktopMemoryPressureLevel,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { msg } from "gt-react";
 import { create } from "zustand";
 

@@ -1,4 +1,4 @@
-import type { AgentProfileId, EnvironmentId } from "@t3tools/contracts";
+import type { AgentProfileId, EnvironmentId } from "@ortres/contracts";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";

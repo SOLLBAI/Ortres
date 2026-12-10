@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopedThreadKey } from "@ortres/client-runtime/environment";
+import type { ScopedThreadRef } from "@ortres/contracts";
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
 

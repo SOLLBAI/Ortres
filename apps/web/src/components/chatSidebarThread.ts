@@ -1,5 +1,5 @@
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey } from "@ortres/client-runtime/environment";
+import type { EnvironmentId, ThreadId } from "@ortres/contracts";
 
 import { TEAM_SESSION_THREAD_TAG } from "./agentsWorkspace/teamSessionTag";
 

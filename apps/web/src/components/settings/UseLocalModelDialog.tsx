@@ -4,14 +4,14 @@ import type {
   InferenceDiscoveryResult,
   ProviderDriverKind,
   ServerProvider,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   type AtomCommandResult,
   runAtomCommand,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
-import { describeInferenceModelContext } from "@t3tools/client-runtime/state/inference-presentation";
+} from "@ortres/client-runtime/state/runtime";
+import { describeInferenceModelContext } from "@ortres/client-runtime/state/inference-presentation";
 import * as Result from "effect/Result";
 import { CheckIcon, CpuIcon, SearchIcon } from "lucide-react";
 import { useContext, useEffect, useState } from "react";

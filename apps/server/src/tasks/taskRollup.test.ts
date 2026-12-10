@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { TaskId, type TaskStatus } from "@t3tools/contracts";
+import { TaskId, type TaskStatus } from "@ortres/contracts";
 
 import { buildTaskRollups } from "./taskRollup.ts";
 

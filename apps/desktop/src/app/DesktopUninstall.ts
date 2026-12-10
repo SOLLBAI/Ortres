@@ -2,8 +2,8 @@
 // Detached cleanup must outlive the Electron process so it can remove userData, baseDir, and the app bundle after exit.
 import * as NodeChildProcess from "node:child_process";
 
-import type { DesktopUninstallPlan } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { DesktopUninstallPlan } from "@ortres/contracts";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -37,7 +37,7 @@ export class DesktopUninstall extends Context.Service<
     readonly getPlan: Effect.Effect<DesktopUninstallPlan, DesktopUninstallError>;
     readonly run: Effect.Effect<void, DesktopUninstallError>;
   }
->()("@t3tools/desktop/app/DesktopUninstall") {}
+>()("@ortres/desktop/app/DesktopUninstall") {}
 
 const MAC_LAUNCH_AGENT_LABELS = [
   "com.m3code.m3code.service",

@@ -1,10 +1,10 @@
-import type { EnvironmentId, InferenceServerId, ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId, InferenceServerId, ServerProvider } from "@ortres/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   inferenceModelImageGap,
   inferenceModelNotServed,
   inferenceServerOutage,
-} from "@t3tools/client-runtime/state/inference-presentation";
+} from "@ortres/client-runtime/state/inference-presentation";
 import { useNavigate } from "@tanstack/react-router";
 import { CpuIcon, ImageOffIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

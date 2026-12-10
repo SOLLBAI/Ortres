@@ -12,10 +12,10 @@ import {
   type WorkflowRunsSnapshot,
   type WorkflowStep,
   type WorkflowSummary,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { formatDuration } from "@t3tools/shared/orchestrationTiming";
+import { formatDuration } from "@ortres/shared/orchestrationTiming";
 
 export interface WorkflowQuestionView {
   readonly title: string;
