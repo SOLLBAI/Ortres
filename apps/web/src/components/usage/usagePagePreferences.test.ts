@@ -6,7 +6,7 @@ import {
   saveUsagePagePreferences,
 } from "./usagePagePreferences";
 
-const key = "t3code:usage-page-preferences:v1";
+const key = "ortres:usage-page-preferences:v1";
 let values: Map<string, string>;
 let storage: Pick<Storage, "getItem" | "setItem">;
 

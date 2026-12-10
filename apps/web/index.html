@@ -11,14 +11,31 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
+      // Storage keys moved from t3code: to ortres:. Same move as src/lib/legacyStorageKeys.ts,
+      // done here because this script reads the theme before any module loads.
+      for (const storage of [window.localStorage, window.sessionStorage]) {
+        try {
+          const legacyKeys = [];
+          for (let index = 0; index < storage.length; index += 1) {
+            const key = storage.key(index);
+            if (key && key.startsWith("t3code:")) legacyKeys.push(key);
+          }
+          for (const key of legacyKeys) {
+            const next = "ortres:" + key.slice("t3code:".length);
+            const value = storage.getItem(key);
+            if (value !== null && storage.getItem(next) === null) storage.setItem(next, value);
+            storage.removeItem(key);
+          }
+        } catch {}
+      }
       (() => {
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#000000";
-        const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
-        const ENVIRONMENT_THEMES_STORAGE_KEY = "t3code:environment-themes:v1";
-        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "t3code:theme-follow-system";
-        const THEME_APPEARANCE_MODE_STORAGE_KEY = "t3code:theme-appearance-mode";
-        const THEME_HALVES_STORAGE_KEY = "t3code:theme-halves:v1";
+        const CUSTOM_THEMES_STORAGE_KEY = "ortres:themes:v1";
+        const ENVIRONMENT_THEMES_STORAGE_KEY = "ortres:environment-themes:v1";
+        const THEME_FOLLOW_SYSTEM_STORAGE_KEY = "ortres:theme-follow-system";
+        const THEME_APPEARANCE_MODE_STORAGE_KEY = "ortres:theme-appearance-mode";
+        const THEME_HALVES_STORAGE_KEY = "ortres:theme-halves:v1";
         const SPLASH_COLORS = {
           light: {
             background: "#ffffff",
@@ -219,7 +236,7 @@
         };
 
         try {
-          const storedTheme = window.localStorage.getItem("t3code:theme");
+          const storedTheme = window.localStorage.getItem("ortres:theme");
           const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
           const LEGACY_THEME_IDS = {
             "t3-chat-dark": "t3-chat",

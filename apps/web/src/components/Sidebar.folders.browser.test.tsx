@@ -42,9 +42,9 @@ it("loads a folder's older settled threads a page at a time", async () => {
   }));
   using _environment = installFakeEnvironment([open, ...older], { countOlderSettled: true });
   // The Settled shelf's open state from the other sidebar mode must not leak into folders.
-  localStorage.setItem("t3code:sidebar:done-expanded", "true");
+  localStorage.setItem("ortres:sidebar:done-expanded", "true");
   using _shelf = {
-    [Symbol.dispose]: () => localStorage.removeItem("t3code:sidebar:done-expanded"),
+    [Symbol.dispose]: () => localStorage.removeItem("ortres:sidebar:done-expanded"),
   };
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
