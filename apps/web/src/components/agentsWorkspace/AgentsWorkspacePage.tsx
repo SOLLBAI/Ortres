@@ -64,7 +64,7 @@ import {
   type WorkflowSnapshot,
 } from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
-import { interruptedMembers, workingMembers } from "./groupChat";
+import { interruptedMembers, stoppedTaskIds, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
 import { AgentRunControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
@@ -996,7 +996,7 @@ function AgentsWorkspaceLayout({
               ) : (
                 <div className="flex h-9 shrink-0 items-center border-b border-border px-2">
                   <SegmentedTabs
-                    className="max-w-xl"
+                    className="min-w-0 w-fit max-w-full"
                     value={middleTab}
                     onChange={setMiddleTab}
                     tabs={conversationHeaderTabs({
@@ -1138,6 +1138,8 @@ function AgentsWorkspaceLayout({
                       readOnly={readOnly}
                     />
                     <TeamTasksPanel
+                      teamId={activeGroup?.id ?? null}
+                      stoppedTaskIds={stoppedTaskIds(workspace.state)}
                       tasks={conversationTasks}
                       members={members}
                       deputyName={leader?.name ?? null}
