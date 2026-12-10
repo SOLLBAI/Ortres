@@ -8,6 +8,7 @@ import {
   deleteGroupFromWorkspace,
   removeAgentsFromWorkspace,
   restoreRemovedAgent,
+  restoreRemovedAgentWithFreeName,
   undoDeleteGroupInWorkspace,
   workspaceSaveResult,
 } from "./workspaceState";
@@ -139,6 +140,20 @@ describe("removeAgentsFromWorkspace", () => {
     const restored = restoreRemovedAgent(removed, state, solo.id);
     expect(restored.agents.some((agent) => agent.id === solo.id)).toBe(true);
     expect(restored.messages[solo.id]).toEqual(state.messages[solo.id]);
+  });
+
+  it("restores a taken name as a suffixed name and keeps later changes", () => {
+    const { solo, state } = soloState();
+    const removed = removeAgentsFromWorkspace(state, [solo.id]);
+    const replacement = createAgent({ name: solo.name });
+    const later = addAgentToWorkspace(removed, replacement);
+    const result = restoreRemovedAgentWithFreeName(later, state, solo.id);
+    expect(result.renamedTo).toBe(`${solo.name} (restored)`);
+    expect(result.state.agents.find((agent) => agent.id === solo.id)?.name).toBe(
+      `${solo.name} (restored)`,
+    );
+    // The agent created while the deleted one waited is still there.
+    expect(result.state.agents.some((agent) => agent.id === replacement.id)).toBe(true);
   });
 });
 

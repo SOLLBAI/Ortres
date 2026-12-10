@@ -55,7 +55,7 @@ import {
   purgeDeletedGroups,
   purgedMemberSessions,
   purgedSessionThreadIds,
-  restoreGroup,
+  restoreGroupWithFreeName,
   softDeleteGroup,
 } from "./teamDeletion";
 import {
@@ -1093,8 +1093,14 @@ export function useAgentsWorkspace(input: {
     writeState.current((current) => softDeleteGroup(current, id, Date.now(), deleteSessions));
   }, []);
 
-  const undoRemoveGroup = useCallback((id: string) => {
-    writeState.current((current) => restoreGroup(current, id));
+  const undoRemoveGroup = useCallback((id: string): { readonly renamedTo: string | null } => {
+    let renamedTo: string | null = null;
+    writeState.current((current) => {
+      const restored = restoreGroupWithFreeName(current, id);
+      renamedTo = restored.renamedTo;
+      return restored.state;
+    });
+    return { renamedTo };
   }, []);
 
   // The soft-delete view expects the reversible names.

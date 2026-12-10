@@ -14009,5 +14009,8 @@
   "e7018f0a9ce52d5b": "Anyone except {names}",
   "a860c43bcdbbe690": "Anyone except @{name}",
   "bde0c0b7d9cf71fc": "is paused…",
-  "6848686ec40ee487": "Pause"
+  "6848686ec40ee487": "Pause",
+  "5d18825f2153587b": "Återställd som \"{name}\" eftersom namnet redan används.",
+  "0f0cfe0e693a3163": "Ett borttaget team som fortfarande väntar på ångra använder det här namnet. Ångra borttagningen eller välj ett annat namn.",
+  "1b7cd070cfcc53b0": "Ett borttaget team som fortfarande väntar på ångra använder det här namnet. Ångra borttagningen eller välj ett annat namn."
 }

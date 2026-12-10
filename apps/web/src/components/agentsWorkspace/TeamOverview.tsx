@@ -194,8 +194,8 @@ export function TeamOverview({
   agent: WorkspaceAgent | null;
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
-  /** Every team in the project, so editing a name can rule out a duplicate. */
-  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">> | undefined;
+  /** Every team in the project, including deleted ones still in the undo window. */
+  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name" | "deletedAt">> | undefined;
   edges: ReadonlyArray<WorkspaceEdge>;
   tasks: ReadonlyArray<WorkspaceTask>;
   events: ReadonlyArray<WorkspaceEvent>;

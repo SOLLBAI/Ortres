@@ -13997,5 +13997,8 @@
   "e7018f0a9ce52d5b": "Anyone except {names}",
   "a860c43bcdbbe690": "Anyone except @{name}",
   "bde0c0b7d9cf71fc": "is paused…",
-  "6848686ec40ee487": "Pause"
+  "6848686ec40ee487": "Pause",
+  "5d18825f2153587b": "Restaurado como \"{name}\" porque el nombre ya está en uso.",
+  "0f0cfe0e693a3163": "Un equipo eliminado que aún espera para deshacerse usa este nombre. Deshaga la eliminación o elija otro nombre.",
+  "1b7cd070cfcc53b0": "Un equipo eliminado que aún espera para deshacerse usa este nombre. Deshaga la eliminación o elija otro nombre."
 }
