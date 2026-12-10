@@ -504,7 +504,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it.effect("omits update feeds for pull request preview builds", () =>
+  it.effect("builds no update feed from CI's repository alone", () =>
     Effect.gen(function* () {
       const preview = yield* createBuildConfig(
         "mac",
@@ -525,6 +525,30 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
 
+      assert.isNull(preview.publish);
+      // A release that uploads only its installer must not bake a feed it never publishes.
+      assert.isNull(release.publish);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "SOLLBAI/Ortres" } }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("bakes the update feed when its repository is set explicitly", () =>
+    Effect.gen(function* () {
+      const release = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.0.33",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
       const previewChannel = yield* createBuildConfig(
         "mac",
         "dmg",
@@ -535,7 +559,6 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
 
-      assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
       assert.deepStrictEqual(release.publish, [
         {
@@ -548,10 +571,32 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+          ConfigProvider.fromEnv({
+            env: {
+              ORTRES_DESKTOP_UPDATE_REPOSITORY: "pingdotgg/t3code",
+              GITHUB_REPOSITORY: "SOLLBAI/Ortres",
+            },
+          }),
         ),
       ),
     ),
+  );
+
+  it.effect("names the installer after the product and release version", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.1.3-beta.1",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.equal(config.productName, "Ortres");
+      assert.equal(config.artifactName, "Ortres-${version}-${arch}.${ext}");
+    }),
   );
 
   it.effect("names the Electron window class in the Linux desktop entry", () =>
@@ -586,7 +631,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+          ConfigProvider.fromEnv({
+            env: { ORTRES_DESKTOP_UPDATE_REPOSITORY: "pingdotgg/t3code" },
+          }),
         ),
       ),
     ),
@@ -1661,7 +1708,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
     assert.match(
       entitlements,
-      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.com\.t3tools\.t3code\.webauthn<\/string>\s*<\/array>/u,
+      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>ABC1234567\.com\.sollbai\.ortres\.webauthn<\/string>\s*<\/array>/u,
     );
     assert.match(
       entitlements,
