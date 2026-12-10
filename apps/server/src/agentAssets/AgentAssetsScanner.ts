@@ -40,7 +40,7 @@ export interface AgentAssetsScanInput {
   readonly homeDirectory: string;
   /** Project folders whose own `.claude/skills` and `.mcp.json` are listed as well. */
   readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
-  /** Defaults to T3CODE_HOME or the `.t3` folder in the home directory. */
+  /** Defaults to ORTRES_HOME or the `.t3` folder in the home directory. */
   readonly dataDirectory?: string;
   /** ISO timestamp for the result; the caller owns the clock. */
   readonly now: string;
@@ -55,8 +55,8 @@ export function dataDirectoryOf(
 ): string {
   const configured = input.dataDirectory?.trim();
   if (configured !== undefined && configured !== "") return configured;
-  // An empty T3CODE_HOME is a server started without one: fall back, never use a cwd-relative path.
-  const fromEnv = process.env.T3CODE_HOME?.trim();
+  // An empty ORTRES_HOME is a server started without one: fall back, never use a cwd-relative path.
+  const fromEnv = process.env.ORTRES_HOME?.trim();
   if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
   const legacyHome = process.env.ORTRES_LEGACY_HOME?.trim();
   return legacyHome !== undefined && legacyHome !== ""

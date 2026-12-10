@@ -293,7 +293,7 @@ const program = Effect.gen(function* () {
   );
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(hostEnvironment)) {
-    if (value !== undefined && key !== "T3CODE_HOME") env[key] = value;
+    if (value !== undefined && key !== "ORTRES_HOME") env[key] = value;
   }
   const turnEnv = {
     FLEET_CHUNK_MS: `${chunkMs}`,
@@ -302,7 +302,7 @@ const program = Effect.gen(function* () {
   Object.assign(env, {
     HOME: root,
     USERPROFILE: root,
-    T3CODE_DEV_SEED: "0",
+    ORTRES_DEV_SEED: "0",
     OTEL_SDK_DISABLED: "true",
     ...turnEnv,
   });

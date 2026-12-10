@@ -40,7 +40,7 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 
 - `vp run dev` (server + web), `vp run dev:desktop` (Electron), `vp run dev:server`, `vp run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
 - Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/t3code-dev`, `--browser`).
-- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `T3CODE_HOME`) and seed on first start from a read-only snapshot of `~/.t3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `T3CODE_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t3/dev`. Never point a dev server at `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`T3CODE_PORT_OFFSET` / `T3CODE_DEV_INSTANCE` override).
+- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `ORTRES_HOME`) and seed on first start from a read-only snapshot of `~/.t3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `ORTRES_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t3/dev`. Never point a dev server at `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`ORTRES_PORT_OFFSET` / `ORTRES_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
@@ -49,7 +49,7 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 
 The Vite dev server for `apps/web` runs with a 3 GiB V8 heap cap (`apps/web/scripts/dev-server.mjs`). Without the cap, its heap can grow up to Node's default limit, about 4 GiB on a 16 GiB machine. Vite keeps every module it has transformed, with its source map, for the whole session. A cold dependency scan of all routes peaked near 1.4 GB on its own. To raise the cap, set `NODE_OPTIONS=--max-old-space-size=<MiB>`: your value comes after the cap, so it wins. If the server stops with "JavaScript heap out of memory", restart it or raise the cap.
 
-DevTools no longer open on their own in a dev desktop build. Set `T3CODE_DEVTOOLS=1` to open them.
+DevTools no longer open on their own in a dev desktop build. Set `ORTRES_DEVTOOLS=1` to open them.
 
 ### Dogfood mode (production build for daily use)
 
@@ -62,7 +62,7 @@ vp run start:desktop   # runs Electron on the build, with no Vite and no DevTool
 ```
 
 - Run `vp run build:desktop` again after you pull or change code. Nothing rebuilds on its own in this mode.
-- The built app counts as production, so it uses the same profile as an installed Ortres (`~/.t3/userdata`). Quit the installed app first. To keep a separate profile, set `T3CODE_HOME=<dir>` and the app uses `<dir>/userdata`.
+- The built app counts as production, so it uses the same profile as an installed Ortres (`~/.t3/userdata`). Quit the installed app first. To keep a separate profile, set `ORTRES_HOME=<dir>` and the app uses `<dir>/userdata`.
 - If Electron does not start after an install that skipped scripts, run `vp run --filter @ortres/desktop ensure:electron`.
 - To get an installer instead, see [Desktop artifacts](#desktop-artifacts).
 
@@ -85,7 +85,7 @@ Only use this on a hostname where you trust every service (browsers share cookie
 
 ```sh
 openssl rand -hex 32
-# Add to .env: T3CODE_DEV_AUTH_TOKEN=<value>
+# Add to .env: ORTRES_DEV_AUTH_TOKEN=<value>
 ```
 
 Restart `vp run dev --share` and open its printed pairing URL once per browser profile. Never commit or publish the token or startup URLs. Desktop and non-dev servers ignore it; see [environment auth](../internals/04_environment-auth.md#reusable-dev-credential).

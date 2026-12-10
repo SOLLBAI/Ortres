@@ -45,7 +45,7 @@ export function runOnce(): RenderMetrics {
     const [command, commandArgs] = vitePlusCommand(["test", "run", "--project", "renders"]);
     const result = NodeChildProcess.spawnSync(command, commandArgs, {
       cwd: NodePath.join(root, "apps/web"),
-      env: { ...process.env, T3CODE_RENDER_REPORT_DIR: directory },
+      env: { ...process.env, ORTRES_RENDER_REPORT_DIR: directory },
       stdio: ["ignore", "inherit", "inherit"],
     });
     if (result.status !== 0) throw new Error(`render scenarios failed (exit ${result.status})`);

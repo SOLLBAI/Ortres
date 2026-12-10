@@ -1,8 +1,8 @@
 // @effect-diagnostics globalConsole:off - Startup aliases env names before any Effect logger exists.
 /**
- * Environment variables keep their old `T3CODE_*` names in most of the codebase. At startup we copy
- * every `ORTRES_*` value onto its legacy name (the new name wins) and warn once when only the old
- * name is set, so the rest of the app reads one set of names while users can migrate at their pace.
+ * The app reads `ORTRES_*` names. At startup a value set only under its old `T3CODE_*` name is
+ * copied to the new name (with one warning), and every `ORTRES_*` value is also written to its old
+ * name so an older CLI or service the app launches still finds it. The new name always wins.
  */
 const ORTRES_ENV_PREFIX = "ORTRES_";
 const T3CODE_ENV_PREFIX = "T3CODE_";
