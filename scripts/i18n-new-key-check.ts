@@ -133,8 +133,7 @@ const source = readJson(NodePath.join(catalogDir, "en.json"));
 // the product name is not new copy, so it keeps whatever translation status it had at the base.
 const baseTexts = new Set(Object.values(base).map((value) => JSON.stringify(value)));
 const beforeRename = (value: unknown) => {
-  const text = JSON.stringify(value)
-    .replaceAll("Ortres Plugins", "M3 Plugins");
+  const text = JSON.stringify(value).replaceAll("Ortres Plugins", "M3 Plugins");
   const variants = [
     text.replaceAll("Ortres", "M3 Code"),
     text
