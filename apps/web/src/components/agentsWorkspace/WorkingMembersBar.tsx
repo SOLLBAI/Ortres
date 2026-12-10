@@ -199,7 +199,7 @@ function WorkingRowItem({
           </span>
         )}
       </button>
-      <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
+      <LoaderCircleIcon className="size-3 shrink-0 motion-safe:animate-status-spin text-muted-foreground motion-reduce:animate-none" />
       {onTogglePaused === undefined || isManager ? null : (
         <Button
           size="xs"
@@ -335,7 +335,7 @@ export function WorkingMembersBar({
             </span>
             <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
           </button>
-          <LoaderCircleIcon className="size-3 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />
+          <LoaderCircleIcon className="size-3 shrink-0 motion-safe:animate-status-spin text-muted-foreground motion-reduce:animate-none" />
           {onStopAll === undefined ? null : (
             <StopAllButton count={rows.length} disabled={allStopping} onConfirm={onStopAll} />
           )}
