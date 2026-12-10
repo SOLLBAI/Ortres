@@ -38,6 +38,18 @@ export function issueTrackerKey(tracker: Pick<IssueTrackerSummary, "tracker" | "
   return `${tracker.tracker} ${tracker.host.toLowerCase()}`;
 }
 
+/**
+ * Whether two answers carry the same content once poll bookkeeping is left
+ * out. An idle poll answers "not modified" with the held rows; its flip must
+ * not reset the pages the user loaded with "Load more".
+ */
+function sameIssueAnswerContent(left: IssueListResult, right: IssueListResult): boolean {
+  if (left === right) return true;
+  const { poll: _pollA, delta: _deltaA, ...contentA } = left;
+  const { poll: _pollB, delta: _deltaB, ...contentB } = right;
+  return JSON.stringify(contentA) === JSON.stringify(contentB);
+}
+
 /** Continuations are laid over the first page they continue; a new first page forgets them. */
 export function holdIssuePages(
   answers: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
@@ -50,6 +62,7 @@ export function holdIssuePages(
     seen.add(environmentId);
     const previous = pages.get(environmentId);
     if (previous?.answer === answer) continue;
+    if (previous !== undefined && sameIssueAnswerContent(previous.answer, answer)) continue;
     changed = true;
     next.set(environmentId, {
       answer,
@@ -68,7 +81,12 @@ export function holdIssuePages(
   return changed ? next : pages;
 }
 
-/** Content equality for coalescing: an unchanged answer keeps its reference. */
+/**
+ * Content equality for coalescing: an unchanged answer keeps its reference.
+ * Poll bookkeeping (`poll`, `delta`) is left out: an idle poll answers
+ * "not modified" with the same rows, and treating that flip as a new answer
+ * would reset the pages the user loaded with "Load more".
+ */
 export function sameIssueListAnswers(
   left: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
   right: ReadonlyArray<readonly [EnvironmentId, IssueListResult]>,
@@ -77,11 +95,8 @@ export function sameIssueListAnswers(
   if (left.length !== right.length) return false;
   return left.every(([environmentId, answer], index) => {
     const other = right[index];
-    return (
-      other !== undefined &&
-      environmentId === other[0] &&
-      (answer === other[1] || JSON.stringify(answer) === JSON.stringify(other[1]))
-    );
+    if (other === undefined || environmentId !== other[0]) return false;
+    return sameIssueAnswerContent(answer, other[1]);
   });
 }
 
