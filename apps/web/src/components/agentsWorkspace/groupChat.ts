@@ -870,6 +870,27 @@ export function reportBackTurn(
   return askerId === undefined ? null : inboxTurn(state, askerId, request.groupId, options);
 }
 
+/**
+ * Members of a team that can take work now: no request running and no task waiting for them, and
+ * not paused. Their last status does not matter: a member whose run failed, finished or stopped
+ * is free again, including one whose provider just crashed.
+ */
+export function freeMemberNames(
+  state: Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">,
+  groupId: string,
+  exclude: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return state.agents
+    .filter(
+      (agent) =>
+        agent.groupId === groupId &&
+        !exclude.includes(agent.id) &&
+        agent.pausedByUser !== true &&
+        !memberHasWorkOut(state, agent.id),
+    )
+    .map((agent) => agent.name);
+}
+
 /** The turn that hands a stopped member's work, with what it did so far, to whoever takes over. */
 export function takeoverTurnText(input: {
   readonly stoppedName: string;
@@ -893,7 +914,10 @@ export function takeoverTurnText(input: {
     ? [
         "The provider is overloaded or unavailable right now. Sending the task again at once will most likely fail the same way: give it to a member on another provider, or wait and tell the user.",
       ]
-    : [];
+    : [
+        // A crashed run does not retire the member: its next hand-off starts a fresh session.
+        `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
+      ];
   return [
     `[@${input.stoppedName} stopped before finishing: ${why}]`,
     ...busyProvider,

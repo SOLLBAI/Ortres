@@ -68,6 +68,7 @@ import {
 import {
   dispatchEarlyHandoffs as dispatchEarlyHandoffsToState,
   finalizeGroupRequests,
+  freeMemberNames,
   chainAbove,
   handoffTurnText,
   failStrandedHandoffs,
@@ -2452,15 +2453,9 @@ export function useAgentsWorkspace(input: {
       const depth = (request.depth ?? 0) + 1;
       const stopped = current.agents.find((agent) => agent.id === request.agentId);
       const task = current.tasks.find((candidate) => candidate.id === request.handoffTaskId);
-      const freeNames = current.agents
-        .filter(
-          (agent) =>
-            agent.groupId === request.groupId &&
-            agent.id !== taker.id &&
-            agent.id !== stopped?.id &&
-            agent.status === "idle",
-        )
-        .map((agent) => agent.name);
+      // Free means no work out, not an "idle" status: a member whose run failed or finished is
+      // free too. Read after settling, so the stopped run no longer counts as work.
+      const freeNames = freeMemberNames(next, request.groupId, [taker.id, stopped?.id ?? ""]);
       // Link the taker's task to the one that stopped, so finishing it marks the original done.
       const failedTask =
         next.tasks.find((candidate) => candidate.id === request.handoffTaskId) ??
