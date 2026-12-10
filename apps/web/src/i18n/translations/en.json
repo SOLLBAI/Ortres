@@ -478,7 +478,7 @@
   "bc24c300d53d61c5": "{host} did not answer on any saved route.",
   "b0dd3cd876937ca8": "Connection profile {connectionId} is unavailable.",
   "5ce46783e79ca9d1": "Connection credential {connectionId} is unavailable.",
-  "b39d1428ec8b23f5": "This address now runs a different T3 Code install ({actual}, not {expected}). Remove this connection and add it again.",
+  "3c7d3faf16f2a5ae": "This address now runs a different Ortres install ({actual}, not {expected}). Remove this connection and add it again.",
   "ea0d3e4e51d5706f": "The environment credential is invalid.",
   "7283ebfd16d09677": "The environment credential does not grant the required access.",
   "d3e9a9cb543b4b7b": "The environment rejected the authentication request.",
@@ -13244,7 +13244,7 @@
       "v": "v"
     }
   ],
-  "f13e08bd3614112e": "update T3 Code on that machine",
+  "4b4deb5f17be6497": "update Ortres on that machine",
   "9bca02be2b4d612a": "not connected",
   "2dcc418b6a13b83c": "needs a manual update",
   "fa8faa732a2688ef": "on the {channel} channel",
