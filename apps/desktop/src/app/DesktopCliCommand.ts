@@ -362,6 +362,12 @@ export const make = Effect.gen(function* () {
       if (replaced !== undefined && replaced !== link) {
         yield* fs.remove(replaced).pipe(Effect.ignore);
       }
+      // The renamed command beside the legacy one, in the same folder; a foreign `ortres`
+      // already there is left alone, like any other command we did not install.
+      const aliasLink = path.join(directory, "ortres");
+      if (!(yield* exists(aliasLink)) && !(yield* isOurLink(aliasLink))) {
+        yield* fs.symlink(launcher, aliasLink).pipe(Effect.ignore);
+      }
       return yield* state;
     }
     return yield* fail(
@@ -382,9 +388,11 @@ export const make = Effect.gen(function* () {
       return yield* state;
     }
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
-      const link = path.join(directory, "t3");
-      if (yield* isOurLink(link)) {
-        yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
+      for (const name of ["t3", "ortres"]) {
+        const link = path.join(directory, name);
+        if (yield* isOurLink(link)) {
+          yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
+        }
       }
     }
     return yield* state;
