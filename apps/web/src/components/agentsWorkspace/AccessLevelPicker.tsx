@@ -1,4 +1,4 @@
-import type { RuntimeMode } from "@t3tools/contracts";
+import type { RuntimeMode } from "@ortres/contracts";
 import { useGT, useMessages } from "gt-react";
 
 import { useManagedPolicy } from "~/state/managedPolicy";
