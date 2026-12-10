@@ -1138,6 +1138,7 @@ function AgentsWorkspaceLayout({
                       readOnly={readOnly}
                     />
                     <TeamTasksPanel
+                      teamId={activeGroup?.id ?? null}
                       tasks={conversationTasks}
                       members={members}
                       deputyName={leader?.name ?? null}
