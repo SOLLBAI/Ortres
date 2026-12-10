@@ -1046,6 +1046,12 @@ function AgentsWorkspaceLayout({
                   models={sessionModel?.models ?? []}
                   modelLocked={readOnly || (sessionModel?.locked ?? false)}
                   backup={backupModelBadge(state, viewedSession.id)}
+                  access={{
+                    agent: viewedSession,
+                    group: activeGroup,
+                    disabled: readOnly,
+                    onChange: (patch) => workspace.updateAgent(viewedSession.id, patch),
+                  }}
                   onModelChange={(model) =>
                     readOnly
                       ? { changed: false, reason: "busy" }
