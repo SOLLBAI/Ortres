@@ -22,11 +22,11 @@ import * as Layer from "effect/Layer";
 
 import * as Electron from "electron";
 
-import * as NetService from "@t3tools/shared/Net";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { applyOrtresEnvAliases, readConfiguredHome } from "@t3tools/shared/ortresEnv";
-import { migrateLegacyHomeAtStartup } from "@t3tools/shared/legacyHomeMigration";
-import type { RemoteT3RunnerOptions } from "@t3tools/ssh/tunnel";
+import * as NetService from "@ortres/shared/Net";
+import * as HostProcess from "@ortres/shared/HostProcess";
+import { applyOrtresEnvAliases, readConfiguredHome } from "@ortres/shared/ortresEnv";
+import { migrateLegacyHomeAtStartup } from "@ortres/shared/legacyHomeMigration";
+import type { RemoteT3RunnerOptions } from "@ortres/ssh/tunnel";
 
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";

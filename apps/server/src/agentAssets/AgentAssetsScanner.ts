@@ -8,9 +8,9 @@ import {
   type AgentAssetSkill,
   type AgentAssetsProjectRoot,
   type AgentAssetsResult,
-} from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
+} from "@ortres/contracts";
+import * as HostProcess from "@ortres/shared/HostProcess";
+import { normalizeProjectPathForComparison } from "@ortres/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

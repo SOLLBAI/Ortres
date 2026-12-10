@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/shared",
+  "name": "@ortres/shared",
   "private": true,
   "type": "module",
   "exports": {
@@ -703,7 +703,7 @@
   "dependencies": {
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
-    "@t3tools/contracts": "workspace:*",
+    "@ortres/contracts": "workspace:*",
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",

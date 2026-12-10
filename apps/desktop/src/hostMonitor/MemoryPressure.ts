@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Reads system memory, which Electron does not expose per sample.
-import type { DesktopMemoryPressureLevel } from "@t3tools/contracts";
+import type { DesktopMemoryPressureLevel } from "@ortres/contracts";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

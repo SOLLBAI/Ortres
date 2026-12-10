@@ -25,7 +25,7 @@ import {
   type MarketplaceSnapshot,
   type MarketplaceTestResult,
   type MarketplaceTool,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -41,8 +41,8 @@ import * as Stream from "effect/Stream";
 
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+import * as HostProcess from "@ortres/shared/HostProcess";
+import { windowsSystem32Path } from "@ortres/shared/windowsSystem";
 import { findMarketplaceItem, MARKETPLACE_CATALOG } from "./catalog.ts";
 
 const STATE_FILE_NAME = "marketplace-state.json";

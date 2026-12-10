@@ -4,13 +4,13 @@ import type {
   OrchestrationV2ShellSnapshot,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import {
   ProjectId,
   ProviderInstanceId,
   TEAM_SESSION_THREAD_TAG,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

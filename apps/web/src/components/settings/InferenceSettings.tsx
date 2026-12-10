@@ -5,10 +5,10 @@ import type {
   InferenceServerModel,
   InferenceServerSnapshot,
   InferenceServerStatus,
-} from "@t3tools/contracts";
-import { INFERENCE_SERVER_STATUS_LABELS } from "@t3tools/client-runtime/state/provider-instance-display";
+} from "@ortres/contracts";
+import { INFERENCE_SERVER_STATUS_LABELS } from "@ortres/client-runtime/state/provider-instance-display";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import { resolveServerBackgroundActivitySettings } from "@ortres/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { PlusIcon, SearchIcon } from "lucide-react";
@@ -55,7 +55,7 @@ import {
   inferenceServerRequestHealth,
   presentInferenceServers,
   type InferenceServers,
-} from "@t3tools/client-runtime/state/inference-presentation";
+} from "@ortres/client-runtime/state/inference-presentation";
 import {
   EMPTY_INFERENCE_SERVER_DRAFT,
   inferenceServerOffers,

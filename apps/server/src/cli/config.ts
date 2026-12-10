@@ -1,5 +1,5 @@
-import * as NetService from "@t3tools/shared/Net";
-import { DesktopBackendBootstrap, PortSchema } from "@t3tools/contracts";
+import * as NetService from "@ortres/shared/Net";
+import { DesktopBackendBootstrap, PortSchema } from "@ortres/contracts";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

@@ -145,7 +145,7 @@ Merging a stack lands it through GitCafe, and updating a branch restacks the lay
 ### TanStack Source
 
 TanStack Source is in private beta, so the server shows it only when its environment turns the flag
-on: `export ORTRES_FEATURE_FLAGS=tanstack_source` in your shell profile, then restart T3 Code. Separate
+on: `export ORTRES_FEATURE_FLAGS=tanstack_source` in your shell profile, then restart Ortres. Separate
 several flags with commas. A value already set in the server's own environment, such as a service
 definition, is used instead of the profile. Install its CLI and sign in:
 

@@ -11,7 +11,7 @@ import {
   RotateCcwIcon,
 } from "lucide-react";
 import { useState, type ReactElement } from "react";
-import type { DarkStyle } from "@t3tools/contracts/settings";
+import type { DarkStyle } from "@ortres/contracts/settings";
 import { CUSTOM_SCHEME_PAGES, normalizeRouteScope } from "../../customSchemePages";
 import { getMainAppPathname } from "../sidebar/mainAppLocation";
 import { useCustomSchemeEditStore } from "../../customSchemeEditStore";

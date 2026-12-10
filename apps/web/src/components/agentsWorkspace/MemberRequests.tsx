@@ -1,10 +1,10 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import {
   derivePendingThreadRequests,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
-import type { EnvironmentId, ProviderApprovalDecision, ThreadId } from "@t3tools/contracts";
+} from "@ortres/client-runtime/state/thread-requests";
+import type { EnvironmentId, ProviderApprovalDecision, ThreadId } from "@ortres/contracts";
 import { T, useGT } from "gt-react";
 import { CircleHelpIcon, ShieldQuestionIcon } from "lucide-react";
 import { useState } from "react";

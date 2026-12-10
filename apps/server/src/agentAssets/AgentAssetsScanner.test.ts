@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Tests the scanner's read-only disk walk.
-import { AgentAssetsError, ProjectId, type AgentAssetsProjectRoot } from "@t3tools/contracts";
+import { AgentAssetsError, ProjectId, type AgentAssetsProjectRoot } from "@ortres/contracts";
 import { afterEach, describe, expect, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as HostProcess from "@ortres/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeFSP from "node:fs/promises";

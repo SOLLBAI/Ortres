@@ -4,8 +4,8 @@
  *
  * @module provider-noname/client
  */
-import { ProviderDriverKind } from "@t3tools/contracts";
-import { defineProviderClient } from "@t3tools/provider-core/client";
+import { ProviderDriverKind } from "@ortres/contracts";
+import { defineProviderClient } from "@ortres/provider-core/client";
 
 import { NoNameSettings } from "./settings.ts";
 

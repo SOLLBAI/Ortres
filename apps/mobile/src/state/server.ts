@@ -1,11 +1,11 @@
-import { createInferenceAtoms } from "@t3tools/client-runtime/state/inference";
-import { makeLocalUsageModelsAtom } from "@t3tools/client-runtime/state/provider-instance-display";
-import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
+import { createInferenceAtoms } from "@ortres/client-runtime/state/inference";
+import { makeLocalUsageModelsAtom } from "@ortres/client-runtime/state/provider-instance-display";
+import { createServerEnvironmentAtoms } from "@ortres/client-runtime/state/server";
 import {
   createOutdatedServerDescriptionCommand,
   createOutdatedServerUpdateCommand,
-} from "@t3tools/client-runtime/state/outdatedServerUpdate";
-import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
+} from "@ortres/client-runtime/state/outdatedServerUpdate";
+import { createEnvironmentServerConfigsAtom } from "@ortres/client-runtime/state/shell";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";

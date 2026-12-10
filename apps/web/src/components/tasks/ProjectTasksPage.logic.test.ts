@@ -1,5 +1,5 @@
-import type { Task, TaskStatus } from "@t3tools/contracts";
-import { TaskStatus as TaskStatusSchema } from "@t3tools/contracts";
+import type { Task, TaskStatus } from "@ortres/contracts";
+import { TaskStatus as TaskStatusSchema } from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

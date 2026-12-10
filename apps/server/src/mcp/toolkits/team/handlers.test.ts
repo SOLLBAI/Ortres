@@ -7,7 +7,7 @@ import {
   type TeamWorkspaceResult,
   type TeamWorkspaceSaveInput,
   type TeamWorkspaceSaveResult,
-} from "@t3tools/contracts";
+} from "@ortres/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

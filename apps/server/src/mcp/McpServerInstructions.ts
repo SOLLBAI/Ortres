@@ -1,4 +1,4 @@
-import { t3McpServerInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { t3McpServerInstructions } from "@ortres/provider-core/server/orchestrationInstructions";
 import * as Stream from "effect/Stream";
 import { HttpBody, type HttpServerRequest, HttpServerResponse } from "effect/http";
 

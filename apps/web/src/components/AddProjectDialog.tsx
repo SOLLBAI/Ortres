@@ -1,22 +1,22 @@
 import {
   canCreateProjectInEnvironment,
   getAddProjectInitialQuery,
-} from "@t3tools/client-runtime/operations/projects";
-import { connectionStatusText } from "@t3tools/client-runtime/connection";
+} from "@ortres/client-runtime/operations/projects";
+import { connectionStatusText } from "@ortres/client-runtime/connection";
 import {
   ensureBrowseDirectoryPath,
   getBrowseParentPath,
-} from "@t3tools/client-runtime/state/projects";
+} from "@ortres/client-runtime/state/projects";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+} from "@ortres/client-runtime/state/runtime";
 import {
   type DesktopDiscoveredSshHost,
   type EnvironmentId,
   resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
-import { resolvePastedPath } from "@t3tools/shared/path";
+} from "@ortres/contracts";
+import { resolvePastedPath } from "@ortres/shared/path";
 import { ChevronRightIcon, CornerLeftUpIcon, FolderIcon, TerminalIcon } from "lucide-react";
 import { type KeyboardEvent, useDeferredValue, useEffect, useId, useRef, useState } from "react";
 import { create } from "zustand";

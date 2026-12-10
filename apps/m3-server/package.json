@@ -1,5 +1,5 @@
 {
-  "name": "@t3tools/m3-server",
+  "name": "@ortres/m3-server",
   "version": "0.1.0",
   "private": true,
   "type": "module",

@@ -9,8 +9,8 @@ import type {
   InferenceUsageSummary,
   InferenceUsageWindow,
   UnifiedSettings,
-} from "@t3tools/contracts";
-import { formatPercent, formatTokens as formatUsageTokens } from "@t3tools/shared/usageFormat";
+} from "@ortres/contracts";
+import { formatPercent, formatTokens as formatUsageTokens } from "@ortres/shared/usageFormat";
 
 export type InferenceServers = UnifiedSettings["inferenceServers"];
 
