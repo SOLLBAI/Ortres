@@ -1955,6 +1955,15 @@ export const layerWithOptions = (
 
       const processKeyOf = (entry: LiveSessionEntry) =>
         entry.runtime.sharedProcessKey ?? `session:${entry.runtime.providerSessionId}`;
+      /**
+       * Memory a released process group actually frees. A shared harness stays up for its idle
+       * period, so releasing it frees nothing yet.
+       */
+      const processBytesFreedBy = (group: ReadonlyArray<LiveSessionEntry>) => {
+        const entry = group[0];
+        if (entry === undefined || entry.runtime.sharedProcessKey !== undefined) return 0;
+        return SessionAdmission.estimatedProcessBytes(entry.runtime.driver);
+      };
       const isEvictable = (entry: LiveSessionEntry, nowMs: number) =>
         entry.busyTurns.size === 0 &&
         entry.pinnedSinceMs === null &&
@@ -2025,6 +2034,18 @@ export const layerWithOptions = (
         return released;
       });
 
+      // Sampled in the background while harnesses run; admission also takes a reading itself
+      // while another open is pending (see `tryAdmit`). `version` lets a waiting open tell a
+      // reading taken after a release from the stale one it decided on.
+      const hostMemory: { latest: SessionAdmission.HostMemory | null; version: number } = {
+        latest: null,
+        version: 0,
+      };
+      const recordHostMemory = (host: SessionAdmission.HostMemory) => {
+        hostMemory.latest = host;
+        hostMemory.version += 1;
+      };
+
       interface AdmissionTicket {
         readonly bytes: number;
         readonly startsProcess: boolean;
@@ -2037,6 +2058,7 @@ export const layerWithOptions = (
         readonly cwd: string;
         readonly supportsSharedProcesses: boolean;
         readonly ignoreMemory: boolean;
+        readonly freedBytes: number;
       }) =>
         admissionPermit.withPermits(1)(
           Effect.gen(function* () {
@@ -2058,12 +2080,24 @@ export const layerWithOptions = (
               : SessionAdmission.estimatedProcessBytes(input.driver);
             const liveProcesses =
               new Set(entries.map(processKeyOf)).size + admission.pendingProcesses;
-            const host = input.ignoreMemory ? null : hostMemory.latest;
+            let host = input.ignoreMemory ? null : hostMemory.latest;
+            // With another open pending or live, the background sampler may not have run yet
+            // (it used to skip while no session was registered). Take a reading instead of
+            // admitting the whole cold burst for free.
+            if (
+              host === null &&
+              !input.ignoreMemory &&
+              (entries.length > 0 || admission.pendingProcesses > 0)
+            ) {
+              host = yield* readHostMemory;
+              if (host !== null) recordHostMemory(host);
+            }
             const admitted = SessionAdmission.admits({
               host,
               liveProcesses,
               reservedBytes: admission.reservedBytes,
               candidateBytes,
+              freedBytes: input.freedBytes,
               maxLiveProcesses: maxLiveSessions,
             });
             if (!admitted) return { admitted: false as const, entries, liveProcesses, host };
@@ -2119,11 +2153,21 @@ export const layerWithOptions = (
       }) {
         const startedAtMs = yield* Clock.currentTimeMillis;
         let notified = false;
+        // Memory a release this open made is not in the reading yet; count it until a new sample.
+        let freedBytes = 0;
+        let releasedAtVersion: number | null = null;
+        let seenVersion = hostMemory.version;
         while (true) {
+          if (hostMemory.version !== seenVersion) {
+            // A reading taken after the release already leaves that process out.
+            seenVersion = hostMemory.version;
+            freedBytes = 0;
+            releasedAtVersion = null;
+          }
           const latch = yield* Ref.get(capacityLatch);
           const waitedMs = (yield* Clock.currentTimeMillis) - startedAtMs;
           const ignoreMemory = waitedMs >= ADMISSION_MEMORY_MAX_WAIT_MS;
-          const attempt = yield* tryAdmit({ ...input, ignoreMemory });
+          const attempt = yield* tryAdmit({ ...input, ignoreMemory, freedBytes });
           if (attempt.admitted) {
             if (notified) {
               yield* Effect.logInfo("orchestration-v2.driver-session.capacity-granted", {
@@ -2134,18 +2178,23 @@ export const layerWithOptions = (
             }
             return attempt.ticket;
           }
-          // Try each idle process, least recently active first; one that gained work since the
-          // snapshot is kept, and the next is considered.
-          let released = false;
-          for (const group of idleProcesses(attempt.entries, yield* Clock.currentTimeMillis)) {
-            if (
-              yield* releaseProcess(group, "Released to make room for another provider session.")
-            ) {
-              released = true;
-              break;
+          // Release at most one idle process per reading: until a new sample arrives, another
+          // release would be decided on the same stale reading and could cascade.
+          if (releasedAtVersion === null || releasedAtVersion !== hostMemory.version) {
+            // Try each idle process, least recently active first; one that gained work since the
+            // snapshot is kept, and the next is considered.
+            for (const group of idleProcesses(attempt.entries, yield* Clock.currentTimeMillis)) {
+              if (
+                yield* releaseProcess(group, "Released to make room for another provider session.")
+              ) {
+                // A shared harness outlives its release for its idle period, so it frees nothing.
+                freedBytes += processBytesFreedBy(group);
+                releasedAtVersion = hostMemory.version;
+                break;
+              }
             }
+            if (releasedAtVersion !== null) continue;
           }
-          if (released) continue;
           if (!notified) {
             notified = true;
             yield* Effect.logWarning("orchestration-v2.driver-session.waiting-for-capacity", {
@@ -2164,13 +2213,12 @@ export const layerWithOptions = (
 
       // Sampled in the background while harnesses run: a reading takes a moment, and opens must
       // not wait on it. With no harness running, admission needs no reading.
-      const hostMemory: { latest: SessionAdmission.HostMemory | null } = { latest: null };
       // Under memory pressure idle harnesses go right away instead of after their idle timeout.
       const sampleHostMemory = Effect.gen(function* () {
         const entries = [...(yield* Ref.get(sessions)).values()];
         if (entries.length === 0) return;
         const host = yield* readHostMemory;
-        hostMemory.latest = host;
+        if (host !== null) recordHostMemory(host);
         if (!SessionAdmission.underMemoryPressure(host)) return;
         const idle = yield* Effect.filter(
           idleProcesses(entries, yield* Clock.currentTimeMillis),

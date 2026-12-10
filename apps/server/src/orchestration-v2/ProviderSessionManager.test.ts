@@ -6671,6 +6671,114 @@ it.effect("ProviderSessionManagerV2 waits for free memory before starting anothe
   }),
 );
 
+it.effect("ProviderSessionManagerV2 takes a reading for a cold burst of opens (#673)", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const hostMemory = yield* Ref.make({
+      // Floor 1.12 GiB on a 16 GiB host, 0.5 GiB per process: three opens fit, the fourth does not.
+      availableMemoryBytes: 3 * GiB,
+      totalMemoryBytes: 16 * GiB,
+    });
+    const gate = yield* Deferred.make<void>();
+    const reached = yield* Ref.make(0);
+    const threeReached = yield* Deferred.make<void>();
+    const onReached = Ref.updateAndGet(reached, (count) => count + 1).pipe(
+      Effect.flatMap((count) =>
+        count === 3 ? Deferred.succeed(threeReached, undefined).pipe(Effect.asVoid) : Effect.void,
+      ),
+      Effect.andThen(Deferred.await(gate)),
+    );
+    const waitingCount = yield* Ref.make(0);
+    const allWaiting = yield* Deferred.make<void>();
+    const onWaiting = Ref.updateAndGet(waitingCount, (count) => count + 1).pipe(
+      Effect.flatMap((count) =>
+        count === 7 ? Deferred.succeed(allWaiting, undefined).pipe(Effect.asVoid) : Effect.void,
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threads = yield* openAdmissionThreads(
+        Array.from({ length: 10 }, (_, index) => `thread-admission-burst-${index}`),
+      );
+      const openings = [];
+      for (const thread of threads) {
+        openings.push(
+          yield* manager
+            .open({
+              ...thread,
+              modelSelection,
+              runtimePolicy,
+              onWaitingForCapacity: onWaiting,
+            })
+            .pipe(Effect.forkChild),
+        );
+      }
+      // Every open past the third waits, decided from a reading taken for the burst.
+      yield* Deferred.await(allWaiting);
+      // Exactly three reached the provider; the rest were held back by the reading.
+      yield* Deferred.await(threeReached);
+      assert.equal(yield* Ref.get(reached), 3);
+      assert.equal((yield* Ref.get(state)).openCount, 0);
+      assert.equal((yield* Ref.get(state)).closeCount, 0);
+
+      yield* Deferred.succeed(gate, undefined);
+      yield* Ref.set(hostMemory, { availableMemoryBytes: 16 * GiB, totalMemoryBytes: 16 * GiB });
+      yield* TestClock.adjust("60 seconds");
+      yield* Effect.forEach(openings, Fiber.join, { discard: true });
+      assert.equal((yield* Ref.get(state)).openCount, 10);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          hostMemory,
+          beforeOpen: () => onReached,
+        }),
+      ),
+    );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 releases one idle process per reading (#673)", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const hostMemory = yield* Ref.make({
+      availableMemoryBytes: 3 * GiB,
+      totalMemoryBytes: 4 * GiB,
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const [first, second, third] = yield* openAdmissionThreads([
+        "thread-admission-one-release-a",
+        "thread-admission-one-release-b",
+        "thread-admission-one-release-c",
+      ]);
+      if (first === undefined || second === undefined || third === undefined) {
+        return assert.fail("threads missing");
+      }
+      yield* manager.open({ ...first, modelSelection, runtimePolicy });
+      yield* manager.open({ ...second, modelSelection, runtimePolicy });
+      // Both are idle past the eviction grace.
+      yield* TestClock.adjust("75 seconds");
+      // Below the floor for another 0.5 GiB process, above the pressure level, so the wait
+      // itself is what releases an idle process.
+      yield* Ref.set(hostMemory, {
+        availableMemoryBytes: (7 / 10) * GiB,
+        totalMemoryBytes: 4 * GiB,
+      });
+      // Let the sampler record that reading; the release decision then starts from it.
+      yield* TestClock.adjust("5 seconds");
+
+      yield* manager.open({ ...third, modelSelection, runtimePolicy });
+      // The release's estimate covers the new process; a second release would decide on the
+      // same stale reading and free what the reading already counted as gone.
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+      assert.equal((yield* Ref.get(state)).openCount, 3);
+      assert.isFalse(yield* manager.isLive(first.providerSessionId));
+      assert.isTrue(yield* manager.isLive(third.providerSessionId));
+    }).pipe(Effect.provide(layerTest({ state, hostMemory })));
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 releases idle sessions right away under memory pressure", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

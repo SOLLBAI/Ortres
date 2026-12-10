@@ -42,6 +42,11 @@ export interface AdmissionInput {
   readonly reservedBytes: number;
   /** Zero when the session joins a live shared process. */
   readonly candidateBytes: number;
+  /**
+   * Memory a release already made room for that the current reading may still count as used.
+   * A process that outlives its release (a shared server in its idle period) contributes nothing.
+   */
+  readonly freedBytes?: number;
   /** Operator cap on live processes; 0 is no cap. */
   readonly maxLiveProcesses: number;
   readonly floorBytes?: number;
@@ -61,7 +66,11 @@ export function admits(input: AdmissionInput): boolean {
   // One harness always runs, so a small or busy machine still makes progress.
   if (input.host === null || (input.liveProcesses === 0 && input.reservedBytes === 0)) return true;
   const floor = input.floorBytes ?? input.host.totalMemoryBytes * FREE_MEMORY_FLOOR_RATIO;
-  return input.host.availableMemoryBytes - input.reservedBytes - input.candidateBytes >= floor;
+  const freedBytes = input.freedBytes ?? 0;
+  return (
+    input.host.availableMemoryBytes + freedBytes - input.reservedBytes - input.candidateBytes >=
+    floor
+  );
 }
 
 export function underMemoryPressure(host: HostMemory | null): boolean {
