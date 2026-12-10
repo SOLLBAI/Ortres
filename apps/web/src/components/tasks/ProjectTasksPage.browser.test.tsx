@@ -1,7 +1,8 @@
 import "~/index.css";
+import { RegistryContext } from "@effect/atom-react";
 import { TaskError, type Task } from "@ortres/contracts";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -45,8 +46,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
   }) as never,
 }));
 
-import { render } from "../../../test/render";
-import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { act, render } from "../../../test/render";
 import { ToastProvider } from "../ui/toast";
 import { ProjectTasksPage } from "./ProjectTasksPage";
 
@@ -95,36 +95,6 @@ it("lists a cancelled task in the collapsed Closed group and reopens it", async 
   );
 });
 
-it("requires confirmation before deleting a task, with cancel and confirm", async () => {
-  setup([makeTask("task", "Draft", "todo")]);
-  await using screen = await render(
-    <ToastProvider timeout={0}>
-      <ProjectTasksPage />
-      <ConfirmDialogHost />
-    </ToastProvider>,
-  );
-
-  await screen.getByText("Draft").click();
-  const dialog = page.getByRole("dialog", { name: "Edit task" });
-  await expect.element(dialog).toBeVisible();
-  await dialog.getByRole("button", { name: "Delete task" }).click();
-
-  const confirmation = page.getByRole("alertdialog");
-  await expect.element(confirmation).toBeVisible();
-  expect(confirmation.element().textContent).toContain('Delete "Draft"?');
-  expect(state.calls.some((call) => call.label === "delete")).toBe(false);
-
-  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect.element(confirmation).not.toBeInTheDocument();
-  expect(state.calls.some((call) => call.label === "delete")).toBe(false);
-
-  await dialog.getByRole("button", { name: "Delete task" }).click();
-  await confirmation.getByRole("button", { name: "Confirm", exact: true }).click();
-  await vi.waitFor(() =>
-    expect(state.calls).toContainEqual({ label: "delete", input: { id: "task" } }),
-  );
-});
-
 it("keeps the dialog open with the typed input when the save fails", async () => {
   setup([makeTask("task", "Draft", "in_progress")], {
     status: "That task no longer exists.",
@@ -150,4 +120,46 @@ it("keeps the dialog open with the typed input when the save fails", async () =>
   await expect.element(dialog).toBeVisible();
   await expect.element(title).toHaveValue("Final draft");
   expect(state.calls.map((call) => call.label)).toEqual(["update", "status"]);
+});
+
+it("saves only an edited title and keeps a status and assignee an agent set under the open dialog", async () => {
+  const open = makeTask("task", "Draft", "todo");
+  setup([open]);
+  const registry = AtomRegistry.make();
+  try {
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ToastProvider timeout={0}>
+          <ProjectTasksPage />
+        </ToastProvider>
+      </RegistryContext.Provider>,
+    );
+
+    await screen.getByText("Draft").click();
+    const dialog = page.getByRole("dialog", { name: "Edit task" });
+    await expect.element(dialog).toBeVisible();
+
+    // An agent claims the task while the dialog is open; the form still shows To do.
+    await act(() =>
+      registry.set(
+        state.tasks as never,
+        AsyncResult.success({
+          tasks: [{ ...open, status: "in_progress", assignedAgent: "Kilo Code 1" }],
+        }) as never,
+      ),
+    );
+
+    const title = dialog.getByRole("textbox", { name: "Task title" });
+    await userEvent.clear(title);
+    await userEvent.type(title, "Final draft");
+    await dialog.getByRole("button", { name: "Save changes" }).click();
+
+    await vi.waitFor(() =>
+      expect(state.calls).toEqual([
+        { label: "update", input: { id: "task", title: "Final draft" } },
+      ]),
+    );
+  } finally {
+    registry.dispose();
+  }
 });

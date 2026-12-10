@@ -7,6 +7,8 @@ import {
   isClosedTaskStatus,
   OPEN_TASK_STATUSES,
   taskBoardCounts,
+  taskDetailPatch,
+  type TaskEditValues,
   taskStatusChange,
   USER_SETTABLE_TASK_STATUSES,
 } from "./ProjectTasksPage.logic";
@@ -38,6 +40,36 @@ describe("task board placement", () => {
       "cancelled",
       "failed",
     ]);
+  });
+});
+
+describe("edit dialog save patch", () => {
+  const initial: TaskEditValues = {
+    title: "Draft",
+    description: "What needs to happen?",
+    priority: "medium",
+    phase: "implementation",
+    assignedAgent: null,
+  };
+
+  it("sends only the fields the user edited", () => {
+    expect(taskDetailPatch(initial, initial)).toEqual({});
+    expect(taskDetailPatch(initial, { ...initial, title: "Final draft" })).toEqual({
+      title: "Final draft",
+    });
+    expect(
+      taskDetailPatch(initial, {
+        ...initial,
+        title: "Final draft",
+        assignedAgent: "Kilo Code 1",
+      }),
+    ).toEqual({ title: "Final draft", assignedAgent: "Kilo Code 1" });
+  });
+
+  it("can clear an assignment", () => {
+    expect(taskDetailPatch({ ...initial, assignedAgent: "Kilo Code 1" }, initial)).toEqual({
+      assignedAgent: null,
+    });
   });
 });
 
