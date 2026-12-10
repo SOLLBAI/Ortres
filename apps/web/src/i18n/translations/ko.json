@@ -13957,5 +13957,6 @@
   "7822634f491db6d0": "Manager · {team}",
   "b5e0bf3a67265b1c": "{role} · {team}",
   "c16c65ce4db0278c": "{role} · {provider}",
-  "82a2abcd26a545f8": "Show all {count}"
+  "82a2abcd26a545f8": "Show all {count}",
+  "66539927e5ff4d71": "변경 사항은 이번 턴이 끝난 후 적용됩니다."
 }

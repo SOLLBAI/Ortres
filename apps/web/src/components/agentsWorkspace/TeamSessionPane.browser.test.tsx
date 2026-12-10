@@ -9,6 +9,7 @@ import { TeamSessionPane } from "./TeamSessionPane";
 
 // The pane's own bar is under test; the session's timeline just shows where the composer goes.
 vi.mock("~/state/entities", () => ({
+  useServerConfigs: () => new Map(),
   useThreadProjection: () => ({ projection: { runtimeRequests: [], turnItems: [] } }),
   useThreadHistory: () => ({
     historyCursor: null,
@@ -200,4 +201,30 @@ it("names a member's model the way the picker does instead of showing the raw sl
   await expect
     .element(page.getByText("Tokenrouter1/deepseek/deepseek-v4.1-flash-1017-free"))
     .toBeVisible();
+});
+
+it("changes the member's access level from its session bar", async () => {
+  const onChange = vi.fn();
+  await using screen = await render(
+    <TeamSessionPane
+      agent={agent}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus"]}
+      modelLocked={false}
+      onModelChange={(): AgentModelChange => ({ changed: true })}
+      access={{
+        agent: { executionMode: "supervised" },
+        group: null,
+        disabled: false,
+        onChange,
+      }}
+    />,
+  );
+  const picker = screen.getByRole("combobox", { name: "Access level" });
+  await expect.element(picker).toHaveTextContent("Auto-accept edits");
+  await userEvent.click(picker);
+  await userEvent.click(page.getByRole("option", { name: "Full access" }));
+  expect(onChange).toHaveBeenCalledWith({ executionMode: "autonomous", followsTeamAccess: false });
 });
