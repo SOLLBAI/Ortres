@@ -12,7 +12,9 @@ import {
   MaximizeIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  PauseIcon,
   Pin as PinIcon,
+  PlayIcon,
   Trash2Icon,
   Undo2Icon,
   UsersIcon,
@@ -64,7 +66,7 @@ import {
   type WorkflowSnapshot,
 } from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
-import { interruptedMembers, workingMembers } from "./groupChat";
+import { interruptedMembers, stoppedTaskIds, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
 import { AgentRunControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
@@ -939,6 +941,26 @@ function AgentsWorkspaceLayout({
                         {agent !== null ? (
                           <MenuItem
                             disabled={readOnly}
+                            aria-pressed={agent.pausedByUser === true}
+                            onClick={() => {
+                              workspace.updateAgent(agent.id, {
+                                pausedByUser: agent.pausedByUser !== true,
+                              });
+                            }}
+                          >
+                            {agent.pausedByUser === true ? (
+                              <PlayIcon className="size-3.5" />
+                            ) : (
+                              <PauseIcon className="size-3.5" />
+                            )}
+                            <MenuItemLabel>
+                              {agent.pausedByUser === true ? gt("Resume") : gt("Pause")}
+                            </MenuItemLabel>
+                          </MenuItem>
+                        ) : null}
+                        {agent !== null ? (
+                          <MenuItem
+                            disabled={readOnly}
                             onClick={() => {
                               workspace.duplicateAgents([agent.id]);
                             }}
@@ -996,7 +1018,7 @@ function AgentsWorkspaceLayout({
               ) : (
                 <div className="flex h-9 shrink-0 items-center border-b border-border px-2">
                   <SegmentedTabs
-                    className="max-w-xl"
+                    className="min-w-0 w-fit max-w-full"
                     value={middleTab}
                     onChange={setMiddleTab}
                     tabs={conversationHeaderTabs({
@@ -1078,6 +1100,16 @@ function AgentsWorkspaceLayout({
                             members: workingMembers(workspace.state, activeGroup),
                             onStop: (requestId) => void workspace.stopGroupRequest(requestId),
                             onOpen: openSession,
+                            onTogglePaused: (agentId) => {
+                              const member = workspace.state.agents.find(
+                                (candidate) => candidate.id === agentId,
+                              );
+                              if (member !== undefined) {
+                                workspace.updateAgent(agentId, {
+                                  pausedByUser: member.pausedByUser !== true,
+                                });
+                              }
+                            },
                             onStopAll: () => workspace.stopTeam(activeGroup.id),
                           }
                         : undefined
@@ -1138,6 +1170,8 @@ function AgentsWorkspaceLayout({
                       readOnly={readOnly}
                     />
                     <TeamTasksPanel
+                      teamId={activeGroup?.id ?? null}
+                      stoppedTaskIds={stoppedTaskIds(workspace.state)}
                       tasks={conversationTasks}
                       members={members}
                       deputyName={leader?.name ?? null}
