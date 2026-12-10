@@ -28,6 +28,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import type { ProviderOption } from "./agentForm";
+import { AccessLevelPicker } from "./AccessLevelPicker";
 import { AvatarPicker } from "./AvatarPicker";
 import { ModelPicker } from "./ModelPicker";
 import type { TeamMemberEntry, TeamMemberSettings } from "./teamDraft";
@@ -101,6 +102,10 @@ export function MemberConfigDialog({
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
   /** The project whose scoped marketplace installs apply. */
   projectId?: string | null;
+  /** The team this member joins, for the team-default access option. */
+  teamDefaultExecutionMode?: WorkspaceAgent["executionMode"];
+  /** Where managed policy comes from, to cap the access choices. */
+  environmentId?: string;
   onSave: (settings: TeamMemberSettings) => void;
 }) {
   if (entry === null) return null;
@@ -113,6 +118,8 @@ export function MemberConfigDialog({
       providerOptions={providerOptions}
       marketplaceItems={marketplaceItems}
       projectId={projectId}
+      teamDefaultExecutionMode={teamDefaultExecutionMode}
+      environmentId={environmentId}
       onSave={onSave}
     />
   );
@@ -126,6 +133,8 @@ function MemberConfigDialogContent({
   providerOptions,
   marketplaceItems,
   projectId = null,
+  teamDefaultExecutionMode,
+  environmentId,
   onSave,
 }: {
   open: boolean;
@@ -135,6 +144,8 @@ function MemberConfigDialogContent({
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
   projectId?: string | null;
+  teamDefaultExecutionMode?: WorkspaceAgent["executionMode"];
+  environmentId?: string;
   onSave: (settings: TeamMemberSettings) => void;
 }) {
   const gt = useGT();
@@ -332,6 +343,27 @@ function MemberConfigDialogContent({
                 onChange={(model) => update({ model })}
               />
             </label>
+            <div className="grid gap-1">
+              <span className={LABEL_CLASS}>
+                <T>Access</T>
+              </span>
+              <AccessLevelPicker
+                agent={{
+                  executionMode: values.executionMode ?? "supervised",
+                  followsTeamAccess: values.followsTeamAccess,
+                }}
+                group={
+                  teamDefaultExecutionMode === undefined
+                    ? null
+                    : { defaultExecutionMode: teamDefaultExecutionMode }
+                }
+                environmentId={environmentId}
+                onChange={(patch) => update(patch)}
+              />
+              <span className="text-3xs leading-relaxed text-muted-foreground">
+                <T>How much this member may do on its own. Applies on its next turn.</T>
+              </span>
+            </div>
 
             <label className="grid gap-1 sm:col-span-2">
               <span className={LABEL_CLASS}>

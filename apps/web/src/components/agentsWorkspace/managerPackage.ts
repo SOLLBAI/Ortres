@@ -6,7 +6,12 @@
 import { msg } from "gt-react";
 
 import { DEFAULT_REPLY_DELAY_SECONDS, replyDelaySeconds } from "./replyBatching";
-import type { DeputyDecisionPolicy, ManagerInvolvement, WorkspaceGroup } from "./types";
+import type {
+  DeputyDecisionPolicy,
+  ManagerInvolvement,
+  WorkspaceAgent,
+  WorkspaceGroup,
+} from "./types";
 
 /** A model to switch a stopped member to: a harness instance and one of its models. */
 export interface BackupModel {
@@ -39,6 +44,8 @@ export interface ManagerSettings {
   readonly backupModels: ReadonlyArray<BackupModel>;
   /** A manager's plans and workflows wait for the user before they are applied. */
   readonly requireApproval: boolean;
+  /** Access level members who follow the team run with; null means no team default set. */
+  readonly defaultExecutionMode: WorkspaceAgent["executionMode"] | null;
 }
 
 export const MANAGER_DEFAULTS: ManagerSettings = {
@@ -55,6 +62,7 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   retryStopped: 0,
   backupModels: [],
   requireApproval: false,
+  defaultExecutionMode: null,
 };
 
 export const MANAGER_WAKE_DELAY_CHOICES: ReadonlyArray<number> = [0, 15, 30, 60];
@@ -103,6 +111,7 @@ export function managerSettings(
     | "retryStopped"
     | "backupModels"
     | "requireApproval"
+    | "defaultExecutionMode"
   >,
 ): ManagerSettings {
   const limit = group.handoffLimit;
@@ -129,5 +138,6 @@ export function managerSettings(
         : retries,
     backupModels: group.backupModels ?? MANAGER_DEFAULTS.backupModels,
     requireApproval: group.requireApproval ?? MANAGER_DEFAULTS.requireApproval,
+    defaultExecutionMode: group.defaultExecutionMode ?? null,
   };
 }

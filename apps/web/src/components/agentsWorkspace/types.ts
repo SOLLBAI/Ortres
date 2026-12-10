@@ -73,6 +73,8 @@ export interface WorkspaceAgent {
   readonly integrations?: ReadonlyArray<string>;
   readonly memory: "session" | "project" | "persistent";
   readonly executionMode: "manual" | "supervised" | "autonomous";
+  /** Follows the team's default access level instead of its own `executionMode`. */
+  readonly followsTeamAccess?: boolean;
   readonly maxDelegationDepth: number;
   readonly parentId: string | null;
   readonly groupId: string | null;
@@ -112,6 +114,8 @@ export interface WorkspaceGroup {
   readonly deputyId?: string | null;
   /** The user is the team leader; the deputy coordinates the agents on their behalf. */
   readonly ownerIsUser?: boolean;
+  /** Access level members follow unless they set their own. */
+  readonly defaultExecutionMode?: WorkspaceAgent["executionMode"];
   /** Decide-vs-ask policy the deputy follows for questions it could answer itself. */
   readonly decidePolicy?: DeputyDecisionPolicy;
   /** Seconds the team waits after your last message before sending; 0 sends right away. */

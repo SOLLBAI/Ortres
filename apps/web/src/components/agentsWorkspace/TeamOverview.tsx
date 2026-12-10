@@ -553,6 +553,19 @@ export function TeamOverview({
                   onChange={(patch) => onUpdateGroup?.(group.id, patch)}
                   disabled={readOnly || onUpdateGroup === undefined}
                   providers={providerOptions}
+                  environmentId={environmentId}
+                  followingMembers={
+                    members.filter((member) => member.followsTeamAccess === true).length
+                  }
+                  onApplyAccessToAll={() => {
+                    const mode = group.defaultExecutionMode;
+                    if (mode === undefined) return;
+                    for (const member of members) {
+                      if (member.followsTeamAccess === true) {
+                        onUpdateAgent(member.id, { executionMode: mode, followsTeamAccess: false });
+                      }
+                    }
+                  }}
                 />
               </div>
             ) : (

@@ -43,6 +43,8 @@ export interface TeamDocumentAgent {
   readonly instructions: string;
   readonly maxDelegationDepth: number;
   readonly executionMode: string;
+  /** Follows the team's default access level instead of its own `executionMode`. */
+  readonly followsTeamAccess?: boolean;
   readonly x: number;
   readonly y: number;
 }
@@ -56,6 +58,8 @@ export interface TeamDocumentGroup {
   readonly ownerIsUser?: boolean;
   readonly requireApproval?: boolean;
   readonly maxDelegationDepth?: number;
+  /** Access level members following the team run with. */
+  readonly defaultExecutionMode?: string;
 }
 
 export interface TeamDocumentEdge {
@@ -162,6 +166,21 @@ function groupOf(doc: TeamDocument, groupId: string): TeamDocumentGroup | null {
 
 export function managerIdOf(group: TeamDocumentGroup): string | null {
   return group.deputyId ?? group.leaderId ?? null;
+}
+
+/**
+ * The access level a member actually runs with: its own explicit choice wins, a member following
+ * the team takes the team's default. Mirrors the web's `resolveExecutionMode`, so a session the
+ * manager starts over MCP and one the team chat starts resolve the same way.
+ */
+export function resolveTeamExecutionMode(
+  agent: Pick<TeamDocumentAgent, "executionMode" | "followsTeamAccess">,
+  group: Pick<TeamDocumentGroup, "defaultExecutionMode"> | null | undefined,
+): string {
+  if (agent.followsTeamAccess === true && group?.defaultExecutionMode !== undefined) {
+    return group.defaultExecutionMode;
+  }
+  return agent.executionMode;
 }
 
 /** The workspace agent whose harness session is this thread, if it belongs to a team. */

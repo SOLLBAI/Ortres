@@ -11,6 +11,7 @@ import {
   handoffTargetRefusal,
   planTasks,
   previewWorkflow,
+  resolveTeamExecutionMode,
   taskPlanProposal,
   upsertProposal,
   type TeamDocument,
@@ -356,6 +357,26 @@ describe("hand-off limit", () => {
     expect(handoffRefusal(baseDoc(), group, "m", "thread-m")).toBe(null);
     const finished = baseDoc({ groupRequests: [request(9, { status: "done" })] });
     expect(handoffRefusal(finished, group, "m", "thread-m")).toBe(null);
+  });
+});
+
+describe("team access levels", () => {
+  it("resolves a following member to the team default and keeps explicit choices", () => {
+    expect(
+      resolveTeamExecutionMode(
+        { executionMode: "supervised", followsTeamAccess: true },
+        { defaultExecutionMode: "autonomous" },
+      ),
+    ).toBe("autonomous");
+    expect(
+      resolveTeamExecutionMode(
+        { executionMode: "manual", followsTeamAccess: false },
+        { defaultExecutionMode: "autonomous" },
+      ),
+    ).toBe("manual");
+    expect(resolveTeamExecutionMode({ executionMode: "manual", followsTeamAccess: true }, {})).toBe(
+      "manual",
+    );
   });
 });
 
