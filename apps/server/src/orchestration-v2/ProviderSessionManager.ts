@@ -741,10 +741,16 @@ export const layerWithOptions = (
                 }
                 const teamMember = yield* teamMembership(threadId);
                 if (Option.getOrElse(teamMember, () => false)) capabilities.add("team-member");
-                const subagent = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-                  Effect.orElseSucceed(() => false),
+                const appThread = yield* projectionStore.getThread(threadId).pipe(
+                  Effect.map((thread) => ({
+                    projectId: thread.projectId,
+                    agentProfileId: thread.agentProfileId ?? null,
+                    subagent: thread.lineage.relationshipToParent === "subagent",
+                  })),
+                  Effect.orElseSucceed(() => undefined),
                 );
+                const subagent = appThread?.subagent === true;
+
                 const inferenceServer = yield* linkedInferenceServer(providerInstanceId);
                 const existing = yield* mcpSessions.read(threadId);
                 const keepsRoute =
@@ -779,6 +785,9 @@ export const layerWithOptions = (
                       resolved.capabilities.has("team-member") === teamMember.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent &&
+                    // Marketplace scope is read per thread, so a changed project or agent reissues.
+                    existing.projectId === (appThread?.projectId ?? null) &&
+                    existing.agentProfileId === (appThread?.agentProfileId ?? null) &&
                     keepsRoute
                   ) {
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
@@ -796,6 +805,12 @@ export const layerWithOptions = (
                 });
                 yield* mcpSessions.set({
                   ...credential.config,
+                  ...(appThread === undefined
+                    ? {}
+                    : {
+                        projectId: appThread.projectId,
+                        agentProfileId: appThread.agentProfileId,
+                      }),
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(

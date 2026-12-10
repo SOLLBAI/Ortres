@@ -9,6 +9,11 @@ import {
   type AgentAssetsProjectRoot,
   type AgentAssetsResult,
 } from "@ortres/contracts";
+import {
+  marketplaceInstallationAppliesToSession,
+  readMarketplaceMcpInstallations,
+  type MarketplaceMcpSessionScope,
+} from "@ortres/provider-core/server/mcpScope";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@ortres/shared/path";
 import * as Context from "effect/Context";
@@ -16,11 +21,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  marketplaceInstallationAppliesToSession,
-  readMarketplaceMcpInstallations,
-  type MarketplaceMcpSessionScope,
-} from "../marketplace/mcpScope.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import {
   importLibrarySkill,
