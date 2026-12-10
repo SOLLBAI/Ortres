@@ -45,6 +45,11 @@ if (
   process.stdout.on("error", ignoreOutputError);
   process.stderr.on("error", ignoreOutputError);
 
+  // The old command name still works, with one line saying so.
+  if (/\bt3(?:\.cmd|\.exe)?$/.test(process.argv[1] ?? "")) {
+    process.stderr.write("t3 is deprecated; use ortres instead.\n");
+  }
+
   // The launcher owns shutdown until its child exits, so it bypasses the Effect CLI runtime.
   // A service unit passes nothing, or on Windows the launcher's own flags; help and anything
   // else go through the full CLI.
