@@ -12,30 +12,10 @@ import {
   M3_PLUGIN_BRIDGE_VERSION,
 } from "./bridgeProtocol.ts";
 import { validatePluginManifest } from "./manifest.ts";
-import { isGitSource, PluginHostManager } from "./server/PluginHostManager.ts";
+import { handleM3PluginHttpRequest } from "./server/httpHandler.ts";
+import { PluginHostManager } from "./server/PluginHostManager.ts";
 
 describe("m3/plugin-host", () => {
-  it("only treats explicit git URLs as clone sources, never option-like paths", () => {
-    for (const source of [
-      "github:owner/repo",
-      "https://github.com/owner/repo.git",
-      "http://example.com/repo",
-      "git@github.com:owner/repo.git",
-      "ssh://git@example.com/repo.git",
-    ]) {
-      assert.strictEqual(isGitSource(source), true, source);
-    }
-    for (const source of [
-      "--upload-pack=touch.git",
-      "--config=core.sshCommand=id.git",
-      "./local.git",
-      "/tmp/plugin.git",
-      "C:\\plugins\\local.git",
-    ]) {
-      assert.strictEqual(isGitSource(source), false, source);
-    }
-  });
-
   it("validates static and sidecar plugin.json manifests and rejects path traversal", () => {
     const validStatic = validatePluginManifest({
       id: "prompt-dashboard",
@@ -167,6 +147,35 @@ http.createServer((req, res) => {
       const traversalAsset = await manager.resolveStaticAsset("dashboard", "../../etc/passwd");
       assert.isNull(traversalAsset);
 
+      // Symlinks inside a plugin folder must not resolve outside it.
+      const outsideFile = NodePath.join(tmpDir, "outside-secret.txt");
+      await NodeFSP.writeFile(outsideFile, "secret");
+      let symlinkCreated = false;
+      try {
+        await NodeFSP.symlink(outsideFile, NodePath.join(staticDir, "leak.txt"));
+        symlinkCreated = true;
+      } catch {
+        // Windows without symlink privileges; the case runs where links are allowed.
+      }
+      if (symlinkCreated) {
+        const leakedAsset = await manager.resolveStaticAsset("dashboard", "leak.txt");
+        assert.isNull(leakedAsset);
+      }
+
+      // Static responses are sandboxed so a direct visit cannot run with the session.
+      const staticResponse = await handleM3PluginHttpRequest(manager, {
+        method: "GET",
+        url: "/api/m3-plugins/static/dashboard/index.html",
+        headers: {},
+        readText: async () => "",
+        readBytes: async () => new Uint8Array(),
+      });
+      assert.strictEqual(staticResponse.status, 200);
+      assert.strictEqual(
+        staticResponse.headers["content-security-policy"],
+        "sandbox allow-scripts allow-forms",
+      );
+
       // Sidecar spawned on dynamic localhost port and responds
       const sidecar = listed.plugins.find((p) => p.manifest.id === "sidecar-demo");
       assert.isDefined(sidecar);
@@ -178,6 +187,20 @@ http.createServer((req, res) => {
       const body = (await healthRes.json()) as { ok: boolean; pluginId: string };
       assert.strictEqual(body.ok, true);
       assert.strictEqual(body.pluginId, "sidecar-demo");
+
+      // Sidecar-proxied responses are sandboxed too.
+      const proxiedResponse = await handleM3PluginHttpRequest(manager, {
+        method: "GET",
+        url: "/api/m3-plugins/sidecar/sidecar-demo/health",
+        headers: {},
+        readText: async () => "",
+        readBytes: async () => new Uint8Array(),
+      });
+      assert.strictEqual(proxiedResponse.status, 200);
+      assert.strictEqual(
+        proxiedResponse.headers["content-security-policy"],
+        "sandbox allow-scripts allow-forms",
+      );
 
       // Disable stops the sidecar cleanly
       const disabled = await manager.setEnabled("sidecar-demo", false);

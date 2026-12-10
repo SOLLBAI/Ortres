@@ -506,8 +506,14 @@ export class PluginHostManager {
     }
 
     try {
-      const bytes = await NodeFSP.readFile(resolved);
-      const ext = NodePath.extname(resolved).toLowerCase();
+      // A symlink inside the plugin folder can resolve outside it, so check the
+      // real path too.
+      const realFile = await NodeFSP.realpath(resolved);
+      if (!realFile.startsWith(`${rootReal}${NodePath.sep}`) && realFile !== rootReal) {
+        return null;
+      }
+      const bytes = await NodeFSP.readFile(realFile);
+      const ext = NodePath.extname(realFile).toLowerCase();
       return {
         bytes,
         contentType: MIME_TYPES[ext] ?? "application/octet-stream",

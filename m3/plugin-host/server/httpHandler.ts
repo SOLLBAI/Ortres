@@ -16,6 +16,10 @@ export interface M3PluginHttpResponse {
   readonly body: Uint8Array | string;
 }
 
+// A direct visit to a plugin URL bypasses the app's iframe sandbox, so the
+// response itself must be sandboxed without allow-same-origin.
+const PLUGIN_CONTENT_SECURITY_POLICY = "sandbox allow-scripts allow-forms";
+
 function jsonResponse(body: unknown, status = 200): M3PluginHttpResponse {
   return {
     status,
@@ -82,6 +86,7 @@ async function proxyToSidecar(
       headers: {
         "content-type": upstream.headers.get("content-type") ?? "application/octet-stream",
         "cache-control": "no-store",
+        "content-security-policy": PLUGIN_CONTENT_SECURITY_POLICY,
       },
       body: bytes,
     };
@@ -184,6 +189,7 @@ export async function handleM3PluginHttpRequest(
       headers: {
         "content-type": asset.contentType,
         "cache-control": "no-store",
+        "content-security-policy": PLUGIN_CONTENT_SECURITY_POLICY,
       },
       body: asset.bytes,
     };
