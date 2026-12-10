@@ -42,9 +42,10 @@ export class DesktopUninstall extends Context.Service<
 const MAC_LAUNCH_AGENT_LABELS = [
   "com.m3code.m3code.service",
   "com.t3tools.t3code.service",
+  "com.ortres.service",
 ] as const;
 
-const LINUX_SYSTEMD_UNITS = ["m3code.service", "t3code.service"] as const;
+const LINUX_SYSTEMD_UNITS = ["m3code.service", "t3code.service", "ortres.service"] as const;
 
 const APP_DATA_PROFILE_NAMES = [
   "t3code-v2",
