@@ -1,3 +1,5 @@
+import { AccessLevelPicker } from "./AccessLevelPicker";
+import type { ExecutionMode } from "./executionMode";
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import { threadKey } from "@ortres/client-runtime/state/entities";
 import { shouldShowLoadEarlierControl } from "@ortres/client-runtime/state/threads";
@@ -27,7 +29,7 @@ import type { AgentModelOption } from "./agentForm";
 import { MemberRequests } from "./MemberRequests";
 import { ModelPicker } from "./ModelPicker";
 import { pastSessionsNewestFirst } from "./retiredSessions";
-import type { AgentStatus, WorkspacePastSession } from "./types";
+import type { AgentStatus, WorkspaceAgent, WorkspaceGroup, WorkspacePastSession } from "./types";
 import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
 
 /**
@@ -80,6 +82,7 @@ export function TeamSessionPane({
   modelLocked,
   onModelChange,
   backup,
+  access,
 }: {
   agent: {
     readonly name: string;
@@ -107,6 +110,18 @@ export function TeamSessionPane({
   onModelChange: (model: string) => AgentModelChange;
   /** The backup model it runs on now, and its own model to return to after this request. */
   backup?: { readonly model: string; readonly original: string } | undefined;
+  /** The member's access level, changed here like in its settings; applies from its next turn. */
+  access?:
+    | {
+        readonly agent: Pick<WorkspaceAgent, "executionMode" | "followsTeamAccess">;
+        readonly group: Pick<WorkspaceGroup, "defaultExecutionMode"> | null;
+        readonly disabled: boolean;
+        readonly onChange: (patch: {
+          executionMode: ExecutionMode;
+          followsTeamAccess: boolean;
+        }) => void;
+      }
+    | undefined;
 }) {
   const gt = useGT();
   const [refused, setRefused] = useState(false);
@@ -176,6 +191,17 @@ export function TeamSessionPane({
         </span>
       ) : null}
       <div className="ms-auto flex min-w-0 items-center gap-2">
+        {access === undefined ? null : (
+          <span title={running === undefined ? undefined : gt("A change applies after this turn.")}>
+            <AccessLevelPicker
+              agent={access.agent}
+              group={access.group}
+              environmentId={environmentId}
+              disabled={access.disabled}
+              onChange={access.onChange}
+            />
+          </span>
+        )}
         <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
           <T>Model</T>
         </span>
