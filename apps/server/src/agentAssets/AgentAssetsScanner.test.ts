@@ -455,6 +455,31 @@ describe("AgentAssetsScanner.removeSkill", () => {
     }),
   );
 
+  it.effect("clears the Marketplace record of a skill removed from Settings", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const library = NodePath.join(dataDirectory, "library");
+      yield* Effect.promise(() => writeSkill(library, "code-review", "Code Review"));
+      const statePath = NodePath.join(library, "marketplace-state.json");
+      const record = { itemId: "skill:code-review", version: "1.0.0" };
+      yield* Effect.promise(() =>
+        writeFile(
+          statePath,
+          JSON.stringify({ version: 1, installations: { "skill:code-review": record } }),
+        ),
+      );
+
+      yield* withScanner(home, dataDirectory, [], (scanner) => scanner.removeSkill("code-review"));
+
+      const state = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(statePath, "utf8")),
+      ) as { installations: Record<string, unknown> };
+      expect(state.installations).toEqual({});
+      expect(yield* Effect.promise(() => listLibrarySkills(dataDirectory))).toEqual([]);
+    }),
+  );
+
   it.effect("fails when the slug is not in the library", () =>
     Effect.gen(function* () {
       const home = yield* Effect.promise(() => makeRoot());

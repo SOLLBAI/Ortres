@@ -2269,7 +2269,7 @@ function OpenCommandPaletteDialog(props: {
       ...(item.searchTerms ?? []),
     ].flatMap((term) => [messages(term), decodeMsg(term)]),
     title: messages(item.title),
-    description: gt("Settings Â· {section}", {
+    description: gt("Settings · {section}", {
       section: messages(SETTINGS_SECTION_LABELS[item.to]),
     }),
     ...(item.secondary ? { secondary: true } : {}),
@@ -3363,7 +3363,7 @@ function OpenCommandPaletteDialog(props: {
     // In the footer, so the list keeps its height while message results may
     // still arrive below it.
     <span className="text-muted-foreground text-xs">
-      <T>Searching messagesâ€¦</T>
+      <T>Searching messages…</T>
     </span>
   ) : null;
 
@@ -3478,7 +3478,7 @@ function OpenCommandPaletteDialog(props: {
                     ),
                   }
                 : isThreadSearchPending
-                  ? { emptyStateMessage: gt("Searching thread messagesâ€¦") }
+                  ? { emptyStateMessage: gt("Searching thread messages…") }
                   : isThreadSearchFailed
                     ? { emptyStateMessage: gt("Couldn't search thread messages.") }
                     : {})}

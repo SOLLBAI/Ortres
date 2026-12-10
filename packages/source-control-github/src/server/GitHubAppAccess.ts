@@ -248,7 +248,6 @@ export const make = Effect.gen(function* () {
             });
           }
           if (repos.value.repositories.length < PAGE_SIZE) break;
-          if (repositoryPage === MAX_PAGES) return found;
         }
       }
       if (listed.value.installations.length < PAGE_SIZE) break;

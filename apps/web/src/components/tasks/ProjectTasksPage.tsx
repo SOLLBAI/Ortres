@@ -5,7 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@ortres/client-runtime/state/runtime";
-import type { Task, TaskPhase, TaskPriority, TaskStatus } from "@ortres/contracts";
+import type { Task, TaskPhase, TaskPriority, TaskStatus, TaskUpdateKind } from "@ortres/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ChevronRightIcon,
@@ -18,7 +18,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
@@ -98,6 +98,28 @@ const PHASES: ReadonlyArray<TaskPhase> = [
   "unscheduled",
 ];
 
+const PHASE_LABELS: Readonly<Record<TaskPhase, string>> = {
+  planning: msg("Planning"),
+  implementation: msg("Implementation"),
+  testing: msg("Testing"),
+  review: msg("Review"),
+  completion: msg("Completion"),
+  unscheduled: msg("Unscheduled"),
+};
+
+const UPDATE_KIND_LABELS: Readonly<Record<TaskUpdateKind, string>> = {
+  created: msg("Created"),
+  status: msg("Status"),
+  assignment: msg("Assignment"),
+  progress: msg("Progress"),
+  note: msg("Note"),
+  artifact: msg("Artifact"),
+  blocker: msg("Blocker"),
+};
+
+const priorityLabelOf = (priority: TaskPriority): string =>
+  PRIORITIES.find((entry) => entry.value === priority)?.label ?? msg("Medium");
+
 interface Project {
   readonly id: string;
   readonly environmentId: string;
@@ -118,6 +140,8 @@ function TaskCard({
   selected: boolean;
   onClick: () => void;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   return (
     <button
       type="button"
@@ -139,8 +163,14 @@ function TaskCard({
         </p>
       ) : null}
       <div className="mt-2 flex items-center gap-2 text-3xs text-muted-foreground">
-        <span className="capitalize">{task.phase.replace("_", " ")}</span>
-        {task.dependencies.length > 0 ? <span>{task.dependencies.length} deps</span> : null}
+        <span>{messages(PHASE_LABELS[task.phase])}</span>
+        {task.dependencies.length > 0 ? (
+          <span>
+            {gt("{count, plural, one {{count} dep} other {{count} deps}}", {
+              count: task.dependencies.length,
+            })}
+          </span>
+        ) : null}
         <span className="ml-auto">{task.progress ?? 0}%</span>
       </div>
       <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
@@ -225,24 +255,24 @@ function CreateTaskDialog({
               onValueChange={(value) => value && setPriority(value as TaskPriority)}
             >
               <SelectTrigger>
-                <SelectValue>{priority}</SelectValue>
+                <SelectValue>{messages(priorityLabelOf(priority))}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {PRIORITIES.map((entry) => (
                   <SelectItem key={entry.value} value={entry.value}>
-                    {entry.label}
+                    {messages(entry.label)}
                   </SelectItem>
                 ))}
               </SelectPopup>
             </Select>
             <Select value={phase} onValueChange={(value) => value && setPhase(value as TaskPhase)}>
               <SelectTrigger>
-                <SelectValue>{phase}</SelectValue>
+                <SelectValue>{messages(PHASE_LABELS[phase])}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {PHASES.map((entry) => (
                   <SelectItem key={entry} value={entry}>
-                    {entry.replace("_", " ")}
+                    {messages(PHASE_LABELS[entry])}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -258,7 +288,7 @@ function CreateTaskDialog({
               onValueChange={(value) => value && setStatus(value as TaskStatus)}
             >
               <SelectTrigger>
-                <SelectValue>{status}</SelectValue>
+                <SelectValue>{messages(STATUS_DISPLAY[status].label)}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {COLUMNS.map((column) => (
@@ -324,6 +354,7 @@ function EditTaskDialog({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useLocale();
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description);
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
@@ -381,24 +412,24 @@ function EditTaskDialog({
               onValueChange={(value) => value && setPriority(value as TaskPriority)}
             >
               <SelectTrigger>
-                <SelectValue>{priority}</SelectValue>
+                <SelectValue>{messages(priorityLabelOf(priority))}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {PRIORITIES.map((entry) => (
                   <SelectItem key={entry.value} value={entry.value}>
-                    {entry.label}
+                    {messages(entry.label)}
                   </SelectItem>
                 ))}
               </SelectPopup>
             </Select>
             <Select value={phase} onValueChange={(value) => value && setPhase(value as TaskPhase)}>
               <SelectTrigger>
-                <SelectValue>{phase}</SelectValue>
+                <SelectValue>{messages(PHASE_LABELS[phase])}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {PHASES.map((entry) => (
                   <SelectItem key={entry} value={entry}>
-                    {entry.replace("_", " ")}
+                    {messages(PHASE_LABELS[entry])}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -463,7 +494,8 @@ function EditTaskDialog({
                     >
                       <p className="text-foreground/80">{update.message}</p>
                       <p className="text-muted-foreground">
-                        {update.kind} · {new Date(update.at).toLocaleString()}
+                        {messages(UPDATE_KIND_LABELS[update.kind])} Â·{" "}
+                        {new Date(update.at).toLocaleString(locale)}
                       </p>
                     </div>
                   ))}

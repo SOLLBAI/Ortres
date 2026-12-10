@@ -45,20 +45,19 @@ export const TeamWorkspaceSaveInput = Schema.Struct({
   /** Serialized AgentsWorkspaceState. Kept opaque to the server. */
   state: Schema.String.check(Schema.isMaxLength(2_000_000)),
   /**
-   * The revision returned by the read this save is based on. The server
-   * rejects a save whose revision is stale, so two overlapping writers do
-   * not silently overwrite each other; the writer refetches and retries.
-   * Omit only before any document exists (the first save).
+   * The revision this writer last read. A save with an older revision is rejected, so two
+   * writers cannot silently overwrite each other's tasks, proposals or edges. Omit for the
+   * first save of a workspace.
    */
-  revision: Schema.optional(Schema.String),
+  revision: Schema.optional(IsoDateTime),
 });
 export type TeamWorkspaceSaveInput = typeof TeamWorkspaceSaveInput.Type;
 
 export const TeamWorkspaceResult = Schema.Struct({
   state: Schema.NullOr(Schema.String),
   updatedAt: Schema.NullOr(IsoDateTime),
-  /** The revision a save based on this read must carry; absent until the first save. */
-  revision: Schema.optional(Schema.String),
+  /** The revision a writer sends back on its next save; null until the workspace exists. */
+  revision: Schema.optional(Schema.NullOr(IsoDateTime)),
   /**
    * Conversations whose returned messages are a bounded tail: older messages exist on the server
    * and can be read with a `messagesWindow` request.

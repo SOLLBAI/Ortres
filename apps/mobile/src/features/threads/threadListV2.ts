@@ -33,7 +33,7 @@ import {
   sortPinnedThreadsByOrderKey,
   sortSettledThreads,
 } from "@ortres/client-runtime/state/thread-sort";
-import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@ortres/contracts";
+import { isListedSidebarThreadShell, type EnvironmentId, type ProjectId } from "@ortres/contracts";
 import type { SnoozePresetSetting } from "@ortres/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -381,7 +381,7 @@ export function getThreadListV2OrderedSection(input: {
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const threads = input.threads.filter((thread) => {
-    if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return false;
+    if (!isListedSidebarThreadShell(thread)) return false;
     if (
       (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
       thread.settledOverride === "settled" &&
@@ -766,8 +766,7 @@ export function buildThreadListV2Items(input: {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const listedThreads = input.threads.filter(
     (thread) =>
-      thread.archivedAt === null &&
-      isListedThreadLineage(thread.lineage) &&
+      isListedSidebarThreadShell(thread) &&
       (input.environmentId === null || thread.environmentId === input.environmentId) &&
       (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
   );

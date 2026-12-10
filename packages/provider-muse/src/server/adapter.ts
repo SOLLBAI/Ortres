@@ -56,7 +56,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import {
-  readLibraryMcpServers,
+  readLibraryMcpSelection,
   type LibraryMcpServer,
 } from "@ortres/provider-core/server/libraryAssets";
 import * as McpProviderSession from "@ortres/provider-core/server/mcpSession";
@@ -1969,8 +1969,11 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           nativeSessionId = requestedId ?? host.connection.mintCommandId();
           const mcpSession = yield* mcpSessions.read(args.threadId);
           const libraryServers = yield* Effect.promise(() =>
-            readLibraryMcpServers(providerHost.paths.baseDir),
-          ).pipe(Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []));
+            readLibraryMcpSelection(providerHost.paths.baseDir, mcpSession),
+          ).pipe(
+            Effect.map((selection) => selection.servers),
+            Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []),
+          );
           const canUseSessionMcp = host.initializeResult.grantedCapabilities.includes("sessionMcp");
           if (mcpSession && !canUseSessionMcp)
             return yield* protocolError(

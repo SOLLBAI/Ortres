@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ProjectId, TeamWorkspaceError } from "@ortres/contracts";
+import { ProjectId } from "@ortres/contracts";
 import * as NodeSqliteClient from "@ortres/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,7 +21,7 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
       const teams = yield* TeamWorkspace.TeamWorkspaceService;
 
       const empty = yield* teams.get({ projectId });
-      assert.deepStrictEqual(empty, { state: null, updatedAt: null });
+      assert.deepStrictEqual(empty, { state: null, updatedAt: null, revision: null });
 
       const first = yield* teams.save({ projectId, state: '{"agents":[],"edges":[]}' });
       assert.isString(first.updatedAt);
@@ -33,11 +33,7 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
       assert.strictEqual(read.updatedAt, first.updatedAt);
       assert.strictEqual(read.revision, first.revision);
 
-      const second = yield* teams.save({
-        projectId,
-        revision: read.revision,
-        state: '{"agents":[{"id":"a"}]}',
-      });
+      const second = yield* teams.save({ projectId, state: '{"agents":[{"id":"a"}]}' });
       assert.isString(second.revision);
 
       const reread = yield* teams.get({ projectId });
@@ -58,7 +54,7 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
       }));
       const state = JSON.stringify({ version: 1, messages: { "agent-1": messages } });
 
-      const saved = yield* teams.save({ projectId: project, state });
+      yield* teams.save({ projectId: project, state });
       const bounded = yield* teams.get({ projectId: project, messagesPerConversation: 40 });
       const boundedMessages = JSON.parse(bounded.state ?? "{}").messages[
         "agent-1"
@@ -80,7 +76,7 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
       assert.strictEqual(pageMessages[29]?.id, "m60");
 
       // A browser holding only the bounded tail saves it back; the older history stays on disk.
-      yield* teams.save({ projectId: project, revision: saved.revision, state: bounded.state! });
+      yield* teams.save({ projectId: project, state: bounded.state! });
       const full = yield* teams.get({ projectId: project });
       const fullMessages = JSON.parse(full.state ?? "{}").messages["agent-1"] as ReadonlyArray<{
         id: string;
@@ -131,10 +127,10 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
     Effect.gen(function* () {
       yield* runMigrations();
       const teams = yield* TeamWorkspace.TeamWorkspaceService;
-      const project = ProjectId.make("project-merge");
+      const project = ProjectId.make("project-3-conversations");
       const at = "2026-01-01T00:00:00.000Z";
 
-      const seeded = yield* teams.save({
+      yield* teams.save({
         projectId: project,
         state: JSON.stringify({
           agents: [{ id: "a" }],
@@ -149,7 +145,6 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
       // A browser that only knows one conversation saves only that one.
       yield* teams.save({
         projectId: project,
-        revision: seeded.revision,
         state: JSON.stringify({
           agents: [{ id: "a" }],
           edges: [],
@@ -173,56 +168,57 @@ it.layer(layer)("TeamWorkspaceService", (it) => {
     }),
   );
 
-  it.effect("rejects a stale save and keeps the winner's document", () =>
+  it.effect("rejects a stale save and accepts the writer that reread the newer revision", () =>
     Effect.gen(function* () {
       yield* runMigrations();
       const teams = yield* TeamWorkspace.TeamWorkspaceService;
-      const project = ProjectId.make("project-revision");
+      const project = ProjectId.make("project-revisions");
 
-      const first = yield* teams.save({ projectId: project, state: '{"agents":[]}' });
-      // Two writers read the same revision; the second save must not silently win.
-      yield* teams.save({
+      const initial = yield* teams.save({
         projectId: project,
-        revision: first.revision,
-        state: '{"agents":[{"id":"winner"}]}',
+        state: JSON.stringify({ tasks: [] }),
+      });
+      // Both writers read this revision before either saves.
+      const writerA = yield* teams.get({ projectId: project });
+      const writerB = yield* teams.get({ projectId: project });
+      assert.strictEqual(writerA.revision, initial.revision);
+      assert.strictEqual(writerB.revision, initial.revision);
+      if (writerA.revision === null || writerB.revision === null) {
+        return assert.fail("a saved workspace has a revision");
+      }
+
+      const savedA = yield* teams.save({
+        projectId: project,
+        revision: writerA.revision,
+        state: JSON.stringify({ tasks: [{ id: "a" }] }),
       });
 
-      const error = yield* Effect.flip(
-        teams.save({
+      const stale = yield* teams
+        .save({
           projectId: project,
-          revision: first.revision,
-          state: '{"agents":[{"id":"loser"}]}',
-        }),
-      );
-      assert.instanceOf(error, TeamWorkspaceError);
-      assert.match(error.message, /revision/);
+          revision: writerB.revision,
+          state: JSON.stringify({ tasks: [{ id: "b" }] }),
+        })
+        .pipe(Effect.flip);
+      assert.include(stale.message, "revision");
 
-      const read = yield* teams.get({ projectId: project });
-      assert.strictEqual(read.state, '{"agents":[{"id":"winner"}]}');
-
-      // A save with no revision is still refused once a document exists.
-      const noRevision = yield* Effect.flip(
-        teams.save({ projectId: project, state: '{"agents":[{"id":"sneaky"}]}' }),
-      );
-      assert.instanceOf(noRevision, TeamWorkspaceError);
-      assert.match(noRevision.message, /revision/);
-      assert.strictEqual((yield* teams.get({ projectId: project })).state, read.state);
-
-      // The fresh revision accepted, and a revision on a first save is refused.
-      const fresh = yield* teams.get({ projectId: project });
+      // The rejected writer refetches, merges both task lists, and saves against the new revision.
+      const reread = yield* teams.get({ projectId: project });
+      assert.strictEqual(reread.revision, savedA.revision);
+      if (reread.revision === null) return assert.fail("a saved workspace has a revision");
       yield* teams.save({
         projectId: project,
-        revision: fresh.revision,
-        state: '{"agents":[{"id":"refetched"}]}',
+        revision: reread.revision,
+        state: JSON.stringify({ tasks: [{ id: "a" }, { id: "b" }] }),
       });
-      const orphan = yield* Effect.flip(
-        teams.save({
-          projectId: ProjectId.make("project-revision-new"),
-          revision: "anything",
-          state: "{}",
-        }),
+
+      const stored = JSON.parse((yield* teams.get({ projectId: project })).state ?? "{}") as {
+        tasks: ReadonlyArray<{ id: string }>;
+      };
+      assert.deepStrictEqual(
+        stored.tasks.map((task) => task.id),
+        ["a", "b"],
       );
-      assert.match(orphan.message, /revision/);
     }),
   );
 

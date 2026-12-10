@@ -24,6 +24,7 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  TEAM_SESSION_THREAD_TAG,
   ThreadId,
 } from "@ortres/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -410,6 +411,51 @@ describe("buildThreadListV2Items", () => {
 
     expect(layout.items.map((item) => item.thread.id)).toEqual(["active", "woken"]);
     expect(layout.snoozedCount).toBe(1);
+  });
+
+  it("hides team member sessions from the list and its search (#666)", () => {
+    const threads = [
+      makeThread({ id: ThreadId.make("active"), title: "Deploy notes" }),
+      makeThread({
+        id: ThreadId.make("team-member"),
+        title: "Deploy hand-off",
+        tags: [TEAM_SESSION_THREAD_TAG],
+      }),
+    ];
+
+    const list = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    expect(list.items.map((item) => item.thread.id)).toEqual(["active"]);
+
+    const search = buildThreadListV2Items({
+      threads,
+      environmentId: null,
+      searchQuery: "deploy",
+      now: NOW,
+    });
+    expect(search.items.map((item) => item.thread.id)).toEqual(["active"]);
+  });
+
+  it("excludes team member sessions from the ordered pinned and active sections", () => {
+    const threads = [
+      makeThread({ id: ThreadId.make("active"), title: "Active", activeOrderKey: "a" }),
+      makeThread({
+        id: ThreadId.make("team-member"),
+        title: "Hand-off",
+        activeOrderKey: "b",
+        tags: [TEAM_SESSION_THREAD_TAG],
+      }),
+    ];
+
+    expect(
+      getThreadListV2OrderedSection({ threads, section: "active", now: NOW }).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["active"]);
   });
 
   it("moves a settled pinned thread into the settled shelf — parity with web (#7969)", () => {

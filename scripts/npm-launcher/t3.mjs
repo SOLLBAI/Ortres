@@ -77,8 +77,9 @@ async function download(url, file) {
 
 async function install(dir, key) {
   const archive = `t3-${version}-${key}.${process.platform === "win32" ? "zip" : "tar.gz"}`;
+  // Keep in sync with CLI_RELEASE_REPOSITORY in packages/shared/src/cliRelease.ts.
   const base = (
-    process.env.ORTRES_RELEASE_BASE_URL || "https://github.com/pingdotgg/t3code/releases/download"
+    process.env.ORTRES_RELEASE_BASE_URL || "https://github.com/SOLLBAI/Ortres/releases/download"
   ).replace(/\/+$/, "");
   const sums = await (await get(`${base}/v${version}/SHA256SUMS`)).text();
   const expected = /^([0-9a-f]{64})\s+\*?(.+)$/im;
@@ -179,7 +180,7 @@ async function main() {
   if (!SUPPORTED.includes(key)) {
     throw new Error(
       `no Ortres CLI build is available for ${key} (supported: ${SUPPORTED.join(", ")}).\n` +
-        "The desktop app is at https://github.com/pingdotgg/t3code/releases",
+        "The desktop app is at https://github.com/SOLLBAI/Ortres/releases",
     );
   }
   const dir = path.join(t3Home(), "runtime", "versions", version);

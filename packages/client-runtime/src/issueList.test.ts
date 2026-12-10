@@ -346,4 +346,30 @@ describe("sameIssueListAnswers", () => {
       ]),
     ).toBe(false);
   });
+
+  it("treats an answer differing only in poll bookkeeping as equal, so loaded pages survive", () => {
+    const first = answer({
+      entries: [entry({ key: "1" })],
+      nextCursors: { "github.com acme/api": "c1" },
+      poll: { version: 1, notModified: false, intervalMs: 45_000 },
+    });
+    const held = hold(first);
+    const continued = continueIssuePage(held, answer({ entries: [entry({ key: "2" })] }), {
+      "github.com acme/api": "c1",
+    });
+    expect(continued.entries.map((row) => row.key)).toEqual(["1", "2"]);
+
+    // The next idle poll: same rows, poll bookkeeping flipped.
+    const idle = answer({
+      entries: [entry({ key: "1" })],
+      nextCursors: { "github.com acme/api": "c1" },
+      poll: { version: 1, notModified: true, intervalMs: 45_000 },
+      delta: { version: 1, reset: false, added: [], updated: [], removed: [] },
+    });
+    const answers = [[environmentId, idle]] as const;
+    expect(sameIssueListAnswers([[environmentId, first]], answers)).toBe(true);
+    // And holding the idle answer must not reset the loaded pages either.
+    const afterIdle = holdIssuePages(answers, new Map([[environmentId, continued]]));
+    expect(afterIdle.get(environmentId)?.entries.map((row) => row.key)).toEqual(["1", "2"]);
+  });
 });

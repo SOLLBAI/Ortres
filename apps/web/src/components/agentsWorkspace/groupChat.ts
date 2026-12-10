@@ -656,7 +656,7 @@ export function inboxTurn(
       text: [
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
         `Still working on: ${[...working].map(([name, title]) => `@${name}: ${title}`).join(" | ")}`,
-        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member. If nothing here needs ${target}, call the team_silent tool, so this turn stays out of the chat. Report to ${target} once everyone has replied.`,
+        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member. If nothing here needs ${target}, call the team_silent tool: then nothing you write reaches the team chat and ${target} will not see it. Do not call it when you ask ${target} something, need a decision, or report a result or blocker; without it your reply is posted to the team chat. Report to ${target} once everyone has replied.`,
         queue,
       ]
         .filter((line) => line.length > 0)
@@ -870,6 +870,27 @@ export function reportBackTurn(
   return askerId === undefined ? null : inboxTurn(state, askerId, request.groupId, options);
 }
 
+/**
+ * Members of a team that can take work now: no request running and no task waiting for them, and
+ * not paused. Their last status does not matter: a member whose run failed, finished or stopped
+ * is free again, including one whose provider just crashed.
+ */
+export function freeMemberNames(
+  state: Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">,
+  groupId: string,
+  exclude: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return state.agents
+    .filter(
+      (agent) =>
+        agent.groupId === groupId &&
+        !exclude.includes(agent.id) &&
+        agent.pausedByUser !== true &&
+        !memberHasWorkOut(state, agent.id),
+    )
+    .map((agent) => agent.name);
+}
+
 /** The turn that hands a stopped member's work, with what it did so far, to whoever takes over. */
 export function takeoverTurnText(input: {
   readonly stoppedName: string;
@@ -893,7 +914,10 @@ export function takeoverTurnText(input: {
     ? [
         "The provider is overloaded or unavailable right now. Sending the task again at once will most likely fail the same way: give it to a member on another provider, or wait and tell the user.",
       ]
-    : [];
+    : [
+        // A crashed run does not retire the member: its next hand-off starts a fresh session.
+        `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
+      ];
   return [
     `[@${input.stoppedName} stopped before finishing: ${why}]`,
     ...busyProvider,
@@ -2018,18 +2042,10 @@ export function settleGroupRequest(
             visibility: "group",
           },
         ];
-  // A wake while others still work that hands out, queues and asks nothing is a status line:
-  // it stays in the session, as team_silent would, which managers often forgot to call.
-  const statusOnly =
-    request.statusWake === true &&
-    assigned.length === 0 &&
-    // Hand-offs sent while the turn ran count too: that turn handed out work.
-    (request.dispatchedHandoffs ?? []).length === 0 &&
-    (input.queueOps ?? []).length === 0 &&
-    workflow === null &&
-    !input.text.includes("?");
+  // Only team_silent keeps a reply out of the chat. A guess from the text ("no ?") hid questions
+  // and reports the user needed (#766).
   // Only an answered run can be silent; a stopped one always shows what it did.
-  const silent = (input.silent === true || statusOnly) && input.succeeded;
+  const silent = input.silent === true && input.succeeded;
   const final: WorkspaceMessage | null = stoppedRun
     ? null
     : {

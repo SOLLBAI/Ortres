@@ -16,6 +16,20 @@ const nightlies = Array.from({ length: 100 }, (_, index) => ({
   tag_name: `v1.2.4-nightly.20261020.${200 - index}`,
 }));
 
+describe("release source", () => {
+  it("installs and updates only from this project's releases", async () => {
+    const sources = await Promise.all(
+      ["install.sh", "install.ps1", "npm-launcher/t3.mjs"].map((file) =>
+        NodeFSP.readFile(NodePath.resolve(import.meta.dirname, file), "utf8"),
+      ),
+    );
+    for (const source of sources) {
+      expect(source).toContain("SOLLBAI/Ortres");
+      expect(source).not.toMatch(/pingdotgg\/t3code|MiaAI-Lab\/m3code|t3\.codes\/install/);
+    }
+  });
+});
+
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer home", () => {
   it("installs a relative home from a directory ending in a newline", async () => {
     const temporaryRoot = await NodeFSP.realpath(
@@ -80,10 +94,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
       if (failures-- > 0) return response.writeHead(504).end();
       const url = new URL(request.url ?? "/", "http://fixture");
       const body =
-        url.pathname === "/pingdotgg/t3code/releases/latest" &&
+        url.pathname === "/SOLLBAI/Ortres/releases/latest" &&
         request.headers.accept === "application/json"
           ? { tag_name: "v1.2.3" }
-          : url.pathname === "/repos/pingdotgg/t3code/releases"
+          : url.pathname === "/repos/SOLLBAI/Ortres/releases"
             ? { "1": nightlies, "2": [{ tag_name: `v${version}` }, { tag_name: "v1.2.3" }] }[
                 url.searchParams.get("page") ?? ""
               ]

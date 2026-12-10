@@ -97,14 +97,14 @@ const loadTeam = Effect.fn("team.loadTeam")(function* (input: TeamTarget) {
     group: member.group,
     memberId: member.agent.id,
     managerId,
-    revision: result.revision,
+    revision: result.revision ?? result.updatedAt ?? undefined,
   };
 });
 
 const saveTeam = Effect.fn("team.saveTeam")(function* (
   projectId: ProjectId,
   doc: TeamDocument,
-  revision?: string,
+  revision: string | undefined,
 ) {
   const store = yield* TeamWorkspaceService.TeamWorkspaceService;
   // @effect-diagnostics-next-line globalJsonInEffect:off - the document is already opaque JSON.

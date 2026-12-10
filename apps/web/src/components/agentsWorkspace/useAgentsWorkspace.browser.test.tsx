@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -383,4 +384,108 @@ it("Stop all holds runs for Continue, and the user's next message clears them", 
   expect(text.split("The user stopped this run before it finished")).toHaveLength(2);
   expect(text).toContain("member half done");
   expect(text).not.toContain("waits for the user to press Continue or Dismiss");
+});
+
+it("a stale save refetches, merges both writers and retries with the newer revision", async () => {
+  window.localStorage.removeItem("nexus.agents-workspace.v1:project-revisions");
+  mock.claimTeamWorkspaceRequest.mockResolvedValue({
+    _tag: "Success",
+    value: { claimed: false },
+  });
+  for (const name of [
+    "startTurn",
+    "setTag",
+    "interruptTurn",
+    "deleteThread",
+    "resumeThreadQueue",
+    "cancelQueuedRun",
+    "updateMetadata",
+    "createWorktree",
+    "removeWorktree",
+    "otherCommand",
+  ] as const) {
+    mock[name].mockResolvedValue({ _tag: "Success", value: {} });
+  }
+  mock.getTeamWorkspace.mockReset();
+  mock.saveTeamWorkspace.mockReset();
+  mock.getTeamWorkspace.mockResolvedValueOnce({
+    _tag: "Success",
+    value: {
+      state: JSON.stringify(workspace("Task", AT)),
+      revision: "rev-1",
+      updatedAt: AT,
+      olderMessages: [],
+    },
+  });
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      state: JSON.stringify({
+        ...workspace("Task", LATER),
+        tasks: [
+          ...workspace("Task", LATER).tasks,
+          { ...workspace("Task", LATER).tasks[0], id: "remote-task", title: "Remote task" },
+        ],
+      }),
+      revision: "rev-2",
+      updatedAt: LATER,
+      olderMessages: [],
+    },
+  });
+  mock.saveTeamWorkspace
+    .mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(
+        new Error(
+          "The team workspace changed since this revision was read; refetch and retry. (revision)",
+        ),
+      ),
+    })
+    .mockResolvedValue({ _tag: "Success", value: { updatedAt: LATER, revision: "rev-2" } });
+
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
+  function Probe({ onApi }: { onApi: (api: ReturnType<typeof useAgentsWorkspace>) => void }) {
+    const api = useAgentsWorkspace({
+      environmentId: "env",
+      projectId: "project-revisions",
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    useEffect(() => onApi(api));
+    return null;
+  }
+
+  await using _screen = await render(
+    <Probe
+      onApi={(api) => {
+        probe.api = api;
+      }}
+    />,
+  );
+  await vi.waitFor(() => expect(mock.getTeamWorkspace).toHaveBeenCalled());
+  probe.api!.setState((current) => {
+    const existing = current.tasks[0];
+    if (existing === undefined) throw new Error("expected a task");
+    return {
+      ...current,
+      tasks: [...current.tasks, { ...existing, id: "local-task", title: "Local task" }],
+    };
+  });
+
+  await probe.api!.saveNow();
+
+  expect(mock.saveTeamWorkspace).toHaveBeenCalledTimes(2);
+  const first = mock.saveTeamWorkspace.mock.calls[0]?.[0] as {
+    input: { revision?: string; state: string };
+  };
+  const second = mock.saveTeamWorkspace.mock.calls[1]?.[0] as {
+    input: { revision?: string; state: string };
+  };
+  expect(first.input.revision).toBe("rev-1");
+  expect(second.input.revision).toBe("rev-2");
+  const saved = JSON.parse(second.input.state) as { tasks: ReadonlyArray<{ id: string }> };
+  expect(saved.tasks.map((task) => task.id)).toEqual(
+    expect.arrayContaining(["task", "local-task", "remote-task"]),
+  );
 });

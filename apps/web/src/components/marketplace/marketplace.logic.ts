@@ -1,10 +1,11 @@
-import type {
-  EnvironmentId,
-  MarketplaceCategory,
-  MarketplaceCredentialField,
-  MarketplaceInstallScope,
-  MarketplaceInstallation,
-  MarketplaceItem,
+import {
+  effectiveMarketplaceScope,
+  type EnvironmentId,
+  type MarketplaceCategory,
+  type MarketplaceCredentialField,
+  type MarketplaceInstallScope,
+  type MarketplaceInstallation,
+  type MarketplaceItem,
 } from "@ortres/contracts";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -31,7 +32,7 @@ export const MARKETPLACE_SECTION_LABELS: Readonly<Record<MarketplaceSection, str
 
 export const MARKETPLACE_CATEGORY_DESCRIPTIONS: Readonly<Record<MarketplaceCategory, string>> = {
   integration: msg(
-    "Connect external services with explicit credentials and test the account before agents can use it.",
+    "Connect an external service with a token. Ortres verifies and stores it; nothing uses it yet.",
   ),
   mcp: msg("Install MCP servers, discover their tools, and decide which tools stay available."),
   skill: msg(
@@ -107,12 +108,22 @@ export interface MarketplaceInstallDialogState {
   readonly submitting: boolean;
 }
 
+/**
+ * Whether scope and Enable controls mean anything for this item. Integrations store a
+ * verified token that nothing reads yet, so scoping or toggling them changes nothing.
+ */
+export function marketplaceScopeApplies(item: MarketplaceItem): boolean {
+  return item.category !== "integration";
+}
+
 export function createInstallDialog(item: MarketplaceItem): MarketplaceInstallDialogState {
+  const scope = effectiveMarketplaceScope(item.category, item.installation?.scope ?? "global");
+  const scoped = scope !== "global";
   return {
     item,
-    scope: item.installation?.scope ?? "global",
-    projectIds: [...(item.installation?.projectIds ?? [])],
-    agentIds: [...(item.installation?.agentIds ?? [])],
+    scope,
+    projectIds: scoped ? [...(item.installation?.projectIds ?? [])] : [],
+    agentIds: scoped ? [...(item.installation?.agentIds ?? [])] : [],
     credentials: {},
     clearedCredentialKeys: new Set<string>(),
     error: null,
@@ -199,7 +210,8 @@ export function canSubmitInstall(
 ): boolean {
   if (current === null || !canOperate || current.submitting) return false;
   if (missingRequiredCredentials(fields, current.credentials).length > 0) return false;
-  if (!hasValidScopeSelection(current.scope, current.projectIds, current.agentIds)) return false;
+  const scope = effectiveMarketplaceScope(current.item.category, current.scope);
+  if (!hasValidScopeSelection(scope, current.projectIds, current.agentIds)) return false;
   return true;
 }
 

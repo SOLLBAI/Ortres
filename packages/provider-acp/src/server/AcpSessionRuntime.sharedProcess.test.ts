@@ -186,14 +186,20 @@ describe("AcpSessionRuntime shared process", () => {
       const pool = AcpSessionRuntime.makeSharedProcessPool("test");
       const scope = yield* Scope.make();
       const first = yield* openSession(scope, counter.layer, pool);
+      const firstKey = first.runtime.sharedProcessKey;
+      expect(firstKey).toBeDefined();
+      // Admission can ask the same question the pool answers when it opens a session.
+      expect(pool.canJoin(firstKey!, process.cwd())).toBe(false);
+      expect(pool.canJoin(firstKey!, OTHER_DIRECTORY)).toBe(true);
       const sameDirectory = yield* openSession(scope, counter.layer, pool);
       expect(counter.spawns()).toBe(2);
       expect(sameDirectory.runtime.sharedProcessKey).not.toBe(first.runtime.sharedProcessKey);
 
-      // Another directory joins the first process.
+      // Another directory joins the first process; a third still joins one of the two.
       const elsewhere = yield* openSession(scope, counter.layer, pool, OTHER_DIRECTORY);
       expect(counter.spawns()).toBe(2);
       expect(elsewhere.runtime.sharedProcessKey).toBe(first.runtime.sharedProcessKey);
+      expect(pool.canJoin(firstKey!, OTHER_DIRECTORY)).toBe(true);
       yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

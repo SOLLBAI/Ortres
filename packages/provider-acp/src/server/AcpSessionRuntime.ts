@@ -1710,6 +1710,11 @@ export interface AcpSharedProcessPool {
     EffectAcpErrors.AcpError,
     ChildProcessSpawner.ChildProcessSpawner
   >;
+  /**
+   * Whether a session in `cwd` joins the live process a session with `sharedProcessKey` runs in:
+   * same launch config, the folder is not already held, and the process is under its limit.
+   */
+  readonly canJoin: (sharedProcessKey: string, cwd: string) => boolean;
 }
 
 interface AcpSharedProcess {
@@ -1728,6 +1733,11 @@ interface AcpSharedProcess {
  * number of threads.
  */
 const MAX_SESSIONS_PER_SHARED_PROCESS = 200;
+/** The launch config part of a process key, before its per-process `#n` suffix. */
+const sharedProcessLaunchKeyOf = (sharedProcessKey: string): string => {
+  const separator = sharedProcessKey.lastIndexOf("#");
+  return separator < 0 ? sharedProcessKey : sharedProcessKey.slice(0, separator);
+};
 
 // Hashed: the launch environment can hold credentials.
 function sharedProcessKeyOf(label: string, options: AcpSessionRuntimeOptions): string {
@@ -1808,6 +1818,13 @@ export function makeSharedProcessPool(label: string): AcpSharedProcessPool {
     return shared;
   });
   return {
+    canJoin: (sharedProcessKey, cwd) => {
+      const directory = sharedProcessDirectoryKey(cwd);
+      return (processes.get(sharedProcessLaunchKeyOf(sharedProcessKey)) ?? []).some(
+        (entry) =>
+          !entry.directories.has(directory) && entry.sessions < MAX_SESSIONS_PER_SHARED_PROCESS,
+      );
+    },
     acquire: Effect.fnUntraced(function* (
       options: AcpSessionRuntimeOptions,
       scope: Scope.Scope,
