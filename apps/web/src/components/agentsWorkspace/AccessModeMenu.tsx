@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@ortres/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, LockIcon, ShieldQuestionIcon, CheckIcon } from "lucide-react";
 import { useRef, useState } from "react";
