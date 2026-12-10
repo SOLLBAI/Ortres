@@ -2,6 +2,8 @@
 import { M3_PLUGIN_SDK_SOURCE } from "../sdk/m3-plugin-sdk.ts";
 import { PluginHostManager } from "./PluginHostManager.ts";
 
+const PLUGIN_CONTENT_SECURITY_POLICY = "sandbox allow-scripts allow-forms";
+
 export interface M3PluginHttpRequest {
   readonly method: string;
   readonly url: string;
@@ -15,10 +17,6 @@ export interface M3PluginHttpResponse {
   readonly headers: Readonly<Record<string, string>>;
   readonly body: Uint8Array | string;
 }
-
-// A direct visit to a plugin URL bypasses the app's iframe sandbox, so the
-// response itself must be sandboxed without allow-same-origin.
-const PLUGIN_CONTENT_SECURITY_POLICY = "sandbox allow-scripts allow-forms";
 
 function jsonResponse(body: unknown, status = 200): M3PluginHttpResponse {
   return {
@@ -86,7 +84,6 @@ async function proxyToSidecar(
       headers: {
         "content-type": upstream.headers.get("content-type") ?? "application/octet-stream",
         "cache-control": "no-store",
-        "content-security-policy": PLUGIN_CONTENT_SECURITY_POLICY,
       },
       body: bytes,
     };
@@ -189,7 +186,7 @@ export async function handleM3PluginHttpRequest(
       headers: {
         "content-type": asset.contentType,
         "cache-control": "no-store",
-        "content-security-policy": PLUGIN_CONTENT_SECURITY_POLICY,
+        "Content-Security-Policy": PLUGIN_CONTENT_SECURITY_POLICY,
       },
       body: asset.bytes,
     };
@@ -201,7 +198,14 @@ export async function handleM3PluginHttpRequest(
     const slashIdx = rest.indexOf("/");
     const pluginId = decodeURIComponent(slashIdx === -1 ? rest : rest.slice(0, slashIdx));
     const subPath = slashIdx === -1 ? "" : rest.slice(slashIdx + 1);
-    return proxyToSidecar(manager, pluginId, subPath, parsedUrl.search, request);
+    const response = await proxyToSidecar(manager, pluginId, subPath, parsedUrl.search, request);
+    return {
+      ...response,
+      headers: {
+        ...response.headers,
+        "Content-Security-Policy": PLUGIN_CONTENT_SECURITY_POLICY,
+      },
+    };
   }
 
   return errorResponse("Unknown M3 plugin endpoint.", 404);

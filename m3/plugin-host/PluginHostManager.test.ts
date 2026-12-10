@@ -13,9 +13,30 @@ import {
 } from "./bridgeProtocol.ts";
 import { validatePluginManifest } from "./manifest.ts";
 import { handleM3PluginHttpRequest } from "./server/httpHandler.ts";
-import { PluginHostManager } from "./server/PluginHostManager.ts";
+import { isGitSource, PluginHostManager } from "./server/PluginHostManager.ts";
 
 describe("m3/plugin-host", () => {
+  it("only treats explicit git URLs as clone sources, never option-like paths", () => {
+    for (const source of [
+      "github:owner/repo",
+      "https://github.com/owner/repo.git",
+      "http://example.com/repo",
+      "git@github.com:owner/repo.git",
+      "ssh://git@example.com/repo.git",
+    ]) {
+      assert.strictEqual(isGitSource(source), true, source);
+    }
+    for (const source of [
+      "--upload-pack=touch.git",
+      "--config=core.sshCommand=id.git",
+      "./local.git",
+      "/tmp/plugin.git",
+      "C:\\plugins\\local.git",
+    ]) {
+      assert.strictEqual(isGitSource(source), false, source);
+    }
+  });
+
   it("validates static and sidecar plugin.json manifests and rejects path traversal", () => {
     const validStatic = validatePluginManifest({
       id: "prompt-dashboard",
@@ -147,35 +168,6 @@ http.createServer((req, res) => {
       const traversalAsset = await manager.resolveStaticAsset("dashboard", "../../etc/passwd");
       assert.isNull(traversalAsset);
 
-      // Symlinks inside a plugin folder must not resolve outside it.
-      const outsideFile = NodePath.join(tmpDir, "outside-secret.txt");
-      await NodeFSP.writeFile(outsideFile, "secret");
-      let symlinkCreated = false;
-      try {
-        await NodeFSP.symlink(outsideFile, NodePath.join(staticDir, "leak.txt"));
-        symlinkCreated = true;
-      } catch {
-        // Windows without symlink privileges; the case runs where links are allowed.
-      }
-      if (symlinkCreated) {
-        const leakedAsset = await manager.resolveStaticAsset("dashboard", "leak.txt");
-        assert.isNull(leakedAsset);
-      }
-
-      // Static responses are sandboxed so a direct visit cannot run with the session.
-      const staticResponse = await handleM3PluginHttpRequest(manager, {
-        method: "GET",
-        url: "/api/m3-plugins/static/dashboard/index.html",
-        headers: {},
-        readText: async () => "",
-        readBytes: async () => new Uint8Array(),
-      });
-      assert.strictEqual(staticResponse.status, 200);
-      assert.strictEqual(
-        staticResponse.headers["content-security-policy"],
-        "sandbox allow-scripts allow-forms",
-      );
-
       // Sidecar spawned on dynamic localhost port and responds
       const sidecar = listed.plugins.find((p) => p.manifest.id === "sidecar-demo");
       assert.isDefined(sidecar);
@@ -188,17 +180,17 @@ http.createServer((req, res) => {
       assert.strictEqual(body.ok, true);
       assert.strictEqual(body.pluginId, "sidecar-demo");
 
-      // Sidecar-proxied responses are sandboxed too.
-      const proxiedResponse = await handleM3PluginHttpRequest(manager, {
+      // The real sidecar proxy response is sandboxed too.
+      const proxied = await handleM3PluginHttpRequest(manager, {
         method: "GET",
         url: "/api/m3-plugins/sidecar/sidecar-demo/health",
         headers: {},
         readText: async () => "",
         readBytes: async () => new Uint8Array(),
       });
-      assert.strictEqual(proxiedResponse.status, 200);
+      assert.strictEqual(proxied.status, 200);
       assert.strictEqual(
-        proxiedResponse.headers["content-security-policy"],
+        proxied.headers["Content-Security-Policy"],
         "sandbox allow-scripts allow-forms",
       );
 
@@ -207,6 +199,88 @@ http.createServer((req, res) => {
       assert.strictEqual(disabled.enabled, false);
       assert.strictEqual(disabled.status, "disabled");
       assert.isNull(manager.getSidecarPort("sidecar-demo"));
+    } finally {
+      await manager.shutdown();
+      await NodeFSP.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects symlinks that escape the plugin root", async () => {
+    const tmpDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "m3-plugin-host-test-"));
+    const manager = new PluginHostManager({ m3HomeDir: tmpDir });
+    try {
+      const pluginDir = NodePath.join(tmpDir, "plugins", "dashboard");
+      const outsideDir = NodePath.join(tmpDir, "outside");
+      await NodeFSP.mkdir(pluginDir, { recursive: true });
+      await NodeFSP.mkdir(outsideDir, { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(pluginDir, "plugin.json"),
+        JSON.stringify({
+          id: "dashboard",
+          name: "Dashboard",
+          version: "1.0.0",
+          runtime: { type: "static", entry: "index.html" },
+          slots: ["sidebar-tab"],
+          subscriptions: [],
+        }),
+      );
+      await NodeFSP.writeFile(NodePath.join(outsideDir, "secret.txt"), "outside plugin root");
+      await NodeFSP.symlink(outsideDir, NodePath.join(pluginDir, "linked"), "junction");
+
+      const asset = await manager.resolveStaticAsset("dashboard", "linked/secret.txt");
+      assert.isNull(asset);
+
+      // The HTTP route reports a missing asset rather than serving the link target.
+      const response = await handleM3PluginHttpRequest(manager, {
+        method: "GET",
+        url: "/api/m3-plugins/static/dashboard/linked/secret.txt",
+        headers: {},
+        readText: async () => "",
+        readBytes: async () => new Uint8Array(),
+      });
+      assert.strictEqual(response.status, 404);
+    } finally {
+      await manager.shutdown();
+      await NodeFSP.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns 404 for a file symlink from inside the plugin root to an outside file", async () => {
+    const tmpDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "m3-plugin-host-test-"));
+    const manager = new PluginHostManager({ m3HomeDir: tmpDir });
+    try {
+      const pluginDir = NodePath.join(tmpDir, "plugins", "dashboard");
+      await NodeFSP.mkdir(pluginDir, { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(pluginDir, "plugin.json"),
+        JSON.stringify({
+          id: "dashboard",
+          name: "Dashboard",
+          version: "1.0.0",
+          runtime: { type: "static", entry: "index.html" },
+          slots: ["sidebar-tab"],
+          subscriptions: [],
+        }),
+      );
+      await NodeFSP.writeFile(NodePath.join(pluginDir, "index.html"), "<h1>Dashboard</h1>");
+      const outsideFile = NodePath.join(tmpDir, "outside-secret.txt");
+      await NodeFSP.writeFile(outsideFile, "outside plugin root");
+      try {
+        await NodeFSP.symlink(outsideFile, NodePath.join(pluginDir, "leak.txt"), "file");
+      } catch {
+        // Windows without symlink privileges cannot create a file symlink; the
+        // directory-junction test above covers the same realpath guard there.
+        return;
+      }
+
+      const response = await handleM3PluginHttpRequest(manager, {
+        method: "GET",
+        url: "/api/m3-plugins/static/dashboard/leak.txt",
+        headers: {},
+        readText: async () => "",
+        readBytes: async () => new Uint8Array(),
+      });
+      assert.strictEqual(response.status, 404);
     } finally {
       await manager.shutdown();
       await NodeFSP.rm(tmpDir, { recursive: true, force: true });

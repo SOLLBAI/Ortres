@@ -17,8 +17,6 @@ import {
 import { useState } from "react";
 
 import { useThreadHistory, useThreadProjection } from "~/state/entities";
-import { useEnvironmentProviders } from "~/state/environments";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
@@ -87,8 +85,6 @@ export function TeamSessionPane({
   access,
 }: {
   agent: {
-    /** The provider instance it runs on, for the model chip's icon. */
-    readonly providerInstanceId?: string | undefined;
     readonly name: string;
     readonly role: string;
     readonly color: string;
@@ -169,14 +165,15 @@ export function TeamSessionPane({
     if (modelLocked) return;
     setRefused(!onModelChange(model).changed);
   };
-  // The provider the member runs on, for the chip's icon; the name stays in its tooltip.
-  const providerEntry = useEnvironmentProviders()
-    .get(environmentId as EnvironmentId)
-    ?.find((candidate) => candidate.instanceId === agent.providerInstanceId);
   // Under the read-only bar, like a composer's toolbar: the session's state and its model.
   const modelBar = (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <StatusPill status={agent.status} />
+      {agent.providerLabel === "" ? null : (
+        <span className="max-w-32 truncate text-4xs text-muted-foreground">
+          {agent.providerLabel}
+        </span>
+      )}
       {backup === undefined ? null : (
         <span
           aria-label={gt(
@@ -197,18 +194,6 @@ export function TeamSessionPane({
         <div className="min-w-0">
           <ModelPicker
             variant="composer"
-            icon={
-              providerEntry === undefined ? null : (
-                <span title={agent.providerLabel} className="contents">
-                  <ProviderInstanceIcon
-                    driverKind={providerEntry.driver}
-                    displayName={agent.providerLabel || providerEntry.displayName || ""}
-                    className="size-4"
-                    iconClassName="size-4"
-                  />
-                </span>
-              )
-            }
             models={models}
             value={agent.model}
             disabled={modelLocked}

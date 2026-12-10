@@ -38,6 +38,13 @@ export interface PluginHostOptions {
 
 const EMPTY_STATE: PersistedPluginsState = { plugins: {} };
 
+function isPathInsideRoot(rootReal: string, candidate: string): boolean {
+  const relative = NodePath.relative(rootReal, candidate);
+  if (relative === "") return true;
+  if (relative === ".." || relative.startsWith(`..${NodePath.sep}`)) return false;
+  return !NodePath.isAbsolute(relative);
+}
+
 const MIME_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
@@ -501,19 +508,13 @@ export class PluginHostManager {
     const rootReal = await NodeFSP.realpath(plugin.rootDir);
     const cleaned = relativeAssetPath.replace(/^\/+/, "") || "index.html";
     const resolved = NodePath.resolve(rootReal, cleaned);
-    if (!resolved.startsWith(`${rootReal}${NodePath.sep}`) && resolved !== rootReal) {
-      return null;
-    }
+    if (!isPathInsideRoot(rootReal, resolved)) return null;
 
     try {
-      // A symlink inside the plugin folder can resolve outside it, so check the
-      // real path too.
-      const realFile = await NodeFSP.realpath(resolved);
-      if (!realFile.startsWith(`${rootReal}${NodePath.sep}`) && realFile !== rootReal) {
-        return null;
-      }
-      const bytes = await NodeFSP.readFile(realFile);
-      const ext = NodePath.extname(realFile).toLowerCase();
+      const realResolved = await NodeFSP.realpath(resolved);
+      if (!isPathInsideRoot(rootReal, realResolved)) return null;
+      const bytes = await NodeFSP.readFile(realResolved);
+      const ext = NodePath.extname(resolved).toLowerCase();
       return {
         bytes,
         contentType: MIME_TYPES[ext] ?? "application/octet-stream",
