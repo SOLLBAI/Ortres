@@ -28,7 +28,7 @@ export function AccessLevelPicker({
 }: {
   readonly agent: Pick<WorkspaceAgent, "executionMode" | "followsTeamAccess">;
   readonly group?: Pick<WorkspaceGroup, "defaultExecutionMode"> | null;
-  readonly environmentId?: string;
+  readonly environmentId?: string | undefined;
   readonly disabled?: boolean;
   readonly onChange: (patch: { executionMode: ExecutionMode; followsTeamAccess: boolean }) => void;
 }) {

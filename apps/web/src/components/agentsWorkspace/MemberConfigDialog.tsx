@@ -92,6 +92,8 @@ export function MemberConfigDialog({
   providerOptions,
   marketplaceItems,
   projectId = null,
+  teamDefaultExecutionMode,
+  environmentId,
   onSave,
 }: {
   open: boolean;
@@ -103,9 +105,9 @@ export function MemberConfigDialog({
   /** The project whose scoped marketplace installs apply. */
   projectId?: string | null;
   /** The team this member joins, for the team-default access option. */
-  teamDefaultExecutionMode?: WorkspaceAgent["executionMode"];
+  teamDefaultExecutionMode?: WorkspaceAgent["executionMode"] | undefined;
   /** Where managed policy comes from, to cap the access choices. */
-  environmentId?: string;
+  environmentId?: string | undefined;
   onSave: (settings: TeamMemberSettings) => void;
 }) {
   if (entry === null) return null;
@@ -144,8 +146,8 @@ function MemberConfigDialogContent({
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
   projectId?: string | null;
-  teamDefaultExecutionMode?: WorkspaceAgent["executionMode"];
-  environmentId?: string;
+  teamDefaultExecutionMode?: WorkspaceAgent["executionMode"] | undefined;
+  environmentId?: string | undefined;
   onSave: (settings: TeamMemberSettings) => void;
 }) {
   const gt = useGT();
@@ -350,7 +352,9 @@ function MemberConfigDialogContent({
               <AccessLevelPicker
                 agent={{
                   executionMode: values.executionMode ?? "supervised",
-                  followsTeamAccess: values.followsTeamAccess,
+                  ...(values.followsTeamAccess === undefined
+                    ? {}
+                    : { followsTeamAccess: values.followsTeamAccess }),
                 }}
                 group={
                   teamDefaultExecutionMode === undefined

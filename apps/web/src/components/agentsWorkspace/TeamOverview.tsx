@@ -550,7 +550,13 @@ export function TeamOverview({
               <div className="px-3 pb-3">
                 <ManagerSettingsPanel
                   value={managerSettings(group)}
-                  onChange={(patch) => onUpdateGroup?.(group.id, patch)}
+                  onChange={({ defaultExecutionMode, ...patch }) =>
+                    // The panel's null ("members choose") is no team default on the group.
+                    onUpdateGroup?.(group.id, {
+                      ...patch,
+                      ...(defaultExecutionMode == null ? {} : { defaultExecutionMode }),
+                    })
+                  }
                   disabled={readOnly || onUpdateGroup === undefined}
                   providers={providerOptions}
                   environmentId={environmentId}
