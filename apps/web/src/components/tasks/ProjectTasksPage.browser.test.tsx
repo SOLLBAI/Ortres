@@ -45,7 +45,8 @@ vi.mock(import("../../state/use-atom-command"), () => ({
   }) as never,
 }));
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { ToastProvider } from "../ui/toast";
 import { ProjectTasksPage } from "./ProjectTasksPage";
 
@@ -91,6 +92,36 @@ it("lists a cancelled task in the collapsed Closed group and reopens it", async 
   await screen.getByRole("button", { name: "Reopen" }).click();
   await vi.waitFor(() =>
     expect(state.calls).toEqual([{ label: "status", input: { id: "old", status: "todo" } }]),
+  );
+});
+
+it("keeps an agent's status change when only the title is edited", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  await screen.getByText("Draft").click();
+  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  await expect.element(dialog).toBeVisible();
+
+  // The agent starts the task while the dialog is open; the dialog keeps its opening snapshot.
+  await act(async () => {
+    appAtomRegistry.set(
+      state.tasks as Atom.Writable<unknown>,
+      AsyncResult.success({ tasks: [makeTask("task", "Draft", "in_progress")] }),
+    );
+  });
+
+  const title = dialog.getByRole("textbox", { name: "Task title" });
+  await userEvent.clear(title);
+  await userEvent.type(title, "Final draft");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+
+  await vi.waitFor(() =>
+    expect(state.calls).toEqual([{ label: "update", input: { id: "task", title: "Final draft" } }]),
   );
 });
 

@@ -49,6 +49,8 @@ import {
   isClosedTaskStatus,
   OPEN_TASK_STATUSES,
   taskBoardCounts,
+  taskDetailPatch,
+  type TaskEditValues,
   taskStatusChange,
   USER_SETTABLE_TASK_STATUSES,
 } from "./ProjectTasksPage.logic";
@@ -340,13 +342,7 @@ function EditTaskDialog({
   canOperate: boolean;
   onClose: () => void;
   onSave: (
-    input: {
-      title: string;
-      description: string;
-      priority: TaskPriority;
-      phase: TaskPhase;
-      assignedAgent: string | null;
-    },
+    patch: Partial<TaskEditValues>,
     statusChange: ReturnType<typeof taskStatusChange>,
   ) => void;
   onConfirm: () => void;
@@ -355,6 +351,14 @@ function EditTaskDialog({
   const gt = useGT();
   const messages = useMessages();
   const locale = useLocale();
+  const [initial] = useState(() => ({
+    title: task.title.trim(),
+    description: task.description.trim(),
+    priority: task.priority,
+    phase: task.phase,
+    assignedAgent: task.assignedAgent ?? null,
+    status: task.status,
+  }));
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description);
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
@@ -364,21 +368,21 @@ function EditTaskDialog({
   const [blockedReason, setBlockedReason] = useState(task.blockedReason ?? "");
 
   const trimmedTitle = title.trim();
-  const statusChanged = status !== task.status;
+  const statusChanged = status !== initial.status;
   const needsReason = statusChanged && status === "blocked" && blockedReason.trim().length === 0;
   const canSave = canOperate && !busy && trimmedTitle.length > 0 && !needsReason;
 
   const save = () => {
     if (!canSave) return;
     onSave(
-      {
+      taskDetailPatch(initial, {
         title: trimmedTitle,
         description: description.trim(),
         priority,
         phase,
         assignedAgent: agent.trim().length === 0 ? null : agent.trim(),
-      },
-      taskStatusChange(task.status, status, blockedReason),
+      }),
+      taskStatusChange(initial.status, status, blockedReason),
     );
   };
 
@@ -651,37 +655,38 @@ function ProjectTasksContent({
   };
 
   const saveEdit = async (
-    input: {
-      title: string;
-      description: string;
-      priority: TaskPriority;
-      phase: TaskPhase;
-      assignedAgent: string | null;
-    },
+    patch: Partial<TaskEditValues>,
     statusChange: ReturnType<typeof taskStatusChange>,
   ) => {
     if (editing === null) return;
+    const hasDetailChanges = Object.keys(patch).length > 0;
+    if (!hasDetailChanges && statusChange === null) {
+      onEditingChange(null);
+      return;
+    }
     setBusy(true);
-    const updated = await updateTask({
-      environmentId: project.environmentId as never,
-      input: {
-        id: editing.id,
-        title: input.title,
-        description: input.description,
-        priority: input.priority,
-        phase: input.phase,
-        assignedAgent: input.assignedAgent,
-      },
-    });
+    const updated = hasDetailChanges
+      ? await updateTask({
+          environmentId: project.environmentId as never,
+          input: { id: editing.id, ...patch },
+        })
+      : null;
+    if (updated !== null && updated._tag !== "Success") {
+      setBusy(false);
+      commandSucceeded(updated, gt("Could not save task"));
+      return;
+    }
     const result =
-      updated._tag === "Success" && statusChange !== null
+      statusChange !== null
         ? await setTaskStatus({
             environmentId: project.environmentId as never,
             input: { id: editing.id, ...statusChange },
           })
         : updated;
     setBusy(false);
-    if (commandSucceeded(result, gt("Could not save task"))) onEditingChange(null);
+    if (result !== null && commandSucceeded(result, gt("Could not save task"))) {
+      onEditingChange(null);
+    }
   };
 
   const reopen = async (id: Task["id"]) => {
