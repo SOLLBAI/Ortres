@@ -204,6 +204,25 @@ describe("AcpSessionRuntime shared process", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("puts two m3-native sessions of one directory on one process", () =>
+    Effect.gen(function* () {
+      const counter = yield* countingSpawner;
+      const pool = AcpSessionRuntime.makeSharedProcessPool("test", {
+        isolateDirectories: false,
+      });
+      const scope = yield* Scope.make();
+      const first = yield* openSession(scope, counter.layer, pool);
+      const firstKey = first.runtime.sharedProcessKey;
+      expect(firstKey).toBeDefined();
+      // Admission asks the pool the same question; one folder may share for this flavor.
+      expect(pool.canJoin(firstKey!, process.cwd())).toBe(true);
+      const sameDirectory = yield* openSession(scope, counter.layer, pool);
+      expect(counter.spawns()).toBe(1);
+      expect(sameDirectory.runtime.sharedProcessKey).toBe(firstKey);
+      yield* Scope.close(scope, Exit.void);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.live("starts one process per session without a pool", () =>
     Effect.gen(function* () {
       const counter = yield* countingSpawner;
