@@ -73,6 +73,7 @@ import {
   handoffTurnText,
   failStrandedHandoffs,
   failUnstartedTask,
+  startingRequestIds,
   workingMembers,
   markStopRequested,
   preparedTurn,
@@ -2603,6 +2604,10 @@ export function useAgentsWorkspace(input: {
       const covered = new Set(running.map((member) => member.agent.id));
       // Stop all holds each run for Continue; one member's Stop ends its run as stopped.
       for (const member of running) void stopGroupRequest(member.requestId, { teamStop: true });
+      // A hand-off the manager sent just before Stop has no run yet: marked, it never starts.
+      for (const requestId of startingRequestIds(current, group)) {
+        void stopGroupRequest(requestId, { teamStop: true });
+      }
       for (const agent of current.agents) {
         if (agent.groupId !== groupId || covered.has(agent.id) || agent.threadId === undefined) {
           continue;

@@ -10,6 +10,7 @@ import {
   isGroupVisibleMessage,
   latestSessionStep,
   markStopRequested,
+  startingRequestIds,
   preparedTurn,
   providerChangedForSession,
   providerSwitchSummary,
@@ -1706,5 +1707,34 @@ describe("one task to one member by default", () => {
         "Never hand the same check to several members to wait for or watch something",
       );
     }
+  });
+});
+
+describe("startingRequestIds", () => {
+  const request = (id: string, extra: Record<string, unknown> = {}) =>
+    ({
+      id,
+      groupId: "team",
+      agentId: `agent-${id}`,
+      messageId: id,
+      status: "running",
+      createdAt: "2026-12-11T07:36:12.000Z",
+      ...extra,
+    }) as never;
+
+  it("finds hand-offs that have no run yet, so Stop all can stop them before they start", () => {
+    const state = {
+      groupRequests: [
+        request("starting"),
+        request("running", { threadId: "thread" }),
+        request("held", { interrupted: { status: "interrupted", workSoFar: "" } }),
+        request("stopping", { stopRequested: true }),
+        request("done", { status: "succeeded" }),
+        request("other-team", { groupId: "other" }),
+      ],
+    };
+    expect(startingRequestIds(state, { id: "team" })).toEqual(["starting"]);
+    const stopped = markStopRequested(state as never, "starting", { teamStop: true });
+    expect(startingRequestIds(stopped, { id: "team" })).toEqual([]);
   });
 });
