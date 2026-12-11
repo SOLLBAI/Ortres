@@ -84,13 +84,9 @@ export async function readMarketplaceMcpInstallations(
   return installations;
 }
 
-/**
- * Drops skill installations for one library folder slug from the state file, so a skill removed
- * in Settings stops reading as Marketplace-installed. Best-effort: an unreadable state file is
- * left alone rather than overwritten.
- */
-export async function forgetMarketplaceSkillInstallation(
+async function forgetMarketplaceInstallation(
   libraryDirectory: string,
+  prefix: "skill:" | "mcp:",
   slug: string,
 ): Promise<void> {
   const statePath = NodePath.join(libraryDirectory, MARKETPLACE_STATE_FILE_NAME);
@@ -112,7 +108,7 @@ export async function forgetMarketplaceSkillInstallation(
   for (const [key, stored] of Object.entries(installations)) {
     if (!isRecord(stored)) continue;
     const itemId = typeof stored.itemId === "string" ? stored.itemId : key;
-    if (!itemId.startsWith("skill:")) continue;
+    if (!itemId.startsWith(prefix)) continue;
     if (marketplaceServerName(itemId) !== slug) continue;
     delete installations[key];
     changed = true;
@@ -121,6 +117,26 @@ export async function forgetMarketplaceSkillInstallation(
   await NodeFSP.writeFile(statePath, JSON.stringify({ ...parsed, installations }), "utf8").catch(
     () => undefined,
   );
+}
+
+/**
+ * Drops skill installations for one library folder slug from the state file, so a skill removed
+ * in Settings stops reading as Marketplace-installed. Best-effort: an unreadable state file is
+ * left alone rather than overwritten.
+ */
+export function forgetMarketplaceSkillInstallation(
+  libraryDirectory: string,
+  slug: string,
+): Promise<void> {
+  return forgetMarketplaceInstallation(libraryDirectory, "skill:", slug);
+}
+
+/** Drops MCP installations for one library server name; see the skill variant above. */
+export function forgetMarketplaceMcpInstallation(
+  libraryDirectory: string,
+  serverName: string,
+): Promise<void> {
+  return forgetMarketplaceInstallation(libraryDirectory, "mcp:", serverName);
 }
 
 /**

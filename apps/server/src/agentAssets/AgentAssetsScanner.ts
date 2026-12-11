@@ -10,6 +10,7 @@ import {
   type AgentAssetsResult,
 } from "@ortres/contracts";
 import {
+  forgetMarketplaceMcpInstallation,
   forgetMarketplaceSkillInstallation,
   marketplaceInstallationAppliesToSession,
   readMarketplaceMcpInstallations,
@@ -275,6 +276,17 @@ export class AgentAssetsScanner extends Context.Service<
       slug: string,
       projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
     ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
+    /** Removes a library MCP server from the library `mcp.json` by its scan-reported name. */
+    readonly removeMcpServer: (
+      name: string,
+      projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
+    ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
+    /** Sets one library MCP server's `disabled` flag in the library `mcp.json`. */
+    readonly setMcpServerEnabled: (
+      name: string,
+      enabled: boolean,
+      projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
+    ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
     /** Replaces a library skill with the contents of another offered skill folder. */
     readonly updateSkill: (
       slug: string,
@@ -391,6 +403,82 @@ export function makeLayer(
         );
         return yield* scan({ projectRoots: requestedRoots ?? [] });
       });
+      /**
+       * Rewrites the library `mcp.json` through `mutate`. A missing or unreadable file is
+       * refused, so a hand-edited syntax error is never silently replaced with an empty file.
+       */
+      const editLibraryMcpConfigFile = async (
+        name: string,
+        mutate: (entry: Record<string, unknown>) => Record<string, unknown> | null,
+      ): Promise<"edited" | "missing" | "unreadable"> => {
+        const mcpPath = NodePath.join(dataDirectory, "library", MCP_FILE_NAME);
+        const raw = await readFileOrNull(mcpPath);
+        if (raw === null) return "missing";
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw) as unknown;
+        } catch {
+          return "unreadable";
+        }
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return "unreadable";
+        }
+        const record = parsed as Record<string, unknown>;
+        for (const section of ["mcpServers", "mcp", "servers"]) {
+          const entries = record[section];
+          if (entries === null || typeof entries !== "object" || Array.isArray(entries)) continue;
+          const sectionRecord = entries as Record<string, unknown>;
+          const entry = sectionRecord[name];
+          if (entry === undefined) continue;
+          const entryRecord =
+            entry !== null && typeof entry === "object" && !Array.isArray(entry)
+              ? (entry as Record<string, unknown>)
+              : {};
+          const next = mutate(entryRecord);
+          if (next === null) delete sectionRecord[name];
+          else sectionRecord[name] = next;
+          await NodeFSP.writeFile(mcpPath, JSON.stringify(record), "utf8");
+          return "edited";
+        }
+        return "missing";
+      };
+      const editLibraryMcpConfig = Effect.fn("AgentAssetsScanner.editLibraryMcpConfig")(
+        function* (
+          name: string,
+          mutate: (entry: Record<string, unknown>) => Record<string, unknown> | null,
+        ) {
+          const outcome = yield* Effect.promise(() => editLibraryMcpConfigFile(name, mutate));
+          if (outcome === "unreadable") {
+            return yield* new AgentAssetsError({
+              detail: "The library's mcp.json is unreadable and cannot be edited.",
+            });
+          }
+          if (outcome === "missing") {
+            return yield* new AgentAssetsError({
+              detail: `No MCP server named ${name} is in the app library. Refresh and try again.`,
+            });
+          }
+        },
+      );
+      const removeMcpServer = Effect.fn("AgentAssetsScanner.removeMcpServer")(function* (
+        name: string,
+        requestedRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
+      ) {
+        yield* editLibraryMcpConfig(name, () => null);
+        // The entry is gone, so any Marketplace record for it is stale: drop it.
+        yield* Effect.promise(() =>
+          forgetMarketplaceMcpInstallation(NodePath.join(dataDirectory, "library"), name),
+        );
+        return yield* scan({ projectRoots: requestedRoots ?? [] });
+      });
+      const setMcpServerEnabled = Effect.fn("AgentAssetsScanner.setMcpServerEnabled")(function* (
+        name: string,
+        enabled: boolean,
+        requestedRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
+      ) {
+        yield* editLibraryMcpConfig(name, (entry) => ({ ...entry, disabled: !enabled }));
+        return yield* scan({ projectRoots: requestedRoots ?? [] });
+      });
       const updateSkill = Effect.fn("AgentAssetsScanner.updateSkill")(function* (
         slug: string,
         directory: string,
@@ -439,7 +527,7 @@ export function makeLayer(
         });
         return yield* scan({ projectRoots: requestedRoots ?? [] });
       });
-      return { scan, installSkill, removeSkill, updateSkill };
+      return { scan, installSkill, removeSkill, removeMcpServer, setMcpServerEnabled, updateSkill };
     }),
   ).pipe(Layer.orDie);
 }

@@ -1900,6 +1900,22 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => environmentId,
       },
     }),
+    removeAgentMcpServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:remove-agent-mcp-server",
+      tag: WS_METHODS.serverRemoveAgentMcpServer,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
+    setAgentMcpServerEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-agent-mcp-server-enabled",
+      tag: WS_METHODS.serverSetAgentMcpServerEnabled,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId }) => environmentId,
+      },
+    }),
     marketplaceLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:marketplace:live",
       tag: WS_METHODS.marketplaceSubscribe,

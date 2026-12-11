@@ -886,6 +886,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
       scan: () => Effect.die("unused"),
       installSkill: () => Effect.die("unused"),
       removeSkill: () => Effect.die("unused"),
+      removeMcpServer: () => Effect.die("unused"),
+      setMcpServerEnabled: () => Effect.die("unused"),
       updateSkill: () => Effect.die("unused"),
     }),
   ),
