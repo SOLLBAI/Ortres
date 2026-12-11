@@ -1,8 +1,12 @@
 import type { DesktopMemoryPressure, DesktopMemoryPressureLevel } from "@ortres/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const { addToast } = vi.hoisted(() => ({ addToast: vi.fn() }));
+const { addToast, evictIdle } = vi.hoisted(() => ({
+  addToast: vi.fn(),
+  evictIdle: vi.fn(() => 0),
+}));
 vi.mock("../components/ui/toast", () => ({ toastManager: { add: addToast } }));
+vi.mock("../rpc/atomRegistry", () => ({ evictIdleAppAtoms: evictIdle }));
 
 import { runPreviewSleepPass, usePreviewSleepStore } from "../browser/previewSleepStore";
 import {
@@ -22,6 +26,7 @@ const reading = (level: DesktopMemoryPressureLevel): DesktopMemoryPressure => ({
 describe("memory pressure", () => {
   beforeEach(() => {
     addToast.mockClear();
+    evictIdle.mockClear();
     useMemoryPressureStore.setState({ pressure: null, criticalAnnounced: false });
     usePreviewSleepStore.setState({
       sleeping: {},
@@ -29,6 +34,19 @@ describe("memory pressure", () => {
       viewers: {},
       shownIds: new Set(),
     });
+  });
+
+  it("evicts warm atoms once when pressure first rises, and again after recovery", () => {
+    applyMemoryPressure(reading("normal"));
+    expect(evictIdle).not.toHaveBeenCalled();
+    applyMemoryPressure(reading("elevated"));
+    expect(evictIdle).toHaveBeenCalledTimes(1);
+    applyMemoryPressure(reading("elevated"));
+    applyMemoryPressure(reading("critical"));
+    expect(evictIdle).toHaveBeenCalledTimes(1);
+    applyMemoryPressure(reading("normal"));
+    applyMemoryPressure(reading("critical"));
+    expect(evictIdle).toHaveBeenCalledTimes(2);
   });
 
   it("shows the low-memory toast once per critical episode", () => {
