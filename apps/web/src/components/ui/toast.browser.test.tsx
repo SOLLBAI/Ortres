@@ -5,6 +5,13 @@ import { render } from "../../../test/render";
 import { AnchoredToastProvider, ToastProvider, toastManager } from "./toast";
 
 describe("toastManager", () => {
+  it("places corner toasts at the bottom so they clear the top-right panel header", async () => {
+    await using _screen = await render(<ToastProvider>{null}</ToastProvider>);
+
+    const notifications = page.getByRole("region", { name: "Notifications" });
+    await expect.element(notifications).toHaveAttribute("data-position", "bottom-right");
+  });
+
   it("shows a toast added before any provider mounted", async () => {
     toastManager.add({ type: "info", title: "Raised before the first render" });
 
