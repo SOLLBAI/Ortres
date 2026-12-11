@@ -77,6 +77,7 @@ import {
   MARKETPLACE_SECTION_LABELS,
   agentTemplateDependencies,
   allTags,
+  missingAgentTemplateDependencies,
   canSubmitInstall,
   categoryOf,
   createInstallDialog,
@@ -392,6 +393,10 @@ export function MarketplacePage() {
                   machine: environmentLabel,
                 }),
         });
+        // A template is only useful with the skills it names, so install them with it.
+        if (missingAgentTemplateDependencies(item, items).length > 0) {
+          await installMissingDependencies(item);
+        }
       }
       setInstallDialog((current) => finishInstallDialog(current, itemId));
     } catch (cause) {
@@ -536,7 +541,7 @@ export function MarketplacePage() {
 
   const installMissingDependencies = async (item: MarketplaceItem) => {
     if (environmentId === null || !canOperate) return;
-    const missing = agentTemplateDependencies(item, items).filter((dep) => !dep.installed);
+    const missing = missingAgentTemplateDependencies(item, items);
     const results = [];
     setItemBusy(item.id, true);
     try {
@@ -1328,6 +1333,25 @@ export function MarketplacePage() {
           )}
           <ScrollArea className="max-h-[70vh]">
             <div className="space-y-4">
+              {installTarget !== null &&
+              agentTemplateDependencies(installTarget, items).length > 0 ? (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    {gt("Dependencies")}
+                  </h4>
+                  {agentTemplateDependencies(installTarget, items).map((dependency) => (
+                    <div
+                      key={dependency.id}
+                      className="flex items-center justify-between rounded-lg border border-border/70 px-3 py-2 text-sm"
+                    >
+                      <span>{dependency.label}</span>
+                      <Badge variant={dependency.installed ? "success" : "warning"} size="sm">
+                        {dependency.installed ? gt("Installed") : gt("Missing")}
+                      </Badge>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               {credentialFields.map((field) => {
                 const configured = (
                   installTarget?.installation?.configuredCredentialKeys ?? []

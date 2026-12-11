@@ -16,6 +16,7 @@ import {
   installedScopeLabel,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
+  missingAgentTemplateDependencies,
   missingRequiredCredentials,
   setInstallDialogBusy,
   toggleClearedCredentialKey,
@@ -216,6 +217,53 @@ describe("install targets", () => {
       { id: "claude", label: "claude" },
     ]);
     expect(marketplaceAgentOptions(providers, null)).toEqual([]);
+  });
+});
+
+describe("missingAgentTemplateDependencies", () => {
+  const frontend = item("agent:frontend", {
+    category: "agent-template",
+    agentTemplate: {
+      role: "Frontend Developer",
+      instructions: "",
+      recommendedModel: null,
+      recommendedHarness: null,
+      recommendedTools: [],
+      recommendedSkillIds: ["skill:frontend", "skill:review"],
+      suggestedMcpServerIds: ["mcp:github"],
+      executionBehavior: "",
+      suggestedPermissions: [],
+    } as NonNullable<MarketplaceItem["agentTemplate"]>,
+  });
+
+  it("returns only the recommended skills and servers that are not installed", () => {
+    const installedSkill = item("skill:frontend", {
+      name: "Frontend Development",
+      installation: installation({ itemId: "skill:frontend" }),
+    });
+    const review = item("skill:review", { name: "Code Review" });
+    const github = item("mcp:github", { name: "GitHub" });
+
+    const missing = missingAgentTemplateDependencies(frontend, [
+      frontend,
+      installedSkill,
+      review,
+      github,
+    ]);
+
+    expect(missing.map((dependency) => dependency.id)).toEqual(["skill:review", "mcp:github"]);
+    expect(missing.map((dependency) => dependency.label)).toEqual(["Code Review", "GitHub"]);
+  });
+
+  it("returns nothing once every dependency is installed", () => {
+    const items = [
+      frontend,
+      item("skill:frontend", { installation: installation({ itemId: "skill:frontend" }) }),
+      item("skill:review", { installation: installation({ itemId: "skill:review" }) }),
+      item("mcp:github", { installation: installation({ itemId: "mcp:github" }) }),
+    ];
+
+    expect(missingAgentTemplateDependencies(frontend, items)).toEqual([]);
   });
 });
 

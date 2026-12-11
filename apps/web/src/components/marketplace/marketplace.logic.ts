@@ -356,6 +356,14 @@ export function agentTemplateDependencies(
   ];
 }
 
+/** The template's recommended resources that are not installed yet. */
+export function missingAgentTemplateDependencies(
+  item: MarketplaceItem,
+  items: ReadonlyArray<MarketplaceItem>,
+): ReadonlyArray<MarketplaceDependency> {
+  return agentTemplateDependencies(item, items).filter((dependency) => !dependency.installed);
+}
+
 export interface MarketplaceDependencyInstall {
   readonly label: string;
   readonly error: string | null;
