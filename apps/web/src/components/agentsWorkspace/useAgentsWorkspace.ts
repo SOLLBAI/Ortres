@@ -38,7 +38,6 @@ import {
   type AgentsWorkspaceState,
   type EdgeCondition,
   type EdgeKind,
-  type ExecutionMode,
   type WorkspaceAgent,
   type WorkspaceEdge,
   type WorkspaceGroup,
@@ -56,7 +55,7 @@ import {
   purgeDeletedGroups,
   purgedMemberSessions,
   purgedSessionThreadIds,
-  restoreGroup,
+  restoreGroupWithFreeName,
   softDeleteGroup,
 } from "./teamDeletion";
 import {
@@ -69,10 +68,12 @@ import {
 import {
   dispatchEarlyHandoffs as dispatchEarlyHandoffsToState,
   finalizeGroupRequests,
+  freeMemberNames,
   chainAbove,
   handoffTurnText,
   failStrandedHandoffs,
   failUnstartedTask,
+  startingRequestIds,
   workingMembers,
   markStopRequested,
   preparedTurn,
@@ -176,7 +177,12 @@ import {
   type WorkspaceLocalStore,
 } from "./workspaceLocalStore";
 import { retainWorkspaceState, workspaceSaveJson } from "./workspaceRetention";
-import { createWorkspaceSaveScheduler, type WorkspaceSaveScheduler } from "./workspaceSave";
+import {
+  createWorkspaceSaveScheduler,
+  workOutIds,
+  workSettled,
+  type WorkspaceSaveScheduler,
+} from "./workspaceSave";
 import { applyTeamCancels, type TeamCancel } from "./teamCancel";
 import {
   addAgentToWorkspace,
@@ -674,8 +680,11 @@ export function useAgentsWorkspace(input: {
   const [connectMode, setConnectMode] = useState(false);
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
   const saveSchedulerRef = useRef<WorkspaceSaveScheduler | null>(null);
+  const workOutRef = useRef<ReadonlySet<string>>(new Set());
   /** Only the latest queued save may clear the local pending-edits marker. */
   const saveGeneration = useRef(0);
+  /** The revision this tab last read; every save echoes it so the server can reject a stale write. */
+  const serverRevision = useRef<string | null>(null);
 
   /**
    * Pulls what a manager's MCP tools wrote during a turn: task plans, proposals and the workflow
@@ -698,6 +707,7 @@ export function useAgentsWorkspace(input: {
         },
       });
       if (result._tag !== "Success" || result.value.state === null) return;
+      serverRevision.current = result.value.revision ?? result.value.updatedAt ?? null;
       const remote = parseWorkspaceState(result.value.state, input.projectId);
       if (remote === null) return;
       const older = result.value.olderMessages ?? [];
@@ -710,6 +720,49 @@ export function useAgentsWorkspace(input: {
     [input.environmentId, input.projectId],
   );
 
+  /**
+   * Saves with the revision this tab last read. A stale revision means a manager tool or another
+   * tab committed first: read that copy, merge this tab's edits onto it, then retry once.
+   */
+  const saveWorkspaceWithRevision = useCallback(
+    async (stateToSave: AgentsWorkspaceState, scopeGroupIds?: ReadonlySet<string>) => {
+      const attempt = (state: AgentsWorkspaceState) =>
+        saveTeamWorkspaceRef.current({
+          environmentId: input.environmentId as never,
+          input: {
+            projectId: input.projectId as never,
+            state: saveJson(state),
+            ...(serverRevision.current === null
+              ? {}
+              : { revision: serverRevision.current as never }),
+          },
+        });
+      const first = await attempt(stateToSave);
+      if (first._tag === "Success") {
+        serverRevision.current = first.value.revision;
+        return first;
+      }
+      const outcome = workspaceSaveResult(first);
+      if (outcome.ok || !(outcome.message ?? "").includes("revision")) return first;
+      const refreshed = await getTeamWorkspaceRef.current({
+        environmentId: input.environmentId as never,
+        input: {
+          projectId: input.projectId as never,
+          messagesPerConversation: INITIAL_MESSAGE_PAGE,
+        },
+      });
+      if (refreshed._tag !== "Success" || refreshed.value.state === null) return first;
+      const remote = parseWorkspaceState(refreshed.value.state, input.projectId);
+      if (remote === null) return first;
+      serverRevision.current = refreshed.value.revision ?? refreshed.value.updatedAt ?? null;
+      const merged = mergeTeamWorkspaceFromServer(stateToSave, remote, scopeGroupIds);
+      writeState.current((current) => mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds));
+      const retry = await attempt(merged);
+      if (retry._tag === "Success") serverRevision.current = retry.value.revision;
+      return retry;
+    },
+    [input.environmentId, input.projectId, saveJson],
+  );
   // The server is the source of truth. A browser with no local copy opens it unchanged; a read
   // that fails or returns a document this client cannot parse never enables saving over it.
   useEffect(() => {
@@ -724,6 +777,9 @@ export function useAgentsWorkspace(input: {
         },
       });
       if (cancelled) return;
+      if (result._tag === "Success") {
+        serverRevision.current = result.value.revision ?? result.value.updatedAt ?? null;
+      }
 
       let server: FirstServerRead;
       if (result._tag !== "Success") {
@@ -754,13 +810,7 @@ export function useAgentsWorkspace(input: {
         // The server has no copy yet; this browser's starter team creates the first one. Only
         // this project's document is seeded; another project's state must never be written here.
         if (canOperate && stateRef.current.projectId === input.projectId) {
-          const saved = await saveTeamWorkspaceRef.current({
-            environmentId: input.environmentId as never,
-            input: {
-              projectId: input.projectId as never,
-              state: workspaceSaveJson(stateRef.current),
-            },
-          });
+          const saved = await saveWorkspaceWithRevision(stateRef.current);
           reportBackgroundSave(workspaceSaveResult(saved));
           if (saved._tag === "Success") localStoreRef.current.markPending(input.projectId, false);
         }
@@ -771,13 +821,7 @@ export function useAgentsWorkspace(input: {
           void localStoreRef.current.save(resolved.state);
           localStoreRef.current.markPending(input.projectId, false);
         } else if (canOperate) {
-          const saved = await saveTeamWorkspaceRef.current({
-            environmentId: input.environmentId as never,
-            input: {
-              projectId: input.projectId as never,
-              state: workspaceSaveJson(resolved.state),
-            },
-          });
+          const saved = await saveWorkspaceWithRevision(resolved.state);
           reportBackgroundSave(workspaceSaveResult(saved));
           if (saved._tag === "Success") localStoreRef.current.markPending(input.projectId, false);
         }
@@ -798,6 +842,7 @@ export function useAgentsWorkspace(input: {
     input.environmentId,
     input.projectId,
     reportBackgroundSave,
+    saveWorkspaceWithRevision,
   ]);
 
   // Persist after edits settle so progress ticks do not write on every frame. Every save goes
@@ -833,10 +878,7 @@ export function useAgentsWorkspace(input: {
           );
         }
       }
-      const result = await saveTeamWorkspaceRef.current({
-        environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: saveJson(toSave) },
-      });
+      const result = await saveWorkspaceWithRevision(toSave, runningTeams);
       reportBackgroundSave(workspaceSaveResult(result));
       if (result._tag !== "Success") return;
       confirmedMessages.current = toSave.messages;
@@ -852,7 +894,7 @@ export function useAgentsWorkspace(input: {
       writeState.current((current) => (current === latest ? trimmed : current));
       setOlderConversations((current) => new Set([...current, ...conversations]));
     })();
-  }, [input.environmentId, input.projectId, reportBackgroundSave, saveJson]);
+  }, [input.environmentId, input.projectId, reportBackgroundSave, saveWorkspaceWithRevision]);
 
   // Debounced with a max wait, so a run that keeps changing state still saves at a bounded rate,
   // and a pending save is flushed when the page is hidden or the workspace unmounts.
@@ -874,6 +916,11 @@ export function useAgentsWorkspace(input: {
     // A document belongs to the project it was loaded for; never save it under another id.
     if (state.projectId !== input.projectId) return;
     saveSchedulerRef.current?.schedule();
+    // A member's work ending is saved at once: the manager woken by its reply hands it the next
+    // task, and the server must not still see it busy.
+    const out = workOutIds(state);
+    if (workSettled(workOutRef.current, out)) saveSchedulerRef.current?.flush();
+    workOutRef.current = out;
   }, [canOperate, input.projectId, serverReady, state]);
 
   const active = hasActiveAgents(state);
@@ -934,10 +981,7 @@ export function useAgentsWorkspace(input: {
     const current = stateRef.current;
     void localStoreRef.current.save(current);
     localStoreRef.current.markPending(input.projectId, true);
-    const result = await saveTeamWorkspaceRef.current({
-      environmentId: input.environmentId as never,
-      input: { projectId: input.projectId as never, state: saveJson(current) },
-    });
+    const result = await saveWorkspaceWithRevision(current);
     if (result._tag === "Success") {
       confirmedMessages.current = current.messages;
       localStoreRef.current.markPending(input.projectId, false);
@@ -945,7 +989,7 @@ export function useAgentsWorkspace(input: {
     const outcome = workspaceSaveResult(result);
     setSaveError(outcome.ok ? null : (outcome.message ?? ""));
     return outcome;
-  }, [canOperate, input.environmentId, input.projectId, saveJson]);
+  }, [canOperate, input.projectId, saveWorkspaceWithRevision]);
 
   const updateAgent = useCallback((id: string, patch: Partial<WorkspaceAgent>) => {
     const current = stateRef.current;
@@ -994,10 +1038,7 @@ export function useAgentsWorkspace(input: {
         void localStoreRef.current.save(next);
       }
       localStoreRef.current.markPending(input.projectId, true);
-      const result = await saveTeamWorkspaceRef.current({
-        environmentId: input.environmentId as never,
-        input: { projectId: input.projectId as never, state: saveJson(next) },
-      });
+      const result = await saveWorkspaceWithRevision(next);
       if (result._tag === "Success") {
         confirmedMessages.current = next.messages;
         localStoreRef.current.markPending(input.projectId, false);
@@ -1006,7 +1047,7 @@ export function useAgentsWorkspace(input: {
       setSaveError(outcome.ok ? null : (outcome.message ?? ""));
       return outcome;
     },
-    [canOperate, input.environmentId, input.projectId, saveJson],
+    [canOperate, input.projectId, saveWorkspaceWithRevision],
   );
 
   const removeAgents = useCallback((ids: ReadonlyArray<string>) => {
@@ -1094,8 +1135,14 @@ export function useAgentsWorkspace(input: {
     writeState.current((current) => softDeleteGroup(current, id, Date.now(), deleteSessions));
   }, []);
 
-  const undoRemoveGroup = useCallback((id: string) => {
-    writeState.current((current) => restoreGroup(current, id));
+  const undoRemoveGroup = useCallback((id: string): { readonly renamedTo: string | null } => {
+    let renamedTo: string | null = null;
+    writeState.current((current) => {
+      const restored = restoreGroupWithFreeName(current, id);
+      renamedTo = restored.renamedTo;
+      return restored.state;
+    });
+    return { renamedTo };
   }, []);
 
   // The soft-delete view expects the reversible names.
@@ -1229,6 +1276,8 @@ export function useAgentsWorkspace(input: {
       worktree?: { readonly path: string; readonly branch: string | null };
       /** A short recap when a provider switch moved the agent to a fresh session. */
       carryover?: string;
+      /** The session was compacted: send the member's identity and team rules again. */
+      reintroduce?: boolean;
     }) => {
       const { agent, group, threadId, firstTurn, turnMessageId, at } = input;
       const fail = (reason: string) =>
@@ -1373,6 +1422,7 @@ export function useAgentsWorkspace(input: {
             inWorktree || carriedWorktree !== undefined ? hookInput.workspaceRoot : undefined,
           newWorktree,
           carryover: input.carryover,
+          reintroduce: input.reintroduce,
         });
         turnText = turn.text;
         rosterKey = turn.rosterKey;
@@ -1407,6 +1457,7 @@ export function useAgentsWorkspace(input: {
         }
         return;
       }
+      const resolvedMode = resolveExecutionMode(agent, group);
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
         input: {
@@ -1418,7 +1469,7 @@ export function useAgentsWorkspace(input: {
             attachments: [],
           },
           modelSelection,
-          runtimeMode: runtimeModeForExecutionMode(resolveExecutionMode(agent, group)),
+          runtimeMode: runtimeModeForExecutionMode(resolvedMode),
           interactionMode: DEFAULT_INTERACTION_MODE,
           ...(firstTurn
             ? {
@@ -1428,7 +1479,7 @@ export function useAgentsWorkspace(input: {
                     projectId: hookInput.projectId as never,
                     title,
                     modelSelection,
-                    runtimeMode: runtimeModeForExecutionMode(resolveExecutionMode(agent, group)),
+                    runtimeMode: runtimeModeForExecutionMode(resolvedMode),
                     interactionMode: DEFAULT_INTERACTION_MODE,
                     branch: carriedWorktree?.branch ?? null,
                     worktreePath: carriedWorktree?.path ?? null,
@@ -1727,6 +1778,7 @@ export function useAgentsWorkspace(input: {
         group: resumed.group,
         threadId: resumed.request.threadId!,
         firstTurn: resumed.newSession,
+        reintroduce: !resumed.newSession && stopped.status === COMPACTED_STATUS,
         turnMessageId: resumed.request.turnMessageId!,
         text: continueTurnText({
           status: stopped.status,
@@ -1898,29 +1950,6 @@ export function useAgentsWorkspace(input: {
     [rescheduleGroupBatches],
   );
 
-  /**
-   * Sets the team's access mode and makes it explicit on every current member, all in one write.
-   * Members added later start on the team value (`executionModeSource: "team"`).
-   */
-  const setTeamExecutionMode = useCallback((groupId: string, mode: ExecutionMode) => {
-    const current = stateRef.current;
-    if (!current.groups.some((group) => group.id === groupId)) return;
-    const next: AgentsWorkspaceState = {
-      ...current,
-      groups: current.groups.map((group) =>
-        group.id === groupId ? { ...group, executionMode: mode } : group,
-      ),
-      agents: current.agents.map((agent) =>
-        agent.groupId === groupId
-          ? { ...agent, executionMode: mode, executionModeSource: "member" }
-          : agent,
-      ),
-      updatedAt: nowIso(),
-    };
-    stateRef.current = next;
-    writeState.current(next);
-  }, []);
-
   // Messages left waiting by a reload go out when their wait ends (right away if it already has).
   // They wait for the server copy first, so a stale local batch is not sent over it.
   useEffect(() => {
@@ -1954,6 +1983,8 @@ export function useAgentsWorkspace(input: {
 
   /** One timer per team and asker: replies that come in within the manager wake delay wake it once. */
   const wakeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  /** How many wakes are due; the team runtime stays mounted while one waits. */
+  const [pendingManagerWakes, setPendingManagerWakes] = useState(0);
 
   /**
    * Wakes whoever asked. While others still work it waits the team's manager wake delay (not the
@@ -1974,6 +2005,7 @@ export function useAgentsWorkspace(input: {
       if (!turn.stillWorking || delayMs <= 0) {
         clearTimeout(wakeTimers.current.get(key));
         wakeTimers.current.delete(key);
+        setPendingManagerWakes(wakeTimers.current.size);
         send(turn);
         return;
       }
@@ -1982,6 +2014,7 @@ export function useAgentsWorkspace(input: {
         key,
         setTimeout(() => {
           wakeTimers.current.delete(key);
+          setPendingManagerWakes(wakeTimers.current.size);
           // Read again: the replies may have been heard meanwhile, or the asker got busy.
           const due = inboxTurn(
             stateRef.current,
@@ -1992,6 +2025,7 @@ export function useAgentsWorkspace(input: {
           if (due !== null) send(due);
         }, delayMs),
       );
+      setPendingManagerWakes(wakeTimers.current.size);
     },
     [inboxOptions, sendGroupRequest],
   );
@@ -2138,9 +2172,20 @@ export function useAgentsWorkspace(input: {
           });
         }
       }
-      const running = (current.groupRequests ?? []).find(
-        (candidate) => candidate.id === requestId && candidate.status === "running",
+      const existing = (current.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId,
       );
+      // A run that stopped and settled can still answer late: the same turn completing later
+      // repairs a stopped/failed request that has no provider error.
+      const revive =
+        outcome.succeeded === true &&
+        existing !== undefined &&
+        (existing.status === "failed" || existing.status === "stopped") &&
+        existing.lastFailure === undefined &&
+        existing.turnMessageId !== undefined &&
+        existing.turnMessageId === outcome.turnMessageId;
+      if (existing !== undefined && existing.status !== "running" && !revive) return;
+      const running = existing?.status === "running" ? existing : undefined;
       if (
         running !== undefined &&
         outcome.turnMessageId !== undefined &&
@@ -2280,6 +2325,7 @@ export function useAgentsWorkspace(input: {
       const settled = settleGroupRequest(cancelled.state, {
         requestId,
         succeeded: outcome.succeeded,
+        ...(revive ? { revive: true } : {}),
         text: outcome.text,
         ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
         ...(outcome.status === undefined ? {} : { status: outcome.status }),
@@ -2290,6 +2336,7 @@ export function useAgentsWorkspace(input: {
         ...(outcome.silent === true ? { silent: true } : {}),
         ...(outcome.queueOps === undefined ? {} : { queueOps: outcome.queueOps }),
         ...(outcome.overstepped === true ? { overstepped: true } : {}),
+        ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
         at: nowIso(),
         newId,
         harness: harness ?? null,
@@ -2429,15 +2476,9 @@ export function useAgentsWorkspace(input: {
       const depth = (request.depth ?? 0) + 1;
       const stopped = current.agents.find((agent) => agent.id === request.agentId);
       const task = current.tasks.find((candidate) => candidate.id === request.handoffTaskId);
-      const freeNames = current.agents
-        .filter(
-          (agent) =>
-            agent.groupId === request.groupId &&
-            agent.id !== taker.id &&
-            agent.id !== stopped?.id &&
-            agent.status === "idle",
-        )
-        .map((agent) => agent.name);
+      // Free means no work out, not an "idle" status: a member whose run failed or finished is
+      // free too. Read after settling, so the stopped run no longer counts as work.
+      const freeNames = freeMemberNames(next, request.groupId, [taker.id, stopped?.id ?? ""]);
       // Link the taker's task to the one that stopped, so finishing it marks the original done.
       const failedTask =
         next.tasks.find((candidate) => candidate.id === request.handoffTaskId) ??
@@ -2580,6 +2621,10 @@ export function useAgentsWorkspace(input: {
       const covered = new Set(running.map((member) => member.agent.id));
       // Stop all holds each run for Continue; one member's Stop ends its run as stopped.
       for (const member of running) void stopGroupRequest(member.requestId, { teamStop: true });
+      // A hand-off the manager sent just before Stop has no run yet: marked, it never starts.
+      for (const requestId of startingRequestIds(current, group)) {
+        void stopGroupRequest(requestId, { teamStop: true });
+      }
       for (const agent of current.agents) {
         if (agent.groupId !== groupId || covered.has(agent.id) || agent.threadId === undefined) {
           continue;
@@ -2787,6 +2832,8 @@ export function useAgentsWorkspace(input: {
     state,
     /** The browser copy has loaded; before that `state` is an empty placeholder. */
     localReady: initialLoad !== null,
+    /** A manager wake is scheduled, so the team runtime must stay mounted. */
+    pendingManagerWakes,
     stats,
     canOperate,
     saveError,
@@ -2813,7 +2860,6 @@ export function useAgentsWorkspace(input: {
     removeEdge,
     groupAgents,
     updateGroup,
-    setTeamExecutionMode,
     removeGroup,
     deleteGroup,
     undoDeleteGroup,
