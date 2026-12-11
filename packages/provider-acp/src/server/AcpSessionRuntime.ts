@@ -1757,9 +1757,14 @@ function sharedProcessDirectoryKey(cwd: string): string {
 /**
  * Agent processes per launch config, shared by refcount; `label` keeps instances apart. Kilo
  * keeps MCP servers per working directory by name, so two sessions of one directory would replace
- * each other's servers: a process never holds two sessions of one directory.
+ * each other's servers: unless the flavor opts out, a process never holds two sessions of one
+ * directory. m3-native keeps a cwd and MCP servers per session, so it opts out.
  */
-export function makeSharedProcessPool(label: string): AcpSharedProcessPool {
+export function makeSharedProcessPool(
+  label: string,
+  options: { readonly isolateDirectories?: boolean } = {},
+): AcpSharedProcessPool {
+  const isolateDirectories = options.isolateDirectories !== false;
   const processes = new Map<string, Array<AcpSharedProcess>>();
   let opened = 0;
   const lock = Semaphore.makeUnsafe(1);
@@ -1780,7 +1785,8 @@ export function makeSharedProcessPool(label: string): AcpSharedProcessPool {
   ) {
     const existing = (processes.get(launchKey) ?? []).find(
       (entry) =>
-        !entry.directories.has(directory) && entry.sessions < MAX_SESSIONS_PER_SHARED_PROCESS,
+        (!isolateDirectories || !entry.directories.has(directory)) &&
+        entry.sessions < MAX_SESSIONS_PER_SHARED_PROCESS,
     );
     if (existing !== undefined) return existing;
     const key = `${launchKey}#${++opened}`;
@@ -1822,7 +1828,8 @@ export function makeSharedProcessPool(label: string): AcpSharedProcessPool {
       const directory = sharedProcessDirectoryKey(cwd);
       return (processes.get(sharedProcessLaunchKeyOf(sharedProcessKey)) ?? []).some(
         (entry) =>
-          !entry.directories.has(directory) && entry.sessions < MAX_SESSIONS_PER_SHARED_PROCESS,
+          (!isolateDirectories || !entry.directories.has(directory)) &&
+          entry.sessions < MAX_SESSIONS_PER_SHARED_PROCESS,
       );
     },
     acquire: Effect.fnUntraced(function* (
