@@ -12,6 +12,7 @@ import {
   make,
   newestExtensions,
   parseExtensionManifest,
+  userBinCandidates,
 } from "./HarnessDiscovery.ts";
 
 const manifest = (value: Record<string, unknown>) => JSON.stringify(value);
@@ -151,4 +152,35 @@ describe("harness discovery scan coordination", () => {
       expect(yield* Ref.get(scans)).toBe(3);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("userBinCandidates", () => {
+  const join = (parts: ReadonlyArray<string>) => parts.join("\\");
+  it("looks in npm, bun, scoop and the tool's own bin folder on Windows", () => {
+    const candidates = userBinCandidates({
+      home: "C:\\Users\\me",
+      platform: "win32",
+      environment: { APPDATA: "C:\\Users\\me\\AppData\\Roaming" },
+      join,
+      harnessId: "opencode",
+      commands: ["opencode"],
+    });
+    expect(candidates).toContain("C:\\Users\\me\\AppData\\Roaming\\npm\\opencode.cmd");
+    expect(candidates).toContain("C:\\Users\\me\\.bun\\bin\\opencode.exe");
+    expect(candidates).toContain("C:\\Users\\me\\scoop\\shims\\opencode.exe");
+    expect(candidates).toContain("C:\\Users\\me\\.opencode\\bin\\opencode.exe");
+  });
+
+  it("uses the tool's short name for its home folder", () => {
+    const candidates = userBinCandidates({
+      home: "/home/me",
+      platform: "linux",
+      environment: {},
+      join: (parts) => parts.join("/"),
+      harnessId: "kilo-code",
+      commands: ["kilo"],
+    });
+    expect(candidates).toContain("/home/me/.kilo/bin/kilo");
+    expect(candidates).toContain("/home/me/.bun/bin/kilo");
+  });
 });
