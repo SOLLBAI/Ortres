@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@ortres/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@ortres/contracts";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -29,19 +29,35 @@ vi.mock("~/state/entities", () => ({
 }));
 vi.mock("~/state/use-orchestration-command", () => ({ useOrchestrationCommand: () => () => {} }));
 
-const providersState = vi.hoisted(() => ({ list: [] as ReadonlyArray<ServerProvider> }));
-vi.mock("~/state/environments", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("~/state/environments")>()),
-  useEnvironmentProviders: () => new Map([["env", providersState.list]]),
-}));
 vi.mock("../chat/ReadOnlyThreadTimeline", () => ({
   ReadOnlyThreadTimeline: ({ children }: { children: () => ReactNode }) => children(),
 }));
+
+const provider: ServerProvider = {
+  instanceId: ProviderInstanceId.make("kiloMain"),
+  driver: ProviderDriverKind.make("claudeCode"),
+  displayName: "Kilo",
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00.000Z",
+  models: [
+    { slug: "sonnet/opus", name: "sonnet/opus", isCustom: false, capabilities: {} },
+    { slug: "sonnet/haiku", name: "sonnet/haiku", isCustom: false, capabilities: {} },
+  ],
+  slashCommands: [],
+  skills: [],
+};
+
+const providers = [provider];
 
 const agent = {
   name: "Kilo Code 3",
   role: "Builder",
   color: "#5b8cff",
+  providerInstanceId: "kiloMain",
   threadId: "t3",
   status: "idle" as const,
   providerLabel: "Kilo",
@@ -57,7 +73,7 @@ it("stops a working member from its own session, like Stop in a chat", async () 
       cwd={undefined}
       onBack={() => {}}
       running={{ stopping: false, onStop }}
-      models={["sonnet/opus"]}
+      providers={providers}
       modelLocked
       onModelChange={() => ({ changed: true })}
     />,
@@ -72,7 +88,7 @@ it("stops a working member from its own session, like Stop in a chat", async () 
       cwd={undefined}
       onBack={() => {}}
       running={{ stopping: true, onStop }}
-      models={["sonnet/opus"]}
+      providers={providers}
       modelLocked
       onModelChange={() => ({ changed: true })}
     />,
@@ -86,7 +102,7 @@ it("stops a working member from its own session, like Stop in a chat", async () 
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={["sonnet/opus"]}
+      providers={providers}
       modelLocked
       onModelChange={() => ({ changed: true })}
     />,
@@ -103,7 +119,7 @@ it("locks the model while the member works and says why", async () => {
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={["sonnet/opus", "sonnet/haiku"]}
+      providers={providers}
       modelLocked
       onModelChange={() => ({ changed: false, reason: "busy" }) as AgentModelChange}
     />,
@@ -111,7 +127,7 @@ it("locks the model while the member works and says why", async () => {
   await expect
     .element(page.getByText("Model can only be changed while this agent is idle."))
     .toBeVisible();
-  await expect.element(page.getByRole("combobox", { name: "Model" })).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Model" })).toBeDisabled();
 
   // The same member idle again: the control is enabled without a reload.
   await screen.rerender(
@@ -120,7 +136,7 @@ it("locks the model while the member works and says why", async () => {
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={["sonnet/opus", "sonnet/haiku"]}
+      providers={providers}
       modelLocked={false}
       onModelChange={() => ({ changed: true })}
     />,
@@ -128,10 +144,10 @@ it("locks the model while the member works and says why", async () => {
   await expect
     .element(page.getByText("Model can only be changed while this agent is idle."))
     .not.toBeInTheDocument();
-  await expect.element(page.getByRole("combobox", { name: "Model" })).toBeEnabled();
+  await expect.element(page.getByRole("button", { name: "Model" })).toBeEnabled();
 });
 
-it("saves the chosen model slug to that agent only", async () => {
+it("opens the shared chat picker and saves the chosen model slug to that agent only", async () => {
   const onModelChange = vi.fn((): AgentModelChange => ({ changed: true }));
   await using _screen = await render(
     <TeamSessionPane
@@ -139,13 +155,15 @@ it("saves the chosen model slug to that agent only", async () => {
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={["sonnet/opus", "sonnet/haiku"]}
+      providers={providers}
       modelLocked={false}
       onModelChange={onModelChange}
     />,
   );
-  await userEvent.click(page.getByRole("combobox", { name: "Model" }));
-  await userEvent.click(page.getByRole("option", { name: "sonnet/haiku" }));
+  await userEvent.click(page.getByRole("button", { name: "Model" }));
+  // The chat page picker, not the old workspace combobox.
+  expect(document.querySelector("[data-model-picker-content]")).not.toBeNull();
+  await userEvent.click(page.getByRole("option", { name: /sonnet\/haiku/ }));
   expect(onModelChange).toHaveBeenCalledWith("sonnet/haiku");
 });
 
@@ -156,14 +174,14 @@ it("keeps the previous model when the agent starts working mid-pick", async () =
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={["sonnet/opus", "sonnet/haiku"]}
+      providers={providers}
       modelLocked={false}
       onModelChange={() => ({ changed: false, reason: "busy" }) as AgentModelChange}
     />,
   );
   // The mutation refuses the stale picker's save; the pane then shows the lock reason.
-  await userEvent.click(page.getByRole("combobox", { name: "Model" }));
-  await userEvent.click(page.getByRole("option", { name: "sonnet/haiku" }));
+  await userEvent.click(page.getByRole("button", { name: "Model" }));
+  await userEvent.click(page.getByRole("option", { name: /sonnet\/haiku/ }));
   await expect
     .element(page.getByText("Model can only be changed while this agent is idle."))
     .toBeVisible();
@@ -176,32 +194,38 @@ it("puts the model picker under the Team chat button, not in the header", async 
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={["sonnet/opus"]}
+      providers={providers}
       modelLocked={false}
       onModelChange={() => ({ changed: true })}
     />,
   );
   const teamChat = page.getByRole("button", { name: "Team chat" });
-  const picker = page.getByRole("combobox", { name: "Model" });
+  const picker = page.getByRole("button", { name: "Model" });
   await expect.element(picker).toBeVisible();
   expect(picker.element().closest("[data-team-session-model-column]")).not.toBeNull();
   const teamChatBottom = teamChat.element().getBoundingClientRect().bottom;
   expect(picker.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(teamChatBottom);
 });
 it("names a member's model by its short name, like the chat composer", async () => {
+  const pathProvider: ServerProvider = {
+    ...provider,
+    models: [
+      {
+        slug: "11/deepseek/deepseek-v4.1-flash-1017-free",
+        name: "Tokenrouter1/deepseek/deepseek-v4.1-flash-1017-free",
+        shortName: "deepseek-v4.1-flash-1017-free",
+        isCustom: false,
+        capabilities: {},
+      },
+    ],
+  };
   await using _screen = await render(
     <TeamSessionPane
       agent={{ ...agent, model: "11/deepseek/deepseek-v4.1-flash-1017-free" }}
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={[
-        {
-          slug: "11/deepseek/deepseek-v4.1-flash-1017-free",
-          name: "Tokenrouter1/deepseek/deepseek-v4.1-flash-1017-free",
-          isCustom: false,
-        },
-      ]}
+      providers={[pathProvider]}
       modelLocked={false}
       onModelChange={() => ({ changed: true })}
     />,
@@ -220,7 +244,7 @@ it("changes the member's access level from its session bar", async () => {
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={["sonnet/opus"]}
+      providers={providers}
       modelLocked={false}
       onModelChange={(): AgentModelChange => ({ changed: true })}
       access={{
@@ -240,7 +264,7 @@ it("changes the member's access level from its session bar", async () => {
 });
 
 it("changes the member's thinking level next to the model chip", async () => {
-  providersState.list = [
+  const effortProviders = [
     {
       instanceId: "p1",
       driver: "codex",
@@ -278,7 +302,7 @@ it("changes the member's thinking level next to the model chip", async () => {
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={["sonnet/opus"]}
+      providers={effortProviders}
       modelLocked={false}
       onModelChange={(): AgentModelChange => ({ changed: true })}
       effort={{ value: "low", disabled: false, onChange: onEffortChange }}
@@ -290,18 +314,16 @@ it("changes the member's thinking level next to the model chip", async () => {
   await userEvent.click(effort);
   await userEvent.click(page.getByRole("menuitemradio", { name: /High/ }));
   expect(onEffortChange).toHaveBeenCalledWith("high");
-  providersState.list = [];
 });
 
 it("says when the member's model has no effort levels", async () => {
-  providersState.list = [];
   await using _screen = await render(
     <TeamSessionPane
       agent={agent}
       environmentId="env"
       cwd={undefined}
       onBack={() => {}}
-      models={["sonnet/opus"]}
+      providers={[]}
       modelLocked={false}
       onModelChange={(): AgentModelChange => ({ changed: true })}
       effort={{ value: undefined, disabled: false, onChange: () => {} }}
