@@ -88,6 +88,7 @@ import {
   installedScopeLabel,
   missingRequiredCredentials,
   marketplaceAgentOptions,
+  marketplaceEnvironmentItems,
   marketplaceProjectOptions,
   marketplaceScopeApplies,
   notifyMarketplaceUpdated,
@@ -138,8 +139,15 @@ export function MarketplacePage() {
     projectEnvironmentId: activeProject?.environmentId ?? null,
     primaryEnvironmentId,
   });
+  const environmentItems = marketplaceEnvironmentItems(
+    environments.map((environment) => ({
+      environmentId: environment.environmentId,
+      label: environment.label,
+      isPrimary: environment.entry.target._tag === "PrimaryConnectionTarget",
+    })),
+  );
   const environmentLabel =
-    environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
+    environmentItems.find((item) => item.value === environmentId)?.label ?? null;
   const canOperate = useAtomValue(
     serverEnvironment.installMarketplaceItem.permissionAtom(environmentId),
   );
@@ -676,6 +684,7 @@ export function MarketplacePage() {
                       <Select
                         value={environmentId ?? undefined}
                         onValueChange={(value) => chooseEnvironment(value as EnvironmentId)}
+                        items={environmentItems}
                       >
                         <SelectTrigger size="xs" className="w-52">
                           <SelectValue />

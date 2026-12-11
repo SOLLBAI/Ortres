@@ -9,9 +9,35 @@ import {
 } from "@ortres/contracts";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { resolveEnvironmentOptionLabel } from "../BranchToolbar.logic";
 
 export type MarketplaceSection = "discover" | MarketplaceCategory | "installed" | "updates";
 export type MarketplaceSort = "recommended" | "recent" | "name" | "publisher";
+
+/**
+ * The machine picker's items. Base UI's Select shows the matching item label for the selected
+ * value, so passing these to `items` is what keeps the raw environment id out of the trigger.
+ */
+export function marketplaceEnvironmentItems(
+  environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly isPrimary: boolean;
+  }>,
+  resolve: MessageResolver = m,
+): ReadonlyArray<{ readonly value: EnvironmentId; readonly label: string }> {
+  return environments.map((environment) => ({
+    value: environment.environmentId,
+    label: resolveEnvironmentOptionLabel(
+      {
+        isPrimary: environment.isPrimary,
+        environmentId: environment.environmentId,
+        runtimeLabel: environment.label,
+      },
+      resolve,
+    ),
+  }));
+}
 
 export const MARKETPLACE_CATEGORY_LABELS: Readonly<Record<MarketplaceCategory, string>> = {
   integration: msg("Integrations"),
