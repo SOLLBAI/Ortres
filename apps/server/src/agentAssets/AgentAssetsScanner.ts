@@ -30,6 +30,7 @@ import {
   listLibrarySkills,
   parseSkillFrontmatter,
   removeLibrarySkill,
+  syncSkillsToDirectory,
 } from "./SkillLibrary.ts";
 
 const SKILL_FILE_NAME = "SKILL.md";
@@ -168,7 +169,7 @@ async function scanProjectAssets(
   root: AgentAssetsProjectRoot,
   scannedPaths: string[],
 ): Promise<{ skills: AgentAssetSkill[]; mcpServers: AgentAssetMcpServer[] }> {
-  const source = bounded(`Project Â· ${root.title}`) || "Project";
+  const source = bounded(`Project Ã‚Â· ${root.title}`) || "Project";
   const skillsDirectory = NodePath.join(root.path, ".claude", "skills");
   const skills = [...(await scanSkillDirectory(skillsDirectory, source, "project"))];
   if (skills.length > 0) scannedPaths.push(skillsDirectory);
@@ -295,6 +296,15 @@ export function makeLayer(
     Effect.gen(function* () {
       const homeDirectory = options.homeDirectory ?? NodeOS.homedir();
       const dataDirectory = options.dataDirectory ?? dataDirectoryOf({ homeDirectory });
+      // Harnesses that do not take the library plugin (Kilo, OpenCode, Codex) read this folder.
+      const agentsSkillsDirectory = NodePath.join(homeDirectory, ".agents", "skills");
+      const syncSkills = () =>
+        syncSkillsToDirectory({
+          baseDirectory: dataDirectory,
+          targetDirectory: agentsSkillsDirectory,
+        });
+      // Link the library once at startup, then after every mutation below.
+      yield* Effect.promise(() => syncSkills()).pipe(Effect.catchCause(() => Effect.void));
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const scan = Effect.fn("AgentAssetsScanner.scan")(function* (input?: {
         readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
@@ -348,6 +358,7 @@ export function makeLayer(
               baseDirectory: dataDirectory,
               sourceDirectory: NodePath.resolve(directory),
             });
+            await syncSkills();
           },
           catch: (cause) =>
             new AgentAssetsError({
@@ -383,6 +394,7 @@ export function makeLayer(
             detail: `Could not remove ${slug} from the app library.`,
           });
         }
+        yield* Effect.promise(() => syncSkills());
         // The folder is gone, so any Marketplace record for it is stale: drop it, or
         // Marketplace keeps showing the skill installed (and could later uninstall a
         // same-named skill the user adds themselves).
@@ -431,6 +443,7 @@ export function makeLayer(
               force: true,
               exactName: true,
             });
+            await syncSkills();
           },
           catch: (cause) =>
             new AgentAssetsError({
