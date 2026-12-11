@@ -218,28 +218,34 @@ export function TeamSessionPane({
         onChange={effort.onChange}
       />
     );
+  // Inside the read-only box: the member's status, and why the model cannot change now.
+  const statusRow = (
+    <div data-team-session-status-column className="flex min-w-0 flex-col items-start gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <StatusPill status={agent.status} />
+        {backup === undefined ? null : (
+          <span
+            aria-label={gt(
+              "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
+              { backup: backup.model, original: backup.original },
+            )}
+            className="max-w-56 truncate rounded bg-warning/15 px-1.5 py-0.5 text-4xs font-medium text-warning"
+          >
+            <T>Backup</T> · {backup.model}
+          </span>
+        )}
+        {modelLocked || refused ? (
+          <span className="min-w-0 truncate text-4xs text-muted-foreground">
+            <T>Model can only be changed while this agent is idle.</T>
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+  // Below the box, like the bar under the chat composer: access, model and thinking.
   const modelBar = (
-    <div className="flex min-w-0 items-start justify-between gap-2">
-      <div data-team-session-status-column className="flex min-w-0 flex-col items-start gap-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <StatusPill status={agent.status} />
-          {backup === undefined ? null : (
-            <span
-              aria-label={gt(
-                "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
-                { backup: backup.model, original: backup.original },
-              )}
-              className="max-w-56 truncate rounded bg-warning/15 px-1.5 py-0.5 text-4xs font-medium text-warning"
-            >
-              <T>Backup</T> Â· {backup.model}
-            </span>
-          )}
-          {modelLocked || refused ? (
-            <span className="min-w-0 truncate text-4xs text-muted-foreground">
-              <T>Model can only be changed while this agent is idle.</T>
-            </span>
-          ) : null}
-        </div>
+    <div className="flex min-w-0 items-center justify-between gap-2 px-1 pt-1.5">
+      <div data-team-session-access-column className="min-w-0">
         {access === undefined ? null : (
           <div>
             <MemberAccessControl
@@ -336,7 +342,10 @@ export function TeamSessionPane({
           <p className="flex-1 py-6 text-center text-xs text-muted-foreground">
             <T>Loading the session…</T>
           </p>
-          <div className="shrink-0 border-t border-border px-3 py-2">{modelBar}</div>
+          <div className="shrink-0 border-t border-border px-3 py-2">
+            {statusRow}
+            {modelBar}
+          </div>
         </>
       ) : (
         // `data-chat-canvas` gives the timeline the gutters it has in a thread's own chat.
@@ -406,8 +415,9 @@ export function TeamSessionPane({
                         <T>Team chat</T>
                       </Button>
                     </div>
-                    {modelBar}
+                    {statusRow}
                   </div>
+                  <div className="chat-content-lane">{modelBar}</div>
                 </div>
               )
             }
