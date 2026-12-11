@@ -1,5 +1,5 @@
 //! One tokio task per session: history, compaction, per-session cwd, the
-//! agent loop (LLM stream → tool calls → LLM ...), and persistence.
+//! agent loop (LLM stream â†’ tool calls â†’ LLM ...), and persistence.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,8 +16,8 @@ use tokio_util::sync::CancellationToken;
 use crate::coalesce::Coalescer;
 use crate::config::{Config, LlmConfig};
 use crate::governor::Governor;
-use crate::llm::{self, ChatRequest, Finish, Message, Role, StreamEvent, ToolCallReq};
-use crate::mcp::McpServers;
+use crate::llm::{self, ChatRequest, Finish, Message, Role, StreamEvent, ToolCallReq, ToolSpec};
+use crate::mcp::{McpServers, McpToolset};
 use crate::store::Store;
 use crate::tools::{self, ToolCtx};
 
@@ -38,6 +38,12 @@ pub struct Shared {
     pub store: Store,
     pub governor: Governor,
     sessions: Mutex<HashMap<String, Handle>>,
+    /// Built-in tool schemas, built once instead of once per prompt.
+    builtin_specs: Arc<Vec<ToolSpec>>,
+    /// Tool schemas and routes per MCP configuration, shared by all sessions.
+    mcp_cache: Mutex<HashMap<String, Arc<McpToolset>>>,
+    /// The complete tool list (built-ins + MCP) per MCP configuration.
+    spec_cache: Mutex<HashMap<String, Arc<Vec<ToolSpec>>>>,
 }
 
 #[derive(Clone)]
@@ -66,6 +72,9 @@ impl Shared {
             store,
             governor,
             sessions: Mutex::new(HashMap::new()),
+            builtin_specs: Arc::new(tools::builtin_specs()),
+            mcp_cache: Mutex::new(HashMap::new()),
+            spec_cache: Mutex::new(HashMap::new()),
         })
     }
 
@@ -98,6 +107,9 @@ impl Shared {
             persisted,
             mcp_decl: init.mcp_servers,
             mcp: None,
+            specs: None,
+            released: false,
+            replace_on_persist: false,
             notify,
             cancel,
         };
@@ -143,6 +155,12 @@ struct SessionState {
     persisted: usize,
     mcp_decl: Vec<McpServer>,
     mcp: Option<McpServers>,
+    /// The complete tool list for this session, shared from the cache.
+    specs: Option<Arc<Vec<ToolSpec>>>,
+    /// History was persisted and released; load it again before the next prompt.
+    released: bool,
+    /// A reload failed, so the next persist replaces the stored rows.
+    replace_on_persist: bool,
     notify: Notify,
     cancel: Arc<Mutex<CancellationToken>>,
 }
@@ -162,6 +180,16 @@ async fn run(shared: Arc<Shared>, mut st: SessionState, mut rx: mpsc::UnboundedR
                 // Boxed so an idle session task only holds a small future.
                 let result = Box::pin(handle_prompt(&shared, &mut st, blocks, &token)).await;
                 reply(result);
+                // Idle between prompts: release the MCP client and the transcript. Both are
+                // rebuilt on the next prompt, so an idle session keeps neither.
+                if let Some(m) = st.mcp.take() {
+                    m.shutdown().await;
+                }
+                if !st.history.is_empty() {
+                    st.history = Vec::new();
+                    st.persisted = 0;
+                    st.released = true;
+                }
             }
         }
     }
@@ -216,6 +244,20 @@ impl SessionState {
     }
 
     async fn persist(&mut self, store: &Store) {
+        if self.replace_on_persist {
+            if let Err(e) = store
+                .replace_all(self.id.clone(), self.history.clone())
+                .await
+            {
+                eprintln!(
+                    "m3-agent-host: replace failed for session {}: {e:#}",
+                    self.id
+                );
+                return;
+            }
+            self.persisted = self.history.len();
+            self.replace_on_persist = false;
+        }
         if self.persisted < self.history.len() {
             let new = self.history[self.persisted..].to_vec();
             if let Err(e) = store.append(self.id.clone(), self.persisted, new).await {
@@ -264,7 +306,7 @@ async fn maybe_compact(shared: &Shared, st: &mut SessionState) {
             transcript.push_str(&format!("[assistant called {}] {a}\n", c.name));
         }
     }
-    let budget = cfg.compact_threshold_tokens * 2; // bytes ≈ tokens*4, keep half the window
+    let budget = cfg.compact_threshold_tokens * 2; // bytes â‰ˆ tokens*4, keep half the window
     if transcript.len() > budget {
         let mut start = transcript.len() - budget;
         while !transcript.is_char_boundary(start) {
@@ -321,26 +363,66 @@ async fn handle_prompt(
     blocks: Vec<ContentBlock>,
     cancel: &CancellationToken,
 ) -> Result<StopReason, String> {
+    if st.released {
+        match shared.store.load(st.id.clone()).await {
+            Ok(Some(row)) => {
+                st.history = row.messages;
+                st.persisted = st.history.len();
+            }
+            Ok(None) => {
+                st.persisted = 0;
+                st.replace_on_persist = true;
+            }
+            Err(e) => {
+                eprintln!(
+                    "m3-agent-host: history reload failed for session {}: {e:#}",
+                    st.id
+                );
+                st.persisted = 0;
+                st.replace_on_persist = true;
+            }
+        }
+        st.released = false;
+    }
+    let key = serde_json::to_string(&st.mcp_decl).unwrap_or_default();
     let text = prompt_text(&blocks);
     st.history.push(Message::user(text));
     st.persist(&shared.store).await;
     maybe_compact(shared, st).await;
 
     if st.mcp.is_none() {
-        let m = if st.mcp_decl.is_empty() {
-            McpServers::empty()
+        let cached = shared.mcp_cache.lock().unwrap().get(&key).cloned();
+        let (m, fresh) = if st.mcp_decl.is_empty() {
+            (McpServers::empty(), None)
         } else {
-            McpServers::connect(&st.mcp_decl).await
+            McpServers::connect(&st.mcp_decl, cached).await
         };
+        if let Some(fresh) = fresh {
+            shared.mcp_cache.lock().unwrap().insert(key.clone(), fresh);
+        }
         for e in &m.errors {
             st.send_thought(format!("MCP: {e}"));
         }
         st.mcp = Some(m);
     }
-    let mut specs = tools::builtin_specs();
-    if let Some(m) = &st.mcp {
-        specs.extend(m.specs.iter().cloned());
-    }
+    let cached_specs = shared.spec_cache.lock().unwrap().get(&key).cloned();
+    let specs = match cached_specs {
+        Some(specs) => specs,
+        None => {
+            let mut all = shared.builtin_specs.as_ref().clone();
+            if let Some(m) = &st.mcp {
+                all.extend(m.specs.iter().cloned());
+            }
+            let all = Arc::new(all);
+            shared
+                .spec_cache
+                .lock()
+                .unwrap()
+                .insert(key.clone(), all.clone());
+            all
+        }
+    };
+    st.specs = Some(specs.clone());
     let interval = Duration::from_millis(shared.cfg.coalesce_ms);
 
     for _turn in 0..shared.cfg.max_turns {
@@ -356,7 +438,7 @@ async fn handle_prompt(
             let req = ChatRequest {
                 system: &shared.cfg.system_prompt,
                 messages: &st.history,
-                tools: &specs,
+                tools: specs.as_slice(),
             };
             let llm_cfg = st.llm.clone();
             let mut sink = move |ev: StreamEvent| {
