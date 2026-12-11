@@ -4002,6 +4002,8 @@ export class PreviewManager extends Context.Service<
     readonly clearCache: (
       partitions?: ReadonlyArray<string>,
     ) => Effect.Effect<void, PreviewManagerError>;
+    /** Clears only preview partitions with no live guest, for memory pressure. */
+    readonly clearCacheWithoutGuests: Effect.Effect<void, PreviewManagerError>;
     readonly getBrowserPartition: (
       scope?: string,
       persistent?: boolean,
@@ -4175,6 +4177,11 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           Effect.mapError((cause) => new PreviewOperationError({ operation: "clearCache", cause })),
         );
     }),
+    clearCacheWithoutGuests: Effect.fn("PreviewManager.clearCacheWithoutGuests")(function* () {
+      yield* browserSession.clearCacheWithoutGuests.pipe(
+        Effect.mapError((cause) => new PreviewOperationError({ operation: "clearCache", cause })),
+      );
+    })(),
     getBrowserPartition: Effect.fn("PreviewManager.getBrowserPartition")(
       function* (scope, persistent, namespace) {
         return yield* browserSession
