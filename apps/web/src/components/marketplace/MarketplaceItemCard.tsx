@@ -31,6 +31,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { installLabel, marketplaceCategoryLabel, statusLabel, statusVariant } from "./presentation";
+import { marketplaceReach } from "./marketplace.logic";
 
 const ITEM_ICONS: Readonly<Record<string, LucideIcon>> = {
   github: GithubIcon,
@@ -103,6 +104,7 @@ export function MarketplaceItemCard({
   const m = useMessages();
   const installation = item.installation;
   const isInstalled = installation !== null;
+  const reach = marketplaceReach(item);
 
   return (
     <article
@@ -158,12 +160,10 @@ export function MarketplaceItemCard({
 
       <div className="mt-3 flex items-center justify-between gap-3 border-t border-border/60 pt-3">
         <span className="min-w-0 truncate text-2xs text-muted-foreground/80">
-          {gt("{count, plural, one {{count} platform} other {{count} platforms}}", {
-            count: item.compatibility.platforms.length,
+          {gt("{count, plural, one {{count} harness} other {{count} harnesses}}", {
+            count: reach.count,
           })}
-          {item.compatibility.harnesses.length === 0
-            ? null
-            : ` · ${item.compatibility.harnesses[0]}`}
+          {reach.label.length === 0 ? null : ` · ${reach.label}`}
         </span>
         <span className="flex shrink-0 items-center gap-1.5">
           {isInstalled && onUninstall !== undefined ? (
