@@ -75,6 +75,7 @@ it.effect(
               layerNoTrackedFolders,
               Layer.mock(CheckpointStore.CheckpointStore)({
                 isGitRepository: () => Effect.succeed(true),
+                resolveCleanHead: () => Effect.succeed(null),
                 hasCheckpointRef: () => Effect.succeed(false),
                 captureCheckpoint: () => Effect.fail(captureError),
               }),
@@ -118,6 +119,70 @@ it.effect(
     }),
 );
 
+it.effect("notes one clean HEAD so a wave of thread scopes captures no worktree per scope", () =>
+  Effect.gen(function* () {
+    const cwd = "/repo/clean-burst";
+    const head = "a".repeat(40);
+    const scopes = Array.from({ length: 50 }, (_, index): OrchestrationV2CheckpointScope => ({
+      id: CheckpointScopeId.make(`checkpoint-scope:clean-burst:${index}`),
+      threadId: ThreadId.make(`thread:clean-burst:${index}`),
+      runId: RunId.make(`run:clean-burst:${index}:1`),
+      nodeId: NodeId.make(`node:clean-burst:${index}:1`),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make(`provider-thread:clean-burst:${index}`),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd,
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    }));
+    const captures = yield* Ref.make(0);
+    const headSnapshots = yield* Ref.make<ReadonlyArray<string>>([]);
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            resolveCleanHead: () => Effect.succeed(head),
+            hasCheckpointRef: () => Effect.succeed(false),
+            captureCheckpoint: () => Ref.update(captures, (count) => count + 1),
+            captureHeadCheckpoint: ({ checkpointRef }) =>
+              Ref.update(headSnapshots, (current) => [...current, checkpointRef]),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      yield* Effect.forEach(
+        scopes,
+        (scope) => checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 }),
+        { discard: true },
+      );
+      // No scope read the worktree: a clean folder is only noted, once per scope ordinal.
+      assert.strictEqual(yield* Ref.get(captures), 0);
+      assert.strictEqual((yield* Ref.get(headSnapshots)).length, 0);
+
+      for (const scope of scopes) {
+        const baseline = yield* checkpoints.materializeBaselineCheckpoint({
+          scope,
+          ordinalWithinScope: 0,
+          nodeId: scope.nodeId,
+          capturedAt: scope.createdAt,
+        });
+        assert.strictEqual(baseline.status, "ready");
+      }
+      // Materializing writes each scope's ref from the noted HEAD, still without a capture.
+      assert.strictEqual(yield* Ref.get(captures), 0);
+      assert.strictEqual((yield* Ref.get(headSnapshots)).length, scopes.length);
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 it.effect(
   "bounds a slow baseline snapshot but waits for an in-flight capture of the same ref",
   () =>
@@ -145,6 +210,7 @@ it.effect(
             layerNoTrackedFolders,
             Layer.mock(CheckpointStore.CheckpointStore)({
               isGitRepository: () => Effect.succeed(true),
+              resolveCleanHead: () => Effect.succeed(null),
               hasCheckpointRef: ({ checkpointRef }) =>
                 Ref.get(refs).pipe(Effect.map((current) => current.has(checkpointRef))),
               captureCheckpoint: ({ checkpointRef }) =>
@@ -478,6 +544,7 @@ it.effect("backs off only baseline retries after repeated workspace capture time
           layerNoTrackedFolders,
           Layer.mock(CheckpointStore.CheckpointStore)({
             isGitRepository: () => Effect.succeed(true),
+            resolveCleanHead: () => Effect.succeed(null),
             hasCheckpointRef: () => Effect.succeed(false),
             captureCheckpoint: () =>
               Effect.suspend(() => {

@@ -480,6 +480,18 @@ export const layer: Layer.Layer<
             return;
           }
 
+          // A clean folder only needs its HEAD noted. Snapshotting it from that commit happens
+          // lazily when a baseline is materialized, so a wave of threads in one folder does not
+          // each run a full worktree capture under this lock.
+          const cleanHead = yield* checkpointStore.resolveCleanHead(input.scope.cwd);
+          if (cleanHead !== null) {
+            yield* noteRepositoryState(input.scope.id, {
+              ordinal: input.ordinalWithinScope,
+              cleanHead,
+            });
+            return;
+          }
+
           const checkpointRef = yield* checkpointRefFor({
             scopeId: input.scope.id,
             ordinalWithinScope: input.ordinalWithinScope,
@@ -570,7 +582,7 @@ export const layer: Layer.Layer<
             });
             const repository =
               input.forceMissing === true ? "missing" : yield* probeRepository(input.scope);
-            const status =
+            let status =
               repository === "repository"
                 ? yield* checkpointStore
                     .hasCheckpointRef({
@@ -588,6 +600,31 @@ export const layer: Layer.Layer<
                       ),
                     )
                 : repository;
+            // The baseline was left as its start HEAD when the folder was clean; snapshot that
+            // commit now instead of having captured the whole worktree at thread start.
+            if (status === "missing" && repository === "repository") {
+              const known = repositoryStates.get(input.scope.id);
+              if (known?.ordinal === input.ordinalWithinScope && known.cleanHead !== null) {
+                yield* checkpointStore
+                  .captureHeadCheckpoint({
+                    cwd: input.scope.cwd,
+                    checkpointRef,
+                    head: known.cleanHead,
+                    seenAt: known.seenAt,
+                  })
+                  .pipe(
+                    Effect.as(true),
+                    Effect.catch((cause) =>
+                      Effect.logWarning("orchestration V2 clean baseline snapshot failed", {
+                        scopeId: input.scope.id,
+                        checkpointRef,
+                        cause: String(cause),
+                      }).pipe(Effect.as(false)),
+                    ),
+                  )
+                  .pipe(Effect.map((captured) => (status = captured ? "ready" : "missing")));
+              }
+            }
             return makeCheckpoint({
               id: checkpointId,
               scope: input.scope,
