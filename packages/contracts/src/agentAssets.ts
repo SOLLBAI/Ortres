@@ -58,6 +58,23 @@ export const AgentAssetsRemoveSkillInput = Schema.Struct({
 });
 export type AgentAssetsRemoveSkillInput = typeof AgentAssetsRemoveSkillInput.Type;
 
+export const AgentAssetsRemoveMcpServerInput = Schema.Struct({
+  /** Library MCP server name, as reported by the scanner. */
+  name: TrimmedNonEmptyString,
+  /** Project roots to include in the list returned after the change. */
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
+});
+export type AgentAssetsRemoveMcpServerInput = typeof AgentAssetsRemoveMcpServerInput.Type;
+
+export const AgentAssetsSetMcpServerEnabledInput = Schema.Struct({
+  /** Library MCP server name, as reported by the scanner. */
+  name: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  /** Project roots to include in the list returned after the change. */
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
+});
+export type AgentAssetsSetMcpServerEnabledInput = typeof AgentAssetsSetMcpServerEnabledInput.Type;
+
 export const AgentAssetsUpdateSkillInput = Schema.Struct({
   /** Library folder name, as reported by the scanner's `slug`. */
   slug: TrimmedNonEmptyString,

@@ -90,12 +90,14 @@ export function MarketplaceItemCard({
   canInstall,
   onOpen,
   onInstall,
+  onUninstall,
 }: {
   item: MarketplaceItem;
   busy: boolean;
   canInstall: boolean;
   onOpen: () => void;
   onInstall: () => void;
+  onUninstall?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -163,19 +165,34 @@ export function MarketplaceItemCard({
             ? null
             : ` · ${item.compatibility.harnesses[0]}`}
         </span>
-        <Button
-          disabled={busy || (!isInstalled && !canInstall)}
-          onClick={(event) => {
-            event.stopPropagation();
-            if (isInstalled) onOpen();
-            else onInstall();
-          }}
-          size="xs"
-          variant={isInstalled ? "outline" : "secondary"}
-        >
-          {busy ? <Spinner className="size-3" /> : null}
-          {isInstalled ? gt("Manage") : m(installLabel(item))}
-        </Button>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {isInstalled && onUninstall !== undefined ? (
+            <Button
+              disabled={busy || !canInstall}
+              onClick={(event) => {
+                event.stopPropagation();
+                onUninstall();
+              }}
+              size="xs"
+              variant="ghost-destructive"
+            >
+              {gt("Uninstall")}
+            </Button>
+          ) : null}
+          <Button
+            disabled={busy || (!isInstalled && !canInstall)}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (isInstalled) onOpen();
+              else onInstall();
+            }}
+            size="xs"
+            variant={isInstalled ? "outline" : "secondary"}
+          >
+            {busy ? <Spinner className="size-3" /> : null}
+            {isInstalled ? gt("Manage") : m(installLabel(item))}
+          </Button>
+        </span>
       </div>
     </article>
   );

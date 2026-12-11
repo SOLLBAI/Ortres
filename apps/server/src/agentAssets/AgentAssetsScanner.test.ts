@@ -494,6 +494,98 @@ describe("AgentAssetsScanner.removeSkill", () => {
   );
 });
 
+describe("AgentAssetsScanner.removeMcpServer", () => {
+  const writeLibraryMcp = async (dataDirectory: string) => {
+    const mcpPath = NodePath.join(dataDirectory, "library", "mcp.json");
+    await writeFile(
+      mcpPath,
+      JSON.stringify({
+        mcpServers: {
+          "sequential-thinking": { command: "npx", args: ["-y", "@modelcontextprotocol/server-sequential-thinking"] },
+          memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"] },
+        },
+      }),
+    );
+    return mcpPath;
+  };
+
+  it.effect("removes a library MCP server from mcp.json and clears its Marketplace record", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const mcpPath = yield* Effect.promise(() => writeLibraryMcp(dataDirectory));
+      const statePath = NodePath.join(dataDirectory, "library", "marketplace-state.json");
+      yield* Effect.promise(() =>
+        writeFile(
+          statePath,
+          JSON.stringify({
+            version: 1,
+            installations: {
+              "mcp:sequential-thinking": { itemId: "mcp:sequential-thinking", version: "1.0.0" },
+            },
+          }),
+        ),
+      );
+
+      const result = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.removeMcpServer("sequential-thinking"),
+      );
+
+      expect(result.mcpServers.map((server) => server.name)).toEqual(["memory"]);
+      const written = JSON.parse(yield* Effect.promise(() => NodeFSP.readFile(mcpPath, "utf8"))) as {
+        mcpServers: Record<string, unknown>;
+      };
+      expect(Object.keys(written.mcpServers)).toEqual(["memory"]);
+      const state = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(statePath, "utf8")),
+      ) as { installations: Record<string, unknown> };
+      expect(state.installations).toEqual({});
+    }),
+  );
+
+  it.effect("fails when the server is not in the library file", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      yield* Effect.promise(() => writeLibraryMcp(dataDirectory));
+
+      const error = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.removeMcpServer("missing"),
+      ).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(AgentAssetsError);
+    }),
+  );
+});
+
+describe("AgentAssetsScanner.setMcpServerEnabled", () => {
+  it.effect("toggles the disabled flag in the library mcp.json", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const mcpPath = NodePath.join(dataDirectory, "library", "mcp.json");
+      yield* Effect.promise(() =>
+        writeFile(
+          mcpPath,
+          JSON.stringify({
+            mcpServers: { memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"] } },
+          }),
+        ),
+      );
+
+      const disabled = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.setMcpServerEnabled("memory", false),
+      );
+      expect(disabled.mcpServers.find((server) => server.name === "memory")?.disabled).toBe(true);
+
+      const enabled = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.setMcpServerEnabled("memory", true),
+      );
+      expect(enabled.mcpServers.find((server) => server.name === "memory")?.disabled).toBe(false);
+    }),
+  );
+});
+
 describe("AgentAssetsScanner.updateSkill", () => {
   it.effect("replaces a library skill with an edited project folder", () =>
     Effect.gen(function* () {

@@ -825,6 +825,7 @@ export function MarketplacePage() {
                         canInstall={canOperate}
                         onOpen={() => setSelectedId(item.id)}
                         onInstall={() => openInstall(item)}
+                        onUninstall={() => void uninstallItem(item)}
                       />
                     ))}
                   </div>
@@ -1289,6 +1290,28 @@ export function MarketplacePage() {
                 </div>
               </ScrollArea>
               <DialogFooter>
+                {selectedItem.installation !== null ? (
+                  <>
+                    {marketplaceScopeApplies(selectedItem) ? (
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          void toggleEnabled(selectedItem, !selectedItem.installation?.enabled)
+                        }
+                        disabled={!canOperate || busyItemIds.has(selectedItem.id)}
+                      >
+                        {selectedItem.installation?.enabled ? gt("Disable") : gt("Enable")}
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="destructive"
+                      onClick={() => void uninstallItem(selectedItem)}
+                      disabled={!canOperate || busyItemIds.has(selectedItem.id)}
+                    >
+                      {gt("Uninstall")}
+                    </Button>
+                  </>
+                ) : null}
                 <Button variant="outline" onClick={() => setSelectedId(null)}>
                   {gt("Close")}
                 </Button>

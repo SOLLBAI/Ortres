@@ -2623,6 +2623,10 @@ export const layerWsRpc = (
           agentAssetsScanner.removeSkill(input.slug, input.projectRoots),
         [WS_METHODS.serverUpdateAgentSkill]: (input) =>
           agentAssetsScanner.updateSkill(input.slug, input.directory, input.projectRoots),
+        [WS_METHODS.serverRemoveAgentMcpServer]: (input) =>
+          agentAssetsScanner.removeMcpServer(input.name, input.projectRoots),
+        [WS_METHODS.serverSetAgentMcpServerEnabled]: (input) =>
+          agentAssetsScanner.setMcpServerEnabled(input.name, input.enabled, input.projectRoots),
         [WS_METHODS.marketplaceList]: () => marketplaceManager.list(),
         [WS_METHODS.marketplaceInstall]: (input) => marketplaceManager.install(input),
         [WS_METHODS.marketplaceConfigure]: (input) => marketplaceManager.configure(input),
