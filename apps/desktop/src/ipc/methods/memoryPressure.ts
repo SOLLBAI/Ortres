@@ -21,18 +21,18 @@ export const getMemoryPressure = DesktopIpc.makeIpcMethod({
 });
 
 /**
- * Clears unused preview caches as pressure first reaches `elevated`, once per episode. Later
- * elevated readings (or a recovery through critical) do not clear again until pressure is normal.
+ * Clears unused preview caches on the first reading above normal, once per episode, matching the
+ * web store's warm-atom eviction. Later readings do not clear again until pressure is normal.
  */
-export const clearUnusedPreviewCachesOnElevated = Effect.fn(
-  "desktop.ipc.memoryPressure.clearUnusedPreviewCachesOnElevated",
+export const clearUnusedPreviewCachesOnPressure = Effect.fn(
+  "desktop.ipc.memoryPressure.clearUnusedPreviewCachesOnPressure",
 )(function* (pressures: Stream.Stream<DesktopMemoryPressure>, clear: Effect.Effect<void>) {
   let previous: DesktopMemoryPressureLevel = "normal";
   yield* pressures.pipe(
     Stream.runForEach((pressure) => {
-      const enteringElevated = previous === "normal" && pressure.level === "elevated";
+      const enteringPressure = previous === "normal" && pressure.level !== "normal";
       previous = pressure.level;
-      return enteringElevated ? clear : Effect.void;
+      return enteringPressure ? clear : Effect.void;
     }),
   );
 });
@@ -50,7 +50,7 @@ export const installMemoryPressureForwarding = Effect.fn(
     ),
     Effect.forkScoped,
   );
-  yield* clearUnusedPreviewCachesOnElevated(
+  yield* clearUnusedPreviewCachesOnPressure(
     monitor.memoryPressure,
     preview.clearCacheWithoutGuests.pipe(Effect.ignore),
   ).pipe(Effect.forkScoped);
