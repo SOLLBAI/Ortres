@@ -58,7 +58,7 @@ import { CreateTeamForm } from "./CreateTeamForm";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { ColorField } from "./ColorField";
 import { draftAgentFromDescription, executionModeOptions, roleTemplates } from "./workspaceData";
-import { findWorkspaceTemplate } from "./workspaceTemplates";
+import { findWorkspaceTemplate, installedAgentTemplateFields } from "./workspaceTemplates";
 
 type CreateKind = "agent" | "team";
 type StepId = "basics" | "model" | "skills" | "behaviour" | "team";
@@ -165,6 +165,11 @@ export function CreateWorkspaceFrame({
   const installedSkills = installedMarketplaceItems(marketplace.items, "skill", scope);
   const installedMcpServers = installedMarketplaceItems(marketplace.items, "mcp", scope);
   const installedIntegrations = installedMarketplaceItems(marketplace.items, "integration", scope);
+  const installedAgentTemplates = installedMarketplaceItems(
+    marketplace.items,
+    "agent-template",
+    scope,
+  );
 
   const skillEntries = capabilityEntries(
     installedSkills.map((item) => ({ id: item.name, label: item.name })),
@@ -255,19 +260,28 @@ export function CreateWorkspaceFrame({
   };
 
   const applyAgentTemplate = (id: string) => {
-    const next = findWorkspaceTemplate(id);
-    if (next === null || next.kind !== "agent") return;
+    const builtIn = findWorkspaceTemplate(id);
+    if (builtIn !== null) {
+      if (builtIn.kind !== "agent") return;
+      setTemplateApplied(true);
+      const role = builtIn.roles[0] ?? "Project Manager";
+      const roleTemplate = templateRole(role);
+      update({
+        name: messages(builtIn.name),
+        role,
+        specialization: roleTemplate.specialization,
+        instructions: roleTemplate.instructions,
+        tools: roleTemplate.tools.join(", "),
+        color: builtIn.color,
+      });
+      return;
+    }
+    const installed = installedAgentTemplates.find((item) => item.id === id);
+    if (installed === undefined) return;
+    const fields = installedAgentTemplateFields(installed, installedSkills);
+    if (fields === null) return;
     setTemplateApplied(true);
-    const role = next.roles[0] ?? "Project Manager";
-    const roleTemplate = templateRole(role);
-    update({
-      name: messages(next.name),
-      role,
-      specialization: roleTemplate.specialization,
-      instructions: roleTemplate.instructions,
-      tools: roleTemplate.tools.join(", "),
-      color: next.color,
-    });
+    update(fields);
   };
 
   const generateDraft = () => {
@@ -609,6 +623,11 @@ export function CreateWorkspaceFrame({
                             {gt("Backend Platform Agent")}
                           </SelectItem>
                           <SelectItem value="solo-reviewer">{gt("Quality Reviewer")}</SelectItem>
+                          {installedAgentTemplates.map((item) => (
+                            <SelectItem key={item.id} value={item.id}>
+                              {item.name}
+                            </SelectItem>
+                          ))}
                         </SelectPopup>
                       </Select>
                     </label>

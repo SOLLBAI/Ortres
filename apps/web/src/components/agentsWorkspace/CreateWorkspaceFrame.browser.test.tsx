@@ -164,6 +164,106 @@ async function settled(router: AnyRouter, navigation: Promise<void>) {
 }
 
 describe("CreateWorkspaceFrame close", () => {
+  it("offers installed Marketplace agent templates and prefills their fields", async () => {
+    vi.clearAllMocks();
+    const installation = {
+      enabled: true,
+      scope: "global",
+      projectIds: [],
+      agentIds: [],
+    };
+    marketplace.items = [
+      {
+        id: "mcp:browser",
+        name: "Browser MCP",
+        category: "mcp",
+        installation,
+        agentTemplate: null,
+      },
+      {
+        id: "skill:ui",
+        name: "UI Skill",
+        category: "skill",
+        installation,
+        agentTemplate: null,
+      },
+      {
+        id: "frontend-developer",
+        name: "Frontend Developer",
+        category: "agent-template",
+        installation,
+        agentTemplate: {
+          role: "Frontend Developer",
+          instructions: "Own the UI layer.",
+          recommendedModel: null,
+          recommendedHarness: null,
+          recommendedTools: ["read", "edit"],
+          recommendedSkillIds: ["skill:ui"],
+          suggestedMcpServerIds: ["mcp:browser"],
+          executionBehavior: "supervised",
+          suggestedPermissions: [],
+        },
+      },
+    ] as never;
+    workspace.state = {
+      agents: [],
+      groups: [],
+      messages: {},
+      tasks: [],
+      events: [],
+      edges: [],
+    } as never;
+    workspace.addAgent.mockResolvedValue({ ok: true });
+    try {
+      const router = createAppRouter("/agents/new?type=agent");
+      await router.load();
+      await using _screen = await render(<RouterProvider router={router} />, { router: false });
+      using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+      const dialog = page.getByRole("dialog", { name: "New agent" });
+      await expect.element(dialog).toBeInTheDocument();
+
+      await userEvent.click(dialog.getByRole("combobox").first());
+      const option = page.getByRole("option", { name: "Frontend Developer" });
+      await expect.element(option).toBeVisible();
+      await userEvent.click(option);
+
+      expect(
+        (dialog.getByRole("textbox", { name: "Name" }).element() as HTMLInputElement).value,
+      ).toBe("Frontend Developer");
+      expect(
+        (
+          dialog
+            .getByRole("textbox", { name: "Job title (optional)" })
+            .element() as HTMLInputElement
+        ).value,
+      ).toBe("Frontend Developer");
+
+      for (let step = 0; step < 4; step += 1) {
+        await userEvent.click(dialog.getByRole("button", { name: "Next" }));
+      }
+      await userEvent.click(page.getByRole("button", { name: "Create agent" }));
+      await vi.waitFor(() => expect(workspace.addAgent).toHaveBeenCalledTimes(1));
+      const created = workspace.addAgent.mock.calls[0]![0] as {
+        readonly name: string;
+        readonly role: string;
+        readonly instructions: string;
+        readonly tools: ReadonlyArray<string>;
+        readonly skills: ReadonlyArray<string>;
+        readonly mcpServers: ReadonlyArray<string>;
+      };
+      expect(created).toMatchObject({
+        name: "Frontend Developer",
+        role: "Frontend Developer",
+        instructions: "Own the UI layer.",
+        tools: ["read", "edit"],
+        skills: ["UI Skill"],
+        mcpServers: ["mcp:browser"],
+      });
+    } finally {
+      marketplace.items = [] as never;
+    }
+  });
+
   it("creates a second team when every agent is already in one", async () => {
     vi.clearAllMocks();
     const existing = {
@@ -424,7 +524,6 @@ describe("CreateWorkspaceFrame close", () => {
     expect(performance.timeOrigin).toBe(timeOrigin);
   });
 });
-
 const teamOne = {
   id: "team-one",
   name: "Team One",
