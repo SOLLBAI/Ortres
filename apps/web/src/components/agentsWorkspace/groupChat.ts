@@ -658,7 +658,7 @@ export function inboxTurn(
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
         `Still working on: ${[...working].map(([name, title]) => `@${name}: ${title}`).join(" | ")}`,
         ...teamStatusLines(state, groupId, agentId),
-        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member. If nothing here needs ${target}, call the team_silent tool: then nothing you write reaches the team chat and ${target} will not see it. Do not call it when you ask ${target} something, need a decision, or report a result or blocker; without it your reply is posted to the team chat. Report to ${target} once everyone has replied.`,
+        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member, unless the user asked for several members on it. If nothing here needs ${target}, call the team_silent tool: then nothing you write reaches the team chat and ${target} will not see it. Do not call it when you ask ${target} something, need a decision, or report a result or blocker; without it your reply is posted to the team chat. Report to ${target} once everyone has replied.`,
         queue,
       ]
         .filter((line) => line.length > 0)
@@ -896,7 +896,7 @@ export function freeMemberNames(
 /**
  * Where the rest of the team stands, for a wake while some members still work: who is free now,
  * and who stopped on an error with that error. Without it a manager answered only the member that
- * just replied and left free members idle for up to 18 minutes (#775).
+ * just replied and left free members idle for up to 18 minutes.
  */
 export function teamStatusLines(
   state: Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">,
@@ -2090,7 +2090,7 @@ export function settleGroupRequest(
           },
         ];
   // Only team_silent keeps a reply out of the chat. A guess from the text ("no ?") hid questions
-  // and reports the user needed (#766).
+  // and reports the user needed.
   // Only an answered run can be silent; a stopped one always shows what it did.
   const silent = input.silent === true && input.succeeded;
   const final: WorkspaceMessage | null = stoppedRun
@@ -2240,7 +2240,7 @@ export function settleGroupRequest(
         ? {
             ...candidate,
             status: input.succeeded ? ("done" as const) : ("failed" as const),
-            // Kept so the manager's wake can say why a member stopped (#775).
+            // Kept so the manager's wake can say why a member stopped.
             ...(input.succeeded || input.failure === undefined
               ? {}
               : { lastFailure: failureKey(input.failure) }),
