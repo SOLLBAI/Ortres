@@ -764,18 +764,6 @@ export function MarketplacePage() {
                     <Button onClick={() => void load()}>{gt("Try again")}</Button>
                   </EmptyContent>
                 </Empty>
-              ) : filtered.length === 0 ? (
-                <Empty className="min-h-72">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <StoreIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>{gt("No resources found")}</EmptyTitle>
-                    <EmptyDescription>
-                      {gt("Try a different search, category, or tag.")}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
               ) : (
                 <>
                   <div className="flex flex-wrap items-center gap-2">
@@ -816,19 +804,33 @@ export function MarketplacePage() {
                       </button>
                     ) : null}
                   </div>
-                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                    {filtered.map((item) => (
-                      <MarketplaceItemCard
-                        key={item.id}
-                        item={item}
-                        busy={busyItemIds.has(item.id)}
-                        canInstall={canOperate}
-                        onOpen={() => setSelectedId(item.id)}
-                        onInstall={() => openInstall(item)}
-                        onUninstall={() => void uninstallItem(item)}
-                      />
-                    ))}
-                  </div>
+                  {filtered.length === 0 ? (
+                    <Empty className="min-h-72">
+                      <EmptyHeader>
+                        <EmptyMedia variant="icon">
+                          <StoreIcon />
+                        </EmptyMedia>
+                        <EmptyTitle>{gt("No resources found")}</EmptyTitle>
+                        <EmptyDescription>
+                          {gt("Try a different search, category, or tag.")}
+                        </EmptyDescription>
+                      </EmptyHeader>
+                    </Empty>
+                  ) : (
+                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                      {filtered.map((item) => (
+                        <MarketplaceItemCard
+                          key={item.id}
+                          item={item}
+                          busy={busyItemIds.has(item.id)}
+                          canInstall={canOperate}
+                          onOpen={() => setSelectedId(item.id)}
+                          onInstall={() => openInstall(item)}
+                          onUninstall={() => void uninstallItem(item)}
+                        />
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
               {section === "installed" ? (
