@@ -1953,7 +1953,7 @@
   "24adf508b4c5d6b5": "Projekteinstellungen",
   "2bf4f10378be9c8a": "Weniger Aktionen anzeigen",
   "5f576b82404361e3": "Weitere Aktionen...",
-  "7162752eea964d8f": "Einstellungen · {section}",
+  "60e47b3da5901619": "Settings · {section}",
   "82a2abcd26a545f8": "Alle anzeigen {count}",
   "f807845a21f3ed62": "Repository-Name unvollständig",
   "7ff1a34a54fd254b": "Repository-Suche fehlgeschlagen",
@@ -1998,7 +1998,7 @@
   "a92130f53da62803": "Gib einen Repository-Pfad ein und drücke Enter, um ihn nachzuschlagen.",
   "55f8c06adf17ca74": "Wähle einen Zielpfad und drücke Enter zum Klonen.",
   "c4cc9287fd765442": "Drücke Enter, um diesen Ordner zu erstellen und als Projekt hinzuzufügen.",
-  "4e24754cd2c399d7": "Thread-Nachrichten durchsuchen …",
+  "889266d70ae46113": "Thread-Nachrichten werden durchsucht…",
   "82fef397e837ceb0": "Thread-Nachrichten konnten nicht durchsucht werden.",
   "1fe6afb5ec4534b7": "Einrichtung erforderlich",
   "cd33738b793eb8a6": [
@@ -2014,7 +2014,7 @@
       "t": "span"
     }
   ],
-  "0e25014a856e4053": "Nachrichten durchsuchen…",
+  "dbc0288da29ce1d4": "Searching messages…",
   "360702bf29668cf7": "Ordner werden geladen...",
   "159c7333f9276090": "Host für das neue Repository",
   "63a1741dd56c681b": "Erstellt {path}",
@@ -2445,7 +2445,6 @@
   "5579a5d039c6962c": "{count, plural, one {{total} Thread wird aus der vorherigen Version migriert. Du kannst weiterarbeiten, während das läuft.} other {{total} Threads werden aus der vorherigen Version migriert. Du kannst weiterarbeiten, während das läuft.}}",
   "f3f037069970a30b": "Install failed",
   "6d3cb458522ca1ff": "Plugins reloaded",
-  "a6e1d62e7ce3f637": "Ortres Plugins",
   "eea0c6c5371e3293": "Local path, git URL, or github:owner/repo",
   "94289a28173e294d": "Deaktivieren",
   "2c291721a16e936d": "Aktivieren",
@@ -2466,6 +2465,7 @@
   "c8e5d8e9e51be6fb": "Neu laden",
   "f53cc2278f5d8808": "Symlink",
   "b848773fd942cc02": "Installieren",
+  "9bbecec926c3b695": "Wiederholen",
   "9c116592a06f4bf9": [
     "Drop a folder with ",
     {
@@ -2856,7 +2856,6 @@
   "a46a6467883575a4": "Projekte durchsuchen...",
   "fdc0e086438a3045": "Projekteinstellungen für {project}",
   "4c1197b422538300": "Suchergebnisse für Threads",
-  "889266d70ae46113": "Thread-Nachrichten werden durchsucht…",
   "792fd010fcd31023": "Thread-Nachrichten konnten nicht durchsucht werden",
   "c1ebd6fc41cec538": "Keine Threads gefunden",
   "e3cf66218e1e3fda": "Keine aktiven Threads in diesen Projekten",
@@ -3418,7 +3417,6 @@
   "8257030da7a4ad4e": "Modell",
   "1b727f17c37afaeb": "Verhalten",
   "fe3950a5a487ed9d": "Fähigkeiten",
-  "9bbecec926c3b695": "Wiederholen",
   "61bd38c1b2c41da9": "Installierte Skills und MCP-Server werden geladen…",
   "080652f8ea7bc1aa": "Erstellen Sie Ihren Agenten",
   "62a869aa16578f3a": "Bilden Sie ein Team",
@@ -3784,6 +3782,7 @@
   "8e1f3b5da8e6bae0": "@{name} gestoppt ({status}); Verschieben Sie es auf {model}, um fortzufahren.",
   "4698988b74f47765": "Die Warteschlange hat kein Mitglied mit dem Namen @{name}.",
   "5634434c54081f3c": "{key} aus der Warteschlange entfernt: Die Arbeit läuft bereits oder ist erledigt.",
+  "a5577935a220cbc9": "Ein {tool}-Aufruf war zu groß zum Lesen, daher wurde die Warteschlange nicht geändert. Stelle pro Aufruf weniger Aufgaben in die Warteschlange.",
   "4b727c3dd2f39e5a": "Nicht in der Warteschlange: {key} bricht nur die Arbeit ab. Verwenden Sie team_cancel, um einen Lauf zu stoppen, oder team_queue_remove, um einen wartenden Eintrag zu löschen.",
   "ec69989efc36cb01": "Die Warteschlange enthält bereits eine Aufgabe namens {key}.",
   "701c70edac769cc9": "Nicht eingereiht: @{name} arbeitet bereits an {key}. Ein Mitglied pro Aufgabe.",
@@ -4080,10 +4079,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "auf dem Computer, der diese Seite geöffnet hat"
-      ],
+      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
       "i": 2,
       "t": "span"
     }
@@ -4095,10 +4091,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· wer es ausführt, erhält diesen Zugriff"
-      ],
+      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
       "i": 2,
       "t": "span"
     }
@@ -6770,7 +6763,7 @@
   "bd866366c907874a": "Entdecken",
   "f84879ada73428c9": "Installiert",
   "e48e93f44d89ea86": "Aktualisierungen",
-  "7b7ba0c764da6079": "Verbinden Sie externe Dienste mit expliziten Anmeldeinformationen und testen Sie das Konto, bevor Agenten es verwenden können.",
+  "d72e7fd9decf10c3": "Verbinde einen externen Dienst mit einem Token. Ortres prüft und speichert ihn; noch wird er nicht verwendet.",
   "ee6aa016c7fe7c73": "Installieren Sie MCP-Server, entdecken Sie deren Tools und entscheiden Sie, welche Tools verfügbar bleiben.",
   "e9894ce63ab3bca2": "Fügen Sie wiederverwendbare Anweisungen und Arbeitsabläufe zur gemeinsamen Fertigkeitsbibliothek hinzu, die von kompatiblen Agenten verwendet wird.",
   "ddaddea486add349": "Beginnen Sie mit einer fokussierten Rolle mit empfohlenen Anweisungen, Tools, Fähigkeiten und MCP-Servern.",
