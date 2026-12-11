@@ -179,6 +179,7 @@ function edge(
   return { id: newId(), source, target, kind, condition: "always" };
 }
 
+/** A sample team with chat history, for tests and demos only; never shown to a new user. */
 export function seedWorkspace(projectId: string, workspaceRoot: string): AgentsWorkspaceState {
   const manager = createAgent({
     name: "Project Manager",
