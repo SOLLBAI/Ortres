@@ -1954,7 +1954,7 @@
   "24adf508b4c5d6b5": "Project settings",
   "2bf4f10378be9c8a": "Show fewer actions",
   "5f576b82404361e3": "More actions...",
-  "7162752eea964d8f": "Settings Â· {section}",
+  "60e47b3da5901619": "Settings · {section}",
   "82a2abcd26a545f8": "Show all {count}",
   "f807845a21f3ed62": "Repository name incomplete",
   "7ff1a34a54fd254b": "Repository lookup failed",
@@ -1999,7 +1999,7 @@
   "a92130f53da62803": "Enter a repository path and press Enter to look it up.",
   "55f8c06adf17ca74": "Choose a destination path and press Enter to clone.",
   "c4cc9287fd765442": "Press Enter to create this folder and add it as a project.",
-  "4e24754cd2c399d7": "Searching thread messagesâ€¦",
+  "889266d70ae46113": "Searching thread messages…",
   "82fef397e837ceb0": "Couldn't search thread messages.",
   "1fe6afb5ec4534b7": "Setup Required",
   "cd33738b793eb8a6": [
@@ -2015,7 +2015,7 @@
       }
     }
   ],
-  "0e25014a856e4053": "Searching messagesâ€¦",
+  "dbc0288da29ce1d4": "Searching messages…",
   "360702bf29668cf7": "Loading folders...",
   "159c7333f9276090": "Host for the new repository",
   "63a1741dd56c681b": "Creates {path}",
@@ -2445,7 +2445,6 @@
   "5579a5d039c6962c": "{count, plural, one {Migrating {total} thread from the previous version. You can keep working while this finishes.} other {Migrating {total} threads from the previous version. You can keep working while this finishes.}}",
   "f3f037069970a30b": "Install failed",
   "6d3cb458522ca1ff": "Plugins reloaded",
-  "a6e1d62e7ce3f637": "Ortres Plugins",
   "eea0c6c5371e3293": "Local path, git URL, or github:owner/repo",
   "94289a28173e294d": "Disable",
   "2c291721a16e936d": "Enable",
@@ -2466,6 +2465,7 @@
   "c8e5d8e9e51be6fb": "Reload",
   "f53cc2278f5d8808": "Symlink",
   "b848773fd942cc02": "Install",
+  "9bbecec926c3b695": "Retry",
   "9c116592a06f4bf9": [
     "Drop a folder with ",
     {
@@ -2856,7 +2856,6 @@
   "a46a6467883575a4": "Search projects...",
   "fdc0e086438a3045": "Project settings for {project}",
   "4c1197b422538300": "Thread search results",
-  "889266d70ae46113": "Searching thread messages…",
   "792fd010fcd31023": "Couldn't search thread messages",
   "c1ebd6fc41cec538": "No threads found",
   "e3cf66218e1e3fda": "No active threads in these projects",
@@ -3417,7 +3416,6 @@
   "8257030da7a4ad4e": "Model",
   "1b727f17c37afaeb": "Behaviour",
   "fe3950a5a487ed9d": "Capabilities",
-  "9bbecec926c3b695": "Retry",
   "61bd38c1b2c41da9": "Loading installed skills and MCP servers…",
   "080652f8ea7bc1aa": "Create your agent",
   "62a869aa16578f3a": "Create a team",
@@ -3783,6 +3781,7 @@
   "8e1f3b5da8e6bae0": "@{name} stopped ({status}); moving it to {model} to continue.",
   "4698988b74f47765": "The queue has no member named @{name}.",
   "5634434c54081f3c": "Dropped {key} from the queue: that work is already running or done.",
+  "a5577935a220cbc9": "A {tool} call was too large to read, so the queue did not change. Queue fewer tasks per call.",
   "4b727c3dd2f39e5a": "Not queued: {key} only cancels work. Use team_cancel to stop a run, or team_queue_remove to drop a waiting entry.",
   "ec69989efc36cb01": "The queue already has a task called {key}.",
   "701c70edac769cc9": "Not queued: @{name} is already working on {key}. One member per task.",
@@ -4081,10 +4080,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "on the computer that opened this page"
-      ]
+      "c": [" ", "on the computer that opened this page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4096,10 +4092,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· whoever runs it gets this access"
-      ]
+      "c": [" ", "· whoever runs it gets this access"]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -6771,7 +6764,7 @@
   "bd866366c907874a": "Discover",
   "f84879ada73428c9": "Installed",
   "e48e93f44d89ea86": "Updates",
-  "7b7ba0c764da6079": "Connect external services with explicit credentials and test the account before agents can use it.",
+  "d72e7fd9decf10c3": "Connect an external service with a token. Ortres verifies and stores it; nothing uses it yet.",
   "ee6aa016c7fe7c73": "Install MCP servers, discover their tools, and decide which tools stay available.",
   "e9894ce63ab3bca2": "Add reusable instructions and workflows to the shared skill library used by compatible agents.",
   "ddaddea486add349": "Start from a focused role with recommended instructions, tools, skills, and MCP servers.",

@@ -1954,7 +1954,7 @@
   "24adf508b4c5d6b5": "Paramètres du projet",
   "2bf4f10378be9c8a": "Afficher moins d'actions",
   "5f576b82404361e3": "Plus d'actions...",
-  "7162752eea964d8f": "Paramètres · {section}",
+  "60e47b3da5901619": "Settings · {section}",
   "82a2abcd26a545f8": "Afficher tout {count}",
   "f807845a21f3ed62": "Nom du dépôt incomplet",
   "7ff1a34a54fd254b": "Échec de la recherche du dépôt",
@@ -1999,7 +1999,7 @@
   "a92130f53da62803": "Saisissez le chemin d’un dépôt et appuyez sur Enter pour le rechercher.",
   "55f8c06adf17ca74": "Choisissez un chemin de destination et appuyez sur Enter pour cloner.",
   "c4cc9287fd765442": "Appuyez sur Enter pour créer ce dossier et l’ajouter comme projet.",
-  "4e24754cd2c399d7": "Recherche de messages dans le fil de discussion…",
+  "889266d70ae46113": "Recherche dans les messages des fils…",
   "82fef397e837ceb0": "Impossible de rechercher dans les messages des fils.",
   "1fe6afb5ec4534b7": "Configuration requise",
   "cd33738b793eb8a6": [
@@ -2015,7 +2015,7 @@
       "t": "span"
     }
   ],
-  "0e25014a856e4053": "Recherche de messages…",
+  "dbc0288da29ce1d4": "Searching messages…",
   "360702bf29668cf7": "Chargement des dossiers...",
   "159c7333f9276090": "Hôte du nouveau dépôt",
   "63a1741dd56c681b": "Crée {path}",
@@ -2445,7 +2445,6 @@
   "5579a5d039c6962c": "{count, plural, one {Migration de {total} fil depuis la version précédente. Vous pouvez continuer à travailler en attendant.} other {Migration de {total} fils depuis la version précédente. Vous pouvez continuer à travailler en attendant.}}",
   "f3f037069970a30b": "Install failed",
   "6d3cb458522ca1ff": "Plugins reloaded",
-  "a6e1d62e7ce3f637": "[[[MARQUE]]] Plugins",
   "eea0c6c5371e3293": "Local path, git URL, or github:owner/repo",
   "94289a28173e294d": "Désactiver",
   "2c291721a16e936d": "Activer",
@@ -2466,6 +2465,7 @@
   "c8e5d8e9e51be6fb": "Recharger",
   "f53cc2278f5d8808": "Symlink",
   "b848773fd942cc02": "Installer",
+  "9bbecec926c3b695": "Réessayer",
   "9c116592a06f4bf9": [
     "Drop a folder with ",
     {
@@ -2856,7 +2856,6 @@
   "a46a6467883575a4": "Rechercher des projets...",
   "fdc0e086438a3045": "Paramètres du projet {project}",
   "4c1197b422538300": "Résultats de la recherche de fils",
-  "889266d70ae46113": "Recherche dans les messages des fils…",
   "792fd010fcd31023": "Impossible de rechercher dans les messages des fils",
   "c1ebd6fc41cec538": "Aucun fil trouvé",
   "e3cf66218e1e3fda": "Aucun fil actif dans ces projets",
@@ -3417,7 +3416,6 @@
   "8257030da7a4ad4e": "Modèle",
   "1b727f17c37afaeb": "Comportement",
   "fe3950a5a487ed9d": "Capacités",
-  "9bbecec926c3b695": "Réessayer",
   "61bd38c1b2c41da9": "Chargement des compétences installées et des serveurs MCP…",
   "080652f8ea7bc1aa": "Créez votre mandataire",
   "62a869aa16578f3a": "Créer une équipe",
@@ -3783,6 +3781,7 @@
   "8e1f3b5da8e6bae0": "@{name} arrêté ({status}) ; déplacez-le sur {model} pour continuer.",
   "4698988b74f47765": "La file d'attente n'a aucun membre nommé @{name}.",
   "5634434c54081f3c": "{key} supprimé de la file d'attente : ce travail est déjà en cours ou terminé.",
+  "a5577935a220cbc9": "Un appel {tool} était trop volumineux à lire, donc la file n’a pas changé. Ajoutez moins de tâches par appel.",
   "4b727c3dd2f39e5a": "Non mis en file d'attente : {key} annule uniquement le travail. Utilisez team_cancel pour arrêter une exécution ou team_queue_remove pour supprimer une entrée en attente.",
   "ec69989efc36cb01": "La file d'attente contient déjà une tâche appelée {key}.",
   "701c70edac769cc9": "Non mis en file : @{name} travaille déjà sur {key}. Un membre par tâche.",
@@ -4079,10 +4078,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "sur l’ordinateur qui a ouvert cette page"
-      ],
+      "c": [" ", "sur l’ordinateur qui a ouvert cette page"],
       "i": 2,
       "t": "span"
     }
@@ -4094,10 +4090,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quiconque l’exécute obtient cet accès"
-      ],
+      "c": [" ", "· quiconque l’exécute obtient cet accès"],
       "i": 2,
       "t": "span"
     }
@@ -6770,7 +6763,7 @@
   "bd866366c907874a": "Découvrir",
   "f84879ada73428c9": "Installées",
   "e48e93f44d89ea86": "Mises à jour",
-  "7b7ba0c764da6079": "Connectez des services externes avec des informations d'identification explicites et testez le compte avant que les agents puissent l'utiliser.",
+  "d72e7fd9decf10c3": "Connectez un service externe avec un jeton. Ortres le vérifie et le stocke ; rien ne l’utilise encore.",
   "ee6aa016c7fe7c73": "Installez les serveurs MCP, découvrez leurs outils et décidez quels outils restent disponibles.",
   "e9894ce63ab3bca2": "Ajoutez des instructions et des flux de travail réutilisables à la bibliothèque de compétences partagée utilisée par les agents compatibles.",
   "ddaddea486add349": "Commencez par un rôle ciblé avec les instructions, les outils, les compétences et les serveurs MCP recommandés.",
