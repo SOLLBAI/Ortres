@@ -13,6 +13,7 @@ import {
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
+  isProviderInstancePickerVisible,
   resolveDefaultProviderModelSelection,
   resolveSelectableProviderInstance,
   shouldShowInstanceBadge,
@@ -22,6 +23,7 @@ function provider(input: {
   provider: ProviderDriverKind;
   instanceId: string;
   enabled?: boolean;
+  installed?: boolean;
   availability?: ServerProvider["availability"];
   displayName?: string;
   accentColor?: string;
@@ -38,7 +40,7 @@ function provider(input: {
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     enabled: input.enabled ?? true,
-    installed: true,
+    installed: input.installed ?? true,
     version: null,
     status: input.status ?? "ready",
     ...(input.availability ? { availability: input.availability } : {}),
@@ -130,6 +132,51 @@ describe("isProviderInstancePickerReady", () => {
     expect(ready({ ...failed, modelsRetained: true })).toBe(true);
     expect(ready(failed)).toBe(false);
     expect(ready({ ...failed, status: "warning", auth: { status: "unknown" } })).toBe(false);
+  });
+
+  it("never offers models of a provider whose CLI is not installed", () => {
+    const removed = provider({
+      provider: ProviderDriverKind.make("codex"),
+      instanceId: "codex",
+      status: "warning",
+      installed: false,
+      models: [model("gpt-5.5", false, true)],
+    });
+    const ready = (snapshot: ServerProvider) =>
+      deriveProviderInstanceEntries([snapshot]).map(isProviderInstancePickerReady)[0];
+
+    expect(ready(removed)).toBe(false);
+    // Retained models from before the CLI went missing must not keep it selectable either.
+    expect(ready({ ...removed, status: "error", modelsRetained: true })).toBe(false);
+    expect(ready({ ...removed, status: "ready" })).toBe(false);
+  });
+});
+
+describe("isProviderInstancePickerVisible", () => {
+  const visible = (snapshot: ServerProvider) =>
+    deriveProviderInstanceEntries([snapshot]).map(isProviderInstancePickerVisible)[0];
+
+  it("hides a provider whose CLI is not installed, even while it stays enabled", () => {
+    expect(
+      visible(
+        provider({
+          provider: ProviderDriverKind.make("claudeAgent"),
+          instanceId: "claudeAgent",
+          status: "warning",
+          installed: false,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("keeps installed and enabled providers, and hides disabled ones", () => {
+    const installed = provider({
+      provider: ProviderDriverKind.make("codex"),
+      instanceId: "codex",
+    });
+
+    expect(visible(installed)).toBe(true);
+    expect(visible({ ...installed, enabled: false })).toBe(false);
   });
 });
 
