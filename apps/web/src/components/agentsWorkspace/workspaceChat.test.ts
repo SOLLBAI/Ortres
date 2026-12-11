@@ -205,7 +205,7 @@ describe("canAgentMessage", () => {
 });
 
 describe("teamSessions", () => {
-  it("lists every member busiest first, idle and done ones included, with their task", () => {
+  it("lists every member, idle and done ones included, in the order added, with their task", () => {
     const running = {
       ...createAgent({
         name: "Backend",
@@ -235,8 +235,8 @@ describe("teamSessions", () => {
       [waiting, idle, running, { ...done, threadId: "thread-docs" }],
       tasks,
     );
-    expect(sessions.map((session) => session.name)).toEqual(["Backend", "Frontend", "QA", "Docs"]);
-    expect(sessions[0]).toMatchObject({
+    expect(sessions.map((session) => session.name)).toEqual(["Frontend", "QA", "Backend", "Docs"]);
+    expect(sessions.find((session) => session.name === "Backend")).toMatchObject({
       runtime: "Codex · gpt-5",
       taskTitle: "API login",
       progress: 60,
@@ -264,6 +264,26 @@ describe("teamSessions", () => {
     expect(sessions.map((session) => session.name)).toEqual(["Kilo Code 8", "Kilo Code 2"]);
     expect(sessions[0]).toMatchObject({ role: "Project Manager", badge: "manager" });
     expect(sessions[1]).toMatchObject({ role: "Content writer", badge: null });
+  });
+
+  it("keeps the manager first, then the order members were added, across status changes", () => {
+    const manager = createAgent({ name: "Manager", role: "Project Manager" });
+    const first = agent("first", "First", "Developer", "idle");
+    const second = agent("second", "Second", "Developer", "running");
+    const group = { deputyId: manager.id, leaderId: manager.id, ownerIsUser: true };
+    const order = (statuses: ReadonlyArray<WorkspaceAgent["status"]>) =>
+      teamSessions(
+        [first, manager, second].map((member, index) => ({
+          ...member,
+          status: statuses[index]!,
+        })),
+        [],
+        (member) => member.model,
+        group,
+      ).map((session) => session.name);
+
+    expect(order(["idle", "idle", "running"])).toEqual(["Manager", "First", "Second"]);
+    expect(order(["completed", "running", "idle"])).toEqual(["Manager", "First", "Second"]);
   });
 
   it("badges the AI leader when the user does not lead the team", () => {
