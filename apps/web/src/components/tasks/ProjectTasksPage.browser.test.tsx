@@ -47,6 +47,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 
 import { act, render } from "../../../test/render";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { ToastProvider } from "../ui/toast";
 import { ProjectTasksPage } from "./ProjectTasksPage";
 
@@ -122,6 +123,36 @@ it("keeps an agent's status change when only the title is edited", async () => {
 
   await vi.waitFor(() =>
     expect(state.calls).toEqual([{ label: "update", input: { id: "task", title: "Final draft" } }]),
+  );
+});
+
+it("requires confirmation before deleting a task, with cancel and confirm", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+      <ConfirmDialogHost />
+    </ToastProvider>,
+  );
+
+  await screen.getByText("Draft").click();
+  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  await expect.element(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete task" }).click();
+
+  const confirmation = page.getByRole("alertdialog");
+  await expect.element(confirmation).toBeVisible();
+  expect(confirmation.element().textContent).toContain('Delete "Draft"?');
+  expect(state.calls.some((call) => call.label === "delete")).toBe(false);
+
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(confirmation).not.toBeInTheDocument();
+  expect(state.calls.some((call) => call.label === "delete")).toBe(false);
+
+  await dialog.getByRole("button", { name: "Delete task" }).click();
+  await confirmation.getByRole("button", { name: "Confirm", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(state.calls).toContainEqual({ label: "delete", input: { id: "task" } }),
   );
 });
 
