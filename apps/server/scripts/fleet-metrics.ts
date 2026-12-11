@@ -29,6 +29,7 @@ import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { withThreadTools } from "../src/cli/thread.ts";
+import { fleetBudgetFailures } from "./fleetBudget.ts";
 import { FLEET_DEFAULTS, fleetWaitPlan, idleTimeoutMsEnv } from "./fleetTiming.ts";
 
 const { values: flags } = NodeUtil.parseArgs({
@@ -508,6 +509,26 @@ const program = Effect.gen(function* () {
   });
   yield* Console.log(report);
   if (flags.out !== undefined) yield* fs.writeFileString(flags.out, `${report}\n`);
+
+  const peakByBucketMB: Record<string, number> = {};
+  for (const phaseStats of [launch, running]) {
+    for (const [bucket, mb] of Object.entries(phaseStats.peakByBucketMB)) {
+      peakByBucketMB[bucket] = Math.max(peakByBucketMB[bucket] ?? 0, mb);
+    }
+  }
+  const failures = fleetBudgetFailures({
+    memoryBudgetMB,
+    peakTotalMB,
+    cpuBudgetPercent: budget.cpuPercent,
+    avgRunningCpuPercent: avgRunningCpu,
+    peakByBucketMB,
+  });
+  for (const failure of failures) yield* Console.error(`fleet-metrics: ${failure}`);
+  if (failures.length > 0) {
+    return yield* new FleetError({
+      message: `fleet budget exceeded (${failures.length} check${failures.length === 1 ? "" : "s"})`,
+    });
+  }
 }).pipe(
   Effect.scoped,
   Effect.provide(
