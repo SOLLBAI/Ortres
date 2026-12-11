@@ -12,9 +12,7 @@ import {
   MaximizeIcon,
   MoreHorizontalIcon,
   PencilIcon,
-  PauseIcon,
   Pin as PinIcon,
-  PlayIcon,
   Trash2Icon,
   Undo2Icon,
   UsersIcon,
@@ -33,7 +31,6 @@ import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { Button } from "../ui/button";
-import { toastManager } from "../ui/toast";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import {
@@ -58,7 +55,6 @@ import {
 import { modelLabelForSlug } from "./agentModelLabels";
 import { backupModelBadge } from "./stoppedRecovery";
 import { canChangeAgentModel } from "./agentModelLock";
-import { shownAgentStatus } from "./heldRuns";
 import { TeamSessionPane } from "./TeamSessionPane";
 import { useSessionOpening } from "./useSessionOpening";
 import {
@@ -68,11 +64,10 @@ import {
   type WorkflowSnapshot,
 } from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
-import { interruptedMembers, stoppedTaskIds, workingMembers } from "./groupChat";
+import { interruptedMembers, workingMembers } from "./groupChat";
 import { TeamChat } from "./TeamChat";
-import { AgentAccessMenu, AgentModelControls } from "./AgentRunControls";
+import { AgentRunControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
-import { EditTeamDialog } from "./EditTeamDialog";
 import { AddTeamMembersDialog, WorkflowDesignerDialog } from "./TeamDialogs";
 import { LegacyWorkflowDesigner } from "./LegacyWorkflowDesigner";
 import { TeamProposalsPanel } from "./TeamProposalsPanel";
@@ -85,13 +80,18 @@ import { scopeWorkflowToConversation } from "./workflowScope";
 import { isGroupDeleted, isGroupDeletionExpired, visibleWorkspaceState } from "./teamDeletion";
 import { groupActivityEvents } from "./teamActivity";
 import { conversationHeaderTabs } from "./conversationTabs";
-import { restoreRemovedAgentWithFreeName } from "./workspaceState";
+import { restoreRemovedAgent } from "./workspaceState";
 import { queuedTasks } from "./taskQueue";
 import { buildMembersForTeam } from "./teamDraft";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import { type AgentStatus, type AgentsWorkspaceState, type WorkspaceAgent } from "./types";
 import type { WorkspaceTask } from "./types";
-import { teamAccessState } from "./executionMode";
+import {
+  DEFAULT_EXECUTION_MODE,
+  followsTeamExecutionMode,
+  resolveExecutionMode,
+  teamExecutionMode,
+} from "./executionMode";
 import { withoutLeadingMention } from "./teamChatMentions";
 import { routeMention, teamSessions, teamStatus, teamTaskCount } from "./workspaceChat";
 
@@ -125,10 +125,10 @@ function sessionRun(
 }
 
 const teamSubtitle = (gt: ReturnType<typeof useGT>, memberCount: number, taskCount: number) =>
-  gt("{memberCount} · {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}", {
-    memberCount,
-    taskCount,
-  });
+  gt(
+    "{memberCount, plural, one {{memberCount} member} other {{memberCount} members}} • {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}",
+    { memberCount, taskCount },
+  );
 
 export function AgentsWorkspacePage({
   requestedConversation = null,
@@ -236,8 +236,6 @@ function AgentsWorkspaceLayout({
   /** The team's workflow as it was when the designer opened, for Save / Cancel. */
   const [designerSnapshot, setDesignerSnapshot] = useState<WorkflowSnapshot | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
-  /** The team whose name the user asked to edit from an undo toast. */
-  const [renameTeamId, setRenameTeamId] = useState<string | null>(null);
   /** The standalone agent just deleted, with the workspace it was in, for the undo window. */
   const [agentUndo, setAgentUndo] = useState<{
     agent: WorkspaceAgent;
@@ -329,12 +327,6 @@ function AgentsWorkspaceLayout({
   // team), the list takes over instead of a landing view that has no way back on a phone.
   const shownMobilePane = conversation === null ? "list" : mobilePane;
   const visibleState = visibleWorkspaceState(state);
-  const renameTeam =
-    renameTeamId === null
-      ? null
-      : (state.groups.find(
-          (candidate) => candidate.id === renameTeamId && candidate.deletedAt === undefined,
-        ) ?? null);
   // New members created from Mermaid code use the first available harness.
   const firstHarness = providerOptions[0];
   const mermaidHarness =
@@ -401,7 +393,7 @@ function AgentsWorkspaceLayout({
         avatar: group.avatar,
         subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
         color: group.color,
-        status: teamStatus(groupMembers, state.groupRequests),
+        status: teamStatus(groupMembers),
         favorite: group.favorite ?? false,
         groupId: null,
         editable: group.ownerIsUser === true,
@@ -449,7 +441,7 @@ function AgentsWorkspaceLayout({
           avatar: group.avatar,
           subtitle: teamSubtitle(gt, groupMembers.length, taskCount),
           color: group.color,
-          status: teamStatus(groupMembers, state.groupRequests),
+          status: teamStatus(groupMembers),
           favorite: group.favorite ?? false,
           groupId: null,
           deletedAt: group.deletedAt!,
@@ -464,6 +456,10 @@ function AgentsWorkspaceLayout({
 
   const chatMembers = isGroup ? members : agent === null ? [] : [agent];
   const chatLeader = isGroup ? leader : agent;
+  const teamAccess = useMemo(
+    () => (isGroup && activeGroup !== null ? teamExecutionMode(chatMembers, activeGroup) : null),
+    [isGroup, activeGroup, chatMembers],
+  );
   const workflowScope = useMemo(
     () =>
       scopeWorkflowToConversation(isDeleted ? state : visibleState, {
@@ -490,11 +486,7 @@ function AgentsWorkspaceLayout({
     return state.events.filter((event) => event.agentId === null || event.agentId === agent?.id);
   }, [activeGroup, agent, isGroup, members, state.events]);
 
-  const status: AgentStatus = isGroup
-    ? teamStatus(members, state.groupRequests)
-    : agent === null || agent === undefined
-      ? "idle"
-      : shownAgentStatus(agent, state.groupRequests);
+  const status: AgentStatus = isGroup ? teamStatus(members) : (agent?.status ?? "idle");
   const favorite = activeGroup?.favorite ?? agent?.favorite ?? false;
 
   const openCreate = (search?: string) => {
@@ -532,9 +524,21 @@ function AgentsWorkspaceLayout({
             models:
               providerOptions.find((option) => option.id === viewedSession.providerInstanceId)
                 ?.models ?? [],
-            locked: !canChangeAgentModel(viewedSession, state.tasks, state.groupRequests),
+            locked: !canChangeAgentModel(viewedSession, state.tasks),
           },
     [providerOptions, state.tasks, viewedSession],
+  );
+  const sessionAccess = useMemo(
+    () =>
+      viewedSession === null
+        ? null
+        : {
+            value: resolveExecutionMode(viewedSession, activeGroup),
+            selected: followsTeamExecutionMode(viewedSession, activeGroup)
+              ? ("team" as const)
+              : viewedSession.executionMode,
+          },
+    [viewedSession, activeGroup],
   );
 
   const openDesigner = () => {
@@ -563,41 +567,9 @@ function AgentsWorkspaceLayout({
     setMobilePane("chat");
   };
 
-  /**
-   * Edit agent opens Agent details on its Settings tab, in the overview of the agent's team (or of
-   * the agent itself), so every agent setting is edited in one place.
-   */
-  const [detailsRequest, setDetailsRequest] = useState<{ readonly agentId: string } | null>(null);
   const openEditAgent = (agentId: string) => {
     if (readOnly) return;
-    const target = state.agents.find((candidate) => candidate.id === agentId);
-    if (target === undefined) return;
-    selectConversation(
-      target.groupId == null
-        ? { kind: "agent", id: target.id }
-        : { kind: "group", id: target.groupId },
-    );
-    workspace.setInspectorTab("settings");
-    setOverviewPreference(true);
-    setDetailsRequest({ agentId });
-  };
-
-  /**
-   * Undoes a team deletion. If the name was taken while it waited, the team comes back renamed
-   * and the toast offers the rename dialog so the name can be tidied up.
-   */
-  const undoTeam = (id: string) => {
-    const { renamedTo } = workspace.undoDeleteGroup(id);
-    if (renamedTo === null) return;
-    setRenameTeamId(id);
-    toastManager.add({
-      type: "success",
-      title: gt('Restored as "{name}" because the name is in use.', { name: renamedTo }),
-      actionProps: {
-        children: gt("Rename"),
-        onClick: () => setRenameTeamId(id),
-      },
-    });
+    void navigate({ href: `/agents/${agentId}/edit` });
   };
 
   const deleteAgent = async (candidate: WorkspaceAgent) => {
@@ -621,22 +593,8 @@ function AgentsWorkspaceLayout({
   const undoDeleteAgent = () => {
     if (agentUndo === null) return;
     const { agent, before } = agentUndo;
-    let renamedTo: string | null = null;
-    workspace.setState((current) => {
-      const restored = restoreRemovedAgentWithFreeName(current, before, agent.id);
-      renamedTo = restored.renamedTo;
-      return restored.state;
-    });
+    workspace.setState((current) => restoreRemovedAgent(current, before, agent.id));
     setAgentUndo(null);
-    if (renamedTo === null) return;
-    toastManager.add({
-      type: "success",
-      title: gt('Restored as "{name}" because the name is in use.', { name: renamedTo }),
-      actionProps: {
-        children: gt("Rename"),
-        onClick: () => openEditAgent(agent.id),
-      },
-    });
   };
 
   useEffect(() => {
@@ -759,7 +717,7 @@ function AgentsWorkspaceLayout({
               if (!readOnly) workspace.updateAgent(id, { status: "running" });
             }}
             deletedRows={deletedRows}
-            onUndoDelete={readOnly ? undefined : undoTeam}
+            onUndoDelete={readOnly ? undefined : (id) => workspace.undoDeleteGroup(id)}
             onEditAgent={readOnly ? undefined : openEditAgent}
             onDeleteAgent={
               readOnly
@@ -963,7 +921,7 @@ function AgentsWorkspaceLayout({
                       ) : (
                         <MenuItem
                           onClick={() => {
-                            undoTeam(activeGroup.id);
+                            workspace.undoDeleteGroup(activeGroup.id);
                           }}
                         >
                           <Undo2Icon className="size-3.5" />
@@ -998,26 +956,6 @@ function AgentsWorkspaceLayout({
                           >
                             <PencilIcon className="size-3.5" />
                             <MenuItemLabel>{gt("Edit agent")}</MenuItemLabel>
-                          </MenuItem>
-                        ) : null}
-                        {agent !== null ? (
-                          <MenuItem
-                            disabled={readOnly}
-                            aria-pressed={agent.pausedByUser === true}
-                            onClick={() => {
-                              workspace.updateAgent(agent.id, {
-                                pausedByUser: agent.pausedByUser !== true,
-                              });
-                            }}
-                          >
-                            {agent.pausedByUser === true ? (
-                              <PlayIcon className="size-3.5" />
-                            ) : (
-                              <PauseIcon className="size-3.5" />
-                            )}
-                            <MenuItemLabel>
-                              {agent.pausedByUser === true ? gt("Resume") : gt("Pause")}
-                            </MenuItemLabel>
                           </MenuItem>
                         ) : null}
                         {agent !== null ? (
@@ -1063,19 +1001,26 @@ function AgentsWorkspaceLayout({
                     viewedSession.id,
                     (requestId) => void workspace.stopGroupRequest(requestId),
                   )}
-                  providers={providers}
+                  models={sessionModel?.models ?? []}
                   modelLocked={readOnly || (sessionModel?.locked ?? false)}
                   backup={backupModelBadge(state, viewedSession.id)}
-                  access={{
-                    agent: viewedSession,
-                    group: activeGroup,
+                  accessMode={{
+                    value: sessionAccess?.value ?? viewedSession.executionMode,
+                    selected: sessionAccess?.selected ?? viewedSession.executionMode,
+                    teamMode: activeGroup?.executionMode ?? DEFAULT_EXECUTION_MODE,
                     disabled: readOnly,
-                    onChange: (patch) => workspace.updateAgent(viewedSession.id, patch),
-                  }}
-                  effort={{
-                    value: viewedSession.effort,
-                    disabled: readOnly,
-                    onChange: (effort) => workspace.updateAgent(viewedSession.id, { effort }),
+                    running: sessionModel?.locked === true,
+                    onChange: (mode) => {
+                      if (readOnly) return;
+                      workspace.updateAgent(viewedSession.id, {
+                        executionMode: mode,
+                        executionModeSource: "member",
+                      });
+                    },
+                    onUseTeam: () => {
+                      if (readOnly) return;
+                      workspace.updateAgent(viewedSession.id, { executionModeSource: "team" });
+                    },
                   }}
                   onModelChange={(model) =>
                     readOnly
@@ -1091,8 +1036,7 @@ function AgentsWorkspaceLayout({
               ) : (
                 <div className="flex h-9 shrink-0 items-center border-b border-border px-2">
                   <SegmentedTabs
-                    className="min-w-0 flex-1"
-                    fit
+                    className="min-w-0 w-fit max-w-full"
                     value={middleTab}
                     onChange={setMiddleTab}
                     tabs={conversationHeaderTabs({
@@ -1142,30 +1086,15 @@ function AgentsWorkspaceLayout({
                     environmentId={project.environmentId}
                     gitCwd={project.workspaceRoot}
                     showSkillsInSlashMenu={showSkillsInSlashMenu}
-                    composerControls={
+                    controls={
                       !isGroup && agent !== null ? (
-                        <AgentModelControls
+                        <AgentRunControls
                           agent={agent}
                           providers={providers}
                           providerOptions={providerOptions}
-                          environmentId={project.environmentId}
-                          workspaceCwd={project.workspaceRoot}
-                          modelLocked={
-                            !canChangeAgentModel(agent, state.tasks, state.groupRequests)
-                          }
+                          modelLocked={!canChangeAgentModel(agent, state.tasks)}
                           disabled={readOnly}
                           onChange={(patch) => workspace.updateAgent(agent.id, patch)}
-                        />
-                      ) : undefined
-                    }
-                    footerControls={
-                      !isGroup && agent !== null ? (
-                        <AgentAccessMenu
-                          executionMode={agent.executionMode}
-                          disabled={readOnly}
-                          onChange={(executionMode) =>
-                            workspace.updateAgent(agent.id, { executionMode })
-                          }
                         />
                       ) : undefined
                     }
@@ -1189,16 +1118,6 @@ function AgentsWorkspaceLayout({
                             members: workingMembers(workspace.state, activeGroup),
                             onStop: (requestId) => void workspace.stopGroupRequest(requestId),
                             onOpen: openSession,
-                            onTogglePaused: (agentId) => {
-                              const member = workspace.state.agents.find(
-                                (candidate) => candidate.id === agentId,
-                              );
-                              if (member !== undefined) {
-                                workspace.updateAgent(agentId, {
-                                  pausedByUser: member.pausedByUser !== true,
-                                });
-                              }
-                            },
                             onStopAll: () => workspace.stopTeam(activeGroup.id),
                           }
                         : undefined
@@ -1229,28 +1148,18 @@ function AgentsWorkspaceLayout({
                           }
                         : undefined
                     }
-                    teamAccess={
-                      isGroup && activeGroup !== null && !readOnly
-                        ? {
-                            value: teamAccessState(members, activeGroup),
-                            memberCount: members.length,
-                            environmentId: project.environmentId,
-                            // Every member follows the team from now on, so ones added later match.
-                            onChange: (mode) => {
-                              workspace.updateGroup(activeGroup.id, { defaultExecutionMode: mode });
-                              for (const member of members) {
-                                workspace.updateAgent(member.id, {
-                                  executionMode: mode,
-                                  followsTeamAccess: true,
-                                });
-                              }
-                            },
-                          }
-                        : undefined
-                    }
                     projectChoices={projectChoices}
                     selectedProjectKey={selectedProjectKey}
                     onSelectProject={onSelectProject}
+                    accessMode={
+                      isGroup && activeGroup !== null && !readOnly && teamAccess !== null
+                        ? {
+                            value: teamAccess,
+                            onChange: (mode) =>
+                              workspace.setTeamExecutionMode(activeGroup.id, mode),
+                          }
+                        : undefined
+                    }
                   />
                 </>
               ) : null}
@@ -1279,7 +1188,6 @@ function AgentsWorkspaceLayout({
                     />
                     <TeamTasksPanel
                       teamId={activeGroup?.id ?? null}
-                      stoppedTaskIds={stoppedTaskIds(workspace.state)}
                       tasks={conversationTasks}
                       members={members}
                       deputyName={leader?.name ?? null}
@@ -1316,7 +1224,7 @@ function AgentsWorkspaceLayout({
                 agent={isGroup ? null : agent}
                 members={members}
                 leader={leader}
-                teams={state.groups}
+                teams={visibleState.groups}
                 edges={isDeleted ? state.edges : visibleState.edges}
                 tasks={conversationTasks}
                 events={conversationEvents}
@@ -1334,7 +1242,7 @@ function AgentsWorkspaceLayout({
                 readOnly={readOnly}
                 onUndoDelete={
                   isDeleted && activeGroup !== null && !deletedExpired
-                    ? () => undoTeam(activeGroup.id)
+                    ? () => workspace.undoDeleteGroup(activeGroup.id)
                     : undefined
                 }
                 onClose={() => setOverviewPreference(false)}
@@ -1356,11 +1264,7 @@ function AgentsWorkspaceLayout({
                 onRemoveFromTeam={
                   isGroup && !readOnly ? (id) => workspace.removeAgentFromTeam(id) : undefined
                 }
-                providers={providers}
-                parentOptions={visibleState.agents.filter(
-                  (candidate) => (candidate.groupId ?? null) === (isGroup ? activeGroup.id : null),
-                )}
-                detailsRequest={detailsRequest}
+                onEditAgent={readOnly ? undefined : openEditAgent}
                 onDelete={(id) => {
                   if (readOnly) return;
                   const candidate = state.agents.find((member) => member.id === id);
@@ -1432,16 +1336,10 @@ function AgentsWorkspaceLayout({
                 parent,
                 takenNames,
               )) {
-                // A team with an access level set gives it to members added later.
                 void workspace.addAgent({
                   ...member,
                   groupId: activeGroup.id,
-                  ...(activeGroup.defaultExecutionMode === undefined
-                    ? {}
-                    : {
-                        executionMode: activeGroup.defaultExecutionMode,
-                        followsTeamAccess: true,
-                      }),
+                  executionModeSource: "team",
                 });
               }
             }}
@@ -1459,20 +1357,6 @@ function AgentsWorkspaceLayout({
             <T>Undo deletion</T>
           </Button>
         </div>
-      ) : null}
-      {renameTeam !== null ? (
-        <EditTeamDialog
-          key={renameTeam.id}
-          group={renameTeam}
-          teams={state.groups}
-          open
-          selectName
-          onClose={() => setRenameTeamId(null)}
-          onSave={(patch) => {
-            workspace.updateGroup(renameTeam.id, patch);
-            setRenameTeamId(null);
-          }}
-        />
       ) : null}
       <DeleteTeamDialog
         open={deleteTarget !== null}

@@ -1,71 +1,102 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  DEFAULT_EXECUTION_MODE,
+  followsTeamExecutionMode,
   resolveExecutionMode,
   runtimeModeForExecutionMode,
-  teamAccessState,
+  teamExecutionMode,
 } from "./executionMode";
 
+describe("runtimeModeForExecutionMode", () => {
+  it("maps every execution mode to a runtime mode", () => {
+    expect(runtimeModeForExecutionMode("manual")).toBe("approval-required");
+    expect(runtimeModeForExecutionMode("supervised")).toBe("auto-accept-edits");
+    expect(runtimeModeForExecutionMode("autonomous")).toBe("full-access");
+  });
+});
+
 describe("resolveExecutionMode", () => {
-  it("lets an explicit member choice win over the team default", () => {
+  it("prefers the member's own mode over the team's", () => {
     expect(
       resolveExecutionMode(
-        { executionMode: "manual", followsTeamAccess: false },
-        { defaultExecutionMode: "autonomous" },
+        { executionMode: "manual", executionModeSource: "member" },
+        { executionMode: "autonomous" },
       ),
     ).toBe("manual");
   });
 
-  it("takes the team default for a member following the team", () => {
+  it("lets a member follow the team value", () => {
     expect(
       resolveExecutionMode(
-        { executionMode: "supervised", followsTeamAccess: true },
-        { defaultExecutionMode: "autonomous" },
+        { executionMode: "autonomous", executionModeSource: "team" },
+        { executionMode: "manual" },
       ),
-    ).toBe("autonomous");
+    ).toBe("manual");
   });
 
-  it("falls back to the member's own value when the team has no default", () => {
-    expect(resolveExecutionMode({ executionMode: "manual", followsTeamAccess: true }, {})).toBe(
-      "manual",
-    );
-    expect(resolveExecutionMode({ executionMode: "manual", followsTeamAccess: true }, null)).toBe(
-      "manual",
-    );
+  it("falls back to the default when the team has no value", () => {
+    expect(resolveExecutionMode({ executionModeSource: "team" }, {})).toBe(DEFAULT_EXECUTION_MODE);
+    expect(resolveExecutionMode({}, null)).toBe(DEFAULT_EXECUTION_MODE);
   });
 
-  it("maps the resolved level to the provider runtime modes the composer shows", () => {
-    expect(runtimeModeForExecutionMode("manual")).toBe("approval-required");
-    expect(runtimeModeForExecutionMode("supervised")).toBe("auto-accept-edits");
-    expect(runtimeModeForExecutionMode("autonomous")).toBe("full-access");
+  it("knows which members follow the team", () => {
+    expect(followsTeamExecutionMode({ executionModeSource: "team" }, {})).toBe(true);
+    expect(followsTeamExecutionMode({ executionModeSource: "member" }, {})).toBe(false);
+    expect(followsTeamExecutionMode({ executionModeSource: "team" }, null)).toBe(false);
+  });
+});
+
+describe("a member's next turn", () => {
+  it("starts in the resolved mode after a team change", () => {
     expect(
       runtimeModeForExecutionMode(
         resolveExecutionMode(
-          { executionMode: "supervised", followsTeamAccess: true },
-          { defaultExecutionMode: "manual" },
+          { executionMode: "manual", executionModeSource: "team" },
+          { executionMode: "autonomous" },
+        ),
+      ),
+    ).toBe("full-access");
+  });
+
+  it("keeps an explicit member mode while the team changes", () => {
+    expect(
+      runtimeModeForExecutionMode(
+        resolveExecutionMode(
+          { executionMode: "manual", executionModeSource: "member" },
+          { executionMode: "autonomous" },
         ),
       ),
     ).toBe("approval-required");
   });
 });
 
-describe("teamAccessState", () => {
-  const team = { defaultExecutionMode: "autonomous" as const };
-  it("shows the level every member runs with", () => {
+describe("teamExecutionMode", () => {
+  it("shows the team value when every member resolves to it", () => {
     expect(
-      teamAccessState(
-        [{ executionMode: "manual", followsTeamAccess: true }, { executionMode: "autonomous" }],
-        team,
+      teamExecutionMode(
+        [
+          { executionMode: "manual", executionModeSource: "team" },
+          { executionMode: "manual", executionModeSource: "team" },
+        ],
+        { executionMode: "manual" },
       ),
-    ).toBe("autonomous");
+    ).toBe("manual");
   });
-  it("is mixed while members differ", () => {
+
+  it("shows mixed when members differ", () => {
     expect(
-      teamAccessState([{ executionMode: "manual" }, { executionMode: "supervised" }], team),
+      teamExecutionMode(
+        [
+          { executionMode: "manual", executionModeSource: "member" },
+          { executionMode: "autonomous", executionModeSource: "member" },
+        ],
+        { executionMode: "supervised" },
+      ),
     ).toBe("mixed");
   });
-  it("falls back to the team default, then supervised, with no members", () => {
-    expect(teamAccessState([], team)).toBe("autonomous");
-    expect(teamAccessState([], null)).toBe("supervised");
+
+  it("uses the team value for a team with no members yet", () => {
+    expect(teamExecutionMode([], { executionMode: "autonomous" })).toBe("autonomous");
   });
 });

@@ -100,7 +100,14 @@ export function addTeamToState(
   const next = enforceTeamManagers({
     ...current,
     groups: [...current.groups, group],
-    agents: [...current.agents, ...agents.map((agent) => ({ ...agent, groupId: group.id }))],
+    agents: [
+      ...current.agents,
+      ...agents.map((agent) => ({
+        ...agent,
+        groupId: group.id,
+        executionModeSource: "team" as const,
+      })),
+    ],
     edges: [
       ...current.edges,
       ...agents

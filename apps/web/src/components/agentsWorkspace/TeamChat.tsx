@@ -42,15 +42,19 @@ import { composerDraft, rememberComposerDraft } from "./composerDrafts";
 import { useChatScroll } from "./useChatScroll";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { DeputyModeMenu } from "./DeputyModeMenu";
+import { AccessModeMenu } from "./AccessModeMenu";
 import { ProjectPickerMenu, type ProjectChoice } from "./ProjectPickerMenu";
-import { TeamAccessMenu } from "./TeamAccessMenu";
-import type { ExecutionMode } from "./executionMode";
 import { PendingRepliesBar, ReplyDelayMenu } from "./ReplyDelayControls";
 import { MemberRequests } from "./MemberRequests";
 import { InterruptedMembersBar, type InterruptedMember } from "./InterruptedMembersBar";
 import { StopAllButton } from "./StopAllButton";
 import { WorkingMembersBar, type WorkingMember } from "./WorkingMembersBar";
-import type { DeputyDecisionPolicy, WorkspaceAgent, WorkspaceMessage } from "./types";
+import type {
+  DeputyDecisionPolicy,
+  ExecutionMode,
+  WorkspaceAgent,
+  WorkspaceMessage,
+} from "./types";
 import { isGroupVisibleMessage, withoutTaskBlocks, workspaceMessageText } from "./groupChat";
 import { activeMention, insertMentionAt, mentionCandidates, routeMention } from "./workspaceChat";
 import { agentHarnessLabel } from "./agentModelLabels";
@@ -120,15 +124,14 @@ export function TeamChat({
   projectChoices,
   selectedProjectKey,
   onSelectProject,
+  accessMode,
   working,
   interrupted,
   queue,
   draftKey = "chat",
   hasOlder = false,
   onLoadOlder,
-  composerControls,
-  footerControls,
-  teamAccess,
+  controls,
 }: {
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
@@ -173,6 +176,13 @@ export function TeamChat({
   projectChoices?: ReadonlyArray<ProjectChoice> | undefined;
   selectedProjectKey?: string | undefined;
   onSelectProject?: ((key: string) => void) | undefined;
+  /** The team's access mode, shown beside the project picker; it applies to every member. */
+  accessMode?:
+    | {
+        readonly value: ExecutionMode | "mixed";
+        readonly onChange: (mode: ExecutionMode) => void;
+      }
+    | undefined;
   /** Members whose sessions are running now, each with Stop; absent hides the bar. */
   working?:
     | {
@@ -182,8 +192,6 @@ export function TeamChat({
         readonly onStopAll: () => void;
         /** Opens a member's live session to watch it think and work. */
         readonly onOpen?: ((agentId: string) => void) | undefined;
-        /** Pauses or resumes a member: a paused member takes no queued work and no hand-offs. */
-        readonly onTogglePaused?: ((agentId: string) => void) | undefined;
       }
     | undefined;
   /** Members whose runs were interrupted, each waiting for Continue; absent hides the bar. */
@@ -203,19 +211,8 @@ export function TeamChat({
         readonly onOpen: () => void;
       }
     | undefined;
-  /** Provider/model/effort controls for a single agent's chat, at the composer's bottom right. */
-  composerControls?: ReactNode;
-  /** The access mode menu, on the footer line beside the project picker. */
-  footerControls?: ReactNode;
-  /** The team's access level, set for every member at once; shown right of the project picker. */
-  teamAccess?:
-    | {
-        readonly value: ExecutionMode | "mixed";
-        readonly memberCount: number;
-        readonly environmentId: string;
-        readonly onChange: (mode: ExecutionMode) => void;
-      }
-    | undefined;
+  /** Quick provider/model/effort/access controls for a single agent's chat. */
+  controls?: ReactNode;
 }) {
   const gt = useGT();
   const [draft, setDraft] = useState(() => composerDraft(draftKey));
@@ -721,6 +718,7 @@ export function TeamChat({
       </div>
 
       <div ref={setComposerElement} className="relative shrink-0 border-t border-border p-2.5">
+        {controls}
         {/* A member whose harness asks something waits until it is answered here. */}
         {working === undefined || environmentId === undefined
           ? null
@@ -762,7 +760,6 @@ export function TeamChat({
             onStop={working.onStop}
             onStopAll={working.onStopAll}
             onOpen={working.onOpen}
-            onTogglePaused={working.onTogglePaused}
           />
         )}
         {replyDelay === undefined || replyDelay.deadline === null ? null : (
@@ -855,7 +852,7 @@ export function TeamChat({
             }
             aria-label={gt("Message team or @ one agent")}
             placeholder={readOnly ? gt("Read-only") : gt("Message team or @ one agent")}
-            className="max-h-28 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
+            className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-xs outline-none placeholder:text-muted-foreground"
             onChange={(event) => {
               const value = event.target.value;
               setDraft(value);
@@ -950,7 +947,6 @@ export function TeamChat({
           >
             <SmileIcon className="size-4" />
           </Button>
-          {composerControls}
           {/* While the team works and nothing is typed, Send becomes Stop, like a chat. */}
           {stoppable.length > 0 && draft.trim().length === 0 ? (
             <StopAllButton
@@ -992,16 +988,19 @@ export function TeamChat({
             onSelect={onSelectProject}
             disabled={readOnly}
           />
-          {teamAccess === undefined ? null : (
-            <TeamAccessMenu
-              value={teamAccess.value}
-              memberCount={teamAccess.memberCount}
-              environmentId={teamAccess.environmentId}
-              onChange={teamAccess.onChange}
+          {accessMode === undefined ? null : (
+            <AccessModeMenu
+              scope="team"
+              mode={accessMode.value}
+              selected={accessMode.value}
+              memberCount={members.length}
+              environmentId={environmentId}
+              onChange={accessMode.onChange}
+              onUseTeam={undefined}
               disabled={readOnly}
+              running={(working?.members.length ?? 0) > 0}
             />
           )}
-          {footerControls}
           <p className="min-w-0 truncate px-1 text-4xs text-muted-foreground">
             {mentionTarget.mention
               ? gt("Routing to @{name}", { name: mentionTarget.mention })
