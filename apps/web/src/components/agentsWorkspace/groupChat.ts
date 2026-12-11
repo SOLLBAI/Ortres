@@ -658,7 +658,7 @@ export function inboxTurn(
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
         `Still working on: ${[...working].map(([name, title]) => `@${name}: ${title}`).join(" | ")}`,
         ...teamStatusLines(state, groupId, agentId),
-        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member. If nothing here needs ${target}, call the team_silent tool: then nothing you write reaches the team chat and ${target} will not see it. Do not call it when you ask ${target} something, need a decision, or report a result or blocker; without it your reply is posted to the team chat. Report to ${target} once everyone has replied.`,
+        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member, unless the user asked for several members on it. If nothing here needs ${target}, call the team_silent tool: then nothing you write reaches the team chat and ${target} will not see it. Do not call it when you ask ${target} something, need a decision, or report a result or blocker; without it your reply is posted to the team chat. Report to ${target} once everyone has replied.`,
         queue,
       ]
         .filter((line) => line.length > 0)

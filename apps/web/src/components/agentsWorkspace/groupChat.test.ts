@@ -1668,3 +1668,18 @@ describe("deputy decision modes (#736)", () => {
     );
   });
 });
+
+describe("one task to one member by default", () => {
+  it("tells the manager to give the same work to several members only with a reason", () => {
+    for (const policy of ["decide", "balanced", "ask"] as const) {
+      const rule = deputyInstructions(policy);
+      expect(rule).toContain("Give each piece of work to one member; that is the normal case.");
+      expect(rule).toContain(
+        "only when the user asks for it, or when independent results really help",
+      );
+      expect(rule).toContain(
+        "Never hand the same check to several members to wait for or watch something",
+      );
+    }
+  });
+});
