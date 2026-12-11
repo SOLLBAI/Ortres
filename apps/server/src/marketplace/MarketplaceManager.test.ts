@@ -37,6 +37,7 @@ const withMarketplace = <A, E>(
     const secretsLayer = ServerSecretStore.layer.pipe(Layer.provide(config));
     const marketplaceLayer = MarketplaceManager.layerWithOptions({
       dataDirectory: baseDir,
+      homeDirectory: baseDir,
     }).pipe(Layer.provide(secretsLayer), Layer.provide(AgentProfiles.layer), Layer.provide(config));
     return yield* body(path.join(baseDir, "library")).pipe(
       Effect.provide(Layer.merge(marketplaceLayer, secretsLayer)),
@@ -360,9 +361,17 @@ describe("MarketplaceManager ownership", () => {
         yield* marketplace.install({ ...installInput, itemId: "skill:code-review" });
         yield* marketplace.install({ ...installInput, itemId: "skill:code-review" });
         assert.isTrue(yield* fs.exists(path.join(skillDirectory, "SKILL.md")));
+        const linkedSkill = path.join(
+          path.dirname(libraryPath),
+          ".agents",
+          "skills",
+          "code-review",
+        );
+        assert.isTrue(yield* fs.exists(linkedSkill));
 
         yield* marketplace.uninstall("skill:code-review");
         assert.isFalse(yield* fs.exists(skillDirectory));
+        assert.isFalse(yield* fs.exists(linkedSkill));
       }),
     ),
   );

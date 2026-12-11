@@ -28,6 +28,7 @@ const withMarketplace = <A, E>(
     const config = ServerConfig.layerTest(process.cwd(), baseDir);
     const marketplaceLayer = MarketplaceManager.layerWithOptions({
       dataDirectory: baseDir,
+      homeDirectory: baseDir,
     }).pipe(
       Layer.provide(ServerSecretStore.layer),
       Layer.provide(AgentProfiles.layer),

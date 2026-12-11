@@ -45,6 +45,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import { windowsSystem32Path } from "@ortres/shared/windowsSystem";
 import { findMarketplaceItem, MARKETPLACE_CATALOG } from "./catalog.ts";
+import { syncSkillsToDirectory } from "../agentAssets/SkillLibrary.ts";
 
 const STATE_FILE_NAME = "marketplace-state.json";
 const SKILL_FILE_NAME = "SKILL.md";
@@ -135,7 +136,7 @@ function errorDetail(cause: unknown): string {
 function bounded(value: string): string {
   const trimmed = value.trim();
   return trimmed.length > MAX_HEALTH_MESSAGE
-    ? `${trimmed.slice(0, MAX_HEALTH_MESSAGE - 1)}â€¦`
+    ? `${trimmed.slice(0, MAX_HEALTH_MESSAGE - 1)}Ã¢â‚¬Â¦`
     : trimmed;
 }
 
@@ -363,7 +364,7 @@ async function testIntegration(item: MarketplaceItem, token: string): Promise<In
       const user = stringField(response.body, "user");
       if (team === null && user === null) throw new Error("Slack did not return a workspace.");
       return {
-        accountLabel: [team, user === null ? null : `@${user}`].filter(Boolean).join(" Â· "),
+        accountLabel: [team, user === null ? null : `@${user}`].filter(Boolean).join(" Ã‚Â· "),
         message: "Connected to Slack.",
       };
     }
@@ -474,7 +475,9 @@ function quoteForCmd(argument: string): string {
 }
 
 /**
- * Node refuses to spawn a `.cmd` file without a shell (EINVAL), so on Windows `npx` and `npm` run
+ * Node refuses to spawn a `.cmd` file without a shell (EINVAL), so on Windows 
+px` and 
+pm` run
  * through cmd.exe with a quoted command line.
  */
 export function stdioSpawnCommand(
@@ -727,6 +730,17 @@ const make = (options: ManagerOptions = {}) =>
     const disabledDirectory = NodePath.join(library, ".marketplace-disabled");
     const templatesDirectory = NodePath.join(library, "agent-templates");
     const mcpConfigPath = NodePath.join(library, "mcp.json");
+    // Kilo, OpenCode and Codex read skills from ~/.agents/skills, not the Claude plugin.
+    const agentsSkillsDirectory = NodePath.join(
+      options.homeDirectory ?? NodeOS.homedir(),
+      ".agents",
+      "skills",
+    );
+    const syncAgentSkills = () =>
+      syncSkillsToDirectory({
+        baseDirectory: dataDirectoryOf(options),
+        targetDirectory: agentsSkillsDirectory,
+      });
 
     const fsEffect = <A>(operation: () => Promise<A>) =>
       Effect.tryPromise({
@@ -884,6 +898,7 @@ const make = (options: ManagerOptions = {}) =>
         await NodeFSP.mkdir(NodePath.dirname(targetFile), { recursive: true });
         await NodeFSP.writeFile(targetFile, file.contents, "utf8");
       }
+      await syncAgentSkills();
     };
 
     const setSkillEnabled = async (itemId: string, enabled: boolean): Promise<void> => {
@@ -900,6 +915,7 @@ const make = (options: ManagerOptions = {}) =>
         await NodeFSP.rm(disabled, { recursive: true, force: true });
         await NodeFSP.rename(active, disabled);
       }
+      await syncAgentSkills();
     };
 
     /**
@@ -930,6 +946,7 @@ const make = (options: ManagerOptions = {}) =>
       const slug = slugOf(item.id);
       await NodeFSP.rm(NodePath.join(skillsDirectory, slug), { recursive: true, force: true });
       await NodeFSP.rm(NodePath.join(disabledDirectory, slug), { recursive: true, force: true });
+      await syncAgentSkills();
     };
 
     const writeTemplate = async (item: MarketplaceItem): Promise<void> => {
@@ -1035,6 +1052,7 @@ const make = (options: ManagerOptions = {}) =>
       yield* fsService
         .makeDirectory(library, { recursive: true })
         .pipe(Effect.ignoreCause({ log: true }));
+      yield* fsEffect(() => syncAgentSkills()).pipe(Effect.ignoreCause({ log: true }));
       const ready = yield* Deferred.make<void>();
       const markReady = () => {
         Deferred.doneUnsafe(ready, Exit.void);

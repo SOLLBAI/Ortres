@@ -352,6 +352,35 @@ describe("AgentAssetsScanner.installSkill", () => {
     }),
   );
 
+  it.effect("links a library skill into ~/.agents/skills for every harness", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const skillsDirectory = NodePath.join(project, ".claude");
+      yield* Effect.promise(() => writeSkill(skillsDirectory, "alpha", "Alpha"));
+
+      yield* withScanner(home, dataDirectory, [project], (scanner) =>
+        scanner.installSkill(NodePath.join(skillsDirectory, "skills", "alpha")),
+      );
+      const linked = NodePath.join(home, ".agents", "skills", "alpha");
+      expect((yield* Effect.promise(() => NodeFSP.lstat(linked))).isSymbolicLink()).toBe(true);
+      expect(yield* Effect.promise(() => NodeFSP.realpath(linked))).toBe(
+        NodePath.join(dataDirectory, "library", "skills", "alpha"),
+      );
+
+      yield* withScanner(home, dataDirectory, [project], (scanner) => scanner.removeSkill("alpha"));
+      expect(
+        yield* Effect.promise(() =>
+          NodeFSP.lstat(linked).then(
+            () => true,
+            () => false,
+          ),
+        ),
+      ).toBe(false);
+    }),
+  );
+
   it.effect("installs a project skill that lives on a network share", () =>
     Effect.gen(function* () {
       const home = yield* Effect.promise(() => makeRoot());
