@@ -1072,6 +1072,11 @@ function AgentsWorkspaceLayout({
                     disabled: readOnly,
                     onChange: (patch) => workspace.updateAgent(viewedSession.id, patch),
                   }}
+                  effort={{
+                    value: viewedSession.effort,
+                    disabled: readOnly,
+                    onChange: (effort) => workspace.updateAgent(viewedSession.id, { effort }),
+                  }}
                   onModelChange={(model) =>
                     readOnly
                       ? { changed: false, reason: "busy" }

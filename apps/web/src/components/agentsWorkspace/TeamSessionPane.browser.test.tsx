@@ -1,3 +1,4 @@
+import type { ServerProvider } from "@ortres/contracts";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -27,6 +28,12 @@ vi.mock("~/state/entities", () => ({
   }),
 }));
 vi.mock("~/state/use-orchestration-command", () => ({ useOrchestrationCommand: () => () => {} }));
+
+const providersState = vi.hoisted(() => ({ list: [] as ReadonlyArray<ServerProvider> }));
+vi.mock("~/state/environments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/environments")>()),
+  useEnvironmentProviders: () => new Map([["env", providersState.list]]),
+}));
 vi.mock("../chat/ReadOnlyThreadTimeline", () => ({
   ReadOnlyThreadTimeline: ({ children }: { children: () => ReactNode }) => children(),
 }));
@@ -177,6 +184,7 @@ it("puts the model picker under the Team chat button, not in the header", async 
   const teamChat = page.getByRole("button", { name: "Team chat" });
   const picker = page.getByRole("combobox", { name: "Model" });
   await expect.element(picker).toBeVisible();
+  expect(picker.element().closest("[data-team-session-model-column]")).not.toBeNull();
   const teamChatBottom = teamChat.element().getBoundingClientRect().bottom;
   expect(picker.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(teamChatBottom);
 });
@@ -225,7 +233,80 @@ it("changes the member's access level from its session bar", async () => {
   );
   const chip = screen.getByRole("button", { name: "Permissions: Auto-accept edits" });
   await expect.element(chip).toBeVisible();
+  expect(chip.element().closest("[data-team-session-status-column]")).not.toBeNull();
   await userEvent.click(chip);
   await userEvent.click(page.getByRole("menuitemradio", { name: "Full access" }));
   expect(onChange).toHaveBeenCalledWith({ executionMode: "autonomous", followsTeamAccess: false });
+});
+
+it("changes the member's thinking level next to the model chip", async () => {
+  providersState.list = [
+    {
+      instanceId: "p1",
+      driver: "codex",
+      displayName: "Codex",
+      enabled: true,
+      installed: true,
+      status: "ready",
+      models: [
+        {
+          slug: "sonnet/opus",
+          name: "Opus",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "reasoningEffort",
+                label: "Reasoning effort",
+                type: "select",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "high", label: "High", isDefault: true },
+                ],
+                currentValue: "low",
+              },
+            ],
+          },
+        },
+      ],
+    } as unknown as ServerProvider,
+  ];
+  const onEffortChange = vi.fn();
+  await using _screen = await render(
+    <TeamSessionPane
+      agent={{ ...agent, providerInstanceId: "p1", model: "sonnet/opus" }}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus"]}
+      modelLocked={false}
+      onModelChange={(): AgentModelChange => ({ changed: true })}
+      effort={{ value: "low", disabled: false, onChange: onEffortChange }}
+    />,
+  );
+  const effort = page.getByRole("button", { name: "Reasoning effort: Low" });
+  await expect.element(effort).toBeVisible();
+  expect(effort.element().closest("[data-team-session-model-column]")).not.toBeNull();
+  await userEvent.click(effort);
+  await userEvent.click(page.getByRole("menuitemradio", { name: /High/ }));
+  expect(onEffortChange).toHaveBeenCalledWith("high");
+  providersState.list = [];
+});
+
+it("says when the member's model has no effort levels", async () => {
+  providersState.list = [];
+  await using _screen = await render(
+    <TeamSessionPane
+      agent={agent}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      models={["sonnet/opus"]}
+      modelLocked={false}
+      onModelChange={(): AgentModelChange => ({ changed: true })}
+      effort={{ value: undefined, disabled: false, onChange: () => {} }}
+    />,
+  );
+  await expect.element(page.getByText("No effort levels", { exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: /Reasoning effort/ }).elements()).toHaveLength(0);
 });

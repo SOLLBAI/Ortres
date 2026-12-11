@@ -112,7 +112,7 @@ export function AgentModelControls({
 }
 
 /** The reasoning level as a small gauge button, like the chat session composer's effort chip. */
-function AgentEffortMenu({
+export function AgentEffortMenu({
   descriptor,
   value,
   disabled,
