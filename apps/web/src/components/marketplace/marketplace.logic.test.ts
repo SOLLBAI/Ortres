@@ -15,6 +15,7 @@ import {
   hasValidScopeSelection,
   installedScopeLabel,
   marketplaceAgentOptions,
+  marketplaceEnvironmentItems,
   marketplaceProjectOptions,
   marketplaceReach,
   missingAgentTemplateDependencies,
@@ -188,6 +189,28 @@ describe("install dialog state", () => {
     expect([...second].sort()).toEqual(["a", "b"]);
     expect([...withItemBusy(second, "a", false)]).toEqual(["b"]);
     expect(withItemBusy(second, "a", true)).toBe(second);
+  });
+});
+
+describe("marketplaceEnvironmentItems", () => {
+  const environmentId = EnvironmentId.make("75b101f7-9c37-4319-843b-1c2d3e4f5a6b");
+
+  it("labels the picker with the environment name instead of its id", () => {
+    expect(
+      marketplaceEnvironmentItems([{ environmentId, label: "DESKTOP-KC26JPQ", isPrimary: false }]),
+    ).toEqual([{ value: environmentId, label: "DESKTOP-KC26JPQ" }]);
+  });
+
+  it("names the primary machine This device when its stored label is generic", () => {
+    expect(
+      marketplaceEnvironmentItems([{ environmentId, label: "local", isPrimary: true }])[0]?.label,
+    ).toBe("This device");
+  });
+
+  it("falls back to the environment id only when no name exists", () => {
+    expect(
+      marketplaceEnvironmentItems([{ environmentId, label: "", isPrimary: false }])[0]?.label,
+    ).toBe(environmentId);
   });
 });
 
