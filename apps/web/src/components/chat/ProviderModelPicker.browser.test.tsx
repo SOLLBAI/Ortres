@@ -393,3 +393,54 @@ it("keeps the touch keyboard down while choosing a provider", async () => {
   await expect.element(page.getByRole("option", { name: /Claude model/ })).toBeVisible();
   await expect.element(search).not.toHaveFocus();
 });
+
+it("opens wide and tall enough for long names and more rows", async () => {
+  const instanceId = ProviderInstanceId.make("long-names");
+  const models = Array.from({ length: 12 }, (_, index) => ({
+    slug: `model-${index}`,
+    name: `Claude Opus 4.5 Long Name ${index}`,
+    isCustom: false,
+    capabilities: {},
+  }));
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Long names",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models,
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  await page.viewport(1024, 800);
+  try {
+    await using screen = await render(
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model="model-0"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={new Map(entries.map((entry) => [entry.instanceId, entry.models]))}
+        onInstanceModelChange={() => {}}
+      />,
+    );
+
+    await screen.getByRole("button", { name: /Claude Opus 4\.5 Long Name 0/ }).click();
+    await vi.waitFor(() => {
+      const content = document.querySelector<HTMLElement>("[data-model-picker-content]");
+      expect(content).not.toBeNull();
+      const { width, height } = content!.getBoundingClientRect();
+      expect(width).toBeGreaterThanOrEqual(470);
+      expect(height).toBeGreaterThanOrEqual(380);
+    });
+  } finally {
+    await page.viewport(414, 896);
+  }
+});
