@@ -250,12 +250,64 @@ describe("member names", () => {
 
   it("keeps two quick adds from landing on one name in buildMembersForTeam", () => {
     const entries = [harness("Kilo Code 4", 0), harness("Kilo Code 4", 1)];
-    const built = buildMembersForTeam(
-      entries,
-      [],
-      null,
-      ["Kilo Code 1", "Kilo Code 2", "Kilo Code 3"],
-    );
+    const built = buildMembersForTeam(entries, [], null, [
+      "Kilo Code 1",
+      "Kilo Code 2",
+      "Kilo Code 3",
+    ]);
     expect(built.map((agent) => agent.name)).toEqual(["Kilo Code 4", "Kilo Code 4 2"]);
+  });
+});
+
+describe("members added to an existing team", () => {
+  it("are placed in the column after the manager, below the members already there", () => {
+    const manager = { ...createAgent({ name: "Lead" }), x: 80, y: 60, groupId: "team" };
+    const first = {
+      ...createAgent({ name: "First" }),
+      x: 380,
+      y: 60,
+      groupId: "team",
+      parentId: manager.id,
+    };
+    const added = buildMembersForTeam(
+      [1, 2, 3].map((index) => ({
+        key: `new-${index}`,
+        kind: "harness" as const,
+        name: `New ${index}`,
+        providerInstanceId: "kilo",
+        providerLabel: "Kilo Code",
+        model: "model",
+        color: "#000000",
+      })),
+      [manager, first],
+      manager.id,
+    );
+    expect(added.map((agent) => [agent.x, agent.y])).toEqual([
+      [380, 230],
+      [380, 400],
+      [380, 570],
+    ]);
+    expect(new Set(added.map((agent) => agent.parentId))).toEqual(new Set([manager.id]));
+  });
+
+  it("start next to a manager that has no members yet, never at the canvas origin", () => {
+    const manager = { ...createAgent({ name: "Lead" }), x: 80, y: 500, groupId: "team" };
+    const added = buildMembersForTeam(
+      [1, 2].map((index) => ({
+        key: `new-${index}`,
+        kind: "harness" as const,
+        name: `New ${index}`,
+        providerInstanceId: "kilo",
+        providerLabel: "Kilo Code",
+        model: "model",
+        color: "#000000",
+      })),
+      [manager],
+      manager.id,
+    );
+    expect(added.map((agent) => [agent.x, agent.y])).toEqual([
+      [380, 500],
+      [380, 670],
+    ]);
   });
 });
