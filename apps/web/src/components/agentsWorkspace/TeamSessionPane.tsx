@@ -1,7 +1,14 @@
+import { MemberAccessControl } from "./MemberAccessControl";
+import type { ExecutionMode } from "./executionMode";
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import { threadKey } from "@ortres/client-runtime/state/entities";
 import { shouldShowLoadEarlierControl } from "@ortres/client-runtime/state/threads";
-import type { EnvironmentId, ThreadId } from "@ortres/contracts";
+import type {
+  EnvironmentId,
+  ProviderInstanceId,
+  ServerProvider,
+  ThreadId,
+} from "@ortres/contracts";
 import { formatModelSlugName } from "@ortres/shared/model";
 import { T, useGT } from "gt-react";
 import {
@@ -17,7 +24,9 @@ import { useState } from "react";
 import { useThreadHistory, useThreadProjection } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { deriveProviderInstanceEntries } from "~/providerInstances";
 import type { MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemDetail, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -25,11 +34,11 @@ import type { AgentModelChange } from "./agentModelLock";
 import { modelOptionTriggerLabel } from "./agentModelLabels";
 import type { AgentModelOption } from "./agentForm";
 import { MemberRequests } from "./MemberRequests";
-import { AccessModeMenu } from "./AccessModeMenu";
-import { ModelPicker } from "./ModelPicker";
 import { pastSessionsNewestFirst } from "./retiredSessions";
-import type { AgentStatus, ExecutionMode, WorkspacePastSession } from "./types";
+import type { AgentStatus, WorkspaceAgent, WorkspaceGroup, WorkspacePastSession } from "./types";
 import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
+import { AgentEffortMenu } from "./AgentRunControls";
+import { reasoningEffortDescriptor } from "./agentEffort";
 
 /**
  * The picker's friendly label for a stored slug. The catalog carries the model's real name
@@ -77,13 +86,16 @@ export function TeamSessionPane({
   cwd,
   onBack,
   running,
-  models,
+  providers,
   modelLocked,
   onModelChange,
   backup,
-  accessMode,
+  access,
+  effort,
 }: {
   agent: {
+    /** The provider instance it runs on, for the model chip's icon. */
+    readonly providerInstanceId?: string | undefined;
     readonly name: string;
     readonly role: string;
     readonly color: string;
@@ -102,23 +114,33 @@ export function TeamSessionPane({
   onBack: () => void;
   /** Set while the member is working; `stopping` once Stop was pressed. */
   running?: { readonly stopping: boolean; readonly onStop: () => void } | undefined;
-  /** The models of the member's current provider; the provider itself is read-only here. */
-  models: ReadonlyArray<AgentModelOption | string>;
+  /** Provider instances and their models, for the shared chat picker. */
+  providers: ReadonlyArray<ServerProvider>;
   /** Set while the member works or has a queued/running task, so its model cannot change. */
   modelLocked: boolean;
   onModelChange: (model: string) => AgentModelChange;
   /** The backup model it runs on now, and its own model to return to after this request. */
   backup?: { readonly model: string; readonly original: string } | undefined;
-  /** This member's access mode row, under Model; it changes only this member. */
-  accessMode?: {
-    readonly value: ExecutionMode;
-    readonly selected: ExecutionMode | "team";
-    readonly teamMode: ExecutionMode;
-    readonly onChange: (mode: ExecutionMode) => void;
-    readonly onUseTeam: () => void;
-    readonly disabled: boolean;
-    readonly running: boolean;
-  };
+  /** The member's access level, changed here like in its settings; applies from its next turn. */
+  access?:
+    | {
+        readonly agent: Pick<WorkspaceAgent, "executionMode" | "followsTeamAccess">;
+        readonly group: Pick<WorkspaceGroup, "defaultExecutionMode"> | null;
+        readonly disabled: boolean;
+        readonly onChange: (patch: {
+          executionMode: ExecutionMode;
+          followsTeamAccess: boolean;
+        }) => void;
+      }
+    | undefined;
+  /** The member's thinking level, changed here like the model; applies from its next turn. */
+  effort?:
+    | {
+        readonly value: string | undefined;
+        readonly disabled: boolean;
+        readonly onChange: (effort: string) => void;
+      }
+    | undefined;
 }) {
   const gt = useGT();
   const [refused, setRefused] = useState(false);
@@ -162,66 +184,102 @@ export function TeamSessionPane({
     if (modelLocked) return;
     setRefused(!onModelChange(model).changed);
   };
-  // Under the read-only bar, like a composer's toolbar: the session's state, its model, access.
-  const modelBar = (
-    <div className="flex min-w-0 flex-wrap items-start gap-2">
-      <StatusPill status={agent.status} />
-      {agent.providerLabel === "" ? null : (
-        <span className="max-w-32 truncate text-4xs text-muted-foreground">
-          {agent.providerLabel}
-        </span>
-      )}
-      {backup === undefined ? null : (
-        <span
-          aria-label={gt(
-            "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
-            { backup: backup.model, original: backup.original },
-          )}
-          className="max-w-56 truncate rounded bg-warning/15 px-1.5 py-0.5 text-4xs font-medium text-warning"
-        >
-          <T>Backup</T> · {backup.model}
-        </span>
-      )}
-      {modelLocked || refused ? (
-        <span className="min-w-0 flex-1 truncate text-4xs text-muted-foreground">
-          <T>Model can only be changed while this agent is idle.</T>
-        </span>
-      ) : null}
-      <div className="ms-auto flex min-w-0 flex-col items-end gap-1">
-        <div className="flex w-full min-w-0 items-center justify-end gap-2">
-          <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
-            <T>Model</T>
+  // The same picker as the chat composer; the member's provider stays read-only here.
+  const instanceEntries = deriveProviderInstanceEntries(providers);
+  const modelOptionsByInstance = new Map(
+    instanceEntries.map((entry) => [entry.instanceId, entry.models]),
+  );
+  const activeInstanceId = (agent.providerInstanceId ??
+    instanceEntries[0]?.instanceId ??
+    "") as ProviderInstanceId;
+  const activeEntry =
+    instanceEntries.find((entry) => entry.instanceId === activeInstanceId) ?? null;
+  // The model's own effort levels, beside its chip.
+  const effortDescriptor = reasoningEffortDescriptor(
+    providers,
+    agent.providerInstanceId ?? "",
+    agent.model,
+  );
+  const effortValue =
+    effort?.value ||
+    effortDescriptor?.currentValue ||
+    effortDescriptor?.options.find((option) => option.isDefault)?.id ||
+    "";
+  const effortControl =
+    effort === undefined ? null : effortDescriptor === null ? (
+      <span className="shrink-0 whitespace-nowrap rounded-full border border-border/70 px-2 py-1 text-3xs text-muted-foreground">
+        <T>No effort levels</T>
+      </span>
+    ) : (
+      <AgentEffortMenu
+        descriptor={effortDescriptor}
+        value={effortValue}
+        disabled={effort.disabled}
+        onChange={effort.onChange}
+      />
+    );
+  // Inside the read-only box: the member's status, and why the model cannot change now.
+  const statusRow = (
+    <div data-team-session-status-column className="flex min-w-0 flex-col items-start gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <StatusPill status={agent.status} />
+        {backup === undefined ? null : (
+          <span
+            aria-label={gt(
+              "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
+              { backup: backup.model, original: backup.original },
+            )}
+            className="max-w-56 truncate rounded bg-warning/15 px-1.5 py-0.5 text-4xs font-medium text-warning"
+          >
+            <T>Backup</T> · {backup.model}
           </span>
-          <div className="w-56 max-w-full">
-            <ModelPicker
-              models={models}
-              value={agent.model}
-              disabled={modelLocked}
-              formatLabel={(slug) => sessionModelLabel(models, slug)}
-              onChange={changeModel}
-              ariaLabel={gt("Model")}
-            />
-          </div>
-        </div>
-        {accessMode === undefined ? null : (
-          <div className="flex w-full min-w-0 items-center justify-end gap-2">
-            <span className="text-4xs font-medium uppercase tracking-widest text-muted-foreground">
-              <T>Access</T>
-            </span>
-            <AccessModeMenu
-              scope="member"
-              mode={accessMode.value}
-              selected={accessMode.selected}
-              teamMode={accessMode.teamMode}
-              memberName={agent.name}
+        )}
+        {modelLocked || refused ? (
+          <span className="min-w-0 truncate text-4xs text-muted-foreground">
+            <T>Model can only be changed while this agent is idle.</T>
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+  // Below the box, like the bar under the chat composer: access, model and thinking.
+  const modelBar = (
+    <div className="flex min-w-0 items-center justify-between gap-2 px-1 pt-1.5">
+      <div data-team-session-access-column className="min-w-0">
+        {access === undefined ? null : (
+          <div>
+            <MemberAccessControl
+              agent={access.agent}
+              group={access.group}
               environmentId={environmentId}
-              onChange={accessMode.onChange}
-              onUseTeam={accessMode.onUseTeam}
-              disabled={accessMode.disabled || past !== null}
-              running={accessMode.running}
+              disabled={access.disabled}
+              onChange={access.onChange}
             />
           </div>
         )}
+      </div>
+      <div data-team-session-model-column className="flex min-w-0 shrink-0 items-center gap-1.5">
+        <div className="min-w-0">
+          <ProviderModelPicker
+            environmentId={environmentId as EnvironmentId}
+            activeInstanceId={activeInstanceId}
+            model={agent.model}
+            lockedProvider={activeEntry?.driverKind ?? null}
+            instanceEntries={instanceEntries}
+            modelOptionsByInstance={modelOptionsByInstance}
+            size="sm"
+            isComposerOwned
+            disabled={modelLocked}
+            triggerClassName="max-w-64 min-w-0"
+            triggerLabel={sessionModelLabel(activeEntry?.models ?? [], agent.model)}
+            triggerAriaLabel={gt("Model")}
+            onInstanceModelChange={(instanceId, model) => {
+              if (instanceId !== activeInstanceId) return;
+              changeModel(model);
+            }}
+          />
+        </div>
+        {effortControl}
       </div>
     </div>
   );
@@ -284,7 +342,10 @@ export function TeamSessionPane({
           <p className="flex-1 py-6 text-center text-xs text-muted-foreground">
             <T>Loading the session…</T>
           </p>
-          <div className="shrink-0 border-t border-border px-3 py-2">{modelBar}</div>
+          <div className="shrink-0 border-t border-border px-3 py-2">
+            {statusRow}
+            {modelBar}
+          </div>
         </>
       ) : (
         // `data-chat-canvas` gives the timeline the gutters it has in a thread's own chat.
@@ -354,8 +415,9 @@ export function TeamSessionPane({
                         <T>Team chat</T>
                       </Button>
                     </div>
-                    {modelBar}
+                    {statusRow}
                   </div>
+                  <div className="chat-content-lane">{modelBar}</div>
                 </div>
               )
             }
