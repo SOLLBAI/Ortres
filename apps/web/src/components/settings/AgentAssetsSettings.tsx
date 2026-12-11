@@ -17,6 +17,7 @@ import { useProjects } from "../../state/entities";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
+import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -45,11 +46,11 @@ function AssetPath({ children }: { children: string }) {
 
 /** The app library is shared across harnesses; project assets only apply inside that project. */
 function OriginBadge({ origin, source }: { origin: string | undefined; source: string }) {
-  return origin === "project" ? (
+  return origin === "project" || origin === "harness" ? (
     <Badge variant="outline">{source}</Badge>
   ) : (
     <Badge variant="secondary">
-      <T>Shared · app library</T>
+      <T>Shared Â· app library</T>
     </Badge>
   );
 }
@@ -71,7 +72,7 @@ function SkillRow({
   onUpdate: (skill: AgentAssetSkill) => void;
   onRemove: (skill: AgentAssetSkill) => void;
 }) {
-  const isLibrary = skill.origin !== "project";
+  const isLibrary = skill.origin !== "project" && skill.origin !== "harness";
   return (
     <div className="flex items-start gap-3 px-3 py-2.5 sm:px-4">
       <AssetIcon>
@@ -115,8 +116,22 @@ function SkillRow({
   );
 }
 
-function McpRow({ server }: { server: AgentAssetMcpServer }) {
+function McpRow({
+  server,
+  busy,
+  canChange,
+  onToggleEnabled,
+  onRemove,
+}: {
+  server: AgentAssetMcpServer;
+  busy: boolean;
+  canChange: boolean;
+  onToggleEnabled: (server: AgentAssetMcpServer, enabled: boolean) => void;
+  onRemove: (server: AgentAssetMcpServer) => void;
+}) {
+  const gt = useGT();
   const detail = server.url ?? server.command ?? server.transport;
+  const isLibrary = server.origin !== "project";
   return (
     <div className="flex items-start gap-3 px-3 py-2.5 sm:px-4">
       <AssetIcon>
@@ -137,6 +152,30 @@ function McpRow({ server }: { server: AgentAssetMcpServer }) {
         )}
         <AssetPath>{server.path}</AssetPath>
       </div>
+      {isLibrary && canChange ? (
+        <div className="flex shrink-0 items-center gap-1">
+          {busy ? <Spinner className="size-3.5" /> : null}
+          <Switch
+            checked={!server.disabled}
+            disabled={busy}
+            aria-label={
+              server.disabled
+                ? gt("Enable {name}", { name: server.name })
+                : gt("Disable {name}", { name: server.name })
+            }
+            onCheckedChange={(checked) => onToggleEnabled(server, checked)}
+          />
+          <Button
+            size="xs"
+            variant="ghost-destructive"
+            disabled={busy}
+            onClick={() => onRemove(server)}
+          >
+            <Trash2Icon className="mx-1 size-3" />
+            <T>Remove</T>
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -207,6 +246,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
     serverEnvironment.installAgentSkill.permissionAtom(environmentId),
   );
   const [busySkill, setBusySkill] = useState<string | null>(null);
+  const [busyMcpServer, setBusyMcpServer] = useState<string | null>(null);
   const api = readLocalApi();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the scan reads the app library from the environment disk
@@ -251,7 +291,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
   // A project skill already copied into the library cannot be imported again without replacing it.
   const librarySkillKeys = new Set(
     (result?.skills ?? [])
-      .filter((skill) => skill.origin !== "project")
+      .filter((skill) => skill.origin !== "project" && skill.origin !== "harness")
       .flatMap((skill) => [skill.slug.toLowerCase(), skill.name.toLowerCase()]),
   );
   const alreadyInLibrary = (skill: AgentAssetSkill) =>
@@ -340,11 +380,65 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
     });
   };
 
+  const removeMcpServer = async (server: AgentAssetMcpServer) => {
+    if (environmentId === null) return;
+    setBusyMcpServer(server.name);
+    const response = await runAtomCommand(
+      registry,
+      serverEnvironment.removeAgentMcpServer,
+      { environmentId, input: { name: server.name, projectRoots } },
+      { label: "remove agent MCP server", reportFailure: false, reportDefect: true },
+    );
+    setBusyMcpServer(null);
+    if (response._tag === "Success") {
+      setScan({ status: "done", result: response.value });
+      toastManager.add({
+        type: "success",
+        title: gt("Removed {name}", { name: server.name }),
+      });
+      return;
+    }
+    const error = squashAtomCommandFailure(response);
+    const message = error instanceof Error ? error.message : "";
+    toastManager.add({
+      type: "error",
+      title: gt("Could not remove MCP server"),
+      description: message.includes("Unknown request tag")
+        ? m(RESTART_REQUIRED_MESSAGE)
+        : message || gt("The removal failed."),
+    });
+  };
+
+  const setMcpServerEnabled = async (server: AgentAssetMcpServer, enabled: boolean) => {
+    if (environmentId === null) return;
+    setBusyMcpServer(server.name);
+    const response = await runAtomCommand(
+      registry,
+      serverEnvironment.setAgentMcpServerEnabled,
+      { environmentId, input: { name: server.name, enabled, projectRoots } },
+      { label: "set agent MCP server enabled", reportFailure: false, reportDefect: true },
+    );
+    setBusyMcpServer(null);
+    if (response._tag === "Success") {
+      setScan({ status: "done", result: response.value });
+      return;
+    }
+    const error = squashAtomCommandFailure(response);
+    const message = error instanceof Error ? error.message : "";
+    toastManager.add({
+      type: "error",
+      title: gt("Could not update MCP server"),
+      description: message.includes("Unknown request tag")
+        ? m(RESTART_REQUIRED_MESSAGE)
+        : message || gt("The update failed."),
+    });
+  };
+
   return (
     <>
       <SettingsSection id="skills" title={gt("Skills")}>
         {scanning ? (
-          <ScanningRow label={gt("Loading skills…")} />
+          <ScanningRow label={gt("Loading skillsâ€¦")} />
         ) : result === null ? null : result.skills.length === 0 ? (
           <EmptyLibrary
             icon={<PuzzleIcon aria-hidden className="size-4" />}
@@ -363,7 +457,9 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
               onUpdate={(selected) => void updateSkill(selected)}
               onRemove={(selected) => void removeSkill(selected)}
               action={
-                canInstall && skill.origin === "project" && !alreadyInLibrary(skill) ? (
+                canInstall &&
+                (skill.origin === "project" || skill.origin === "harness") &&
+                !alreadyInLibrary(skill) ? (
                   <Button
                     size="xs"
                     variant="outline"
@@ -386,7 +482,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
 
       <SettingsSection id="mcp" title={gt("MCP servers")}>
         {scanning ? (
-          <ScanningRow label={gt("Loading MCP servers…")} />
+          <ScanningRow label={gt("Loading MCP serversâ€¦")} />
         ) : result === null ? null : result.mcpServers.length === 0 ? (
           <EmptyLibrary
             icon={<ServerIcon aria-hidden className="size-4" />}
@@ -398,7 +494,14 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
           />
         ) : (
           result.mcpServers.map((server) => (
-            <McpRow key={`${server.path}:${server.name}`} server={server} />
+            <McpRow
+              key={`${server.path}:${server.name}`}
+              server={server}
+              busy={busyMcpServer === server.name}
+              canChange={canInstall}
+              onToggleEnabled={(selected, enabled) => void setMcpServerEnabled(selected, enabled)}
+              onRemove={(selected) => void removeMcpServer(selected)}
+            />
           ))
         )}
       </SettingsSection>

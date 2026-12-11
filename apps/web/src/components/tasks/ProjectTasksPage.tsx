@@ -5,7 +5,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@ortres/client-runtime/state/runtime";
-import type { Task, TaskPhase, TaskPriority, TaskStatus } from "@ortres/contracts";
+import type { Task, TaskPhase, TaskPriority, TaskStatus, TaskUpdateKind } from "@ortres/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ChevronRightIcon,
@@ -18,9 +18,10 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 
+import { requestConfirmDialog } from "~/confirmDialog";
 import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { useProjects } from "~/state/entities";
@@ -49,6 +50,8 @@ import {
   isClosedTaskStatus,
   OPEN_TASK_STATUSES,
   taskBoardCounts,
+  taskDetailPatch,
+  type TaskEditValues,
   taskStatusChange,
   USER_SETTABLE_TASK_STATUSES,
 } from "./ProjectTasksPage.logic";
@@ -98,6 +101,28 @@ const PHASES: ReadonlyArray<TaskPhase> = [
   "unscheduled",
 ];
 
+const PHASE_LABELS: Readonly<Record<TaskPhase, string>> = {
+  planning: msg("Planning"),
+  implementation: msg("Implementation"),
+  testing: msg("Testing"),
+  review: msg("Review"),
+  completion: msg("Completion"),
+  unscheduled: msg("Unscheduled"),
+};
+
+const UPDATE_KIND_LABELS: Readonly<Record<TaskUpdateKind, string>> = {
+  created: msg("Created"),
+  status: msg("Status"),
+  assignment: msg("Assignment"),
+  progress: msg("Progress"),
+  note: msg("Note"),
+  artifact: msg("Artifact"),
+  blocker: msg("Blocker"),
+};
+
+const priorityLabelOf = (priority: TaskPriority): string =>
+  PRIORITIES.find((entry) => entry.value === priority)?.label ?? msg("Medium");
+
 interface Project {
   readonly id: string;
   readonly environmentId: string;
@@ -118,6 +143,8 @@ function TaskCard({
   selected: boolean;
   onClick: () => void;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   return (
     <button
       type="button"
@@ -139,8 +166,14 @@ function TaskCard({
         </p>
       ) : null}
       <div className="mt-2 flex items-center gap-2 text-3xs text-muted-foreground">
-        <span className="capitalize">{task.phase.replace("_", " ")}</span>
-        {task.dependencies.length > 0 ? <span>{task.dependencies.length} deps</span> : null}
+        <span>{messages(PHASE_LABELS[task.phase])}</span>
+        {task.dependencies.length > 0 ? (
+          <span>
+            {gt("{count, plural, one {{count} dep} other {{count} deps}}", {
+              count: task.dependencies.length,
+            })}
+          </span>
+        ) : null}
         <span className="ml-auto">{task.progress ?? 0}%</span>
       </div>
       <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
@@ -225,24 +258,24 @@ function CreateTaskDialog({
               onValueChange={(value) => value && setPriority(value as TaskPriority)}
             >
               <SelectTrigger>
-                <SelectValue>{priority}</SelectValue>
+                <SelectValue>{messages(priorityLabelOf(priority))}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {PRIORITIES.map((entry) => (
                   <SelectItem key={entry.value} value={entry.value}>
-                    {entry.label}
+                    {messages(entry.label)}
                   </SelectItem>
                 ))}
               </SelectPopup>
             </Select>
             <Select value={phase} onValueChange={(value) => value && setPhase(value as TaskPhase)}>
               <SelectTrigger>
-                <SelectValue>{phase}</SelectValue>
+                <SelectValue>{messages(PHASE_LABELS[phase])}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {PHASES.map((entry) => (
                   <SelectItem key={entry} value={entry}>
-                    {entry.replace("_", " ")}
+                    {messages(PHASE_LABELS[entry])}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -258,7 +291,7 @@ function CreateTaskDialog({
               onValueChange={(value) => value && setStatus(value as TaskStatus)}
             >
               <SelectTrigger>
-                <SelectValue>{status}</SelectValue>
+                <SelectValue>{messages(STATUS_DISPLAY[status].label)}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {COLUMNS.map((column) => (
@@ -310,13 +343,7 @@ function EditTaskDialog({
   canOperate: boolean;
   onClose: () => void;
   onSave: (
-    input: {
-      title: string;
-      description: string;
-      priority: TaskPriority;
-      phase: TaskPhase;
-      assignedAgent: string | null;
-    },
+    patch: Partial<TaskEditValues>,
     statusChange: ReturnType<typeof taskStatusChange>,
   ) => void;
   onConfirm: () => void;
@@ -324,6 +351,15 @@ function EditTaskDialog({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useLocale();
+  const [initial] = useState(() => ({
+    title: task.title.trim(),
+    description: task.description.trim(),
+    priority: task.priority,
+    phase: task.phase,
+    assignedAgent: task.assignedAgent ?? null,
+    status: task.status,
+  }));
   const [title, setTitle] = useState(task.title);
   const [description, setDescription] = useState(task.description);
   const [priority, setPriority] = useState<TaskPriority>(task.priority);
@@ -333,21 +369,21 @@ function EditTaskDialog({
   const [blockedReason, setBlockedReason] = useState(task.blockedReason ?? "");
 
   const trimmedTitle = title.trim();
-  const statusChanged = status !== task.status;
+  const statusChanged = status !== initial.status;
   const needsReason = statusChanged && status === "blocked" && blockedReason.trim().length === 0;
   const canSave = canOperate && !busy && trimmedTitle.length > 0 && !needsReason;
 
   const save = () => {
     if (!canSave) return;
     onSave(
-      {
+      taskDetailPatch(initial, {
         title: trimmedTitle,
         description: description.trim(),
         priority,
         phase,
         assignedAgent: agent.trim().length === 0 ? null : agent.trim(),
-      },
-      taskStatusChange(task.status, status, blockedReason),
+      }),
+      taskStatusChange(initial.status, status, blockedReason),
     );
   };
 
@@ -381,24 +417,24 @@ function EditTaskDialog({
               onValueChange={(value) => value && setPriority(value as TaskPriority)}
             >
               <SelectTrigger>
-                <SelectValue>{priority}</SelectValue>
+                <SelectValue>{messages(priorityLabelOf(priority))}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {PRIORITIES.map((entry) => (
                   <SelectItem key={entry.value} value={entry.value}>
-                    {entry.label}
+                    {messages(entry.label)}
                   </SelectItem>
                 ))}
               </SelectPopup>
             </Select>
             <Select value={phase} onValueChange={(value) => value && setPhase(value as TaskPhase)}>
               <SelectTrigger>
-                <SelectValue>{phase}</SelectValue>
+                <SelectValue>{messages(PHASE_LABELS[phase])}</SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 {PHASES.map((entry) => (
                   <SelectItem key={entry} value={entry}>
-                    {entry.replace("_", " ")}
+                    {messages(PHASE_LABELS[entry])}
                   </SelectItem>
                 ))}
               </SelectPopup>
@@ -463,7 +499,8 @@ function EditTaskDialog({
                     >
                       <p className="text-foreground/80">{update.message}</p>
                       <p className="text-muted-foreground">
-                        {update.kind} · {new Date(update.at).toLocaleString()}
+                        {messages(UPDATE_KIND_LABELS[update.kind])} Â·{" "}
+                        {new Date(update.at).toLocaleString(locale)}
                       </p>
                     </div>
                   ))}
@@ -619,37 +656,38 @@ function ProjectTasksContent({
   };
 
   const saveEdit = async (
-    input: {
-      title: string;
-      description: string;
-      priority: TaskPriority;
-      phase: TaskPhase;
-      assignedAgent: string | null;
-    },
+    patch: Partial<TaskEditValues>,
     statusChange: ReturnType<typeof taskStatusChange>,
   ) => {
     if (editing === null) return;
+    const hasDetailChanges = Object.keys(patch).length > 0;
+    if (!hasDetailChanges && statusChange === null) {
+      onEditingChange(null);
+      return;
+    }
     setBusy(true);
-    const updated = await updateTask({
-      environmentId: project.environmentId as never,
-      input: {
-        id: editing.id,
-        title: input.title,
-        description: input.description,
-        priority: input.priority,
-        phase: input.phase,
-        assignedAgent: input.assignedAgent,
-      },
-    });
+    const updated = hasDetailChanges
+      ? await updateTask({
+          environmentId: project.environmentId as never,
+          input: { id: editing.id, ...patch },
+        })
+      : null;
+    if (updated !== null && updated._tag !== "Success") {
+      setBusy(false);
+      commandSucceeded(updated, gt("Could not save task"));
+      return;
+    }
     const result =
-      updated._tag === "Success" && statusChange !== null
+      statusChange !== null
         ? await setTaskStatus({
             environmentId: project.environmentId as never,
             input: { id: editing.id, ...statusChange },
           })
         : updated;
     setBusy(false);
-    if (commandSucceeded(result, gt("Could not save task"))) onEditingChange(null);
+    if (result !== null && commandSucceeded(result, gt("Could not save task"))) {
+      onEditingChange(null);
+    }
   };
 
   const reopen = async (id: Task["id"]) => {
@@ -664,6 +702,9 @@ function ProjectTasksContent({
 
   const removeTask = async () => {
     if (editing === null) return;
+    const message = `${gt('Delete "{title}"?', { title: editing.title })}\n${gt("This cannot be undone.")}`;
+    const confirmed = (await requestConfirmDialog(message, { variant: "destructive" })) ?? false;
+    if (!confirmed) return;
     setBusy(true);
     const result = await deleteTask({
       environmentId: project.environmentId as never,

@@ -18,6 +18,7 @@ import {
   AGENT_PROFILE_DESCRIPTION_MAX_LENGTH,
   AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
   AGENT_PROFILE_NAME_MAX_LENGTH,
+  effectiveMarketplaceScope,
   MarketplaceError,
   type MarketplaceInstallInput,
   type MarketplaceInstallation,
@@ -44,6 +45,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import { windowsSystem32Path } from "@ortres/shared/windowsSystem";
 import { findMarketplaceItem, MARKETPLACE_CATALOG } from "./catalog.ts";
+import { syncSkillsToDirectory } from "../agentAssets/SkillLibrary.ts";
 
 const STATE_FILE_NAME = "marketplace-state.json";
 const SKILL_FILE_NAME = "SKILL.md";
@@ -88,11 +90,13 @@ const EMPTY_STATE: MarketplaceState = { version: 1, installations: {} };
 function dataDirectoryOf(options: ManagerOptions): string {
   const configured = options.dataDirectory?.trim();
   if (configured !== undefined && configured !== "") return configured;
-  // An empty T3CODE_HOME is a server started without one: fall back, never use a cwd-relative path.
-  const fromEnv = process.env.T3CODE_HOME?.trim();
-  return fromEnv !== undefined && fromEnv !== ""
-    ? fromEnv
-    : NodePath.join(options.homeDirectory ?? NodeOS.homedir(), ".t3");
+  // An empty ORTRES_HOME is a server started without one: fall back, never use a cwd-relative path.
+  const fromEnv = process.env.ORTRES_HOME?.trim();
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  const legacyHome = process.env.ORTRES_LEGACY_HOME?.trim();
+  return legacyHome !== undefined && legacyHome !== ""
+    ? legacyHome
+    : NodePath.join(options.homeDirectory ?? NodeOS.homedir(), ".ortres");
 }
 
 function libraryDirectoryOf(options: ManagerOptions): string {
@@ -132,7 +136,7 @@ function errorDetail(cause: unknown): string {
 function bounded(value: string): string {
   const trimmed = value.trim();
   return trimmed.length > MAX_HEALTH_MESSAGE
-    ? `${trimmed.slice(0, MAX_HEALTH_MESSAGE - 1)}…`
+    ? `${trimmed.slice(0, MAX_HEALTH_MESSAGE - 1)}Ã¢â‚¬Â¦`
     : trimmed;
 }
 
@@ -190,11 +194,6 @@ async function readJsonFile(path: string): Promise<JsonFileRead> {
   } catch (cause) {
     return { kind: "invalid", reason: errorDetail(cause) };
   }
-}
-
-async function readJson(path: string): Promise<unknown> {
-  const result = await readJsonFile(path);
-  return result.kind === "ok" ? result.value : null;
 }
 
 async function pathExists(path: string): Promise<boolean> {
@@ -331,7 +330,7 @@ async function testIntegration(item: MarketplaceItem, token: string): Promise<In
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${token}`,
-          "User-Agent": "Nexus-Marketplace",
+          "User-Agent": "Ortres-Marketplace",
           "X-GitHub-Api-Version": "2022-11-28",
         },
       });
@@ -365,7 +364,7 @@ async function testIntegration(item: MarketplaceItem, token: string): Promise<In
       const user = stringField(response.body, "user");
       if (team === null && user === null) throw new Error("Slack did not return a workspace.");
       return {
-        accountLabel: [team, user === null ? null : `@${user}`].filter(Boolean).join(" · "),
+        accountLabel: [team, user === null ? null : `@${user}`].filter(Boolean).join(" Ã‚Â· "),
         message: "Connected to Slack.",
       };
     }
@@ -476,7 +475,9 @@ function quoteForCmd(argument: string): string {
 }
 
 /**
- * Node refuses to spawn a `.cmd` file without a shell (EINVAL), so on Windows `npx` and `npm` run
+ * Node refuses to spawn a `.cmd` file without a shell (EINVAL), so on Windows 
+px` and 
+pm` run
  * through cmd.exe with a quoted command line.
  */
 export function stdioSpawnCommand(
@@ -587,7 +588,7 @@ async function runStdioHandshake(
       params: {
         protocolVersion: "2024-11-05",
         capabilities: {},
-        clientInfo: { name: "nexus-marketplace", version: "1.0.0" },
+        clientInfo: { name: "ortres-marketplace", version: "1.0.0" },
       },
     });
   });
@@ -611,43 +612,74 @@ export function mcpRequestHeaders(
   return filled;
 }
 
-async function runHttpHandshake(
+interface McpHttpReply {
+  readonly status: number;
+  readonly message: RpcMessage | null;
+}
+
+/** Posts one JSON-RPC message and reads a JSON or Streamable HTTP SSE reply. */
+async function postMcpHttp(
   url: string,
   headers: Readonly<Record<string, string>>,
-): Promise<ReadonlyArray<MarketplaceTool>> {
-  const response = await fetchJson(
-    url,
-    {
+  body: unknown,
+): Promise<McpHttpReply> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
       method: "POST",
       headers: {
         ...headers,
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
       },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "nexus-marketplace", version: "1.0.0" },
-        },
-      }),
-    },
-    20_000,
-  );
-  if (response.status < 200 || response.status >= 300) {
-    throw new Error(`The MCP server rejected the connection (HTTP ${response.status}).`);
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw new Error("The provider could not be reached.");
   }
-  const result =
-    response.body !== null && typeof response.body === "object"
-      ? Reflect.get(response.body, "result")
-      : null;
-  if (result === null) throw new Error("The MCP server did not complete the initialize handshake.");
-  throw new Error(
-    "The remote MCP server initialized, but this build only performs full tool discovery over stdio.",
-  );
+  let message: RpcMessage | null = null;
+  try {
+    if ((response.headers.get("content-type") ?? "").includes("text/event-stream")) {
+      // Streamable HTTP wraps the JSON-RPC message in `data:` lines.
+      for (const line of (await response.text()).split(/\r?\n/)) {
+        if (!line.startsWith("data:")) continue;
+        const parsed = JSON.parse(line.slice("data:".length).trim()) as unknown;
+        if (typeof parsed === "object" && parsed !== null) {
+          message = parsed as RpcMessage;
+          if (typeof message.id === "number") break;
+        }
+      }
+    } else {
+      message = (await response.json()) as RpcMessage;
+    }
+  } catch {
+    message = null;
+  }
+  return { status: response.status, message };
+}
+
+async function runHttpInitialize(
+  url: string,
+  headers: Readonly<Record<string, string>>,
+): Promise<void> {
+  const reply = await postMcpHttp(url, headers, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "ortres-marketplace", version: "1.0.0" },
+    },
+  });
+  if (reply.status < 200 || reply.status >= 300) {
+    throw new Error(`The MCP server rejected the connection (HTTP ${reply.status}).`);
+  }
+  const response = reply.message === null ? null : parseMcpResponse(reply.message);
+  if (response === null || response.error !== undefined || response.result === undefined) {
+    throw new Error("The MCP server did not complete the initialize handshake.");
+  }
 }
 
 export class MarketplaceManager extends Context.Service<
@@ -683,7 +715,7 @@ export class MarketplaceManager extends Context.Service<
     /** Emits the current snapshot, then one per change to the state file or library. */
     readonly streamChanges: Stream.Stream<MarketplaceSnapshot>;
   }
->()("t3/marketplace/MarketplaceManager") {}
+>()("ortres/marketplace/MarketplaceManager") {}
 
 const make = (options: ManagerOptions = {}) =>
   Effect.gen(function* () {
@@ -698,6 +730,17 @@ const make = (options: ManagerOptions = {}) =>
     const disabledDirectory = NodePath.join(library, ".marketplace-disabled");
     const templatesDirectory = NodePath.join(library, "agent-templates");
     const mcpConfigPath = NodePath.join(library, "mcp.json");
+    // Kilo, OpenCode and Codex read skills from ~/.agents/skills, not the Claude plugin.
+    const agentsSkillsDirectory = NodePath.join(
+      options.homeDirectory ?? NodeOS.homedir(),
+      ".agents",
+      "skills",
+    );
+    const syncAgentSkills = () =>
+      syncSkillsToDirectory({
+        baseDirectory: dataDirectoryOf(options),
+        targetDirectory: agentsSkillsDirectory,
+      });
 
     const fsEffect = <A>(operation: () => Promise<A>) =>
       Effect.tryPromise({
@@ -771,9 +814,17 @@ const make = (options: ManagerOptions = {}) =>
       }).pipe(Effect.catch(() => Effect.void));
 
     const readMcpConfig = async (): Promise<Record<string, unknown>> => {
-      const parsed = await readJson(mcpConfigPath);
+      const result = await readJsonFile(mcpConfigPath);
+      if (result.kind === "missing") return { mcpServers: {} };
+      if (result.kind === "invalid") {
+        // A hand-edited syntax error must not read as an empty library that the next write replaces.
+        throw new Error(
+          `The library's mcp.json is unreadable and will not be overwritten: ${bounded(result.reason)}`,
+        );
+      }
+      const parsed = result.value;
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { mcpServers: {} };
+        throw new Error("The library's mcp.json is malformed and will not be overwritten.");
       }
       const record = parsed as Record<string, unknown>;
       const servers =
@@ -847,6 +898,7 @@ const make = (options: ManagerOptions = {}) =>
         await NodeFSP.mkdir(NodePath.dirname(targetFile), { recursive: true });
         await NodeFSP.writeFile(targetFile, file.contents, "utf8");
       }
+      await syncAgentSkills();
     };
 
     const setSkillEnabled = async (itemId: string, enabled: boolean): Promise<void> => {
@@ -863,12 +915,38 @@ const make = (options: ManagerOptions = {}) =>
         await NodeFSP.rm(disabled, { recursive: true, force: true });
         await NodeFSP.rename(active, disabled);
       }
+      await syncAgentSkills();
     };
 
-    const removeSkill = async (itemId: string): Promise<void> => {
-      const slug = slugOf(itemId);
+    /**
+     * Whether the folder still holds exactly what Marketplace wrote for this item.
+     * A stale record (the folder was removed elsewhere and the user added their own
+     * skill under the same name) must not let uninstall delete the user's copy.
+     */
+    const skillFolderMatchesCatalog = async (item: MarketplaceItem): Promise<boolean> => {
+      if (item.skill === null) return false;
+      const slug = slugOf(item.id);
+      for (const folder of [skillsDirectory, disabledDirectory]) {
+        const root = NodePath.join(folder, slug);
+        if (!(await pathExists(root))) continue;
+        for (const file of item.skill.files) {
+          const target = NodePath.resolve(root, file.path);
+          const relative = NodePath.relative(root, target);
+          if (relative.startsWith("..") || NodePath.isAbsolute(relative)) return false;
+          const contents = await NodeFSP.readFile(target, "utf8").catch(() => null);
+          if (contents !== file.contents) return false;
+        }
+        return true;
+      }
+      return true;
+    };
+
+    const removeSkill = async (item: MarketplaceItem): Promise<void> => {
+      if (!(await skillFolderMatchesCatalog(item))) return;
+      const slug = slugOf(item.id);
       await NodeFSP.rm(NodePath.join(skillsDirectory, slug), { recursive: true, force: true });
       await NodeFSP.rm(NodePath.join(disabledDirectory, slug), { recursive: true, force: true });
+      await syncAgentSkills();
     };
 
     const writeTemplate = async (item: MarketplaceItem): Promise<void> => {
@@ -920,7 +998,10 @@ const make = (options: ManagerOptions = {}) =>
         if (item.mcp?.url === null || item.mcp?.url === undefined) {
           throw new Error("The remote MCP server has no URL.");
         }
-        return runHttpHandshake(item.mcp.url, mcpRequestHeaders(item.mcp.headers, credentials));
+        await runHttpInitialize(item.mcp.url, mcpRequestHeaders(item.mcp.headers, credentials));
+        // This build validates the HTTP handshake but only lists tools over stdio;
+        // seed the catalog's declared tools so the user can still turn them off.
+        return [...(item.mcp.tools ?? [])];
       });
       return [...tools];
     });
@@ -971,6 +1052,7 @@ const make = (options: ManagerOptions = {}) =>
       yield* fsService
         .makeDirectory(library, { recursive: true })
         .pipe(Effect.ignoreCause({ log: true }));
+      yield* fsEffect(() => syncAgentSkills()).pipe(Effect.ignoreCause({ log: true }));
       const ready = yield* Deferred.make<void>();
       const markReady = () => {
         Deferred.doneUnsafe(ready, Exit.void);
@@ -1115,15 +1197,16 @@ const make = (options: ManagerOptions = {}) =>
         }
 
         const timestamp = nowIso();
+        const scope = effectiveMarketplaceScope(item.category, input.scope);
         const snapshot = yield* saveUpdatedState(item.id, (current) => ({
           itemId: item.id,
           version: item.version,
           installedAt: current?.installedAt ?? timestamp,
           updatedAt: timestamp,
           enabled: true,
-          scope: input.scope,
-          projectIds: [...input.projectIds],
-          agentIds: [...input.agentIds],
+          scope,
+          projectIds: scope === "project" ? [...input.projectIds] : [],
+          agentIds: scope === "agent" ? [...input.agentIds] : [],
           health,
           healthMessage,
           accountLabel,
@@ -1226,12 +1309,15 @@ const make = (options: ManagerOptions = {}) =>
         if (current === undefined) {
           return yield* new MarketplaceError({ detail: "This resource is not installed." });
         }
-        if (input.scope === "project" && input.projectIds.length === 0) {
+        const item = findMarketplaceItem(input.itemId);
+        const scope =
+          item === undefined ? input.scope : effectiveMarketplaceScope(item.category, input.scope);
+        if (scope === "project" && input.projectIds.length === 0) {
           return yield* new MarketplaceError({
             detail: "Select at least one project for this scope.",
           });
         }
-        if (input.scope === "agent" && input.agentIds.length === 0) {
+        if (scope === "agent" && input.agentIds.length === 0) {
           return yield* new MarketplaceError({
             detail: "Select at least one agent for this scope.",
           });
@@ -1242,9 +1328,9 @@ const make = (options: ManagerOptions = {}) =>
             : {
                 ...stored,
                 updatedAt: nowIso(),
-                scope: input.scope,
-                projectIds: [...input.projectIds],
-                agentIds: [...input.agentIds],
+                scope,
+                projectIds: scope === "project" ? [...input.projectIds] : [],
+                agentIds: scope === "agent" ? [...input.agentIds] : [],
               },
         );
       });
@@ -1379,7 +1465,9 @@ const make = (options: ManagerOptions = {}) =>
                 message:
                   discovered.length === 0
                     ? "Connected, but the server reported no tools."
-                    : `Connected. Discovered ${discovered.length} tool${discovered.length === 1 ? "" : "s"}.`,
+                    : item.mcp?.transport === "http"
+                      ? `Connected. Seeded ${discovered.length} catalog tool${discovered.length === 1 ? "" : "s"}; live discovery over HTTP is not available yet.`
+                      : `Connected. Discovered ${discovered.length} tool${discovered.length === 1 ? "" : "s"}.`,
                 accountLabel: null,
                 tools: discovered.map((tool) => ({
                   ...tool,
@@ -1509,7 +1597,7 @@ const make = (options: ManagerOptions = {}) =>
         if (item.category === "mcp") {
           yield* withLibraryWrite(() => removeMcpServer(item.id));
         } else if (item.category === "skill") {
-          yield* withLibraryWrite(() => removeSkill(item.id));
+          yield* withLibraryWrite(() => removeSkill(item));
         } else if (item.category === "agent-template") {
           yield* withLibraryWrite(() => removeTemplate(item.id));
         }

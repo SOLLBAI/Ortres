@@ -9,6 +9,13 @@ import {
   type AgentAssetsProjectRoot,
   type AgentAssetsResult,
 } from "@ortres/contracts";
+import {
+  forgetMarketplaceMcpInstallation,
+  forgetMarketplaceSkillInstallation,
+  marketplaceInstallationAppliesToSession,
+  readMarketplaceMcpInstallations,
+  type MarketplaceMcpSessionScope,
+} from "@ortres/provider-core/server/mcpScope";
 import * as HostProcess from "@ortres/shared/HostProcess";
 import { normalizeProjectPathForComparison } from "@ortres/shared/path";
 import * as Context from "effect/Context";
@@ -16,11 +23,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import {
-  marketplaceInstallationAppliesToSession,
-  readMarketplaceMcpInstallations,
-  type MarketplaceMcpSessionScope,
-} from "../marketplace/mcpScope.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import {
   importLibrarySkill,
@@ -29,6 +31,7 @@ import {
   listLibrarySkills,
   parseSkillFrontmatter,
   removeLibrarySkill,
+  syncSkillsToDirectory,
 } from "./SkillLibrary.ts";
 
 const SKILL_FILE_NAME = "SKILL.md";
@@ -40,7 +43,7 @@ export interface AgentAssetsScanInput {
   readonly homeDirectory: string;
   /** Project folders whose own `.claude/skills` and `.mcp.json` are listed as well. */
   readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
-  /** Defaults to T3CODE_HOME or the `.t3` folder in the home directory. */
+  /** Defaults to ORTRES_HOME or the `.t3` folder in the home directory. */
   readonly dataDirectory?: string;
   /** ISO timestamp for the result; the caller owns the clock. */
   readonly now: string;
@@ -55,11 +58,13 @@ export function dataDirectoryOf(
 ): string {
   const configured = input.dataDirectory?.trim();
   if (configured !== undefined && configured !== "") return configured;
-  // An empty T3CODE_HOME is a server started without one: fall back, never use a cwd-relative path.
-  const fromEnv = process.env.T3CODE_HOME?.trim();
-  return fromEnv !== undefined && fromEnv !== ""
-    ? fromEnv
-    : NodePath.join(input.homeDirectory, ".t3");
+  // An empty ORTRES_HOME is a server started without one: fall back, never use a cwd-relative path.
+  const fromEnv = process.env.ORTRES_HOME?.trim();
+  if (fromEnv !== undefined && fromEnv !== "") return fromEnv;
+  const legacyHome = process.env.ORTRES_LEGACY_HOME?.trim();
+  return legacyHome !== undefined && legacyHome !== ""
+    ? legacyHome
+    : NodePath.join(input.homeDirectory, ".ortres");
 }
 
 async function readFileOrNull(path: string): Promise<string | null> {
@@ -68,6 +73,48 @@ async function readFileOrNull(path: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/** JSON with the comments and trailing commas JSONC and harness configs allow. */
+function parseJsonOrJsonc(contents: string): unknown {
+  const stripped = contents
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1")
+    .replace(/,\s*([}\]])/g, "$1");
+  try {
+    return JSON.parse(stripped);
+  } catch {
+    return null;
+  }
+}
+
+/** Skills a harness keeps for itself. The library links into the global folders. */
+function harnessSkillDirectories(
+  homeDirectory: string,
+): ReadonlyArray<{ readonly name: string; readonly directory: string }> {
+  return [
+    { name: "Kilo Code", directory: NodePath.join(homeDirectory, ".config", "kilo", "skills") },
+    { name: "Agent skills", directory: NodePath.join(homeDirectory, ".agents", "skills") },
+    { name: "Claude Code", directory: NodePath.join(homeDirectory, ".claude", "skills") },
+    {
+      name: "OpenCode",
+      directory: NodePath.join(homeDirectory, ".config", "opencode", "skills"),
+    },
+  ];
+}
+
+/** MCP servers declared directly in a harness's own configuration file. */
+function harnessMcpFiles(
+  homeDirectory: string,
+): ReadonlyArray<{ readonly name: string; readonly path: string }> {
+  return [
+    { name: "Kilo Code", path: NodePath.join(homeDirectory, ".config", "kilo", "kilo.jsonc") },
+    { name: "Claude Code", path: NodePath.join(homeDirectory, ".claude.json") },
+    {
+      name: "OpenCode",
+      path: NodePath.join(homeDirectory, ".config", "opencode", "opencode.json"),
+    },
+  ];
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -82,7 +129,7 @@ async function exists(path: string): Promise<boolean> {
 async function scanSkillDirectory(
   root: string,
   source: string = LIBRARY_SOURCE,
-  origin: "library" | "project" = "library",
+  origin: "library" | "project" | "harness" = "library",
 ): Promise<ReadonlyArray<AgentAssetSkill>> {
   let entries;
   try {
@@ -160,15 +207,25 @@ function readLibraryMcpServers(contents: string): AgentAssetMcpServer[] {
   ].sort((left, right) => left.name.localeCompare(right.name));
 }
 
-/** Project skills live in `<project>/.claude/skills`, project MCP servers in `<project>/.mcp.json`. */
+/** Project skills live in `<project>/.agents/skills` and `<project>/.claude/skills`; MCP servers in `<project>/.mcp.json`. */
 async function scanProjectAssets(
   root: AgentAssetsProjectRoot,
   scannedPaths: string[],
 ): Promise<{ skills: AgentAssetSkill[]; mcpServers: AgentAssetMcpServer[] }> {
-  const source = bounded(`Project · ${root.title}`) || "Project";
-  const skillsDirectory = NodePath.join(root.path, ".claude", "skills");
-  const skills = [...(await scanSkillDirectory(skillsDirectory, source, "project"))];
-  if (skills.length > 0) scannedPaths.push(skillsDirectory);
+  const source = bounded(`Project Â· ${root.title}`) || "Project";
+  const skills: AgentAssetSkill[] = [];
+  const seen = new Set<string>();
+  for (const relative of [NodePath.join(".agents", "skills"), NodePath.join(".claude", "skills")]) {
+    const skillsDirectory = NodePath.join(root.path, relative);
+    const found = await scanSkillDirectory(skillsDirectory, source, "project");
+    for (const skill of found) {
+      const key = `${skill.slug}:${skill.name}`.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      skills.push(skill);
+    }
+    if (found.length > 0) scannedPaths.push(skillsDirectory);
+  }
   const mcpPath = NodePath.join(root.path, ".mcp.json");
   const contents = await readFileOrNull(mcpPath);
   const mcpServers =
@@ -213,6 +270,40 @@ export async function scanAgentAssets(input: AgentAssetsScanInput): Promise<Agen
     mcpServers.push(...project.mcpServers);
   }
 
+  // Assets configured directly in a harness are shown too, marked by harness, so they can be
+  // moved into the shared library. Links the library owns are skipped here.
+  const libraryReal = await NodeFSP.realpath(skillsDirectory).catch(() => null);
+  for (const harness of harnessSkillDirectories(input.homeDirectory)) {
+    for (const skill of await scanSkillDirectory(harness.directory, harness.name, "harness")) {
+      const real = await NodeFSP.realpath(skill.directory).catch(() => null);
+      if (
+        libraryReal !== null &&
+        real !== null &&
+        (real === libraryReal || isPathInside(libraryReal, real))
+      ) {
+        continue;
+      }
+      skills.push(skill);
+    }
+    if (await exists(harness.directory)) scannedPaths.push(harness.directory);
+  }
+  for (const harness of harnessMcpFiles(input.homeDirectory)) {
+    const contents = await readFileOrNull(harness.path);
+    if (contents === null) continue;
+    const parsed = parseJsonOrJsonc(contents);
+    if (parsed === null) continue;
+    const servers = readLibraryMcpServers(JSON.stringify(parsed)).map((server) => ({
+      ...server,
+      source: harness.name,
+      origin: "harness" as const,
+      path: harness.path,
+    }));
+    if (servers.length > 0) {
+      mcpServers.push(...servers);
+      scannedPaths.push(harness.path);
+    }
+  }
+
   return {
     skills,
     mcpServers,
@@ -226,6 +317,7 @@ async function isOfferedSkillDirectory(input: {
   readonly directory: string;
   readonly libraryDirectory: string;
   readonly projectRoots: ReadonlyArray<string>;
+  readonly harnessDirectories: ReadonlyArray<string>;
 }): Promise<boolean> {
   const resolved = NodePath.resolve(input.directory);
   const parent = normalizedPath(NodePath.dirname(resolved));
@@ -236,9 +328,13 @@ async function isOfferedSkillDirectory(input: {
       skills: NodePath.join(root, ".claude", "skills"),
       boundary: root,
     })),
+    ...input.harnessDirectories.map((directory) => ({
+      skills: directory,
+      boundary: directory,
+    })),
   ];
-  // The client may only name a folder the scanner can report: a direct child of the library or a
-  // registered project's skills directory. This check never touches the path until it matches.
+  // The client may only name a folder the scanner can report: a direct child of the library, a
+  // registered project's skills directory, or a harness skills directory.
   const offeredBy = skillRoots.find((root) => normalizedPath(root.skills) === parent);
   if (offeredBy === undefined) return false;
   const entry = await NodeFSP.lstat(resolved).catch(() => null);
@@ -272,6 +368,17 @@ export class AgentAssetsScanner extends Context.Service<
       slug: string,
       projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
     ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
+    /** Removes a library MCP server from the library `mcp.json` by its scan-reported name. */
+    readonly removeMcpServer: (
+      name: string,
+      projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
+    ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
+    /** Sets one library MCP server's `disabled` flag in the library `mcp.json`. */
+    readonly setMcpServerEnabled: (
+      name: string,
+      enabled: boolean,
+      projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
+    ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
     /** Replaces a library skill with the contents of another offered skill folder. */
     readonly updateSkill: (
       slug: string,
@@ -279,7 +386,7 @@ export class AgentAssetsScanner extends Context.Service<
       projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
     ) => Effect.Effect<AgentAssetsResult, AgentAssetsError>;
   }
->()("t3/agentAssets/AgentAssetsScanner") {}
+>()("ortres/agentAssets/AgentAssetsScanner") {}
 
 export function makeLayer(
   options: {
@@ -292,6 +399,15 @@ export function makeLayer(
     Effect.gen(function* () {
       const homeDirectory = options.homeDirectory ?? NodeOS.homedir();
       const dataDirectory = options.dataDirectory ?? dataDirectoryOf({ homeDirectory });
+      // Harnesses that do not take the library plugin (Kilo, OpenCode, Codex) read this folder.
+      const agentsSkillsDirectory = NodePath.join(homeDirectory, ".agents", "skills");
+      const syncSkills = () =>
+        syncSkillsToDirectory({
+          baseDirectory: dataDirectory,
+          targetDirectory: agentsSkillsDirectory,
+        });
+      // Link the library once at startup, then after every mutation below.
+      yield* Effect.promise(() => syncSkills()).pipe(Effect.catchCause(() => Effect.void));
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const scan = Effect.fn("AgentAssetsScanner.scan")(function* (input?: {
         readonly projectRoots?: ReadonlyArray<AgentAssetsProjectRoot>;
@@ -331,6 +447,7 @@ export function makeLayer(
             directory,
             libraryDirectory: librarySkillsDirectory(dataDirectory),
             projectRoots: projects.map((project) => project.workspaceRoot),
+            harnessDirectories: harnessSkillDirectories(homeDirectory).map((h) => h.directory),
           }),
         );
         if (!offered) {
@@ -345,6 +462,7 @@ export function makeLayer(
               baseDirectory: dataDirectory,
               sourceDirectory: NodePath.resolve(directory),
             });
+            await syncSkills();
           },
           catch: (cause) =>
             new AgentAssetsError({
@@ -380,6 +498,89 @@ export function makeLayer(
             detail: `Could not remove ${slug} from the app library.`,
           });
         }
+        yield* Effect.promise(() => syncSkills());
+        // The folder is gone, so any Marketplace record for it is stale: drop it, or
+        // Marketplace keeps showing the skill installed (and could later uninstall a
+        // same-named skill the user adds themselves).
+        yield* Effect.promise(() =>
+          forgetMarketplaceSkillInstallation(NodePath.join(dataDirectory, "library"), skill.name),
+        );
+        return yield* scan({ projectRoots: requestedRoots ?? [] });
+      });
+      /**
+       * Rewrites the library `mcp.json` through `mutate`. A missing or unreadable file is
+       * refused, so a hand-edited syntax error is never silently replaced with an empty file.
+       */
+      const editLibraryMcpConfigFile = async (
+        name: string,
+        mutate: (entry: Record<string, unknown>) => Record<string, unknown> | null,
+      ): Promise<"edited" | "missing" | "unreadable"> => {
+        const mcpPath = NodePath.join(dataDirectory, "library", MCP_FILE_NAME);
+        const raw = await readFileOrNull(mcpPath);
+        if (raw === null) return "missing";
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw) as unknown;
+        } catch {
+          return "unreadable";
+        }
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return "unreadable";
+        }
+        const record = parsed as Record<string, unknown>;
+        for (const section of ["mcpServers", "mcp", "servers"]) {
+          const entries = record[section];
+          if (entries === null || typeof entries !== "object" || Array.isArray(entries)) continue;
+          const sectionRecord = entries as Record<string, unknown>;
+          const entry = sectionRecord[name];
+          if (entry === undefined) continue;
+          const entryRecord =
+            entry !== null && typeof entry === "object" && !Array.isArray(entry)
+              ? (entry as Record<string, unknown>)
+              : {};
+          const next = mutate(entryRecord);
+          if (next === null) delete sectionRecord[name];
+          else sectionRecord[name] = next;
+          await NodeFSP.writeFile(mcpPath, JSON.stringify(record), "utf8");
+          return "edited";
+        }
+        return "missing";
+      };
+      const editLibraryMcpConfig = Effect.fn("AgentAssetsScanner.editLibraryMcpConfig")(
+        function* (
+          name: string,
+          mutate: (entry: Record<string, unknown>) => Record<string, unknown> | null,
+        ) {
+          const outcome = yield* Effect.promise(() => editLibraryMcpConfigFile(name, mutate));
+          if (outcome === "unreadable") {
+            return yield* new AgentAssetsError({
+              detail: "The library's mcp.json is unreadable and cannot be edited.",
+            });
+          }
+          if (outcome === "missing") {
+            return yield* new AgentAssetsError({
+              detail: `No MCP server named ${name} is in the app library. Refresh and try again.`,
+            });
+          }
+        },
+      );
+      const removeMcpServer = Effect.fn("AgentAssetsScanner.removeMcpServer")(function* (
+        name: string,
+        requestedRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
+      ) {
+        yield* editLibraryMcpConfig(name, () => null);
+        // The entry is gone, so any Marketplace record for it is stale: drop it.
+        yield* Effect.promise(() =>
+          forgetMarketplaceMcpInstallation(NodePath.join(dataDirectory, "library"), name),
+        );
+        return yield* scan({ projectRoots: requestedRoots ?? [] });
+      });
+      const setMcpServerEnabled = Effect.fn("AgentAssetsScanner.setMcpServerEnabled")(function* (
+        name: string,
+        enabled: boolean,
+        requestedRoots?: ReadonlyArray<AgentAssetsProjectRoot>,
+      ) {
+        yield* editLibraryMcpConfig(name, (entry) => ({ ...entry, disabled: !enabled }));
         return yield* scan({ projectRoots: requestedRoots ?? [] });
       });
       const updateSkill = Effect.fn("AgentAssetsScanner.updateSkill")(function* (
@@ -405,6 +606,7 @@ export function makeLayer(
             directory: sourceDirectory,
             libraryDirectory: librarySkillsDirectory(dataDirectory),
             projectRoots: projects.map((project) => project.workspaceRoot),
+            harnessDirectories: harnessSkillDirectories(homeDirectory).map((h) => h.directory),
           }),
         );
         if (!offered) {
@@ -422,6 +624,7 @@ export function makeLayer(
               force: true,
               exactName: true,
             });
+            await syncSkills();
           },
           catch: (cause) =>
             new AgentAssetsError({
@@ -430,7 +633,7 @@ export function makeLayer(
         });
         return yield* scan({ projectRoots: requestedRoots ?? [] });
       });
-      return { scan, installSkill, removeSkill, updateSkill };
+      return { scan, installSkill, removeSkill, removeMcpServer, setMcpServerEnabled, updateSkill };
     }),
   ).pipe(Layer.orDie);
 }
@@ -453,7 +656,9 @@ export type LibraryMcpServerConfig =
 
 /**
  * Claude Code on native Windows spawns a stdio server without a shell, which Node refuses for the
- * `npx.cmd`/`npm.cmd` shim. Running it as `cmd.exe /c npx ...` is Claude Code's Windows form.
+ * 
+px.cmd`/
+pm.cmd` shim. Running it as `cmd.exe /c npx ...` is Claude Code's Windows form.
  */
 export function windowsStdioServerConfig(
   platform: NodeJS.Platform,

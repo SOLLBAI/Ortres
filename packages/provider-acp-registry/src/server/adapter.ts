@@ -339,7 +339,11 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     compactViaAdvertisedCommand: true,
     // Inert until the multi-session ACP runtime reads this capability.
     ...(options.settings.source === "m3-native" && M3_NATIVE_SUPPORTS_MULTIPLE_SESSIONS
-      ? { supportsMultipleSessionsPerProcess: true }
+      ? {
+          supportsMultipleSessionsPerProcess: true,
+          // The host keeps the cwd and MCP servers per session, so one folder can share a process.
+          sharedProcessNeedsDistinctDirectories: false,
+        }
       : {}),
     ...(isCline
       ? {

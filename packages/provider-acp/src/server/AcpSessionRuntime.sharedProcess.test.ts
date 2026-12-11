@@ -186,14 +186,39 @@ describe("AcpSessionRuntime shared process", () => {
       const pool = AcpSessionRuntime.makeSharedProcessPool("test");
       const scope = yield* Scope.make();
       const first = yield* openSession(scope, counter.layer, pool);
+      const firstKey = first.runtime.sharedProcessKey;
+      expect(firstKey).toBeDefined();
+      // Admission can ask the same question the pool answers when it opens a session.
+      expect(pool.canJoin(firstKey!, process.cwd())).toBe(false);
+      expect(pool.canJoin(firstKey!, OTHER_DIRECTORY)).toBe(true);
       const sameDirectory = yield* openSession(scope, counter.layer, pool);
       expect(counter.spawns()).toBe(2);
       expect(sameDirectory.runtime.sharedProcessKey).not.toBe(first.runtime.sharedProcessKey);
 
-      // Another directory joins the first process.
+      // Another directory joins the first process; a third still joins one of the two.
       const elsewhere = yield* openSession(scope, counter.layer, pool, OTHER_DIRECTORY);
       expect(counter.spawns()).toBe(2);
       expect(elsewhere.runtime.sharedProcessKey).toBe(first.runtime.sharedProcessKey);
+      expect(pool.canJoin(firstKey!, OTHER_DIRECTORY)).toBe(true);
+      yield* Scope.close(scope, Exit.void);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("puts two m3-native sessions of one directory on one process", () =>
+    Effect.gen(function* () {
+      const counter = yield* countingSpawner;
+      const pool = AcpSessionRuntime.makeSharedProcessPool("test", {
+        isolateDirectories: false,
+      });
+      const scope = yield* Scope.make();
+      const first = yield* openSession(scope, counter.layer, pool);
+      const firstKey = first.runtime.sharedProcessKey;
+      expect(firstKey).toBeDefined();
+      // Admission asks the pool the same question; one folder may share for this flavor.
+      expect(pool.canJoin(firstKey!, process.cwd())).toBe(true);
+      const sameDirectory = yield* openSession(scope, counter.layer, pool);
+      expect(counter.spawns()).toBe(1);
+      expect(sameDirectory.runtime.sharedProcessKey).toBe(firstKey);
       yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );

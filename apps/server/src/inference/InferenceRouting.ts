@@ -88,7 +88,7 @@ export class InferenceRouting extends Context.Service<
       serverId: InferenceServerId,
     ) => Effect.Effect<void>;
   }
->()("t3/inference/InferenceRouting") {}
+>()("ortres/inference/InferenceRouting") {}
 
 /** Insertion-ordered, so re-inserting refreshes an entry and the first key is the oldest. */
 const bounded = <K, V>(map: ReadonlyMap<K, V>, key: K, value: V, limit: number) => {

@@ -3,6 +3,7 @@ import type {
   EnvironmentId,
   HarnessDiscoveryResult,
   HarnessInstall,
+  ProviderInstanceConfig,
 } from "@ortres/contracts";
 import {
   defaultInstanceIdForDriver,
@@ -24,12 +25,18 @@ import {
 import { serverEnvironment } from "../../state/server";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import {
+  chosenExecutableInstance,
   enabledHarnessInstance,
+  harnessExecutableState,
   harnessScanOnEnvironmentChange,
+  readHiddenHarnesses,
+  savedExecutablePath,
+  writeHiddenHarnesses,
 } from "./DetectedHarnessesSection.logic";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsSection } from "./settingsLayout";
@@ -65,6 +72,11 @@ function HarnessRow({
   connecting,
   onEnable,
   onConnect,
+  executableState,
+  onUpdatePath,
+  onDisable,
+  onChooseExecutable,
+  onHide,
 }: {
   readonly harness: DiscoveredHarness;
   readonly configured: boolean;
@@ -76,10 +88,19 @@ function HarnessRow({
   readonly connecting: boolean;
   readonly onEnable: (driver: ProviderDriverKind) => void;
   readonly onConnect: () => void;
+  /** For an enabled or connected harness: whether this scan still sees its program. */
+  readonly executableState: "ok" | "moved" | "missing";
+  readonly onUpdatePath: () => void;
+  readonly onDisable: () => void;
+  readonly onChooseExecutable: (path: string) => void;
+  readonly onHide: () => void;
 }) {
   const gt = useGT();
   const driver = harness.driver;
   const acp = harness.acp;
+  const [choosing, setChoosing] = useState(false);
+  const [chosenPath, setChosenPath] = useState("");
+  const linked = (driver !== undefined && configured) || (driver === undefined && connectedAcp);
   return (
     <div className="flex items-start gap-3 px-3 py-3 sm:px-4">
       <div className="min-w-0 flex-1">
@@ -104,17 +125,90 @@ function HarnessRow({
             </Badge>
           ))}
         </div>
+        {linked && executableState !== "ok" ? (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <Badge variant="warning" size="sm">
+              {executableState === "moved" ? (
+                <T>Saved program not found here</T>
+              ) : (
+                <T>Not found on this machine</T>
+              )}
+            </Badge>
+            {executableState === "moved" ? (
+              <Button size="xs" variant="outline" disabled={!canManage} onClick={onUpdatePath}>
+                {gt("Update path")}
+              </Button>
+            ) : (
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canManage}
+                onClick={() => setChoosing((open) => !open)}
+              >
+                {gt("Choose executable…")}
+              </Button>
+            )}
+            <Button size="xs" variant="ghost-muted" disabled={!canManage} onClick={onDisable}>
+              {gt("Disable")}
+            </Button>
+          </div>
+        ) : null}
+        {driver !== undefined && !configured && !canEnable ? (
+          <p className="mt-1.5 text-2xs text-muted-foreground">
+            <T>
+              Only its settings folder was found; the program itself was not. Install it, or choose
+              its executable.
+            </T>
+          </p>
+        ) : null}
+        {choosing ? (
+          <form
+            className="mt-2 flex items-center gap-1.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (chosenPath.trim() === "") return;
+              onChooseExecutable(chosenPath);
+              setChoosing(false);
+            }}
+          >
+            <Input
+              size="sm"
+              autoFocus
+              aria-label={gt("Path to {harness}'s executable", { harness: harness.name })}
+              placeholder={gt(
+                "Full path, e.g. C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.cmd",
+              )}
+              value={chosenPath}
+              onChange={(event) => setChosenPath(event.currentTarget.value)}
+            />
+            <Button size="xs" type="submit" disabled={chosenPath.trim() === ""}>
+              {gt("Save")}
+            </Button>
+          </form>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
         {driver !== undefined ? (
           configured ? (
-            <Badge variant="success" size="sm">
-              <T>Enabled</T>
-            </Badge>
+            executableState === "ok" ? (
+              <Badge variant="success" size="sm">
+                <T>Enabled</T>
+              </Badge>
+            ) : null
           ) : !canEnable ? (
-            <span className="text-xs text-muted-foreground">
-              <T>Config only</T>
-            </span>
+            <>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={!canManage}
+                onClick={() => setChoosing((open) => !open)}
+              >
+                {gt("Choose executable…")}
+              </Button>
+              <Button size="xs" variant="ghost-muted" onClick={onHide}>
+                {gt("Hide")}
+              </Button>
+            </>
           ) : (
             <Button
               size="xs"
@@ -129,9 +223,11 @@ function HarnessRow({
           )
         ) : acp !== undefined ? (
           connectedAcp ? (
-            <Badge variant="success" size="sm">
-              <T>Connected</T>
-            </Badge>
+            executableState === "ok" ? (
+              <Badge variant="success" size="sm">
+                <T>Connected</T>
+              </Badge>
+            ) : null
           ) : (
             <Button
               size="xs"
@@ -177,6 +273,38 @@ export function DetectedHarnessesSection({
   const [scanCount, setScanCount] = useState(0);
   const [enabling, setEnabling] = useState<ReadonlySet<string>>(() => new Set());
   const [connecting, setConnecting] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() =>
+    readHiddenHarnesses(typeof window === "undefined" ? undefined : window.localStorage),
+  );
+  const [showHidden, setShowHidden] = useState(false);
+  const hideHarness = (harnessId: string) => {
+    const next = new Set(hidden).add(harnessId);
+    setHidden(next);
+    writeHiddenHarnesses(typeof window === "undefined" ? undefined : window.localStorage, next);
+  };
+  const unhideHarness = (harnessId: string) => {
+    const next = new Set(hidden);
+    next.delete(harnessId);
+    setHidden(next);
+    writeHiddenHarnesses(typeof window === "undefined" ? undefined : window.localStorage, next);
+  };
+
+  /** Saves an instance from this section and reports a failure the same way enable does. */
+  const saveInstance = async (
+    harness: DiscoveredHarness,
+    instanceId: ProviderInstanceId,
+    instance: ProviderInstanceConfig,
+  ) => {
+    const result = await persistProviderInstance({ operation: "upsert", instanceId, instance });
+    if (result._tag === "Success") return;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: gt("Could not update {harness}", { harness: harness.name }),
+      description:
+        error instanceof Error ? error.message : gt("The provider settings update failed."),
+    });
+  };
   const requestedScan = useRef(false);
   const scannedEnvironmentId = useRef(environmentId);
 
@@ -294,7 +422,11 @@ export function DetectedHarnessesSection({
     });
   };
 
-  const harnesses = scan.status === "done" ? scan.result.harnesses : [];
+  const allHarnesses = scan.status === "done" ? scan.result.harnesses : [];
+  const hiddenHarnesses = allHarnesses.filter((harness) => hidden.has(harness.id));
+  const harnesses = showHidden
+    ? allHarnesses
+    : allHarnesses.filter((harness) => !hidden.has(harness.id));
   const rescanning = scan.status === "scanning";
 
   return (
@@ -360,6 +492,20 @@ export function DetectedHarnessesSection({
               acpInstance !== undefined &&
               acpInstance.driver === ACP_REGISTRY_DRIVER &&
               resolveProviderInstanceEnabled(acpInstance);
+            const programPaths = harness.installs
+              .filter((install) => install.kind === "cli" || install.kind === "desktop-app")
+              .map((install) => install.path);
+            // Settings alone do not prove the program is here: check it against this scan.
+            const linkedInstance = driver !== undefined ? instance : acpInstance;
+            const executableState = harnessExecutableState({
+              savedPath: savedExecutablePath(linkedInstance),
+              scannedPaths:
+                harness.acp === undefined ? programPaths : [harness.acp.command, ...programPaths],
+            });
+            const linkedInstanceId =
+              driver !== undefined
+                ? defaultInstanceIdForDriver(driver)
+                : ProviderInstanceId.make(harness.id);
             return (
               <HarnessRow
                 key={harness.id}
@@ -373,13 +519,68 @@ export function DetectedHarnessesSection({
                 connecting={connecting === harness.id}
                 onEnable={(nextDriver) => void enable(harness, nextDriver)}
                 onConnect={() => void connectAcp(harness)}
+                executableState={executableState}
+                onUpdatePath={() => {
+                  if (driver === undefined) {
+                    void connectAcp(harness);
+                    return;
+                  }
+                  const [found] = programPaths;
+                  if (found === undefined) return;
+                  void saveInstance(
+                    harness,
+                    linkedInstanceId,
+                    chosenExecutableInstance({ driver, existing: instance, binaryPath: found }),
+                  );
+                }}
+                onDisable={() => {
+                  if (linkedInstance === undefined) return;
+                  void saveInstance(harness, linkedInstanceId, {
+                    ...linkedInstance,
+                    enabled: false,
+                  });
+                }}
+                onChooseExecutable={(path) => {
+                  if (driver !== undefined) {
+                    void saveInstance(
+                      harness,
+                      linkedInstanceId,
+                      chosenExecutableInstance({ driver, existing: instance, binaryPath: path }),
+                    );
+                    return;
+                  }
+                  if (acpInstance === undefined) return;
+                  const config = (acpInstance.config ?? {}) as Record<string, unknown>;
+                  void saveInstance(harness, linkedInstanceId, {
+                    ...acpInstance,
+                    enabled: true,
+                    config: { ...config, commandPath: path.trim() },
+                  });
+                }}
+                onHide={() =>
+                  hidden.has(harness.id) ? unhideHarness(harness.id) : hideHarness(harness.id)
+                }
               />
             );
           })}
+          {hiddenHarnesses.length === 0 ? null : (
+            <div className="border-t border-border/50 px-3 py-2 sm:px-4">
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => setShowHidden((open) => !open)}
+              >
+                {showHidden
+                  ? gt("Hide hidden harnesses")
+                  : gt("Show hidden ({count})", { count: hiddenHarnesses.length })}
+              </Button>
+            </div>
+          )}
           {scan.result.scannedRoots.length === 0 ? null : (
             <p className="border-t border-border/50 px-3 py-2 text-2xs text-muted-foreground sm:px-4">
               <T>
-                Scanned PATH, VS Code-family extension folders, desktop apps, and config folders.
+                Scanned PATH, npm, bun and scoop folders, VS Code-family extension folders, desktop
+                apps, and config folders.
               </T>
             </p>
           )}

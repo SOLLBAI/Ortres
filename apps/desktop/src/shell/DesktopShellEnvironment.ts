@@ -122,8 +122,8 @@ const LOGIN_SHELL_ENV_NAMES = [
   "SSL_CERT_FILE",
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
-  "T3CODE_GITHUB_APP_CLIENT_ID",
-  "T3CODE_RELEASE_BASE_URL",
+  "ORTRES_GITHUB_APP_CLIENT_ID",
+  "ORTRES_RELEASE_BASE_URL",
   "__MISE_DIFF",
   "JAVA_HOME",
   "PNPM_HOME",
@@ -215,8 +215,8 @@ const knownWindowsCliDirs = (env: NodeJS.ProcessEnv): ReadonlyArray<string> => [
   ),
 ];
 
-const startMarker = (name: string) => `__T3CODE_ENV_${name}_START__`;
-const endMarker = (name: string) => `__T3CODE_ENV_${name}_END__`;
+const startMarker = (name: string) => `__ORTRES_ENV_${name}_START__`;
+const endMarker = (name: string) => `__ORTRES_ENV_${name}_END__`;
 
 const executableName = (command: string): string => command.split(/[\\/]/u).at(-1) ?? command;
 
@@ -552,8 +552,8 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       "NODE_EXTRA_CA_CERTS",
       "JAVA_HOME",
       "PNPM_HOME",
-      "T3CODE_GITHUB_APP_CLIENT_ID",
-      "T3CODE_RELEASE_BASE_URL",
+      "ORTRES_GITHUB_APP_CLIENT_ID",
+      "ORTRES_RELEASE_BASE_URL",
     ] as const) {
       if (!config.env[name] && shellEnvironment[name]) {
         config.env[name] = shellEnvironment[name];

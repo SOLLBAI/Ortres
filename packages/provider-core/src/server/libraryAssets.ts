@@ -2,6 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import {
+  marketplaceInstallationAppliesToSession,
+  readMarketplaceMcpInstallations,
+  type MarketplaceMcpSessionScope,
+} from "./mcpScope.ts";
+
 /** A server from the app's shared library, in a transport-neutral shape every adapter can map. */
 export interface LibraryMcpServer {
   readonly name: string;
@@ -11,6 +17,13 @@ export interface LibraryMcpServer {
   readonly env?: Readonly<Record<string, string>>;
   readonly url?: string;
   readonly headers?: Readonly<Record<string, string>>;
+}
+
+/** The shared library's servers a session may use, and the Marketplace tools it turned off. */
+export interface LibraryMcpSelection {
+  readonly servers: ReadonlyArray<LibraryMcpServer>;
+  /** Marketplace tool ids keyed by server name, for harnesses with a per-tool deny option. */
+  readonly disabledTools: Readonly<Record<string, ReadonlyArray<string>>>;
 }
 
 const LIBRARY_MCP_FILE_NAME = "mcp.json";
@@ -33,12 +46,14 @@ function libraryDirectoryOf(baseDir: string): string {
 }
 
 /**
- * The shared library's enabled MCP servers. A hand-written `mcp.json` and the Marketplace write the
- * same `mcpServers`/`mcp`/`servers` groups, so each is read the same way.
+ * The shared library's enabled MCP servers, filtered to the session's Marketplace scope and tool
+ * availability. A hand-written `mcp.json` and the Marketplace write the same
+ * `mcpServers`/`mcp`/`servers` groups, so each is read the same way.
  */
-export async function readLibraryMcpServers(
+export async function readLibraryMcpSelection(
   baseDir: string,
-): Promise<ReadonlyArray<LibraryMcpServer>> {
+  scope?: MarketplaceMcpSessionScope,
+): Promise<LibraryMcpSelection> {
   let contents: string;
   try {
     contents = await NodeFSP.readFile(
@@ -46,16 +61,18 @@ export async function readLibraryMcpServers(
       "utf8",
     );
   } catch {
-    return [];
+    return { servers: [], disabledTools: {} };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(contents) as unknown;
   } catch {
-    return [];
+    return { servers: [], disabledTools: {} };
   }
-  if (!isRecord(parsed)) return [];
+  if (!isRecord(parsed)) return { servers: [], disabledTools: {} };
+  const installations = await readMarketplaceMcpInstallations(libraryDirectoryOf(baseDir));
   const servers: LibraryMcpServer[] = [];
+  const disabledTools: Record<string, ReadonlyArray<string>> = {};
   const seen = new Set<string>();
   for (const group of [parsed.mcpServers, parsed.mcp, parsed.servers]) {
     if (!isRecord(group)) continue;
@@ -64,6 +81,13 @@ export async function readLibraryMcpServers(
       if (name === "" || seen.has(name) || !isRecord(raw)) continue;
       seen.add(name);
       if (raw.disabled === true) continue;
+      const installation = installations.get(name);
+      if (installation !== undefined) {
+        if (!marketplaceInstallationAppliesToSession(installation, scope)) continue;
+        if (installation.disabledTools.length > 0) {
+          disabledTools[name] = installation.disabledTools;
+        }
+      }
       const env = stringRecord(raw.env);
       const headers = stringRecord(raw.headers);
       const url = typeof raw.url === "string" ? raw.url.trim() : "";
@@ -87,5 +111,5 @@ export async function readLibraryMcpServers(
       }
     }
   }
-  return servers;
+  return { servers, disabledTools };
 }

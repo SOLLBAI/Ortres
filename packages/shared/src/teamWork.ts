@@ -1,9 +1,18 @@
 /**
+ * Off for now (#770): the check refused real work (two tasks that both mention #695 counted as
+ * one) and a team may want several members on one task to pick the best result. Every duplicate
+ * refusal, in the server and the browser, goes through sameTeamWork, so this one switch turns
+ * them all off. Set it to true to bring the check back.
+ */
+export const TEAM_DUPLICATE_WORK_CHECK = false;
+
+/**
  * Whether two team tasks are the same work, so a second member is not handed what one already
  * runs. Same text (ignoring case and spacing), or the same issue number named first in both: one
  * issue handed to five members in a row was one task.
  */
 export function sameTeamWork(left: string, right: string): boolean {
+  if (!TEAM_DUPLICATE_WORK_CHECK) return false;
   const a = normalizeTeamWork(left);
   const b = normalizeTeamWork(right);
   if (a === "" || b === "") return false;
@@ -44,4 +53,34 @@ export function memberHasWorkOut(
 
 function normalizeTeamWork(task: string): string {
   return task.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Whether a task only tells a member to stop work they already have, so queuing it would hand out
+ * a stop instruction as work. Stopping a run is `team_cancel`'s job. Conservative: the whole task
+ * must be a cancel/stop instruction, so "cancel the old job and start the new one" still queues.
+ */
+export function isCancelOnlyTask(task: string): boolean {
+  const text = normalizeTeamWork(task)
+    .replace(/[.!?…]+$/u, "")
+    .trim();
+  if (text === "") return false;
+  // New work asked after the cancel ("cancel the old job and start the new one") is not cancel-only.
+  if (/\b(and|then|rồi|sau đó)\s+(start|begin|run|do|write|fix|make)\b/.test(text)) return false;
+  // A cancel verb opening the task, optionally naming the work, with nothing else asked.
+  if (/^(hủy|huỷ|huy)\b/u.test(text)) return true;
+  if (/^(cancel|stop|abort|halt)\b/.test(text)) return true;
+  if (/^(bỏ qua|bo qua)\b/u.test(text)) return true;
+  if (/^(đừng|dung)\s+(làm|lam|chạy|chay|tiếp tục|tiep tuc)\b/u.test(text)) return true;
+  if (/^(do not|don't|never)\s+(run|start|continue|work on|do)\b/.test(text)) return true;
+  if (/^(please\s+)?(ignore|skip|drop)\s+/.test(text) && /\b(task|issue|work|job)\b/.test(text)) {
+    return true;
+  }
+  // "… bỏ qua task này" / "… skip this task": the cancel is the whole ask, trailing nothing new.
+  if (
+    /\b(bỏ qua|bo qua|skip|ignore)\s+(task|issue|work|job|này|nay|this|that)\b[^.]*$/u.test(text)
+  ) {
+    return true;
+  }
+  return false;
 }

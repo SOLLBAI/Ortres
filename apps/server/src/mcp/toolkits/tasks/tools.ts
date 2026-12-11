@@ -31,7 +31,7 @@ const shared = {
 const TaskListTool = Tool.make("t3_task_list", {
   ...shared,
   description:
-    "List a project's tasks with their parent rollup. Team parts carry a parentTaskId; ad-hoc work has none.",
+    "List a project's tasks with their parent rollup, one bounded page at a time (default 500, pass limit and cursor to page further). Each task carries only its newest updatesPerTask entries (default 50; pass 0 or 1 for a light list). Use t3_task_get for a task's full history. Team parts carry a parentTaskId; ad-hoc work has none.",
   parameters: TaskListInput,
   success: TaskListResult,
 })
@@ -66,7 +66,7 @@ const TaskClaimTool = Tool.make("t3_task_claim", {
 const TaskSetStatusTool = Tool.make("t3_task_set_status", {
   ...shared,
   description:
-    "Move a task to another status. A backlog item can be marked done only after every part is done and, when it requires confirmation, only after the user confirms it.",
+    "Move a task to another status. A backlog item can be marked done only after every part is done or cancelled; a backlog item with no parts is ready. Cancelled parts do not block completion, but failed parts still do. When it requires confirmation, it can be marked done only after the user confirms it.",
   parameters: TaskStatusInput.mapFields(Struct.omit(["actor"])),
   success: TaskMutationResult,
 }).annotate(Tool.Destructive, true);

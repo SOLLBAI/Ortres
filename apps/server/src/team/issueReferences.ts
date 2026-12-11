@@ -7,8 +7,11 @@
 
 const OPENING_QUOTES = `'"“‘\``;
 const CLOSING_QUOTES = `'"”’\``;
+// Only a colon or dash may sit between the number and the quote, as in `#303: 'Title'`. Allowing
+// any text there read `(#661)`), then push…` as a quoted title (the backtick closing a code
+// span) and refused a correct hand-off to the whole team.
 const QUOTED_ISSUE = new RegExp(
-  `#(\\d{1,7})\\b[^${OPENING_QUOTES}\\n]{0,80}?[${OPENING_QUOTES}]([^${CLOSING_QUOTES}\\n]{8,300})`,
+  `#(\\d{1,7})\\b\\s*(?:[:\\-–—]\\s*)?[${OPENING_QUOTES}]([^${CLOSING_QUOTES}\\n]{8,300})`,
   "g",
 );
 const MAX_REFERENCES = 20;
@@ -24,6 +27,11 @@ export function quotedIssueReferences(text: string): ReadonlyArray<QuotedIssueRe
   const found = new Map<string, string>();
   for (const match of text.matchAll(QUOTED_ISSUE)) {
     const key = match[1]!;
+    // A `Branch:` line names a branch, not the issue's title: a branch name once read as an
+    // issue's title and refused a correct hand-off. A match whose line names a branch before the
+    // quoted text is not a title.
+    const lineStart = text.lastIndexOf("\n", match.index) + 1;
+    if (/\bbranch\s*:/i.test(text.slice(lineStart, match.index + match[0].length))) continue;
     if (!found.has(key)) found.set(key, match[2]!.trim());
     if (found.size >= MAX_REFERENCES) break;
   }

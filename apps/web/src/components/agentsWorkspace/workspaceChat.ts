@@ -1,12 +1,14 @@
 import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
 
 import { agentHarnessLabel } from "./agentModelLabels";
+import { shownAgentStatus } from "./heldRuns";
 import type {
   AgentStatus,
   TeamMemberBadge,
   WorkspaceAgent,
   WorkspaceEdge,
   WorkspaceGroup,
+  WorkspaceGroupRequest,
   WorkspaceTask,
 } from "./types";
 
@@ -122,8 +124,17 @@ export function teamLeader(
   return members.find((agent) => agent.parentId === null) ?? members[0] ?? null;
 }
 
-export function teamStatus(members: ReadonlyArray<WorkspaceAgent>): AgentStatus {
+export function teamStatus(
+  members: ReadonlyArray<WorkspaceAgent>,
+  groupRequests?: ReadonlyArray<WorkspaceGroupRequest>,
+): AgentStatus {
   if (members.length === 0) return "idle";
+  // A member stopped by the user waits for Continue: it shows as paused, not running.
+  if (groupRequests !== undefined) {
+    return teamStatus(
+      members.map((agent) => ({ ...agent, status: shownAgentStatus(agent, groupRequests) })),
+    );
+  }
   if (members.some((agent) => agent.status === "running" || agent.status === "planning")) {
     return "running";
   }
@@ -300,20 +311,10 @@ export interface TeamSession {
   readonly startedAt: string | null;
 }
 
-const SESSION_ORDER: Readonly<Record<AgentStatus, number>> = {
-  running: 0,
-  planning: 1,
-  blocked: 2,
-  failed: 3,
-  waiting: 4,
-  paused: 5,
-  idle: 6,
-  completed: 7,
-};
-
 /**
  * Every member's session, listed under the team whether it is working or not, like the chat
- * sidebar lists a project's threads. The manager leads the box, then busiest first, then by name.
+ * sidebar lists a project's threads. The manager leads the box, then the order the members
+ * were added to the team; status changes never reorder the list.
  */
 export function teamSessions(
   members: ReadonlyArray<WorkspaceAgent>,
@@ -358,12 +359,7 @@ export function teamSessions(
         startedAt: task?.startedAt ?? null,
       };
     })
-    .sort(
-      (a, b) =>
-        (a.badge === null ? 1 : 0) - (b.badge === null ? 1 : 0) ||
-        SESSION_ORDER[a.status] - SESSION_ORDER[b.status] ||
-        a.name.localeCompare(b.name),
-    );
+    .sort((a, b) => (a.badge === null ? 1 : 0) - (b.badge === null ? 1 : 0));
 }
 
 /** "45s", "12m", "2h 5m": how long a session has been on its task. */

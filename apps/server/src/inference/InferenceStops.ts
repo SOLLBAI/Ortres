@@ -31,7 +31,7 @@ export class InferenceStops extends Context.Service<
     /** Whether a run had a reply stopped a moment ago, so a retry would only repeat it. */
     readonly refusesRetry: (runId: RunId, nowMs: number) => Effect.Effect<boolean>;
   }
->()("t3/inference/InferenceStops") {}
+>()("ortres/inference/InferenceStops") {}
 
 export const make = Effect.gen(function* () {
   const byThread = yield* Ref.make(new Map<ThreadId, InferenceThreadStop>());

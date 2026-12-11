@@ -12,12 +12,17 @@ const providerOptions = [
   { id: "codex-local", label: "Codex", models: [{ slug: "gpt-5", name: "GPT-5" }] },
 ];
 
-function renderForm(agents: ReadonlyArray<ReturnType<typeof createAgent>>, onCreate = vi.fn()) {
+function renderForm(
+  agents: ReadonlyArray<ReturnType<typeof createAgent>>,
+  onCreate = vi.fn(),
+  teams: ReadonlyArray<{ id: string; name: string; deletedAt?: string }> = [],
+) {
   return render(
     <Dialog open>
       <DialogPopup>
         <CreateTeamForm
           agents={agents}
+          teams={teams}
           providerOptions={providerOptions}
           marketplaceItems={[]}
           parentId={null}
@@ -225,4 +230,33 @@ it("shows a member's model as the picker does and keeps a long model name inside
   await userEvent.keyboard("{Enter}");
   await expect.element(page.getByText(`Kilo Code · ${longName}`)).toBeInTheDocument();
   expect(document.body.textContent).not.toContain("11/deepseek");
+});
+
+it("refuses a name a deleted team still holds in its undo window", async () => {
+  await page.viewport(720, 1100);
+  await using _screen = await renderForm([], vi.fn(), [
+    { id: "deleted-team", name: "Development Team", deletedAt: "2999-01-01T00:00:00.000Z" },
+  ]);
+
+  await expect
+    .element(
+      page
+        .getByText(
+          "A deleted team still waiting for undo uses this name. Undo it, or pick another name.",
+        )
+        .first(),
+    )
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Create team" })).toBeDisabled();
+
+  await userEvent.fill(page.getByPlaceholder("e.g. Development Team"), "Platform Team");
+  await expect
+    .element(
+      page
+        .getByText(
+          "A deleted team still waiting for undo uses this name. Undo it, or pick another name.",
+        )
+        .first(),
+    )
+    .not.toBeInTheDocument();
 });

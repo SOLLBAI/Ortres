@@ -31,6 +31,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverInstallAgentSkill]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverRemoveAgentSkill]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverUpdateAgentSkill]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverRemoveAgentMcpServer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverSetAgentMcpServerEnabled]: AuthOrchestrationOperateScope,
   // Restarts the server, as an update does.
   [WS_METHODS.serverReclaimDatabaseSpace]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverCheckSecretSource]: AuthSettingsWriteScope,

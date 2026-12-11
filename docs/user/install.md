@@ -11,22 +11,28 @@ launch Ortres and configure providers afterwards.
 ## Command line
 
 ```bash
-curl -fsSL https://t3.codes/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/SOLLBAI/Ortres/main/scripts/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://t3.codes/install.ps1 | iex
+irm https://raw.githubusercontent.com/SOLLBAI/Ortres/main/scripts/install.ps1 | iex
 ```
+
+Both installers download the `t3` archives from
+[this project's releases](https://github.com/SOLLBAI/Ortres/releases). Until the
+project publishes CLI archives there, they stop with a message that says so
+instead of falling back to another product. If no CLI archive is available for
+your machine, use the desktop app below.
 
 This installs the `t3` command to `~/.local/bin`. If that folder is not on your
 `PATH` yet, the installer says so and, for zsh, bash on Linux, and fish, prints
 a command to add it. On Windows, `t3` works in the same PowerShell window right
 away; add the folder to your `PATH` for new windows. If a `t3` that the
 installer or the desktop app did not create is already there, it leaves that
-one alone and stops. Set `T3CODE_CHANNEL=nightly` to install the nightly train, or
-`T3CODE_VERSION` to pin an exact version.
+one alone and stops. Set `ORTRES_CHANNEL=nightly` to install the nightly train, or
+`ORTRES_VERSION` to pin an exact version.
 
 | Task                                  | Command                                                                 |
 | ------------------------------------- | ----------------------------------------------------------------------- |
@@ -47,12 +53,12 @@ command it names and open the pairing URL to connect to that server. Stop it
 before starting a replacement, or use a different `--base-dir` for an
 independent server.
 
-To try Ortres once without installing it, run `npx t3@latest` instead (needs
+To try Ortres once without installing it, run `npx ortres@latest` instead (needs
 Node.js for `npx`). It offers to install the `t3` command first. If you say no,
-it asks again at the next minor release, and `npx t3 install` installs it later.
-`npx t3` always runs the version npm picked, even when a `t3` is installed. On
+it asks again at the next minor release, and `npx ortres install` installs it later.
+`npx ortres` always runs the version npm picked, even when a `t3` is installed. On
 the nightly train, run your installed `t3` (for example `t3 connect`), not
-`npx t3`, which runs the latest stable release.
+`npx ortres`, which runs the latest stable release.
 
 ### Intel Macs
 
@@ -258,13 +264,13 @@ allow more time in the T3 server's environment. For example, give Codex and
 Claude readiness checks 60 seconds:
 
 ```bash
-T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serve
+ORTRES_CODEX_PROBE_TIMEOUT_MS=60000 ORTRES_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serve
 ```
 
 For a remote environment, set these on the machine running the T3 server.
 Keep them in your launcher or service configuration to retain them across
 updates, then restart the server. For systemd, add
-`Environment=T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` under `[Service]` in a service
+`Environment=ORTRES_CODEX_PROBE_TIMEOUT_MS=60000` under `[Service]` in a service
 override, reload systemd, and restart the service. Provider instances can also
 set their own overrides in Settings → Providers.
 
@@ -275,17 +281,17 @@ greater than 2147483647; unset or invalid values keep the defaults.
 
 | Provider            | Environment variable                   |
 | ------------------- | -------------------------------------- |
-| Codex               | `T3CODE_CODEX_PROBE_TIMEOUT_MS`        |
-| Claude              | `T3CODE_CLAUDE_PROBE_TIMEOUT_MS`       |
-| Cursor              | `T3CODE_CURSOR_PROBE_TIMEOUT_MS`       |
-| Antigravity         | `T3CODE_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
-| Grok                | `T3CODE_GROK_PROBE_TIMEOUT_MS`         |
-| Kiro                | `T3CODE_KIRO_PROBE_TIMEOUT_MS`         |
-| fx                  | `T3CODE_FX_PROBE_TIMEOUT_MS`           |
-| Pi                  | `T3CODE_PI_PROBE_TIMEOUT_MS`           |
-| Muse Code           | `T3CODE_MUSE_PROBE_TIMEOUT_MS`         |
-| OpenCode            | `T3CODE_OPENCODE_PROBE_TIMEOUT_MS`     |
-| ACP Registry agents | `T3CODE_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
+| Codex               | `ORTRES_CODEX_PROBE_TIMEOUT_MS`        |
+| Claude              | `ORTRES_CLAUDE_PROBE_TIMEOUT_MS`       |
+| Cursor              | `ORTRES_CURSOR_PROBE_TIMEOUT_MS`       |
+| Antigravity         | `ORTRES_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
+| Grok                | `ORTRES_GROK_PROBE_TIMEOUT_MS`         |
+| Kiro                | `ORTRES_KIRO_PROBE_TIMEOUT_MS`         |
+| fx                  | `ORTRES_FX_PROBE_TIMEOUT_MS`           |
+| Pi                  | `ORTRES_PI_PROBE_TIMEOUT_MS`           |
+| Muse Code           | `ORTRES_MUSE_PROBE_TIMEOUT_MS`         |
+| OpenCode            | `ORTRES_OPENCODE_PROBE_TIMEOUT_MS`     |
+| ACP Registry agents | `ORTRES_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
 
 Longer deadlines also take longer to report a stalled check. These overrides
 cover readiness and discovery, including OpenCode server startup. Usage and

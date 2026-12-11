@@ -29,16 +29,21 @@ import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { withThreadTools } from "../src/cli/thread.ts";
+import { fleetBudgetFailures } from "./fleetBudget.ts";
+import { FLEET_DEFAULTS, fleetWaitPlan, idleTimeoutMsEnv } from "./fleetTiming.ts";
 
 const { values: flags } = NodeUtil.parseArgs({
   options: {
-    threads: { type: "string", default: "100" },
-    "launch-concurrency": { type: "string", default: "16" },
-    "turn-seconds": { type: "string", default: "120" },
-    "chunk-ms": { type: "string", default: "200" },
-    "idle-seconds": { type: "string", default: "10" },
-    "settle-seconds": { type: "string", default: "30" },
-    "sample-ms": { type: "string", default: "2000" },
+    threads: { type: "string", default: `${FLEET_DEFAULTS.threads}` },
+    "launch-concurrency": { type: "string", default: `${FLEET_DEFAULTS.launchConcurrency}` },
+    "turn-seconds": { type: "string", default: `${FLEET_DEFAULTS.turnSeconds}` },
+    "chunk-ms": { type: "string", default: `${FLEET_DEFAULTS.chunkMs}` },
+    "idle-seconds": { type: "string", default: `${FLEET_DEFAULTS.idleSeconds}` },
+    "idle-timeout-seconds": { type: "string", default: `${FLEET_DEFAULTS.idleTimeoutSeconds}` },
+    "open-seconds": { type: "string", default: `${FLEET_DEFAULTS.openSeconds}` },
+    "release-grace-seconds": { type: "string", default: `${FLEET_DEFAULTS.releaseGraceSeconds}` },
+    "settle-seconds": { type: "string", default: `${FLEET_DEFAULTS.settleSeconds}` },
+    "sample-ms": { type: "string", default: `${FLEET_DEFAULTS.sampleMs}` },
     out: { type: "string" },
     harness: { type: "string", default: "fake-acp" },
   },
@@ -47,6 +52,12 @@ const threads = Number(flags.threads);
 const launchConcurrency = Number(flags["launch-concurrency"]);
 const turnSeconds = Number(flags["turn-seconds"]);
 const chunkMs = Number(flags["chunk-ms"]);
+const timing = {
+  idleTimeoutSeconds: Number(flags["idle-timeout-seconds"]),
+  openSeconds: Number(flags["open-seconds"]),
+  releaseGraceSeconds: Number(flags["release-grace-seconds"]),
+  settleSeconds: Number(flags["settle-seconds"]),
+};
 const cores = NodeOS.cpus().length;
 const harness = flags.harness;
 
@@ -293,7 +304,7 @@ const program = Effect.gen(function* () {
   );
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(hostEnvironment)) {
-    if (value !== undefined && key !== "T3CODE_HOME") env[key] = value;
+    if (value !== undefined && key !== "ORTRES_HOME") env[key] = value;
   }
   const turnEnv = {
     FLEET_CHUNK_MS: `${chunkMs}`,
@@ -302,8 +313,9 @@ const program = Effect.gen(function* () {
   Object.assign(env, {
     HOME: root,
     USERPROFILE: root,
-    T3CODE_DEV_SEED: "0",
+    ORTRES_DEV_SEED: "0",
     OTEL_SDK_DISABLED: "true",
+    T3_PROVIDER_IDLE_TIMEOUT_MS: idleTimeoutMsEnv(timing.idleTimeoutSeconds),
     ...turnEnv,
   });
 
@@ -449,8 +461,10 @@ const program = Effect.gen(function* () {
       Effect.ignore,
     );
   }
-  yield* Ref.set(sampler.phase, "after");
-  yield* Effect.sleep(Duration.seconds(Number(flags["settle-seconds"])));
+  for (const wait of fleetWaitPlan(timing)) {
+    yield* Ref.set(sampler.phase, wait.phase);
+    yield* Effect.sleep(Duration.seconds(wait.seconds));
+  }
 
   const phases = Object.fromEntries(
     [...sampler.phases].map(([name, stats]) => [
@@ -467,6 +481,8 @@ const program = Effect.gen(function* () {
   );
   const launch = sampler.phases.get("launch") ?? emptyStats();
   const running = sampler.phases.get("running") ?? emptyStats();
+  const sessionsOpen = sampler.phases.get("sessions-open") ?? emptyStats();
+  const released = sampler.phases.get("released") ?? emptyStats();
   const peakTotalMB = Math.max(launch.peakTotalMB, running.peakTotalMB);
   const memoryBudgetMB = budget.baseMB + budget.perRunningThreadMB * threads;
   const avgRunningCpu = running.samples === 0 ? null : running.cpuPercentSum / running.samples;
@@ -478,6 +494,10 @@ const program = Effect.gen(function* () {
     cores,
     ...fleet,
     ...(llmStatsUrl === undefined ? {} : { llm: yield* readLlmStats(llmStatsUrl) }),
+    memory: {
+      sessionsOpenMB: sessionsOpen.peakTotalMB,
+      afterReleaseMB: released.peakTotalMB,
+    },
     phases,
     budget: {
       memoryBudgetMB,
@@ -489,6 +509,26 @@ const program = Effect.gen(function* () {
   });
   yield* Console.log(report);
   if (flags.out !== undefined) yield* fs.writeFileString(flags.out, `${report}\n`);
+
+  const peakByBucketMB: Record<string, number> = {};
+  for (const phaseStats of [launch, running]) {
+    for (const [bucket, mb] of Object.entries(phaseStats.peakByBucketMB)) {
+      peakByBucketMB[bucket] = Math.max(peakByBucketMB[bucket] ?? 0, mb);
+    }
+  }
+  const failures = fleetBudgetFailures({
+    memoryBudgetMB,
+    peakTotalMB,
+    cpuBudgetPercent: budget.cpuPercent,
+    avgRunningCpuPercent: avgRunningCpu,
+    peakByBucketMB,
+  });
+  for (const failure of failures) yield* Console.error(`fleet-metrics: ${failure}`);
+  if (failures.length > 0) {
+    return yield* new FleetError({
+      message: `fleet budget exceeded (${failures.length} check${failures.length === 1 ? "" : "s"})`,
+    });
+  }
 }).pipe(
   Effect.scoped,
   Effect.provide(

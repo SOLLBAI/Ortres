@@ -343,7 +343,7 @@ export interface ProviderSessionManagerV2Shape {
 export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2,
   ProviderSessionManagerV2Shape
->()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
+>()("ortres/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
@@ -646,7 +646,15 @@ export const layerWithOptions = (
         yield* Deferred.succeed(previous, undefined);
       });
       const admissionPermit = yield* Semaphore.make(1);
-      const admission = { pendingOpens: 0, reservedBytes: 0 };
+      const admission = {
+        pendingProcesses: 0,
+        reservedBytes: 0,
+        /** In-flight opens that will start a shared process; later opens in other folders join one. */
+        pendingShared: [] as Array<{
+          readonly instanceId: ProviderInstanceId;
+          readonly cwd: string;
+        }>,
+      };
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
         readonly issued: boolean;
@@ -741,10 +749,16 @@ export const layerWithOptions = (
                 }
                 const teamMember = yield* teamMembership(threadId);
                 if (Option.getOrElse(teamMember, () => false)) capabilities.add("team-member");
-                const subagent = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-                  Effect.orElseSucceed(() => false),
+                const appThread = yield* projectionStore.getThread(threadId).pipe(
+                  Effect.map((thread) => ({
+                    projectId: thread.projectId,
+                    agentProfileId: thread.agentProfileId ?? null,
+                    subagent: thread.lineage.relationshipToParent === "subagent",
+                  })),
+                  Effect.orElseSucceed(() => undefined),
                 );
+                const subagent = appThread?.subagent === true;
+
                 const inferenceServer = yield* linkedInferenceServer(providerInstanceId);
                 const existing = yield* mcpSessions.read(threadId);
                 const keepsRoute =
@@ -779,6 +793,9 @@ export const layerWithOptions = (
                       resolved.capabilities.has("team-member") === teamMember.value) &&
                     // A credential issued while the lineage read failed is replaced once it works.
                     (resolved.thread.subagent === true) === subagent &&
+                    // Marketplace scope is read per thread, so a changed project or agent reissues.
+                    existing.projectId === (appThread?.projectId ?? null) &&
+                    existing.agentProfileId === (appThread?.agentProfileId ?? null) &&
                     keepsRoute
                   ) {
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
@@ -796,6 +813,12 @@ export const layerWithOptions = (
                 });
                 yield* mcpSessions.set({
                   ...credential.config,
+                  ...(appThread === undefined
+                    ? {}
+                    : {
+                        projectId: appThread.projectId,
+                        agentProfileId: appThread.agentProfileId,
+                      }),
                   hasPendingWake: projectionStore
                     .getThreadRecords(threadId, ["runs", "subagents"])
                     .pipe(
@@ -1932,6 +1955,15 @@ export const layerWithOptions = (
 
       const processKeyOf = (entry: LiveSessionEntry) =>
         entry.runtime.sharedProcessKey ?? `session:${entry.runtime.providerSessionId}`;
+      /**
+       * Memory a released process group actually frees. A shared harness stays up for its idle
+       * period, so releasing it frees nothing yet.
+       */
+      const processBytesFreedBy = (group: ReadonlyArray<LiveSessionEntry>) => {
+        const entry = group[0];
+        if (entry === undefined || entry.runtime.sharedProcessKey !== undefined) return 0;
+        return SessionAdmission.estimatedProcessBytes(entry.runtime.driver);
+      };
       const isEvictable = (entry: LiveSessionEntry, nowMs: number) =>
         entry.busyTurns.size === 0 &&
         entry.pinnedSinceMs === null &&
@@ -2002,40 +2034,85 @@ export const layerWithOptions = (
         return released;
       });
 
+      // Sampled in the background while harnesses run; admission also takes a reading itself
+      // while another open is pending (see `tryAdmit`). `version` lets a waiting open tell a
+      // reading taken after a release from the stale one it decided on.
+      const hostMemory: { latest: SessionAdmission.HostMemory | null; version: number } = {
+        latest: null,
+        version: 0,
+      };
+      const recordHostMemory = (host: SessionAdmission.HostMemory) => {
+        hostMemory.latest = host;
+        hostMemory.version += 1;
+      };
+
       interface AdmissionTicket {
         readonly bytes: number;
+        readonly startsProcess: boolean;
+        readonly pendingShared?: { readonly instanceId: ProviderInstanceId; readonly cwd: string };
       }
       /** Reserves room for one more harness process, or answers why not. */
       const tryAdmit = (input: {
         readonly instanceId: ProviderInstanceId;
         readonly driver: string;
+        readonly cwd: string;
+        readonly supportsSharedProcesses: boolean;
         readonly ignoreMemory: boolean;
+        readonly freedBytes: number;
       }) =>
         admissionPermit.withPermits(1)(
           Effect.gen(function* () {
             const entries = [...(yield* Ref.get(sessions)).values()];
-            // A shared harness of this instance is already running: the session joins it.
-            const joinsSharedProcess = entries.some(
+            // Ask the live runtimes' pool whether this open reuses a process: same launch config,
+            // this folder not already held, and room under its per-process session limit. An
+            // in-flight shared process takes later opens too, so a cold burst reserves it once.
+            const joinsLiveProcess = entries.some(
               (entry) =>
                 entry.runtime.instanceId === input.instanceId &&
-                entry.runtime.sharedProcessKey !== undefined,
+                entry.runtime.willShareProcessWith?.(input.cwd) === true,
             );
+            const joinsPendingProcess = admission.pendingShared.some(
+              (pending) => pending.instanceId === input.instanceId && pending.cwd !== input.cwd,
+            );
+            const joinsSharedProcess = joinsLiveProcess || joinsPendingProcess;
             const candidateBytes = joinsSharedProcess
               ? 0
               : SessionAdmission.estimatedProcessBytes(input.driver);
-            const liveProcesses = new Set(entries.map(processKeyOf)).size + admission.pendingOpens;
-            const host = input.ignoreMemory ? null : hostMemory.latest;
+            const liveProcesses =
+              new Set(entries.map(processKeyOf)).size + admission.pendingProcesses;
+            let host = input.ignoreMemory ? null : hostMemory.latest;
+            // With another open pending or live, the background sampler may not have run yet
+            // (it used to skip while no session was registered). Take a reading instead of
+            // admitting the whole cold burst for free.
+            if (
+              host === null &&
+              !input.ignoreMemory &&
+              (entries.length > 0 || admission.pendingProcesses > 0)
+            ) {
+              host = yield* readHostMemory;
+              if (host !== null) recordHostMemory(host);
+            }
             const admitted = SessionAdmission.admits({
               host,
               liveProcesses,
               reservedBytes: admission.reservedBytes,
               candidateBytes,
+              freedBytes: input.freedBytes,
               maxLiveProcesses: maxLiveSessions,
             });
             if (!admitted) return { admitted: false as const, entries, liveProcesses, host };
-            admission.pendingOpens += 1;
             admission.reservedBytes += candidateBytes;
-            const ticket: AdmissionTicket = { bytes: candidateBytes };
+            const pendingShared =
+              !joinsSharedProcess && input.supportsSharedProcesses
+                ? { instanceId: input.instanceId, cwd: input.cwd }
+                : undefined;
+            if (!joinsSharedProcess) admission.pendingProcesses += 1;
+            if (pendingShared !== undefined) admission.pendingShared.push(pendingShared);
+            const ticket: AdmissionTicket = {
+              bytes: candidateBytes,
+              startsProcess: !joinsSharedProcess,
+              ...(pendingShared === undefined ? {} : { pendingShared }),
+            };
             return { admitted: true as const, ticket };
           }),
         );
@@ -2044,7 +2121,12 @@ export const layerWithOptions = (
         ticket: AdmissionTicket,
         opened: boolean,
       ) {
-        admission.pendingOpens -= 1;
+        if (ticket.startsProcess) admission.pendingProcesses -= 1;
+        if (ticket.pendingShared !== undefined) {
+          admission.pendingShared = admission.pendingShared.filter(
+            (pending) => pending !== ticket.pendingShared,
+          );
+        }
         const dropReservation = Effect.sync(() => {
           admission.reservedBytes -= ticket.bytes;
         }).pipe(Effect.andThen(signalCapacity));
@@ -2065,15 +2147,27 @@ export const layerWithOptions = (
         readonly instanceId: ProviderInstanceId;
         readonly driver: string;
         readonly providerSessionId: ProviderSessionId;
+        readonly cwd: string;
+        readonly supportsSharedProcesses: boolean;
         readonly onWaiting: Effect.Effect<void> | undefined;
       }) {
         const startedAtMs = yield* Clock.currentTimeMillis;
         let notified = false;
+        // Memory a release this open made is not in the reading yet; count it until a new sample.
+        let freedBytes = 0;
+        let releasedAtVersion: number | null = null;
+        let seenVersion = hostMemory.version;
         while (true) {
+          if (hostMemory.version !== seenVersion) {
+            // A reading taken after the release already leaves that process out.
+            seenVersion = hostMemory.version;
+            freedBytes = 0;
+            releasedAtVersion = null;
+          }
           const latch = yield* Ref.get(capacityLatch);
           const waitedMs = (yield* Clock.currentTimeMillis) - startedAtMs;
           const ignoreMemory = waitedMs >= ADMISSION_MEMORY_MAX_WAIT_MS;
-          const attempt = yield* tryAdmit({ ...input, ignoreMemory });
+          const attempt = yield* tryAdmit({ ...input, ignoreMemory, freedBytes });
           if (attempt.admitted) {
             if (notified) {
               yield* Effect.logInfo("orchestration-v2.driver-session.capacity-granted", {
@@ -2084,18 +2178,23 @@ export const layerWithOptions = (
             }
             return attempt.ticket;
           }
-          // Try each idle process, least recently active first; one that gained work since the
-          // snapshot is kept, and the next is considered.
-          let released = false;
-          for (const group of idleProcesses(attempt.entries, yield* Clock.currentTimeMillis)) {
-            if (
-              yield* releaseProcess(group, "Released to make room for another provider session.")
-            ) {
-              released = true;
-              break;
+          // Release at most one idle process per reading: until a new sample arrives, another
+          // release would be decided on the same stale reading and could cascade.
+          if (releasedAtVersion === null || releasedAtVersion !== hostMemory.version) {
+            // Try each idle process, least recently active first; one that gained work since the
+            // snapshot is kept, and the next is considered.
+            for (const group of idleProcesses(attempt.entries, yield* Clock.currentTimeMillis)) {
+              if (
+                yield* releaseProcess(group, "Released to make room for another provider session.")
+              ) {
+                // A shared harness outlives its release for its idle period, so it frees nothing.
+                freedBytes += processBytesFreedBy(group);
+                releasedAtVersion = hostMemory.version;
+                break;
+              }
             }
+            if (releasedAtVersion !== null) continue;
           }
-          if (released) continue;
           if (!notified) {
             notified = true;
             yield* Effect.logWarning("orchestration-v2.driver-session.waiting-for-capacity", {
@@ -2114,13 +2213,12 @@ export const layerWithOptions = (
 
       // Sampled in the background while harnesses run: a reading takes a moment, and opens must
       // not wait on it. With no harness running, admission needs no reading.
-      const hostMemory: { latest: SessionAdmission.HostMemory | null } = { latest: null };
       // Under memory pressure idle harnesses go right away instead of after their idle timeout.
       const sampleHostMemory = Effect.gen(function* () {
         const entries = [...(yield* Ref.get(sessions)).values()];
         if (entries.length === 0) return;
         const host = yield* readHostMemory;
-        hostMemory.latest = host;
+        if (host !== null) recordHostMemory(host);
         if (!SessionAdmission.underMemoryPressure(host)) return;
         const idle = yield* Effect.filter(
           idleProcesses(entries, yield* Clock.currentTimeMillis),
@@ -3621,6 +3719,8 @@ export const layerWithOptions = (
                 instanceId: input.modelSelection.instanceId,
                 driver: adapter.driver,
                 providerSessionId: input.providerSessionId,
+                cwd: input.runtimePolicy.cwd ?? process.cwd(),
+                supportsSharedProcesses: adapter.supportsSharedProcesses === true,
                 onWaiting: input.onWaitingForCapacity,
               });
               let ticketSettled = false;

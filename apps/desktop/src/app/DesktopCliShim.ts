@@ -50,11 +50,11 @@ export const renderCliShim = (input: {
             "chcp 65001 >nul",
           ]
         : []),
-      `set "T3CODE_CLI_PATH=${cmdText(input.shimPath)}"`,
-      `if not defined T3CODE_HOME set "T3CODE_HOME=${cmdText(input.t3Home)}"`,
+      `set "ORTRES_CLI_PATH=${cmdText(input.shimPath)}"`,
+      `if not defined ORTRES_HOME if not defined T3CODE_HOME set "ORTRES_HOME=${cmdText(input.t3Home)}"`,
       'set "ELECTRON_RUN_AS_NODE=1"',
       // Electron's Windows executable starts without stdin; this tells the CLI to reopen the console.
-      'set "T3CODE_DESKTOP_CLI_LAUNCHER=1"',
+      'set "ORTRES_DESKTOP_CLI_LAUNCHER=1"',
       // A goto, not a parenthesized block: "Program Files (x86)" would close the block early.
       `if exist ${cmdWord(target.executable)} goto run`,
       ...restore,
@@ -71,9 +71,9 @@ export const renderCliShim = (input: {
   const header = [
     "#!/bin/sh",
     `# ${MARKER}`,
-    `export T3CODE_CLI_PATH=${shellWord(input.shimPath)}`,
+    `export ORTRES_CLI_PATH=${shellWord(input.shimPath)}`,
     `home=${shellWord(input.t3Home)}`,
-    'export T3CODE_HOME="${T3CODE_HOME:-$home}"',
+    'export ORTRES_HOME="${ORTRES_HOME:-${T3CODE_HOME:-$home}}"',
     "export ELECTRON_RUN_AS_NODE=1",
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
@@ -144,6 +144,14 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     environment.platform === "win32" ? "t3.cmd" : "t3",
   );
 
+/** The renamed launcher beside `t3.cmd`: `ortres` is the main command, `t3` stays as its alias. */
+export const aliasLauncherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
+  environment.path.join(
+    environment.baseDir,
+    "bin",
+    environment.platform === "win32" ? "ortres.cmd" : "ortres",
+  );
+
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!environment.isPackaged) return Option.none<string>();
@@ -177,6 +185,19 @@ export const install = Effect.gen(function* () {
       yield* fs.writeFileString(staging, content, { mode: 0o755 });
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed t3 launcher", { shimPath });
+    }
+    // The same launcher under the new name, so `ortres` works wherever `t3` does; the legacy
+    // file is left alone when it is not ours, exactly like the main launcher above.
+    const aliasPath = aliasLauncherPath(environment);
+    const aliasExisting = yield* fs.readFileString(aliasPath).pipe(Effect.option);
+    if (Option.isNone(aliasExisting) || aliasExisting.value.includes(MARKER)) {
+      if (Option.getOrUndefined(aliasExisting) !== content) {
+        const aliasStaging = `${aliasPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
+        yield* fs.writeFileString(aliasStaging, content, { mode: 0o755 });
+        yield* fs
+          .rename(aliasStaging, aliasPath)
+          .pipe(Effect.tapError(() => fs.remove(aliasStaging).pipe(Effect.ignore)));
+      }
     }
     return Option.some(shimPath);
   }).pipe(

@@ -1,6 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Probes the server's native SQLite ownership lock.
-import * as NodeSqlite from "node:sqlite";
-
+import { homeOwnershipLockedAt } from "@ortres/shared/legacyHomeMigration";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -40,24 +38,8 @@ const isProcessAlive = (pid: number): boolean => {
  * `server-owner.sqlite`). A read-only read is refused with SQLITE_BUSY only while it is held.
  */
 const isHomeOwnershipLocked = Effect.fn("DesktopHomeOwner.isHomeOwnershipLocked")(function* () {
-  const path = yield* Path.Path;
   const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
-  const lockPath = path.join(stateDir, "server-owner.sqlite");
-  return yield* Effect.sync(() => {
-    try {
-      const db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true });
-      try {
-        db.exec("PRAGMA busy_timeout = 0");
-        db.prepare("SELECT count(*) FROM sqlite_master").get();
-        return false;
-      } finally {
-        db.close();
-      }
-    } catch (cause) {
-      // Anything but SQLITE_BUSY (a missing file included) leaves the decision to the backend.
-      return cause instanceof Error && "errcode" in cause && cause.errcode === 5;
-    }
-  });
+  return yield* Effect.sync(() => homeOwnershipLockedAt(stateDir));
 });
 
 // A quitting app's backend holds the lock until it exits, which can outlast the relaunch of an update.
@@ -96,7 +78,7 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
     onNone: () =>
       m(
         msg(
-          "Another Ortres server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen Ortres. You can also set a separate T3CODE_HOME and pair with the running server.",
+          "Another Ortres server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's T3 home to each command. Then reopen Ortres. You can also set a separate ORTRES_HOME and pair with the running server.",
         ),
       ),
     onSome: (owner) => {
@@ -109,13 +91,13 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
         return owner.serverVersion
           ? m(
               msg(
-                "The Ortres background service is using this T3 home (PID {pid}, port {port}, version {version}). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Ortres. You can also set a separate T3CODE_HOME and pair with the running server.",
+                "The Ortres background service is using this T3 home (PID {pid}, port {port}, version {version}). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Ortres. You can also set a separate ORTRES_HOME and pair with the running server.",
               ),
               variables,
             )
           : m(
               msg(
-                "The Ortres background service is using this T3 home (PID {pid}, port {port}). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Ortres. You can also set a separate T3CODE_HOME and pair with the running server.",
+                "The Ortres background service is using this T3 home (PID {pid}, port {port}). Stop it with `t3 service uninstall`, passing `--base-dir` with this T3 home, and reopen Ortres. You can also set a separate ORTRES_HOME and pair with the running server.",
               ),
               variables,
             );
@@ -123,13 +105,13 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
       return owner.serverVersion
         ? m(
             msg(
-              "Another Ortres server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID {pid}, port {port}, version {version}). If an Ortres app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Ortres. You can also set a separate T3CODE_HOME and pair with the running server.",
+              "Another Ortres server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID {pid}, port {port}, version {version}). If an Ortres app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Ortres. You can also set a separate ORTRES_HOME and pair with the running server.",
             ),
             variables,
           )
         : m(
             msg(
-              "Another Ortres server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID {pid}, port {port}). If an Ortres app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Ortres. You can also set a separate T3CODE_HOME and pair with the running server.",
+              "Another Ortres server (for example `t3 serve`, or one started over SSH) is using this T3 home (PID {pid}, port {port}). If an Ortres app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen Ortres. You can also set a separate ORTRES_HOME and pair with the running server.",
             ),
             variables,
           );

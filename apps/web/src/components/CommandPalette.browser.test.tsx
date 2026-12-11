@@ -18,6 +18,9 @@ import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
+import { createAgent } from "./agentsWorkspace/workspaceData";
+import { workspaceLocalStore } from "./agentsWorkspace/workspaceLocalStore";
+import type { AgentsWorkspaceState, WorkspaceGroup } from "./agentsWorkspace/types";
 import { CommandPalette } from "./CommandPalette";
 
 const entities = vi.hoisted(() => ({
@@ -462,5 +465,83 @@ describe("CommandPalette open intents", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(palette).not.toBeInTheDocument();
+  });
+
+  it("lists recent teams and agents, searches them, and opens the team", async () => {
+    const project = makeProject("Acme");
+    setup({ projects: [project] });
+    const manager = createAgent({ name: "Kilo Code 8", role: "Manager", groupId: "dev" });
+    const group: WorkspaceGroup = {
+      id: "dev",
+      name: "Development Team",
+      description: "Builds the product",
+      color: "#5b8cff",
+      collapsed: false,
+      leaderId: manager.id,
+      deputyId: manager.id,
+    };
+    const workspace: AgentsWorkspaceState = {
+      version: 1,
+      projectId: project.id,
+      agents: [manager],
+      edges: [],
+      groups: [group],
+      tasks: [],
+      messages: {
+        dev: [{ id: "m1", role: "agent", text: "Ready", at: "2026-01-02T10:00:00.000Z" }],
+      },
+      events: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      updatedAt: "2026-01-02T10:00:00.000Z",
+    };
+    await workspaceLocalStore.save(workspace);
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    await expect.element(page.getByText("Teams", { exact: true })).toBeVisible();
+    const teamRow = page.getByRole("option", { name: /^Development Team/ });
+    await expect.element(teamRow).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /^Kilo Code 8/ })).toBeVisible();
+
+    await userEvent.click(teamRow);
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/agents"));
+    expect(screen.router?.state.location.href).toContain("team=dev");
+
+    openCommandPalette({ query: "kilo code 8" });
+    const agentRow = page.getByRole("option", { name: /^Kilo Code 8/ });
+    await expect.element(agentRow).toBeVisible();
+    await expect.element(agentRow).toMatchTextContent(/Manager · Development Team/);
+  });
+
+  it("shows a few agent matches and reveals the rest behind Show all", async () => {
+    const project = makeProject("Acme");
+    setup({ projects: [project] });
+    const agents = Array.from({ length: 6 }, (_, index) =>
+      createAgent({ name: `Reviewer ${index + 1}`, role: "Code reviewer" }),
+    );
+    const workspace: AgentsWorkspaceState = {
+      version: 1,
+      projectId: project.id,
+      agents,
+      edges: [],
+      groups: [],
+      tasks: [],
+      messages: {},
+      events: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      updatedAt: "2026-01-02T10:00:00.000Z",
+    };
+    await workspaceLocalStore.save(workspace);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "reviewer" });
+    const showAll = page.getByRole("option", { name: /^Show all 6/ });
+    await expect.element(showAll).toBeVisible();
+    expect(page.getByRole("option", { name: /^Reviewer \d/ }).all()).toHaveLength(5);
+
+    await userEvent.click(showAll);
+    await vi.waitFor(() =>
+      expect(page.getByRole("option", { name: /^Reviewer \d/ }).all()).toHaveLength(6),
+    );
   });
 });

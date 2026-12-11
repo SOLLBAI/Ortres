@@ -1,16 +1,43 @@
-import type {
-  EnvironmentId,
-  MarketplaceCategory,
-  MarketplaceCredentialField,
-  MarketplaceInstallScope,
-  MarketplaceInstallation,
-  MarketplaceItem,
+import {
+  effectiveMarketplaceScope,
+  type EnvironmentId,
+  type MarketplaceCategory,
+  type MarketplaceCredentialField,
+  type MarketplaceInstallScope,
+  type MarketplaceInstallation,
+  type MarketplaceItem,
 } from "@ortres/contracts";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
+import { resolveEnvironmentOptionLabel } from "../BranchToolbar.logic";
 
 export type MarketplaceSection = "discover" | MarketplaceCategory | "installed" | "updates";
 export type MarketplaceSort = "recommended" | "recent" | "name" | "publisher";
+
+/**
+ * The machine picker's items. Base UI's Select shows the matching item label for the selected
+ * value, so passing these to `items` is what keeps the raw environment id out of the trigger.
+ */
+export function marketplaceEnvironmentItems(
+  environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly isPrimary: boolean;
+  }>,
+  resolve: MessageResolver = m,
+): ReadonlyArray<{ readonly value: EnvironmentId; readonly label: string }> {
+  return environments.map((environment) => ({
+    value: environment.environmentId,
+    label: resolveEnvironmentOptionLabel(
+      {
+        isPrimary: environment.isPrimary,
+        environmentId: environment.environmentId,
+        runtimeLabel: environment.label,
+      },
+      resolve,
+    ),
+  }));
+}
 
 export const MARKETPLACE_CATEGORY_LABELS: Readonly<Record<MarketplaceCategory, string>> = {
   integration: msg("Integrations"),
@@ -31,7 +58,7 @@ export const MARKETPLACE_SECTION_LABELS: Readonly<Record<MarketplaceSection, str
 
 export const MARKETPLACE_CATEGORY_DESCRIPTIONS: Readonly<Record<MarketplaceCategory, string>> = {
   integration: msg(
-    "Connect external services with explicit credentials and test the account before agents can use it.",
+    "Connect an external service with a token. Ortres verifies and stores it; nothing uses it yet.",
   ),
   mcp: msg("Install MCP servers, discover their tools, and decide which tools stay available."),
   skill: msg(
@@ -94,7 +121,7 @@ export function installedMarketplaceItems(
   );
 }
 
-export const MARKETPLACE_UPDATED_EVENT = "nexus:marketplace-updated";
+export const MARKETPLACE_UPDATED_EVENT = "ortres:marketplace-updated";
 
 export interface MarketplaceInstallDialogState {
   readonly item: MarketplaceItem;
@@ -107,12 +134,22 @@ export interface MarketplaceInstallDialogState {
   readonly submitting: boolean;
 }
 
+/**
+ * Whether scope and Enable controls mean anything for this item. Integrations store a
+ * verified token that nothing reads yet, so scoping or toggling them changes nothing.
+ */
+export function marketplaceScopeApplies(item: MarketplaceItem): boolean {
+  return item.category !== "integration";
+}
+
 export function createInstallDialog(item: MarketplaceItem): MarketplaceInstallDialogState {
+  const scope = effectiveMarketplaceScope(item.category, item.installation?.scope ?? "global");
+  const scoped = scope !== "global";
   return {
     item,
-    scope: item.installation?.scope ?? "global",
-    projectIds: [...(item.installation?.projectIds ?? [])],
-    agentIds: [...(item.installation?.agentIds ?? [])],
+    scope,
+    projectIds: scoped ? [...(item.installation?.projectIds ?? [])] : [],
+    agentIds: scoped ? [...(item.installation?.agentIds ?? [])] : [],
     credentials: {},
     clearedCredentialKeys: new Set<string>(),
     error: null,
@@ -199,7 +236,8 @@ export function canSubmitInstall(
 ): boolean {
   if (current === null || !canOperate || current.submitting) return false;
   if (missingRequiredCredentials(fields, current.credentials).length > 0) return false;
-  if (!hasValidScopeSelection(current.scope, current.projectIds, current.agentIds)) return false;
+  const scope = effectiveMarketplaceScope(current.item.category, current.scope);
+  if (!hasValidScopeSelection(scope, current.projectIds, current.agentIds)) return false;
   return true;
 }
 
@@ -313,6 +351,21 @@ export function searchSuggestions(
   return scored.slice(0, limit).map((entry) => entry.item);
 }
 
+/**
+ * Where an item actually goes. The card used to count operating systems and show only the
+ * first harness, so MCP servers read as "3 platforms · Claude Code" even though they reach
+ * every harness in the library.
+ */
+export function marketplaceReach(item: MarketplaceItem): {
+  readonly count: number;
+  readonly label: string;
+} {
+  return {
+    count: item.compatibility.harnesses.length,
+    label: item.compatibility.harnesses.join(", "),
+  };
+}
+
 export type MarketplaceDependencyKind = "skill" | "mcp";
 
 export interface MarketplaceDependency {
@@ -342,6 +395,14 @@ export function agentTemplateDependencies(
       installed: byId.get(id)?.installation != null,
     })),
   ];
+}
+
+/** The template's recommended resources that are not installed yet. */
+export function missingAgentTemplateDependencies(
+  item: MarketplaceItem,
+  items: ReadonlyArray<MarketplaceItem>,
+): ReadonlyArray<MarketplaceDependency> {
+  return agentTemplateDependencies(item, items).filter((dependency) => !dependency.installed);
 }
 
 export interface MarketplaceDependencyInstall {

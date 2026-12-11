@@ -110,7 +110,7 @@ import {
 type ThreadProjection = EnvironmentThread["projection"];
 type ThreadStructureRow = ThreadStructure["visibleTurnItems"][number];
 
-export const LAST_INVOKED_SCRIPT_BY_PROJECT_KEY = "t3code:last-invoked-script-by-project";
+export const LAST_INVOKED_SCRIPT_BY_PROJECT_KEY = "ortres:last-invoked-script-by-project";
 // Each hidden xterm keeps its buffer and renderer; a remount replays the server scrollback.
 export const MAX_HIDDEN_MOUNTED_TERMINAL_THREADS = 3;
 

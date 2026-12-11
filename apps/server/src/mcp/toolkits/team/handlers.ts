@@ -3,6 +3,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { isCancelOnlyTask } from "@ortres/shared/teamWork";
+
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
 import { quotedIssueReferences, quotedTitleMatches } from "../../../team/issueReferences.ts";
@@ -89,14 +91,27 @@ const loadTeam = Effect.fn("team.loadTeam")(function* (input: TeamTarget) {
   if (managerId === null || managerId === "") {
     return yield* invalid("This team has no manager.");
   }
-  return { projectId, doc, group: member.group, memberId: member.agent.id, managerId };
+  return {
+    projectId,
+    doc,
+    group: member.group,
+    memberId: member.agent.id,
+    managerId,
+    revision: result.revision ?? result.updatedAt ?? undefined,
+  };
 });
 
-const saveTeam = Effect.fn("team.saveTeam")(function* (projectId: ProjectId, doc: TeamDocument) {
+const saveTeam = Effect.fn("team.saveTeam")(function* (
+  projectId: ProjectId,
+  doc: TeamDocument,
+  revision: string | undefined,
+) {
   const store = yield* TeamWorkspaceService.TeamWorkspaceService;
   // @effect-diagnostics-next-line globalJsonInEffect:off - the document is already opaque JSON.
   const state = JSON.stringify(doc);
-  yield* store.save({ projectId, state }).pipe(Effect.mapError(() => unavailable()));
+  yield* store
+    .save({ projectId, state, ...(revision === undefined ? {} : { revision }) })
+    .pipe(Effect.mapError(() => unavailable()));
 });
 
 const summarizeProposals = (doc: TeamDocument) =>
@@ -179,7 +194,7 @@ const plan = Effect.fn("team.plan")(function* (input: PlanInput) {
       at,
     });
     const { doc } = upsertProposal(loaded.doc, proposal, at);
-    yield* saveTeam(loaded.projectId, doc);
+    yield* saveTeam(loaded.projectId, doc, loaded.revision);
     return {
       status: "pending_approval" as const,
       taskIds: [] as ReadonlyArray<string>,
@@ -191,7 +206,7 @@ const plan = Effect.fn("team.plan")(function* (input: PlanInput) {
     return { status: "unchanged" as const, taskIds: [], summary: planned.summary };
   }
   const next = addTasksToDocument(loaded.doc, planned.tasks, at);
-  yield* saveTeam(loaded.projectId, next);
+  yield* saveTeam(loaded.projectId, next, loaded.revision);
   return {
     status: "created" as const,
     taskIds: planned.tasks.map((task) => task.id),
@@ -247,7 +262,7 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
       at,
     });
     const { doc } = upsertProposal(loaded.doc, proposal, at);
-    yield* saveTeam(loaded.projectId, doc);
+    yield* saveTeam(loaded.projectId, doc, loaded.revision);
     return {
       status: "pending_approval" as const,
       summary: proposal.summary,
@@ -296,7 +311,7 @@ const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
     };
   }
   const next = applyWorkflowPreview(loaded.doc, loaded.group, preview, at);
-  yield* saveTeam(loaded.projectId, next);
+  yield* saveTeam(loaded.projectId, next, loaded.revision);
   const promptCount = preview.agents.filter(
     (agent) =>
       agent.instructions !== undefined &&
@@ -376,7 +391,7 @@ const issueMixUpRefusal = Effect.fn("team.issueMixUpRefusal")(function* (
       if (actual === null || actual === undefined) continue;
       if (quotedTitleMatches(reference.quotedTitle, actual)) continue;
       const who = entry.to === undefined || entry.to === "" ? "a task" : `the task for ${entry.to}`;
-      return `Nothing in this call went out: ${who} names issue #${reference.key} as "${reference.quotedTitle}", but #${reference.key} is "${actual}". Read the issues you hand out (read_issue or list_issues) and give each task the number and title the tracker shows, then call again.`;
+      return `Nothing in this call went out: ${who} names issue #${reference.key} as "${reference.quotedTitle}", but #${reference.key} is "${actual}". Read the issues you hand out (read_issue or list_issues) and give each task the number and title the tracker shows, written as #N: 'title', then call again. If that text is not meant as the title, put no quote right after the number.`;
     }
   }
   return null;
@@ -481,6 +496,12 @@ const handlers = {
       const refusal = yield* queueRefusal();
       if (refusal !== null) return yield* invalid(refusal);
       const tasks = input.tasks.map((entry) => ({ to: entry.to?.join(", "), task: entry.task }));
+      const cancelOnly = tasks.find((entry) => isCancelOnlyTask(entry.task));
+      if (cancelOnly !== undefined) {
+        return yield* invalid(
+          `Not queued: "${cancelOnly.task}" only cancels or stops work, so queuing it would hand a member a task that tells them to stop. Nothing was queued. To stop a run now, use team_cancel; to drop a waiting entry, use team_queue_remove. Queue only new work.`,
+        );
+      }
       const mixUp = yield* issueMixUpRefusal(tasks).pipe(Effect.orElseSucceed(() => null));
       if (mixUp !== null) return yield* invalid(mixUp);
       return { message: queued(`${input.tasks.length} task(s) go in the queue`) };

@@ -423,6 +423,14 @@
       "types": "./src/devHome.ts",
       "import": "./src/devHome.ts"
     },
+    "./ortresEnv": {
+      "types": "./src/ortresEnv.ts",
+      "import": "./src/ortresEnv.ts"
+    },
+    "./legacyHomeMigration": {
+      "types": "./src/legacyHomeMigration.ts",
+      "import": "./src/legacyHomeMigration.ts"
+    },
     "./devProxy": {
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
@@ -686,6 +694,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./availableMemory": {
+      "types": "./src/availableMemory.ts",
+      "import": "./src/availableMemory.ts"
     }
   },
   "scripts": {

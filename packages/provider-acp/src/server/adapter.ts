@@ -81,7 +81,7 @@ import {
 import { isWorkspaceImagePreviewPath } from "@ortres/shared/mediaPreview";
 import * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import {
-  readLibraryMcpServers,
+  readLibraryMcpSelection,
   type LibraryMcpServer,
 } from "@ortres/provider-core/server/libraryAssets";
 import { acpTextFlushIntervalMs } from "./textFlushInterval.ts";
@@ -505,6 +505,11 @@ export interface AcpAdapterV2Flavor {
    * connection routes by session id, so traffic for child sessions it never named is dropped.
    */
   readonly supportsMultipleSessionsPerProcess?: boolean;
+  /**
+   * Whether a shared process keeps sessions of one directory apart. On by default because Kilo
+   * keys an agent's MCP servers by directory; m3-native keeps them per session and turns it off.
+   */
+  readonly sharedProcessNeedsDistinctDirectories?: boolean;
   readonly makeRuntime: (
     input: AcpAdapterV2RuntimeInput,
   ) => Effect.Effect<
@@ -1203,7 +1208,7 @@ export function acpMcpContext(
       // from its shell can find its T3 thread. Claude and Codex sessions set
       // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
       // because this package cannot reach apps/server).
-      T3CODE_THREAD_ID: session.threadId,
+      ORTRES_THREAD_ID: session.threadId,
       T3_ACP_MCP_ENDPOINT: session.endpoint,
       T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
       T3_ACP_MCP_NODE: self.command,
@@ -2161,23 +2166,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const readMcpContext = Effect.fn("AcpAdapterV2.readMcpContext")(function* (
     threadId: ThreadId | null,
   ) {
-    // Library servers are shared with every harness; a failed read just leaves them out.
+    const session = threadId === null ? undefined : yield* mcpSessions.read(threadId);
+    // Library servers are shared with every harness and filtered to this session's Marketplace
+    // scope; a failed read just leaves them out.
     const libraryServers = yield* Effect.promise(() =>
-      readLibraryMcpServers(host.paths.baseDir),
-    ).pipe(Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []));
-    if (threadId === null) {
-      return acpMcpContext(
-        undefined,
-        self,
-        flavor.mcpOverHttp,
-        flavor.deferMcpTools,
-        callLauncher,
-        false,
-        nativeBridge,
-        libraryServers,
-      );
-    }
-    const session = yield* mcpSessions.read(threadId);
+      readLibraryMcpSelection(host.paths.baseDir, session),
+    ).pipe(
+      Effect.map((selection) => selection.servers),
+      Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []),
+    );
     return acpMcpContext(
       session,
       self,
@@ -2193,7 +2190,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const continuationRequests = options.continuationRequests;
   const sharedProcesses =
     flavor.supportsMultipleSessionsPerProcess === true
-      ? AcpSessionRuntime.makeSharedProcessPool(`acp:${options.instanceId}`)
+      ? AcpSessionRuntime.makeSharedProcessPool(`acp:${options.instanceId}`, {
+          isolateDirectories: flavor.sharedProcessNeedsDistinctDirectories !== false,
+        })
       : undefined;
 
   const readCapabilities = Effect.gen(function* () {
@@ -2210,6 +2209,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: options.instanceId,
     driver,
+    supportsSharedProcesses: sharedProcesses !== undefined,
     checksVersionAtHandshake: flavor.checksVersionAtHandshake === true,
     getCapabilities: Effect.fn("AcpAdapter.getCapabilities")(function* () {
       return yield* readCapabilities;
@@ -11360,6 +11360,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           Object.defineProperty(sessionRuntime, "sharedProcessKey", {
             enumerable: true,
             get: () => (runtimeScope === undefined ? undefined : runtime.sharedProcessKey),
+          });
+          Object.defineProperty(sessionRuntime, "willShareProcessWith", {
+            enumerable: true,
+            value: (cwd: string) => {
+              const key = runtimeScope === undefined ? undefined : runtime.sharedProcessKey;
+              return key !== undefined && sharedProcesses.canJoin(key, cwd);
+            },
           });
         }
         return sessionRuntime;

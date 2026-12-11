@@ -1,4 +1,4 @@
-import type { EnvironmentId, MarketplaceItem } from "@ortres/contracts";
+import type { EnvironmentId, MarketplaceItem, ServerProvider } from "@ortres/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -15,7 +15,7 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
-import { useState, useId } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
@@ -103,6 +103,11 @@ function MemberRow({
             ) : isDeputy ? (
               <MemberRoleBadge badge="manager" />
             ) : null}
+            {member.pausedByUser === true ? (
+              <span className="rounded-full bg-muted px-1.5 py-px text-4xs font-medium text-muted-foreground">
+                <T>Paused</T>
+              </span>
+            ) : null}
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
             {member.role.trim() === ""
@@ -178,7 +183,9 @@ export function TeamOverview({
   workflowLockReason = null,
   onDissolveTeam,
   onRemoveFromTeam,
-  onEditAgent,
+  providers,
+  parentOptions,
+  detailsRequest = null,
   onDelete,
   readOnly = false,
   onUndoDelete,
@@ -189,8 +196,8 @@ export function TeamOverview({
   agent: WorkspaceAgent | null;
   members: ReadonlyArray<WorkspaceAgent>;
   leader: WorkspaceAgent | null;
-  /** Every team in the project, so editing a name can rule out a duplicate. */
-  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name">> | undefined;
+  /** Every team in the project, including deleted ones still in the undo window. */
+  teams?: ReadonlyArray<Pick<WorkspaceGroup, "id" | "name" | "deletedAt">> | undefined;
   edges: ReadonlyArray<WorkspaceEdge>;
   tasks: ReadonlyArray<WorkspaceTask>;
   events: ReadonlyArray<WorkspaceEvent>;
@@ -223,8 +230,15 @@ export function TeamOverview({
   onDissolveTeam?: (() => void) | undefined;
   /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
   onRemoveFromTeam?: ((id: string) => void) | undefined;
-  /** Opens the agent editor for one member, as the sidebar's Edit agent does. */
-  onEditAgent?: ((id: string) => void) | undefined;
+  /** Server providers, for the reasoning effort choices in Agent details. */
+  providers?: ReadonlyArray<ServerProvider> | undefined;
+  /** Agents a member may be nested under, for Agent details. */
+  parentOptions?: ReadonlyArray<Pick<WorkspaceAgent, "id" | "name">> | undefined;
+  /**
+   * Opens Agent details on one agent, such as from the sidebar's Edit agent. A new object
+   * opens it again for the same agent.
+   */
+  detailsRequest?: { readonly agentId: string } | null | undefined;
   onDelete: (id: string) => void;
   /** A soft-deleted team's snapshot is strictly read-only until it is restored. */
   readOnly?: boolean;
@@ -255,8 +269,15 @@ export function TeamOverview({
     setTeamEditSession((session) => session + 1);
     setTeamDialog({ selectName });
   };
-  const [detailsOpen, setDetailsOpen] = useState(false);
-  const [detailAgentId, setDetailAgentId] = useState<string | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(detailsRequest !== null);
+  const [detailAgentId, setDetailAgentId] = useState<string | null>(
+    detailsRequest?.agentId ?? null,
+  );
+  useEffect(() => {
+    if (detailsRequest === null) return;
+    setDetailAgentId(detailsRequest.agentId);
+    setDetailsOpen(true);
+  }, [detailsRequest]);
 
   const subject = group ?? agent;
   if (subject === null) return null;
@@ -308,7 +329,9 @@ export function TeamOverview({
             onDelete={() => onDelete(detailAgent.id)}
             onTabChange={onSetInspectorTab}
             onUpdate={(patch) => onUpdateAgent(detailAgent.id, patch)}
-            onEdit={onEditAgent === undefined ? undefined : () => onEditAgent(detailAgent.id)}
+            providers={providers}
+            group={group}
+            parentOptions={parentOptions}
           />
         </div>
       </aside>
@@ -513,10 +536,15 @@ export function TeamOverview({
                         setDetailAgentId(member.id);
                         setDetailsOpen(true);
                       }}
+                      // The same settings as a left-click, on their tab: one place to edit a member.
                       onEdit={
-                        readOnly || onEditAgent === undefined
+                        readOnly
                           ? undefined
-                          : () => onEditAgent(member.id)
+                          : () => {
+                              setDetailAgentId(member.id);
+                              onSetInspectorTab("settings");
+                              setDetailsOpen(true);
+                            }
                       }
                       onMakeManager={
                         readOnly ||
@@ -545,9 +573,28 @@ export function TeamOverview({
               <div className="px-3 pb-3">
                 <ManagerSettingsPanel
                   value={managerSettings(group)}
-                  onChange={(patch) => onUpdateGroup?.(group.id, patch)}
+                  onChange={({ defaultExecutionMode, ...patch }) =>
+                    // The panel's null ("members choose") is no team default on the group.
+                    onUpdateGroup?.(group.id, {
+                      ...patch,
+                      ...(defaultExecutionMode == null ? {} : { defaultExecutionMode }),
+                    })
+                  }
                   disabled={readOnly || onUpdateGroup === undefined}
                   providers={providerOptions}
+                  environmentId={environmentId}
+                  followingMembers={
+                    members.filter((member) => member.followsTeamAccess === true).length
+                  }
+                  onApplyAccessToAll={() => {
+                    const mode = group.defaultExecutionMode;
+                    if (mode === undefined) return;
+                    for (const member of members) {
+                      if (member.followsTeamAccess === true) {
+                        onUpdateAgent(member.id, { executionMode: mode, followsTeamAccess: false });
+                      }
+                    }
+                  }}
                 />
               </div>
             ) : (

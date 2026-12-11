@@ -37,4 +37,42 @@ describe("Plugins in the app rail", () => {
     await expect.element(page.getByRole("dialog", { name: "Ortres Plugins" })).toBeInTheDocument();
     vi.unstubAllGlobals();
   });
+
+  it("ignores bridge commands sent by a frame that is not a registered plugin", async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ plugins: [], pluginsDir: "~/.m3/plugins" }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    await using screen = await render(<M3PluginSlotHost />);
+    // The mount effect fetched the plugin list, so the bridge listener is installed.
+    expect(fetchMock).toHaveBeenCalled();
+    expect(screen.container.isConnected).toBe(true);
+
+    let forwarded = 0;
+    const onThreadCreate = () => {
+      forwarded += 1;
+    };
+    window.addEventListener("m3-plugin:thread:create", onThreadCreate);
+    try {
+      // `window` is a foreign source: no plugin iframe owns it.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: window,
+          data: {
+            version: 1,
+            type: "m3:command",
+            id: "cmd_foreign",
+            pluginId: "intruder",
+            command: "thread:create",
+            payload: { title: "hijacked" },
+          },
+        }),
+      );
+      expect(forwarded).toBe(0);
+    } finally {
+      window.removeEventListener("m3-plugin:thread:create", onThreadCreate);
+      vi.unstubAllGlobals();
+    }
+  });
 });

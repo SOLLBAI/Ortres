@@ -42,7 +42,7 @@ export class ServerE2eeIdentity extends Context.Service<
      */
     readonly rotate: Effect.Effect<E2eeIdentityDescriptor, ServerE2eeIdentityError>;
   }
->()("t3/auth/ServerE2eeIdentity") {}
+>()("ortres/auth/ServerE2eeIdentity") {}
 
 /** @public */
 export const make = Effect.gen(function* () {

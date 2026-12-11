@@ -4,8 +4,8 @@ import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
 import { historyResponseItems } from "@ortres/provider-core/server/handoffBudget";
 import {
-  readLibraryMcpServers,
-  type LibraryMcpServer,
+  readLibraryMcpSelection,
+  type LibraryMcpSelection,
 } from "@ortres/provider-core/server/libraryAssets";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
@@ -1692,7 +1692,7 @@ export interface CodexAppServerClientFactoryShape {
 export class CodexAppServerClientFactory extends Context.Service<
   CodexAppServerClientFactory,
   CodexAppServerClientFactoryShape
->()("t3/orchestration-v2/Adapters/CodexAdapterV2/CodexAppServerClientFactory") {}
+>()("ortres/orchestration-v2/Adapters/CodexAdapterV2/CodexAppServerClientFactory") {}
 
 /** MCP startup grace in milliseconds; the 1 s default excludes cold npx/uvx servers from the first model request. */
 export const CODEX_THREAD_CONFIG = {
@@ -1729,7 +1729,7 @@ function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly stdioMcpServers?: ReadonlyArray<string>;
-  readonly libraryMcpServers?: ReadonlyArray<LibraryMcpServer>;
+  readonly librarySelection?: LibraryMcpSelection;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 }): {
@@ -1738,8 +1738,9 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const libraryDisabledTools = input.librarySelection?.disabledTools ?? {};
   const libraryServers = Object.fromEntries(
-    (input.libraryMcpServers ?? []).flatMap((server): Array<[string, Schema.Json]> => {
+    (input.librarySelection?.servers ?? []).flatMap((server): Array<[string, Schema.Json]> => {
       // Codex splits override keys on every dot, and these names belong to T3.
       if (
         server.name.includes(".") ||
@@ -1748,6 +1749,11 @@ function codexThreadRuntimeParams(input: {
       ) {
         return [];
       }
+      const disabledTools = libraryDisabledTools[server.name];
+      const disabledToolsEntry =
+        disabledTools === undefined || disabledTools.length === 0
+          ? {}
+          : { disabled_tools: [...disabledTools] };
       if (server.transport === "stdio") {
         if (server.command === undefined) return [];
         return [
@@ -1757,6 +1763,7 @@ function codexThreadRuntimeParams(input: {
               command: server.command,
               args: [...server.args],
               ...(server.env === undefined ? {} : { env: { ...server.env } }),
+              ...disabledToolsEntry,
             },
           ],
         ];
@@ -1768,6 +1775,7 @@ function codexThreadRuntimeParams(input: {
           {
             url: server.url,
             ...(server.headers === undefined ? {} : { http_headers: { ...server.headers } }),
+            ...disabledToolsEntry,
           },
         ],
       ];
@@ -2066,7 +2074,7 @@ export const layerAppServerClientFactory: Layer.Layer<
               }),
           ),
         );
-        // Its shells carry each thread's T3CODE_THREAD_ID, so port discovery reads listeners' threads.
+        // Its shells carry each thread's ORTRES_THREAD_ID, so port discovery reads listeners' threads.
         yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
           Effect.sync(release),
         );
@@ -2214,11 +2222,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
-  // The shared library is read per thread so a Marketplace change reaches the next thread.
-  const readLibraryServers = () =>
-    Effect.promise(() => readLibraryMcpServers(serverConfig.baseDir)).pipe(
-      Effect.orElseSucceed((): ReadonlyArray<LibraryMcpServer> => []),
+  // The shared library is read per thread so a Marketplace change reaches the next thread, and
+  // filtered to that thread's project and agent so project-scoped servers stay out of other ones.
+  const readLibrarySelection = Effect.fn("CodexAdapterV2.readLibrarySelection")(function* (
+    threadId: ThreadId | null,
+  ) {
+    const session = yield* readMcpSession(threadId);
+    return yield* Effect.promise(() => readLibraryMcpSelection(serverConfig.baseDir, session)).pipe(
+      Effect.orElseSucceed((): LibraryMcpSelection => ({ servers: [], disabledTools: {} })),
     );
+  });
   const capabilities = codexCapabilities(adapterOptions.linkedToInferenceServer === true);
   const continuationRequests = adapterOptions.continuationRequests;
 
@@ -8381,16 +8394,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.all([
                 readMcpSession(providerThread.appThreadId),
                 readStdioMcpServers(undefined),
-                readLibraryServers(),
+                readLibrarySelection(providerThread.appThreadId),
               ]).pipe(
-                Effect.flatMap(([mcpSession, stdioMcpServers, libraryMcpServers]) =>
+                Effect.flatMap(([mcpSession, stdioMcpServers, librarySelection]) =>
                   resumeNativeThread(threadId, {
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       stdioMcpServers,
-                      libraryMcpServers,
+                      librarySelection,
                     }),
                   }),
                 ),
@@ -8564,16 +8577,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.all([
                   mcpSessions.read(threadInput.threadId),
                   readStdioMcpServers(threadInput.runtimePolicy.cwd),
-                  readLibraryServers(),
+                  readLibrarySelection(threadInput.threadId),
                 ]),
               ),
-              Effect.flatMap(([mcpSession, stdioMcpServers, libraryMcpServers]) =>
+              Effect.flatMap(([mcpSession, stdioMcpServers, librarySelection]) =>
                 client.request("thread/start", {
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.threadId,
                     mcpSession,
                     stdioMcpServers,
-                    libraryMcpServers,
+                    librarySelection,
                     modelSelection: threadInput.modelSelection,
                     runtimePolicy: threadInput.runtimePolicy,
                   }),
@@ -8619,7 +8632,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId: appThreadId,
                   mcpSession: yield* readMcpSession(appThreadId),
                   stdioMcpServers: yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd),
-                  libraryMcpServers: yield* readLibraryServers(),
+                  librarySelection: yield* readLibrarySelection(appThreadId),
                   ...(threadInput.modelSelection === undefined
                     ? {}
                     : { modelSelection: threadInput.modelSelection }),
@@ -9608,7 +9621,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     stdioMcpServers: yield* readStdioMcpServers(undefined),
-                    libraryMcpServers: yield* readLibraryServers(),
+                    librarySelection: yield* readLibrarySelection(
+                      threadInput.providerThread.appThreadId,
+                    ),
                   }),
                 });
               }
@@ -9657,7 +9672,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId: threadInput.targetThreadId,
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                   stdioMcpServers: yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd),
-                  libraryMcpServers: yield* readLibraryServers(),
+                  librarySelection: yield* readLibrarySelection(threadInput.targetThreadId),
                   ...(threadInput.modelSelection === undefined
                     ? {}
                     : { modelSelection: threadInput.modelSelection }),

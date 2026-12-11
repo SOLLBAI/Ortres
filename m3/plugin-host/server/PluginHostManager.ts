@@ -38,6 +38,13 @@ export interface PluginHostOptions {
 
 const EMPTY_STATE: PersistedPluginsState = { plugins: {} };
 
+function isPathInsideRoot(rootReal: string, candidate: string): boolean {
+  const relative = NodePath.relative(rootReal, candidate);
+  if (relative === "") return true;
+  if (relative === ".." || relative.startsWith(`..${NodePath.sep}`)) return false;
+  return !NodePath.isAbsolute(relative);
+}
+
 const MIME_TYPES: Readonly<Record<string, string>> = {
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
@@ -83,14 +90,13 @@ function allocateLoopbackPort(): Promise<number> {
   });
 }
 
-function isGitSource(source: string): boolean {
+export function isGitSource(source: string): boolean {
   return (
     source.startsWith("github:") ||
     source.startsWith("https://") ||
     source.startsWith("http://") ||
     source.startsWith("git@") ||
-    source.startsWith("ssh://") ||
-    source.endsWith(".git")
+    source.startsWith("ssh://")
   );
 }
 
@@ -113,7 +119,7 @@ function inferIdFromSource(source: string): string {
 
 function runGitClone(url: string, targetDir: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn("git", ["clone", "--depth", "1", url, targetDir], {
+    const child = NodeChildProcess.spawn("git", ["clone", "--depth", "1", "--", url, targetDir], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stderr = "";
@@ -502,12 +508,12 @@ export class PluginHostManager {
     const rootReal = await NodeFSP.realpath(plugin.rootDir);
     const cleaned = relativeAssetPath.replace(/^\/+/, "") || "index.html";
     const resolved = NodePath.resolve(rootReal, cleaned);
-    if (!resolved.startsWith(`${rootReal}${NodePath.sep}`) && resolved !== rootReal) {
-      return null;
-    }
+    if (!isPathInsideRoot(rootReal, resolved)) return null;
 
     try {
-      const bytes = await NodeFSP.readFile(resolved);
+      const realResolved = await NodeFSP.realpath(resolved);
+      if (!isPathInsideRoot(rootReal, realResolved)) return null;
+      const bytes = await NodeFSP.readFile(realResolved);
       const ext = NodePath.extname(resolved).toLowerCase();
       return {
         bytes,

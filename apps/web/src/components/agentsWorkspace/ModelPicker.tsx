@@ -1,7 +1,8 @@
 import { T, useGT } from "gt-react";
 import { CheckIcon, ChevronsUpDownIcon } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
+import { ComposerControl } from "../chat/ComposerControl";
 import { Button } from "../ui/button";
 import {
   Combobox,
@@ -29,6 +30,8 @@ export function ModelPicker({
   formatLabel,
   disabled = false,
   ariaLabel,
+  variant = "form",
+  icon,
 }: {
   models: ReadonlyArray<AgentModelOption | string>;
   value: string;
@@ -39,6 +42,10 @@ export function ModelPicker({
   disabled?: boolean;
   /** Accessible name for the trigger; it has no visible input of its own. */
   ariaLabel?: string;
+  /** "composer" draws the trigger like the chat composer's model chip instead of a form field. */
+  variant?: "form" | "composer";
+  /** Drawn before the label in the composer variant, like the chat's provider icon. */
+  icon?: ReactNode;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
@@ -72,21 +79,34 @@ export function ModelPicker({
     >
       <ComboboxTrigger
         render={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            // A long model name truncates instead of widening the form column it sits in.
-            className="w-full min-w-0 justify-between [contain:inline-size]"
-            disabled={disabled || models.length === 0}
-            aria-label={ariaLabel}
-          />
+          variant === "composer" ? (
+            <ComposerControl
+              className="max-w-64 min-w-0 pe-1"
+              disabled={disabled || models.length === 0}
+              aria-label={ariaLabel}
+            />
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              // A long model name truncates instead of widening the form column it sits in.
+              className="w-full min-w-0 justify-between [contain:inline-size]"
+              disabled={disabled || models.length === 0}
+              aria-label={ariaLabel}
+            />
+          )
         }
       >
-        <span className="min-w-0 truncate">
-          {selected ? label(selected) : (placeholder ?? gt("Default model"))}
+        {variant === "composer" ? icon : null}
+        <span className="min-w-0 truncate" data-composer-control-label>
+          {selected
+            ? variant === "composer"
+              ? composerLabel(selected, label(selected))
+              : label(selected)
+            : (placeholder ?? gt("Default model"))}
         </span>
-        <ChevronsUpDownIcon className="opacity-60" />
+        {variant === "composer" ? null : <ChevronsUpDownIcon className="opacity-60" />}
       </ComboboxTrigger>
       <ComboboxPopup align="start">
         <ComboboxSearchInput
@@ -121,4 +141,14 @@ export function ModelPicker({
       </ComboboxPopup>
     </Combobox>
   );
+}
+
+/**
+ * The chip's short name, as the chat composer shows it: the model's own short name, or the last
+ * part of a routed path ("Tokenrouter/deepseek/deepseek-v4" → "deepseek-v4").
+ */
+export function composerLabel(model: AgentModelOption, fullLabel: string): string {
+  if (model.shortName !== undefined && model.shortName.trim() !== "") return model.shortName;
+  const last = fullLabel.slice(fullLabel.lastIndexOf("/") + 1).trim();
+  return last === "" ? fullLabel : last;
 }

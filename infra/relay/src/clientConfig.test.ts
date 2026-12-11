@@ -75,14 +75,14 @@ describe("PublishClientConfig", () => {
       yield* fs.writeFileString(target, "KEEP=yes\n");
       const configured = Effect.provide(
         ConfigProvider.layer(
-          ConfigProvider.fromUnknown({ T3CODE_RELAY_CLIENT_CONFIG_ENV: target }),
+          ConfigProvider.fromUnknown({ ORTRES_RELAY_CLIENT_CONFIG_ENV: target }),
         ),
       );
 
       yield* stack.deploy(PublishClientConfig(clientConfig())).pipe(configured);
       const first = yield* fs.readFileString(target);
       expect(first).toContain("KEEP=yes\n");
-      expect(first).toContain("T3CODE_RELAY_URL=https://relay.example.com\n");
+      expect(first).toContain("ORTRES_RELAY_URL=https://relay.example.com\n");
 
       yield* fs.writeFileString(target, `${first}MANUAL=1\n`);
       yield* stack.deploy(PublishClientConfig(clientConfig())).pipe(configured);
@@ -90,7 +90,7 @@ describe("PublishClientConfig", () => {
 
       yield* stack.deploy(PublishClientConfig(clientConfig())).pipe(configured);
       const third = yield* fs.readFileString(target);
-      expect(third).toContain("T3CODE_RELAY_URL=https://relay.example.com\n");
+      expect(third).toContain("ORTRES_RELAY_URL=https://relay.example.com\n");
       expect(third).toContain("KEEP=yes\n");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -106,7 +106,7 @@ describe("PublishClientConfig", () => {
         .pipe(
           Effect.provide(
             ConfigProvider.layer(
-              ConfigProvider.fromUnknown({ T3CODE_RELAY_CLIENT_CONFIG_ENV: target }),
+              ConfigProvider.fromUnknown({ ORTRES_RELAY_CLIENT_CONFIG_ENV: target }),
             ),
           ),
           Effect.exit,
@@ -128,7 +128,7 @@ describe("PublishClientConfig", () => {
         .pipe(
           Effect.provide(
             ConfigProvider.layer(
-              ConfigProvider.fromUnknown({ T3CODE_RELAY_CLIENT_CONFIG_ENV: target }),
+              ConfigProvider.fromUnknown({ ORTRES_RELAY_CLIENT_CONFIG_ENV: target }),
             ),
           ),
           Effect.exit,

@@ -3,7 +3,20 @@ import { CheckIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useManagedPolicy } from "~/state/managedPolicy";
 import { Button } from "../ui/button";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "../ui/alert-dialog";
+import { runtimeModeConfig, runtimeModeDenial } from "../chat/runtimeModeConfig";
+import { runtimeModeForExecutionMode } from "./executionMode";
+import { executionModeOptions } from "./workspaceData";
 import {
   Combobox,
   ComboboxEmpty,
@@ -129,15 +142,25 @@ export function ManagerSettingsPanel({
   onChange,
   disabled = false,
   providers = [],
+  environmentId,
+  followingMembers = 0,
+  onApplyAccessToAll,
 }: {
   value: ManagerSettings;
   onChange: (patch: Partial<ManagerSettings>) => void;
   disabled?: boolean;
   /** The harnesses and models a stopped member can be moved to. */
   providers?: ReadonlyArray<ProviderOption>;
+  /** Managed policy caps the team access choices, as in the composer. */
+  environmentId?: string | undefined;
+  /** Members following the team default, for the apply-to-all count. */
+  followingMembers?: number;
+  /** Marks every following member explicit at the team default. */
+  onApplyAccessToAll?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const managedPolicy = useManagedPolicy(environmentId as never);
   const delayLabel = (seconds: number) =>
     seconds === 0
       ? gt("Right away")
@@ -273,6 +296,81 @@ export function ManagerSettingsPanel({
           checked={value.takeOverStopped}
           onChange={(takeOverStopped) => onChange({ takeOverStopped })}
         />
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={gt("Access")}
+        hint={gt(
+          "How much members may do on their own. Members with their own access keep it; new members start from the team default.",
+        )}
+      >
+        <Field label={gt("Team default access")}>
+          <Choices
+            label={gt("Team default access")}
+            value={value.defaultExecutionMode ?? "supervised"}
+            options={executionModeOptions}
+            onChange={(mode) => onChange({ defaultExecutionMode: mode })}
+            format={(mode) => messages(runtimeModeConfig[runtimeModeForExecutionMode(mode)].label)}
+          />
+          {executionModeOptions
+            .filter(
+              (mode) =>
+                runtimeModeDenial(managedPolicy, runtimeModeForExecutionMode(mode)) !== undefined,
+            )
+            .map((mode) => (
+              <span key={mode} className="text-3xs text-muted-foreground">
+                {runtimeModeDenial(managedPolicy, runtimeModeForExecutionMode(mode), messages)}
+              </span>
+            ))}
+        </Field>
+        {onApplyAccessToAll === undefined ||
+        value.defaultExecutionMode === null ? null : value.defaultExecutionMode === "autonomous" ? (
+          <AlertDialog>
+            <AlertDialogTrigger
+              render={
+                <Button size="xs" variant="outline" disabled={disabled || followingMembers === 0} />
+              }
+            >
+              {gt("Apply full access to {count} members", { count: followingMembers })}
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>
+                  {gt("Give full access to {count} members?", { count: followingMembers })}
+                </AlertDialogTitle>
+                <AlertDialogDescription>
+                  {gt(
+                    "Full access lets commands and edits run without prompts. It applies to the {count} members following the team default; members with their own access keep it.",
+                    { count: followingMembers },
+                  )}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <Button
+                  size="sm"
+                  variant="ghost-muted"
+                  onClick={() => {
+                    /* The dialog closes on the trigger's own handling. */
+                  }}
+                >
+                  <T>Cancel</T>
+                </Button>
+                <Button size="sm" onClick={onApplyAccessToAll}>
+                  <T>Apply to all</T>
+                </Button>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        ) : (
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={disabled || followingMembers === 0}
+            onClick={onApplyAccessToAll}
+          >
+            {gt("Apply to {count} members following the team", { count: followingMembers })}
+          </Button>
+        )}
       </SettingsGroup>
 
       <SettingsGroup title={gt("Code")} hint={gt("How members share the project's files.")}>

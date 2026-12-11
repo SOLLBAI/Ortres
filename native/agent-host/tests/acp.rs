@@ -158,6 +158,55 @@ async fn session_load_resumes_history_from_sqlite() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn close_frees_the_session_and_load_restores_it() {
+    let llm = fake_llm(FakeLlmOptions {
+        chunks: 3,
+        chunk_delay: Duration::from_millis(1),
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::spawn(HostEnv {
+        llm_url: &llm.base_url,
+        db: &dir.path().join("s.sqlite"),
+        extra: vec![],
+    })
+    .await;
+    let init = host.initialize().await;
+    assert_eq!(
+        init["agentCapabilities"]["sessionCapabilities"]["close"],
+        json!({})
+    );
+
+    let sid = host.new_session(dir.path(), json!([])).await;
+    host.prompt(&sid, "remember the word kumquat").await;
+
+    let closed = host
+        .request("session/close", json!({"sessionId": sid}))
+        .await;
+    assert!(closed.get("result").is_some(), "{closed}");
+    let after_close = host.prompt(&sid, "still there?").await;
+    assert!(
+        after_close.get("error").is_some(),
+        "closed session still accepts prompts: {after_close}"
+    );
+
+    let restored = host
+        .request(
+            "session/load",
+            json!({"sessionId": sid, "cwd": dir.path(), "mcpServers": []}),
+        )
+        .await;
+    assert!(restored.get("result").is_some(), "{restored}");
+    host.prompt(&sid, "what was the word?").await;
+
+    let last = llm.stats.bodies.lock().unwrap().last().cloned().unwrap();
+    let msgs = last["messages"].as_array().unwrap();
+    // system + user + assistant + user
+    assert_eq!(msgs.len(), 4, "{last}");
+    assert_eq!(msgs[1]["content"], "remember the word kumquat");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn many_sessions_share_one_connection() {
     let llm = fake_llm(FakeLlmOptions {
         chunks: 10,
@@ -259,7 +308,7 @@ async fn per_session_http_mcp_server_with_bearer_token() {
         "type": "http", "name": "fake", "url": mcp.url,
         "headers": [{"name": "Authorization", "value": "Bearer mcp-token"}]
     }]);
-    let sid = host.new_session(dir.path(), servers).await;
+    let sid = host.new_session(dir.path(), servers.clone()).await;
     let r = host.prompt(&sid, "USE_MCP").await;
     assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
     assert_eq!(mcp.calls.load(Ordering::SeqCst), 1);
@@ -273,6 +322,36 @@ async fn per_session_http_mcp_server_with_bearer_token() {
     );
     let (text, _) = host.agent_text(&sid);
     assert_eq!(text, "after tool: mcp-echo:hi");
+
+    // Idle release: the next prompt reconnects the MCP client from the shared toolset and
+    // reloads the transcript from SQLite instead of keeping either in memory.
+    let inits_after_first = mcp.inits.load(Ordering::SeqCst);
+    let r = host.prompt(&sid, "USE_MCP").await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "{r}");
+    assert_eq!(mcp.calls.load(Ordering::SeqCst), 2);
+    assert!(
+        mcp.inits.load(Ordering::SeqCst) > inits_after_first,
+        "the idle session kept its MCP connection instead of reconnecting"
+    );
+    let bodies = llm.stats.bodies.lock().unwrap().clone();
+    let second = bodies.last().unwrap();
+    assert!(second["messages"].as_array().unwrap().len() > 2, "{second}");
+    assert!(
+        second["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["function"]["name"] == "mcp__fake__echo"),
+        "{second}"
+    );
+
+    // A second session with the same MCP configuration reuses the cached tool schemas instead
+    // of listing every tool again.
+    let sid2 = host.new_session(dir.path(), servers).await;
+    let r2 = host.prompt(&sid2, "USE_MCP").await;
+    assert_eq!(r2["result"]["stopReason"], "end_turn", "{r2}");
+    assert_eq!(mcp.lists.load(Ordering::SeqCst), 1);
+    assert_eq!(mcp.inits.load(Ordering::SeqCst), 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -366,9 +366,9 @@ const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 const SETTLED_TAIL_INITIAL_COUNT = 5;
 const SETTLED_TAIL_PAGE_COUNT = 25;
 const RECENT_THREAD_LIMIT = 5;
-const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:done-expanded";
-const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
-const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const SETTLED_SHELF_EXPANDED_KEY = "ortres:sidebar:done-expanded";
+const SNOOZED_SHELF_EXPANDED_KEY = "ortres:sidebar:snoozed-expanded";
+const WORKING_SHELF_EXPANDED_KEY = "ortres:sidebar:working-expanded";
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -904,8 +904,13 @@ function useSidebarLookups() {
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
+  // One machine means every row would repeat the same name and crowd out the stats.
+  const showEnvironmentLabels = new Set(projects.map((project) => project.environmentId)).size > 1;
   const environmentLabelById = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
+    environments.map(
+      (environment) =>
+        [environment.environmentId, showEnvironmentLabels ? environment.label : null] as const,
+    ),
   );
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),

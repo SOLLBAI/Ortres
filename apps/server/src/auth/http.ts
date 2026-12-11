@@ -165,11 +165,13 @@ export function failEnvironmentNotFound(reason: EnvironmentResourceNotFoundReaso
  * authenticate the way the `/ws` upgrade does: a cookie for browser sessions, or a short-lived
  * `wsTicket` minted over authenticated HTTP for bearer and DPoP clients.
  */
-export const authenticateMediaRequest =
+export const authenticateMediaRequestWith =
   /* Request instrumentation already owns the span; keep this helper in that context. */
-  Effect.fnUntraced(function* (requiredScope: AuthEnvironmentScope) {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  Effect.fnUntraced(function* (
+    serverAuth: EnvironmentAuth.EnvironmentAuth["Service"],
+    request: HttpServerRequest.HttpServerRequest,
+    requiredScope: AuthEnvironmentScope,
+  ) {
     const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "media").pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
@@ -187,6 +189,14 @@ export const authenticateMediaRequest =
       return yield* failEnvironmentScopeRequired(requiredScope);
     }
     return session;
+  });
+
+export const authenticateMediaRequest =
+  /* Request instrumentation already owns the span; keep this helper in that context. */
+  Effect.fnUntraced(function* (requiredScope: AuthEnvironmentScope) {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    return yield* authenticateMediaRequestWith(serverAuth, request, requiredScope);
   });
 
 export const failEnvironmentInternal =

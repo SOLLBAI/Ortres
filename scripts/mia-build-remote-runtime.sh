@@ -24,10 +24,10 @@ WORK="$REPO_ROOT/release/remote-runtime-work"
 echo "[mia] Building server archives $VERSION"
 
 # The hosts these archives reach (LAN machines) ship libatomic1; bundling it needs patchelf.
-command -v patchelf >/dev/null || export T3CODE_CLI_SYSTEM_LIBATOMIC=1
+command -v patchelf >/dev/null || export ORTRES_CLI_SYSTEM_LIBATOMIC=1
 
 build_x64() {
-  vp run --filter t3 build
+  vp run --filter ortres build
   node apps/server/scripts/cli.ts build-exe
   vp run build:resource-monitor
   rm -rf "$WORK/x64" && mkdir -p "$WORK/x64/rm/linux-x64" "$WORK/x64/out"
@@ -46,9 +46,9 @@ git checkout -q --detach "\$1"
 export PATH="\$PWD/node_modules/.bin:\$PATH"
 command -v pnpm >/dev/null || npm install -g --prefix "\$HOME/.local" pnpm@12.14.0
 [ -x node_modules/.bin/vp ] || pnpm install --frozen-lockfile
-command -v patchelf >/dev/null || export T3CODE_CLI_SYSTEM_LIBATOMIC=1
+command -v patchelf >/dev/null || export ORTRES_CLI_SYSTEM_LIBATOMIC=1
 vp i
-vp run --filter t3 build
+vp run --filter ortres build
 node apps/server/scripts/cli.ts build-exe
 vp run build:resource-monitor
 rm -rf "\$HOME/src/mia-runtime" && mkdir -p "\$HOME/src/mia-runtime/rm/linux-arm64"

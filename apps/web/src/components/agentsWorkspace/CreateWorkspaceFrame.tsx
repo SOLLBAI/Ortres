@@ -56,8 +56,9 @@ import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { CreateTeamForm } from "./CreateTeamForm";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
+import { ColorField } from "./ColorField";
 import { draftAgentFromDescription, executionModeOptions, roleTemplates } from "./workspaceData";
-import { findWorkspaceTemplate } from "./workspaceTemplates";
+import { findWorkspaceTemplate, installedAgentTemplateFields } from "./workspaceTemplates";
 
 type CreateKind = "agent" | "team";
 type StepId = "basics" | "model" | "skills" | "behaviour" | "team";
@@ -164,6 +165,11 @@ export function CreateWorkspaceFrame({
   const installedSkills = installedMarketplaceItems(marketplace.items, "skill", scope);
   const installedMcpServers = installedMarketplaceItems(marketplace.items, "mcp", scope);
   const installedIntegrations = installedMarketplaceItems(marketplace.items, "integration", scope);
+  const installedAgentTemplates = installedMarketplaceItems(
+    marketplace.items,
+    "agent-template",
+    scope,
+  );
 
   const skillEntries = capabilityEntries(
     installedSkills.map((item) => ({ id: item.name, label: item.name })),
@@ -204,7 +210,8 @@ export function CreateWorkspaceFrame({
   const providerHasNoModels =
     selectedProvider !== undefined && selectedProvider.models.length === 0;
   const providerLocked =
-    editingAgent !== null && !canChangeAgentModel(editingAgent, visibleState.tasks);
+    editingAgent !== null &&
+    !canChangeAgentModel(editingAgent, visibleState.tasks, visibleState.groupRequests);
   const effortDescriptor = reasoningEffortDescriptor(
     providers,
     draft.providerInstanceId,
@@ -253,19 +260,28 @@ export function CreateWorkspaceFrame({
   };
 
   const applyAgentTemplate = (id: string) => {
-    const next = findWorkspaceTemplate(id);
-    if (next === null || next.kind !== "agent") return;
+    const builtIn = findWorkspaceTemplate(id);
+    if (builtIn !== null) {
+      if (builtIn.kind !== "agent") return;
+      setTemplateApplied(true);
+      const role = builtIn.roles[0] ?? "Project Manager";
+      const roleTemplate = templateRole(role);
+      update({
+        name: messages(builtIn.name),
+        role,
+        specialization: roleTemplate.specialization,
+        instructions: roleTemplate.instructions,
+        tools: roleTemplate.tools.join(", "),
+        color: builtIn.color,
+      });
+      return;
+    }
+    const installed = installedAgentTemplates.find((item) => item.id === id);
+    if (installed === undefined) return;
+    const fields = installedAgentTemplateFields(installed, installedSkills);
+    if (fields === null) return;
     setTemplateApplied(true);
-    const role = next.roles[0] ?? "Project Manager";
-    const roleTemplate = templateRole(role);
-    update({
-      name: messages(next.name),
-      role,
-      specialization: roleTemplate.specialization,
-      instructions: roleTemplate.instructions,
-      tools: roleTemplate.tools.join(", "),
-      color: next.color,
-    });
+    update(fields);
   };
 
   const generateDraft = () => {
@@ -515,7 +531,7 @@ export function CreateWorkspaceFrame({
         {kind === "team" ? (
           <CreateTeamForm
             agents={visibleState.agents}
-            teams={visibleState.groups}
+            teams={workspace.state.groups}
             providerOptions={providerOptions}
             marketplaceItems={marketplace.items}
             projectId={project.id}
@@ -607,6 +623,11 @@ export function CreateWorkspaceFrame({
                             {gt("Backend Platform Agent")}
                           </SelectItem>
                           <SelectItem value="solo-reviewer">{gt("Quality Reviewer")}</SelectItem>
+                          {installedAgentTemplates.map((item) => (
+                            <SelectItem key={item.id} value={item.id}>
+                              {item.name}
+                            </SelectItem>
+                          ))}
                         </SelectPopup>
                       </Select>
                     </label>
@@ -1130,40 +1151,6 @@ export function CreateWorkspaceFrame({
         )}
       </div>
     </AppRouteModal>
-  );
-}
-
-function ColorField({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: string;
-  onChange: (color: string) => void;
-}) {
-  return (
-    <div className="grid gap-1 sm:col-span-2">
-      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-        {label}
-      </span>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {ROLE_COLORS.map((color) => (
-          <button
-            key={color}
-            type="button"
-            aria-label={color}
-            aria-pressed={value === color}
-            className={cn(
-              "size-6 rounded-full border-2 transition-transform",
-              value === color ? "scale-110 border-foreground" : "border-transparent",
-            )}
-            style={{ backgroundColor: color }}
-            onClick={() => onChange(color)}
-          />
-        ))}
-      </div>
-    </div>
   );
 }
 

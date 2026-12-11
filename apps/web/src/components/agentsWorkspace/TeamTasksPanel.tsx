@@ -53,14 +53,36 @@ const STATUS_TONE: Readonly<Record<Status, string>> = {
 };
 
 const isWaiting = (task: WorkspaceTask) => task.status === "queued";
-const isActive = (task: WorkspaceTask) => task.status === "running";
 const isFinished = (task: WorkspaceTask) => task.status === "completed" || task.status === "failed";
+
+/** Newest first for work that ended: what just failed or finished is what people look for. */
+function newestFinishedFirst(a: WorkspaceTask, b: WorkspaceTask): number {
+  const at = (task: WorkspaceTask) => Date.parse(task.finishedAt ?? task.startedAt) || 0;
+  return at(b) - at(a);
+}
+
+/**
+ * The status a task shows in this panel. A run the user stopped is held for Continue with its
+ * request (and task) still `running`, but nobody is working on it: it reads as Stopped, in the
+ * Stopped section and out of the Active count, until Continue resumes it.
+ */
+export function displayStatus(task: WorkspaceTask, stoppedTaskIds: ReadonlySet<string>): Status {
+  return task.status === "running" && stoppedTaskIds.has(task.id) ? "stopped" : task.status;
+}
+
+/** Tasks whose member's run is actually going: running and not held stopped. */
+export function isActiveTask(task: WorkspaceTask, stoppedTaskIds: ReadonlySet<string>): boolean {
+  return displayStatus(task, stoppedTaskIds) === "running";
+}
 
 /** Above this many done tasks the section starts collapsed, so live work stays on screen. */
 export const DONE_COLLAPSE_THRESHOLD = 20;
 
-const storageKeyFor = (teamId: string | null) =>
-  teamId === null ? "nexus.team-tasks.sections" : `nexus.team-tasks.sections:${teamId}`;
+const sectionsKey = (prefix: string, teamId: string | null) =>
+  teamId === null ? `${prefix}.team-tasks.sections` : `${prefix}.team-tasks.sections:${teamId}`;
+const storageKeyFor = (teamId: string | null) => sectionsKey("ortres", teamId);
+/** Where builds before the Ortres rename kept the choice; read once when the new key is empty. */
+const legacyStorageKeyFor = (teamId: string | null) => sectionsKey("nexus", teamId);
 
 /** Which status sections the user collapsed, per team; an absent status counts as open. */
 export function readCollapsedSections(
@@ -69,7 +91,8 @@ export function readCollapsedSections(
 ): ReadonlySet<Status> {
   if (storage === null) return new Set();
   try {
-    const raw = storage.getItem(storageKeyFor(teamId));
+    const raw =
+      storage.getItem(storageKeyFor(teamId)) ?? storage.getItem(legacyStorageKeyFor(teamId));
     if (raw === null) return new Set();
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return new Set();
@@ -111,6 +134,7 @@ function formatTime(value: string | null): string {
  */
 export function TeamTasksPanel({
   teamId = null,
+  stoppedTaskIds = new Set<string>(),
   tasks,
   members,
   deputyName,
@@ -121,6 +145,8 @@ export function TeamTasksPanel({
 }: {
   /** The team's id, so each team's collapsed sections are remembered separately. */
   teamId?: string | null;
+  /** Tasks whose runs the user stopped and that wait for Continue (see stoppedTaskIds). */
+  stoppedTaskIds?: ReadonlySet<string>;
   tasks: ReadonlyArray<WorkspaceTask>;
   members: ReadonlyArray<WorkspaceAgent>;
   deputyName: string | null;
@@ -199,7 +225,7 @@ export function TeamTasksPanel({
   const titleById = new Map(tasks.map((task) => [task.id, task.title]));
   const owners = members.filter((member) => assigned.some((task) => task.agentId === member.id));
   const done = assigned.filter((task) => task.status === "completed").length;
-  const active = assigned.filter(isActive).length;
+  const active = assigned.filter((task) => isActiveTask(task, stoppedTaskIds)).length;
   const waiting = assigned.filter(isWaiting).length;
   const finished = assigned.filter(isFinished).length;
   const filtered = assigned.filter(
@@ -207,7 +233,7 @@ export function TeamTasksPanel({
       (memberId === null || task.agentId === memberId) &&
       (filter === "all" ||
         (filter === "queue" && isWaiting(task)) ||
-        (filter === "active" && isActive(task)) ||
+        (filter === "active" && isActiveTask(task, stoppedTaskIds)) ||
         (filter === "finished" && isFinished(task))),
   );
   // The Queue tab lists tasks in the order they will be given out; the Tasks tab keeps its
@@ -308,8 +334,13 @@ export function TeamTasksPanel({
           </p>
         ) : (
           STATUS_ORDER.map((status) => {
-            const group = shown.filter((task) => task.status === status);
+            const group = shown.filter((task) => displayStatus(task, stoppedTaskIds) === status);
             if (group.length === 0) return null;
+            // In progress and waiting keep their order (the queue order for waiting).
+            const ordered =
+              status === "running" || status === "queued"
+                ? group
+                : [...group].sort(newestFinishedFirst);
             const Icon = STATUS_ICON[status];
             const label = messages(STATUS_LABEL[status]);
             // Done starts collapsed only when it is large; a choice the user made always wins.
@@ -343,13 +374,18 @@ export function TeamTasksPanel({
                 </h3>
                 {isCollapsed ? null : (
                   <ul id={`${regionId}-tasks`} className="space-y-1.5">
-                    {group.map((task) => (
+                    {ordered.map((task) => (
                       <TaskCard
                         key={task.id}
+                        displayStatus={displayStatus(task, stoppedTaskIds)}
                         task={task}
                         // A queued task is held by the manager until a member takes it.
                         owner={isWaitingInQueue(task) ? null : (byId.get(task.agentId) ?? null)}
                         poolNames={(task.queue?.pool ?? []).flatMap((id) => {
+                          const name = byId.get(id)?.name;
+                          return name === undefined ? [] : [name];
+                        })}
+                        excludeNames={(task.queue?.exclude ?? []).flatMap((id) => {
                           const name = byId.get(id)?.name;
                           return name === undefined ? [] : [name];
                         })}
@@ -388,18 +424,24 @@ export function TeamTasksPanel({
 }
 
 function TaskCard({
+  displayStatus: shownStatus,
   task,
   owner,
   poolNames,
+  excludeNames,
   from,
   dependsOnTitles,
   onSend,
   queueControls,
 }: {
+  /** The status the card shows; a held stopped run reads stopped, though its task is running. */
+  displayStatus: Status;
   task: WorkspaceTask;
   owner: WorkspaceAgent | null;
   /** Who may take a queued task; empty means any member. */
   poolNames: ReadonlyArray<string>;
+  /** Members excluded from a queued task; empty means nobody is excluded. */
+  excludeNames: ReadonlyArray<string>;
   from: WorkspaceAgent | null;
   dependsOnTitles: ReadonlyArray<string>;
   onSend: (() => void) | undefined;
@@ -408,10 +450,10 @@ function TaskCard({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const Icon = STATUS_ICON[task.status];
+  const Icon = STATUS_ICON[shownStatus];
   const result = task.result.trim();
   const workSoFar = (task.workSoFar ?? "").trim();
-  const finished = !isActive(task);
+  const finished = shownStatus !== "running";
   const time = formatTime(finished ? task.finishedAt : task.startedAt);
   return (
     <li className="rounded-xl border border-border bg-card px-3 py-2.5 shadow-xs">
@@ -419,8 +461,9 @@ function TaskCard({
         <Icon
           className={cn(
             "mt-0.5 size-4 shrink-0",
-            STATUS_TONE[task.status],
-            task.status === "running" && "animate-spin",
+            STATUS_TONE[shownStatus],
+            shownStatus === "running" &&
+              "motion-safe:animate-status-spin motion-reduce:animate-none",
           )}
         />
         <div className="min-w-0 flex-1">
@@ -449,7 +492,11 @@ function TaskCard({
                 ) : null}
                 <span>
                   {poolNames.length === 0
-                    ? gt("Any member")
+                    ? excludeNames.length === 0
+                      ? gt("Any member")
+                      : gt("Anyone except {names}", {
+                          names: excludeNames.map((name) => `@${name}`).join(", "),
+                        })
                     : gt("For {names}", { names: poolNames.map((name) => `@${name}`).join(", ") })}
                 </span>
                 {(task.queue.after ?? []).length === 0 ? null : (
@@ -562,7 +609,13 @@ function QueueAddForm({
   const [memberId, setMemberId] = useState("");
   const [urgent, setUrgent] = useState(false);
   const [after, setAfter] = useState("");
-  const member = members.find((candidate) => candidate.id === memberId);
+  const member =
+    memberId.startsWith("except:") === false
+      ? members.find((candidate) => candidate.id === memberId)
+      : undefined;
+  const excluded = memberId.startsWith("except:")
+    ? members.find((candidate) => candidate.id === memberId.slice("except:".length))
+    : undefined;
   const afterKeys = after
     .split(",")
     .map((value) => value.trim())
@@ -580,6 +633,7 @@ function QueueAddForm({
             key: key.trim() === "" ? queueKeyFromTitle(task) : key.trim(),
             task,
             ...(member === undefined ? {} : { to: [member.name] }),
+            ...(excluded === undefined ? {} : { exclude: [excluded.name] }),
             ...(urgent ? { urgent: true } : {}),
             ...(afterKeys.length === 0 ? {} : { after: afterKeys }),
           },
@@ -614,6 +668,11 @@ function QueueAddForm({
         {members.map((option) => (
           <option key={option.id} value={option.id}>
             @{option.name}
+          </option>
+        ))}
+        {members.map((option) => (
+          <option key={`except-${option.id}`} value={`except:${option.id}`}>
+            {gt("Anyone except @{name}", { name: option.name })}
           </option>
         ))}
       </select>
@@ -662,6 +721,7 @@ function QueueControls({
   const before = index > 0 ? peers[index - 1]?.queue?.key : undefined;
   const afterNext = index >= 0 ? peers[index + 2]?.queue?.key : undefined;
   const pool = task.queue?.pool?.[0];
+  const excluded = task.queue?.exclude?.[0];
   // "Send now" defaults to the member the task is for: its pool member, else the first idle
   // member. A hand-picked target sticks even after the pool changes, but falls back if its
   // member left the list.
@@ -715,14 +775,22 @@ function QueueControls({
         <select
           aria-label={gt("Who may take {key}", { key })}
           className="h-6 rounded-md border border-border bg-background px-1 text-3xs"
-          value={pool ?? ""}
+          value={pool ?? (excluded === undefined ? "" : `except:${excluded}`)}
           onChange={(event) => {
-            const member = members.find((candidate) => candidate.id === event.target.value);
+            const value = event.target.value;
+            const exceptMember = value.startsWith("except:")
+              ? members.find((candidate) => candidate.id === value.slice("except:".length))
+              : undefined;
+            const member =
+              exceptMember === undefined && value !== ""
+                ? members.find((candidate) => candidate.id === value)
+                : undefined;
             onOps([
               {
                 kind: "edit",
                 key,
                 to: member === undefined ? [] : [member.name],
+                exclude: exceptMember === undefined ? [] : [exceptMember.name],
               },
             ]);
           }}
@@ -731,6 +799,11 @@ function QueueControls({
           {members.map((member) => (
             <option key={member.id} value={member.id}>
               @{member.name}
+            </option>
+          ))}
+          {members.map((member) => (
+            <option key={`except-${member.id}`} value={`except:${member.id}`}>
+              {gt("Anyone except @{name}", { name: member.name })}
             </option>
           ))}
         </select>

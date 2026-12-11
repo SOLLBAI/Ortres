@@ -68,9 +68,11 @@ function isProviderInstanceHealthy(entry: ProviderInstanceEntry): boolean {
 
 /** Also true after a check that only failed or ran late: an earlier check's models stay offered. */
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
+  // A removed CLI keeps its last catalog, but its models cannot run: never offer them again.
+  if (!entry.enabled || !entry.isAvailable || !entry.installed) return false;
   if (isProviderInstanceHealthy(entry)) return true;
   const { subProviders, auth, modelsRetained } = entry.snapshot;
-  if (!entry.enabled || !entry.isAvailable || subProviders !== undefined) return false;
+  if (subProviders !== undefined) return false;
   if (modelsRetained === true) return true;
   // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
   return (
@@ -81,8 +83,9 @@ export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boo
   );
 }
 
+/** A provider that is not installed cannot run, so it does not get a picker row. */
 export function isProviderInstancePickerVisible(entry: ProviderInstanceEntry): boolean {
-  return entry.enabled;
+  return entry.enabled && entry.installed;
 }
 
 export function deriveProviderInstanceEntries(

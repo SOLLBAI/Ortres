@@ -81,13 +81,13 @@ function withScanner<A, E>(
 }
 
 describe("scanAgentAssets", () => {
-  it("lists only the app library's skills", async () => {
+  it("lists the app library and skills configured in a harness", async () => {
     const home = await makeRoot();
     const dataDirectory = NodePath.join(home, ".t3");
     const library = NodePath.join(dataDirectory, "library");
     await writeSkill(library, "alpha", "Alpha", "First skill");
     await writeSkill(library, "beta", "Beta");
-    // Skills installed in another harness must not leak into the app list.
+    // Skills installed in a harness are listed too, marked by that harness.
     await writeSkill(NodePath.join(home, ".claude"), "other", "Other");
 
     const result = await AgentAssetsScanner.scanAgentAssets({
@@ -96,14 +96,18 @@ describe("scanAgentAssets", () => {
       now: "2026-01-01T00:00:00.000Z",
     });
 
-    expect(result.skills.map((skill) => [skill.slug, skill.name])).toEqual([
-      ["alpha", "Alpha"],
-      ["beta", "Beta"],
+    expect(result.skills.map((skill) => [skill.slug, skill.name, skill.origin])).toEqual([
+      ["alpha", "Alpha", "library"],
+      ["beta", "Beta", "library"],
+      ["other", "Other", "harness"],
     ]);
-    expect(result.skills.every((skill) => skill.source === "Ortres library")).toBe(true);
+    expect(result.skills.find((skill) => skill.slug === "other")?.source).toBe("Claude Code");
     expect(result.skills.find((skill) => skill.slug === "alpha")?.description).toBe("First skill");
     expect(result.skills.find((skill) => skill.slug === "beta")?.description).toBeNull();
-    expect(result.scannedPaths).toEqual([NodePath.join(library, "skills")]);
+    expect(result.scannedPaths).toEqual([
+      NodePath.join(library, "skills"),
+      NodePath.join(home, ".claude", "skills"),
+    ]);
     expect(result.scannedAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
@@ -120,7 +124,7 @@ describe("scanAgentAssets", () => {
     expect(plugin?.skills).toEqual([{ slug: "alpha", name: "Alpha", description: "First skill" }]);
   });
 
-  it("reads MCP servers from the app library only", async () => {
+  it("reads MCP servers from the app library and harness configs", async () => {
     const home = await makeRoot();
     const dataDirectory = NodePath.join(home, ".t3");
     const mcpPath = NodePath.join(dataDirectory, "library", "mcp.json");
@@ -133,7 +137,7 @@ describe("scanAgentAssets", () => {
         },
       }),
     );
-    // MCP servers from a harness config must not appear.
+    // MCP servers from a harness config are listed too, marked by that harness.
     await writeFile(
       NodePath.join(home, ".claude.json"),
       JSON.stringify({ mcpServers: { outside: { command: "npx outside" } } }),
@@ -145,8 +149,14 @@ describe("scanAgentAssets", () => {
       now: "2026-01-01T00:00:00.000Z",
     });
 
-    expect(result.mcpServers.map((server) => server.name)).toEqual(["offline", "search"]);
-    expect(result.mcpServers.every((server) => server.path === mcpPath)).toBe(true);
+    expect(result.mcpServers.map((server) => [server.name, server.origin])).toEqual([
+      ["offline", "library"],
+      ["search", "library"],
+      ["outside", "harness"],
+    ]);
+    expect(result.mcpServers.find((server) => server.name === "outside")?.path).toBe(
+      NodePath.join(home, ".claude.json"),
+    );
     expect(result.mcpServers.find((server) => server.name === "search")?.url).toBe(
       "https://search.example/mcp",
     );
@@ -170,23 +180,23 @@ describe("scanAgentAssets", () => {
 });
 
 describe("dataDirectoryOf", () => {
-  it("treats an empty T3CODE_HOME as unset", () => {
+  it("treats an empty ORTRES_HOME as unset", () => {
     const home = NodePath.join(NodeOS.tmpdir(), "t3-home-for-data-dir");
-    const original = process.env.T3CODE_HOME;
-    process.env.T3CODE_HOME = "";
+    const original = process.env.ORTRES_HOME;
+    process.env.ORTRES_HOME = "";
     try {
       expect(AgentAssetsScanner.dataDirectoryOf({ homeDirectory: home })).toBe(
-        NodePath.join(home, ".t3"),
+        NodePath.join(home, ".ortres"),
       );
     } finally {
-      if (original === undefined) delete process.env.T3CODE_HOME;
-      else process.env.T3CODE_HOME = original;
+      if (original === undefined) delete process.env.ORTRES_HOME;
+      else process.env.ORTRES_HOME = original;
     }
   });
 
   it("uses an injected data directory over the environment", () => {
-    const original = process.env.T3CODE_HOME;
-    process.env.T3CODE_HOME = NodePath.join(NodeOS.tmpdir(), "t3-env-home");
+    const original = process.env.ORTRES_HOME;
+    process.env.ORTRES_HOME = NodePath.join(NodeOS.tmpdir(), "t3-env-home");
     try {
       expect(
         AgentAssetsScanner.dataDirectoryOf({
@@ -195,8 +205,8 @@ describe("dataDirectoryOf", () => {
         }),
       ).toBe(NodePath.join(NodeOS.tmpdir(), "server-base"));
     } finally {
-      if (original === undefined) delete process.env.T3CODE_HOME;
-      else process.env.T3CODE_HOME = original;
+      if (original === undefined) delete process.env.ORTRES_HOME;
+      else process.env.ORTRES_HOME = original;
     }
   });
 });
@@ -262,6 +272,31 @@ describe("AgentAssetsScanner.scan", () => {
     }),
   );
 
+  it.effect("lists a project's skills from .agents/skills and .claude/skills", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      yield* Effect.promise(() =>
+        writeSkill(NodePath.join(project, ".agents"), "agent-side", "Agent side"),
+      );
+      yield* Effect.promise(() =>
+        writeSkill(NodePath.join(project, ".claude"), "claude-side", "Claude side"),
+      );
+
+      const result = yield* withScanner(home, dataDirectory, [project], (scanner) =>
+        scanner.scan({ projectRoots: [{ path: project, title: "Project" }] }),
+      );
+
+      expect(
+        result.skills
+          .filter((skill) => skill.origin === "project")
+          .map((skill) => skill.name)
+          .sort(),
+      ).toEqual(["Agent side", "Claude side"]);
+    }),
+  );
+
   it.effect("drops a network path the environment does not know, and scans a project on one", () =>
     Effect.gen(function* () {
       const local = yield* Effect.promise(() => makeProject("local"));
@@ -277,6 +312,49 @@ describe("AgentAssetsScanner.scan", () => {
       );
 
       expect(names).toEqual(["share"]);
+    }),
+  );
+
+  it.effect("lists skills and MCP servers configured directly in a harness", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, "data");
+      yield* Effect.promise(() =>
+        writeSkill(NodePath.join(home, ".config", "kilo"), "kilo-only", "Kilo only"),
+      );
+      yield* Effect.promise(() =>
+        writeSkill(NodePath.join(home, ".agents"), "find-skills", "Find skills"),
+      );
+      yield* Effect.promise(() =>
+        writeFile(
+          NodePath.join(home, ".config", "kilo", "kilo.jsonc"),
+          '{\n  // harness server\n  "mcpServers": { "forma": { "command": ["npx", "forma"] } },\n}',
+        ),
+      );
+      yield* Effect.promise(() =>
+        writeFile(
+          NodePath.join(home, ".config", "opencode", "opencode.json"),
+          JSON.stringify({ mcp: { rea: { type: "local", command: ["rea"] } } }),
+        ),
+      );
+
+      const result = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.scan({ projectRoots: [] }),
+      );
+
+      const harnessSkills = result.skills
+        .filter((skill) => skill.origin === "harness")
+        .map((skill) => skill.name)
+        .sort();
+      expect(harnessSkills).toEqual(["Find skills", "Kilo only"]);
+      expect(
+        result.mcpServers
+          .filter((server) => server.origin === "harness")
+          .map((server) => [server.name, server.source]),
+      ).toEqual([
+        ["forma", "Kilo Code"],
+        ["rea", "OpenCode"],
+      ]);
     }),
   );
 });
@@ -323,6 +401,23 @@ describe("AgentAssetsScanner.installSkill", () => {
     }),
   );
 
+  it.effect("copies a harness skill into the shared library from Settings", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const harnessSkill = yield* Effect.promise(() =>
+        writeSkillAt(NodePath.join(home, ".config", "kilo", "skills"), "kilo-only", "Kilo only"),
+      );
+
+      const result = yield* install(home, dataDirectory, [], harnessSkill);
+
+      expect(result.skills.map((candidate) => candidate.slug)).toContain("kilo-only");
+      expect(
+        (yield* Effect.promise(() => listLibrarySkills(dataDirectory))).map((entry) => entry.name),
+      ).toEqual(["kilo-only"]);
+    }),
+  );
+
   it.effect("returns project skills and MCP servers after an import when given the roots", () =>
     Effect.gen(function* () {
       const home = yield* Effect.promise(() => makeRoot());
@@ -349,6 +444,35 @@ describe("AgentAssetsScanner.installSkill", () => {
       expect(result.mcpServers.map((server) => [server.name, server.origin])).toEqual([
         ["local", "project"],
       ]);
+    }),
+  );
+
+  it.effect("links a library skill into ~/.agents/skills for every harness", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      const skillsDirectory = NodePath.join(project, ".claude");
+      yield* Effect.promise(() => writeSkill(skillsDirectory, "alpha", "Alpha"));
+
+      yield* withScanner(home, dataDirectory, [project], (scanner) =>
+        scanner.installSkill(NodePath.join(skillsDirectory, "skills", "alpha")),
+      );
+      const linked = NodePath.join(home, ".agents", "skills", "alpha");
+      expect((yield* Effect.promise(() => NodeFSP.lstat(linked))).isSymbolicLink()).toBe(true);
+      expect(yield* Effect.promise(() => NodeFSP.realpath(linked))).toBe(
+        NodePath.join(dataDirectory, "library", "skills", "alpha"),
+      );
+
+      yield* withScanner(home, dataDirectory, [project], (scanner) => scanner.removeSkill("alpha"));
+      expect(
+        yield* Effect.promise(() =>
+          NodeFSP.lstat(linked).then(
+            () => true,
+            () => false,
+          ),
+        ),
+      ).toBe(false);
     }),
   );
 
@@ -455,6 +579,31 @@ describe("AgentAssetsScanner.removeSkill", () => {
     }),
   );
 
+  it.effect("clears the Marketplace record of a skill removed from Settings", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const library = NodePath.join(dataDirectory, "library");
+      yield* Effect.promise(() => writeSkill(library, "code-review", "Code Review"));
+      const statePath = NodePath.join(library, "marketplace-state.json");
+      const record = { itemId: "skill:code-review", version: "1.0.0" };
+      yield* Effect.promise(() =>
+        writeFile(
+          statePath,
+          JSON.stringify({ version: 1, installations: { "skill:code-review": record } }),
+        ),
+      );
+
+      yield* withScanner(home, dataDirectory, [], (scanner) => scanner.removeSkill("code-review"));
+
+      const state = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(statePath, "utf8")),
+      ) as { installations: Record<string, unknown> };
+      expect(state.installations).toEqual({});
+      expect(yield* Effect.promise(() => listLibrarySkills(dataDirectory))).toEqual([]);
+    }),
+  );
+
   it.effect("fails when the slug is not in the library", () =>
     Effect.gen(function* () {
       const home = yield* Effect.promise(() => makeRoot());
@@ -465,6 +614,98 @@ describe("AgentAssetsScanner.removeSkill", () => {
       ).pipe(Effect.flip);
 
       expect(error).toBeInstanceOf(AgentAssetsError);
+    }),
+  );
+});
+
+describe("AgentAssetsScanner.removeMcpServer", () => {
+  const writeLibraryMcp = async (dataDirectory: string) => {
+    const mcpPath = NodePath.join(dataDirectory, "library", "mcp.json");
+    await writeFile(
+      mcpPath,
+      JSON.stringify({
+        mcpServers: {
+          "sequential-thinking": { command: "npx", args: ["-y", "@modelcontextprotocol/server-sequential-thinking"] },
+          memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"] },
+        },
+      }),
+    );
+    return mcpPath;
+  };
+
+  it.effect("removes a library MCP server from mcp.json and clears its Marketplace record", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const mcpPath = yield* Effect.promise(() => writeLibraryMcp(dataDirectory));
+      const statePath = NodePath.join(dataDirectory, "library", "marketplace-state.json");
+      yield* Effect.promise(() =>
+        writeFile(
+          statePath,
+          JSON.stringify({
+            version: 1,
+            installations: {
+              "mcp:sequential-thinking": { itemId: "mcp:sequential-thinking", version: "1.0.0" },
+            },
+          }),
+        ),
+      );
+
+      const result = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.removeMcpServer("sequential-thinking"),
+      );
+
+      expect(result.mcpServers.map((server) => server.name)).toEqual(["memory"]);
+      const written = JSON.parse(yield* Effect.promise(() => NodeFSP.readFile(mcpPath, "utf8"))) as {
+        mcpServers: Record<string, unknown>;
+      };
+      expect(Object.keys(written.mcpServers)).toEqual(["memory"]);
+      const state = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(statePath, "utf8")),
+      ) as { installations: Record<string, unknown> };
+      expect(state.installations).toEqual({});
+    }),
+  );
+
+  it.effect("fails when the server is not in the library file", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      yield* Effect.promise(() => writeLibraryMcp(dataDirectory));
+
+      const error = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.removeMcpServer("missing"),
+      ).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(AgentAssetsError);
+    }),
+  );
+});
+
+describe("AgentAssetsScanner.setMcpServerEnabled", () => {
+  it.effect("toggles the disabled flag in the library mcp.json", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const mcpPath = NodePath.join(dataDirectory, "library", "mcp.json");
+      yield* Effect.promise(() =>
+        writeFile(
+          mcpPath,
+          JSON.stringify({
+            mcpServers: { memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"] } },
+          }),
+        ),
+      );
+
+      const disabled = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.setMcpServerEnabled("memory", false),
+      );
+      expect(disabled.mcpServers.find((server) => server.name === "memory")?.disabled).toBe(true);
+
+      const enabled = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.setMcpServerEnabled("memory", true),
+      );
+      expect(enabled.mcpServers.find((server) => server.name === "memory")?.disabled).toBe(false);
     }),
   );
 });

@@ -97,6 +97,18 @@ describe("workspace slices", () => {
 });
 
 describe("the browser copy of a team workspace", () => {
+  it("starts a new project empty, with no sample team", async () => {
+    const memory = memoryBackend();
+    const storage = memoryStorage();
+    const store = createWorkspaceLocalStore({ backend: memory.backend, storage: () => storage });
+    const loaded = await store.load("new-project", "/repo");
+    expect(loaded.localCopy).toBe(false);
+    expect(loaded.state.projectId).toBe("new-project");
+    expect(loaded.state.agents).toEqual([]);
+    expect(loaded.state.groups).toEqual([]);
+    expect(loaded.state.messages).toEqual({});
+  });
+
   it("saves by slice and reloads the same workspace with its pending flag", async () => {
     const memory = memoryBackend();
     const storage = memoryStorage();

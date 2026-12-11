@@ -1,4 +1,5 @@
 import type { AgentStatus, AgentsWorkspaceState, WorkspaceAgent } from "./types";
+import { waitsForContinueOnly } from "./heldRuns";
 import { updateAgentInWorkspace } from "./workspaceState";
 
 /**
@@ -30,7 +31,11 @@ export function agentHasActiveTask(
 export function canChangeAgentModel(
   agent: Pick<WorkspaceAgent, "id" | "status">,
   tasks: ReadonlyArray<{ readonly agentId: string; readonly status: string }>,
+  groupRequests?: AgentsWorkspaceState["groupRequests"],
 ): boolean {
+  // A member stopped by the user only waits for Continue: nothing runs, so its model can change
+  // and Continue goes on with the new one (#779).
+  if (waitsForContinueOnly(groupRequests, agent.id)) return !agentHasActiveTask(tasks, agent.id);
   if (WORKING_STATUSES.has(agent.status)) return false;
   return !agentHasActiveTask(tasks, agent.id);
 }
@@ -54,7 +59,7 @@ export function updateAgentModelInWorkspace(
   const agent = state.agents.find((candidate) => candidate.id === agentId);
   if (agent === undefined) return { state, change: { changed: false, reason: "missing" } };
   if (agent.model === model) return { state, change: { changed: true } };
-  if (!canChangeAgentModel(agent, state.tasks)) {
+  if (!canChangeAgentModel(agent, state.tasks, state.groupRequests)) {
     return { state, change: { changed: false, reason: "busy" } };
   }
   return {

@@ -6,6 +6,8 @@ import { render } from "../../../test/render";
 import {
   DONE_COLLAPSE_THRESHOLD,
   TeamTasksPanel,
+  displayStatus,
+  isActiveTask,
   readCollapsedSections,
   writeCollapsedSections,
 } from "./TeamTasksPanel";
@@ -130,7 +132,7 @@ it("collapses and expands a status section, keeps its count visible and remember
   // The count stays visible while the tasks disappear.
   await expect.element(header("In progress 1")).toBeVisible();
   await expect.element(page.getByText("Running work")).not.toBeInTheDocument();
-  expect(window.localStorage.getItem("nexus.team-tasks.sections:team-collapse")).toContain(
+  expect(window.localStorage.getItem("ortres.team-tasks.sections:team-collapse")).toContain(
     "running",
   );
 
@@ -195,6 +197,78 @@ it("starts a large Done section collapsed and remembers expanding it", async () 
   await expect.element(page.getByText("Done 0")).toBeVisible();
 });
 
+it("counts a held stopped run as Stopped, not Active", async () => {
+  const deputy = createAgent({ name: "1" });
+  const two = createAgent({ name: "2" });
+  const three = createAgent({ name: "3" });
+  const task = (id: string, agentId: string, title: string, status: WorkspaceTask["status"]) =>
+    ({
+      id,
+      agentId,
+      title,
+      status,
+      progress: 0,
+      startedAt: AT,
+      finishedAt: null,
+      result: "",
+      assignedBy: deputy.id,
+    }) satisfies WorkspaceTask;
+  const tasks = [
+    task("live1", two.id, "Live one", "running"),
+    task("live2", three.id, "Live two", "running"),
+    task("held1", two.id, "Held one", "running"),
+    task("held2", three.id, "Held two", "running"),
+    task("done1", two.id, "Done one", "completed"),
+  ];
+
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        teamId="team-active-count"
+        stoppedTaskIds={new Set(["held1", "held2"])}
+        tasks={tasks}
+        members={[deputy, two, three]}
+        deputyName="1"
+        onSendTask={vi.fn()}
+      />
+    </div>,
+  );
+
+  // Only the two live runs count as Active; the held ones show under Stopped.
+  await expect.element(page.getByRole("tab", { name: /Active 2/ })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Stopped" })).toBeVisible();
+  await expect.element(page.getByText("Held one")).toBeVisible();
+  await expect.element(page.getByText("Held two")).toBeVisible();
+  await expect.element(page.getByText("Live one")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
+  await expect.element(page.getByText("Live one")).toBeVisible();
+  await expect.element(page.getByText("Held one")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Stopped" })).not.toBeInTheDocument();
+});
+
+it("maps held running tasks to stopped for display and activity", () => {
+  const running: WorkspaceTask = {
+    id: "held",
+    agentId: "a",
+    title: "Held",
+    status: "running",
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: "m",
+  };
+  const stopped = new Set(["held"]);
+  expect(displayStatus(running, stopped)).toBe("stopped");
+  expect(isActiveTask(running, stopped)).toBe(false);
+  expect(displayStatus(running, new Set())).toBe("running");
+  expect(isActiveTask(running, new Set())).toBe(true);
+  const done: WorkspaceTask = { ...running, id: "done", status: "completed" };
+  expect(displayStatus(done, new Set(["done"]))).toBe("completed");
+  expect(isActiveTask(done, new Set(["done"]))).toBe(false);
+});
+
 it("stores collapsed sections per team and ignores junk", () => {
   const items = new Map<string, string>();
   const storage = {
@@ -204,11 +278,116 @@ it("stores collapsed sections per team and ignores junk", () => {
   writeCollapsedSections(storage, "team-a", new Set(["running", "completed"]));
   expect([...readCollapsedSections(storage, "team-a")].sort()).toEqual(["completed", "running"]);
   expect(readCollapsedSections(storage, "team-b").size).toBe(0);
-  items.set("nexus.team-tasks.sections:team-a", JSON.stringify(["bogus", 3]));
+  items.set("ortres.team-tasks.sections:team-a", JSON.stringify(["bogus", 3]));
   expect(readCollapsedSections(storage, "team-a").size).toBe(0);
-  items.set("nexus.team-tasks.sections:team-a", "not json");
+  items.set("ortres.team-tasks.sections:team-a", "not json");
   expect(readCollapsedSections(storage, "team-a").size).toBe(0);
   expect(readCollapsedSections(null, "team-a").size).toBe(0);
+  // A choice saved before the Ortres rename still applies until the new key is written.
+  items.set("nexus.team-tasks.sections:team-old", JSON.stringify(["failed"]));
+  expect([...readCollapsedSections(storage, "team-old")]).toEqual(["failed"]);
+  writeCollapsedSections(storage, "team-old", new Set());
+  expect(readCollapsedSections(storage, "team-old").size).toBe(0);
+});
+
+it("counts only running tasks as Active, not a run stopped for Continue", async () => {
+  const deputy = createAgent({ name: "1" });
+  const two = createAgent({ name: "2" });
+  const base = {
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: deputy.id,
+  } as const;
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[
+          { ...base, id: "t1", agentId: two.id, title: "Still running work", status: "running" },
+          {
+            ...base,
+            id: "t2",
+            agentId: two.id,
+            title: "Stopped work waiting for Continue",
+            status: "stopped",
+            workSoFar: "half done",
+          },
+        ]}
+        members={[deputy, two]}
+        deputyName="1"
+        onSendTask={vi.fn()}
+      />
+    </div>,
+  );
+
+  await expect.element(screen.getByRole("tab", { name: "Active 1" })).toBeVisible();
+  await expect.element(screen.getByRole("region", { name: "Stopped" })).toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
+  await expect.element(screen.getByText("Still running work")).toBeVisible();
+  await expect
+    .element(screen.getByText("Stopped work waiting for Continue"))
+    .not.toBeInTheDocument();
+});
+
+it("shows the Finished tab in full and lists ended work newest first", async () => {
+  const deputy = createAgent({ name: "1" });
+  const two = createAgent({ name: "2" });
+  const finished = (
+    id: string,
+    title: string,
+    status: WorkspaceTask["status"],
+    finishedAt: string,
+  ) =>
+    ({
+      id,
+      agentId: two.id,
+      title,
+      status,
+      progress: status === "completed" ? 100 : 0,
+      startedAt: "2026-01-01T09:00:00.000Z",
+      finishedAt,
+      result: "",
+      assignedBy: deputy.id,
+    }) satisfies WorkspaceTask;
+
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[
+          finished("d1", "Done older", "completed", "2026-01-01T10:00:00.000Z"),
+          finished("d2", "Done newer", "completed", "2026-01-01T13:00:00.000Z"),
+          finished("f1", "Failed older", "failed", "2026-01-01T09:30:00.000Z"),
+          finished("f2", "Failed newer", "failed", "2026-01-01T12:00:00.000Z"),
+          finished("s1", "Stopped older", "stopped", "2026-01-01T09:15:00.000Z"),
+          finished("s2", "Stopped newer", "stopped", "2026-01-01T11:00:00.000Z"),
+        ]}
+        members={[deputy, two]}
+        deputyName="1"
+        onSendTask={vi.fn()}
+      />
+    </div>,
+  );
+
+  await expect.element(page.getByRole("tab", { name: /Finished/ })).toBeVisible();
+  const tab = screen.getByRole("tab", { name: /Finished/ });
+  const label = tab.element().querySelector("span");
+  // A cut label reports a wider scroll box than its visible box.
+  expect(label!.scrollWidth).toBeLessThanOrEqual(label!.clientWidth);
+
+  await userEvent.click(tab);
+  const titles = (name: string) =>
+    page
+      .getByRole("region", { name })
+      .getByRole("listitem")
+      .all()
+      .map((item) => item.element().querySelector("p")?.textContent);
+  expect(titles("Done")).toEqual(["Done newer", "Done older"]);
+  expect(titles("Failed")).toEqual(["Failed newer", "Failed older"]);
+
+  // Stopped work is not part of the Finished filter; it still reads newest first under All.
+  await userEvent.click(screen.getByRole("tab", { name: /All/ }));
+  expect(titles("Stopped")).toEqual(["Stopped newer", "Stopped older"]);
 });
 
 it("has a Queue tab that lists waiting work in dispatch order and lets the user edit it", async () => {
@@ -317,6 +496,40 @@ it("sends a queued task to the member it is for, not the first in the list", asy
   );
   await userEvent.click(screen.getByRole("button", { name: "Send pay now" }));
   expect(onQueueOps).toHaveBeenCalledWith([{ kind: "send", key: "pay", to: target.name }]);
+});
+
+it("uses a duty-cycled, reduced-motion-safe spinner for running tasks", async () => {
+  const member = createAgent({ name: "Member" });
+  const running: WorkspaceTask = {
+    id: "running-animation",
+    agentId: member.id,
+    title: "Running animation",
+    status: "running",
+    progress: 0,
+    startedAt: AT,
+    finishedAt: null,
+    result: "",
+    assignedBy: member.id,
+  };
+
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[running]}
+        members={[member]}
+        deputyName={member.name}
+        onSendTask={vi.fn()}
+      />
+    </div>,
+  );
+
+  await expect.element(screen.getByText("Running animation")).toBeVisible();
+  const icon = screen.container.querySelector('section[aria-label="In progress"] li svg');
+  const classes = icon?.getAttribute("class")?.split(/\s+/) ?? [];
+  expect(classes).toContain("motion-safe:animate-status-spin");
+  expect(classes).toContain("motion-reduce:animate-none");
+  expect(classes).not.toContain("animate-spin");
+  expect(getComputedStyle(icon!).animationName).toBe("status-spin");
 });
 
 it("defaults an open task's Send now to the first idle member", async () => {

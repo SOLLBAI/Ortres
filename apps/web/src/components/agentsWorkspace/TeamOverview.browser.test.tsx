@@ -274,7 +274,6 @@ describe("team manager", () => {
   });
 
   it("edits a member from its actions menu, above Remove from team", async () => {
-    const onEditAgent = vi.fn();
     await using screen = await render(
       <TeamOverview
         group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
@@ -292,7 +291,6 @@ describe("team manager", () => {
         onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={() => {}}
-        onEditAgent={onEditAgent}
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
         onDelete={() => {}}
@@ -306,7 +304,8 @@ describe("team manager", () => {
       .map((item) => item.element().textContent);
     expect(labels.indexOf("Edit agent")).toBeLessThan(labels.indexOf("Remove from team"));
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
-    expect(onEditAgent).toHaveBeenCalledWith(other.id);
+    // It opens the same Agent details as a left-click, not a second settings dialog.
+    await expect.element(page.getByText("Agent details")).toBeVisible();
   });
 
   it("does not offer the manager its own role again", async () => {
@@ -339,7 +338,6 @@ describe("team manager", () => {
   });
 
   it("opens the full edit wizard from a member's actions", async () => {
-    const onEditAgent = vi.fn();
     await using screen = await render(
       <TeamOverview
         group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
@@ -360,14 +358,15 @@ describe("team manager", () => {
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
         onDelete={() => {}}
-        onEditAgent={onEditAgent}
       />,
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
 
-    expect(onEditAgent).toHaveBeenCalledWith(other.id);
+    // It opens the same Agent details as a left-click, not a second settings dialog.
+
+    await expect.element(page.getByText("Agent details")).toBeVisible();
   });
 });
 
@@ -380,7 +379,6 @@ describe("member actions", () => {
   const other = member("other", "Olga");
 
   it("opens the agent editor from the first menu item, above Remove from team", async () => {
-    const onEditAgent = vi.fn();
     await using screen = await render(
       <TeamOverview
         group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
@@ -398,7 +396,6 @@ describe("member actions", () => {
         onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={() => {}}
-        onEditAgent={onEditAgent}
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
         onDelete={() => {}}
@@ -413,11 +410,11 @@ describe("member actions", () => {
     await expect.element(items.nth(2)).toHaveTextContent("Remove from team");
 
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
-    expect(onEditAgent).toHaveBeenCalledWith(other.id);
+    // It opens the same Agent details as a left-click, not a second settings dialog.
+    await expect.element(page.getByText("Agent details")).toBeVisible();
   });
 
   it("keeps Edit agent enabled on the manager even though Remove is blocked", async () => {
-    const onEditAgent = vi.fn();
     await using screen = await render(
       <TeamOverview
         group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
@@ -435,7 +432,6 @@ describe("member actions", () => {
         onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={() => {}}
-        onEditAgent={onEditAgent}
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
         onDelete={() => {}}
@@ -446,7 +442,7 @@ describe("member actions", () => {
     await expect.element(page.getByRole("menuitem", { name: "Edit agent" })).toBeEnabled();
     await expect.element(page.getByRole("menuitem", { name: "Remove from team" })).toBeDisabled();
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
-    expect(onEditAgent).toHaveBeenCalledWith(manager.id);
+    await expect.element(page.getByText("Agent details")).toBeVisible();
   });
 });
 

@@ -68,6 +68,9 @@ import * as HostProcess from "@ortres/shared/HostProcess";
 import * as NodeSqliteClient from "@ortres/shared/nodeSqliteClient";
 import { isNetworkPath } from "@ortres/shared/path";
 
+/** Title left on a deleted thread once its content is purged. */
+const DELETED_THREAD_TITLE = "Deleted thread";
+
 const decodeCleanupThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJson),
 );
@@ -323,7 +326,7 @@ export class StorageCleanup extends Context.Service<
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
   }
->()("t3/storageCleanup") {}
+>()("ortres/storageCleanup") {}
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -2272,6 +2275,46 @@ const make = Effect.gen(function* () {
     `;
     },
   );
+  // Deleting a thread removes what was said in it, not just its place in the sidebar. The
+  // thread row stays as a tombstone (worktree and checkpoint cleanup read it), with its title
+  // replaced. Threads whose history a live fork still shows, and threads with effects still in
+  // flight, are skipped until a later sweep.
+  const purgeDeletedThreadContent = Effect.fn("StorageCleanup.purgeDeletedThreadContent")(
+    function* () {
+      const purgeable = sql`
+        WITH RECURSIVE retained(thread_id) AS (
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+          UNION
+          SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
+          FROM orchestration_v2_projection_threads t
+          JOIN retained ON retained.thread_id = t.thread_id
+          WHERE json_extract(t.payload_json, '$.forkedFrom.threadId') IS NOT NULL
+        )
+        SELECT t.thread_id FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM retained WHERE retained.thread_id = t.thread_id)
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_effect_outbox e
+            WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
+          )
+      `;
+      // Each statement is safe to repeat; the title changes last, so a failed sweep retries.
+      yield* sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id IN (${purgeable})`;
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id IN (${purgeable})`;
+      yield* sql`DELETE FROM orchestration_v2_turn_item_positions WHERE thread_id IN (${purgeable})`;
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_item_counts WHERE thread_id IN (${purgeable})`;
+      yield* sql`DELETE FROM orchestration_v2_projection_nodes WHERE thread_id IN (${purgeable})`;
+      yield* sql`DELETE FROM orchestration_v2_projection_plans WHERE thread_id IN (${purgeable})`;
+      yield* sql`DELETE FROM orchestration_v2_projection_runtime_requests WHERE thread_id IN (${purgeable})`;
+      yield* sql`DELETE FROM orchestration_v2_projection_context_handoffs WHERE thread_id IN (${purgeable})`;
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET title = ${DELETED_THREAD_TITLE},
+          payload_json = json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
+        WHERE thread_id IN (${purgeable}) AND title IS NOT ${DELETED_THREAD_TITLE}
+      `;
+    },
+  );
   const cleanCheckpointRefs = Effect.fn("StorageCleanup.cleanCheckpointRefs")(function* () {
     // Forks display their source history even after its thread is deleted. Keep
     // that ancestry, including deleted intermediate forks and archived children.
@@ -2445,6 +2488,9 @@ const make = Effect.gen(function* () {
       Effect.catch((cause) =>
         Effect.logWarning("deleted thread harness cleanup failed", { cause }),
       ),
+    );
+    yield* purgeDeletedThreadContent().pipe(
+      Effect.catch((cause) => Effect.logWarning("deleted thread content purge failed", { cause })),
     );
     for (const category of [
       {

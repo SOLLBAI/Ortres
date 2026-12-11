@@ -28,6 +28,7 @@ const withMarketplace = <A, E>(
     const config = ServerConfig.layerTest(process.cwd(), baseDir);
     const marketplaceLayer = MarketplaceManager.layerWithOptions({
       dataDirectory: baseDir,
+      homeDirectory: baseDir,
     }).pipe(
       Layer.provide(ServerSecretStore.layer),
       Layer.provide(AgentProfiles.layer),
@@ -117,6 +118,76 @@ describe("MarketplaceManager MCP catalog", () => {
         const updated = after.items.find((item) => item.id === "mcp:memory");
         assert.isFalse(updated?.installation?.updateAvailable);
         assert.equal(updated?.installation?.version, "2.2.3");
+      }),
+    ),
+  );
+
+  it.effect("tests an HTTP MCP item, seeds its catalog tools, and lets them be turned off", () =>
+    withMarketplace(() =>
+      Effect.gen(function* () {
+        const marketplace = yield* MarketplaceManager.MarketplaceManager;
+        yield* marketplace.install({
+          ...installInput,
+          itemId: "mcp:github",
+          credentials: [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", value: "ghp_test" }],
+        });
+
+        const calls: Array<{ url: string; method: string; authorization: string | null }> = [];
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = (async (input, init) => {
+          const headers = new Headers(init?.headers);
+          const method = (JSON.parse(String(init?.body)) as { method: string }).method;
+          calls.push({
+            url: String(input),
+            method,
+            authorization: headers.get("authorization"),
+          });
+          const message = JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: {
+              protocolVersion: "2024-11-05",
+              capabilities: {},
+              serverInfo: { name: "github", version: "1.0.0" },
+            },
+          });
+          // GitHub's Streamable HTTP endpoint replies with SSE frames.
+          return new Response(`event: message\ndata: ${message}\n\n`, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          });
+        }) as typeof fetch;
+
+        try {
+          const result = yield* marketplace.test("mcp:github");
+          assert.equal(result.health, "connected");
+          assert.match(result.message ?? "", /catalog/);
+
+          const catalogTools =
+            MARKETPLACE_CATALOG.find((item) => item.id === "mcp:github")?.mcp?.tools ?? [];
+          assert.isAbove(catalogTools.length, 0);
+          assert.deepEqual(
+            result.tools.map((tool) => tool.name),
+            catalogTools.map((tool) => tool.name),
+          );
+          assert.isTrue(result.tools.every((tool) => tool.enabled));
+          assert.equal(calls.length, 1);
+          assert.equal(calls[0]?.url, "https://api.githubcopilot.com/mcp/");
+          assert.equal(calls[0]?.method, "initialize");
+          assert.equal(calls[0]?.authorization, "Bearer ghp_test");
+
+          yield* marketplace.setTool({
+            itemId: "mcp:github",
+            toolName: "create_issue",
+            enabled: false,
+          });
+          const listed = yield* marketplace.list();
+          const tools =
+            listed.items.find((item) => item.id === "mcp:github")?.installation?.tools ?? [];
+          assert.isFalse(tools.find((tool) => tool.name === "create_issue")?.enabled);
+        } finally {
+          globalThis.fetch = originalFetch;
+        }
       }),
     ),
   );

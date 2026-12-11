@@ -1,3 +1,4 @@
+import { TEAM_DUPLICATE_WORK_CHECK } from "@ortres/shared/teamWork";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -11,6 +12,7 @@ import {
   handoffTargetRefusal,
   planTasks,
   previewWorkflow,
+  resolveTeamExecutionMode,
   taskPlanProposal,
   upsertProposal,
   type TeamDocument,
@@ -359,6 +361,26 @@ describe("hand-off limit", () => {
   });
 });
 
+describe("team access levels", () => {
+  it("resolves a following member to the team default and keeps explicit choices", () => {
+    expect(
+      resolveTeamExecutionMode(
+        { executionMode: "supervised", followsTeamAccess: true },
+        { defaultExecutionMode: "autonomous" },
+      ),
+    ).toBe("autonomous");
+    expect(
+      resolveTeamExecutionMode(
+        { executionMode: "manual", followsTeamAccess: false },
+        { defaultExecutionMode: "autonomous" },
+      ),
+    ).toBe("manual");
+    expect(resolveTeamExecutionMode({ executionMode: "manual", followsTeamAccess: true }, {})).toBe(
+      "manual",
+    );
+  });
+});
+
 describe("one task at a time per member", () => {
   const running = (agentId: string) => ({
     id: `r-${agentId}`,
@@ -376,9 +398,27 @@ describe("one task at a time per member", () => {
     expect(refusal).not.toContain("Other");
   });
 
+  it("refuses a member the user paused, with the pause named", () => {
+    const doc = baseDoc({
+      agents: [
+        { id: "m", name: "Manager", groupId: "team-1" },
+        { id: "w", name: "Worker", groupId: "team-1", pausedByUser: true },
+        { id: "o", name: "Other", groupId: "team-1" },
+      ] as never,
+    });
+    const refusal = handoffTargetRefusal(doc, group, "m", ["Worker"]);
+    expect(refusal).toContain("Worker is paused by the user");
+    expect(refusal).toContain("exclude");
+    expect(handoffTargetRefusal(doc, group, "m", ["Other"])).toBe(null);
+  });
+
   it("refuses a member still working on a task, and lets free members through", () => {
     const doc = baseDoc({ groupRequests: [running("m"), running("w")] });
-    expect(handoffTargetRefusal(doc, group, "m", ["Worker"])).toContain("Worker still works");
+    const refusal = handoffTargetRefusal(doc, group, "m", ["Worker"]);
+    expect(refusal).toContain("Worker still works");
+    // A correction cannot queue behind the run it corrects: team_cancel stops it first.
+    expect(refusal).toContain("team_cancel");
+    expect(refusal).toContain("team_queue_add");
     expect(handoffTargetRefusal(doc, group, "m", ["Other"])).toBe(null);
     const done = baseDoc({ groupRequests: [{ ...running("w"), status: "done" }], tasks: [] });
     expect(handoffTargetRefusal(done, group, "m", ["Worker"])).toBe(null);
@@ -415,17 +455,20 @@ describe("one member per task", () => {
   });
   const issue = "Fix GitHub issue #565: Timeline minimap shows every prompt";
 
-  it("refuses handing out work another member is already doing", () => {
-    const doc = baseDoc({ groupRequests: [running("w", issue)] });
-    const refusal = handoffDuplicateRefusal(doc, group, "m", [
-      { to: "Other", task: `${issue}. Branch fix/issue-565.` },
-    ]);
-    expect(refusal).toContain("Worker is already working on");
-    expect(refusal).toContain("team_silent");
-    expect(
-      handoffDuplicateRefusal(doc, group, "m", [{ to: "Other", task: "Fix issue #531" }]),
-    ).toBe(null);
-  });
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
+    "refuses handing out work another member is already doing",
+    () => {
+      const doc = baseDoc({ groupRequests: [running("w", issue)] });
+      const refusal = handoffDuplicateRefusal(doc, group, "m", [
+        { to: "Other", task: `${issue}. Branch fix/issue-565.` },
+      ]);
+      expect(refusal).toContain("Worker is already working on");
+      expect(refusal).toContain("team_silent");
+      expect(
+        handoffDuplicateRefusal(doc, group, "m", [{ to: "Other", task: "Fix issue #531" }]),
+      ).toBe(null);
+    },
+  );
 
   it("lets a held run's work go to someone else, and a finished one", () => {
     const held = baseDoc({
@@ -436,24 +479,30 @@ describe("one member per task", () => {
     expect(handoffDuplicateRefusal(done, group, "m", [{ to: "Other", task: issue }])).toBe(null);
   });
 
-  it("lets a manager hand on the work its own take-over turn carries", () => {
-    // The take-over turn's text holds the stopped member's task; it must not block handing it on.
-    const takeover = `[@Worker stopped before finishing: its provider failed]\n\nIts task:\n${issue}`;
-    const doc = baseDoc({ groupRequests: [running("m", takeover)] });
-    expect(handoffDuplicateRefusal(doc, group, "m", [{ to: "Worker", task: issue }])).toBe(null);
-    // Another member asking for the same work is still refused while the manager holds it.
-    expect(handoffDuplicateRefusal(doc, group, "w", [{ to: "Other", task: issue }])).toContain(
-      "is already working on",
-    );
-  });
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
+    "lets a manager hand on the work its own take-over turn carries",
+    () => {
+      // The take-over turn's text holds the stopped member's task; it must not block handing it on.
+      const takeover = `[@Worker stopped before finishing: its provider failed]\n\nIts task:\n${issue}`;
+      const doc = baseDoc({ groupRequests: [running("m", takeover)] });
+      expect(handoffDuplicateRefusal(doc, group, "m", [{ to: "Worker", task: issue }])).toBe(null);
+      // Another member asking for the same work is still refused while the manager holds it.
+      expect(handoffDuplicateRefusal(doc, group, "w", [{ to: "Other", task: issue }])).toContain(
+        "is already working on",
+      );
+    },
+  );
 
-  it("refuses one call that gives the same work to two members", () => {
-    const refusal = handoffDuplicateRefusal(baseDoc(), group, "m", [
-      { to: "Worker", task: issue },
-      { to: "Other", task: "Also take issue #565 please" },
-    ]);
-    expect(refusal).toContain("more than one member");
-  });
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)(
+    "refuses one call that gives the same work to two members",
+    () => {
+      const refusal = handoffDuplicateRefusal(baseDoc(), group, "m", [
+        { to: "Worker", task: issue },
+        { to: "Other", task: "Also take issue #565 please" },
+      ]);
+      expect(refusal).toContain("more than one member");
+    },
+  );
 });
 
 describe("the manager cancels a member's run", () => {

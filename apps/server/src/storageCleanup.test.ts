@@ -827,6 +827,40 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("purges a deleted thread's messages unless a live fork still shows them", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, sql, addThread } = yield* checkpointCleanupFixture();
+        yield* addThread("gone", { deleted: true });
+        yield* addThread("forked-from", { deleted: true });
+        yield* addThread("fork", { source: "forked-from" });
+        for (const threadId of ["gone", "forked-from", "fork"])
+          yield* sql`INSERT INTO orchestration_v2_projection_messages ${sql.insert({
+            message_id: `message:${threadId}`,
+            thread_id: threadId,
+            role: "user",
+            streaming: 0,
+            created_at: "2026-01-01T00:00:00.000Z",
+            updated_at: "2026-01-01T00:00:00.000Z",
+            payload_json: JSON.stringify({ text: `secret from ${threadId}` }),
+          })}`;
+        yield* service.runNow;
+        const messages = yield* sql<{ threadId: string }>`
+          SELECT thread_id AS "threadId" FROM orchestration_v2_projection_messages ORDER BY thread_id
+        `;
+        expect(messages.map((row) => row.threadId)).toEqual(["fork", "forked-from"]);
+        const titles = yield* sql<{ threadId: string; title: string }>`
+          SELECT thread_id AS "threadId", title FROM orchestration_v2_projection_threads
+          WHERE thread_id IN ('gone', 'forked-from') ORDER BY thread_id
+        `;
+        expect(titles).toEqual([
+          { threadId: "forked-from", title: "forked-from" },
+          { threadId: "gone", title: "Deleted thread" },
+        ]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("waits for a deleted thread's pending checkpoint effects", () =>
     runCleanupTest(
       Effect.gen(function* () {

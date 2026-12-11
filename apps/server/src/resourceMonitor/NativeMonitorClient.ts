@@ -210,7 +210,7 @@ export class NativeMonitorClient extends Context.Service<
       Scope.Scope
     >;
   }
->()("t3/resourceMonitor/NativeMonitorClient") {}
+>()("ortres/resourceMonitor/NativeMonitorClient") {}
 
 interface ClientState {
   readonly status: ResourceMonitorSourceStatus;

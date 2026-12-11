@@ -18,6 +18,7 @@ import {
 } from "./taskQueue";
 import {
   HELD_STOP_NOTICE,
+  failureKey,
   providerOutOfCapacity,
   releaseBackupModel,
   type RunFailure,
@@ -656,7 +657,8 @@ export function inboxTurn(
       text: [
         `[New replies to you; still working: ${waitingOn.map((name) => `@${name}`).join(", ")}]`,
         `Still working on: ${[...working].map(([name, title]) => `@${name}: ${title}`).join(" | ")}`,
-        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member. If nothing here needs ${target}, call the team_silent tool, so this turn stays out of the chat. Report to ${target} once everyone has replied.`,
+        ...teamStatusLines(state, groupId, agentId),
+        `Act on what needs you now: answer a question, fix or resend a hand-off, or hand on the next step. Never hand work someone above is doing to another member, unless the user asked for several members on it. If nothing here needs ${target}, call the team_silent tool: then nothing you write reaches the team chat and ${target} will not see it. Do not call it when you ask ${target} something, need a decision, or report a result or blocker; without it your reply is posted to the team chat. Report to ${target} once everyone has replied.`,
         queue,
       ]
         .filter((line) => line.length > 0)
@@ -870,6 +872,74 @@ export function reportBackTurn(
   return askerId === undefined ? null : inboxTurn(state, askerId, request.groupId, options);
 }
 
+/**
+ * Members of a team that can take work now: no request running and no task waiting for them, and
+ * not paused. Their last status does not matter: a member whose run failed, finished or stopped
+ * is free again, including one whose provider just crashed.
+ */
+export function freeMemberNames(
+  state: Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">,
+  groupId: string,
+  exclude: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  return state.agents
+    .filter(
+      (agent) =>
+        agent.groupId === groupId &&
+        !exclude.includes(agent.id) &&
+        agent.pausedByUser !== true &&
+        !memberHasWorkOut(state, agent.id),
+    )
+    .map((agent) => agent.name);
+}
+
+/**
+ * Where the rest of the team stands, for a wake while some members still work: who is free now,
+ * and who stopped on an error with that error. Without it a manager answered only the member that
+ * just replied and left free members idle for up to 18 minutes.
+ */
+export function teamStatusLines(
+  state: Pick<AgentsWorkspaceState, "agents" | "groupRequests" | "tasks">,
+  groupId: string,
+  managerId: string,
+): ReadonlyArray<string> {
+  const free = freeMemberNames(state, groupId, [managerId]);
+  const lastRequest = (agentId: string) =>
+    (state.groupRequests ?? [])
+      .filter((request) => request.agentId === agentId)
+      .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))
+      .at(-1);
+  const failed = state.agents
+    .filter((agent) => agent.groupId === groupId && free.includes(agent.name))
+    .flatMap((agent) => {
+      const request = lastRequest(agent.id);
+      if (agent.status !== "failed" && request?.status !== "failed") return [];
+      // A request saved without a provider error was stopped, not failed; a real failure
+      // always stores lastFailure.
+      const failure = request?.lastFailure;
+      if (failure === undefined) return [];
+      const [kind = "", code = "", ...message] = failure.split("|");
+      const error = [kind, code === "" ? "" : `code ${code}`, message.join("|")]
+        .filter((part) => part !== "")
+        .join(", ");
+      return [`@${agent.name} (${error === "" ? "failed, no error recorded" : error})`];
+    });
+  const paused = state.agents
+    .filter(
+      (agent) => agent.groupId === groupId && agent.id !== managerId && agent.pausedByUser === true,
+    )
+    .map((agent) => `@${agent.name}`);
+  return [
+    free.length === 0
+      ? "Free now: nobody."
+      : `Free now: ${free.map((name) => `@${name}`).join(", ")}. Give each free member its next task (team_handoff, or team_queue_add with \`to\`), or say why it should wait.`,
+    failed.length === 0
+      ? ""
+      : `Their last run stopped on an error (they are free again and can take work): ${failed.join("; ")}.`,
+    paused.length === 0 ? "" : `Paused by the user (do not hand them work): ${paused.join(", ")}.`,
+  ].filter((line) => line !== "");
+}
+
 /** The turn that hands a stopped member's work, with what it did so far, to whoever takes over. */
 export function takeoverTurnText(input: {
   readonly stoppedName: string;
@@ -893,7 +963,10 @@ export function takeoverTurnText(input: {
     ? [
         "The provider is overloaded or unavailable right now. Sending the task again at once will most likely fail the same way: give it to a member on another provider, or wait and tell the user.",
       ]
-    : [];
+    : [
+        // A crashed run does not retire the member: its next hand-off starts a fresh session.
+        `@${input.stoppedName} is free again: only this run ended, and its next hand-off starts a new session. You can hand the task back to @${input.stoppedName} or to another free member.`,
+      ];
   return [
     `[@${input.stoppedName} stopped before finishing: ${why}]`,
     ...busyProvider,
@@ -967,6 +1040,25 @@ export function workingMembers(
       },
     ];
   });
+}
+
+/**
+ * Requests still being started: handed out or queued, with no session turn to interrupt yet.
+ * Stop all marks them too, so they end as stopped instead of starting after the team was stopped.
+ */
+export function startingRequestIds(
+  state: Pick<AgentsWorkspaceState, "groupRequests">,
+  group: Pick<WorkspaceGroup, "id">,
+): ReadonlyArray<string> {
+  return (state.groupRequests ?? []).flatMap((request) =>
+    request.groupId === group.id &&
+    request.status === "running" &&
+    request.threadId === undefined &&
+    request.interrupted === undefined &&
+    request.stopRequested !== true
+      ? [request.id]
+      : [],
+  );
 }
 
 /**
@@ -1691,6 +1783,10 @@ export function settleGroupRequest(
   input: {
     readonly requestId: string;
     readonly succeeded: boolean;
+    /** Re-settle a stopped or failed request when the same run answers late. */
+    readonly revive?: boolean;
+    /** Why the run failed, when the provider said. */
+    readonly failure?: RunFailure | undefined;
     readonly text: string;
     /** A stopped run's partial work, kept apart from its final answer. */
     readonly workSoFar?: string;
@@ -1717,7 +1813,14 @@ export function settleGroupRequest(
   },
 ): AgentsWorkspaceState {
   const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
-  if (request === undefined || request.status !== "running") return state;
+  if (request === undefined || (request.status !== "running" && input.revive !== true))
+    return state;
+  // A run that stopped without a provider error is stopped work, not a failure. The
+  // session reports "interrupted" or "cancelled" for both the user's Stop and a lost app.
+  const stoppedWithoutFailure =
+    !input.succeeded &&
+    input.failure === undefined &&
+    (input.status === "interrupted" || input.status === "cancelled");
   // A run that stopped before finishing shows its partial text only as work left for a taker;
   // it is never the member's answer. A request that failed before it ran keeps its reason.
   const stoppedRun = !input.succeeded && input.workSoFar !== undefined;
@@ -2018,18 +2121,10 @@ export function settleGroupRequest(
             visibility: "group",
           },
         ];
-  // A wake while others still work that hands out, queues and asks nothing is a status line:
-  // it stays in the session, as team_silent would, which managers often forgot to call.
-  const statusOnly =
-    request.statusWake === true &&
-    assigned.length === 0 &&
-    // Hand-offs sent while the turn ran count too: that turn handed out work.
-    (request.dispatchedHandoffs ?? []).length === 0 &&
-    (input.queueOps ?? []).length === 0 &&
-    workflow === null &&
-    !input.text.includes("?");
+  // Only team_silent keeps a reply out of the chat. A guess from the text ("no ?") hid questions
+  // and reports the user needed.
   // Only an answered run can be silent; a stopped one always shows what it did.
-  const silent = (input.silent === true || statusOnly) && input.succeeded;
+  const silent = input.silent === true && input.succeeded;
   const final: WorkspaceMessage | null = stoppedRun
     ? null
     : {
@@ -2045,7 +2140,11 @@ export function settleGroupRequest(
         final: true,
         ...(autoApply ? { workflowApplied: true } : {}),
       };
-  const status = input.succeeded ? ("completed" as const) : ("failed" as const);
+  const status = input.succeeded
+    ? ("completed" as const)
+    : stoppedWithoutFailure
+      ? ("idle" as const)
+      : ("failed" as const);
   const base =
     autoApply && workflow !== null
       ? applyMermaidWorkflow(state, {
@@ -2067,7 +2166,12 @@ export function settleGroupRequest(
       return settles
         ? {
             ...task,
-            status: stoppedRun ? ("stopped" as const) : status,
+            status:
+              stoppedRun || stoppedWithoutFailure
+                ? ("stopped" as const)
+                : input.succeeded
+                  ? ("completed" as const)
+                  : ("failed" as const),
             progress: input.succeeded ? 100 : task.progress,
             finishedAt: input.at,
             // The partial text is work left for a taker, not this task's answer.
@@ -2174,7 +2278,18 @@ export function settleGroupRequest(
     },
     groupRequests: (base.groupRequests ?? []).map((candidate) =>
       candidate.id === request.id
-        ? { ...candidate, status: input.succeeded ? ("done" as const) : ("failed" as const) }
+        ? {
+            ...candidate,
+            status: input.succeeded
+              ? ("done" as const)
+              : stoppedWithoutFailure
+                ? ("stopped" as const)
+                : ("failed" as const),
+            // Kept so the manager's wake can say why a member stopped.
+            ...(input.succeeded || input.failure === undefined
+              ? {}
+              : { lastFailure: failureKey(input.failure) }),
+          }
         : candidate,
     ),
     updatedAt: input.at,
@@ -2659,6 +2774,11 @@ export function sessionTurnText(input: {
     | undefined;
   /** A short recap when a provider switch moved the agent to a fresh session. */
   readonly carryover?: string | undefined;
+  /**
+   * The session was compacted: its summary may have dropped who it is and the team's rules, so
+   * they are sent again in full, as on a first turn but without starting a new worktree.
+   */
+  readonly reintroduce?: boolean | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
   const { agent, group } = input;
@@ -2666,8 +2786,11 @@ export function sessionTurnText(input: {
   const rosterKey = JSON.stringify(snapshot);
   // A member under a manager only hears who it can talk to, not the whole team (teamSnapshot).
   const wholeTeam = snapshot.workflow !== "";
-  if (input.firstTurn) {
+  if (input.firstTurn || input.reintroduce === true) {
     const lines = [
+      input.reintroduce === true && !input.firstTurn
+        ? "[Your session was compacted. Here again is who you are and how your team works]"
+        : "",
       `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".${
         memberDescription(agent) === "" ? "" : ` Your part: ${memberDescription(agent)}`
       }`,
@@ -2715,8 +2838,11 @@ export function sessionTurnText(input: {
           .filter((part) => part.length > 0)
           .join(" "),
   ].filter((part) => part.length > 0);
-  if (changed.length === 0) return { text: input.text, rosterKey };
+  // One short line on every later turn: a session the harness compacted on its own may have lost
+  // its opening prompt, and the member must still know which member it is.
+  const identity = `[You are @${agent.name} in the team "${group.name}"]`;
+  if (changed.length === 0) return { text: `${identity}\n${input.text}`, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.
-  const lines = [`[Team update]`, ...changed, `${heading}:\n${input.text}`];
+  const lines = [identity, `[Team update]`, ...changed, `${heading}:\n${input.text}`];
   return { text: lines.join("\n\n"), rosterKey };
 }

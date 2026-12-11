@@ -1,3 +1,4 @@
+import { TEAM_DUPLICATE_WORK_CHECK } from "@ortres/shared/teamWork";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -113,6 +114,135 @@ function work(state: AgentsWorkspaceState, agentId: string, taskId: string, newI
   };
 }
 
+describe("paused members and excluded members", () => {
+  it("never dispatches queued work to a member the user paused", () => {
+    const { state } = queue(base(), [add("issue-531-retry", { task: "Fix issue #531" })]);
+    const paused = {
+      ...state,
+      agents: state.agents.map((agent) =>
+        agent.id === "fast" ? { ...agent, pausedByUser: true } : agent,
+      ),
+    };
+    // Only Slow is free; the paused member is skipped, not picked first.
+    expect(queueDispatch(paused, { groupId: "team", managerId: "lead" })).toEqual([
+      expect.objectContaining({ agent: expect.objectContaining({ id: "slow" }) }),
+    ]);
+    // With every member paused, nothing dispatches.
+    const allPaused = {
+      ...paused,
+      agents: paused.agents.map((agent) =>
+        agent.id === "lead" ? agent : { ...agent, pausedByUser: true },
+      ),
+    };
+    expect(queueDispatch(allPaused, { groupId: "team", managerId: "lead" })).toEqual([]);
+  });
+
+  it("never gives a task to a member it excludes, and stores the exclusion", () => {
+    const { state, notes } = queue(base(), [
+      add("anyone-but-fast", { task: "Do the thing", exclude: ["Fast"] }),
+    ]);
+    expect(notes).toEqual([]);
+    const [queuedTask] = queuedTasks(state.tasks, "team");
+    expect(queuedTask?.queue?.exclude).toEqual(["fast"]);
+    expect(
+      queueDispatch(state, { groupId: "team", managerId: "lead" }).map(({ agent }) => agent.id),
+    ).toEqual(["slow"]);
+  });
+
+  it("edits the exclusion on a waiting task", () => {
+    const { state } = queue(base(), [add("editable")]);
+    const edited = applyQueueOps(state, {
+      groupId: "team",
+      managerId: "lead",
+      ops: [{ kind: "edit", key: "editable", exclude: ["Slow"] }],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    const [queuedTask] = queuedTasks(edited.tasks, "team");
+    expect(queuedTask?.queue?.exclude).toEqual(["slow"]);
+    expect(
+      queueDispatch(
+        edited.tasks.length === state.tasks.length ? state : { ...state, tasks: edited.tasks },
+        {
+          groupId: "team",
+          managerId: "lead",
+        },
+      ).map(({ agent }) => agent.id),
+    ).toEqual(["fast"]);
+  });
+});
+
+describe("cancel messages and stale leftovers", () => {
+  it("refuses to queue a task that only cancels work", () => {
+    const result = applyQueueOps(base(), {
+      groupId: "team",
+      managerId: "lead",
+      ops: [
+        add("cancel-565", { task: "HỦY task #565 — bỏ qua task này, đừng làm nữa" }),
+        add("real-work", { task: "Fix issue #565: timeline minimap" }),
+      ],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    expect(queuedTasks(result.tasks, "team").map((task) => task.queue?.key)).toEqual(["real-work"]);
+    expect(result.notes.join("\n")).toContain("team_cancel");
+    expect(result.notes.join("\n")).toContain("team_queue_remove");
+  });
+
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("drops a waiting entry whose work a member already finished, with a note", () => {
+    // The manager queued "issue-565-retry", then Fast took the same work by hand-off instead and
+    // finished it. The waiting entry is now a leftover.
+    const { state } = queue(base(), [
+      add("issue-565-retry", { task: "Fix issue #565" }),
+      add("other", { task: "Write the changelog" }),
+    ]);
+    const manual = applyQueueOps(
+      {
+        ...state,
+        tasks: [
+          ...state.tasks,
+          {
+            id: "manual-565",
+            agentId: "fast",
+            title: "Fix issue #565",
+            status: "completed" as const,
+            progress: 100,
+            startedAt: AT,
+            finishedAt: AT,
+            result: "done",
+            assignedBy: "lead",
+          },
+        ],
+      },
+      {
+        groupId: "team",
+        managerId: "lead",
+        ops: [{ kind: "reorder", key: "other" }],
+        at: AT,
+        newId: ids(),
+        depth: 1,
+      },
+    );
+    expect(queuedTasks(manual.tasks, "team").map((task) => task.queue?.key)).toEqual(["other"]);
+    expect(manual.notes.join("\n")).toContain("Dropped issue-565-retry");
+  });
+
+  it("still lets the manager remove its own wrongly queued entries by hand", () => {
+    const { state } = queue(base(), [add("wrong"), add("right")]);
+    const result = applyQueueOps(state, {
+      groupId: "team",
+      managerId: "lead",
+      ops: [{ kind: "remove", key: "wrong" }],
+      at: AT,
+      newId: ids(),
+      depth: 1,
+    });
+    expect(queuedTasks(result.tasks, "team").map((task) => task.queue?.key)).toEqual(["right"]);
+  });
+});
+
 describe("the team's task queue", () => {
   it("reads the manager's queue tool calls, whatever the harness calls them", () => {
     const tool = (toolName: string, input: unknown, status = "completed") => ({
@@ -149,6 +279,29 @@ describe("the team's task queue", () => {
       { kind: "remove", key: "c" },
       { kind: "send", key: "b", to: "Slow" },
     ]);
+  });
+
+  it("says so in the chat when a queue call arrived cut down, instead of dropping it (#727)", () => {
+    const ops = runQueueOps(
+      {
+        runs: [],
+        messages: [],
+        turnItems: [
+          {
+            runId: "run-1",
+            type: "dynamic_tool",
+            status: "completed",
+            toolName: "t3-code_team_queue_add",
+            input: { summary: '{"tasks":[{"key":"issue-671"…', truncated: true },
+          },
+        ],
+      },
+      "run-1",
+    );
+    expect(ops).toEqual([{ kind: "unreadable", tool: "team_queue_add" }]);
+    const { state, notes } = queue(base(), ops);
+    expect(state.tasks.filter((task) => task.queue !== undefined)).toEqual([]);
+    expect(notes).toHaveLength(1);
   });
 
   it("gives the next task to whichever member is free, so a fast member takes more", () => {
@@ -454,7 +607,7 @@ describe("one member per task", () => {
     return { state: work(handed, "fast", task.id, newId).started, newId };
   }
 
-  it("does not queue work a member already does, nor the same work twice", () => {
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("does not queue work a member already does, nor the same work twice", () => {
     const { state, newId } = fastOnIssue();
     const running = queue(state, [add("issue-565-retry", { task: issue, to: ["Fast"] })], newId);
     expect(running.notes.join(" ")).toContain("@Fast is already working on issue-565-retry");
@@ -536,7 +689,7 @@ describe("one member per task", () => {
     expect(text).not.toContain("out of quota");
   });
 
-  it("keeps queued work a member is already doing from going to a second member", () => {
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("keeps queued work a member is already doing from going to a second member", () => {
     const { state } = fastOnIssue();
     // Queued before Fast took the same issue directly.
     const queued = {
@@ -564,7 +717,7 @@ describe("one member per task", () => {
     );
   });
 
-  it("refuses a hand-off of work another member runs, and the same work twice in one reply", () => {
+  it.skipIf(!TEAM_DUPLICATE_WORK_CHECK)("refuses a hand-off of work another member runs, and the same work twice in one reply", () => {
     const { state, newId } = fastOnIssue();
     const asked = startGroupRequest(state, {
       groupId: "team",
@@ -590,9 +743,9 @@ describe("one member per task", () => {
         workspaceMessageText(message.text).includes("@Fast is already working on"),
       ),
     ).toBe(true);
-    // Nothing went out and nothing was asked, so the status line stays in the session.
+    // Only team_silent hides a reply (#766): without it the reply is posted.
     expect(log.find((message) => message.text === "Slow takes #565 too.")?.visibility).toBe(
-      "session",
+      "group",
     );
   });
 
@@ -619,6 +772,9 @@ describe("one member per task", () => {
     expect(asks.find((message) => message.text === "Should Slow review it?")?.visibility).toBe(
       "group",
     );
+    // A question with no "?" and a report the user needs are posted too (#766).
+    const decide = wake("w-3", "Billing is locked; options A, B, C. Cần m quyết.");
+    expect(decide.find((message) => message.text.startsWith("Billing"))?.visibility).toBe("group");
     const hands = wake("w-2", "Slow takes the docs.", [{ to: "Slow", task: "Write the docs" }]);
     expect(hands.find((message) => message.text === "Slow takes the docs.")?.visibility).toBe(
       "group",

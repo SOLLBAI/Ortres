@@ -9,7 +9,7 @@ you or your tools explicitly initiate:
 - **Explicit update / release lookups**: if you explicitly trigger a provider CLI update check or
   open the update-track dialog, Ortres queries your configured npm registry.
 - **Desktop app updates**: packaged builds from this fork embed no update feed; set
-  `T3CODE_DISABLE_AUTO_UPDATE=1` to guarantee auto-update checks stay off even with a custom feed.
+  `ORTRES_DISABLE_AUTO_UPDATE=1` to guarantee auto-update checks stay off even with a custom feed.
 
 Diagnostics such as process CPU and memory history, server logs, and local crash logs stay on your
 devices until you copy or share them yourself.

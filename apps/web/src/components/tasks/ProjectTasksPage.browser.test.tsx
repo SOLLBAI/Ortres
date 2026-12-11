@@ -45,7 +45,9 @@ vi.mock(import("../../state/use-atom-command"), () => ({
   }) as never,
 }));
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { ToastProvider } from "../ui/toast";
 import { ProjectTasksPage } from "./ProjectTasksPage";
 
@@ -94,6 +96,66 @@ it("lists a cancelled task in the collapsed Closed group and reopens it", async 
   );
 });
 
+it("keeps an agent's status change when only the title is edited", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  await screen.getByText("Draft").click();
+  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  await expect.element(dialog).toBeVisible();
+
+  // The agent starts the task while the dialog is open; the dialog keeps its opening snapshot.
+  await act(async () => {
+    appAtomRegistry.set(
+      state.tasks as Atom.Writable<unknown>,
+      AsyncResult.success({ tasks: [makeTask("task", "Draft", "in_progress")] }),
+    );
+  });
+
+  const title = dialog.getByRole("textbox", { name: "Task title" });
+  await userEvent.clear(title);
+  await userEvent.type(title, "Final draft");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+
+  await vi.waitFor(() =>
+    expect(state.calls).toEqual([{ label: "update", input: { id: "task", title: "Final draft" } }]),
+  );
+});
+
+it("requires confirmation before deleting a task, with cancel and confirm", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+      <ConfirmDialogHost />
+    </ToastProvider>,
+  );
+
+  await screen.getByText("Draft").click();
+  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  await expect.element(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Delete task" }).click();
+
+  const confirmation = page.getByRole("alertdialog");
+  await expect.element(confirmation).toBeVisible();
+  expect(confirmation.element().textContent).toContain('Delete "Draft"?');
+  expect(state.calls.some((call) => call.label === "delete")).toBe(false);
+
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect.element(confirmation).not.toBeInTheDocument();
+  expect(state.calls.some((call) => call.label === "delete")).toBe(false);
+
+  await dialog.getByRole("button", { name: "Delete task" }).click();
+  await confirmation.getByRole("button", { name: "Confirm", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(state.calls).toContainEqual({ label: "delete", input: { id: "task" } }),
+  );
+});
+
 it("keeps the dialog open with the typed input when the save fails", async () => {
   setup([makeTask("task", "Draft", "in_progress")], {
     status: "That task no longer exists.",
@@ -119,4 +181,65 @@ it("keeps the dialog open with the typed input when the save fails", async () =>
   await expect.element(dialog).toBeVisible();
   await expect.element(title).toHaveValue("Final draft");
   expect(state.calls.map((call) => call.label)).toEqual(["update", "status"]);
+});
+
+it("translates the task card phase and dependency count", async () => {
+  setup([
+    {
+      ...makeTask("task", "Draft", "todo"),
+      dependencies: ["dep-a", "dep-b"],
+    } as unknown as Task,
+  ]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  await expect.element(screen.getByText("Implementation", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("2 deps", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("implementation", { exact: true })).not.toBeInTheDocument();
+});
+
+it("shows translated labels in the create dialog pickers", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  await screen.getByRole("button", { name: "Create task" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create task" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("Medium", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("Implementation", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText("To do", { exact: true })).toBeVisible();
+});
+
+it("translates the update kind in the edit dialog", async () => {
+  setup([
+    {
+      ...makeTask("task", "Draft", "todo"),
+      updates: [
+        {
+          id: "update",
+          at: "2026-01-01T00:00:00.000Z",
+          actor: { type: "user" },
+          kind: "assignment",
+          message: "Assigned.",
+        },
+      ],
+    } as unknown as Task,
+  ]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  await screen.getByText("Draft").click();
+  const dialog = page.getByRole("dialog", { name: "Edit task" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText(/^Assignment/)).toBeVisible();
 });

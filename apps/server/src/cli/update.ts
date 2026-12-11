@@ -2,6 +2,7 @@ import * as HostProcess from "@ortres/shared/HostProcess";
 import {
   CLI_RELEASE_BASE_URL_ENV,
   CLI_RELEASE_CHANNELS,
+  CLI_RELEASES_PAGE_URL,
   cliReleaseIndexPageUrl,
   cliReleaseChannelOf,
   newestCliReleaseVersion,
@@ -104,7 +105,9 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
     if (version !== undefined) return version;
     if (releases.length === 0) break;
   }
-  return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
+  return yield* new CliUpdateError({
+    reason: `No published ${channel} release was found at ${CLI_RELEASES_PAGE_URL}. Publish a CLI archive there, or pass an exact version.`,
+  });
 });
 
 /** The version an update mirror's feed file for this platform offers on `channel`. */
@@ -213,7 +216,7 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const candidates = [
-    ...(environment["T3CODE_INSTALL_BIN_DIR"] ? [environment["T3CODE_INSTALL_BIN_DIR"]] : []),
+    ...(environment["ORTRES_INSTALL_BIN_DIR"] ? [environment["ORTRES_INSTALL_BIN_DIR"]] : []),
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ]
     .filter((entry) => entry.trim().length > 0)
@@ -327,7 +330,7 @@ const belongsToBootService = Effect.fn("cli.update.belongs_to_boot_service")(fun
   const runner = yield* ProcessRunner.ProcessRunner;
   if (platform === "linux") {
     const cgroup = yield* fs.readFileString(`/proc/${pid}/cgroup`).pipe(Effect.option);
-    return Option.isSome(cgroup) && cgroup.value.includes("/t3code.service");
+    return Option.isSome(cgroup) && cgroup.value.includes("/ortres.service");
   }
   if (platform === "darwin") {
     const parent = yield* runner
@@ -543,7 +546,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         new CliUpdateError({
           reason:
             mirror === undefined
-              ? `No release archive was published for t3@${targetVersion}.`
+              ? `No release archive was published for t3@${targetVersion} at ${CLI_RELEASES_PAGE_URL}.`
               : `${mirror.organization}'s update mirror has no t3@${targetVersion} for this machine.`,
         }),
       ),

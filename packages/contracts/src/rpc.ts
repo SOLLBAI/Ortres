@@ -14,8 +14,10 @@ import {
   AgentAssetsError,
   AgentAssetsInput,
   AgentAssetsInstallSkillInput,
+  AgentAssetsRemoveMcpServerInput,
   AgentAssetsRemoveSkillInput,
   AgentAssetsResult,
+  AgentAssetsSetMcpServerEnabledInput,
   AgentAssetsUpdateSkillInput,
 } from "./agentAssets.ts";
 import {
@@ -677,6 +679,8 @@ export const WS_METHODS = {
   serverInstallAgentSkill: "server.installAgentSkill",
   serverRemoveAgentSkill: "server.removeAgentSkill",
   serverUpdateAgentSkill: "server.updateAgentSkill",
+  serverRemoveAgentMcpServer: "server.removeAgentMcpServer",
+  serverSetAgentMcpServerEnabled: "server.setAgentMcpServerEnabled",
   marketplaceList: "marketplace.list",
   marketplaceInstall: "marketplace.install",
   marketplaceConfigure: "marketplace.configure",
@@ -960,6 +964,18 @@ const WsServerRemoveAgentSkillRpc = Rpc.make(WS_METHODS.serverRemoveAgentSkill, 
 
 const WsServerUpdateAgentSkillRpc = Rpc.make(WS_METHODS.serverUpdateAgentSkill, {
   payload: AgentAssetsUpdateSkillInput,
+  success: AgentAssetsResult,
+  error: Schema.Union([AgentAssetsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRemoveAgentMcpServerRpc = Rpc.make(WS_METHODS.serverRemoveAgentMcpServer, {
+  payload: AgentAssetsRemoveMcpServerInput,
+  success: AgentAssetsResult,
+  error: Schema.Union([AgentAssetsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerSetAgentMcpServerEnabledRpc = Rpc.make(WS_METHODS.serverSetAgentMcpServerEnabled, {
+  payload: AgentAssetsSetMcpServerEnabledInput,
   success: AgentAssetsResult,
   error: Schema.Union([AgentAssetsError, EnvironmentAuthorizationError]),
 });
@@ -2890,6 +2906,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerInstallAgentSkillRpc,
   WsServerRemoveAgentSkillRpc,
   WsServerUpdateAgentSkillRpc,
+  WsServerRemoveAgentMcpServerRpc,
+  WsServerSetAgentMcpServerEnabledRpc,
   WsMarketplaceListRpc,
   WsMarketplaceInstallRpc,
   WsMarketplaceConfigureRpc,

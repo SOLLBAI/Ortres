@@ -30,7 +30,7 @@ export class HarnessDiscovery extends Context.Service<
   {
     readonly discover: (input: HarnessDiscoveryInput) => Effect.Effect<HarnessDiscoveryResult>;
   }
->()("t3/provider/HarnessDiscovery") {}
+>()("ortres/provider/HarnessDiscovery") {}
 
 interface HarnessCatalogueEntry {
   readonly id: string;
@@ -515,6 +515,78 @@ const scanPath = Effect.fn("HarnessDiscovery.scanPath")(function* (input: {
   );
 });
 
+/**
+ * Folders where a CLI is often installed without being on the server's PATH: npm's global prefix,
+ * bun, scoop, pipx/uv and a tool's own `~/.<tool>/bin`. Checked only for a harness that PATH did
+ * not find, so a user whose shell PATH differs from the app's still gets an Enable button.
+ */
+export function userBinCandidates(input: {
+  readonly home: string;
+  readonly platform: NodeJS.Platform;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly join: (parts: ReadonlyArray<string>) => string;
+  readonly harnessId: string;
+  readonly commands: ReadonlyArray<string>;
+}): ReadonlyArray<string> {
+  const { home, platform, environment, join, harnessId, commands } = input;
+  const appData = environment.APPDATA?.trim();
+  const npmPrefix = environment.npm_config_prefix?.trim();
+  const toolHome = harnessId.split("-")[0] ?? harnessId;
+  const folders =
+    platform === "win32"
+      ? [
+          ...(appData === undefined || appData === "" ? [] : [join([appData, "npm"])]),
+          ...(npmPrefix === undefined || npmPrefix === "" ? [] : [npmPrefix]),
+          join([home, ".bun", "bin"]),
+          join([home, "scoop", "shims"]),
+          join([home, ".local", "bin"]),
+          join([home, `.${toolHome}`, "bin"]),
+        ]
+      : [
+          ...(npmPrefix === undefined || npmPrefix === "" ? [] : [join([npmPrefix, "bin"])]),
+          join([home, ".npm-global", "bin"]),
+          join([home, ".bun", "bin"]),
+          join([home, ".local", "bin"]),
+          join([home, `.${toolHome}`, "bin"]),
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+        ];
+  const names = commands.flatMap((command) =>
+    platform === "win32" ? [`${command}.exe`, `${command}.cmd`] : [command],
+  );
+  return folders.flatMap((folder) => names.map((name) => join([folder, name])));
+}
+
+const scanUserBins = Effect.fn("HarnessDiscovery.scanUserBins")(function* (input: {
+  readonly home: string;
+  readonly platform: NodeJS.Platform;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly join: (parts: ReadonlyArray<string>) => string;
+  readonly found: Map<string, HarnessInstall[]>;
+}) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const entry of catalogue) {
+    const installs = input.found.get(entry.id) ?? [];
+    if (installs.some((install) => install.kind === "cli" || install.kind === "desktop-app")) {
+      continue;
+    }
+    for (const candidate of userBinCandidates({
+      ...input,
+      harnessId: entry.id,
+      commands: entry.commands,
+    })) {
+      if (!(yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false)))) continue;
+      addInstall(input.found, entry.id, {
+        kind: "cli",
+        host: path.basename(candidate),
+        path: candidate,
+      });
+      break;
+    }
+  }
+});
+
 const scanConfigHomes = Effect.fn("HarnessDiscovery.scanConfigHomes")(function* (input: {
   readonly home: string;
   readonly found: Map<string, HarnessInstall[]>;
@@ -561,6 +633,14 @@ const desktopBinaryCandidates = (input: {
       harnessId: "opencode",
       host: "OpenCode desktop",
       path: join([localAppData, "Programs", "@opencodedesktop", "resources", "opencode-cli.exe"]),
+    });
+  }
+  const programFiles = environment.ProgramFiles?.trim();
+  if (platform === "win32" && programFiles !== undefined && programFiles !== "") {
+    candidates.push({
+      harnessId: "opencode",
+      host: "OpenCode desktop",
+      path: join([programFiles, "OpenCode", "resources", "opencode-cli.exe"]),
     });
   }
   return candidates;
@@ -629,6 +709,7 @@ const scanHarnesses = Effect.fn("HarnessDiscovery.scan")(function* () {
   yield* scanConfigHomes({ home, found });
   yield* scanDesktopApps({ platform, environment, join, found });
   yield* scanPath({ found });
+  yield* scanUserBins({ home, platform, environment, join, found });
   // Extensions last: a bundled binary is the most specific evidence and is not repeated.
   yield* scanExtensions({ roots, platform, found });
 

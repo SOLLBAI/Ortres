@@ -30,7 +30,7 @@ export class InferenceImageVerdicts extends Context.Service<
     ) => Effect.Effect<(model: string) => InferenceModelImageSupport | undefined>;
     readonly record: (address: string, model: string, supported: boolean) => Effect.Effect<void>;
   }
->()("t3/inference/InferenceImageVerdicts") {}
+>()("ortres/inference/InferenceImageVerdicts") {}
 
 const keyOf = (address: string, model: string) => JSON.stringify([address, model]);
 

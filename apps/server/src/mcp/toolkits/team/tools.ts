@@ -12,7 +12,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 // turn ends and sends each task to that member's session. The call itself only records the task.
 const TeamHandoffTool = Tool.make("team_handoff", {
   description:
-    "In an agent team chat, hand tasks to other members, one task per member at a time, all in one call. Never name a member twice, or one still working on a task; such a call is refused: an accepted task is sent right away and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Outside a team chat it does nothing.",
+    "In an agent team chat, hand tasks to other members, one task per member at a time, all in one call. Never name a member twice, or one still working on a task; such a call is refused: an accepted task is sent right away and the members work at the same time. Each member's reply comes back to you when its task is done, so you can hand out the next one; or queue the rest with team_queue_add. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say in your reply why. Never hand the same check to several members to wait for or watch something; ask one member, or wait for the reply. Outside a team chat it does nothing.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
@@ -21,7 +21,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
         }),
         task: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)).annotate({
           description:
-            "One task: the goal, the details, and what done looks like. They see only this.",
+            "One task: the goal, the details, and what done looks like. They see only this. To name an issue with its title, write `#N: 'exact title from the tracker'`: the team checks that pair against the tracker and refuses the whole call if the title is another issue's. Elsewhere, such as a commit or PR template, write the number without quotes right after it.",
         }),
       }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
@@ -46,7 +46,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
 
 const TeamSilentTool = Tool.make("team_silent", {
   description:
-    "In an agent team chat, keep this turn out of the chat: call it when nothing you write now needs the user, such as when you only read replies or handed out more work. Call it last: your turn ends when you call it. What you write stays in your session; your team_handoff calls are still sent. Outside a team chat it does nothing.",
+    "In an agent team chat, keep this turn out of the chat. Without this call, your reply is posted to the team chat; with it, nothing you write this turn reaches the chat and the user will not see it (it stays only in your session). Call it only when nothing you write needs the user, such as when you only read replies or handed out more work. Never call it when you ask the user something, need their decision, or report a result, blocker or plan they should read. Call it last: your turn ends when you call it. Your team_handoff calls are still sent. Outside a team chat it does nothing.",
   // No `parameters`: Tool.EmptyParams serializes to the `type: "object"` schema MCP clients expect.
   success: Schema.Struct({ message: Schema.String }),
   failure: OrchestratorMcpFailure,
@@ -107,7 +107,13 @@ const QueueTo = Schema.Array(
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
 ).annotate({
   description:
-    "Members who may take it, by roster name. Empty or left out: any member. Name one only when the task needs that member.",
+    "Who takes it, by roster name exactly as in the roster. Left out or empty: the first member that is free takes it, whoever that is. One name: only that member takes it; if it is busy now, the task waits in the queue and goes to it as soon as it finishes its current task. Several names: the first of them that is free. Set it whenever you want a particular member, for example one a hand-off just refused because it was still working.",
+});
+const QueueExclude = Schema.Array(
+  Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+).annotate({
+  description:
+    "Members who must not take it, by roster name, for 'anyone except ...'. A paused member never takes queued work either way.",
 });
 const QueueAfter = Schema.Array(QueueKey).annotate({
   description: "Keys of queued tasks that must be done first.",
@@ -127,13 +133,14 @@ const QueueResult = Schema.Struct({ message: Schema.String });
 
 const TeamQueueAddTool = Tool.make("team_queue_add", {
   description:
-    "Team manager only: put tasks in the team's queue. Whenever a member is free, the team chat gives it the next task it may take: urgent ones first, then in order, once the tasks it waits for are done. The member's reply comes back to you. Use it for several tasks; for one task to a member now, use team_handoff.",
+    "Team manager only: put tasks in the team's queue. Whenever a member is free, the team chat gives it the next task it may take: urgent ones first, then in order, once the tasks it waits for are done. Who may take a task is set by `to`: without it, any free member takes it; with a member's name, it waits for that member and is sent to it when it finishes its current work. The member's reply comes back to you. Use it for several tasks, or to line up work for a member that is busy; for one task to a free member now, use team_handoff.",
   parameters: Schema.Struct({
     tasks: Schema.Array(
       Schema.Struct({
         key: QueueKey,
         task: QueueTaskText,
         to: Schema.optional(QueueTo),
+        exclude: Schema.optional(QueueExclude),
         after: Schema.optional(QueueAfter),
         urgent: Schema.optional(Schema.Boolean).annotate({
           description: "Goes before the tasks that are not urgent.",
@@ -161,6 +168,7 @@ const TeamQueueEditTool = Tool.make("team_queue_edit", {
     key: QueueKey,
     task: Schema.optional(QueueTaskText),
     to: Schema.optional(QueueTo),
+    exclude: Schema.optional(QueueExclude),
     after: Schema.optional(QueueAfter),
     urgent: Schema.optional(Schema.Boolean),
     review: Schema.optional(QueueReview),

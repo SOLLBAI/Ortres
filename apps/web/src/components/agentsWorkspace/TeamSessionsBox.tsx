@@ -1,6 +1,11 @@
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import { threadRuntimeIsActive } from "@ortres/client-runtime/state/models";
-import type { ContextMenuItem, ContextMenuSource, EnvironmentId, ThreadId } from "@ortres/contracts";
+import type {
+  ContextMenuItem,
+  ContextMenuSource,
+  EnvironmentId,
+  ThreadId,
+} from "@ortres/contracts";
 import { useGT } from "gt-react";
 import { PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -20,7 +25,7 @@ import { formatElapsed, type TeamSession } from "./workspaceChat";
 type SessionActivity = "running" | "needs-you" | "failed" | "paused" | "idle" | "none";
 
 const ACTIVITY_DOT: Readonly<Record<SessionActivity, string>> = {
-  running: "bg-success animate-pulse",
+  running: "bg-success motion-safe:animate-status-pulse",
   "needs-you": "bg-warning",
   failed: "bg-error",
   paused: "bg-muted-foreground/60",
@@ -76,6 +81,7 @@ function useNow(active: boolean): number {
 
 function SessionRow({
   session,
+  teamName,
   environmentId,
   onOpen,
   onPause,
@@ -85,6 +91,8 @@ function SessionRow({
   readOnly = false,
 }: {
   session: TeamSession;
+  /** The team whose default thread titles are "<team> · <member>". */
+  teamName: string;
   environmentId: string | undefined;
   onOpen: (agentId: string) => void;
   onPause: (agentId: string) => void;
@@ -101,16 +109,21 @@ function SessionRow({
   const shell = useQuietThreadShell(ref);
   const activity = sessionActivity(session, shell);
   const now = useNow(activity === "running" && session.startedAt !== null);
+  const defaultTitle = `${teamName} · ${session.name}`;
+  const threadTitle = shell?.title?.trim() ?? "";
+  const renamedTitle = threadTitle !== "" && threadTitle !== defaultTitle ? threadTitle : null;
   const detail =
     activity === "needs-you"
       ? gt("Needs your answer")
       : activity === "failed"
         ? gt("Failed")
-        : activity === "running"
-          ? (session.taskTitle ?? gt("Working"))
-          : session.threadId === null
-            ? gt("No session yet")
-            : (shell?.title ?? gt("Idle"));
+        : activity === "paused"
+          ? gt("Paused")
+          : activity === "running"
+            ? (session.taskTitle ?? gt("Working"))
+            : session.threadId === null
+              ? gt("No session yet")
+              : (renamedTitle ?? (session.runtime || gt("Idle")));
   // Only simulated work can be paused here; a real session is stopped from its thread.
   const pausable = session.threadId === null && (activity === "running" || activity === "paused");
   const hasSession = session.threadId !== null;
@@ -282,6 +295,7 @@ function SessionRow({
  */
 export function TeamSessionsBox({
   sessions,
+  teamName,
   environmentId,
   onOpen,
   onPause,
@@ -291,6 +305,7 @@ export function TeamSessionsBox({
   readOnly = false,
 }: {
   sessions: ReadonlyArray<TeamSession>;
+  teamName: string;
   environmentId?: string | undefined;
   onOpen: (agentId: string) => void;
   onPause: (agentId: string) => void;
@@ -306,6 +321,7 @@ export function TeamSessionsBox({
         <SessionRow
           key={session.agentId}
           session={session}
+          teamName={teamName}
           environmentId={environmentId}
           onOpen={onOpen}
           onPause={onPause}

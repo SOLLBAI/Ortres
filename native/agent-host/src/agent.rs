@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    AgentCapabilities, CancelNotification, Implementation, InitializeRequest, InitializeResponse,
-    LoadSessionRequest, LoadSessionResponse, McpCapabilities, Meta, NewSessionRequest,
-    NewSessionResponse, PromptRequest, PromptResponse,
+    AgentCapabilities, CancelNotification, CloseSessionRequest, CloseSessionResponse,
+    Implementation, InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
+    McpCapabilities, Meta, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
+    SessionCapabilities, SessionCloseCapabilities,
 };
 use agent_client_protocol::{Agent, Client, ConnectTo, Error};
 use serde_json::json;
@@ -46,6 +47,7 @@ pub async fn serve(
     let s_load = shared.clone();
     let s_prompt = shared.clone();
     let s_cancel = shared.clone();
+    let s_close = shared.clone();
     Agent
         .v1()
         .name("m3-agent-host")
@@ -61,6 +63,10 @@ pub async fn serve(
                         .agent_capabilities(
                             AgentCapabilities::new()
                                 .load_session(true)
+                                .session_capabilities(
+                                    SessionCapabilities::new()
+                                        .close(SessionCloseCapabilities::new()),
+                                )
                                 .mcp_capabilities(McpCapabilities::new().http(true)),
                         )
                         .agent_info(Implementation::new(
@@ -177,6 +183,14 @@ pub async fn serve(
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_request(
+            async move |req: CloseSessionRequest, responder, _cx| {
+                s_close.close(&req.session_id.0);
+                let _ = responder.respond(CloseSessionResponse::new());
+                Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
         )
         .connect_to(transport)
         .await

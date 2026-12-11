@@ -9,12 +9,16 @@ import {
   canSubmitInstall,
   configuredCredentialKeysOf,
   createInstallDialog,
+  marketplaceScopeApplies,
   dependencyInstallToast,
   finishInstallDialog,
   hasValidScopeSelection,
   installedScopeLabel,
   marketplaceAgentOptions,
+  marketplaceEnvironmentItems,
   marketplaceProjectOptions,
+  marketplaceReach,
+  missingAgentTemplateDependencies,
   missingRequiredCredentials,
   setInstallDialogBusy,
   toggleClearedCredentialKey,
@@ -42,7 +46,7 @@ function installation(overrides: Partial<MarketplaceInstallation> = {}): Marketp
   } as MarketplaceInstallation;
 }
 
-function item(id: string): MarketplaceItem {
+function item(id: string, overrides: Partial<MarketplaceItem> = {}): MarketplaceItem {
   return {
     id,
     name: id,
@@ -65,8 +69,53 @@ function item(id: string): MarketplaceItem {
     skill: null,
     agentTemplate: null,
     installation: null,
+    ...overrides,
   };
 }
+
+describe("install dialog scope", () => {
+  it("resets a stale narrower scope for a category that cannot honour it", () => {
+    const skill = item("skill:review", {
+      installation: installation({ itemId: "skill:review", scope: "project", projectIds: ["a"] }),
+    });
+    const dialog = createInstallDialog(skill);
+
+    expect(dialog.scope).toBe("global");
+    expect(dialog.projectIds).toEqual([]);
+    expect(dialog.agentIds).toEqual([]);
+    expect(canSubmitInstall(dialog, true, [])).toBe(true);
+  });
+
+  it("keeps the scope for an MCP server and still requires its selection", () => {
+    const mcp = item("mcp:memory", {
+      category: "mcp",
+      installation: installation({ itemId: "mcp:memory", scope: "project", projectIds: ["a"] }),
+    });
+    const dialog = createInstallDialog(mcp);
+
+    expect(dialog.scope).toBe("project");
+    expect(dialog.projectIds).toEqual(["a"]);
+    expect(canSubmitInstall({ ...dialog, projectIds: [] }, true, [])).toBe(false);
+  });
+
+  it("hides scope and enable controls for integrations, whose token nothing reads yet", () => {
+    const integration = { ...item("integration:github"), category: "integration" as const };
+    expect(marketplaceScopeApplies(integration)).toBe(false);
+    expect(marketplaceScopeApplies(item("skill:code-review"))).toBe(true);
+    expect(marketplaceScopeApplies({ ...item("mcp:memory"), category: "mcp" as const })).toBe(true);
+  });
+
+  it("forces a global install scope for an integration, ignoring any stored scope", () => {
+    const dialog = createInstallDialog({
+      ...item("integration:github"),
+      category: "integration" as const,
+      installation: installation({ scope: "project", projectIds: ["p1"] }),
+    });
+    expect(dialog.scope).toBe("global");
+    expect(dialog.projectIds).toEqual([]);
+    expect(dialog.agentIds).toEqual([]);
+  });
+});
 
 describe("dependencyInstallToast", () => {
   it("reports success only when every dependency installed", () => {
@@ -143,6 +192,28 @@ describe("install dialog state", () => {
   });
 });
 
+describe("marketplaceEnvironmentItems", () => {
+  const environmentId = EnvironmentId.make("75b101f7-9c37-4319-843b-1c2d3e4f5a6b");
+
+  it("labels the picker with the environment name instead of its id", () => {
+    expect(
+      marketplaceEnvironmentItems([{ environmentId, label: "DESKTOP-KC26JPQ", isPrimary: false }]),
+    ).toEqual([{ value: environmentId, label: "DESKTOP-KC26JPQ" }]);
+  });
+
+  it("names the primary machine This device when its stored label is generic", () => {
+    expect(
+      marketplaceEnvironmentItems([{ environmentId, label: "local", isPrimary: true }])[0]?.label,
+    ).toBe("This device");
+  });
+
+  it("falls back to the environment id only when no name exists", () => {
+    expect(
+      marketplaceEnvironmentItems([{ environmentId, label: "", isPrimary: false }])[0]?.label,
+    ).toBe(environmentId);
+  });
+});
+
 describe("install targets", () => {
   const target = EnvironmentId.make("target");
   const other = EnvironmentId.make("other");
@@ -170,6 +241,53 @@ describe("install targets", () => {
       { id: "claude", label: "claude" },
     ]);
     expect(marketplaceAgentOptions(providers, null)).toEqual([]);
+  });
+});
+
+describe("missingAgentTemplateDependencies", () => {
+  const frontend = item("agent:frontend", {
+    category: "agent-template",
+    agentTemplate: {
+      role: "Frontend Developer",
+      instructions: "",
+      recommendedModel: null,
+      recommendedHarness: null,
+      recommendedTools: [],
+      recommendedSkillIds: ["skill:frontend", "skill:review"],
+      suggestedMcpServerIds: ["mcp:github"],
+      executionBehavior: "",
+      suggestedPermissions: [],
+    } as NonNullable<MarketplaceItem["agentTemplate"]>,
+  });
+
+  it("returns only the recommended skills and servers that are not installed", () => {
+    const installedSkill = item("skill:frontend", {
+      name: "Frontend Development",
+      installation: installation({ itemId: "skill:frontend" }),
+    });
+    const review = item("skill:review", { name: "Code Review" });
+    const github = item("mcp:github", { name: "GitHub" });
+
+    const missing = missingAgentTemplateDependencies(frontend, [
+      frontend,
+      installedSkill,
+      review,
+      github,
+    ]);
+
+    expect(missing.map((dependency) => dependency.id)).toEqual(["skill:review", "mcp:github"]);
+    expect(missing.map((dependency) => dependency.label)).toEqual(["Code Review", "GitHub"]);
+  });
+
+  it("returns nothing once every dependency is installed", () => {
+    const items = [
+      frontend,
+      item("skill:frontend", { installation: installation({ itemId: "skill:frontend" }) }),
+      item("skill:review", { installation: installation({ itemId: "skill:review" }) }),
+      item("mcp:github", { installation: installation({ itemId: "mcp:github" }) }),
+    ];
+
+    expect(missingAgentTemplateDependencies(frontend, items)).toEqual([]);
   });
 });
 
@@ -278,7 +396,7 @@ describe("canSubmitInstall", () => {
 
   it("disables when project scope has no projects selected", () => {
     const dialog = {
-      ...createInstallDialog(item("a")),
+      ...createInstallDialog(item("a", { category: "mcp" })),
       scope: "project" as const,
       credentials: { token: "abc" },
       projectIds: [],
@@ -302,5 +420,36 @@ describe("canSubmitInstall", () => {
 
   it("disables when no dialog is open", () => {
     expect(canSubmitInstall(null, true, [tokenField])).toBe(false);
+  });
+});
+
+describe("marketplace reach", () => {
+  it("counts every harness an MCP item reaches, not the operating systems", () => {
+    const mcp = item("mcp:sequential-thinking", {
+      category: "mcp",
+      compatibility: {
+        platforms: ["macOS", "Windows", "Linux"],
+        harnesses: ["Claude Code", "Codex", "Cursor", "OpenCode", "Muse", "ACP agents"],
+        notes: null,
+      },
+    });
+
+    expect(marketplaceReach(mcp)).toEqual({
+      count: 6,
+      label: "Claude Code, Codex, Cursor, OpenCode, Muse, ACP agents",
+    });
+  });
+
+  it("keeps a skill at the harnesses it is linked into", () => {
+    const skill = item("skill:review", {
+      category: "skill",
+      compatibility: {
+        platforms: ["macOS", "Windows", "Linux"],
+        harnesses: ["Claude Code"],
+        notes: null,
+      },
+    });
+
+    expect(marketplaceReach(skill)).toEqual({ count: 1, label: "Claude Code" });
   });
 });

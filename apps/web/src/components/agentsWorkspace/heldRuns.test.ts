@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { canChangeAgentModel } from "./agentModelLock";
+import { shownAgentStatus, waitsForContinueOnly } from "./heldRuns";
+import type { WorkspaceAgent, WorkspaceGroupRequest } from "./types";
+import { teamStatus } from "./workspaceChat";
+
+const member = (id: string, status: WorkspaceAgent["status"]) =>
+  ({ id, name: id, groupId: "team", status }) as unknown as WorkspaceAgent;
+const held = (agentId: string) =>
+  ({
+    id: `r-${agentId}`,
+    agentId,
+    status: "running",
+    interrupted: { status: "interrupted", workSoFar: "" },
+  }) as unknown as WorkspaceGroupRequest;
+const live = (agentId: string) =>
+  ({ id: `l-${agentId}`, agentId, status: "running" }) as unknown as WorkspaceGroupRequest;
+
+describe("members stopped by the user (#779)", () => {
+  it("shows a member that only waits for Continue as paused, and the team as not running", () => {
+    const requests = [held("a"), held("b")];
+    expect(waitsForContinueOnly(requests, "a")).toBe(true);
+    expect(shownAgentStatus(member("a", "running"), requests)).toBe("paused");
+    expect(teamStatus([member("a", "running"), member("b", "running")], requests)).toBe("paused");
+    // Without the requests the old reading stays.
+    expect(teamStatus([member("a", "running")])).toBe("running");
+  });
+
+  it("keeps a member with a live run running", () => {
+    const requests = [held("a"), live("a")];
+    expect(waitsForContinueOnly(requests, "a")).toBe(false);
+    expect(teamStatus([member("a", "running")], requests)).toBe("running");
+  });
+
+  it("lets the model change while a member waits for Continue, not while it runs", () => {
+    expect(canChangeAgentModel(member("a", "running"), [], [held("a")])).toBe(true);
+    expect(canChangeAgentModel(member("a", "running"), [], [live("a")])).toBe(false);
+    expect(canChangeAgentModel(member("a", "running"), [])).toBe(false);
+  });
+
+  it("shows a legacy stopped member saved as failed as idle, not blocked", () => {
+    const legacy = {
+      id: "r-a",
+      agentId: "a",
+      status: "failed",
+    } as WorkspaceGroupRequest;
+    expect(shownAgentStatus(member("a", "failed"), [legacy])).toBe("idle");
+    expect(teamStatus([member("a", "failed")], [legacy])).not.toBe("blocked");
+
+    const real = { ...legacy, lastFailure: "transport_error|ECONNRESET|socket closed" };
+    expect(shownAgentStatus(member("a", "failed"), [real])).toBe("failed");
+    expect(teamStatus([member("a", "failed")], [real])).toBe("blocked");
+  });
+});

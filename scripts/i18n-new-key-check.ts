@@ -62,12 +62,14 @@ const ALLOWED_WORDS = new Set([
 const SAME_BY_LOCALE: Record<string, ReadonlySet<string>> = {
   de: new Set([
     "Agent",
+    "Blocker",
     "Designer",
     "Delegation",
     "Format: {format}",
     "Global",
     "Installation",
     "Manager",
+    "Manager · {team}",
     "Parallel: {project}",
     "Status",
     "Team",
@@ -81,13 +83,15 @@ const SAME_BY_LOCALE: Record<string, ReadonlySet<string>> = {
     "Designer",
     "Documentation",
     "Instructions",
+    "Parent",
+    "Pause",
     "Placement",
     "Source",
     "Urgent",
     "agents",
     "source",
   ]),
-  "pt-BR": new Set(["Designer", "Global", "Status"]),
+  "pt-BR": new Set(["Backup", "Designer", "Global", "Status"]),
   es: new Set(["Plan"]),
   sv: new Set([
     "Backend Platform Agent",
@@ -96,6 +100,7 @@ const SAME_BY_LOCALE: Record<string, ReadonlySet<string>> = {
     "Format: {format}",
     "Global",
     "Installation",
+    "Manager · {team}",
     "Status",
     "Tag: {tag}",
     "Transport: {transport}",
@@ -116,23 +121,15 @@ const mayStayEnglish = (value: unknown) => {
   return words.every((word) => ALLOWED_WORDS.has(word));
 };
 
-const baseCatalog = NodeChildProcess.spawnSync(
-  "git",
-  ["show", `${baseRef}:apps/web/src/i18n/translations/en.json`],
-  { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-);
-if (baseCatalog.status !== 0) {
-  console.error(
-    `Could not read en.json at ${baseRef}. Set I18N_BASE_REF to a ref this checkout has.\n${baseCatalog.stderr}`,
-  );
-  process.exit(1);
-}
-const base: Record<string, unknown> = JSON.parse(baseCatalog.stdout);
-const source = readJson(NodePath.join(catalogDir, "en.json"));
+const apps = [
+  ["web", catalogDir],
+  ["mobile", NodePath.join(root, "apps/mobile/src/i18n/translations")],
+  ["desktop", NodePath.join(root, "apps/desktop/src/i18n/translations")],
+] as const;
+
 // The app was renamed from M3 Code (and earlier T3 Code) to Ortres. A string that only changed
 // the product name is not new copy, so it keeps whatever translation status it had at the base.
-const baseTexts = new Set(Object.values(base).map((value) => JSON.stringify(value)));
-const beforeRename = (value: unknown) => {
+const beforeRename = (value: unknown, baseTexts: ReadonlySet<string>) => {
   const text = JSON.stringify(value).replaceAll("Ortres Plugins", "M3 Plugins");
   const variants = [
     text.replaceAll("Ortres", "M3 Code"),
@@ -147,22 +144,39 @@ const beforeRename = (value: unknown) => {
       .replaceAll("Ortres", "T3 Code"),
     text.replaceAll("Ortres", "T3 Code"),
   );
-  return variants;
+  return variants.some((candidate) => baseTexts.has(candidate));
 };
-const renamedOnly = (value: unknown) => beforeRename(value).some((text) => baseTexts.has(text));
-const newKeys = Object.keys(source).filter(
-  (key) => !Object.hasOwn(base, key) && !renamedOnly(source[key]),
-);
 
 const problems: string[] = [];
-for (const locale of locales) {
-  const catalog = readJson(NodePath.join(catalogDir, `${locale}.json`));
-  for (const key of newKeys) {
-    const english = source[key];
-    if (JSON.stringify(catalog[key]) !== JSON.stringify(english)) continue;
-    if (mayStayEnglish(english)) continue;
-    if (typeof english === "string" && SAME_BY_LOCALE[locale]?.has(english)) continue;
-    problems.push(`${locale}.json: ${key} ${JSON.stringify(english)} is still English`);
+let total = 0;
+for (const [app, directory] of apps) {
+  const baseCatalog = NodeChildProcess.spawnSync(
+    "git",
+    ["show", `${baseRef}:apps/${app}/src/i18n/translations/en.json`],
+    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (baseCatalog.status !== 0) {
+    console.error(
+      `Could not read ${app} en.json at ${baseRef}. Set I18N_BASE_REF to a ref this checkout has.\n${baseCatalog.stderr}`,
+    );
+    process.exit(1);
+  }
+  const base: Record<string, unknown> = JSON.parse(baseCatalog.stdout);
+  const source = readJson(NodePath.join(directory, "en.json"));
+  const baseTexts = new Set(Object.values(base).map((value) => JSON.stringify(value)));
+  const newKeys = Object.keys(source).filter(
+    (key) => !Object.hasOwn(base, key) && !beforeRename(source[key], baseTexts),
+  );
+  total += newKeys.length;
+  for (const locale of locales) {
+    const catalog = readJson(NodePath.join(directory, `${locale}.json`));
+    for (const key of newKeys) {
+      const english = source[key];
+      if (JSON.stringify(catalog[key]) !== JSON.stringify(english)) continue;
+      if (mayStayEnglish(english)) continue;
+      if (typeof english === "string" && SAME_BY_LOCALE[locale]?.has(english)) continue;
+      problems.push(`${app}/${locale}.json: ${key} ${JSON.stringify(english)} is still English`);
+    }
   }
 }
 
@@ -173,6 +187,7 @@ if (problems.length > 0) {
   );
   process.exitCode = 1;
 } else {
-  const count = newKeys.length;
-  console.log(`All ${count} web keys added since ${baseRef} are translated (or may stay English).`);
+  console.log(
+    `All ${total} keys added since ${baseRef} across web, mobile and desktop are translated (or may stay English).`,
+  );
 }

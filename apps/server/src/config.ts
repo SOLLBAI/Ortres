@@ -13,9 +13,9 @@ import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
 export const DEFAULT_PORT = 3773;
 
-declare const __T3CODE_RELEASE_CHANNEL__: string | undefined;
+declare const __ORTRES_RELEASE_CHANNEL__: string | undefined;
 export const releaseChannel =
-  typeof __T3CODE_RELEASE_CHANNEL__ === "undefined" ? "dev" : __T3CODE_RELEASE_CHANNEL__;
+  typeof __ORTRES_RELEASE_CHANNEL__ === "undefined" ? "dev" : __ORTRES_RELEASE_CHANNEL__;
 
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 export type RuntimeMode = typeof RuntimeMode.Type;
@@ -89,7 +89,7 @@ export class ServerConfig extends Context.Service<
     readonly tlsKeyPath?: string | undefined;
     readonly tlsCaPath?: string | undefined;
   }
->()("t3/config/ServerConfig") {
+>()("ortres/config/ServerConfig") {
   static readonly layerTest = (
     cwd: string,
     baseDirOrPrefix: string | { readonly prefix: string },

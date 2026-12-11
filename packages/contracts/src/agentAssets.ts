@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-export const AgentAssetOrigin = Schema.Literals(["library", "project"]);
+export const AgentAssetOrigin = Schema.Literals(["library", "project", "harness"]);
 export type AgentAssetOrigin = typeof AgentAssetOrigin.Type;
 
 /** A skill folder found on disk: the global library or a harness skills directory. */
@@ -16,7 +16,8 @@ export const AgentAssetSkill = Schema.Struct({
   directory: TrimmedNonEmptyString,
   /** Harness or library that owns the folder, for example `Claude Code`. */
   source: TrimmedNonEmptyString,
-  /** `library` assets are shared from the app library; `project` ones live in one project folder. */
+  /** `library` assets are shared from the app library; `project` ones live in one project folder;
+   * `harness` ones were configured directly in one coding harness. */
   origin: Schema.optionalKey(AgentAssetOrigin),
 });
 export type AgentAssetSkill = typeof AgentAssetSkill.Type;
@@ -57,6 +58,23 @@ export const AgentAssetsRemoveSkillInput = Schema.Struct({
   projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
 });
 export type AgentAssetsRemoveSkillInput = typeof AgentAssetsRemoveSkillInput.Type;
+
+export const AgentAssetsRemoveMcpServerInput = Schema.Struct({
+  /** Library MCP server name, as reported by the scanner. */
+  name: TrimmedNonEmptyString,
+  /** Project roots to include in the list returned after the change. */
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
+});
+export type AgentAssetsRemoveMcpServerInput = typeof AgentAssetsRemoveMcpServerInput.Type;
+
+export const AgentAssetsSetMcpServerEnabledInput = Schema.Struct({
+  /** Library MCP server name, as reported by the scanner. */
+  name: TrimmedNonEmptyString,
+  enabled: Schema.Boolean,
+  /** Project roots to include in the list returned after the change. */
+  projectRoots: Schema.optionalKey(Schema.Array(AgentAssetsProjectRoot)),
+});
+export type AgentAssetsSetMcpServerEnabledInput = typeof AgentAssetsSetMcpServerEnabledInput.Type;
 
 export const AgentAssetsUpdateSkillInput = Schema.Struct({
   /** Library folder name, as reported by the scanner's `slug`. */

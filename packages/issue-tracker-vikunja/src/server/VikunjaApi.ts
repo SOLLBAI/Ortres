@@ -18,7 +18,7 @@ import { normalizeVikunjaBaseUrl, VIKUNJA_KIND } from "../shared/issueUrl.ts";
 export const KIND = VIKUNJA_KIND;
 
 const VikunjaApiConfig = Config.all({
-  fallbackBaseUrl: Config.String("T3CODE_VIKUNJA_URL").pipe(Config.withDefault("")),
+  fallbackBaseUrl: Config.String("ORTRES_VIKUNJA_URL").pipe(Config.withDefault("")),
 });
 
 export const VikunjaUserSchema = Schema.Struct({
