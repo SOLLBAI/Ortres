@@ -1063,7 +1063,7 @@ function AgentsWorkspaceLayout({
                     viewedSession.id,
                     (requestId) => void workspace.stopGroupRequest(requestId),
                   )}
-                  models={sessionModel?.models ?? []}
+                  providers={providers}
                   modelLocked={readOnly || (sessionModel?.locked ?? false)}
                   backup={backupModelBadge(state, viewedSession.id)}
                   access={{

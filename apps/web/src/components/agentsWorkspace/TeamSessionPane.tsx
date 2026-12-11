@@ -3,7 +3,12 @@ import type { ExecutionMode } from "./executionMode";
 import { scopeThreadRef } from "@ortres/client-runtime/environment";
 import { threadKey } from "@ortres/client-runtime/state/entities";
 import { shouldShowLoadEarlierControl } from "@ortres/client-runtime/state/threads";
-import type { EnvironmentId, ThreadId } from "@ortres/contracts";
+import type {
+  EnvironmentId,
+  ProviderInstanceId,
+  ServerProvider,
+  ThreadId,
+} from "@ortres/contracts";
 import { formatModelSlugName } from "@ortres/shared/model";
 import { T, useGT } from "gt-react";
 import {
@@ -17,11 +22,11 @@ import {
 import { useState } from "react";
 
 import { useThreadHistory, useThreadProjection } from "~/state/entities";
-import { useEnvironmentProviders } from "~/state/environments";
-import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { deriveProviderInstanceEntries } from "~/providerInstances";
 import type { MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemDetail, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -29,7 +34,6 @@ import type { AgentModelChange } from "./agentModelLock";
 import { modelOptionTriggerLabel } from "./agentModelLabels";
 import type { AgentModelOption } from "./agentForm";
 import { MemberRequests } from "./MemberRequests";
-import { ModelPicker } from "./ModelPicker";
 import { pastSessionsNewestFirst } from "./retiredSessions";
 import type { AgentStatus, WorkspaceAgent, WorkspaceGroup, WorkspacePastSession } from "./types";
 import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
@@ -82,7 +86,7 @@ export function TeamSessionPane({
   cwd,
   onBack,
   running,
-  models,
+  providers,
   modelLocked,
   onModelChange,
   backup,
@@ -110,8 +114,8 @@ export function TeamSessionPane({
   onBack: () => void;
   /** Set while the member is working; `stopping` once Stop was pressed. */
   running?: { readonly stopping: boolean; readonly onStop: () => void } | undefined;
-  /** The models of the member's current provider; the provider itself is read-only here. */
-  models: ReadonlyArray<AgentModelOption | string>;
+  /** Provider instances and their models, for the shared chat picker. */
+  providers: ReadonlyArray<ServerProvider>;
   /** Set while the member works or has a queued/running task, so its model cannot change. */
   modelLocked: boolean;
   onModelChange: (model: string) => AgentModelChange;
@@ -180,11 +184,17 @@ export function TeamSessionPane({
     if (modelLocked) return;
     setRefused(!onModelChange(model).changed);
   };
-  // The provider the member runs on, for the chip's icon and the model's effort levels.
-  const providers = useEnvironmentProviders().get(environmentId as EnvironmentId) ?? [];
-  const providerEntry = providers.find(
-    (candidate) => candidate.instanceId === agent.providerInstanceId,
+  // The same picker as the chat composer; the member's provider stays read-only here.
+  const instanceEntries = deriveProviderInstanceEntries(providers);
+  const modelOptionsByInstance = new Map(
+    instanceEntries.map((entry) => [entry.instanceId, entry.models]),
   );
+  const activeInstanceId = (agent.providerInstanceId ??
+    instanceEntries[0]?.instanceId ??
+    "") as ProviderInstanceId;
+  const activeEntry =
+    instanceEntries.find((entry) => entry.instanceId === activeInstanceId) ?? null;
+  // The model's own effort levels, beside its chip.
   const effortDescriptor = reasoningEffortDescriptor(
     providers,
     agent.providerInstanceId ?? "",
@@ -208,7 +218,6 @@ export function TeamSessionPane({
         onChange={effort.onChange}
       />
     );
-  // Under the read-only bar: status and access on the left, model and effort on the right.
   const modelBar = (
     <div className="flex min-w-0 items-start justify-between gap-2">
       <div data-team-session-status-column className="flex min-w-0 flex-col items-start gap-1">
@@ -245,26 +254,23 @@ export function TeamSessionPane({
       </div>
       <div data-team-session-model-column className="flex min-w-0 shrink-0 items-center gap-1.5">
         <div className="min-w-0">
-          <ModelPicker
-            variant="composer"
-            icon={
-              providerEntry === undefined ? null : (
-                <span className="contents" role="img" aria-label={agent.providerLabel}>
-                  <ProviderInstanceIcon
-                    driverKind={providerEntry.driver}
-                    displayName={agent.providerLabel || providerEntry.displayName || ""}
-                    className="size-4"
-                    iconClassName="size-4"
-                  />
-                </span>
-              )
-            }
-            models={models}
-            value={agent.model}
+          <ProviderModelPicker
+            environmentId={environmentId as EnvironmentId}
+            activeInstanceId={activeInstanceId}
+            model={agent.model}
+            lockedProvider={activeEntry?.driverKind ?? null}
+            instanceEntries={instanceEntries}
+            modelOptionsByInstance={modelOptionsByInstance}
+            size="sm"
+            isComposerOwned
             disabled={modelLocked}
-            formatLabel={(slug) => sessionModelLabel(models, slug)}
-            onChange={changeModel}
-            ariaLabel={gt("Model")}
+            triggerClassName="max-w-64 min-w-0"
+            triggerLabel={sessionModelLabel(activeEntry?.models ?? [], agent.model)}
+            triggerAriaLabel={gt("Model")}
+            onInstanceModelChange={(instanceId, model) => {
+              if (instanceId !== activeInstanceId) return;
+              changeModel(model);
+            }}
           />
         </div>
         {effortControl}
