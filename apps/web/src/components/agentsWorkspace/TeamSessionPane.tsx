@@ -33,6 +33,8 @@ import { ModelPicker } from "./ModelPicker";
 import { pastSessionsNewestFirst } from "./retiredSessions";
 import type { AgentStatus, WorkspaceAgent, WorkspaceGroup, WorkspacePastSession } from "./types";
 import { AgentAvatar, StatusPill } from "./WorkspaceChrome";
+import { AgentEffortMenu } from "./AgentRunControls";
+import { reasoningEffortDescriptor } from "./agentEffort";
 
 /**
  * The picker's friendly label for a stored slug. The catalog carries the model's real name
@@ -85,6 +87,7 @@ export function TeamSessionPane({
   onModelChange,
   backup,
   access,
+  effort,
 }: {
   agent: {
     /** The provider instance it runs on, for the model chip's icon. */
@@ -124,6 +127,14 @@ export function TeamSessionPane({
           executionMode: ExecutionMode;
           followsTeamAccess: boolean;
         }) => void;
+      }
+    | undefined;
+  /** The member's thinking level, changed here like the model; applies from its next turn. */
+  effort?:
+    | {
+        readonly value: string | undefined;
+        readonly disabled: boolean;
+        readonly onChange: (effort: string) => void;
       }
     | undefined;
 }) {
@@ -169,37 +180,76 @@ export function TeamSessionPane({
     if (modelLocked) return;
     setRefused(!onModelChange(model).changed);
   };
-  // The provider the member runs on, for the chip's icon; the name stays in its tooltip.
-  const providerEntry = useEnvironmentProviders()
-    .get(environmentId as EnvironmentId)
-    ?.find((candidate) => candidate.instanceId === agent.providerInstanceId);
-  // Under the read-only bar, like a composer's toolbar: the session's state and its model.
+  // The provider the member runs on, for the chip's icon and the model's effort levels.
+  const providers = useEnvironmentProviders().get(environmentId as EnvironmentId) ?? [];
+  const providerEntry = providers.find(
+    (candidate) => candidate.instanceId === agent.providerInstanceId,
+  );
+  const effortDescriptor = reasoningEffortDescriptor(
+    providers,
+    agent.providerInstanceId ?? "",
+    agent.model,
+  );
+  const effortValue =
+    effort?.value ||
+    effortDescriptor?.currentValue ||
+    effortDescriptor?.options.find((option) => option.isDefault)?.id ||
+    "";
+  const effortControl =
+    effort === undefined ? null : effortDescriptor === null ? (
+      <span className="shrink-0 whitespace-nowrap rounded-full border border-border/70 px-2 py-1 text-3xs text-muted-foreground">
+        <T>No effort levels</T>
+      </span>
+    ) : (
+      <AgentEffortMenu
+        descriptor={effortDescriptor}
+        value={effortValue}
+        disabled={effort.disabled}
+        onChange={effort.onChange}
+      />
+    );
+  // Under the read-only bar: status and access on the left, model and effort on the right.
   const modelBar = (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <StatusPill status={agent.status} />
-      {backup === undefined ? null : (
-        <span
-          aria-label={gt(
-            "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
-            { backup: backup.model, original: backup.original },
+    <div className="flex min-w-0 items-start justify-between gap-2">
+      <div data-team-session-status-column className="flex min-w-0 flex-col items-start gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <StatusPill status={agent.status} />
+          {backup === undefined ? null : (
+            <span
+              aria-label={gt(
+                "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.",
+                { backup: backup.model, original: backup.original },
+              )}
+              className="max-w-56 truncate rounded bg-warning/15 px-1.5 py-0.5 text-4xs font-medium text-warning"
+            >
+              <T>Backup</T> Â· {backup.model}
+            </span>
           )}
-          className="max-w-56 truncate rounded bg-warning/15 px-1.5 py-0.5 text-4xs font-medium text-warning"
-        >
-          <T>Backup</T> · {backup.model}
-        </span>
-      )}
-      {modelLocked || refused ? (
-        <span className="min-w-0 flex-1 truncate text-4xs text-muted-foreground">
-          <T>Model can only be changed while this agent is idle.</T>
-        </span>
-      ) : null}
-      <div className="ms-auto flex min-w-0 items-center">
+          {modelLocked || refused ? (
+            <span className="min-w-0 truncate text-4xs text-muted-foreground">
+              <T>Model can only be changed while this agent is idle.</T>
+            </span>
+          ) : null}
+        </div>
+        {access === undefined ? null : (
+          <div>
+            <MemberAccessControl
+              agent={access.agent}
+              group={access.group}
+              environmentId={environmentId}
+              disabled={access.disabled}
+              onChange={access.onChange}
+            />
+          </div>
+        )}
+      </div>
+      <div data-team-session-model-column className="flex min-w-0 shrink-0 items-center gap-1.5">
         <div className="min-w-0">
           <ModelPicker
             variant="composer"
             icon={
               providerEntry === undefined ? null : (
-                <span title={agent.providerLabel} className="contents">
+                <span className="contents" role="img" aria-label={agent.providerLabel}>
                   <ProviderInstanceIcon
                     driverKind={providerEntry.driver}
                     displayName={agent.providerLabel || providerEntry.displayName || ""}
@@ -217,6 +267,7 @@ export function TeamSessionPane({
             ariaLabel={gt("Model")}
           />
         </div>
+        {effortControl}
       </div>
     </div>
   );
@@ -351,23 +402,6 @@ export function TeamSessionPane({
                     </div>
                     {modelBar}
                   </div>
-                  {access === undefined ? null : (
-                    // Under the box, where the composer shows its permissions chip.
-                    <div
-                      className="chat-content-lane mt-1 flex justify-end"
-                      title={
-                        running === undefined ? undefined : gt("A change applies after this turn.")
-                      }
-                    >
-                      <MemberAccessControl
-                        agent={access.agent}
-                        group={access.group}
-                        environmentId={environmentId}
-                        disabled={access.disabled}
-                        onChange={access.onChange}
-                      />
-                    </div>
-                  )}
                 </div>
               )
             }
