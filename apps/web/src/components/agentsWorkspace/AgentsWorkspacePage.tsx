@@ -125,10 +125,10 @@ function sessionRun(
 }
 
 const teamSubtitle = (gt: ReturnType<typeof useGT>, memberCount: number, taskCount: number) =>
-  gt(
-    "{memberCount, plural, one {{memberCount} member} other {{memberCount} members}} • {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}",
-    { memberCount, taskCount },
-  );
+  gt("{memberCount} · {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}", {
+    memberCount,
+    taskCount,
+  });
 
 export function AgentsWorkspacePage({
   requestedConversation = null,

@@ -914,7 +914,11 @@ export function teamStatusLines(
     .flatMap((agent) => {
       const request = lastRequest(agent.id);
       if (agent.status !== "failed" && request?.status !== "failed") return [];
-      const [kind = "", code = "", ...message] = (request?.lastFailure ?? "").split("|");
+      // A request saved without a provider error was stopped, not failed; a real failure
+      // always stores lastFailure.
+      const failure = request?.lastFailure;
+      if (failure === undefined) return [];
+      const [kind = "", code = "", ...message] = failure.split("|");
       const error = [kind, code === "" ? "" : `code ${code}`, message.join("|")]
         .filter((part) => part !== "")
         .join(", ");
@@ -1036,6 +1040,25 @@ export function workingMembers(
       },
     ];
   });
+}
+
+/**
+ * Requests still being started: handed out or queued, with no session turn to interrupt yet.
+ * Stop all marks them too, so they end as stopped instead of starting after the team was stopped.
+ */
+export function startingRequestIds(
+  state: Pick<AgentsWorkspaceState, "groupRequests">,
+  group: Pick<WorkspaceGroup, "id">,
+): ReadonlyArray<string> {
+  return (state.groupRequests ?? []).flatMap((request) =>
+    request.groupId === group.id &&
+    request.status === "running" &&
+    request.threadId === undefined &&
+    request.interrupted === undefined &&
+    request.stopRequested !== true
+      ? [request.id]
+      : [],
+  );
 }
 
 /**
@@ -1760,6 +1783,8 @@ export function settleGroupRequest(
   input: {
     readonly requestId: string;
     readonly succeeded: boolean;
+    /** Re-settle a stopped or failed request when the same run answers late. */
+    readonly revive?: boolean;
     /** Why the run failed, when the provider said. */
     readonly failure?: RunFailure | undefined;
     readonly text: string;
@@ -1788,7 +1813,14 @@ export function settleGroupRequest(
   },
 ): AgentsWorkspaceState {
   const request = (state.groupRequests ?? []).find((candidate) => candidate.id === input.requestId);
-  if (request === undefined || request.status !== "running") return state;
+  if (request === undefined || (request.status !== "running" && input.revive !== true))
+    return state;
+  // A run that stopped without a provider error is stopped work, not a failure. The
+  // session reports "interrupted" or "cancelled" for both the user's Stop and a lost app.
+  const stoppedWithoutFailure =
+    !input.succeeded &&
+    input.failure === undefined &&
+    (input.status === "interrupted" || input.status === "cancelled");
   // A run that stopped before finishing shows its partial text only as work left for a taker;
   // it is never the member's answer. A request that failed before it ran keeps its reason.
   const stoppedRun = !input.succeeded && input.workSoFar !== undefined;
@@ -2108,7 +2140,11 @@ export function settleGroupRequest(
         final: true,
         ...(autoApply ? { workflowApplied: true } : {}),
       };
-  const status = input.succeeded ? ("completed" as const) : ("failed" as const);
+  const status = input.succeeded
+    ? ("completed" as const)
+    : stoppedWithoutFailure
+      ? ("idle" as const)
+      : ("failed" as const);
   const base =
     autoApply && workflow !== null
       ? applyMermaidWorkflow(state, {
@@ -2130,7 +2166,12 @@ export function settleGroupRequest(
       return settles
         ? {
             ...task,
-            status: stoppedRun ? ("stopped" as const) : status,
+            status:
+              stoppedRun || stoppedWithoutFailure
+                ? ("stopped" as const)
+                : input.succeeded
+                  ? ("completed" as const)
+                  : ("failed" as const),
             progress: input.succeeded ? 100 : task.progress,
             finishedAt: input.at,
             // The partial text is work left for a taker, not this task's answer.
@@ -2239,7 +2280,11 @@ export function settleGroupRequest(
       candidate.id === request.id
         ? {
             ...candidate,
-            status: input.succeeded ? ("done" as const) : ("failed" as const),
+            status: input.succeeded
+              ? ("done" as const)
+              : stoppedWithoutFailure
+                ? ("stopped" as const)
+                : ("failed" as const),
             // Kept so the manager's wake can say why a member stopped.
             ...(input.succeeded || input.failure === undefined
               ? {}
@@ -2729,6 +2774,11 @@ export function sessionTurnText(input: {
     | undefined;
   /** A short recap when a provider switch moved the agent to a fresh session. */
   readonly carryover?: string | undefined;
+  /**
+   * The session was compacted: its summary may have dropped who it is and the team's rules, so
+   * they are sent again in full, as on a first turn but without starting a new worktree.
+   */
+  readonly reintroduce?: boolean | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
   const { agent, group } = input;
@@ -2736,8 +2786,11 @@ export function sessionTurnText(input: {
   const rosterKey = JSON.stringify(snapshot);
   // A member under a manager only hears who it can talk to, not the whole team (teamSnapshot).
   const wholeTeam = snapshot.workflow !== "";
-  if (input.firstTurn) {
+  if (input.firstTurn || input.reintroduce === true) {
     const lines = [
+      input.reintroduce === true && !input.firstTurn
+        ? "[Your session was compacted. Here again is who you are and how your team works]"
+        : "",
       `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".${
         memberDescription(agent) === "" ? "" : ` Your part: ${memberDescription(agent)}`
       }`,
@@ -2785,8 +2838,11 @@ export function sessionTurnText(input: {
           .filter((part) => part.length > 0)
           .join(" "),
   ].filter((part) => part.length > 0);
-  if (changed.length === 0) return { text: input.text, rosterKey };
+  // One short line on every later turn: a session the harness compacted on its own may have lost
+  // its opening prompt, and the member must still know which member it is.
+  const identity = `[You are @${agent.name} in the team "${group.name}"]`;
+  if (changed.length === 0) return { text: `${identity}\n${input.text}`, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.
-  const lines = [`[Team update]`, ...changed, `${heading}:\n${input.text}`];
+  const lines = [identity, `[Team update]`, ...changed, `${heading}:\n${input.text}`];
   return { text: lines.join("\n\n"), rosterKey };
 }

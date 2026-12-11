@@ -73,6 +73,7 @@ import {
   handoffTurnText,
   failStrandedHandoffs,
   failUnstartedTask,
+  startingRequestIds,
   workingMembers,
   markStopRequested,
   preparedTurn,
@@ -916,7 +917,7 @@ export function useAgentsWorkspace(input: {
     if (state.projectId !== input.projectId) return;
     saveSchedulerRef.current?.schedule();
     // A member's work ending is saved at once: the manager woken by its reply hands it the next
-    // task, and the server must not still see it busy (#772).
+    // task, and the server must not still see it busy.
     const out = workOutIds(state);
     if (workSettled(workOutRef.current, out)) saveSchedulerRef.current?.flush();
     workOutRef.current = out;
@@ -1275,6 +1276,8 @@ export function useAgentsWorkspace(input: {
       worktree?: { readonly path: string; readonly branch: string | null };
       /** A short recap when a provider switch moved the agent to a fresh session. */
       carryover?: string;
+      /** The session was compacted: send the member's identity and team rules again. */
+      reintroduce?: boolean;
     }) => {
       const { agent, group, threadId, firstTurn, turnMessageId, at } = input;
       const fail = (reason: string) =>
@@ -1419,6 +1422,7 @@ export function useAgentsWorkspace(input: {
             inWorktree || carriedWorktree !== undefined ? hookInput.workspaceRoot : undefined,
           newWorktree,
           carryover: input.carryover,
+          reintroduce: input.reintroduce,
         });
         turnText = turn.text;
         rosterKey = turn.rosterKey;
@@ -1774,6 +1778,7 @@ export function useAgentsWorkspace(input: {
         group: resumed.group,
         threadId: resumed.request.threadId!,
         firstTurn: resumed.newSession,
+        reintroduce: !resumed.newSession && stopped.status === COMPACTED_STATUS,
         turnMessageId: resumed.request.turnMessageId!,
         text: continueTurnText({
           status: stopped.status,
@@ -1978,6 +1983,8 @@ export function useAgentsWorkspace(input: {
 
   /** One timer per team and asker: replies that come in within the manager wake delay wake it once. */
   const wakeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  /** How many wakes are due; the team runtime stays mounted while one waits. */
+  const [pendingManagerWakes, setPendingManagerWakes] = useState(0);
 
   /**
    * Wakes whoever asked. While others still work it waits the team's manager wake delay (not the
@@ -1998,6 +2005,7 @@ export function useAgentsWorkspace(input: {
       if (!turn.stillWorking || delayMs <= 0) {
         clearTimeout(wakeTimers.current.get(key));
         wakeTimers.current.delete(key);
+        setPendingManagerWakes(wakeTimers.current.size);
         send(turn);
         return;
       }
@@ -2006,6 +2014,7 @@ export function useAgentsWorkspace(input: {
         key,
         setTimeout(() => {
           wakeTimers.current.delete(key);
+          setPendingManagerWakes(wakeTimers.current.size);
           // Read again: the replies may have been heard meanwhile, or the asker got busy.
           const due = inboxTurn(
             stateRef.current,
@@ -2016,6 +2025,7 @@ export function useAgentsWorkspace(input: {
           if (due !== null) send(due);
         }, delayMs),
       );
+      setPendingManagerWakes(wakeTimers.current.size);
     },
     [inboxOptions, sendGroupRequest],
   );
@@ -2162,9 +2172,20 @@ export function useAgentsWorkspace(input: {
           });
         }
       }
-      const running = (current.groupRequests ?? []).find(
-        (candidate) => candidate.id === requestId && candidate.status === "running",
+      const existing = (current.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId,
       );
+      // A run that stopped and settled can still answer late: the same turn completing later
+      // repairs a stopped/failed request that has no provider error.
+      const revive =
+        outcome.succeeded === true &&
+        existing !== undefined &&
+        (existing.status === "failed" || existing.status === "stopped") &&
+        existing.lastFailure === undefined &&
+        existing.turnMessageId !== undefined &&
+        existing.turnMessageId === outcome.turnMessageId;
+      if (existing !== undefined && existing.status !== "running" && !revive) return;
+      const running = existing?.status === "running" ? existing : undefined;
       if (
         running !== undefined &&
         outcome.turnMessageId !== undefined &&
@@ -2304,6 +2325,7 @@ export function useAgentsWorkspace(input: {
       const settled = settleGroupRequest(cancelled.state, {
         requestId,
         succeeded: outcome.succeeded,
+        ...(revive ? { revive: true } : {}),
         text: outcome.text,
         ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
         ...(outcome.status === undefined ? {} : { status: outcome.status }),
@@ -2599,6 +2621,10 @@ export function useAgentsWorkspace(input: {
       const covered = new Set(running.map((member) => member.agent.id));
       // Stop all holds each run for Continue; one member's Stop ends its run as stopped.
       for (const member of running) void stopGroupRequest(member.requestId, { teamStop: true });
+      // A hand-off the manager sent just before Stop has no run yet: marked, it never starts.
+      for (const requestId of startingRequestIds(current, group)) {
+        void stopGroupRequest(requestId, { teamStop: true });
+      }
       for (const agent of current.agents) {
         if (agent.groupId !== groupId || covered.has(agent.id) || agent.threadId === undefined) {
           continue;
@@ -2806,6 +2832,8 @@ export function useAgentsWorkspace(input: {
     state,
     /** The browser copy has loaded; before that `state` is an empty placeholder. */
     localReady: initialLoad !== null,
+    /** A manager wake is scheduled, so the team runtime must stay mounted. */
+    pendingManagerWakes,
     stats,
     canOperate,
     saveError,

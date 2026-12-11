@@ -17,6 +17,8 @@ interface Entry {
 export interface TeamRuntimeRegistry {
   /** A view of the project wants its runtime; call the result when the view goes away. */
   retain(key: string): () => void;
+  /** Start a runtime without a viewer, for work a reload left behind; it idles out if none is active. */
+  wake(key: string): void;
   /** The runtime reports whether its team has work going, which keeps it mounted. */
   setActive(key: string, active: boolean): void;
   setOpenConversation(key: string, conversationId: string | null): void;
@@ -84,6 +86,9 @@ export function createTeamRuntimeRegistry(idleMs = TEAM_RUNTIME_IDLE_MS): TeamRu
         entry.viewers = Math.max(0, entry.viewers - 1);
         if (entries.get(key) === entry) settle(entry);
       };
+    },
+    wake(key) {
+      settle(ensure(key));
     },
     setActive(key, active) {
       const entry = entries.get(key);

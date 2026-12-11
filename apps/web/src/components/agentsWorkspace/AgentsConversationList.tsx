@@ -466,6 +466,7 @@ export function AgentsConversationList({
                 {row.sessions === undefined || collapsedTeams.has(row.key) ? null : (
                   <TeamSessionsBox
                     sessions={row.sessions}
+                    teamName={row.name}
                     environmentId={environmentId}
                     onOpen={onOpenSession}
                     onPause={onPauseSession}

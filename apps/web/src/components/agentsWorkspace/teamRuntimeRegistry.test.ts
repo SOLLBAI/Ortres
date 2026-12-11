@@ -39,6 +39,21 @@ describe("team runtimes", () => {
     expect(registry.mountedKeys()).toEqual([]);
   });
 
+  it("wakes a runtime without a viewer and keeps it only while active", () => {
+    const registry = createTeamRuntimeRegistry();
+    registry.wake("project");
+    expect(registry.mountedKeys()).toEqual(["project"]);
+
+    // No work reports active, so the wake is not kept past the idle window.
+    vi.advanceTimersByTime(TEAM_RUNTIME_IDLE_MS);
+    expect(registry.mountedKeys()).toEqual([]);
+
+    registry.wake("project");
+    registry.setActive("project", true);
+    vi.advanceTimersByTime(TEAM_RUNTIME_IDLE_MS * 3);
+    expect(registry.mountedKeys()).toEqual(["project"]);
+  });
+
   it("cancels the idle unmount when work or a viewer comes back", () => {
     const registry = createTeamRuntimeRegistry();
     registry.retain("project")();

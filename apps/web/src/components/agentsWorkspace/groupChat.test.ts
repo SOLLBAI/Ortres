@@ -10,6 +10,7 @@ import {
   isGroupVisibleMessage,
   latestSessionStep,
   markStopRequested,
+  startingRequestIds,
   preparedTurn,
   providerChangedForSession,
   providerSwitchSummary,
@@ -31,6 +32,8 @@ import {
   handoffRefusalReason,
 } from "./groupChat";
 import { deputyInstructions } from "./deputyPolicy";
+import { shownAgentStatus } from "./heldRuns";
+import { teamStatus } from "./workspaceChat";
 import { orchestrationTick } from "./orchestration";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 import { parseWorkspaceState } from "./workspaceData";
@@ -437,7 +440,77 @@ describe("session-backed group requests", () => {
       result: "",
       workSoFar: "I'll explore the relevant source files first.",
     });
+    expect(settled.groupRequests?.[0]?.status).toBe("stopped");
+    expect(settled.agents[0]?.status).toBe("idle");
+  });
+  it("does not mark one member's Stop as failed when the run just stopped", () => {
+    const settled = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "interrupted",
+      text: "",
+      at: LATER,
+      newId: () => "stop-1",
+    });
+    expect(settled.groupRequests?.[0]).toMatchObject({ status: "stopped" });
+    expect(settled.groupRequests?.[0]?.lastFailure).toBeUndefined();
+    expect(settled.agents[0]?.status).toBe("idle");
+    expect(teamStatus(settled.agents, settled.groupRequests)).not.toBe("blocked");
+  });
+  it("repairs a stopped request when the same run completes later", () => {
+    const stopped = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "interrupted",
+      text: "",
+      at: LATER,
+      newId: () => "late-0",
+    });
+    const repaired = settleGroupRequest(stopped, {
+      requestId: "req-1",
+      succeeded: true,
+      revive: true,
+      text: "Finished after all.",
+      at: LATER,
+      newId: () => "late-1",
+    });
+    expect(repaired.groupRequests?.[0]?.status).toBe("done");
+    expect(repaired.agents[0]?.status).toBe("completed");
+  });
+  it("keeps a provider error failed with its lastFailure and blocks the team", () => {
+    const settled = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "failed",
+      text: "The provider failed.",
+      failure: { class: "transport_error", message: "socket closed", code: "ECONNRESET" },
+      at: LATER,
+      newId: () => "error-1",
+    });
     expect(settled.groupRequests?.[0]?.status).toBe("failed");
+    expect(settled.groupRequests?.[0]?.lastFailure).toContain("transport_error");
+    expect(settled.agents[0]?.status).toBe("failed");
+    expect(teamStatus(settled.agents, settled.groupRequests)).toBe("blocked");
+  });
+  it("does not block the team when members are only stopped or paused", () => {
+    const stopped = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "cancelled",
+      text: "",
+      at: LATER,
+      newId: () => "calm-1",
+    });
+    expect(teamStatus(stopped.agents, stopped.groupRequests)).not.toBe("blocked");
+    const pausedRequest = {
+      ...startedState().groupRequests![0]!,
+      interrupted: { status: "interrupted", workSoFar: "" },
+    };
+    const paused = shownAgentStatus({ ...stopped.agents[0]!, status: "running" }, [pausedRequest]);
+    expect(paused).toBe("paused");
+    expect(teamStatus([{ ...stopped.agents[0]!, status: "running" }], [pausedRequest])).not.toBe(
+      "blocked",
+    );
   });
 });
 
@@ -627,7 +700,7 @@ describe("team context cost", () => {
         firstTurn: false,
         previousRosterKey: next.rosterKey,
       }).text,
-    ).toBe("next");
+    ).toBe('[You are @Backend in the team "Team"]\nnext');
   });
 });
 
@@ -1264,7 +1337,7 @@ describe("sessionTurnText", () => {
     expect(turn.text.endsWith("@1 hello")).toBe(true);
   });
 
-  it("sends only the message while the team is unchanged", () => {
+  it("sends only the member's name and the message while the team is unchanged", () => {
     const first = sessionTurnText({
       agent: lead,
       group: group(),
@@ -1283,7 +1356,32 @@ describe("sessionTurnText", () => {
         firstTurn: false,
         previousRosterKey: first.rosterKey,
       }),
-    ).toEqual({ text: "@1 again", rosterKey: first.rosterKey });
+    ).toEqual({ text: '[You are @1 in the team "Team"]\n@1 again', rosterKey: first.rosterKey });
+  });
+
+  it("sends the member's identity, team and rules again after its session was compacted", () => {
+    const first = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [techLead],
+      edges: [],
+      text: "@1 hello",
+      firstTurn: true,
+    });
+    const after = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [techLead],
+      edges: [],
+      text: "Continue the task.",
+      firstTurn: false,
+      reintroduce: true,
+      previousRosterKey: first.rosterKey,
+    }).text;
+    expect(after).toContain("[Your session was compacted. Here again is who you are");
+    expect(after).toContain('You are @1, Project Manager, in the team "Team".');
+    expect(after).toContain("Team rules:");
+    expect(after).toContain("Continue the task.");
   });
 
   it("tells an existing session about a member added after it started", () => {
@@ -1681,5 +1779,34 @@ describe("one task to one member by default", () => {
         "Never hand the same check to several members to wait for or watch something",
       );
     }
+  });
+});
+
+describe("startingRequestIds", () => {
+  const request = (id: string, extra: Record<string, unknown> = {}) =>
+    ({
+      id,
+      groupId: "team",
+      agentId: `agent-${id}`,
+      messageId: id,
+      status: "running",
+      createdAt: "2026-12-11T07:36:12.000Z",
+      ...extra,
+    }) as never;
+
+  it("finds hand-offs that have no run yet, so Stop all can stop them before they start", () => {
+    const state = {
+      groupRequests: [
+        request("starting"),
+        request("running", { threadId: "thread" }),
+        request("held", { interrupted: { status: "interrupted", workSoFar: "" } }),
+        request("stopping", { stopRequested: true }),
+        request("done", { status: "succeeded" }),
+        request("other-team", { groupId: "other" }),
+      ],
+    };
+    expect(startingRequestIds(state, { id: "team" })).toEqual(["starting"]);
+    const stopped = markStopRequested(state as never, "starting", { teamStop: true });
+    expect(startingRequestIds(stopped, { id: "team" })).toEqual([]);
   });
 });

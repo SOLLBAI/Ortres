@@ -505,6 +505,11 @@ export interface AcpAdapterV2Flavor {
    * connection routes by session id, so traffic for child sessions it never named is dropped.
    */
   readonly supportsMultipleSessionsPerProcess?: boolean;
+  /**
+   * Whether a shared process keeps sessions of one directory apart. On by default because Kilo
+   * keys an agent's MCP servers by directory; m3-native keeps them per session and turns it off.
+   */
+  readonly sharedProcessNeedsDistinctDirectories?: boolean;
   readonly makeRuntime: (
     input: AcpAdapterV2RuntimeInput,
   ) => Effect.Effect<
@@ -2185,7 +2190,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const continuationRequests = options.continuationRequests;
   const sharedProcesses =
     flavor.supportsMultipleSessionsPerProcess === true
-      ? AcpSessionRuntime.makeSharedProcessPool(`acp:${options.instanceId}`)
+      ? AcpSessionRuntime.makeSharedProcessPool(`acp:${options.instanceId}`, {
+          isolateDirectories: flavor.sharedProcessNeedsDistinctDirectories !== false,
+        })
       : undefined;
 
   const readCapabilities = Effect.gen(function* () {
