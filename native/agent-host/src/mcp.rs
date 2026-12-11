@@ -2,6 +2,7 @@
 //! client. Tools are exposed to the model as `mcp__<server>__<tool>`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use agent_client_protocol::v1::schema::McpServer;
 use rmcp::ServiceExt;
@@ -15,11 +16,17 @@ use crate::llm::{ToolSpec, http_client};
 
 type Client = RunningService<RoleClient, ()>;
 
+pub struct McpToolset {
+    /// The full tool list for this configuration, including the built-in tools.
+    pub specs: Vec<ToolSpec>,
+    /// exposed name -> (server, tool)
+    pub routes: HashMap<String, (String, String)>,
+}
+
 pub struct McpServers {
     clients: HashMap<String, Client>,
-    /// exposed name -> (server, tool)
-    routes: HashMap<String, (String, String)>,
-    pub specs: Vec<ToolSpec>,
+    routes: Arc<HashMap<String, (String, String)>>,
+    pub specs: Arc<Vec<ToolSpec>>,
     pub errors: Vec<String>,
 }
 
@@ -39,16 +46,26 @@ impl McpServers {
     pub fn empty() -> Self {
         McpServers {
             clients: HashMap::new(),
-            routes: HashMap::new(),
-            specs: vec![],
+            routes: Arc::new(HashMap::new()),
+            specs: Arc::new(vec![]),
             errors: vec![],
         }
     }
 
     /// Connect to every HTTP server. Failures are collected, not fatal; stdio
-    /// and SSE servers are reported as unsupported.
-    pub async fn connect(servers: &[McpServer]) -> Self {
+    /// and SSE servers are reported as unsupported. With a cached toolset the
+    /// tool schemas and routes are reused instead of listing every tool again.
+    pub async fn connect(
+        servers: &[McpServer],
+        cached: Option<Arc<McpToolset>>,
+    ) -> (Self, Option<Arc<McpToolset>>) {
         let mut me = Self::empty();
+        if let Some(cached) = &cached {
+            me.routes = Arc::new(cached.routes.clone());
+            me.specs = Arc::new(cached.specs.clone());
+        }
+        let mut specs = Vec::new();
+        let mut routes = HashMap::new();
         for s in servers {
             let McpServer::Http(h) = s else {
                 me.errors
@@ -84,29 +101,34 @@ impl McpServers {
                     continue;
                 }
             };
-            match client.list_all_tools().await {
-                Ok(tools) => {
-                    let server = sanitize(&h.name);
-                    for t in tools {
-                        let exposed = format!("mcp__{server}__{}", sanitize(&t.name));
-                        me.specs.push(ToolSpec {
-                            name: exposed.clone(),
-                            description: t.description.as_deref().unwrap_or("").to_string(),
-                            parameters: Value::Object((*t.input_schema).clone()),
-                        });
-                        me.routes
-                            .insert(exposed, (h.name.clone(), t.name.to_string()));
+            if cached.is_none() {
+                match client.list_all_tools().await {
+                    Ok(tools) => {
+                        let server = sanitize(&h.name);
+                        for t in tools {
+                            let exposed = format!("mcp__{server}__{}", sanitize(&t.name));
+                            specs.push(ToolSpec {
+                                name: exposed.clone(),
+                                description: t.description.as_deref().unwrap_or("").to_string(),
+                                parameters: Value::Object((*t.input_schema).clone()),
+                            });
+                            routes.insert(exposed, (h.name.clone(), t.name.to_string()));
+                        }
                     }
+                    Err(e) => me
+                        .errors
+                        .push(format!("MCP server '{}' tools/list failed: {e}", h.name)),
                 }
-                Err(e) => me
-                    .errors
-                    .push(format!("MCP server '{}' tools/list failed: {e}", h.name)),
             }
             me.clients.insert(h.name.clone(), client);
         }
-        me
+        if cached.is_none() {
+            me.specs = Arc::new(specs.clone());
+            me.routes = Arc::new(routes.clone());
+            return (me, Some(Arc::new(McpToolset { specs, routes })));
+        }
+        (me, None)
     }
-
     pub fn handles(&self, name: &str) -> bool {
         self.routes.contains_key(name)
     }

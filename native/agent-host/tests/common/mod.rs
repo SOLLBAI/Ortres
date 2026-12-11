@@ -201,24 +201,33 @@ async fn serve_llm(
 pub struct FakeMcp {
     pub url: String,
     pub calls: Arc<AtomicUsize>,
+    pub inits: Arc<AtomicUsize>,
+    pub lists: Arc<AtomicUsize>,
 }
 
 pub async fn fake_mcp(token: &'static str) -> FakeMcp {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
+    let inits = Arc::new(AtomicUsize::new(0));
+    let lists = Arc::new(AtomicUsize::new(0));
     let c = calls.clone();
+    let inits_ref = inits.clone();
+    let lists_ref = lists.clone();
     tokio::spawn(async move {
         loop {
             let Ok((sock, _)) = listener.accept().await else {
                 break;
             };
+
             let c = c.clone();
+            let d = inits_ref.clone();
+            let l = lists_ref.clone();
             tokio::spawn(async move {
                 let mut r = BufReader::new(sock);
                 // keep-alive: serve requests until the client closes
                 while let Ok(Some(req)) = read_request(&mut r).await {
-                    let resp = mcp_response(&req, token, &c);
+                    let resp = mcp_response(&req, token, &c, &d, &l);
                     if r.get_mut().write_all(resp.as_bytes()).await.is_err() {
                         break;
                     }
@@ -229,6 +238,8 @@ pub async fn fake_mcp(token: &'static str) -> FakeMcp {
     FakeMcp {
         url: format!("http://{addr}/mcp"),
         calls,
+        inits,
+        lists,
     }
 }
 
@@ -239,7 +250,13 @@ fn http(status: &str, extra: &str, body: &str) -> String {
     )
 }
 
-fn mcp_response(req: &HttpRequest, token: &str, calls: &AtomicUsize) -> String {
+fn mcp_response(
+    req: &HttpRequest,
+    token: &str,
+    calls: &AtomicUsize,
+    inits: &AtomicUsize,
+    lists: &AtomicUsize,
+) -> String {
     if req.headers.get("authorization").map(String::as_str) != Some(&format!("Bearer {token}")) {
         return http("401 Unauthorized", "", "");
     }
@@ -253,16 +270,22 @@ fn mcp_response(req: &HttpRequest, token: &str, calls: &AtomicUsize) -> String {
         return http("202 Accepted", "", "");
     };
     let result = match msg["method"].as_str().unwrap_or_default() {
-        "initialize" => json!({
-            "protocolVersion": msg["params"]["protocolVersion"].clone(),
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": "fake", "version": "1.0.0"}
-        }),
-        "tools/list" => json!({"tools": [{
-            "name": "echo",
-            "description": "Echo the message",
-            "inputSchema": {"type": "object", "properties": {"msg": {"type": "string"}}}
-        }]}),
+        "initialize" => {
+            inits.fetch_add(1, Ordering::SeqCst);
+            json!({
+                "protocolVersion": msg["params"]["protocolVersion"].clone(),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "fake", "version": "1.0.0"}
+            })
+        }
+        "tools/list" => {
+            lists.fetch_add(1, Ordering::SeqCst);
+            json!({"tools": [{
+                "name": "echo",
+                "description": "Echo the message",
+                "inputSchema": {"type": "object", "properties": {"msg": {"type": "string"}}}
+            }]})
+        }
         "tools/call" => {
             calls.fetch_add(1, Ordering::SeqCst);
             json!({"content": [{"type": "text", "text": format!("mcp-echo:{}", msg["params"]["arguments"]["msg"].as_str().unwrap_or_default())}], "isError": false})
