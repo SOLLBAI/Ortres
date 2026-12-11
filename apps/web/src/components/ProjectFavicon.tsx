@@ -74,6 +74,16 @@ export function ProjectFavicon(input: {
       </span>
     );
   }
+  // Only an icon file the user picked is loaded. With none, a project shows the folder icon, not
+  // a favicon found in its repository: for this app's own repo that was the app's logo.
+  if (project.faviconPath == null) {
+    return (
+      <ProjectFaviconFallback
+        className={input.className}
+        icon={input.fallbackIcon ?? FolderCodeIcon}
+      />
+    );
+  }
   return <AutomaticProjectFavicon {...input} />;
 }
 
