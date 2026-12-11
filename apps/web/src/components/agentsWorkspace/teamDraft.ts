@@ -368,5 +368,35 @@ export function buildMembersForTeam(
       const name = uniqueMemberName(agent.name, taken);
       taken.push(name);
       return name === agent.name ? agent : { ...agent, name };
-    });
+    })
+    .map(placeBelowTeam(existingAgents, parentId));
+}
+
+/** Column and row spacing of the workflow canvas, as layoutWorkflowNodes lays out a new team. */
+const WORKFLOW_COLUMN = 300;
+const WORKFLOW_ROW = 170;
+
+/**
+ * Puts members added to an existing team in the column after the one they report to, below the
+ * cards already there. Without this every new member sat at the canvas origin, stacked on one
+ * another, so the team's workflow looked unchanged after adding them.
+ */
+function placeBelowTeam(
+  existingAgents: ReadonlyArray<WorkspaceAgent>,
+  parentId: string | null,
+): (agent: WorkspaceAgent) => WorkspaceAgent {
+  const parent = existingAgents.find((agent) => agent.id === parentId);
+  if (parent === undefined) return (agent) => agent;
+  const column = parent.x + WORKFLOW_COLUMN;
+  const team = existingAgents.filter(
+    (agent) => agent.groupId !== null && agent.groupId === parent.groupId && agent.id !== parent.id,
+  );
+  const inColumn = team.filter((agent) => Math.abs(agent.x - column) < WORKFLOW_COLUMN / 2);
+  let nextY =
+    inColumn.length === 0 ? parent.y : Math.max(...inColumn.map((agent) => agent.y)) + WORKFLOW_ROW;
+  return (agent) => {
+    const placed = { ...agent, x: column, y: nextY };
+    nextY += WORKFLOW_ROW;
+    return placed;
+  };
 }
