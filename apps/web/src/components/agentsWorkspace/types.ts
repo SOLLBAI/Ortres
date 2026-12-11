@@ -284,7 +284,7 @@ export interface WorkspaceGroupRequest {
   /** The user message id that started the request. */
   readonly messageId: string;
   readonly text: string;
-  readonly status: "running" | "done" | "failed";
+  readonly status: "running" | "done" | "failed" | "stopped";
   readonly createdAt: string;
   /** The harness session the request was sent to; absent for simulated (older) requests. */
   readonly threadId?: string;

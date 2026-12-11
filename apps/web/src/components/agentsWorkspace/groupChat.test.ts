@@ -31,6 +31,8 @@ import {
   handoffRefusalReason,
 } from "./groupChat";
 import { deputyInstructions } from "./deputyPolicy";
+import { shownAgentStatus } from "./heldRuns";
+import { teamStatus } from "./workspaceChat";
 import { orchestrationTick } from "./orchestration";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 import { parseWorkspaceState } from "./workspaceData";
@@ -437,7 +439,77 @@ describe("session-backed group requests", () => {
       result: "",
       workSoFar: "I'll explore the relevant source files first.",
     });
+    expect(settled.groupRequests?.[0]?.status).toBe("stopped");
+    expect(settled.agents[0]?.status).toBe("idle");
+  });
+  it("does not mark one member's Stop as failed when the run just stopped", () => {
+    const settled = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "interrupted",
+      text: "",
+      at: LATER,
+      newId: () => "stop-1",
+    });
+    expect(settled.groupRequests?.[0]).toMatchObject({ status: "stopped" });
+    expect(settled.groupRequests?.[0]?.lastFailure).toBeUndefined();
+    expect(settled.agents[0]?.status).toBe("idle");
+    expect(teamStatus(settled.agents, settled.groupRequests)).not.toBe("blocked");
+  });
+  it("repairs a stopped request when the same run completes later", () => {
+    const stopped = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "interrupted",
+      text: "",
+      at: LATER,
+      newId: () => "late-0",
+    });
+    const repaired = settleGroupRequest(stopped, {
+      requestId: "req-1",
+      succeeded: true,
+      revive: true,
+      text: "Finished after all.",
+      at: LATER,
+      newId: () => "late-1",
+    });
+    expect(repaired.groupRequests?.[0]?.status).toBe("done");
+    expect(repaired.agents[0]?.status).toBe("completed");
+  });
+  it("keeps a provider error failed with its lastFailure and blocks the team", () => {
+    const settled = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "failed",
+      text: "The provider failed.",
+      failure: { class: "transport_error", message: "socket closed", code: "ECONNRESET" },
+      at: LATER,
+      newId: () => "error-1",
+    });
     expect(settled.groupRequests?.[0]?.status).toBe("failed");
+    expect(settled.groupRequests?.[0]?.lastFailure).toContain("transport_error");
+    expect(settled.agents[0]?.status).toBe("failed");
+    expect(teamStatus(settled.agents, settled.groupRequests)).toBe("blocked");
+  });
+  it("does not block the team when members are only stopped or paused", () => {
+    const stopped = settleGroupRequest(startedState(), {
+      requestId: "req-1",
+      succeeded: false,
+      status: "cancelled",
+      text: "",
+      at: LATER,
+      newId: () => "calm-1",
+    });
+    expect(teamStatus(stopped.agents, stopped.groupRequests)).not.toBe("blocked");
+    const pausedRequest = {
+      ...startedState().groupRequests![0]!,
+      interrupted: { status: "interrupted", workSoFar: "" },
+    };
+    const paused = shownAgentStatus({ ...stopped.agents[0]!, status: "running" }, [pausedRequest]);
+    expect(paused).toBe("paused");
+    expect(teamStatus([{ ...stopped.agents[0]!, status: "running" }], [pausedRequest])).not.toBe(
+      "blocked",
+    );
   });
 });
 

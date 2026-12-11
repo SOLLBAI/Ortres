@@ -916,7 +916,7 @@ export function useAgentsWorkspace(input: {
     if (state.projectId !== input.projectId) return;
     saveSchedulerRef.current?.schedule();
     // A member's work ending is saved at once: the manager woken by its reply hands it the next
-    // task, and the server must not still see it busy (#772).
+    // task, and the server must not still see it busy.
     const out = workOutIds(state);
     if (workSettled(workOutRef.current, out)) saveSchedulerRef.current?.flush();
     workOutRef.current = out;
@@ -2162,9 +2162,20 @@ export function useAgentsWorkspace(input: {
           });
         }
       }
-      const running = (current.groupRequests ?? []).find(
-        (candidate) => candidate.id === requestId && candidate.status === "running",
+      const existing = (current.groupRequests ?? []).find(
+        (candidate) => candidate.id === requestId,
       );
+      // A run that stopped and settled can still answer late: the same turn completing later
+      // repairs a stopped/failed request that has no provider error.
+      const revive =
+        outcome.succeeded === true &&
+        existing !== undefined &&
+        (existing.status === "failed" || existing.status === "stopped") &&
+        existing.lastFailure === undefined &&
+        existing.turnMessageId !== undefined &&
+        existing.turnMessageId === outcome.turnMessageId;
+      if (existing !== undefined && existing.status !== "running" && !revive) return;
+      const running = existing?.status === "running" ? existing : undefined;
       if (
         running !== undefined &&
         outcome.turnMessageId !== undefined &&
@@ -2304,6 +2315,7 @@ export function useAgentsWorkspace(input: {
       const settled = settleGroupRequest(cancelled.state, {
         requestId,
         succeeded: outcome.succeeded,
+        ...(revive ? { revive: true } : {}),
         text: outcome.text,
         ...(outcome.workSoFar === undefined ? {} : { workSoFar: outcome.workSoFar }),
         ...(outcome.status === undefined ? {} : { status: outcome.status }),

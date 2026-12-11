@@ -38,4 +38,18 @@ describe("members stopped by the user (#779)", () => {
     expect(canChangeAgentModel(member("a", "running"), [], [live("a")])).toBe(false);
     expect(canChangeAgentModel(member("a", "running"), [])).toBe(false);
   });
+
+  it("shows a legacy stopped member saved as failed as idle, not blocked", () => {
+    const legacy = {
+      id: "r-a",
+      agentId: "a",
+      status: "failed",
+    } as WorkspaceGroupRequest;
+    expect(shownAgentStatus(member("a", "failed"), [legacy])).toBe("idle");
+    expect(teamStatus([member("a", "failed")], [legacy])).not.toBe("blocked");
+
+    const real = { ...legacy, lastFailure: "transport_error|ECONNRESET|socket closed" };
+    expect(shownAgentStatus(member("a", "failed"), [real])).toBe("failed");
+    expect(teamStatus([member("a", "failed")], [real])).toBe("blocked");
+  });
 });
