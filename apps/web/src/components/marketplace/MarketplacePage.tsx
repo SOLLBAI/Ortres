@@ -858,7 +858,8 @@ export function MarketplacePage() {
           {selectedItem === null ? null : (
             <>
               <DialogHeader>
-                <div className="flex items-start gap-3">
+                {/* The action row stops before the dialog's close button (end-2 top-2). */}
+                <div className="flex items-start gap-3 pe-8">
                   <MarketplaceItemIcon item={selectedItem} />
                   <div className="min-w-0 flex-1">
                     <DialogTitle>{selectedItem.name}</DialogTitle>
