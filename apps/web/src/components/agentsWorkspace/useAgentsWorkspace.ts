@@ -1983,6 +1983,8 @@ export function useAgentsWorkspace(input: {
 
   /** One timer per team and asker: replies that come in within the manager wake delay wake it once. */
   const wakeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  /** How many wakes are due; the team runtime stays mounted while one waits. */
+  const [pendingManagerWakes, setPendingManagerWakes] = useState(0);
 
   /**
    * Wakes whoever asked. While others still work it waits the team's manager wake delay (not the
@@ -2003,6 +2005,7 @@ export function useAgentsWorkspace(input: {
       if (!turn.stillWorking || delayMs <= 0) {
         clearTimeout(wakeTimers.current.get(key));
         wakeTimers.current.delete(key);
+        setPendingManagerWakes(wakeTimers.current.size);
         send(turn);
         return;
       }
@@ -2011,6 +2014,7 @@ export function useAgentsWorkspace(input: {
         key,
         setTimeout(() => {
           wakeTimers.current.delete(key);
+          setPendingManagerWakes(wakeTimers.current.size);
           // Read again: the replies may have been heard meanwhile, or the asker got busy.
           const due = inboxTurn(
             stateRef.current,
@@ -2021,6 +2025,7 @@ export function useAgentsWorkspace(input: {
           if (due !== null) send(due);
         }, delayMs),
       );
+      setPendingManagerWakes(wakeTimers.current.size);
     },
     [inboxOptions, sendGroupRequest],
   );
@@ -2827,6 +2832,8 @@ export function useAgentsWorkspace(input: {
     state,
     /** The browser copy has loaded; before that `state` is an empty placeholder. */
     localReady: initialLoad !== null,
+    /** A manager wake is scheduled, so the team runtime must stay mounted. */
+    pendingManagerWakes,
     stats,
     canOperate,
     saveError,
