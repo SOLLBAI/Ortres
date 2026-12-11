@@ -329,6 +329,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Keeps only conversations stored as message lists. A save cut short by a crash can leave one
+ * as null; reading it as a list would break the whole team page on every start.
+ */
+function normalizeMessages(value: unknown): AgentsWorkspaceState["messages"] {
+  if (!isRecord(value)) return {};
+  const messages: Record<string, AgentsWorkspaceState["messages"][string]> = {};
+  for (const [conversationId, list] of Object.entries(value)) {
+    if (!Array.isArray(list)) continue;
+    messages[conversationId] = list.filter(
+      isRecord,
+    ) as unknown as AgentsWorkspaceState["messages"][string];
+  }
+  return messages;
+}
+
 export function normalizeWorkspaceState(
   value: unknown,
   projectId: string,
@@ -342,7 +358,7 @@ export function normalizeWorkspaceState(
     projectId,
     groups: Array.isArray(value.groups) ? (value.groups as WorkspaceGroup[]) : [],
     tasks: Array.isArray(value.tasks) ? (value.tasks as AgentsWorkspaceState["tasks"]) : [],
-    messages: isRecord(value.messages) ? (value.messages as AgentsWorkspaceState["messages"]) : {},
+    messages: normalizeMessages(value.messages),
     events: Array.isArray(value.events) ? (value.events as AgentsWorkspaceState["events"]) : [],
     viewport: isRecord(value.viewport)
       ? (value.viewport as unknown as WorkspaceViewport)

@@ -3,9 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createAgent,
   draftAgentFromDescription,
+  normalizeWorkspaceState,
   parseWorkspaceState,
   seedWorkspace,
 } from "./workspaceData";
+import { retainWorkspaceState } from "./workspaceRetention";
 
 describe("agent workspace data", () => {
   it("drafts a specialist from a description", () => {
@@ -44,5 +46,21 @@ describe("agent workspace data", () => {
     expect(parsed?.agents).toHaveLength(1);
     expect(parsed?.groups).toEqual([]);
     expect(parsed?.messages).toEqual({});
+  });
+});
+
+describe("a workspace saved by a crashed app", () => {
+  it("drops a conversation stored as null instead of crashing the team page", () => {
+    const seeded = seedWorkspace("project", "/workspace");
+    const loaded = normalizeWorkspaceState(
+      {
+        ...seeded,
+        messages: { team: null, member: [null, { id: "m1", text: "hi" }], other: "x" },
+      },
+      "project",
+    )!;
+    expect(Object.keys(loaded.messages)).toEqual(["member"]);
+    expect(loaded.messages.member).toHaveLength(1);
+    expect(() => retainWorkspaceState(loaded)).not.toThrow();
   });
 });
