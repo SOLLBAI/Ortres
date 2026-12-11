@@ -58,7 +58,7 @@ export function taskDetailPatch(
   initial: TaskEditValues,
   edited: TaskEditValues,
 ): Partial<TaskEditValues> {
-  const patch: Partial<TaskEditValues> = {};
+  const patch: { -readonly [K in keyof TaskEditValues]?: TaskEditValues[K] } = {};
   if (edited.title !== initial.title) patch.title = edited.title;
   if (edited.description !== initial.description) patch.description = edited.description;
   if (edited.priority !== initial.priority) patch.priority = edited.priority;

@@ -126,7 +126,7 @@ it("translates the task card phase and dependency count", async () => {
     {
       ...makeTask("task", "Draft", "todo"),
       dependencies: ["dep-a", "dep-b"],
-    } as Task,
+    } as unknown as Task,
   ]);
   await using screen = await render(
     <ToastProvider timeout={0}>
