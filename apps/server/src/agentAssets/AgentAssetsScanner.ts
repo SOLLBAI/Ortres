@@ -74,6 +74,48 @@ async function readFileOrNull(path: string): Promise<string | null> {
   }
 }
 
+/** JSON with the comments and trailing commas JSONC and harness configs allow. */
+function parseJsonOrJsonc(contents: string): unknown {
+  const stripped = contents
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1")
+    .replace(/,\s*([}\]])/g, "$1");
+  try {
+    return JSON.parse(stripped);
+  } catch {
+    return null;
+  }
+}
+
+/** Skills a harness keeps for itself. The library links into the global folders. */
+function harnessSkillDirectories(
+  homeDirectory: string,
+): ReadonlyArray<{ readonly name: string; readonly directory: string }> {
+  return [
+    { name: "Kilo Code", directory: NodePath.join(homeDirectory, ".config", "kilo", "skills") },
+    { name: "Agent skills", directory: NodePath.join(homeDirectory, ".agents", "skills") },
+    { name: "Claude Code", directory: NodePath.join(homeDirectory, ".claude", "skills") },
+    {
+      name: "OpenCode",
+      directory: NodePath.join(homeDirectory, ".config", "opencode", "skills"),
+    },
+  ];
+}
+
+/** MCP servers declared directly in a harness's own configuration file. */
+function harnessMcpFiles(
+  homeDirectory: string,
+): ReadonlyArray<{ readonly name: string; readonly path: string }> {
+  return [
+    { name: "Kilo Code", path: NodePath.join(homeDirectory, ".config", "kilo", "kilo.jsonc") },
+    { name: "Claude Code", path: NodePath.join(homeDirectory, ".claude.json") },
+    {
+      name: "OpenCode",
+      path: NodePath.join(homeDirectory, ".config", "opencode", "opencode.json"),
+    },
+  ];
+}
+
 async function exists(path: string): Promise<boolean> {
   try {
     await NodeFSP.access(path);
@@ -86,7 +128,7 @@ async function exists(path: string): Promise<boolean> {
 async function scanSkillDirectory(
   root: string,
   source: string = LIBRARY_SOURCE,
-  origin: "library" | "project" = "library",
+  origin: "library" | "project" | "harness" = "library",
 ): Promise<ReadonlyArray<AgentAssetSkill>> {
   let entries;
   try {
@@ -182,7 +224,8 @@ async function scanProjectAssets(
       skills.push(skill);
     }
     if (found.length > 0) scannedPaths.push(skillsDirectory);
-  }  const mcpPath = NodePath.join(root.path, ".mcp.json");
+  }
+  const mcpPath = NodePath.join(root.path, ".mcp.json");
   const contents = await readFileOrNull(mcpPath);
   const mcpServers =
     contents === null
@@ -226,6 +269,40 @@ export async function scanAgentAssets(input: AgentAssetsScanInput): Promise<Agen
     mcpServers.push(...project.mcpServers);
   }
 
+  // Assets configured directly in a harness are shown too, marked by harness, so they can be
+  // moved into the shared library. Links the library owns are skipped here.
+  const libraryReal = await NodeFSP.realpath(skillsDirectory).catch(() => null);
+  for (const harness of harnessSkillDirectories(input.homeDirectory)) {
+    for (const skill of await scanSkillDirectory(harness.directory, harness.name, "harness")) {
+      const real = await NodeFSP.realpath(skill.directory).catch(() => null);
+      if (
+        libraryReal !== null &&
+        real !== null &&
+        (real === libraryReal || isPathInside(libraryReal, real))
+      ) {
+        continue;
+      }
+      skills.push(skill);
+    }
+    if (await exists(harness.directory)) scannedPaths.push(harness.directory);
+  }
+  for (const harness of harnessMcpFiles(input.homeDirectory)) {
+    const contents = await readFileOrNull(harness.path);
+    if (contents === null) continue;
+    const parsed = parseJsonOrJsonc(contents);
+    if (parsed === null) continue;
+    const servers = readLibraryMcpServers(JSON.stringify(parsed)).map((server) => ({
+      ...server,
+      source: harness.name,
+      origin: "harness" as const,
+      path: harness.path,
+    }));
+    if (servers.length > 0) {
+      mcpServers.push(...servers);
+      scannedPaths.push(harness.path);
+    }
+  }
+
   return {
     skills,
     mcpServers,
@@ -239,6 +316,7 @@ async function isOfferedSkillDirectory(input: {
   readonly directory: string;
   readonly libraryDirectory: string;
   readonly projectRoots: ReadonlyArray<string>;
+  readonly harnessDirectories: ReadonlyArray<string>;
 }): Promise<boolean> {
   const resolved = NodePath.resolve(input.directory);
   const parent = normalizedPath(NodePath.dirname(resolved));
@@ -249,9 +327,13 @@ async function isOfferedSkillDirectory(input: {
       skills: NodePath.join(root, ".claude", "skills"),
       boundary: root,
     })),
+    ...input.harnessDirectories.map((directory) => ({
+      skills: directory,
+      boundary: directory,
+    })),
   ];
-  // The client may only name a folder the scanner can report: a direct child of the library or a
-  // registered project's skills directory. This check never touches the path until it matches.
+  // The client may only name a folder the scanner can report: a direct child of the library, a
+  // registered project's skills directory, or a harness skills directory.
   const offeredBy = skillRoots.find((root) => normalizedPath(root.skills) === parent);
   if (offeredBy === undefined) return false;
   const entry = await NodeFSP.lstat(resolved).catch(() => null);
@@ -353,6 +435,7 @@ export function makeLayer(
             directory,
             libraryDirectory: librarySkillsDirectory(dataDirectory),
             projectRoots: projects.map((project) => project.workspaceRoot),
+            harnessDirectories: harnessSkillDirectories(homeDirectory).map((h) => h.directory),
           }),
         );
         if (!offered) {
@@ -435,6 +518,7 @@ export function makeLayer(
             directory: sourceDirectory,
             libraryDirectory: librarySkillsDirectory(dataDirectory),
             projectRoots: projects.map((project) => project.workspaceRoot),
+            harnessDirectories: harnessSkillDirectories(homeDirectory).map((h) => h.directory),
           }),
         );
         if (!offered) {
@@ -484,7 +568,9 @@ export type LibraryMcpServerConfig =
 
 /**
  * Claude Code on native Windows spawns a stdio server without a shell, which Node refuses for the
- * `npx.cmd`/`npm.cmd` shim. Running it as `cmd.exe /c npx ...` is Claude Code's Windows form.
+ * 
+px.cmd`/
+pm.cmd` shim. Running it as `cmd.exe /c npx ...` is Claude Code's Windows form.
  */
 export function windowsStdioServerConfig(
   platform: NodeJS.Platform,

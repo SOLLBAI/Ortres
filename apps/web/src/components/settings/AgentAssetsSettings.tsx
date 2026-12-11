@@ -45,11 +45,11 @@ function AssetPath({ children }: { children: string }) {
 
 /** The app library is shared across harnesses; project assets only apply inside that project. */
 function OriginBadge({ origin, source }: { origin: string | undefined; source: string }) {
-  return origin === "project" ? (
+  return origin === "project" || origin === "harness" ? (
     <Badge variant="outline">{source}</Badge>
   ) : (
     <Badge variant="secondary">
-      <T>Shared · app library</T>
+      <T>Shared Â· app library</T>
     </Badge>
   );
 }
@@ -71,7 +71,7 @@ function SkillRow({
   onUpdate: (skill: AgentAssetSkill) => void;
   onRemove: (skill: AgentAssetSkill) => void;
 }) {
-  const isLibrary = skill.origin !== "project";
+  const isLibrary = skill.origin !== "project" && skill.origin !== "harness";
   return (
     <div className="flex items-start gap-3 px-3 py-2.5 sm:px-4">
       <AssetIcon>
@@ -251,7 +251,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
   // A project skill already copied into the library cannot be imported again without replacing it.
   const librarySkillKeys = new Set(
     (result?.skills ?? [])
-      .filter((skill) => skill.origin !== "project")
+      .filter((skill) => skill.origin !== "project" && skill.origin !== "harness")
       .flatMap((skill) => [skill.slug.toLowerCase(), skill.name.toLowerCase()]),
   );
   const alreadyInLibrary = (skill: AgentAssetSkill) =>
@@ -344,7 +344,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
     <>
       <SettingsSection id="skills" title={gt("Skills")}>
         {scanning ? (
-          <ScanningRow label={gt("Loading skills…")} />
+          <ScanningRow label={gt("Loading skillsâ€¦")} />
         ) : result === null ? null : result.skills.length === 0 ? (
           <EmptyLibrary
             icon={<PuzzleIcon aria-hidden className="size-4" />}
@@ -363,7 +363,9 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
               onUpdate={(selected) => void updateSkill(selected)}
               onRemove={(selected) => void removeSkill(selected)}
               action={
-                canInstall && skill.origin === "project" && !alreadyInLibrary(skill) ? (
+                canInstall &&
+                (skill.origin === "project" || skill.origin === "harness") &&
+                !alreadyInLibrary(skill) ? (
                   <Button
                     size="xs"
                     variant="outline"
@@ -386,7 +388,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
 
       <SettingsSection id="mcp" title={gt("MCP servers")}>
         {scanning ? (
-          <ScanningRow label={gt("Loading MCP servers…")} />
+          <ScanningRow label={gt("Loading MCP serversâ€¦")} />
         ) : result === null ? null : result.mcpServers.length === 0 ? (
           <EmptyLibrary
             icon={<ServerIcon aria-hidden className="size-4" />}
