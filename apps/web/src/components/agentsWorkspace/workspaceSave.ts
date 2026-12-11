@@ -71,7 +71,8 @@ export function workOutIds(state: {
   readonly tasks: ReadonlyArray<{ readonly id: string; readonly status: string }>;
 }): ReadonlySet<string> {
   const ids = new Set<string>();
-  for (const request of state.groupRequests ?? []) if (request.status === "running") ids.add(request.id);
+  for (const request of state.groupRequests ?? [])
+    if (request.status === "running") ids.add(request.id);
   for (const task of state.tasks) {
     if (task.status === "running" || task.status === "queued") ids.add(task.id);
   }

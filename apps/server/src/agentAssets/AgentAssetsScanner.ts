@@ -212,7 +212,7 @@ async function scanProjectAssets(
   root: AgentAssetsProjectRoot,
   scannedPaths: string[],
 ): Promise<{ skills: AgentAssetSkill[]; mcpServers: AgentAssetMcpServer[] }> {
-  const source = bounded(`Project Â· ${root.title}`) || "Project";
+  const source = bounded(`Project · ${root.title}`) || "Project";
   const skills: AgentAssetSkill[] = [];
   const seen = new Set<string>();
   for (const relative of [NodePath.join(".agents", "skills"), NodePath.join(".claude", "skills")]) {
@@ -546,24 +546,22 @@ export function makeLayer(
         }
         return "missing";
       };
-      const editLibraryMcpConfig = Effect.fn("AgentAssetsScanner.editLibraryMcpConfig")(
-        function* (
-          name: string,
-          mutate: (entry: Record<string, unknown>) => Record<string, unknown> | null,
-        ) {
-          const outcome = yield* Effect.promise(() => editLibraryMcpConfigFile(name, mutate));
-          if (outcome === "unreadable") {
-            return yield* new AgentAssetsError({
-              detail: "The library's mcp.json is unreadable and cannot be edited.",
-            });
-          }
-          if (outcome === "missing") {
-            return yield* new AgentAssetsError({
-              detail: `No MCP server named ${name} is in the app library. Refresh and try again.`,
-            });
-          }
-        },
-      );
+      const editLibraryMcpConfig = Effect.fn("AgentAssetsScanner.editLibraryMcpConfig")(function* (
+        name: string,
+        mutate: (entry: Record<string, unknown>) => Record<string, unknown> | null,
+      ) {
+        const outcome = yield* Effect.promise(() => editLibraryMcpConfigFile(name, mutate));
+        if (outcome === "unreadable") {
+          return yield* new AgentAssetsError({
+            detail: "The library's mcp.json is unreadable and cannot be edited.",
+          });
+        }
+        if (outcome === "missing") {
+          return yield* new AgentAssetsError({
+            detail: `No MCP server named ${name} is in the app library. Refresh and try again.`,
+          });
+        }
+      });
       const removeMcpServer = Effect.fn("AgentAssetsScanner.removeMcpServer")(function* (
         name: string,
         requestedRoots?: ReadonlyArray<AgentAssetsProjectRoot>,

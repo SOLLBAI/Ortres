@@ -44,7 +44,12 @@ type HomeMigrationResult =
       readonly legacyDir: string;
       readonly newDir: string;
     }
-  | { readonly status: "failed"; readonly legacyDir: string; readonly newDir: string; readonly reason: string };
+  | {
+      readonly status: "failed";
+      readonly legacyDir: string;
+      readonly newDir: string;
+      readonly reason: string;
+    };
 
 interface HomeMigrationInput {
   readonly homeDirectory: string;

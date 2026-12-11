@@ -706,7 +706,6 @@
     "bench": "vp test bench"
   },
   "dependencies": {
-    "@pierre/diffs": "catalog:",
     "@ortres/contracts": "workspace:*",
     "@ortres/issue-tracker-linear": "workspace:*",
     "@ortres/issue-tracker-vikunja": "workspace:*",
@@ -725,6 +724,7 @@
     "@ortres/shared": "workspace:*",
     "@ortres/source-control-core": "workspace:*",
     "@ortres/source-control-definitions": "workspace:*",
+    "@pierre/diffs": "catalog:",
     "effect": "catalog:",
     "gt-i18n": "1.0.40",
     "jszip": "3.10.1",

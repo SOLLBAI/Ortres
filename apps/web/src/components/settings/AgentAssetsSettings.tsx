@@ -50,7 +50,7 @@ function OriginBadge({ origin, source }: { origin: string | undefined; source: s
     <Badge variant="outline">{source}</Badge>
   ) : (
     <Badge variant="secondary">
-      <T>Shared Â· app library</T>
+      <T>Shared · app library</T>
     </Badge>
   );
 }
