@@ -165,16 +165,25 @@ function readLibraryMcpServers(contents: string): AgentAssetMcpServer[] {
   ].sort((left, right) => left.name.localeCompare(right.name));
 }
 
-/** Project skills live in `<project>/.claude/skills`, project MCP servers in `<project>/.mcp.json`. */
+/** Project skills live in `<project>/.agents/skills` and `<project>/.claude/skills`; MCP servers in `<project>/.mcp.json`. */
 async function scanProjectAssets(
   root: AgentAssetsProjectRoot,
   scannedPaths: string[],
 ): Promise<{ skills: AgentAssetSkill[]; mcpServers: AgentAssetMcpServer[] }> {
-  const source = bounded(`Project Ã‚Â· ${root.title}`) || "Project";
-  const skillsDirectory = NodePath.join(root.path, ".claude", "skills");
-  const skills = [...(await scanSkillDirectory(skillsDirectory, source, "project"))];
-  if (skills.length > 0) scannedPaths.push(skillsDirectory);
-  const mcpPath = NodePath.join(root.path, ".mcp.json");
+  const source = bounded(`Project Â· ${root.title}`) || "Project";
+  const skills: AgentAssetSkill[] = [];
+  const seen = new Set<string>();
+  for (const relative of [NodePath.join(".agents", "skills"), NodePath.join(".claude", "skills")]) {
+    const skillsDirectory = NodePath.join(root.path, relative);
+    const found = await scanSkillDirectory(skillsDirectory, source, "project");
+    for (const skill of found) {
+      const key = `${skill.slug}:${skill.name}`.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      skills.push(skill);
+    }
+    if (found.length > 0) scannedPaths.push(skillsDirectory);
+  }  const mcpPath = NodePath.join(root.path, ".mcp.json");
   const contents = await readFileOrNull(mcpPath);
   const mcpServers =
     contents === null

@@ -262,6 +262,31 @@ describe("AgentAssetsScanner.scan", () => {
     }),
   );
 
+  it.effect("lists a project's skills from .agents/skills and .claude/skills", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const project = yield* Effect.promise(() => makeRoot());
+      yield* Effect.promise(() =>
+        writeSkill(NodePath.join(project, ".agents"), "agent-side", "Agent side"),
+      );
+      yield* Effect.promise(() =>
+        writeSkill(NodePath.join(project, ".claude"), "claude-side", "Claude side"),
+      );
+
+      const result = yield* withScanner(home, dataDirectory, [project], (scanner) =>
+        scanner.scan({ projectRoots: [{ path: project, title: "Project" }] }),
+      );
+
+      expect(
+        result.skills
+          .filter((skill) => skill.origin === "project")
+          .map((skill) => skill.name)
+          .sort(),
+      ).toEqual(["Agent side", "Claude side"]);
+    }),
+  );
+
   it.effect("drops a network path the environment does not know, and scans a project on one", () =>
     Effect.gen(function* () {
       const local = yield* Effect.promise(() => makeProject("local"));
