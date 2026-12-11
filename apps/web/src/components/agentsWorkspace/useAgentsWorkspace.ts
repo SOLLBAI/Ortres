@@ -73,6 +73,7 @@ import {
   handoffTurnText,
   failStrandedHandoffs,
   failUnstartedTask,
+  startingRequestIds,
   workingMembers,
   markStopRequested,
   preparedTurn,
@@ -916,7 +917,7 @@ export function useAgentsWorkspace(input: {
     if (state.projectId !== input.projectId) return;
     saveSchedulerRef.current?.schedule();
     // A member's work ending is saved at once: the manager woken by its reply hands it the next
-    // task, and the server must not still see it busy (#772).
+    // task, and the server must not still see it busy.
     const out = workOutIds(state);
     if (workSettled(workOutRef.current, out)) saveSchedulerRef.current?.flush();
     workOutRef.current = out;
@@ -2599,6 +2600,10 @@ export function useAgentsWorkspace(input: {
       const covered = new Set(running.map((member) => member.agent.id));
       // Stop all holds each run for Continue; one member's Stop ends its run as stopped.
       for (const member of running) void stopGroupRequest(member.requestId, { teamStop: true });
+      // A hand-off the manager sent just before Stop has no run yet: marked, it never starts.
+      for (const requestId of startingRequestIds(current, group)) {
+        void stopGroupRequest(requestId, { teamStop: true });
+      }
       for (const agent of current.agents) {
         if (agent.groupId !== groupId || covered.has(agent.id) || agent.threadId === undefined) {
           continue;

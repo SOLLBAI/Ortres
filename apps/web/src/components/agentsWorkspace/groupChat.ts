@@ -1039,6 +1039,25 @@ export function workingMembers(
 }
 
 /**
+ * Requests still being started: handed out or queued, with no session turn to interrupt yet.
+ * Stop all marks them too, so they end as stopped instead of starting after the team was stopped.
+ */
+export function startingRequestIds(
+  state: Pick<AgentsWorkspaceState, "groupRequests">,
+  group: Pick<WorkspaceGroup, "id">,
+): ReadonlyArray<string> {
+  return (state.groupRequests ?? []).flatMap((request) =>
+    request.groupId === group.id &&
+    request.status === "running" &&
+    request.threadId === undefined &&
+    request.interrupted === undefined &&
+    request.stopRequested !== true
+      ? [request.id]
+      : [],
+  );
+}
+
+/**
  * Members whose runs were interrupted and wait for the user to press Continue, one row per
  * member: `requestId` is its latest held request, `requestIds` all of them, oldest first.
  */
