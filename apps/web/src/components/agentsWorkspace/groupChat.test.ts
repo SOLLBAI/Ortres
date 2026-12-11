@@ -627,7 +627,7 @@ describe("team context cost", () => {
         firstTurn: false,
         previousRosterKey: next.rosterKey,
       }).text,
-    ).toBe("next");
+    ).toBe('[You are @Backend in the team "Team"]\nnext');
   });
 });
 
@@ -1264,7 +1264,7 @@ describe("sessionTurnText", () => {
     expect(turn.text.endsWith("@1 hello")).toBe(true);
   });
 
-  it("sends only the message while the team is unchanged", () => {
+  it("sends only the member's name and the message while the team is unchanged", () => {
     const first = sessionTurnText({
       agent: lead,
       group: group(),
@@ -1283,7 +1283,32 @@ describe("sessionTurnText", () => {
         firstTurn: false,
         previousRosterKey: first.rosterKey,
       }),
-    ).toEqual({ text: "@1 again", rosterKey: first.rosterKey });
+    ).toEqual({ text: '[You are @1 in the team "Team"]\n@1 again', rosterKey: first.rosterKey });
+  });
+
+  it("sends the member's identity, team and rules again after its session was compacted", () => {
+    const first = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [techLead],
+      edges: [],
+      text: "@1 hello",
+      firstTurn: true,
+    });
+    const after = sessionTurnText({
+      agent: lead,
+      group: group(),
+      members: [techLead],
+      edges: [],
+      text: "Continue the task.",
+      firstTurn: false,
+      reintroduce: true,
+      previousRosterKey: first.rosterKey,
+    }).text;
+    expect(after).toContain("[Your session was compacted. Here again is who you are");
+    expect(after).toContain('You are @1, Project Manager, in the team "Team".');
+    expect(after).toContain("Team rules:");
+    expect(after).toContain("Continue the task.");
   });
 
   it("tells an existing session about a member added after it started", () => {

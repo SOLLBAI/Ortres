@@ -916,7 +916,7 @@ export function useAgentsWorkspace(input: {
     if (state.projectId !== input.projectId) return;
     saveSchedulerRef.current?.schedule();
     // A member's work ending is saved at once: the manager woken by its reply hands it the next
-    // task, and the server must not still see it busy (#772).
+    // task, and the server must not still see it busy.
     const out = workOutIds(state);
     if (workSettled(workOutRef.current, out)) saveSchedulerRef.current?.flush();
     workOutRef.current = out;
@@ -1275,6 +1275,8 @@ export function useAgentsWorkspace(input: {
       worktree?: { readonly path: string; readonly branch: string | null };
       /** A short recap when a provider switch moved the agent to a fresh session. */
       carryover?: string;
+      /** The session was compacted: send the member's identity and team rules again. */
+      reintroduce?: boolean;
     }) => {
       const { agent, group, threadId, firstTurn, turnMessageId, at } = input;
       const fail = (reason: string) =>
@@ -1419,6 +1421,7 @@ export function useAgentsWorkspace(input: {
             inWorktree || carriedWorktree !== undefined ? hookInput.workspaceRoot : undefined,
           newWorktree,
           carryover: input.carryover,
+          reintroduce: input.reintroduce,
         });
         turnText = turn.text;
         rosterKey = turn.rosterKey;
@@ -1774,6 +1777,7 @@ export function useAgentsWorkspace(input: {
         group: resumed.group,
         threadId: resumed.request.threadId!,
         firstTurn: resumed.newSession,
+        reintroduce: !resumed.newSession && stopped.status === COMPACTED_STATUS,
         turnMessageId: resumed.request.turnMessageId!,
         text: continueTurnText({
           status: stopped.status,

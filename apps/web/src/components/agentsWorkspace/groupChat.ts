@@ -2729,6 +2729,11 @@ export function sessionTurnText(input: {
     | undefined;
   /** A short recap when a provider switch moved the agent to a fresh session. */
   readonly carryover?: string | undefined;
+  /**
+   * The session was compacted: its summary may have dropped who it is and the team's rules, so
+   * they are sent again in full, as on a first turn but without starting a new worktree.
+   */
+  readonly reintroduce?: boolean | undefined;
 }): { readonly text: string; readonly rosterKey: string } {
   const heading = input.heading ?? "Message from the user";
   const { agent, group } = input;
@@ -2736,8 +2741,11 @@ export function sessionTurnText(input: {
   const rosterKey = JSON.stringify(snapshot);
   // A member under a manager only hears who it can talk to, not the whole team (teamSnapshot).
   const wholeTeam = snapshot.workflow !== "";
-  if (input.firstTurn) {
+  if (input.firstTurn || input.reintroduce === true) {
     const lines = [
+      input.reintroduce === true && !input.firstTurn
+        ? "[Your session was compacted. Here again is who you are and how your team works]"
+        : "",
       `You are @${agent.name}${agent.role ? `, ${agent.role},` : ""} in the team "${group.name}".${
         memberDescription(agent) === "" ? "" : ` Your part: ${memberDescription(agent)}`
       }`,
@@ -2785,8 +2793,11 @@ export function sessionTurnText(input: {
           .filter((part) => part.length > 0)
           .join(" "),
   ].filter((part) => part.length > 0);
-  if (changed.length === 0) return { text: input.text, rosterKey };
+  // One short line on every later turn: a session the harness compacted on its own may have lost
+  // its opening prompt, and the member must still know which member it is.
+  const identity = `[You are @${agent.name} in the team "${group.name}"]`;
+  if (changed.length === 0) return { text: `${identity}\n${input.text}`, rosterKey };
   // Only what changed since the session last heard about the team, so long chats stay cheap.
-  const lines = [`[Team update]`, ...changed, `${heading}:\n${input.text}`];
+  const lines = [identity, `[Team update]`, ...changed, `${heading}:\n${input.text}`];
   return { text: lines.join("\n\n"), rosterKey };
 }

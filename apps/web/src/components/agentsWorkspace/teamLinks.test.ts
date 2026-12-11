@@ -783,7 +783,7 @@ describe("talking along workflow links", () => {
         firstTurn: true,
       }).rosterKey,
     }).text;
-    expect(later).toBe("next");
+    expect(later).toBe('[You are @3 in the team "Team"]\nnext');
     // A description that only repeats the role adds nothing.
     expect(turn).toContain("- @1 (Lead) (team manager)\n");
   });
