@@ -325,6 +325,21 @@ export function searchSuggestions(
   return scored.slice(0, limit).map((entry) => entry.item);
 }
 
+/**
+ * Where an item actually goes. The card used to count operating systems and show only the
+ * first harness, so MCP servers read as "3 platforms · Claude Code" even though they reach
+ * every harness in the library.
+ */
+export function marketplaceReach(item: MarketplaceItem): {
+  readonly count: number;
+  readonly label: string;
+} {
+  return {
+    count: item.compatibility.harnesses.length,
+    label: item.compatibility.harnesses.join(", "),
+  };
+}
+
 export type MarketplaceDependencyKind = "skill" | "mcp";
 
 export interface MarketplaceDependency {

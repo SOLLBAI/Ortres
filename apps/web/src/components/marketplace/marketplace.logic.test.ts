@@ -16,6 +16,7 @@ import {
   installedScopeLabel,
   marketplaceAgentOptions,
   marketplaceProjectOptions,
+  marketplaceReach,
   missingAgentTemplateDependencies,
   missingRequiredCredentials,
   setInstallDialogBusy,
@@ -396,5 +397,36 @@ describe("canSubmitInstall", () => {
 
   it("disables when no dialog is open", () => {
     expect(canSubmitInstall(null, true, [tokenField])).toBe(false);
+  });
+});
+
+describe("marketplace reach", () => {
+  it("counts every harness an MCP item reaches, not the operating systems", () => {
+    const mcp = item("mcp:sequential-thinking", {
+      category: "mcp",
+      compatibility: {
+        platforms: ["macOS", "Windows", "Linux"],
+        harnesses: ["Claude Code", "Codex", "Cursor", "OpenCode", "Muse", "ACP agents"],
+        notes: null,
+      },
+    });
+
+    expect(marketplaceReach(mcp)).toEqual({
+      count: 6,
+      label: "Claude Code, Codex, Cursor, OpenCode, Muse, ACP agents",
+    });
+  });
+
+  it("keeps a skill at the harnesses it is linked into", () => {
+    const skill = item("skill:review", {
+      category: "skill",
+      compatibility: {
+        platforms: ["macOS", "Windows", "Linux"],
+        harnesses: ["Claude Code"],
+        notes: null,
+      },
+    });
+
+    expect(marketplaceReach(skill)).toEqual({ count: 1, label: "Claude Code" });
   });
 });
