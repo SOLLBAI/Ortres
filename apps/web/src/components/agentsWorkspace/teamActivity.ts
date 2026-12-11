@@ -19,12 +19,22 @@ export function groupActivityEvents(
 
 /**
  * Whether a team still has work that needs its runtime: a run in a member's session (a run held
- * for Continue waits for the user, so it does not count), messages waiting for their reply
- * delay, or members the orchestration tick simulates.
+ * for Continue waits for the user, so it does not count), a task waiting for a member, a manager
+ * wake due, messages waiting for their reply delay, or members the orchestration tick simulates.
  */
-export function hasActiveTeamWork(state: AgentsWorkspaceState): boolean {
+export function hasActiveTeamWork(
+  state: AgentsWorkspaceState,
+  pendingManagerWake = false,
+): boolean {
   const running = (state.groupRequests ?? []).some(
     (request) => request.status === "running" && request.interrupted === undefined,
   );
-  return running || pendingBatches(state).length > 0 || hasSimulatedWork(state);
+  const queued = state.tasks.some((task) => task.status === "queued");
+  return (
+    pendingManagerWake ||
+    running ||
+    queued ||
+    pendingBatches(state).length > 0 ||
+    hasSimulatedWork(state)
+  );
 }

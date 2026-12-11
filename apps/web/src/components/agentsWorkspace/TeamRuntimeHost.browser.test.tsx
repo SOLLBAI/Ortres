@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { TeamRuntimeHost } from "./TeamRuntimeHost";
 import { teamRuntimeRegistry } from "./teamRuntimeRegistry";
+import { workspaceLocalStore } from "./workspaceLocalStore";
 
 const mock = vi.hoisted(() => ({
   settle: vi.fn(),
@@ -78,21 +79,45 @@ vi.mock("./useAgentsWorkspace", () => ({
   }),
 }));
 
-it("a request settles while the Agents page is not mounted", async () => {
-  await using _screen = await render(<TeamRuntimeHost />);
-  expect(mock.runtimeMounts).toBe(0);
+it("a reload with a running request settles it with no Agents page", async () => {
+  const load = vi.spyOn(workspaceLocalStore, "load").mockResolvedValue({
+    state: {
+      version: 1,
+      projectId: "project",
+      agents: [],
+      edges: [],
+      groups: [],
+      tasks: [
+        {
+          id: "task",
+          agentId: "member",
+          title: "Fix the bug",
+          status: "queued",
+          progress: 0,
+          startedAt: "2026-12-09T10:00:00.000Z",
+          finishedAt: null,
+          result: "",
+        },
+      ],
+      messages: {},
+      events: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      updatedAt: "2026-12-09T10:00:00.000Z",
+      groupRequests: [],
+    },
+    localCopy: true,
+    pendingLocalEdits: false,
+  });
+  try {
+    await using _screen = await render(<TeamRuntimeHost />);
+    // No Agents page retain: the saved team work wakes the runtime by itself.
+    await vi.waitFor(() => expect(teamRuntimeRegistry.workspace(KEY)).not.toBeNull());
+    expect(mock.runtimeMounts).toBe(1);
 
-  // Opening the Agents page asks for the project's runtime.
-  const leavePage = teamRuntimeRegistry.retain(KEY);
-  await vi.waitFor(() => expect(teamRuntimeRegistry.workspace(KEY)).not.toBeNull());
-  expect(mock.runtimeMounts).toBe(1);
-
-  // The user goes to Chat. The member is still working, so the runtime stays.
-  leavePage();
-  expect(teamRuntimeRegistry.mountedKeys()).toEqual([KEY]);
-  expect(mock.runtimeMounts).toBe(1);
-
-  // The member's session finishes: its watcher settles the request with no page open.
-  mock.onSettle?.("request", { succeeded: true, text: "Fixed." });
-  expect(mock.settle).toHaveBeenCalledWith("request", { succeeded: true, text: "Fixed." }, null);
+    // The member's session finishes: its watcher settles the request with no page open.
+    mock.onSettle?.("request", { succeeded: true, text: "Fixed." });
+    expect(mock.settle).toHaveBeenCalledWith("request", { succeeded: true, text: "Fixed." }, null);
+  } finally {
+    load.mockRestore();
+  }
 });

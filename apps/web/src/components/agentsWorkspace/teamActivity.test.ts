@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { groupActivityEvents, hasActiveTeamWork } from "./teamActivity";
-import type { AgentsWorkspaceState, WorkspaceEvent, WorkspaceGroupRequest } from "./types";
+import type {
+  AgentsWorkspaceState,
+  WorkspaceEvent,
+  WorkspaceGroupRequest,
+  WorkspaceTask,
+} from "./types";
 
 const at = "2026-01-01T10:00:00.000Z";
 const event = (id: string, patch: Partial<WorkspaceEvent>): WorkspaceEvent => ({
@@ -67,5 +72,20 @@ describe("active team work", () => {
     const held = { ...request, interrupted: { status: "Stopped", workSoFar: "" } };
     expect(hasActiveTeamWork(state([held]))).toBe(false);
     expect(hasActiveTeamWork(state([{ ...request, status: "done" }]))).toBe(false);
+  });
+
+  it("counts a queued task and a manager wake that is due", () => {
+    const queued: WorkspaceTask = {
+      id: "task",
+      agentId: "member",
+      title: "Waiting for a member",
+      status: "queued",
+      progress: 0,
+      startedAt: at,
+      finishedAt: null,
+      result: "",
+    };
+    expect(hasActiveTeamWork({ ...state([]), tasks: [queued] })).toBe(true);
+    expect(hasActiveTeamWork(state([]), true)).toBe(true);
   });
 });
