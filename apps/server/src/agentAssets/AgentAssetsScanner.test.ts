@@ -81,13 +81,13 @@ function withScanner<A, E>(
 }
 
 describe("scanAgentAssets", () => {
-  it("lists only the app library's skills", async () => {
+  it("lists the app library and skills configured in a harness", async () => {
     const home = await makeRoot();
     const dataDirectory = NodePath.join(home, ".t3");
     const library = NodePath.join(dataDirectory, "library");
     await writeSkill(library, "alpha", "Alpha", "First skill");
     await writeSkill(library, "beta", "Beta");
-    // Skills installed in another harness must not leak into the app list.
+    // Skills installed in a harness are listed too, marked by that harness.
     await writeSkill(NodePath.join(home, ".claude"), "other", "Other");
 
     const result = await AgentAssetsScanner.scanAgentAssets({
@@ -96,14 +96,18 @@ describe("scanAgentAssets", () => {
       now: "2026-01-01T00:00:00.000Z",
     });
 
-    expect(result.skills.map((skill) => [skill.slug, skill.name])).toEqual([
-      ["alpha", "Alpha"],
-      ["beta", "Beta"],
+    expect(result.skills.map((skill) => [skill.slug, skill.name, skill.origin])).toEqual([
+      ["alpha", "Alpha", "library"],
+      ["beta", "Beta", "library"],
+      ["other", "Other", "harness"],
     ]);
-    expect(result.skills.every((skill) => skill.source === "Ortres library")).toBe(true);
+    expect(result.skills.find((skill) => skill.slug === "other")?.source).toBe("Claude Code");
     expect(result.skills.find((skill) => skill.slug === "alpha")?.description).toBe("First skill");
     expect(result.skills.find((skill) => skill.slug === "beta")?.description).toBeNull();
-    expect(result.scannedPaths).toEqual([NodePath.join(library, "skills")]);
+    expect(result.scannedPaths).toEqual([
+      NodePath.join(library, "skills"),
+      NodePath.join(home, ".claude", "skills"),
+    ]);
     expect(result.scannedAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
@@ -120,7 +124,7 @@ describe("scanAgentAssets", () => {
     expect(plugin?.skills).toEqual([{ slug: "alpha", name: "Alpha", description: "First skill" }]);
   });
 
-  it("reads MCP servers from the app library only", async () => {
+  it("reads MCP servers from the app library and harness configs", async () => {
     const home = await makeRoot();
     const dataDirectory = NodePath.join(home, ".t3");
     const mcpPath = NodePath.join(dataDirectory, "library", "mcp.json");
@@ -133,7 +137,7 @@ describe("scanAgentAssets", () => {
         },
       }),
     );
-    // MCP servers from a harness config must not appear.
+    // MCP servers from a harness config are listed too, marked by that harness.
     await writeFile(
       NodePath.join(home, ".claude.json"),
       JSON.stringify({ mcpServers: { outside: { command: "npx outside" } } }),
@@ -145,8 +149,14 @@ describe("scanAgentAssets", () => {
       now: "2026-01-01T00:00:00.000Z",
     });
 
-    expect(result.mcpServers.map((server) => server.name)).toEqual(["offline", "search"]);
-    expect(result.mcpServers.every((server) => server.path === mcpPath)).toBe(true);
+    expect(result.mcpServers.map((server) => [server.name, server.origin])).toEqual([
+      ["offline", "library"],
+      ["search", "library"],
+      ["outside", "harness"],
+    ]);
+    expect(result.mcpServers.find((server) => server.name === "outside")?.path).toBe(
+      NodePath.join(home, ".claude.json"),
+    );
     expect(result.mcpServers.find((server) => server.name === "search")?.url).toBe(
       "https://search.example/mcp",
     );
@@ -304,6 +314,49 @@ describe("AgentAssetsScanner.scan", () => {
       expect(names).toEqual(["share"]);
     }),
   );
+
+  it.effect("lists skills and MCP servers configured directly in a harness", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, "data");
+      yield* Effect.promise(() =>
+        writeSkill(NodePath.join(home, ".config", "kilo"), "kilo-only", "Kilo only"),
+      );
+      yield* Effect.promise(() =>
+        writeSkill(NodePath.join(home, ".agents"), "find-skills", "Find skills"),
+      );
+      yield* Effect.promise(() =>
+        writeFile(
+          NodePath.join(home, ".config", "kilo", "kilo.jsonc"),
+          '{\n  // harness server\n  "mcpServers": { "forma": { "command": ["npx", "forma"] } },\n}',
+        ),
+      );
+      yield* Effect.promise(() =>
+        writeFile(
+          NodePath.join(home, ".config", "opencode", "opencode.json"),
+          JSON.stringify({ mcp: { rea: { type: "local", command: ["rea"] } } }),
+        ),
+      );
+
+      const result = yield* withScanner(home, dataDirectory, [], (scanner) =>
+        scanner.scan({ projectRoots: [] }),
+      );
+
+      const harnessSkills = result.skills
+        .filter((skill) => skill.origin === "harness")
+        .map((skill) => skill.name)
+        .sort();
+      expect(harnessSkills).toEqual(["Find skills", "Kilo only"]);
+      expect(
+        result.mcpServers
+          .filter((server) => server.origin === "harness")
+          .map((server) => [server.name, server.source]),
+      ).toEqual([
+        ["forma", "Kilo Code"],
+        ["rea", "OpenCode"],
+      ]);
+    }),
+  );
 });
 
 describe("AgentAssetsScanner.installSkill", () => {
@@ -345,6 +398,23 @@ describe("AgentAssetsScanner.installSkill", () => {
       expect(
         (yield* Effect.promise(() => listLibrarySkills(dataDirectory))).map((entry) => entry.name),
       ).toEqual(["alpha"]);
+    }),
+  );
+
+  it.effect("copies a harness skill into the shared library from Settings", () =>
+    Effect.gen(function* () {
+      const home = yield* Effect.promise(() => makeRoot());
+      const dataDirectory = NodePath.join(home, ".t3");
+      const harnessSkill = yield* Effect.promise(() =>
+        writeSkillAt(NodePath.join(home, ".config", "kilo", "skills"), "kilo-only", "Kilo only"),
+      );
+
+      const result = yield* install(home, dataDirectory, [], harnessSkill);
+
+      expect(result.skills.map((candidate) => candidate.slug)).toContain("kilo-only");
+      expect(
+        (yield* Effect.promise(() => listLibrarySkills(dataDirectory))).map((entry) => entry.name),
+      ).toEqual(["kilo-only"]);
     }),
   );
 
