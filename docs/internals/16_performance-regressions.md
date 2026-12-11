@@ -60,8 +60,9 @@ waits out the timeout plus a release grace (default 15 s) before sampling the re
 180 s) is the released-sampling window. `--harness m3-native` runs the bundled Rust host
 instead, against [`fake-llm.mjs`](../../scripts/perf/fake-llm.mjs) (an OpenAI-compatible SSE
 server outside the measured tree that also reports how many streams are open). [`budget.json`](../../scripts/perf/budget.json) sets
-the target: `baseMB + perRunningThreadMB × N` and average CPU while running. It reports only and
-never fails CI. Baseline on 2026-12-08, 200 threads: one agent process plus one `conhost` per
+the target: `baseMB + perRunningThreadMB × N` and average CPU while running. It exits non-zero
+when either budget is exceeded (one line per failing bucket), so run it before a perf-sensitive
+change — CI is off, so the pre-push hook or this manual run is the gate. Baseline on 2026-12-08, 200 threads: one agent process plus one `conhost` per
 thread, about one session start per second, 3.5 GB peak against a 2.4 GB budget. With #491,
 #492 and #493 merged, `--harness m3-native --threads 1000 --turn-seconds 720`: all 1000 turns
 streamed at once and finished on one host process, 8% average CPU, 6.2 GB peak (backend 4.6 GB,
