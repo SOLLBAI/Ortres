@@ -1022,10 +1022,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-max min-w-90 flex-row overflow-hidden",
+          "relative flex w-max min-w-[30rem] flex-row overflow-hidden",
           props.docked
             ? "max-w-[min(calc(var(--available-width)-12rem),calc(100vw-14rem))] max-sm:h-56 max-sm:w-[calc(100vw-1rem)] max-sm:min-w-0 max-sm:max-w-[calc(100vw-1rem)]"
-            : "max-w-[min(var(--available-width),calc(100vw-2rem))] max-h-86.5 max-sm:w-[calc(100vw-1rem)] max-sm:min-w-0 max-sm:max-w-[calc(100vw-1rem)]",
+            : "max-w-[min(var(--available-width),calc(100vw-2rem))] max-h-[25rem] max-sm:w-[calc(100vw-1rem)] max-sm:min-w-0 max-sm:max-w-[calc(100vw-1rem)]",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.
         style={
@@ -1034,7 +1034,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             : isSearching
               ? { height: searchHeight }
               : {
-                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 100))`,
                 }
         }
         data-model-picker-content="true"
@@ -1179,7 +1179,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 <span className="size-4 shrink-0" />
                 <span className="whitespace-nowrap">{widestModelPickerLabel}</span>
                 {/* Mirrors the row's selection, favorite and shortcut chrome. */}
-                <span className="w-20 shrink-0" />
+                <span className="w-28 shrink-0" />
               </div>
             ) : null}
             <ComboboxSearchInput
