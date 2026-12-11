@@ -257,7 +257,9 @@ it("changes the member's access level from its session bar", async () => {
   );
   const chip = screen.getByRole("button", { name: "Permissions: Auto-accept edits" });
   await expect.element(chip).toBeVisible();
-  expect(chip.element().closest("[data-team-session-status-column]")).not.toBeNull();
+  // Under the read-only box with the model and thinking, not inside it with the status.
+  expect(chip.element().closest("[data-team-session-access-column]")).not.toBeNull();
+  expect(chip.element().closest("[data-team-session-status-column]")).toBeNull();
   await userEvent.click(chip);
   await userEvent.click(page.getByRole("menuitemradio", { name: "Full access" }));
   expect(onChange).toHaveBeenCalledWith({ executionMode: "autonomous", followsTeamAccess: false });
