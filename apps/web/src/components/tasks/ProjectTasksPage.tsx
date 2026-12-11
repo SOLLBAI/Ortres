@@ -499,7 +499,7 @@ function EditTaskDialog({
                     >
                       <p className="text-foreground/80">{update.message}</p>
                       <p className="text-muted-foreground">
-                        {messages(UPDATE_KIND_LABELS[update.kind])} Â·{" "}
+                        {messages(UPDATE_KIND_LABELS[update.kind])} ·{" "}
                         {new Date(update.at).toLocaleString(locale)}
                       </p>
                     </div>

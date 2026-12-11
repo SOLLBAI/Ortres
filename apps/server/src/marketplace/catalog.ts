@@ -8,7 +8,8 @@ import type {
 
 const DESKTOP_PLATFORMS = ["macOS", "Windows", "Linux"] as const;
 const MCP_HARNESSES = ["Claude Code", "Codex", "Cursor", "OpenCode", "Muse", "ACP agents"] as const;
-const SKILL_HARNESSES = ["Claude Code"] as const;
+// Claude Code takes the library as a plugin; the others read ~/.agents/skills, where the library is linked.
+const SKILL_HARNESSES = ["Claude Code", "Kilo", "OpenCode", "Codex"] as const;
 
 const mcpCompatibility = {
   platforms: [...DESKTOP_PLATFORMS],
@@ -19,7 +20,8 @@ const mcpCompatibility = {
 const skillCompatibility = {
   platforms: [...DESKTOP_PLATFORMS],
   harnesses: [...SKILL_HARNESSES],
-  notes: "Installed into the shared app skill library and linked into Claude Code sessions.",
+  notes:
+    "Installed into the shared app skill library and linked into Claude Code, Kilo, OpenCode, and Codex sessions.",
 } as const;
 
 const agentCompatibility = {

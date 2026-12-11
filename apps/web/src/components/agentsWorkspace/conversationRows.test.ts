@@ -18,7 +18,10 @@ describe("partitionPinnedRows", () => {
   });
 
   it("leaves an unpinned list untouched", () => {
-    const rows = [{ id: "a", favorite: false }, { id: "b", favorite: false }];
+    const rows = [
+      { id: "a", favorite: false },
+      { id: "b", favorite: false },
+    ];
 
     expect(partitionPinnedRows(rows)).toEqual({ pinned: [], rest: rows });
   });

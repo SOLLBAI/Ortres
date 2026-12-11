@@ -625,7 +625,10 @@ describe("AgentAssetsScanner.removeMcpServer", () => {
       mcpPath,
       JSON.stringify({
         mcpServers: {
-          "sequential-thinking": { command: "npx", args: ["-y", "@modelcontextprotocol/server-sequential-thinking"] },
+          "sequential-thinking": {
+            command: "npx",
+            args: ["-y", "@modelcontextprotocol/server-sequential-thinking"],
+          },
           memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"] },
         },
       }),
@@ -656,7 +659,9 @@ describe("AgentAssetsScanner.removeMcpServer", () => {
       );
 
       expect(result.mcpServers.map((server) => server.name)).toEqual(["memory"]);
-      const written = JSON.parse(yield* Effect.promise(() => NodeFSP.readFile(mcpPath, "utf8"))) as {
+      const written = JSON.parse(
+        yield* Effect.promise(() => NodeFSP.readFile(mcpPath, "utf8")),
+      ) as {
         mcpServers: Record<string, unknown>;
       };
       expect(Object.keys(written.mcpServers)).toEqual(["memory"]);
@@ -692,7 +697,9 @@ describe("AgentAssetsScanner.setMcpServerEnabled", () => {
         writeFile(
           mcpPath,
           JSON.stringify({
-            mcpServers: { memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"] } },
+            mcpServers: {
+              memory: { command: "npx", args: ["-y", "@modelcontextprotocol/server-memory"] },
+            },
           }),
         ),
       );

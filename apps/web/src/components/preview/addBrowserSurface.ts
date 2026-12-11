@@ -1,7 +1,4 @@
-import {
-  mapAtomCommandResult,
-  type AtomCommandResult,
-} from "@ortres/client-runtime/state/runtime";
+import { mapAtomCommandResult, type AtomCommandResult } from "@ortres/client-runtime/state/runtime";
 import type { PreviewSessionSnapshot, ScopedThreadRef } from "@ortres/contracts";
 
 import type { BrowserSettingsReadError, OpenPreviewMutation } from "~/browser/openFileInPreview";

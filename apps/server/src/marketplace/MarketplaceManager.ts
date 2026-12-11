@@ -136,7 +136,7 @@ function errorDetail(cause: unknown): string {
 function bounded(value: string): string {
   const trimmed = value.trim();
   return trimmed.length > MAX_HEALTH_MESSAGE
-    ? `${trimmed.slice(0, MAX_HEALTH_MESSAGE - 1)}Ã¢â‚¬Â¦`
+    ? `${trimmed.slice(0, MAX_HEALTH_MESSAGE - 1)}…`
     : trimmed;
 }
 
@@ -364,7 +364,7 @@ async function testIntegration(item: MarketplaceItem, token: string): Promise<In
       const user = stringField(response.body, "user");
       if (team === null && user === null) throw new Error("Slack did not return a workspace.");
       return {
-        accountLabel: [team, user === null ? null : `@${user}`].filter(Boolean).join(" Ã‚Â· "),
+        accountLabel: [team, user === null ? null : `@${user}`].filter(Boolean).join(" · "),
         message: "Connected to Slack.",
       };
     }

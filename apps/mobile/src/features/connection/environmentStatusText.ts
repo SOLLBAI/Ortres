@@ -6,10 +6,7 @@ import {
   type EnvironmentConnectionPhase,
   type EnvironmentConnectionPresentation,
 } from "@ortres/client-runtime/connection";
-import {
-  BearerConnectionTarget,
-  PrimaryConnectionTarget,
-} from "@ortres/client-runtime/connection";
+import { BearerConnectionTarget, PrimaryConnectionTarget } from "@ortres/client-runtime/connection";
 import * as Option from "effect/Option";
 import type { MarkedText } from "@ortres/client-runtime/errors";
 
