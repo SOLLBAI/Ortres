@@ -1,6 +1,6 @@
 import { purgeDeletedGroups } from "./teamDeletion";
 import type { AgentsWorkspaceState } from "./types";
-import { normalizeWorkspaceState, parseWorkspaceState, seedWorkspace } from "./workspaceData";
+import { normalizeWorkspaceState, parseWorkspaceState } from "./workspaceData";
 
 const STORAGE_PREFIX = "ortres.agents-workspace.v1";
 const LEGACY_STORAGE_PREFIX = "nexus.agents-workspace.v1";
@@ -227,7 +227,7 @@ export function createWorkspaceLocalStore(options: {
     }
   };
 
-  const load = async (projectId: string, workspaceRoot: string): Promise<LocalWorkspaceLoad> => {
+  const load = async (projectId: string, _workspaceRoot: string): Promise<LocalWorkspaceLoad> => {
     await queues.get(projectId);
     const stored = backend === null ? null : await backend.readAll(projectId);
     let state = stored === null ? null : workspaceFromSlices(stored, projectId);
@@ -251,7 +251,8 @@ export function createWorkspaceLocalStore(options: {
     }
     if (state === null) {
       return {
-        state: seedWorkspace(projectId, workspaceRoot),
+        // A new project starts empty: the user creates their own agents and teams.
+        state: { ...emptyWorkspace(projectId), updatedAt: new Date().toISOString() },
         localCopy: false,
         pendingLocalEdits: false,
       };
