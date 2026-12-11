@@ -904,8 +904,13 @@ function useSidebarLookups() {
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
+  // One machine means every row would repeat the same name and crowd out the stats.
+  const showEnvironmentLabels = new Set(projects.map((project) => project.environmentId)).size > 1;
   const environmentLabelById = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label] as const),
+    environments.map(
+      (environment) =>
+        [environment.environmentId, showEnvironmentLabels ? environment.label : null] as const,
+    ),
   );
   const projectByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project] as const),
