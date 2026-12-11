@@ -7,7 +7,7 @@ import type { DeputyDecisionPolicy } from "./types";
  */
 export function deputyInstructions(policy: DeputyDecisionPolicy): string {
   // The ask list depends on the mode: in decide mode a fixed "always ask" list overrode the mode,
-  // so a design choice touching an API went to the user anyway (#736).
+  // so a design choice touching an API went to the user anyway.
   const rules =
     policy === "decide"
       ? [
