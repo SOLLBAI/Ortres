@@ -73,7 +73,7 @@ it("asks for a new URL when a remote icon's URL stops loading", async () => {
     environmentId: EnvironmentId.make("test"),
     workspaceRoot: "/project",
     title: "Project",
-    faviconPath: null,
+    faviconPath: "icon.svg",
     projectIcon: null,
   };
   try {
@@ -105,7 +105,7 @@ it("asks for a new URL only once when the new URL fails too", async () => {
     environmentId: EnvironmentId.make("test"),
     workspaceRoot: "/project",
     title: "Project",
-    faviconPath: null,
+    faviconPath: "icon.svg",
     projectIcon: null,
   };
   try {
@@ -119,6 +119,32 @@ it("asks for a new URL only once when the new URL fails too", async () => {
       expect(image?.complete).toBe(true);
     });
     expect(refreshes).toBe(1);
+  } finally {
+    registry.dispose();
+  }
+});
+
+it("shows the folder icon, not a favicon from the repository, when no icon was picked", async () => {
+  const { activeResources } = setup();
+  const registry = AtomRegistry.make();
+  const project: ProjectFaviconProject = {
+    environmentId: EnvironmentId.make("test"),
+    workspaceRoot: "/project",
+    title: "Nexus",
+    faviconPath: null,
+    projectIcon: null,
+  };
+  try {
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <ProjectFavicon project={project} />
+      </RegistryContext>,
+    );
+    // The repository's favicon is never looked up, and no monogram replaces the folder icon.
+    expect(activeResources.size).toBe(0);
+    expect(screen.container.querySelector("img")).toBeNull();
+    expect(screen.container.querySelector("svg")).not.toBeNull();
+    expect(screen.container.textContent).not.toContain("N");
   } finally {
     registry.dispose();
   }
