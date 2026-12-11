@@ -14,7 +14,7 @@ import {
 } from "@ortres/contracts";
 import { isMacPlatform } from "@ortres/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -25,7 +25,11 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
-import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -190,6 +194,104 @@ describe("sidebar project folder new thread", () => {
     await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
 
     expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
+  });
+});
+
+// regression: #804 every row repeated the only machine's name and crowded out the stats
+describe("sidebar thread row environment label", () => {
+  it("hides the machine name when every project is on one environment", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      boringSidebarMultilineRows: true,
+    });
+    const local = EnvironmentId.make("local");
+    const soloProject = project("solo");
+    const thread = makeThreadFixture({
+      environmentId: local,
+      id: ThreadId.make("solo-thread"),
+      projectId: soloProject.id,
+      title: "Solo thread",
+    });
+    vi.mocked(useProjects).mockReturnValue([soloProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(local);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([local]);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: local, label: "DESKTOP-KC26JPQ" },
+    ]);
+    const threadRef = scopeThreadRef(local, thread.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local, projectId: soloProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Solo thread")).toBeVisible();
+    expect(page.getByText("DESKTOP-KC26JPQ").query()).toBeNull();
+  });
+
+  it("shows a machine name when projects span two environments", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      boringSidebarMultilineRows: true,
+    });
+    const local = EnvironmentId.make("local");
+    const remote = EnvironmentId.make("remote");
+    const localProject = project("local-project");
+    const remoteProject = { ...project("remote-project"), environmentId: remote };
+    const localThread = makeThreadFixture({
+      environmentId: local,
+      id: ThreadId.make("local-thread"),
+      projectId: localProject.id,
+      title: "Local thread",
+    });
+    vi.mocked(useProjects).mockReturnValue([localProject, remoteProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([localThread]);
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(local);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([local, remote]);
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: local, label: "DESKTOP-LOCAL" },
+      { environmentId: remote, label: "remote-host" },
+    ]);
+    const threadRef = scopeThreadRef(local, localThread.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: local, projectId: localProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("Local thread")).toBeVisible();
+    await expect.element(screen.getByText("DESKTOP-LOCAL")).toBeVisible();
   });
 });
 
