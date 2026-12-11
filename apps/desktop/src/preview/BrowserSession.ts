@@ -1,6 +1,6 @@
 import * as HostProcess from "@ortres/shared/HostProcess";
 import type { Certificate, Session, WebContents } from "electron";
-import { BrowserWindow, session } from "electron";
+import { BrowserWindow, session, webContents } from "electron";
 import { msg } from "gt-i18n";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -266,6 +266,8 @@ export class BrowserSession extends Context.Service<
     readonly clearCache: (
       partitions?: ReadonlyArray<string>,
     ) => Effect.Effect<void, BrowserSessionCacheClearError>;
+    /** Clears only partitions with no live guest, for memory pressure. */
+    readonly clearCacheWithoutGuests: Effect.Effect<void, BrowserSessionCacheClearError>;
   }
 >()("@ortres/desktop/preview/BrowserSession") {}
 
@@ -767,6 +769,15 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     });
   });
 
+  const clearSessionCache = (
+    partition: string,
+    browserSession: Session,
+  ): Effect.Effect<void, BrowserSessionCacheClearError> =>
+    Effect.tryPromise({
+      try: () => browserSession.clearCache(),
+      catch: (cause) => new BrowserSessionCacheClearError({ partition, cause }),
+    });
+
   return BrowserSession.of({
     getPartition,
     isPartition: (partition) =>
@@ -813,18 +824,21 @@ export const make = Effect.gen(function* BrowserSessionMake() {
       const sessions = yield* SynchronizedRef.get(sessionsRef);
       yield* Effect.forEach(
         selectSessions(sessions, partitions),
-        ([partition, browserSession]) =>
-          Effect.tryPromise({
-            try: () => browserSession.clearCache(),
-            catch: (cause) =>
-              new BrowserSessionCacheClearError({
-                partition,
-                cause,
-              }),
-          }),
+        ([partition, browserSession]) => clearSessionCache(partition, browserSession),
         { concurrency: "unbounded", discard: true },
       );
     }),
+    clearCacheWithoutGuests: Effect.fn("BrowserSession.clearCacheWithoutGuests")(function* () {
+      // A partition is live while any WebContents still holds its Session; sleeping tabs
+      // destroy their guest, so only the ones left attached keep their cache.
+      const live = new Set(webContents.getAllWebContents().map((contents) => contents.session));
+      const sessions = yield* SynchronizedRef.get(sessionsRef);
+      yield* Effect.forEach(
+        [...sessions].filter(([, browserSession]) => !live.has(browserSession)),
+        ([partition, browserSession]) => clearSessionCache(partition, browserSession),
+        { concurrency: "unbounded", discard: true },
+      );
+    })(),
   });
 }).pipe(Effect.withSpan("BrowserSession.make"));
 

@@ -33,8 +33,9 @@ const { fromWebContents } = vi.hoisted(() => ({
   fromWebContents: vi.fn<(webContents: unknown) => unknown>(() => null),
 }));
 
-const { appListeners } = vi.hoisted(() => ({
+const { appListeners, getAllWebContents } = vi.hoisted(() => ({
   appListeners: new Map<string, (...args: unknown[]) => void>(),
+  getAllWebContents: vi.fn<() => ReadonlyArray<{ readonly session: unknown }>>(() => []),
 }));
 
 vi.mock("electron", () => ({
@@ -49,6 +50,9 @@ vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents },
   session: {
     fromPartition,
+  },
+  webContents: {
+    getAllWebContents,
   },
 }));
 
@@ -135,6 +139,8 @@ describe("BrowserSession", () => {
     appListeners.clear();
     storage.root = "";
     showErrorBox.mockReset();
+    getAllWebContents.mockReset();
+    getAllWebContents.mockReturnValue([]);
     fromPartition.mockReset();
     fromPartition.mockImplementation((partition: string) => {
       const browserSession = {
@@ -552,6 +558,22 @@ describe("BrowserSession", () => {
       showMessageBox.mockReturnValue(1);
       assert.isFalse(yield* certificateError(browserSession, { url }).trusted);
       assert.strictEqual(showMessageBox.mock.calls.length, 1);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("clears only partitions with no live guest under memory pressure", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const idlePartition = yield* browserSessions.getPartition("idle");
+      const livePartition = yield* browserSessions.getPartition("live");
+      yield* browserSessions.getSession("idle");
+      yield* browserSessions.getSession("live");
+
+      getAllWebContents.mockReturnValue([{ session: sessions.get(livePartition) }]);
+      yield* browserSessions.clearCacheWithoutGuests;
+
+      assert.strictEqual(sessions.get(idlePartition)!.clearCache.mock.calls.length, 1);
+      assert.strictEqual(sessions.get(livePartition)!.clearCache.mock.calls.length, 0);
     }).pipe(Effect.provide(layer)),
   );
 
