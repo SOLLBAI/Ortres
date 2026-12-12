@@ -56,6 +56,17 @@ const OUT_OF_CAPACITY =
 // How long to wait before each continue while the provider is out of capacity.
 const CAPACITY_WAITS_MS = [20_000, 45_000, 90_000];
 
+// Provider wording for a request refused before it reached the model: a gateway, proxy or WAF in
+// front of the provider blocked it (TokenRouter answers 403 from its load balancer). The same
+// network gets the same answer at once, so continuing, compacting or a new session cannot help.
+const ACCESS_BLOCKED =
+  /blocked by a (?:gateway|proxy|firewall)|\b403\b|\bforbidden\b|access denied|request (?:was )?blocked/i;
+
+/** Whether something in front of the provider refused the request, not the model or session. */
+export function providerAccessBlocked(failure: RunFailure | undefined): boolean {
+  return failure !== undefined && ACCESS_BLOCKED.test(failure.message);
+}
+
 /** Whether the provider stopped the run because it is out of capacity, not because of the session. */
 export function providerOutOfCapacity(failure: RunFailure | undefined): boolean {
   return failure !== undefined && OUT_OF_CAPACITY.test(failure.message);
@@ -81,7 +92,7 @@ export function sessionLooksTooLong(
   request: Pick<WorkspaceGroupRequest, "lastFailure">,
 ): boolean {
   if (failure === undefined || NOT_OVERFLOW.has(failure.class)) return false;
-  if (providerOutOfCapacity(failure)) return false;
+  if (providerOutOfCapacity(failure) || providerAccessBlocked(failure)) return false;
   return CONTEXT_OVERFLOW.test(failure.message) || request.lastFailure === failureKey(failure);
 }
 
@@ -111,6 +122,28 @@ export function recoveryStep(input: {
     if (canCompact && request.compaction === undefined) return { kind: "compact" };
     if (request.freshSession !== true) return { kind: "fresh" };
   }
+  const accessBlocked = providerAccessBlocked(failure);
+  const backup = settings.backupModels.find(
+    (candidate) => !tried.has(modelKey(candidate.instanceId, candidate.model)),
+  );
+  const switchTo = (candidate: NonNullable<typeof backup>): RecoveryStep => ({
+    kind: "switch",
+    instanceId: candidate.instanceId,
+    label: candidate.label ?? candidate.instanceId,
+    model: candidate.model,
+    newSession: candidate.instanceId !== input.agent.providerInstanceId,
+  });
+  // Refused before the model: go straight to a backup. Without one, wait and try again (a
+  // gateway block often lifts after a while); the session itself is fine.
+  if (accessBlocked) {
+    if (backup !== undefined) return switchTo(backup);
+    const attempt = request.attempt ?? 0;
+    if (attempt >= settings.retryStopped) return null;
+    return {
+      kind: "continue",
+      waitMs: CAPACITY_WAITS_MS[Math.min(attempt, CAPACITY_WAITS_MS.length - 1)]!,
+    };
+  }
   const outOfCapacity = providerOutOfCapacity(failure);
   // Continue on the member's own model first, as long as it has not been moved yet.
   if (request.triedModels === undefined && (request.attempt ?? 0) < settings.retryStopped) {
@@ -130,17 +163,7 @@ export function recoveryStep(input: {
   ) {
     return { kind: "compact" };
   }
-  const backup = settings.backupModels.find(
-    (candidate) => !tried.has(modelKey(candidate.instanceId, candidate.model)),
-  );
-  if (backup === undefined) return null;
-  return {
-    kind: "switch",
-    instanceId: backup.instanceId,
-    label: backup.label ?? backup.instanceId,
-    model: backup.model,
-    newSession: backup.instanceId !== input.agent.providerInstanceId,
-  };
+  return backup === undefined ? null : switchTo(backup);
 }
 
 /**
