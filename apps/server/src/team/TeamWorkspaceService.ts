@@ -5,6 +5,8 @@ import {
   type TeamWorkspaceClaimRequestResult,
   type TeamWorkspaceGetInput,
   type TeamWorkspaceMessagesWindow,
+  type TeamWorkspaceMoveTeamInput,
+  type TeamWorkspaceMoveTeamResult,
   type TeamWorkspaceReleaseRequestInput,
   type TeamWorkspaceReleaseRequestResult,
   type TeamWorkspaceResult,
@@ -18,6 +20,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { moveTeamBetweenDocuments } from "./teamMove.ts";
 
 type TeamWorkspaceRow = {
   state_json: string;
@@ -254,6 +258,9 @@ export class TeamWorkspaceService extends Context.Service<
     readonly releaseRequest: (
       input: TeamWorkspaceReleaseRequestInput,
     ) => Effect.Effect<TeamWorkspaceReleaseRequestResult, TeamWorkspaceError>;
+    readonly moveTeam: (
+      input: TeamWorkspaceMoveTeamInput,
+    ) => Effect.Effect<TeamWorkspaceMoveTeamResult, TeamWorkspaceError>;
   }
 >()("ortres/team/TeamWorkspaceService") {}
 
@@ -433,6 +440,77 @@ export const layer = Layer.effect(
         );
     });
 
-    return { get, save, claimRequest, releaseRequest };
+    const moveTeam = Effect.fn("TeamWorkspaceService.moveTeam")(function* (
+      input: TeamWorkspaceMoveTeamInput,
+    ) {
+      if (input.fromProjectId === input.toProjectId) return { moved: true };
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const timestamp = yield* nowIso;
+            const read = (projectId: ProjectId) =>
+              sql<TeamWorkspaceRow>`
+                SELECT state_json, updated_at
+                FROM agent_team_workspaces
+                WHERE project_id = ${projectId}
+              `.pipe(
+                Effect.map((rows) => rows[0]),
+                Effect.mapError((cause) =>
+                  failure("The team workspace could not be read.", projectId, cause),
+                ),
+              );
+            const fromRow = yield* read(input.fromProjectId);
+            const fromDoc = fromRow === undefined ? null : parseDocument(fromRow.state_json);
+            if (fromDoc === null) return { moved: false, reason: "missing-team" as const };
+            const toRow = yield* read(input.toProjectId);
+            const toDoc = toRow === undefined ? null : parseDocument(toRow.state_json);
+            if (toRow !== undefined && toDoc === null) {
+              return yield* failure(
+                "The target project's team workspace could not be read.",
+                input.toProjectId,
+                undefined,
+              );
+            }
+            const result = moveTeamBetweenDocuments({
+              from: fromDoc,
+              to: toDoc,
+              groupId: input.groupId,
+              toProjectId: input.toProjectId,
+              now: timestamp,
+            });
+            if ("failure" in result) return { moved: false, reason: result.failure };
+            const write = (projectId: ProjectId, doc: object, previous: string | undefined) => {
+              const state = retainedState(JSON.stringify(doc));
+              return sql`
+                INSERT INTO agent_team_workspaces (project_id, state_json, updated_at)
+                VALUES (
+                  ${projectId},
+                  ${state},
+                  ${nextRevision(previous, timestamp)}
+                )
+                ON CONFLICT(project_id) DO UPDATE SET
+                  state_json = excluded.state_json,
+                  updated_at = excluded.updated_at
+              `.pipe(
+                Effect.mapError((cause) =>
+                  failure("The team workspace could not be saved.", projectId, cause),
+                ),
+              );
+            };
+            yield* write(input.fromProjectId, result.from, fromRow?.updated_at);
+            yield* write(input.toProjectId, result.to, toRow?.updated_at);
+            return { moved: true };
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) =>
+            isTeamWorkspaceError(cause)
+              ? cause
+              : failure("The team could not be moved.", input.fromProjectId, cause),
+          ),
+        );
+    });
+
+    return { get, save, claimRequest, releaseRequest, moveTeam };
   }),
 );

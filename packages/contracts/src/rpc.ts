@@ -534,6 +534,8 @@ import {
   TeamWorkspaceError,
   TeamWorkspaceGetInput,
   TeamWorkspaceReleaseRequestInput,
+  TeamWorkspaceMoveTeamInput,
+  TeamWorkspaceMoveTeamResult,
   TeamWorkspaceReleaseRequestResult,
   TeamWorkspaceResult,
   TeamWorkspaceSaveInput,
@@ -790,6 +792,7 @@ export const WS_METHODS = {
   teamWorkspaceSave: "teamWorkspace.save",
   teamWorkspaceClaimRequest: "teamWorkspace.claimRequest",
   teamWorkspaceReleaseRequest: "teamWorkspace.releaseRequest",
+  teamWorkspaceMoveTeam: "teamWorkspace.moveTeam",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2855,6 +2858,12 @@ const WsTeamWorkspaceClaimRequestRpc = Rpc.make(WS_METHODS.teamWorkspaceClaimReq
   error: Schema.Union([TeamWorkspaceError, EnvironmentAuthorizationError]),
 });
 
+const WsTeamWorkspaceMoveTeamRpc = Rpc.make(WS_METHODS.teamWorkspaceMoveTeam, {
+  payload: TeamWorkspaceMoveTeamInput,
+  success: TeamWorkspaceMoveTeamResult,
+  error: Schema.Union([TeamWorkspaceError, EnvironmentAuthorizationError]),
+});
+
 const WsTeamWorkspaceReleaseRequestRpc = Rpc.make(WS_METHODS.teamWorkspaceReleaseRequest, {
   payload: TeamWorkspaceReleaseRequestInput,
   success: TeamWorkspaceReleaseRequestResult,
@@ -3026,6 +3035,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamWorkspaceSaveRpc,
   WsTeamWorkspaceClaimRequestRpc,
   WsTeamWorkspaceReleaseRequestRpc,
+  WsTeamWorkspaceMoveTeamRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

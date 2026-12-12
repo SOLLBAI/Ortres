@@ -144,11 +144,16 @@ export function AgentsWorkspacePage({
   const project = resolveAgentsWorkspaceProject(projects, rememberedProjectKey);
   const projectChoices = agentsWorkspaceProjectChoices(projects);
   const navigate = useNavigate();
-  const selectProject = (key: string) => {
+  const selectProject = (key: string, teamId?: string) => {
     if (key === rememberedProjectKey) return;
     setRememberedProjectKey(key);
-    // The previous project's conversation is not in this one; return to its landing page.
-    void navigate({ to: "/agents", search: {}, replace: true });
+    // A team that moved along opens in the new project; otherwise the previous project's
+    // conversation is not in this one, so return to its landing page.
+    void navigate({
+      to: "/agents",
+      search: teamId === undefined ? {} : { team: teamId },
+      replace: true,
+    });
   };
 
   if (project === null) {
@@ -179,6 +184,13 @@ export function AgentsWorkspacePage({
   );
 }
 
+type AgentsProjectChoice = {
+  readonly key: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly project: { readonly id: string; readonly environmentId: string };
+};
+
 /** Settings and providers are scoped to a project, so this mounts only once one exists. */
 function AgentsWorkspacePageContent({
   project,
@@ -187,12 +199,8 @@ function AgentsWorkspacePageContent({
   requestedConversation,
 }: {
   readonly project: NonNullable<ReturnType<typeof useProjects>[number]>;
-  readonly projectChoices: ReadonlyArray<{
-    readonly key: string;
-    readonly title: string;
-    readonly subtitle: string;
-  }>;
-  readonly onSelectProject: (key: string) => void;
+  readonly projectChoices: ReadonlyArray<AgentsProjectChoice>;
+  readonly onSelectProject: (key: string, teamId?: string) => void;
   readonly requestedConversation: WorkspaceConversation | null;
 }) {
   const providers = useEnvironmentProviders().get(project.environmentId) ?? [];
@@ -221,13 +229,9 @@ function AgentsWorkspaceLayout({
   selectedProjectKey,
   onSelectProject,
 }: {
-  readonly projectChoices: ReadonlyArray<{
-    readonly key: string;
-    readonly title: string;
-    readonly subtitle: string;
-  }>;
+  readonly projectChoices: ReadonlyArray<AgentsProjectChoice>;
   readonly selectedProjectKey: string;
-  readonly onSelectProject: (key: string) => void;
+  readonly onSelectProject: (key: string, teamId?: string) => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -495,6 +499,16 @@ function AgentsWorkspaceLayout({
     : agent === null || agent === undefined
       ? "idle"
       : shownAgentStatus(agent, state.groupRequests);
+  // Team Overview shows what each member is doing now: a stopped run waits for Continue (paused),
+  // as in the header and the sidebar, not the stored "running".
+  const overviewMembers = useMemo(
+    () =>
+      members.map((member) => {
+        const shown = shownAgentStatus(member, state.groupRequests);
+        return shown === member.status ? member : { ...member, status: shown };
+      }),
+    [members, state.groupRequests],
+  );
   const favorite = activeGroup?.favorite ?? agent?.favorite ?? false;
 
   const openCreate = (search?: string) => {
@@ -597,6 +611,53 @@ function AgentsWorkspaceLayout({
         children: gt("Rename"),
         onClick: () => setRenameTeamId(id),
       },
+    });
+  };
+
+  /**
+   * Picking another project in a team's chat moves the team there: same members, chats and
+   * tasks, working in the new folder. Outside a team, or across environments, it only switches.
+   */
+  const selectProjectForTeam = async (key: string) => {
+    if (key === selectedProjectKey) return;
+    const target = projectChoices.find((choice) => choice.key === key);
+    const team = activeGroup;
+    if (
+      team === null ||
+      isGroupDeleted(team) ||
+      readOnly ||
+      target === undefined ||
+      target.project.environmentId !== project.environmentId
+    ) {
+      onSelectProject(key);
+      return;
+    }
+    const confirmed = await (requestConfirmDialog(
+      gt(
+        'Move "{team}" to {project}? It keeps its members, chats and tasks; members start new sessions in {path} on their next turn.',
+        { team: team.name, project: target.title, path: target.subtitle },
+      ),
+    ) ?? false);
+    if (!confirmed) return;
+    const outcome = await workspace.moveTeamToProject(team.id, target.project.id);
+    if (outcome === "moved") {
+      onSelectProject(key, team.id);
+      return;
+    }
+    toastManager.add({
+      type: "error",
+      title:
+        outcome === "team-running"
+          ? gt("Stop the team's running members before moving it.")
+          : gt("The team could not be moved."),
+      ...(outcome === "team-running"
+        ? {
+            actionProps: {
+              children: gt("Stop all"),
+              onClick: () => workspace.stopTeam(team.id),
+            },
+          }
+        : {}),
     });
   };
 
@@ -1250,7 +1311,7 @@ function AgentsWorkspaceLayout({
                     }
                     projectChoices={projectChoices}
                     selectedProjectKey={selectedProjectKey}
-                    onSelectProject={onSelectProject}
+                    onSelectProject={(key) => void selectProjectForTeam(key)}
                   />
                 </>
               ) : null}
@@ -1314,7 +1375,7 @@ function AgentsWorkspaceLayout({
                 key={selectedKey}
                 group={isGroup ? activeGroup : null}
                 agent={isGroup ? null : agent}
-                members={members}
+                members={overviewMembers}
                 leader={leader}
                 teams={state.groups}
                 edges={isDeleted ? state.edges : visibleState.edges}

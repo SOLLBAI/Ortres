@@ -101,6 +101,7 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocu
       ),
     claimRequest: () => Effect.succeed({ claimed: true }),
     releaseRequest: () => Effect.succeed({ released: true }),
+    moveTeam: () => Effect.succeed({ moved: true }),
   });
   const dependencies = Layer.mergeAll(
     store,
