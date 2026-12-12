@@ -285,7 +285,11 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         );
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
-    const hasGit = exists && (yield* fileSystem.exists(path.join(worktreePath, ".git")));
+    const hasGit =
+      exists &&
+      (yield* fileSystem
+        .exists(path.join(worktreePath, ".git"))
+        .pipe(Effect.orElseSucceed(() => true)));
     // A folder still holding a checkout is left alone: resuming there is the thread's own work.
     // Only a folder with no `.git` at a managed worktree path is a failed removal to repair.
     if (hasGit || !(yield* isManagedWorktreePath(worktreePath))) return;
