@@ -7,6 +7,7 @@ import {
 } from "@ortres/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -193,6 +194,57 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     });
   });
 
+  // A failed removal leaves the tracked tree behind too, not just `node_modules`: locked files
+  // keep `apps`/`packages` … standing while `.git` is gone. That folder is no checkout any more,
+  // so set it aside (never delete it outright) and recreate the worktree; a failed recreate
+  // puts the folder back. Mirrors the rollback path in CheckpointRollbackService.
+  const recreateAside = Effect.fn("restoreMissingWorktree.recreateAside")(function* (input: {
+    readonly cwd: string;
+    readonly worktreePath: string;
+    readonly branch: string;
+  }) {
+    yield* Effect.acquireUseRelease(
+      Effect.gen(function* () {
+        const aside = yield* fileSystem.makeTempDirectory({
+          directory: path.dirname(input.worktreePath),
+          prefix: ".t3-replaced-",
+        });
+        yield* fileSystem.rename(input.worktreePath, path.join(aside, "folder"));
+        return aside;
+      }),
+      () => recreateMissingWorktree(input),
+      (aside, exit) =>
+        (Exit.isSuccess(exit)
+          ? Effect.void
+          : fileSystem
+              .remove(input.worktreePath, { recursive: true, force: true })
+              .pipe(
+                Effect.andThen(
+                  fileSystem.rename(path.join(aside, "folder"), input.worktreePath),
+                ),
+              )
+        ).pipe(
+          Effect.andThen(fileSystem.remove(aside, { recursive: true, force: true })),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Recreating a worktree left a folder set aside", {
+              worktreePath: input.worktreePath,
+              setAside: path.join(aside, "folder"),
+              cause,
+            }),
+          ),
+        ),
+    ).pipe(
+      Effect.mapError((cause): WorktreeRecreateError | WorktreeRecreateNoBaseError =>
+        cause._tag === "WorktreeRecreateNoBaseError"
+          ? cause
+          : new WorktreeRecreateError({
+              worktreePath: input.worktreePath,
+              branch: input.branch,
+              cause,
+            }),
+      ),
+    );
+  });
   return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
@@ -233,8 +285,14 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         );
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
-    const leftover = exists && (yield* isLeftoverFolder(worktreePath));
-    if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
+    const hasGit =
+      exists &&
+      (yield* fileSystem
+        .exists(path.join(worktreePath, ".git"))
+        .pipe(Effect.orElseSucceed(() => true)));
+    // A folder still holding a checkout is left alone: resuming there is the thread's own work.
+    // Only a folder with no `.git` at a managed worktree path is a failed removal to repair.
+    if (hasGit || !(yield* isManagedWorktreePath(worktreePath))) return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
@@ -245,14 +303,35 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       worktreePath,
       branch,
     });
-    yield* (leftover ? clearLeftovers(worktreePath) : Effect.void).pipe(
-      Effect.andThen(recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch })),
-      Effect.mapError((cause) =>
-        cause._tag === "WorktreeRecreateNoBaseError"
-          ? cause
-          : new WorktreeRecreateError({ worktreePath, branch, cause }),
-      ),
-    );
+    // `node_modules`-only leftovers stay where they are (a process may hold the folder open);
+    // anything else is set aside whole, as in a rollback, so no file is lost on failure.
+    const lightweight = exists && (yield* isLeftoverFolder(worktreePath));
+    if (lightweight) {
+      yield* clearLeftovers(worktreePath).pipe(
+        Effect.andThen(
+          recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch }),
+        ),
+        Effect.mapError((cause) =>
+          cause._tag === "WorktreeRecreateNoBaseError"
+            ? cause
+            : new WorktreeRecreateError({ worktreePath, branch, cause }),
+        ),
+      );
+    } else if (exists) {
+      yield* recreateAside({ cwd: project.workspaceRoot, worktreePath, branch });
+    } else {
+      yield* recreateMissingWorktree({
+        cwd: project.workspaceRoot,
+        worktreePath,
+        branch,
+      }).pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "WorktreeRecreateNoBaseError"
+            ? cause
+            : new WorktreeRecreateError({ worktreePath, branch, cause }),
+        ),
+      );
+    }
     return { project, worktreePath };
   });
 });
