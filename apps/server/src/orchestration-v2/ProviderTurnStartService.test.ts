@@ -2091,26 +2091,61 @@ effectIt.effect(
     }).pipe(Effect.scoped, Effect.provide(layerRealGit)),
 );
 
-effectIt.effect("leaves a managed worktree folder without .git that holds user files", () =>
-  Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-leftover-" });
-    const worktreePath = path.join(worktreesDir, "project", "restore");
-    yield* fileSystem.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
-    yield* fileSystem.writeFileString(path.join(worktreePath, "notes.md"), "keep me");
-    const harness = makeLocalCommandHarness({
-      text: "Continue",
+//  a failed removal left the tracked tree (apps/, packages/, …) standing without `.git`;
+// turn start must rebuild a working worktree there instead of starting the member in a dead folder.
+effectIt.effect("rebuilds a managed worktree folder without .git left by a failed removal", () => {
+  const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
+  const rename = vi.fn(() => Effect.void);
+  const remove = vi.fn(() => Effect.void);
+  const createWorktree = vi.fn(() => Effect.succeed({} as never));
+  return Effect.gen(function* () {
+    const { restore } = yield* ThreadWorktreeRestore;
+    const recreated = yield* restore({
+      id: ThreadId.make("thread_leftover_tree"),
+      projectId: ProjectId.make("project_leftover_tree"),
       worktreePath,
-      worktreesDir,
-      fileSystem,
-      failReadsAfterRunning: true,
+      branch: "feature/restore",
+    }).pipe(Effect.asSome);
+    expect(recreated).toBeDefined();
+    // The dead folder is set aside whole, then a fresh worktree is created in its place.
+    expect(rename).toHaveBeenCalledWith(worktreePath, expect.stringContaining("/folder"));
+    expect(createWorktree).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith(expect.stringContaining(".t3-replaced-"), {
+      recursive: true,
+      force: true,
     });
-    yield* harness.start;
-    expect(harness.createWorktree).not.toHaveBeenCalled();
-    expect(yield* fileSystem.readFileString(path.join(worktreePath, "notes.md"))).toBe("keep me");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
+  }).pipe(
+    Effect.provide(
+      layerThreadWorktreeRestore.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerNoTaskFolders,
+            Layer.succeed(FileSystem.FileSystem, {
+              exists: (target: string) => Effect.succeed(!target.endsWith("/.git")),
+              readDirectory: () => Effect.succeed(["apps", "packages"]),
+              stat: () => Effect.succeed({ type: "Directory" }),
+              realPath: (target: string) => Effect.succeed(normalize(target)),
+              makeTempDirectory: () =>
+                Effect.succeed(`${managedWorktreesDir}/project/.t3-replaced-1`),
+              rename,
+              remove,
+            } as never),
+            layerWorktreeLocation(),
+            Layer.mock(GitWorkflow.GitWorkflowService)({
+              pruneWorktrees: () => Effect.void,
+              createWorktree,
+              listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+            }),
+            Layer.mock(ProjectService.ProjectService)({
+              getById: () =>
+                Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+});
 
 effectIt.effect.each([
   { async: false, exitCode: 0 },
