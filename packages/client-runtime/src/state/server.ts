@@ -2272,10 +2272,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:team-workspace:move-team",
       tag: WS_METHODS.teamWorkspaceMoveTeam,
     }),
-    listTeamWorkspaceTeams: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:team-workspace:list-teams",
-      tag: WS_METHODS.teamWorkspaceListTeams,
-    }),
     setScheduledTaskEnabled: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:set-enabled",
       tag: WS_METHODS.scheduledTasksSetEnabled,

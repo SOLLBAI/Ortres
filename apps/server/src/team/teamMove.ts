@@ -177,33 +177,3 @@ export function moveTeamBetweenDocuments(input: {
   };
   return { from: nextFrom, to: nextTo };
 }
-
-/** The live teams of one project's workspace, for the sidebar's list of every project's teams. */
-export function teamSummaries<P extends string>(
-  doc: Doc,
-  projectId: P,
-): ReadonlyArray<{
-  readonly projectId: P;
-  readonly groupId: string;
-  readonly name: string;
-  readonly color?: string;
-  readonly avatar?: string;
-  readonly memberCount: number;
-}> {
-  const agents = list(doc, "agents");
-  return list(doc, "groups").flatMap((group) => {
-    const id = idOf(group);
-    if (id === null || typeof group.name !== "string") return [];
-    if (group.deletedAt !== undefined && group.deletedAt !== null) return [];
-    return [
-      {
-        projectId,
-        groupId: id,
-        name: group.name,
-        ...(typeof group.color === "string" ? { color: group.color } : {}),
-        ...(typeof group.avatar === "string" ? { avatar: group.avatar } : {}),
-        memberCount: agents.filter((agent) => agent.groupId === id).length,
-      },
-    ];
-  });
-}
