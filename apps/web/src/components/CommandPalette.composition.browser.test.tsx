@@ -2,11 +2,17 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@ortres/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@ortres/contracts/settings";
-import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@ortres/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
+  EnvironmentId,
+  ProjectId,
+} from "@ortres/contracts";
 import { act, render } from "../../test/render";
 import { CommandPalette } from "./CommandPalette";
 import { openCommandPalette } from "../commandPaletteBus";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import type { Project } from "../types";
 
 const scopes = vi.hoisted(() => ({
   denied: undefined as string | undefined,
@@ -15,6 +21,7 @@ const scopes = vi.hoisted(() => ({
 const addProjectResult = vi.hoisted(() => ({
   current: { added: false } as { added: boolean; [key: string]: unknown },
 }));
+const projectState = vi.hoisted(() => ({ projects: [] as ReadonlyArray<Project> }));
 const setup = (deniedScope?: string, sourceControl?: unknown) => {
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
@@ -25,6 +32,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown) => {
     title: "added",
     workspaceRoot: "/workspace/added",
   };
+  projectState.projects = [];
 };
 const githubAvailable = {
   versionControlSystems: [],
@@ -63,7 +71,11 @@ vi.mock("../hooks/useSettings", async (original) => ({
   useUpdateEnvironmentSettings: () => () => undefined,
 }));
 vi.mock("../hooks/useScratchProject", () => ({
-  useScratchProject: () => ({ scratchEnvironmentId: () => null }),
+  useScratchProject: () => ({
+    scratchEnvironmentId: () => null,
+    scratchWorkspaceRootFor: () => null,
+    startScratchThread: async () => false,
+  }),
 }));
 vi.mock("../hooks/useNewProject", () => ({ useNewProject: () => async () => undefined }));
 vi.mock("../hooks/useHandleNewThread", () => ({
@@ -111,7 +123,7 @@ vi.mock("../state/environments", async (original) => ({
 }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  useProjects: () => [],
+  useProjects: () => projectState.projects,
   useThreadShells: () => [],
   useVisibleThreadShells: () => [],
   useHiddenThreadKeys: () => new Set(),
@@ -287,4 +299,30 @@ it("tells screen readers whether a new project will be published", async () => {
   await expect.element(option).toHaveAttribute("aria-checked", "false");
   await option.click();
   await expect.element(option).toHaveAttribute("aria-checked", "true");
+});
+
+it("adds a project from a folder in the New thread in... list", async () => {
+  setup();
+  projectState.projects = [
+    {
+      id: ProjectId.make("acme"),
+      environmentId: EnvironmentId.make("local"),
+      title: "Acme",
+      workspaceRoot: "/work/acme",
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-03-01T00:00:00.000Z",
+      updatedAt: "2026-03-01T00:00:00.000Z",
+      scripts: [],
+    },
+  ];
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "new-thread-in" }));
+
+  const addFromFolder = page.getByRole("option", { name: "Add project from folder…" });
+  await expect.element(addFromFolder).toBeVisible();
+  await addFromFolder.click();
+
+  // Without a desktop bridge the same folder picker opens inside the palette.
+  await expect.element(page.getByRole("combobox")).toBeVisible();
 });
