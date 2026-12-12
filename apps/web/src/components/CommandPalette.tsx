@@ -1287,11 +1287,11 @@ function OpenCommandPaletteDialog(props: {
         keepOpen: true,
         run: async () => {
           const result = await openProjectFolder({ environmentId });
-          if (result === "added") {
+          if (result.kind === "added") {
             setOpen(false);
             return;
           }
-          if (result === "cancelled") return;
+          if (result.kind === "cancelled") return;
           await startAddProjectBrowse(environmentId);
         },
       },

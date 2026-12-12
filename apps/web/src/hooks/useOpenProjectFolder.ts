@@ -10,9 +10,12 @@ import { desktopLocalBackendId, isDesktopLocalConnectionTarget } from "../connec
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { readLocalApi } from "../localApi";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
-import { useAddProjectAtPath } from "./useAddProjectAtPath";
+import { type AddedProjectPath, useAddProjectAtPath } from "./useAddProjectAtPath";
 
-export type OpenProjectFolderResult = "added" | "cancelled" | "fallback";
+export type OpenProjectFolderResult =
+  | ({ readonly kind: "added" } & AddedProjectPath)
+  | { readonly kind: "cancelled" }
+  | { readonly kind: "fallback" };
 
 export interface NativeProjectFolderTarget {
   readonly environmentId: EnvironmentId;
@@ -44,6 +47,8 @@ export function resolveNativeProjectFolderTarget(input: {
 export interface OpenProjectFolderOptions {
   readonly environmentId?: EnvironmentId;
   readonly initialPath?: string | null;
+  /** Open a thread in the added project. A team move keeps the current chat instead. */
+  readonly openThread?: boolean;
 }
 
 /** Opens the native desktop picker for a local target, or asks the caller to use its in-app browser. */
@@ -76,7 +81,7 @@ export function useOpenProjectFolder() {
       desktopInstanceId,
     });
     const api = readLocalApi();
-    if (target === null || api === undefined) return "fallback";
+    if (target === null || api === undefined) return { kind: "fallback" };
 
     const initialPath =
       options.initialPath ??
@@ -89,16 +94,17 @@ export function useOpenProjectFolder() {
         ...(initialPath.trim().length > 0 ? { initialPath } : {}),
       });
     } catch {
-      return "fallback";
+      return { kind: "fallback" };
     }
-    if (pickedPath === null) return "cancelled";
+    if (pickedPath === null) return { kind: "cancelled" };
 
     const added = await addProjectAtPath({
       environmentId: target.environmentId,
       rawCwd: pickedPath,
       platform: getEnvironmentBrowsePlatform(environment?.serverConfig?.environment.platform.os),
       currentProjectCwd: null,
+      ...(options.openThread === undefined ? {} : { openThread: options.openThread }),
     });
-    return added ? "added" : "cancelled";
+    return added.added ? { kind: "added", ...added } : { kind: "cancelled" };
   };
 }

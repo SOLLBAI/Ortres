@@ -15,6 +15,9 @@ import {
 import { getLatestThreadForProject } from "@ortres/client-runtime/state/thread-sort";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@ortres/contracts";
 import { useNavigate } from "@tanstack/react-router";
+import { msg } from "gt-react";
+
+import { m } from "~/i18n/messages";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { newProjectId } from "../lib/utils";
@@ -34,7 +37,20 @@ export interface AddProjectAtPathInput {
   readonly rawCwd: string;
   readonly platform: string;
   readonly currentProjectCwd: string | null;
+  /** Open a thread in the project once it exists. A team move keeps the current chat instead. */
+  readonly openThread?: boolean;
 }
+
+export interface AddedProjectPath {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: string;
+  readonly title: string;
+  readonly workspaceRoot: string;
+}
+
+export type AddProjectAtPathResult =
+  | ({ readonly added: true } & AddedProjectPath)
+  | { readonly added: false };
 
 export type AddProjectPathResolution =
   | { readonly kind: "path"; readonly cwd: string }
@@ -46,10 +62,13 @@ export function resolveAddProjectPath(
 ): AddProjectPathResolution {
   const trimmed = input.rawCwd.trim();
   if (isUnsupportedWindowsProjectPath(trimmed, input.platform)) {
-    return { kind: "invalid", message: "Windows-style paths are only supported on Windows." };
+    return {
+      kind: "invalid",
+      message: m(msg("Windows-style paths are only supported on Windows.")),
+    };
   }
   if (isExplicitRelativeProjectPath(trimmed) && !input.currentProjectCwd) {
-    return { kind: "invalid", message: "Relative paths require an active project." };
+    return { kind: "invalid", message: m(msg("Relative paths require an active project.")) };
   }
   const cwd = resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd);
   return cwd.length === 0 ? { kind: "empty" } : { kind: "path", cwd };
@@ -60,12 +79,51 @@ function toastError(title: string, description: string) {
 }
 
 function errorDescription(error: unknown) {
-  return error instanceof Error ? error.message : "An error occurred.";
+  return error instanceof Error ? error.message : m(msg("An error occurred."));
+}
+
+export interface AddProjectPathTarget {
+  readonly id: string;
+  readonly environmentId: string;
+  readonly title: string;
+  readonly workspaceRoot: string;
+  readonly archivedAt?: string | null | undefined;
+}
+
+export type AddProjectTargetResolution<T extends AddProjectPathTarget> =
+  | { readonly kind: "existing"; readonly project: T }
+  | { readonly kind: "new"; readonly cwd: string; readonly title: string }
+  | { readonly kind: "invalid"; readonly message: string }
+  | { readonly kind: "empty" };
+
+/**
+ * Resolves what adding a folder does: reopen the project already there or create one. Kept pure
+ * so the team picker and the project pickers agree on when a folder is already a project.
+ */
+export function resolveAddProjectTarget<T extends AddProjectPathTarget>(input: {
+  readonly projects: ReadonlyArray<T>;
+  readonly environmentId: EnvironmentId;
+  readonly rawCwd: string;
+  readonly platform: string;
+  readonly currentProjectCwd: string | null;
+}): AddProjectTargetResolution<T> {
+  const resolution = resolveAddProjectPath(input);
+  if (resolution.kind !== "path") return resolution;
+  const existing = findProjectByPath(
+    input.projects.filter((project) => project.environmentId === input.environmentId),
+    resolution.cwd,
+  );
+  if (existing !== undefined) return { kind: "existing", project: existing };
+  return {
+    kind: "new",
+    cwd: resolution.cwd,
+    title: inferProjectTitleFromPath(resolution.cwd),
+  };
 }
 
 /**
- * Adds the folder at a path as a project, or reopens the project already there,
- * then opens a thread in it. Resolves true once the user has landed somewhere.
+ * Adds the folder at a path as a project, or reopens the project already there.
+ * By default it then opens a thread in it; `openThread: false` stops at the project.
  */
 export function useAddProjectAtPath() {
   const navigate = useNavigate();
@@ -79,7 +137,7 @@ export function useAddProjectAtPath() {
     label: "project unarchive",
   });
 
-  return async (input: AddProjectAtPathInput): Promise<boolean> => {
+  return async (input: AddProjectAtPathInput): Promise<AddProjectAtPathResult> => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
     );
@@ -88,28 +146,41 @@ export function useAddProjectAtPath() {
         "Environment unavailable",
         `${environment?.label ?? "The selected environment"} is not connected.`,
       );
-      return false;
+      return { added: false };
     }
 
-    const resolution = resolveAddProjectPath(input);
-    if (resolution.kind === "invalid") {
-      toastError("Failed to add project", resolution.message);
-      return false;
+    const target = resolveAddProjectTarget({
+      projects,
+      environmentId: input.environmentId,
+      rawCwd: input.rawCwd,
+      platform: input.platform,
+      currentProjectCwd: input.currentProjectCwd,
+    });
+    if (target.kind === "invalid") {
+      toastError("Failed to add project", target.message);
+      return { added: false };
     }
-    if (resolution.kind === "empty") return false;
-    const { cwd } = resolution;
+    if (target.kind === "empty") return { added: false };
+    const openThread = input.openThread !== false;
 
-    const existing = findProjectByPath(
-      projects.filter((project) => project.environmentId === input.environmentId),
-      cwd,
-    );
-    if (existing) {
+    if (target.kind === "existing") {
+      const existing = target.project;
       // Adding an archived project's folder again brings the project back.
       if (existing.archivedAt != null) {
-        void updateProject({
+        const unarchiveResult = await updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
-        }).then((result) => reportProjectFailure("Failed to unarchive project", result));
+        });
+        reportProjectFailure(m(msg("Failed to unarchive project")), unarchiveResult);
+      }
+      if (!openThread) {
+        return {
+          added: true,
+          environmentId: input.environmentId,
+          projectId: existing.id,
+          title: existing.title,
+          workspaceRoot: existing.workspaceRoot,
+        };
       }
       const latestThread = getLatestThreadForProject(
         threads.filter((thread) => thread.environmentId === existing.environmentId),
@@ -123,7 +194,13 @@ export function useAddProjectAtPath() {
             scopeThreadRef(latestThread.environmentId, latestThread.id),
           ),
         });
-        return true;
+        return {
+          added: true,
+          environmentId: input.environmentId,
+          projectId: existing.id,
+          title: existing.title,
+          workspaceRoot: existing.workspaceRoot,
+        };
       }
       const navigationResult = await settlePromise(() =>
         handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
@@ -133,22 +210,28 @@ export function useAddProjectAtPath() {
           "Failed to open project",
           errorDescription(squashAtomCommandFailure(navigationResult)),
         );
-        return false;
+        return { added: false };
       }
-      return true;
+      return {
+        added: true,
+        environmentId: input.environmentId,
+        projectId: existing.id,
+        title: existing.title,
+        workspaceRoot: existing.workspaceRoot,
+      };
     }
 
     if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
       toastError("Cannot add project", "This connection cannot add projects.");
-      return false;
+      return { added: false };
     }
     const projectId = newProjectId();
     const createResult = await createProject({
       environmentId: input.environmentId,
       input: {
         projectId,
-        title: inferProjectTitleFromPath(cwd),
-        workspaceRoot: cwd,
+        title: target.title,
+        workspaceRoot: target.cwd,
         createWorkspaceRootIfMissing: true,
         defaultModelSelection: null,
       },
@@ -160,8 +243,15 @@ export function useAddProjectAtPath() {
           errorDescription(squashAtomCommandFailure(createResult)),
         );
       }
-      return false;
+      return { added: false };
     }
+    const added: AddedProjectPath = {
+      environmentId: input.environmentId,
+      projectId,
+      title: target.title,
+      workspaceRoot: target.cwd,
+    };
+    if (!openThread) return { added: true, ...added };
 
     const navigationResult = await settlePromise(() =>
       handleNewThread(scopeProjectRef(input.environmentId, projectId)),
@@ -171,8 +261,8 @@ export function useAddProjectAtPath() {
         "Failed to add project",
         errorDescription(squashAtomCommandFailure(navigationResult)),
       );
-      return false;
+      return { added: false };
     }
-    return true;
+    return { added: true, ...added };
   };
 }

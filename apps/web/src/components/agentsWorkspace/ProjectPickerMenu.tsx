@@ -1,8 +1,8 @@
 import { useGT } from "gt-react";
-import { CheckIcon, ChevronDownIcon, FolderIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, FolderIcon, PlusIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 
 export interface ProjectChoice {
   readonly key: string;
@@ -18,20 +18,21 @@ export function ProjectPickerMenu({
   choices,
   selectedKey,
   onSelect,
+  onAddProject,
   disabled = false,
 }: {
   choices?: ReadonlyArray<ProjectChoice> | undefined;
   selectedKey?: string | undefined;
   onSelect?: ((key: string) => void) | undefined;
+  /** Adds a folder that is not a project yet; a team picks it and moves there. */
+  onAddProject?: (() => void) | undefined;
   disabled?: boolean;
 }) {
   const gt = useGT();
-  if (
-    choices === undefined ||
-    choices.length <= 1 ||
-    selectedKey === undefined ||
-    onSelect === undefined
-  ) {
+  if (choices === undefined || selectedKey === undefined || onSelect === undefined) {
+    return null;
+  }
+  if (choices.length <= 1 && onAddProject === undefined) {
     return null;
   }
   return (
@@ -60,6 +61,15 @@ export function ProjectPickerMenu({
             {choice.key === selectedKey ? <CheckIcon className="size-3.5" /> : null}
           </MenuItem>
         ))}
+        {onAddProject === undefined ? null : (
+          <>
+            <MenuSeparator />
+            <MenuItem onClick={onAddProject}>
+              <PlusIcon className="size-3.5" />
+              <MenuItemLabel>{gt("Add Project…")}</MenuItemLabel>
+            </MenuItem>
+          </>
+        )}
       </MenuPopup>
     </Menu>
   );

@@ -24,7 +24,7 @@ import { T, useGT, Var } from "gt-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { connectSshEnvironment as connectSshEnvironmentAtom } from "../connection/onboarding";
-import { useAddProjectAtPath } from "../hooks/useAddProjectAtPath";
+import { type AddedProjectPath, useAddProjectAtPath } from "../hooks/useAddProjectAtPath";
 import { useOpenProjectFolder } from "../hooks/useOpenProjectFolder";
 import { cn } from "../lib/utils";
 import { desktopSshHostsStateAtom } from "../state/desktopSshHosts";
@@ -52,14 +52,37 @@ import {
 import { Input } from "./ui/input";
 import { Spinner } from "./ui/spinner";
 
-const useAddProjectDialog = create<{ open: boolean; session: number }>(() => ({
+const useAddProjectDialog = create<{
+  open: boolean;
+  session: number;
+  options: OpenAddProjectDialogOptions;
+}>(() => ({
   open: false,
   session: 0,
+  options: {},
 }));
+
+export interface OpenAddProjectDialogOptions {
+  /** Add on this machine only, without asking. A team adds where it already works. */
+  readonly environmentId?: EnvironmentId;
+  /** Runs once the project exists, before the dialog closes. */
+  readonly onAdded?: (added: AddedProjectPath) => void;
+  /** Open a thread in the project. A team move keeps the current chat instead. */
+  readonly openThread?: boolean;
+}
 
 /** Opens the dialog that adds a project: pick a machine, then a folder on it. */
 export function openAddProjectDialog() {
-  useAddProjectDialog.setState((state) => ({ open: true, session: state.session + 1 }));
+  openAddProjectDialogWith({});
+}
+
+/** Opens the add-project dialog with a preset machine or a callback for a team move. */
+export function openAddProjectDialogWith(options: OpenAddProjectDialogOptions = {}) {
+  useAddProjectDialog.setState((state) => ({
+    open: true,
+    session: state.session + 1,
+    options,
+  }));
 }
 
 function closeAddProjectDialog() {
@@ -69,7 +92,8 @@ function closeAddProjectDialog() {
 export function AddProjectDialogHost() {
   const open = useAddProjectDialog((state) => state.open);
   const session = useAddProjectDialog((state) => state.session);
-  return open ? <AddProjectDialog key={session} /> : null;
+  const options = useAddProjectDialog((state) => state.options);
+  return open ? <AddProjectDialog key={session} options={options} /> : null;
 }
 
 type Step =
@@ -91,15 +115,17 @@ function environmentLabel(environment: EnvironmentPresentation) {
   });
 }
 
-function AddProjectDialog() {
+function AddProjectDialog({ options }: { options: OpenAddProjectDialogOptions }) {
   const { environments } = useEnvironments();
   const hasDesktopBridge = typeof window !== "undefined" && window.desktopBridge !== undefined;
   const openProjectFolder = useOpenProjectFolder();
   // On the web with a single machine there is nothing to pick.
   const [step, setStep] = useState<Step>(() =>
-    !hasDesktopBridge && environments.length === 1 && environments[0]
-      ? { kind: "folder", environmentId: environments[0].environmentId }
-      : { kind: "machine", error: null },
+    options.environmentId !== undefined
+      ? { kind: "folder", environmentId: options.environmentId }
+      : !hasDesktopBridge && environments.length === 1 && environments[0]
+        ? { kind: "folder", environmentId: environments[0].environmentId }
+        : { kind: "machine", error: null },
   );
   const connectAttempt = useRef(0);
   const connectSshEnvironment = useAtomCommand(connectSshEnvironmentAtom, {
@@ -108,12 +134,16 @@ function AddProjectDialog() {
 
   /** The native picker is only for this computer; another machine uses the in-app browser. */
   const pickEnvironment = async (environmentId: EnvironmentId) => {
-    const result = await openProjectFolder({ environmentId });
-    if (result === "added") {
+    const result = await openProjectFolder({
+      environmentId,
+      ...(options.openThread === undefined ? {} : { openThread: options.openThread }),
+    });
+    if (result.kind === "added") {
+      options.onAdded?.(result);
       closeAddProjectDialog();
       return;
     }
-    if (result === "fallback") setStep({ kind: "folder", environmentId });
+    if (result.kind === "fallback") setStep({ kind: "folder", environmentId });
   };
 
   const connectHost = async (host: DesktopDiscoveredSshHost) => {
@@ -160,7 +190,9 @@ function AddProjectDialog() {
               environments.find((candidate) => candidate.environmentId === step.environmentId) ??
               null
             }
-            onBack={backToMachines}
+            onBack={options.environmentId === undefined ? backToMachines : closeAddProjectDialog}
+            {...(options.onAdded === undefined ? {} : { onAdded: options.onAdded })}
+            {...(options.openThread === undefined ? {} : { openThread: options.openThread })}
           />
         ) : (
           <MachineStep
@@ -365,9 +397,13 @@ function PickerRow({
 function FolderStep({
   environment,
   onBack,
+  onAdded,
+  openThread = true,
 }: {
   environment: EnvironmentPresentation | null;
   onBack: () => void;
+  onAdded?: ((added: AddedProjectPath) => void) | undefined;
+  openThread?: boolean;
 }) {
   const gt = useGT();
   const id = useId();
@@ -415,9 +451,12 @@ function FolderStep({
       rawCwd: isCurrentListing && listing ? listing.parentPath : path.trim(),
       platform: getEnvironmentBrowsePlatform(environment?.serverConfig?.environment.platform.os),
       currentProjectCwd: null,
+      ...(openThread ? {} : { openThread: false }),
     });
-    if (added) closeAddProjectDialog();
-    else setSubmitting(false);
+    if (added.added) {
+      onAdded?.(added);
+      closeAddProjectDialog();
+    } else setSubmitting(false);
   };
 
   const moveHighlight = (next: number) => {
