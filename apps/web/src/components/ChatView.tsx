@@ -211,7 +211,11 @@ import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@ortres/shared/keybindings";
 import { shortcutLabelForCommand } from "../keybindings";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
+import { CommandId, type ScopedProjectRef } from "@ortres/contracts";
+import { scopedProjectKey } from "@ortres/client-runtime/environment";
+import { orchestrationEnvironment } from "../state/orchestration";
+import { seedDraftModelSelection } from "../lib/seedDraftModelSelection";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
@@ -293,6 +297,7 @@ import {
   useThreadHistory,
   useQuietThreadShell,
   useThreadCheckpointSummaries,
+  readProjects,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
@@ -1236,6 +1241,66 @@ export default function ChatView(props: ChatViewProps) {
     startNewThreadForProject(activeProjectRef, handleNewThread);
   };
   const handleNewThreadInActiveProjectStable = useStableCallback(handleNewThreadInActiveProject);
+  const dispatchAdoptFolder = useOrchestrationCommand(
+    // The raw adopt-folder command; the server refuses when the target folder differs.
+    orchestrationEnvironment.v2.dispatchCommand,
+    { reportFailure: false },
+  );
+  /**
+   * Header project picker: a draft retargets in place (checkout follows via the draft store);
+   * a thread with messages moves only when it already works in the target folder, else a new
+   * thread starts there.
+   */
+  const handleSelectHeaderProject = (projectRef: ScopedProjectRef) => {
+    if (activeProjectRef !== null && scopedProjectKey(projectRef) === scopedProjectKey(activeProjectRef)) {
+      return;
+    }
+    if (!isServerThread && draftId !== null && draftThread !== null && draftThread.promotedTo == null) {
+      const store = useComposerDraftStore.getState();
+      const targetProject =
+        readProjects().find(
+          (candidate) =>
+            candidate.environmentId === projectRef.environmentId &&
+            candidate.id === projectRef.projectId,
+        ) ?? activeProject;
+      const logicalKey = deriveLogicalProjectKeyFromSettings(
+        targetProject as never,
+        selectProjectGroupingSettings(settings),
+      );
+      if (!composerDraftHasUserContent(store.getComposerDraft(draftId))) {
+        void handleNewThread(projectRef);
+        return;
+      }
+      store.setLogicalProjectDraftThreadId(logicalKey, projectRef, draftId);
+      seedDraftModelSelection(draftId, projectRef);
+      return;
+    }
+    if (!isServerThread || activeThread === undefined || activeThreadProjectId === undefined) {
+      void handleNewThread(projectRef);
+      return;
+    }
+    const targetCwd =
+      readProjects().find(
+        (candidate) =>
+          candidate.environmentId === projectRef.environmentId &&
+          candidate.id === projectRef.projectId,
+      )?.workspaceRoot ?? null;
+    const threadCwd = activeThread.worktreePath ?? activeProject?.workspaceRoot ?? null;
+    if (targetCwd !== null && threadCwd === targetCwd) {
+      void dispatchAdoptFolder({
+        environmentId: activeThreadEnvironmentId as never,
+        input: {
+          type: "thread.project.adopt-folder",
+          commandId: CommandId.make(randomUUID()),
+          threadId: activeThread.id,
+          projectId: projectRef.projectId,
+        } as never,
+      });
+      return;
+    }
+    void handleNewThread(projectRef);
+  };
+  const handleSelectHeaderProjectStable = useStableCallback(handleSelectHeaderProject);
   const projectGroupingSettings = selectProjectGroupingSettings(settings);
   const activeDraftLogicalProjectKey =
     !isServerThread && activeProject
@@ -3580,6 +3645,7 @@ export default function ChatView(props: ChatViewProps) {
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
+              onSelectHeaderProject={handleSelectHeaderProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}

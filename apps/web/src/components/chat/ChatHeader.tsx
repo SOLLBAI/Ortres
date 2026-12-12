@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  type ScopedProjectRef,
   type ScopedThreadRef,
   type ThreadId,
 } from "@ortres/contracts";
@@ -16,13 +17,33 @@ import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
+import { FolderPlusIcon } from "lucide-react";
+import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { useProjects } from "../../state/entities";
+import { useSortedProjectGroups } from "../CommandPaletteLookups";
+import { buildSidebarProjectPickerEntries } from "../../sidebarProjectGrouping";
+import { pickableProjectGroups } from "@ortres/client-runtime/state/project-grouping";
+import { scopeProjectRef, scopedProjectKey } from "@ortres/client-runtime/environment";
+import { openAddProjectDialog } from "../AddProjectDialog";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+  useComboboxFilter,
+} from "../ui/combobox";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
+import { InlineButton } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
@@ -59,6 +80,7 @@ interface ChatHeaderProps {
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
   onNewThreadInProject: () => void;
+  onSelectHeaderProject?: ((projectRef: ScopedProjectRef) => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
@@ -95,6 +117,7 @@ export const ChatHeader = memo(function ChatHeader({
   onOpenThread,
   rightPanelOpen,
   onNewThreadInProject,
+  onSelectHeaderProject,
   onOpenProjectSettings,
   onFindInThread,
 }: ChatHeaderProps) {
@@ -279,31 +302,39 @@ export const ChatHeader = memo(function ChatHeader({
         {activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={gt("New thread in {project}", { project: activeProjectName })}
-                      onClick={onNewThreadInProject}
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              {onSelectHeaderProject ? (
+                <HeaderProjectPicker
+                  activeProject={activeProject}
+                  activeProjectName={activeProjectName ?? ""}
+                  onSelect={onSelectHeaderProject}
+                />
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt("New thread in {project}", { project: activeProjectName })}
+                        onClick={onNewThreadInProject}
+                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      />
+                    }
+                  >
+                    <ProjectFavicon project={activeProject} className="size-3.5" />
+                    <MiddleTruncate
+                      data-slot="workspace-breadcrumb-text"
+                      value={activeProjectName ?? ""}
+                      showTitle={false}
+                      variant="cap-aligned"
                     />
-                  }
-                >
-                  <ProjectFavicon project={activeProject} className="size-3.5" />
-                  <MiddleTruncate
-                    data-slot="workspace-breadcrumb-text"
-                    value={activeProjectName ?? ""}
-                    showTitle={false}
-                    variant="cap-aligned"
-                  />
-                </TooltipTrigger>
-                <TooltipPopup side="top">
-                  <T>
-                    New thread in <Var>{activeProjectName}</Var>
-                  </T>
-                </TooltipPopup>
-              </Tooltip>
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">
+                    <T>
+                      New thread in <Var>{activeProjectName}</Var>
+                    </T>
+                  </TooltipPopup>
+                </Tooltip>
+              )}
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
@@ -431,3 +462,147 @@ export const ChatHeader = memo(function ChatHeader({
     </div>
   );
 });
+
+const ADD_PROJECT_VALUE = "add-project-header";
+
+interface HeaderProjectItem {
+  readonly value: string;
+  readonly label: string;
+}
+
+/**
+ * The header's project name as a picker: choosing a project moves a draft there, or starts a
+ * new thread in it for a thread that already has messages (see ChatView).
+ */
+function HeaderProjectPicker(props: {
+  activeProject: EnvironmentProject;
+  activeProjectName: string;
+  onSelect: (projectRef: ScopedProjectRef) => void;
+}) {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  usePrimaryEnvironmentId();
+  const environmentLabelById = useMemo(
+    () =>
+      new Map(
+        environments.map((environment) => [environment.environmentId, environment.label] as const),
+      ),
+    [environments],
+  );
+  const projectGroups = useSortedProjectGroups(environmentLabelById);
+  useProjects();
+  const activeProjectRef = scopeProjectRef(props.activeProject.environmentId, props.activeProject.id);
+  const activeProjectKey = scopedProjectKey(activeProjectRef);
+  const entries = useMemo(
+    () =>
+      buildSidebarProjectPickerEntries({
+        groups: pickableProjectGroups(projectGroups),
+        preferredProjectRef: activeProjectRef,
+      }),
+    [projectGroups, activeProjectKey],
+  );
+  const entryByKey = useMemo(
+    () => new Map(entries.map((entry) => [entry.group.projectKey, entry] as const)),
+    [entries],
+  );
+  const items = useMemo<ReadonlyArray<HeaderProjectItem>>(
+    () => [
+      ...entries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
+      { value: ADD_PROJECT_VALUE, label: gt("Add project") },
+    ],
+    [entries, gt],
+  );
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const filter = useComboboxFilter();
+  const filteredItems = useMemo(() => {
+    const search = query.trim();
+    return search.length === 0
+      ? items
+      : items.filter(
+          (item) =>
+            item.value !== ADD_PROJECT_VALUE &&
+            filter.contains(item, search, (candidate) => candidate.label),
+        );
+  }, [filter, items, query]);
+  const selectedItem =
+    items.find((item) => entryByKey.get(item.value)?.group.memberProjectRefs.some((ref) => scopedProjectKey(ref) === activeProjectKey)) ?? null;
+
+  return (
+    <Combobox
+      items={items}
+      filteredItems={filteredItems}
+      autoHighlight
+      itemToStringLabel={(item: HeaderProjectItem) => item.label}
+      isItemEqualToValue={(a: HeaderProjectItem, b: HeaderProjectItem) => a.value === b.value}
+      open={open}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        setQuery("");
+      }}
+      value={selectedItem}
+      onValueChange={(item: HeaderProjectItem | null) => {
+        if (!item) return;
+        setOpen(false);
+        if (item.value === ADD_PROJECT_VALUE) {
+          openAddProjectDialog();
+          return;
+        }
+        const entry = entryByKey.get(item.value);
+        if (!entry) return;
+        const targetRef = scopeProjectRef(entry.targetProject.environmentId, entry.targetProject.id);
+        if (scopedProjectKey(targetRef) === activeProjectKey) return;
+        props.onSelect(targetRef);
+      }}
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <ComboboxTrigger
+              render={<InlineButton tone="picker" />}
+              aria-label={gt("Change project")}
+              data-header-project-trigger=""
+              className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            />
+          }
+        >
+          <ProjectFavicon project={props.activeProject} className="size-3.5" />
+          <MiddleTruncate
+            data-slot="workspace-breadcrumb-text"
+            value={props.activeProjectName}
+            showTitle={false}
+            variant="cap-aligned"
+          />
+          <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
+        </TooltipTrigger>
+        <TooltipPopup side="top">{gt("Change project")}</TooltipPopup>
+      </Tooltip>
+      <ComboboxPopup align="start" className="w-64 overflow-hidden">
+        <ComboboxSearchInput
+          aria-label={gt("Search projects")}
+          placeholder={gt("Search projects...")}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <ComboboxEmpty>
+          <T>No matching projects.</T>
+        </ComboboxEmpty>
+        <ComboboxList>
+          {(item: HeaderProjectItem) => {
+            const entry = entryByKey.get(item.value);
+            return (
+              <ComboboxItem key={item.value} hideIndicator value={item}>
+                {item.value === ADD_PROJECT_VALUE ? (
+                  <FolderPlusIcon className="size-4 shrink-0" />
+                ) : entry ? (
+                  <ProjectFavicon project={entry.group} className="size-4 shrink-0" />
+                ) : null}
+                <span className="min-w-0 flex-1 truncate text-sm">{item.label}</span>
+              </ComboboxItem>
+            );
+          }}
+        </ComboboxList>
+      </ComboboxPopup>
+    </Combobox>
+  );
+}
