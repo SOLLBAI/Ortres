@@ -5,6 +5,7 @@ import {
   type TeamWorkspaceClaimRequestResult,
   type TeamWorkspaceGetInput,
   type TeamWorkspaceMessagesWindow,
+  type TeamWorkspaceListTeamsResult,
   type TeamWorkspaceMoveTeamInput,
   type TeamWorkspaceMoveTeamResult,
   type TeamWorkspaceReleaseRequestInput,
@@ -21,7 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { moveTeamBetweenDocuments } from "./teamMove.ts";
+import { moveTeamBetweenDocuments, teamSummaries } from "./teamMove.ts";
 
 type TeamWorkspaceRow = {
   state_json: string;
@@ -261,6 +262,7 @@ export class TeamWorkspaceService extends Context.Service<
     readonly moveTeam: (
       input: TeamWorkspaceMoveTeamInput,
     ) => Effect.Effect<TeamWorkspaceMoveTeamResult, TeamWorkspaceError>;
+    readonly listTeams: () => Effect.Effect<TeamWorkspaceListTeamsResult, TeamWorkspaceError>;
   }
 >()("ortres/team/TeamWorkspaceService") {}
 
@@ -511,6 +513,22 @@ export const layer = Layer.effect(
         );
     });
 
-    return { get, save, claimRequest, releaseRequest, moveTeam };
+    const listTeams = Effect.fn("TeamWorkspaceService.listTeams")(function* () {
+      const rows = yield* sql<{ project_id: string; state_json: string }>`
+        SELECT project_id, state_json FROM agent_team_workspaces
+      `.pipe(
+        Effect.mapError((cause) =>
+          TeamWorkspaceError.make({ message: "The teams could not be listed.", cause }),
+        ),
+      );
+      return {
+        teams: rows.flatMap((row) => {
+          const doc = parseDocument(row.state_json);
+          return doc === null ? [] : teamSummaries(doc, row.project_id as ProjectId);
+        }),
+      };
+    });
+
+    return { get, save, claimRequest, releaseRequest, moveTeam, listTeams };
   }),
 );

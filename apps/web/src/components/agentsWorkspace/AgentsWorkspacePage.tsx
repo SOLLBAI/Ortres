@@ -24,6 +24,9 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
+
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { lastUsedProjectKeySchema } from "~/hooks/useHandleNewThread";
@@ -614,6 +617,54 @@ function AgentsWorkspaceLayout({
     });
   };
 
+  /** Teams of the other projects, listed under this project's so none of them seems lost. */
+  const listTeams = useAtomCommand(serverEnvironment.listTeamWorkspaceTeams, {
+    reportFailure: false,
+  });
+  const listTeamsRef = useRef(listTeams);
+  useEffect(() => {
+    listTeamsRef.current = listTeams;
+  });
+  const [allTeams, setAllTeams] = useState<
+    ReadonlyArray<{
+      readonly projectId: string;
+      readonly groupId: string;
+      readonly name: string;
+      readonly color?: string | undefined;
+      readonly avatar?: string | undefined;
+      readonly memberCount: number;
+    }>
+  >([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads other projects' team lists from the server, which this project's workspace does not hold
+  useEffect(() => {
+    let cancelled = false;
+    void listTeamsRef
+      .current({ environmentId: project.environmentId as never, input: {} })
+      .then((result) => {
+        if (cancelled || result._tag !== "Success") return;
+        // Read again for each project shown, so a team that just moved shows where it went.
+        setAllTeams(result.value.teams.filter((team) => team.projectId !== project.id));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.environmentId, project.id]);
+  const otherProjectTeams = useMemo(
+    () =>
+      allTeams.flatMap((team) => {
+        if (team.projectId === project.id) return [];
+        const choice = projectChoices.find(
+          (entry) =>
+            entry.project.id === team.projectId &&
+            entry.project.environmentId === project.environmentId,
+        );
+        return choice === undefined
+          ? []
+          : [{ ...team, projectKey: choice.key, projectTitle: choice.title }];
+      }),
+    [allTeams, project.environmentId, project.id, projectChoices],
+  );
+
   /**
    * Picking another project in a team's chat moves the team there: same members, chats and
    * tasks, working in the new folder. Outside a team, or across environments, it only switches.
@@ -807,6 +858,8 @@ function AgentsWorkspaceLayout({
         >
           <AgentsConversationList
             rows={rows}
+            otherProjectTeams={otherProjectTeams}
+            onOpenOtherProjectTeam={(team) => onSelectProject(team.projectKey, team.groupId)}
             selectedKey={selectedKey}
             onSelect={selectRow}
             onNewAgent={() => openCreate("type=agent")}
