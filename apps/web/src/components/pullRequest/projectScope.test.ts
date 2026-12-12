@@ -2,6 +2,8 @@ import type { EnvironmentId, ProjectId } from "@ortres/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  CLEARED_PULL_REQUEST_LIST_FILTERS,
+  pullRequestListPreferences,
   readPullRequestListPreferences,
   writePullRequestListPreferences,
 } from "./pullRequestListPreferences";
@@ -90,5 +92,37 @@ describe("remembered project", () => {
     expect(resolveProjectScopeSelection({ current, remembered })).toEqual(current);
     expect(resolveProjectScopeSelection({ current: null, remembered })).toEqual(remembered);
     expect(resolveProjectScopeSelection({ current: null, remembered: null })).toBeNull();
+  });
+});
+
+describe("clear filters", () => {
+  it("drops a persisted filter that matches nothing so the full list is one click away", () => {
+    const storage = memoryStorage();
+    writePullRequestListPreferences(
+      {
+        involvement: "authored",
+        state: "closed",
+        environmentId,
+        projectId: projectId("project-1"),
+        host: "github.com",
+        q: "login",
+        draft: "only",
+        review: "approved",
+        checks: "failing",
+        author: "octocat",
+        labels: ["bug"],
+        sort: "newest",
+      },
+      storage,
+    );
+
+    const cleared = pullRequestListPreferences({
+      ...readPullRequestListPreferences(storage),
+      ...CLEARED_PULL_REQUEST_LIST_FILTERS,
+    });
+    writePullRequestListPreferences(cleared, storage);
+
+    const preferences = readPullRequestListPreferences(storage);
+    expect(preferences).toEqual({ involvement: "all", state: "open", sort: "newest" });
   });
 });

@@ -57,6 +57,7 @@ import {
   sameMergedPullRequestList,
 } from "./pullRequestList.logic";
 import {
+  CLEARED_PULL_REQUEST_LIST_FILTERS,
   pullRequestListPreferences,
   type PullRequestListPreferencePatch,
   writePullRequestListPreferences,
@@ -66,10 +67,13 @@ import { PULL_REQUEST_SAVED_VIEWS, pullRequestSavedViewPatch } from "./pullReque
 import { environmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel";
 import {
+  CHECKS_OPTIONS,
+  DRAFT_OPTIONS,
   PullRequestFiltersMenu,
   PullRequestSearchInput,
   pullRequestHostLabel,
   pullRequestProjectKey,
+  REVIEW_OPTIONS,
   type PullRequestFilterOption,
 } from "./PullRequestListFilters";
 import { ProjectScopeSelect } from "./ProjectScopeSelect";
@@ -324,6 +328,7 @@ export function PullRequestsPage() {
     writePullRequestListPreferences(currentPreferences);
     updateSearch(patch);
   };
+  const clearListFilters = () => updateListScope(CLEARED_PULL_REQUEST_LIST_FILTERS);
 
   const projectScopeOptions: ReadonlyArray<ProjectScopeOption> = projects.map((project) => ({
     environmentId: project.environmentId,
@@ -1361,6 +1366,54 @@ export function PullRequestsPage() {
         variant={repositoryAccess === null ? "toolbar" : "inline"}
       />
     );
+  const hostEntries = hosts.length > 0 ? hosts : expectedHosts;
+  const locallyFilteredToNothing =
+    shownCount === 0 &&
+    typedQuery.length === 0 &&
+    querySettled &&
+    !showingCarried &&
+    !listQuery.isPending &&
+    answered !== null &&
+    answered.entries.length > 0;
+  const activeFilterLabels = (() => {
+    const labels: string[] = [];
+    const stateOption = resolveFilterOptions(STATE_TABS, resolve).find(
+      (option) => option.value === search.state,
+    );
+    if (search.state !== "open" && stateOption) labels.push(stateOption.label);
+    const involvementOption = resolveFilterOptions(INVOLVEMENT_TABS, resolve).find(
+      (option) => option.value === search.involvement,
+    );
+    if (search.involvement !== "all" && involvementOption) labels.push(involvementOption.label);
+    if (hostScope !== undefined && !staleHostScope) {
+      const hostEntry = hostEntries.find(
+        (entry) => entry.host.toLowerCase() === hostScope.toLowerCase(),
+      );
+      labels.push(hostEntry ? pullRequestHostLabel(hostEntries, hostEntry) : hostScope);
+    }
+    if (scopedEnvironmentId !== null && capableEnvironments.length > 1) {
+      labels.push(environmentLabels.get(scopedEnvironmentId) ?? scopedEnvironmentId);
+    }
+    if (scopedProject !== undefined) labels.push(scopedProject.title);
+    const draftOption = resolveFilterOptions(DRAFT_OPTIONS, resolve).find(
+      (option) => option.value === menuFilters.draft,
+    );
+    if (draftOption) labels.push(draftOption.label);
+    const reviewOption = resolveFilterOptions(REVIEW_OPTIONS, resolve).find(
+      (option) => option.value === menuFilters.review,
+    );
+    if (reviewOption) labels.push(reviewOption.label);
+    const checksOption = resolveFilterOptions(CHECKS_OPTIONS, resolve).find(
+      (option) => option.value === menuFilters.checks,
+    );
+    if (checksOption) labels.push(checksOption.label);
+    if (menuFilters.author) labels.push(gt("Author: {author}", { author: menuFilters.author }));
+    const selectedLabels = (menuFilters.labels ?? []).flatMap((group) => group);
+    if (selectedLabels.length > 0) {
+      labels.push(gt("Labels: {labels}", { labels: selectedLabels.join(", ") }));
+    }
+    return labels;
+  })();
   const listBody = (
     <>
       {stableList.pendingCount > 0 ? (
@@ -1400,11 +1453,15 @@ export function PullRequestsPage() {
             search.state !== "open" ||
             search.involvement !== "all" ||
             scopedProjectId !== undefined ||
+            (scopedEnvironmentId !== null && capableEnvironments.length > 1) ||
             (hostScope !== undefined && !staleHostScope)
           }
+          activeFilters={activeFilterLabels}
+          locallyFiltered={locallyFilteredToNothing}
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
           canLoadMore={listData?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
+          onClearFilters={clearListFilters}
           onClearQuery={() => updateListScope({ q: undefined })}
           onLoadMore={loadMore}
           repositoryAccess={repositoryAccess}
@@ -1461,7 +1518,6 @@ export function PullRequestsPage() {
       ) : null}
     </>
   );
-  const hostEntries = hosts.length > 0 ? hosts : expectedHosts;
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: "", label: gt("All", { $context: "all hosts" }), Icon: Plug2Icon },
     ...hostEntries.map((entry) => {
