@@ -56,11 +56,12 @@ const OUT_OF_CAPACITY =
 // How long to wait before each continue while the provider is out of capacity.
 const CAPACITY_WAITS_MS = [20_000, 45_000, 90_000];
 
-// Provider wording for a request refused before it reached the model: a gateway, proxy or WAF in
-// front of the provider blocked it (TokenRouter answers 403 from its load balancer). The same
-// network gets the same answer at once, so continuing, compacting or a new session cannot help.
+// Wording for a request that never reached the model: a gateway, proxy or WAF in front of the
+// provider refused it (TokenRouter answers 403 from its load balancer), or the network broke the
+// connection (a TLS interceptor's self-signed certificate, a reset, a timeout). The same network
+// fails the same way at once, so continuing, compacting or a new session cannot help.
 const ACCESS_BLOCKED =
-  /blocked by a (?:gateway|proxy|firewall)|\b403\b|\bforbidden\b|access denied|request (?:was )?blocked/i;
+  /blocked by a (?:gateway|proxy|firewall)|\b403\b|\bforbidden\b|access denied|request (?:was )?blocked|self[ -]signed certificate|certificate (?:has expired|is not trusted)|unable to (?:get|verify) (?:local issuer|the first) certificate|\bECONNRESET\b|\bECONNREFUSED\b|\bETIMEDOUT\b|\bENOTFOUND\b|socket hang up/i;
 
 /** Whether something in front of the provider refused the request, not the model or session. */
 export function providerAccessBlocked(failure: RunFailure | undefined): boolean {

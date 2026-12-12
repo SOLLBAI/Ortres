@@ -620,6 +620,23 @@ describe("a member whose provider refused the request at its gateway", () => {
     ).toMatchObject({ kind: "switch" });
   });
 
+  it("treats a broken connection the same way", () => {
+    const tls = {
+      class: "provider_error",
+      message: "Internal error: self signed certificate in certificate chain",
+      code: "-32603",
+    };
+    expect(
+      recoveryStep({
+        group: team,
+        agent: worker,
+        request: { lastFailure: failureKey(tls) },
+        status: "failed",
+        failure: tls,
+      }),
+    ).toMatchObject({ kind: "switch", instanceId: "codex" });
+  });
+
   it("waits and tries again when the team has no backup left, then gives up", () => {
     const noBackups: WorkspaceGroup = { ...team, backupModels: [] };
     const step = (attempt: number) =>
