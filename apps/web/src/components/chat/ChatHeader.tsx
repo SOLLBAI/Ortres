@@ -17,7 +17,6 @@ import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -316,7 +315,7 @@ export const ChatHeader = memo(function ChatHeader({
                         type="button"
                         aria-label={gt("New thread in {project}", { project: activeProjectName })}
                         onClick={onNewThreadInProject}
-                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="min-w-0 max-w-full"
                       />
                     }
                   >
@@ -482,49 +481,34 @@ function HeaderProjectPicker(props: {
   const gt = useGT();
   const { environments } = useEnvironments();
   usePrimaryEnvironmentId();
-  const environmentLabelById = useMemo(
-    () =>
-      new Map(
-        environments.map((environment) => [environment.environmentId, environment.label] as const),
-      ),
-    [environments],
+  const environmentLabelById = new Map(
+    environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectGroups = useSortedProjectGroups(environmentLabelById);
   useProjects();
   const activeProjectRef = scopeProjectRef(props.activeProject.environmentId, props.activeProject.id);
   const activeProjectKey = scopedProjectKey(activeProjectRef);
-  const entries = useMemo(
-    () =>
-      buildSidebarProjectPickerEntries({
-        groups: pickableProjectGroups(projectGroups),
-        preferredProjectRef: activeProjectRef,
-      }),
-    [projectGroups, activeProjectKey],
-  );
-  const entryByKey = useMemo(
-    () => new Map(entries.map((entry) => [entry.group.projectKey, entry] as const)),
-    [entries],
-  );
-  const items = useMemo<ReadonlyArray<HeaderProjectItem>>(
-    () => [
-      ...entries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
-      { value: ADD_PROJECT_VALUE, label: gt("Add project") },
-    ],
-    [entries, gt],
-  );
+  const entries = buildSidebarProjectPickerEntries({
+    groups: pickableProjectGroups(projectGroups),
+    preferredProjectRef: activeProjectRef,
+  });
+  const entryByKey = new Map(entries.map((entry) => [entry.group.projectKey, entry] as const));
+  const items: ReadonlyArray<HeaderProjectItem> = [
+    ...entries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
+    { value: ADD_PROJECT_VALUE, label: gt("Add project") },
+  ];
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const filter = useComboboxFilter();
-  const filteredItems = useMemo(() => {
-    const search = query.trim();
-    return search.length === 0
+  const search = query.trim();
+  const filteredItems =
+    search.length === 0
       ? items
       : items.filter(
           (item) =>
             item.value !== ADD_PROJECT_VALUE &&
             filter.contains(item, search, (candidate) => candidate.label),
         );
-  }, [filter, items, query]);
   const selectedItem =
     items.find((item) => entryByKey.get(item.value)?.group.memberProjectRefs.some((ref) => scopedProjectKey(ref) === activeProjectKey)) ?? null;
 
@@ -562,7 +546,7 @@ function HeaderProjectPicker(props: {
               render={<InlineButton tone="picker" />}
               aria-label={gt("Change project")}
               data-header-project-trigger=""
-              className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="min-w-0 max-w-full"
             />
           }
         >

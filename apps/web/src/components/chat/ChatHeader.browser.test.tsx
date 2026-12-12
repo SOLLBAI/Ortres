@@ -138,7 +138,7 @@ it.each(["blur", "Enter"] as const)(
 
 it("opens a project picker from the header project name and reports the choice", async () => {
   const selected: Array<unknown> = [];
-  await using screen = await render(headerWithProject((ref) => selected.push(ref)));
+  await using _screen = await render(headerWithProject((ref) => selected.push(ref)));
   const trigger = document.querySelector<HTMLElement>("[data-header-project-trigger]");
   if (!trigger) throw new Error("The header project picker did not render.");
   await userEvent.click(page.elementLocator(trigger));
