@@ -4084,10 +4084,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ],
+      "c": [" ", "no computador que abriu esta página"],
       "i": 2,
       "t": "span"
     }
@@ -4099,10 +4096,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ],
+      "c": [" ", "· quem executar recebe este acesso"],
       "i": 2,
       "t": "span"
     }
@@ -7777,8 +7771,8 @@
   "404ee0e0134b60ae": "Pesquisando “{query}” em todos os hosts",
   "8b04f78f836b6c11": "Nada com estes filtros",
   "928f3b907784507e": "Nenhum pull request",
-  "f5e4353e11349c2b": "The hosts returned pull requests, but none match these filters.",
-  "d3a1addedf3a7c28": "Showing: {filters}.",
+  "f5e4353e11349c2b": "Os hosts retornaram pull requests, mas nenhuma corresponde a estes filtros.",
+  "d3a1addedf3a7c28": "Mostrando: {filters}.",
   "5485a3ad8bfad1bd": "Amplie o filtro de estado, envolvimento ou projeto para ver mais.",
   "cfb42e1669fd3a50": "Os pull requests de todos os projetos deste workspace aparecem aqui.",
   "ce407f97b7f5ea71": "Carregar mais pull requests",
@@ -7796,8 +7790,8 @@
   ],
   "335f16c766b675f9": "Os hosts foram pesquisados. Tente menos palavras ou pesquise por número, autor ou branch.",
   "3e2e4940c7332c07": "Limpar pesquisa",
-  "10c9cd900554e24d": "Show all pull requests",
-  "3fe9728594a7340c": "Clear filters",
+  "10c9cd900554e24d": "Mostrar todos os pull requests",
+  "3fe9728594a7340c": "Limpar filtros",
   "d4d9c45940115f92": "Todos",
   "75126f06bdfcb493": "Só rascunhos",
   "154a81ff56965d6b": "Ocultar rascunhos",
@@ -7945,8 +7939,8 @@
   "f6d18335a8487ec9": "Falha ao copiar o link {term, select, mr {do merge request} cr {da solicitação de alteração} other {do pull request}} para a área de transferência.",
   "cde5898c2d720e4d": "Pesquise pull requests ou label:bug",
   "0e7bc29c7ba8e55d": "Selecione um pull request primeiro",
-  "7ab68ee1676f85e3": "Author: {author}",
-  "305e6170cf2b7bda": "Labels: {labels}",
+  "7ab68ee1676f85e3": "Autor: {author}",
+  "305e6170cf2b7bda": "Rótulos: {labels}",
   "e853db3f751bf5e4": "Carregando os pull requests…",
   "f63127d25379701e": "Atualize seus servidores Ortres para navegar por pull requests.",
   "97a0009c0d4302b2": "{error} Mostrando os últimos pull requests carregados.",
@@ -8439,10 +8433,10 @@
   "409280abf7d4ff6f": "A remoção falhou.",
   "5be8978f95fdb188": "Could not remove MCP server",
   "3b77efbddf60b8f9": "Could not update MCP server",
-  "95c18cea60c79dd9": "Loading skillsâ€¦",
+  "8a98398878132403": "Carregando habilidades…",
   "8503260cc1b44179": "Nenhuma habilidade instalada",
   "b4ed7de9e8243186": "Habilidades que você importa ao vivo na biblioteca do aplicativo e estão vinculadas ao Claude Code.",
-  "d2834b39b0146e79": "Loading MCP serversâ€¦",
+  "1180e8a410e6d090": "Carregando servidores MCP…",
   "435daf322b376ba6": "Nenhum servidor MCP instalado",
   "d38eaea30b84ee20": "Instale servidores MCP do Marketplace ou adicione-os ao mcp.json na biblioteca de aplicativos; eles alcançam os agentes Claude Code, Codex, Cursor, OpenCode, Muse e ACP.",
   "5182485eb27a548a": "Biblioteca de aplicativos · compartilhada",

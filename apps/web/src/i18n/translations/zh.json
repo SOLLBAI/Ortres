@@ -4088,10 +4088,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "位于打开此页面的计算机上"
-      ],
+      "c": [" ", "位于打开此页面的计算机上"],
       "i": 2,
       "t": "span"
     }
@@ -4103,10 +4100,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· 运行它的任何人都会获得此访问权限"
-      ],
+      "c": [" ", "· 运行它的任何人都会获得此访问权限"],
       "i": 2,
       "t": "span"
     }
@@ -7790,8 +7784,8 @@
   "404ee0e0134b60ae": "正在所有托管平台上搜索“{query}”",
   "8b04f78f836b6c11": "这些筛选条件下没有结果",
   "928f3b907784507e": "没有 PR",
-  "f5e4353e11349c2b": "The hosts returned pull requests, but none match these filters.",
-  "d3a1addedf3a7c28": "Showing: {filters}.",
+  "f5e4353e11349c2b": "主机返回了拉取请求，但没有一个符合这些筛选条件。",
+  "d3a1addedf3a7c28": "正在显示：{filters}。",
   "5485a3ad8bfad1bd": "放宽状态、参与方式或项目筛选以查看更多。",
   "cfb42e1669fd3a50": "此工作区中所有项目的 pull request 都会显示在这里。",
   "ce407f97b7f5ea71": "加载更多 PR",
@@ -7809,8 +7803,8 @@
   ],
   "335f16c766b675f9": "已在各托管平台上搜索过。请尝试更少的关键词，或按编号、作者、分支搜索。",
   "3e2e4940c7332c07": "清除搜索",
-  "10c9cd900554e24d": "Show all pull requests",
-  "3fe9728594a7340c": "Clear filters",
+  "10c9cd900554e24d": "显示所有拉取请求",
+  "3fe9728594a7340c": "清除筛选",
   "d4d9c45940115f92": "全部",
   "75126f06bdfcb493": "仅草稿",
   "154a81ff56965d6b": "隐藏草稿",
@@ -7959,8 +7953,8 @@
   "f6d18335a8487ec9": "无法将 {term, select, mr {merge request} cr {change request} other {pull request}} 链接复制到剪贴板。",
   "cde5898c2d720e4d": "搜索 PR，或 label:bug",
   "0e7bc29c7ba8e55d": "请先选择一个 pull request",
-  "7ab68ee1676f85e3": "Author: {author}",
-  "305e6170cf2b7bda": "Labels: {labels}",
+  "7ab68ee1676f85e3": "作者：{author}",
+  "305e6170cf2b7bda": "标签：{labels}",
   "e853db3f751bf5e4": "正在加载 PR…",
   "f63127d25379701e": "更新您的 Ortres 服务器以浏览拉取请求。",
   "97a0009c0d4302b2": "{error} 以下是上次加载的 pull request。",
@@ -8454,10 +8448,10 @@
   "409280abf7d4ff6f": "删除失败。",
   "5be8978f95fdb188": "Could not remove MCP server",
   "3b77efbddf60b8f9": "Could not update MCP server",
-  "95c18cea60c79dd9": "Loading skillsâ€¦",
+  "8a98398878132403": "加载技能...",
   "8503260cc1b44179": "没有安装技能",
   "b4ed7de9e8243186": "您在应用程序库中实时导入的技能并链接到克劳德代码中。",
-  "d2834b39b0146e79": "Loading MCP serversâ€¦",
+  "1180e8a410e6d090": "正在加载 MCP 服务器...",
   "435daf322b376ba6": "未安装 MCP 服务器",
   "d38eaea30b84ee20": "从 Marketplace 安装 MCP 服务器或将它们添加到应用程序库中的 mcp.json 中；他们到达 Claude Code、Codex、Cursor、OpenCode、Muse 和 ACP 代理。",
   "5182485eb27a548a": "共享·应用程序库",
