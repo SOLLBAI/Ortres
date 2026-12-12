@@ -51,6 +51,16 @@ export interface ConversationRow {
   readonly sessions?: ReadonlyArray<TeamSession>;
 }
 
+export interface OtherProjectTeam {
+  readonly projectKey: string;
+  readonly projectTitle: string;
+  readonly groupId: string;
+  readonly name: string;
+  readonly color?: string | undefined;
+  readonly avatar?: string | undefined;
+  readonly memberCount: number;
+}
+
 export interface DeletedConversationRow extends ConversationRow {
   readonly deletedAt: string;
 }
@@ -87,6 +97,8 @@ export function AgentsConversationList({
   onDissolveTeam,
   onRemoveFromTeam,
   readOnly = false,
+  otherProjectTeams = [],
+  onOpenOtherProjectTeam,
 }: {
   rows: ReadonlyArray<ConversationRow>;
   selectedKey: string | null;
@@ -108,6 +120,9 @@ export function AgentsConversationList({
   onDissolveTeam?: ((row: ConversationRow) => void) | undefined;
   onRemoveFromTeam?: ((agentId: string) => void) | undefined;
   readOnly?: boolean;
+  /** Teams that live in other projects; opening one switches to its project. */
+  otherProjectTeams?: ReadonlyArray<OtherProjectTeam>;
+  onOpenOtherProjectTeam?: ((team: OtherProjectTeam) => void) | undefined;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
@@ -480,6 +495,42 @@ export function AgentsConversationList({
               </Fragment>
             );
           })
+        )}
+        {otherProjectTeams.length === 0 || onOpenOtherProjectTeam === undefined ? null : (
+          <div className="mt-3" data-other-project-teams>
+            <div className="px-2 pb-1 text-4xs font-medium uppercase tracking-widest text-muted-foreground">
+              <T>Other projects</T>
+            </div>
+            {otherProjectTeams.map((team) => (
+              <button
+                key={`${team.projectKey}:${team.groupId}`}
+                type="button"
+                className="mb-0.5 flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-accent/60"
+                onClick={() => onOpenOtherProjectTeam(team)}
+              >
+                <AgentAvatar
+                  name={team.name}
+                  color={team.color ?? "#64748b"}
+                  avatar={team.avatar}
+                  square
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-medium text-foreground">
+                    {team.name}
+                  </span>
+                  <span className="block truncate text-3xs text-muted-foreground">
+                    {gt(
+                      "{project} · {count, plural, one {{count} member} other {{count} members}}",
+                      {
+                        project: team.projectTitle,
+                        count: team.memberCount,
+                      },
+                    )}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>
         )}
       </div>
       {deletedRows.length === 0 ? null : (

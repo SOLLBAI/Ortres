@@ -138,3 +138,22 @@ export const TeamWorkspaceMoveTeamResult = Schema.Struct({
   reason: Schema.optional(Schema.Literals(["missing-team", "team-running"])),
 });
 export type TeamWorkspaceMoveTeamResult = typeof TeamWorkspaceMoveTeamResult.Type;
+
+/** One team in any project's workspace, so the Agents sidebar can list every project's teams. */
+export const TeamWorkspaceTeamSummary = Schema.Struct({
+  projectId: ProjectId,
+  groupId: Schema.String,
+  name: Schema.String,
+  color: Schema.optional(Schema.String),
+  avatar: Schema.optional(Schema.String),
+  memberCount: Schema.Number,
+});
+export type TeamWorkspaceTeamSummary = typeof TeamWorkspaceTeamSummary.Type;
+
+export const TeamWorkspaceListTeamsInput = Schema.Struct({});
+export type TeamWorkspaceListTeamsInput = typeof TeamWorkspaceListTeamsInput.Type;
+
+export const TeamWorkspaceListTeamsResult = Schema.Struct({
+  teams: Schema.Array(TeamWorkspaceTeamSummary),
+});
+export type TeamWorkspaceListTeamsResult = typeof TeamWorkspaceListTeamsResult.Type;
