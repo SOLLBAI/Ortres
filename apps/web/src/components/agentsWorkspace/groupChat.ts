@@ -932,7 +932,7 @@ export function teamStatusLines(
   return [
     free.length === 0
       ? "Free now: nobody."
-      : `Free now: ${free.map((name) => `@${name}`).join(", ")}. Give each free member its next task (team_handoff, or team_queue_add with \`to\`), or say why it should wait.`,
+      : `Free now: ${free.map((name) => `@${name}`).join(", ")}. If there is work worth handing out, give a free member its next task (team_handoff, or team_queue_add with \`to\`). A member left free is fine when nothing needs it.`,
     failed.length === 0
       ? ""
       : `Their last run stopped on an error (they are free again and can take work): ${failed.join("; ")}.`,
@@ -2632,6 +2632,11 @@ function teamRules(input: {
           "- If you handed work to the wrong member, or the same work to two, end the extra runs with team_cancel and a one-sentence reason; those members are free from your next turn.",
         ]
       : []),
+    `- ${
+      input.isDeputy
+        ? "Hand work out only when it is worth it: small or single tasks (reading the project, answering, a short look, a change to a few files) you do yourself; split work across members only when it is large and its parts can run at the same time. Never bring members in just to keep them busy."
+        : "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better."
+    }`,
     "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
     "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
   ].join("\n");
