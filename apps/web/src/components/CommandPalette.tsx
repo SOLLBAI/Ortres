@@ -1525,6 +1525,52 @@ function OpenCommandPaletteDialog(props: {
     if (firstOption) startNewProject(firstOption.environmentId, null);
   };
 
+  // The new-thread picker can start in a folder that is not a project yet. It uses the
+  // same folder picker and add-then-open-thread path as the sidebar's New project, and
+  // stays open on cancel so the project choice is still there.
+  const addProjectAction: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:add-project",
+    searchTerms: [
+      "add project",
+      "open",
+      "folder",
+      "directory",
+      "browse",
+      "ssh",
+      "remote",
+      "machine",
+    ],
+    title: gt("Add project"),
+    icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      openAddProjectDialog();
+    },
+  };
+  const newThreadAddProjectAction: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:new-thread-add-project",
+    searchTerms: ["add project", "folder", "directory", "browse", "new project"],
+    title: gt("Add project from folder…"),
+    icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+    keepOpen: true,
+    run: async () => {
+      if (defaultAddProjectEnvironmentId === null) return;
+      const result = await openProjectFolder({ environmentId: defaultAddProjectEnvironmentId });
+      if (result.kind === "added") {
+        setOpen(false);
+        return;
+      }
+      if (result.kind === "fallback") await startAddProjectBrowse(defaultAddProjectEnvironmentId);
+    },
+  };
+  const newThreadProjectItems =
+    projectThreadItems.length === 0
+      ? [addProjectAction]
+      : defaultAddProjectEnvironmentId === null
+        ? projectThreadItems
+        : [...projectThreadItems, newThreadAddProjectAction];
+
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 
   if (projects.length > 0) {
@@ -1567,7 +1613,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt("New thread in..."),
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-      groups: [{ value: NEW_THREAD_IN_GROUP, label: gt("Projects"), items: projectThreadItems }],
+      groups: [{ value: NEW_THREAD_IN_GROUP, label: gt("Projects"), items: newThreadProjectItems }],
     });
 
     if (activeProjectTitle && contextualProjectRef !== null && agentProfiles.length > 0) {
@@ -1901,25 +1947,6 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const addProjectAction: CommandPaletteActionItem = {
-    kind: "action",
-    value: "action:add-project",
-    searchTerms: [
-      "add project",
-      "open",
-      "folder",
-      "directory",
-      "browse",
-      "ssh",
-      "remote",
-      "machine",
-    ],
-    title: gt("Add project"),
-    icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      openAddProjectDialog();
-    },
-  };
   const cloneProjectAction: CommandPaletteActionItem = {
     kind: "action",
     value: "action:clone-project",
@@ -2300,7 +2327,7 @@ function OpenCommandPaletteDialog(props: {
                 value: NEW_THREAD_IN_GROUP,
                 label: gt("Projects"),
                 // Every project archived and no "No project" home leaves only adding one.
-                items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                items: newThreadProjectItems,
               },
             ]
           : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
@@ -2369,7 +2396,8 @@ function OpenCommandPaletteDialog(props: {
           (item): item is CommandPaletteActionItem =>
             item.kind === "action" &&
             item.value !== NEW_THREAD_NO_PROJECT_VALUE &&
-            item.value !== addProjectAction.value,
+            item.value !== addProjectAction.value &&
+            item.value !== newThreadAddProjectAction.value,
         ),
       ).map((item) => [item.value, item] as const),
     );
