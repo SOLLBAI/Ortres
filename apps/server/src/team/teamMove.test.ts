@@ -19,9 +19,10 @@ const source = () => ({
       threadId: "thread-a",
       sessionRosterKey: "k",
       keptWorktree: { path: "C:/a/wt", finished: true },
+      worktree: "C:/a/wt",
     },
     { id: "member", groupId: "team", status: "failed" },
-    { id: "solo", groupId: null, status: "idle" },
+    { id: "solo", groupId: null, status: "idle", worktree: "C:/solo/wt" },
   ],
   edges: [
     { id: "e1", source: "manager", target: "member" },
@@ -91,6 +92,12 @@ describe("moveTeamBetweenDocuments", () => {
     expect(manager.threadId).toBeUndefined();
     expect(manager.sessionRosterKey).toBeUndefined();
     expect(manager.keptWorktree).toBeUndefined();
+    expect(manager.worktree).toBe("");
+    // An agent outside the team keeps its own checkout.
+    const solo = (result.from.agents as ReadonlyArray<Record<string, unknown>>).find(
+      (agent) => agent.id === "solo",
+    )!;
+    expect(solo.worktree).toBe("C:/solo/wt");
     expect(manager.pastSessions).toEqual([
       { threadId: "thread-a", task: "Worked in the previous project", endedAt: now },
     ]);

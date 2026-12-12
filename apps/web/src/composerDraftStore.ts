@@ -1760,7 +1760,9 @@ function createDraftThreadState(
       : (options.branch ?? null);
   const nextStartFromOrigin =
     options?.startFromOrigin === undefined
-      ? (existingThread?.startFromOrigin ?? false)
+      ? projectChanged && nextWorktreePath === null
+        ? false
+        : (existingThread?.startFromOrigin ?? false)
       : options.startFromOrigin;
   const environmentSelection =
     options?.environmentSelection ?? existingThread?.environmentSelection;
@@ -1791,7 +1793,12 @@ function createDraftThreadState(
     branch: nextBranch,
     worktreePath: nextWorktreePath,
     envMode:
-      options?.envMode ?? (nextWorktreePath ? "worktree" : (existingThread?.envMode ?? "local")),
+      options?.envMode ??
+      (nextWorktreePath
+        ? "worktree"
+        : projectChanged
+          ? "local"
+          : (existingThread?.envMode ?? "local")),
     startFromOrigin: nextStartFromOrigin,
     ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
     ...(!projectChanged && existingThread?.worktreeRepositories !== undefined
@@ -3087,7 +3094,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : (options.branch ?? null);
             const nextStartFromOrigin =
               options.startFromOrigin === undefined
-                ? existing.startFromOrigin
+                ? projectChanged && nextWorktreePath === null
+                  ? false
+                  : existing.startFromOrigin
                 : options.startFromOrigin;
             const environmentSelection =
               options.environmentSelection ??
@@ -3132,7 +3141,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               branch: nextBranch,
               worktreePath: nextWorktreePath,
               envMode:
-                options.envMode ?? (nextWorktreePath ? "worktree" : (existing.envMode ?? "local")),
+                options.envMode ??
+                (nextWorktreePath
+                  ? "worktree"
+                  : projectChanged
+                    ? "local"
+                    : (existing.envMode ?? "local")),
               startFromOrigin: nextStartFromOrigin,
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               ...(worktreeRepositories ? { worktreeRepositories } : {}),

@@ -925,6 +925,52 @@ describe("composerDraftStore project draft thread mapping", () => {
     expect(store.getComposerDraft(draftId)?.prompt).toBe("keep this prompt");
   });
 
+  it("drops the old project's checkout when the draft's project changes", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, {
+      threadId,
+      branch: "feature/old-project",
+      worktreePath: "/checkouts/project-a/.t3/worktrees/feature-old",
+      envMode: "worktree",
+      startFromOrigin: true,
+    });
+    store.setPrompt(draftId, "keep this prompt");
+
+    store.setProjectDraftThreadId(otherProjectRef, draftId, { threadId });
+
+    expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
+      environmentId: TEST_ENVIRONMENT_ID,
+      projectId: otherProjectId,
+      // The new project starts in its own main checkout, not project A's worktree.
+      branch: null,
+      worktreePath: null,
+      envMode: "local",
+      startFromOrigin: false,
+      threadId,
+    });
+    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt).toBe(
+      "keep this prompt",
+    );
+  });
+
+  it("keeps a project's checkout when the draft is retargeted within that project", () => {
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId, {
+      threadId,
+      branch: "feature/keep",
+      worktreePath: "/checkouts/project-a/.t3/worktrees/feature-keep",
+      envMode: "worktree",
+    });
+
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+
+    expect(useComposerDraftStore.getState().getDraftThread(draftId)).toMatchObject({
+      branch: "feature/keep",
+      worktreePath: "/checkouts/project-a/.t3/worktrees/feature-keep",
+      envMode: "worktree",
+    });
+  });
+
   it("rotates a failed bootstrap thread id without losing its draft", () => {
     const store = useComposerDraftStore.getState();
     const retryThreadId = ThreadId.make("thread-retry");
@@ -1205,7 +1251,7 @@ describe("composerDraftStore project draft thread mapping", () => {
     });
   });
 
-  it("clears branch and worktree but keeps env mode when remapping a draft to another environment", () => {
+  it("returns a remapped draft to the new project's main checkout", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, {
       threadId,
@@ -1224,8 +1270,8 @@ describe("composerDraftStore project draft thread mapping", () => {
       projectId,
       branch: null,
       worktreePath: null,
-      envMode: "worktree",
-      startFromOrigin: true,
+      envMode: "local",
+      startFromOrigin: false,
     });
   });
 

@@ -32,12 +32,16 @@ function movedAgent(agent: Item, now: string): Item {
     sessionRosterKey: _rosterKey,
     keptWorktree: _keptWorktree,
     worktreeRemoved: _worktreeRemoved,
+    worktree: _worktree,
     ...rest
   } = agent;
   const past = Array.isArray(agent.pastSessions) ? agent.pastSessions : [];
   const busy = agent.status === "running" || agent.status === "planning";
   return {
     ...rest,
+    // Its configured checkout pointed at the old project's folder; the next session
+    // starts in the new project's default checkout instead.
+    worktree: "",
     ...(busy ? { status: "idle", progress: 0, currentTask: "" } : {}),
     ...(typeof threadId === "string"
       ? {
