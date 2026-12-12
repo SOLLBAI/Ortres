@@ -438,7 +438,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
     <>
       <SettingsSection id="skills" title={gt("Skills")}>
         {scanning ? (
-          <ScanningRow label={gt("Loading skillsâ€¦")} />
+          <ScanningRow label={gt("Loading skills…")} />
         ) : result === null ? null : result.skills.length === 0 ? (
           <EmptyLibrary
             icon={<PuzzleIcon aria-hidden className="size-4" />}
@@ -482,7 +482,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
 
       <SettingsSection id="mcp" title={gt("MCP servers")}>
         {scanning ? (
-          <ScanningRow label={gt("Loading MCP serversâ€¦")} />
+          <ScanningRow label={gt("Loading MCP servers…")} />
         ) : result === null ? null : result.mcpServers.length === 0 ? (
           <EmptyLibrary
             icon={<ServerIcon aria-hidden className="size-4" />}

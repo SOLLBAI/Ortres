@@ -4087,10 +4087,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "on the computer that opened this page"
-      ]
+      "c": [" ", "on the computer that opened this page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4102,10 +4099,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· whoever runs it gets this access"
-      ]
+      "c": [" ", "· whoever runs it gets this access"]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -8441,10 +8435,10 @@
   "409280abf7d4ff6f": "The removal failed.",
   "5be8978f95fdb188": "Could not remove MCP server",
   "3b77efbddf60b8f9": "Could not update MCP server",
-  "95c18cea60c79dd9": "Loading skillsâ€¦",
+  "8a98398878132403": "Loading skills…",
   "8503260cc1b44179": "No skills installed",
   "b4ed7de9e8243186": "Skills you import live in the app library and are linked into Claude Code.",
-  "d2834b39b0146e79": "Loading MCP serversâ€¦",
+  "1180e8a410e6d090": "Loading MCP servers…",
   "435daf322b376ba6": "No MCP servers installed",
   "d38eaea30b84ee20": "Install MCP servers from the Marketplace or add them to mcp.json in the app library; they reach Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agents.",
   "5182485eb27a548a": "Shared · app library",

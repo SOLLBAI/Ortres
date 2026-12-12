@@ -4085,10 +4085,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ],
+      "c": [" ", "en el ordenador que abrió esta página"],
       "i": 2,
       "t": "span"
     }
@@ -4100,10 +4097,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ],
+      "c": [" ", "· quien lo ejecute obtiene este acceso"],
       "i": 2,
       "t": "span"
     }
@@ -8434,10 +8428,10 @@
   "409280abf7d4ff6f": "La eliminación falló.",
   "5be8978f95fdb188": "Could not remove MCP server",
   "3b77efbddf60b8f9": "Could not update MCP server",
-  "95c18cea60c79dd9": "Loading skillsâ€¦",
+  "8a98398878132403": "Loading skills…",
   "8503260cc1b44179": "No hay habilidades instaladas",
   "b4ed7de9e8243186": "Las habilidades que importas están activas en la biblioteca de la aplicación y están vinculadas a Claude Code.",
-  "d2834b39b0146e79": "Loading MCP serversâ€¦",
+  "1180e8a410e6d090": "Loading MCP servers…",
   "435daf322b376ba6": "No hay servidores MCP instalados",
   "d38eaea30b84ee20": "Instale servidores MCP desde Marketplace o agréguelos a mcp.json en la biblioteca de aplicaciones; llegan a los agentes Claude Code, Codex, Cursor, OpenCode, Muse y ACP.",
   "5182485eb27a548a": "Compartido · biblioteca de aplicaciones",

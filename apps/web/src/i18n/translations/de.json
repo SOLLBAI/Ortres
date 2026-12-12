@@ -4086,10 +4086,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "auf dem Computer, der diese Seite geöffnet hat"
-      ],
+      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
       "i": 2,
       "t": "span"
     }
@@ -4101,10 +4098,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· wer es ausführt, erhält diesen Zugriff"
-      ],
+      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
       "i": 2,
       "t": "span"
     }
@@ -8433,10 +8427,10 @@
   "409280abf7d4ff6f": "Das Entfernen ist fehlgeschlagen.",
   "5be8978f95fdb188": "Could not remove MCP server",
   "3b77efbddf60b8f9": "Could not update MCP server",
-  "95c18cea60c79dd9": "Loading skillsâ€¦",
+  "8a98398878132403": "Loading skills…",
   "8503260cc1b44179": "Keine Fähigkeiten installiert",
   "b4ed7de9e8243186": "Fertigkeiten, die Sie live in die App-Bibliothek importieren und in Claude Code verlinken.",
-  "d2834b39b0146e79": "Loading MCP serversâ€¦",
+  "1180e8a410e6d090": "Loading MCP servers…",
   "435daf322b376ba6": "Keine MCP-Server installiert",
   "d38eaea30b84ee20": "Installieren Sie MCP-Server vom Marketplace oder fügen Sie sie zu mcp.json in der App-Bibliothek hinzu; Sie erreichen Claude Code-, Codex-, Cursor-, OpenCode-, Muse- und ACP-Agenten.",
   "5182485eb27a548a": "Gemeinsam genutzte App-Bibliothek",
