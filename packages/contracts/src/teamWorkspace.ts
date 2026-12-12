@@ -120,3 +120,21 @@ export class TeamWorkspaceError extends Schema.TaggedError<TeamWorkspaceError>()
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+/**
+ * Moves one team, its members, chats and tasks to another project's workspace. The team keeps
+ * going; its members start fresh sessions in the new project's folder on their next turn.
+ */
+export const TeamWorkspaceMoveTeamInput = Schema.Struct({
+  fromProjectId: ProjectId,
+  toProjectId: ProjectId,
+  groupId: Schema.String,
+});
+export type TeamWorkspaceMoveTeamInput = typeof TeamWorkspaceMoveTeamInput.Type;
+
+export const TeamWorkspaceMoveTeamResult = Schema.Struct({
+  moved: Schema.Boolean,
+  /** Why nothing moved: the team is not in the source project, or a member is still running. */
+  reason: Schema.optional(Schema.Literals(["missing-team", "team-running"])),
+});
+export type TeamWorkspaceMoveTeamResult = typeof TeamWorkspaceMoveTeamResult.Type;

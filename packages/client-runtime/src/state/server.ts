@@ -2268,6 +2268,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:team-workspace:release-request",
       tag: WS_METHODS.teamWorkspaceReleaseRequest,
     }),
+    moveTeamWorkspaceTeam: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:team-workspace:move-team",
+      tag: WS_METHODS.teamWorkspaceMoveTeam,
+    }),
     setScheduledTaskEnabled: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:set-enabled",
       tag: WS_METHODS.scheduledTasksSetEnabled,

@@ -2485,6 +2485,11 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
             Effect.andThen(teamWorkspaces.releaseRequest(input)),
           ),
+        [WS_METHODS.teamWorkspaceMoveTeam]: (input) =>
+          Effect.annotateCurrentSpan({
+            "team.project_id": input.fromProjectId,
+            "team.to_project_id": input.toProjectId,
+          }).pipe(Effect.andThen(teamWorkspaces.moveTeam(input))),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>

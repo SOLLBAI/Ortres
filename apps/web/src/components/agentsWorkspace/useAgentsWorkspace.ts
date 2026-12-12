@@ -400,6 +400,9 @@ export function useAgentsWorkspace(input: {
     serverEnvironment.releaseTeamWorkspaceRequest,
     { reportFailure: false },
   );
+  const moveTeamWorkspaceTeam = useAtomCommand(serverEnvironment.moveTeamWorkspaceTeam, {
+    reportFailure: false,
+  });
   /** This tab's id for request leases; a reload counts as a new client. */
   const reactId = useId();
   const clientId = useRef(`client-${reactId}`);
@@ -2828,8 +2831,36 @@ export function useAgentsWorkspace(input: {
     [input.environmentId, input.projectId],
   );
 
+  /**
+   * Moves a team to another project's workspace: it keeps its members, chats and tasks, and
+   * its members start fresh sessions in that project's folder. Saves first so nothing is lost.
+   */
+  const moveTeamToProject = useCallback(
+    async (groupId: string, toProjectId: string): Promise<"moved" | "team-running" | "failed"> => {
+      const saved = await saveNow();
+      if (!saved.ok) return "failed";
+      const result = await moveTeamWorkspaceTeam({
+        environmentId: input.environmentId as never,
+        input: {
+          fromProjectId: input.projectId as never,
+          toProjectId: toProjectId as never,
+          groupId,
+        },
+      });
+      if (result._tag !== "Success") return "failed";
+      if (!result.value.moved) {
+        return result.value.reason === "team-running" ? "team-running" : "failed";
+      }
+      // The server copy now has the team's tombstones; merging it drops the team here too.
+      await refreshFromServer();
+      return "moved";
+    },
+    [input.environmentId, input.projectId, moveTeamWorkspaceTeam, refreshFromServer, saveNow],
+  );
+
   return {
     state,
+    moveTeamToProject,
     /** The browser copy has loaded; before that `state` is an empty placeholder. */
     localReady: initialLoad !== null,
     /** A manager wake is scheduled, so the team runtime must stay mounted. */
