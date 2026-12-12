@@ -1,4 +1,4 @@
-/* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, react/memo-dependencies, shadcn/no-restyle -- The orchestration workspace derives conversations from live orchestration state. */
+/* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, shadcn/no-restyle -- The orchestration workspace derives conversations from live orchestration state. */
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
@@ -432,6 +432,7 @@ function AgentsWorkspaceLayout({
         groupId: candidate.groupId,
       }));
     return [...groupRows, ...agentRows];
+    // oxlint-disable-next-line react/memo-dependencies -- derives rows from the workspace state maps
   }, [
     gt,
     providerOptions,
@@ -466,6 +467,7 @@ function AgentsWorkspaceLayout({
             : { lastMessageAt: message.at, lastMessageRole: message.role }),
         };
       });
+    // oxlint-disable-next-line react/memo-dependencies -- reads the live message map, which this list derives from
   }, [gt, state.agents, state.groups, state.messages, state.tasks]);
 
   const selectedKey = conversation === null ? null : `${conversation.kind}:${conversation.id}`;
@@ -552,6 +554,7 @@ function AgentsWorkspaceLayout({
                 ?.models ?? [],
             locked: !canChangeAgentModel(viewedSession, state.tasks, state.groupRequests),
           },
+    // oxlint-disable-next-line react/memo-dependencies -- the viewed session already carries its provider instance
     [providerOptions, state.tasks, viewedSession],
   );
 
@@ -633,6 +636,8 @@ function AgentsWorkspaceLayout({
       onSelectProject(target.key);
       return;
     }
+    // Adding a folder that is already this team's project changes nothing.
+    if (target.project.id === project.id) return;
     const confirmed = await (requestConfirmDialog(
       gt(
         'Move "{team}" to {project}? It keeps its members, chats and tasks; members start new sessions in {path} on their next turn.',

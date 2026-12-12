@@ -12,9 +12,19 @@ const scopes = vi.hoisted(() => ({
   denied: undefined as string | undefined,
   sourceControl: undefined as unknown,
 }));
+const addProjectResult = vi.hoisted(() => ({
+  current: { added: false } as { added: boolean; [key: string]: unknown },
+}));
 const setup = (deniedScope?: string, sourceControl?: unknown) => {
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
+  addProjectResult.current = {
+    added: true,
+    environmentId: "local",
+    projectId: "project-added",
+    title: "added",
+    workspaceRoot: "/workspace/added",
+  };
 };
 const githubAvailable = {
   versionControlSystems: [],
@@ -66,6 +76,10 @@ vi.mock("../hooks/useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => undefined,
 }));
 vi.mock("../hooks/useOpenPanelPullRequestUrl", () => ({ useOpenPanelPullRequestUrl: () => null }));
+vi.mock("../hooks/useAddProjectAtPath", async (original) => ({
+  ...(await original<typeof import("../hooks/useAddProjectAtPath")>()),
+  useAddProjectAtPath: () => async () => addProjectResult.current,
+}));
 vi.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBootstraps: () => [] }));
 vi.mock("../state/use-atom-command", () => ({
   // The add-project destination step starts a clone and follows its project id.
@@ -165,6 +179,36 @@ describe.each(["repository", "folder", "destination"] as const)("add-project %s"
       await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
     }
   });
+});
+
+it("keeps the add-project palette open when the project could not be added", async () => {
+  setup();
+  addProjectResult.current = { added: false };
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await page.getByRole("combobox").fill("/workspace/not-added");
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(page.getByRole("combobox")).toBeInTheDocument();
+});
+
+it("closes the add-project palette after the project is added", async () => {
+  setup();
+  addProjectResult.current = {
+    added: true,
+    environmentId: "local",
+    projectId: "project-new",
+    title: "not-added",
+    workspaceRoot: "/workspace/not-added",
+  };
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  await page.getByRole("combobox").fill("/workspace/not-added");
+  await userEvent.keyboard("{Enter}");
+
+  await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
 });
 
 it.each([

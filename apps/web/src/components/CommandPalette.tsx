@@ -946,7 +946,6 @@ function OpenCommandPaletteDialog(props: {
           ),
         )
       : null;
-    // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
     const now = new Date().toISOString();
     const openableThreads = threads.filter(
       (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
@@ -2393,7 +2392,8 @@ function OpenCommandPaletteDialog(props: {
   });
 
   const handleAddProjectForEnvironment = async (input: AddProjectAtPathInput) => {
-    if (await addProjectAtPath(input)) setOpen(false);
+    const result = await addProjectAtPath(input);
+    if (result.added) setOpen(false);
   };
 
   const handleAddProject = async (rawCwd: string) => {
@@ -2617,7 +2617,6 @@ function OpenCommandPaletteDialog(props: {
       input: {
         projectId: newProjectId(),
         title: inferProjectTitleFromPath(destinationPath),
-        // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
         createdAt: new Date().toISOString(),
         remoteUrl: addProjectCloneFlow.remoteUrl,
         destinationPath,
