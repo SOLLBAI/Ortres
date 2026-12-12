@@ -595,3 +595,59 @@ describe("a member run the app or its process cut short", () => {
     expect(state.messages.team).toHaveLength(1);
   });
 });
+
+describe("a member whose provider refused the request at its gateway", () => {
+  const blocked = {
+    class: "provider_error",
+    message:
+      "Internal error: Forbidden: request was blocked by a gateway or proxy. You may not have permission to access this resource",
+    code: "-32603",
+  };
+
+  it("moves straight to a backup model instead of continuing or compacting", () => {
+    expect(
+      recoveryStep({ group: team, agent: worker, request: {}, status: "failed", failure: blocked }),
+    ).toMatchObject({ kind: "switch", instanceId: "codex", model: "gpt-5" });
+    // Even when the same block came back: it is the network, not a session grown too long.
+    expect(
+      recoveryStep({
+        group: team,
+        agent: worker,
+        request: { lastFailure: failureKey(blocked) },
+        status: "failed",
+        failure: blocked,
+      }),
+    ).toMatchObject({ kind: "switch" });
+  });
+
+  it("treats a broken connection the same way", () => {
+    const tls = {
+      class: "provider_error",
+      message: "Internal error: self signed certificate in certificate chain",
+      code: "-32603",
+    };
+    expect(
+      recoveryStep({
+        group: team,
+        agent: worker,
+        request: { lastFailure: failureKey(tls) },
+        status: "failed",
+        failure: tls,
+      }),
+    ).toMatchObject({ kind: "switch", instanceId: "codex" });
+  });
+
+  it("waits and tries again when the team has no backup left, then gives up", () => {
+    const noBackups: WorkspaceGroup = { ...team, backupModels: [] };
+    const step = (attempt: number) =>
+      recoveryStep({
+        group: noBackups,
+        agent: worker,
+        request: { attempt },
+        status: "failed",
+        failure: blocked,
+      });
+    expect(step(0)).toEqual({ kind: "continue", waitMs: 20_000 });
+    expect(step(99)).toBeNull();
+  });
+});
