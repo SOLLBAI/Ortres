@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { PullRequestListEmptyState } from "./PullRequestListEmptyState";
@@ -48,5 +49,29 @@ describe("pull request list empty state", () => {
     const text = screen.container.textContent ?? "";
     expect(text).toContain("Nothing under these filters");
     expect(text).not.toContain("Repository access required");
+  });
+
+  it("names the active filters and clears them in one click", async () => {
+    const onClearFilters = vi.fn();
+    await using screen = await render(
+      empty({ activeFilters: ["Closed", "Mine", "Nexus"], onClearFilters }),
+    );
+
+    expect(screen.container.textContent ?? "").toContain("Showing: Closed · Mine · Nexus");
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+
+    expect(onClearFilters).toHaveBeenCalledTimes(1);
+  });
+
+  it("says the host rows were filtered out and offers to show all", async () => {
+    const onClearFilters = vi.fn();
+    await using screen = await render(empty({ locallyFiltered: true, onClearFilters }));
+
+    expect(screen.container.textContent ?? "").toContain(
+      "The hosts returned pull requests, but none match these filters.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Show all pull requests" }));
+
+    expect(onClearFilters).toHaveBeenCalledTimes(1);
   });
 });

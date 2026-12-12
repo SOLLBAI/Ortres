@@ -159,7 +159,7 @@ export const pullRequestProjectKey = (project: {
   readonly environmentId: EnvironmentId;
 }) => JSON.stringify([project.environmentId, project.id]);
 
-const DRAFT_OPTIONS = [
+export const DRAFT_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
     label: msg("All", { $context: "pull request filter" }),
@@ -169,7 +169,7 @@ const DRAFT_OPTIONS = [
   { value: "hide", label: msg("Hide drafts"), Icon: EyeOffIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<string>>;
 
-const REVIEW_OPTIONS = [
+export const REVIEW_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
     label: msg("All", { $context: "pull request filter" }),
@@ -185,7 +185,7 @@ const REVIEW_OPTIONS = [
   { value: "none", label: msg("No reviews"), Icon: CircleSlashIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<string>>;
 
-const CHECKS_OPTIONS = [
+export const CHECKS_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
     label: msg("All", { $context: "pull request filter" }),

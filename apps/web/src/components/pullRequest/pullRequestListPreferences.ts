@@ -43,6 +43,24 @@ const DEFAULT_PULL_REQUEST_LIST_PREFERENCES = {
   state: "open",
 } as const satisfies PullRequestListPreferences;
 
+/**
+ * The patch that drops every list filter, including a remembered project, host and search, so a
+ * persisted filter that matches nothing can always get back to the full list.
+ */
+export const CLEARED_PULL_REQUEST_LIST_FILTERS = {
+  involvement: "all",
+  state: "open",
+  environmentId: undefined,
+  projectId: undefined,
+  host: undefined,
+  q: undefined,
+  draft: undefined,
+  review: undefined,
+  checks: undefined,
+  author: undefined,
+  labels: undefined,
+} as const satisfies PullRequestListPreferencePatch;
+
 const BoundedPreference = Schema.String.check(Schema.isMaxLength(200));
 export const PullRequestListPreferencesSchema = Schema.Struct({
   involvement: PullRequestInvolvement,

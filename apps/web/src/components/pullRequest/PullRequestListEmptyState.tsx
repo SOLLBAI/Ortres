@@ -1,7 +1,7 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { splitsSurrogatePair } from "@ortres/shared/assistantCitations";
 import { T, useGT, Var } from "gt-react";
-import { PlusIcon, SearchIcon } from "lucide-react";
+import { FilterXIcon, PlusIcon, SearchIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { openAddProjectDialog } from "../AddProjectDialog";
@@ -57,7 +57,10 @@ export function PullRequestListEmptyState({
   canLoadMore,
   loadingMore,
   refreshing,
+  activeFilters = [],
+  locallyFiltered = false,
   onClearQuery,
+  onClearFilters,
   onLoadMore,
   onRefresh,
   repositoryAccess,
@@ -70,7 +73,12 @@ export function PullRequestListEmptyState({
   canLoadMore: boolean;
   loadingMore: boolean;
   refreshing: boolean;
+  /** The filters that are currently narrowing the list, in reading order. */
+  activeFilters?: ReadonlyArray<string>;
+  /** The host returned pull requests, but every one was dropped by a filter. */
+  locallyFiltered?: boolean;
   onClearQuery: () => void;
+  onClearFilters?: () => void;
   onLoadMore: () => void;
   onRefresh: () => void;
   repositoryAccess?: PullRequestRepositoryAccess | null;
@@ -180,12 +188,22 @@ export function PullRequestListEmptyState({
           {filtered ? gt("Nothing under these filters") : gt("No pull requests")}
         </EmptyTitle>
         <EmptyDescription>
-          {filtered
-            ? gt("Widen the state, involvement or project filter to see more.")
-            : gt("Pull requests from every project in this workspace appear here.")}
+          {locallyFiltered
+            ? gt("The hosts returned pull requests, but none match these filters.")
+            : filtered && activeFilters.length > 0
+              ? gt("Showing: {filters}.", { filters: activeFilters.join(" · ") })
+              : filtered
+                ? gt("Widen the state, involvement or project filter to see more.")
+                : gt("Pull requests from every project in this workspace appear here.")}
         </EmptyDescription>
       </EmptyHeader>
       <div className="flex flex-wrap justify-center gap-2">
+        {filtered && onClearFilters ? (
+          <Button size="sm" onClick={onClearFilters}>
+            <FilterXIcon className="size-3.5" />
+            {locallyFiltered ? <T>Show all pull requests</T> : <T>Clear filters</T>}
+          </Button>
+        ) : null}
         {canLoadMore ? (
           <Button size="sm" variant="outline" disabled={loadingMore} onClick={onLoadMore}>
             {loadingMore ? gt("Loading...") : gt("Load more pull requests")}
