@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { moveTeamBetweenDocuments, teamSummaries } from "./teamMove.ts";
+import { moveTeamBetweenDocuments } from "./teamMove.ts";
 
 const now = "2026-12-12T05:00:00.000Z";
 
@@ -132,24 +132,5 @@ describe("moveTeamBetweenDocuments", () => {
         now,
       }),
     ).toEqual({ failure: "missing-team" });
-  });
-});
-
-describe("teamSummaries", () => {
-  it("lists a project's live teams with their member counts", () => {
-    const doc = {
-      groups: [
-        { id: "a", name: "Alpha", color: "#f00" },
-        { id: "b", name: "Gone", deletedAt: now },
-      ],
-      agents: [
-        { id: "1", groupId: "a" },
-        { id: "2", groupId: "a" },
-        { id: "3", groupId: "b" },
-      ],
-    };
-    expect(teamSummaries(doc, "project-a")).toEqual([
-      { projectId: "project-a", groupId: "a", name: "Alpha", color: "#f00", memberCount: 2 },
-    ]);
   });
 });

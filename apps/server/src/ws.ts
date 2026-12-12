@@ -2490,7 +2490,6 @@ export const layerWsRpc = (
             "team.project_id": input.fromProjectId,
             "team.to_project_id": input.toProjectId,
           }).pipe(Effect.andThen(teamWorkspaces.moveTeam(input))),
-        [WS_METHODS.teamWorkspaceListTeams]: (_input) => teamWorkspaces.listTeams(),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>
