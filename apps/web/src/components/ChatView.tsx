@@ -1252,10 +1252,18 @@ export default function ChatView(props: ChatViewProps) {
    * thread starts there.
    */
   const handleSelectHeaderProject = (projectRef: ScopedProjectRef) => {
-    if (activeProjectRef !== null && scopedProjectKey(projectRef) === scopedProjectKey(activeProjectRef)) {
+    if (
+      activeProjectRef !== null &&
+      scopedProjectKey(projectRef) === scopedProjectKey(activeProjectRef)
+    ) {
       return;
     }
-    if (!isServerThread && draftId !== null && draftThread !== null && draftThread.promotedTo == null) {
+    if (
+      !isServerThread &&
+      draftId !== null &&
+      draftThread !== null &&
+      draftThread.promotedTo == null
+    ) {
       const store = useComposerDraftStore.getState();
       const targetProject =
         readProjects().find(

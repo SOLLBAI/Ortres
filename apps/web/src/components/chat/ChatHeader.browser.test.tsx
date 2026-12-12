@@ -63,10 +63,7 @@ function makeProject(id: string, title: string, workspaceRoot: string) {
 function headerWithProject(onSelect: (ref: unknown) => void) {
   const active = makeProject("project-alpha", "alpha", "/workspace/alpha");
   headerProjectGroups.value = buildSidebarProjectSnapshots({
-    projects: [
-      active,
-      makeProject("project-beta", "beta", "/workspace/beta"),
-    ] as never,
+    projects: [active, makeProject("project-beta", "beta", "/workspace/beta")] as never,
     settings: { sidebarProjectGroupingMode: "repository", sidebarProjectGroupingOverrides: {} },
     primaryEnvironmentId: EnvironmentId.make("environment"),
     resolveEnvironmentLabel: () => null,

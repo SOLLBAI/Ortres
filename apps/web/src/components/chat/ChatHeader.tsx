@@ -315,7 +315,7 @@ export const ChatHeader = memo(function ChatHeader({
                         type="button"
                         aria-label={gt("New thread in {project}", { project: activeProjectName })}
                         onClick={onNewThreadInProject}
-              className="min-w-0 max-w-full"
+                        className="min-w-0 max-w-full"
                       />
                     }
                   >
@@ -486,7 +486,10 @@ function HeaderProjectPicker(props: {
   );
   const projectGroups = useSortedProjectGroups(environmentLabelById);
   useProjects();
-  const activeProjectRef = scopeProjectRef(props.activeProject.environmentId, props.activeProject.id);
+  const activeProjectRef = scopeProjectRef(
+    props.activeProject.environmentId,
+    props.activeProject.id,
+  );
   const activeProjectKey = scopedProjectKey(activeProjectRef);
   const entries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
@@ -510,7 +513,11 @@ function HeaderProjectPicker(props: {
             filter.contains(item, search, (candidate) => candidate.label),
         );
   const selectedItem =
-    items.find((item) => entryByKey.get(item.value)?.group.memberProjectRefs.some((ref) => scopedProjectKey(ref) === activeProjectKey)) ?? null;
+    items.find((item) =>
+      entryByKey
+        .get(item.value)
+        ?.group.memberProjectRefs.some((ref) => scopedProjectKey(ref) === activeProjectKey),
+    ) ?? null;
 
   return (
     <Combobox
@@ -534,7 +541,10 @@ function HeaderProjectPicker(props: {
         }
         const entry = entryByKey.get(item.value);
         if (!entry) return;
-        const targetRef = scopeProjectRef(entry.targetProject.environmentId, entry.targetProject.id);
+        const targetRef = scopeProjectRef(
+          entry.targetProject.environmentId,
+          entry.targetProject.id,
+        );
         if (scopedProjectKey(targetRef) === activeProjectKey) return;
         props.onSelect(targetRef);
       }}
