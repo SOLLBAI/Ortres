@@ -419,6 +419,57 @@ it.layer(layer)("TaskService parent links", (it) => {
     }),
   );
 
+  it.effect("the user cannot mark a parent with unfinished parts done", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const parent = yield* tasks.create({
+        id: TaskId.make("user-parent-unfinished"),
+        projectId,
+        title: "Parent with an unfinished part",
+      });
+      yield* tasks.create({
+        id: TaskId.make("user-parent-unfinished-part"),
+        projectId,
+        title: "Unfinished part",
+        parentTaskId: parent.task.id,
+      });
+
+      const error = yield* Effect.flip(
+        tasks.setStatus({
+          id: parent.task.id,
+          status: "done",
+          actor: { type: "user" },
+        }),
+      );
+      assert.instanceOf(error, TaskError);
+      assert.match(error.message, /Every part has to be done or cancelled first/);
+    }),
+  );
+
+  it.effect("the user cannot mark a confirmation-waiting task done by hand", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const waiting = yield* tasks.create({
+        id: TaskId.make("user-waiting-confirmation"),
+        projectId,
+        title: "Waiting for confirmation",
+        requiresConfirmation: true,
+      });
+
+      const error = yield* Effect.flip(
+        tasks.setStatus({
+          id: waiting.task.id,
+          status: "done",
+          actor: { type: "user" },
+        }),
+      );
+      assert.instanceOf(error, TaskError);
+      assert.match(error.message, /waiting for the user to confirm/);
+    }),
+  );
+
   it.effect("list pages by limit and cursor, caps the limit, and bounds updates per task", () =>
     Effect.gen(function* () {
       yield* runMigrations();
