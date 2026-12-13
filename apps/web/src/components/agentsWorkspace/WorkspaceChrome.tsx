@@ -91,11 +91,14 @@ export function StatusPill({
       <span className="size-1.5 rounded-full" style={{ backgroundColor: tone }} />
       {messages(AGENT_STATUS_LABELS[status])}
       {status === "attention" && failedCount > 0 ? (
-        <span className="opacity-80">
-          {gt("{count, plural, one {{count} failed} other {{count} failed}}", {
-            count: failedCount,
-          })}
-        </span>
+        <>
+          <span aria-hidden>{" · "}</span>
+          <span className="opacity-80">
+            {gt("{count, plural, one {{count} failed} other {{count} failed}}", {
+              count: failedCount,
+            })}
+          </span>
+        </>
       ) : null}
     </span>
   );

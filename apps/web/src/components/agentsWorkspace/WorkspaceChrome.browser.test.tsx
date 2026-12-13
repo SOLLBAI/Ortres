@@ -3,7 +3,16 @@ import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { SegmentedTabs } from "./WorkspaceChrome";
+import { SegmentedTabs, StatusPill } from "./WorkspaceChrome";
+
+it("shows a separator between the attention label and the failed count (#866)", async () => {
+  await using withCount = await render(<StatusPill status="attention" failedCount={2} />);
+  expect(withCount.container.textContent).toBe("Needs attention · 2 failed");
+
+  // The sidebar and Team Overview render the pill without a count: label only, no separator.
+  await using withoutCount = await render(<StatusPill status="attention" />);
+  expect(withoutCount.container.textContent).toBe("Needs attention");
+});
 
 it("shows full tab labels before badges when the tab group is squeezed", async () => {
   await using screen = await render(
