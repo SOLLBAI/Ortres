@@ -315,6 +315,32 @@ it("does not start a drag that would not change the status", async () => {
   expect(state.calls).toEqual([]);
 });
 
+it("does not accept a drop on the Blocked column, which needs a reason", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  const column = document.querySelector('[data-task-column="blocked"]');
+  const card = screen.getByRole("button", { name: /Draft/ }).element();
+  const dataTransfer = new DataTransfer();
+  await act(async () => {
+    card.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+    column?.dispatchEvent(
+      new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, t3code/no-frame-waits-in-browser-tests -- one macrotask lets React commit the drag state before drop
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    column?.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  });
+
+  expect(state.calls).toEqual([]);
+});
+
 it("translates the update kind in the edit dialog", async () => {
   setup([
     {

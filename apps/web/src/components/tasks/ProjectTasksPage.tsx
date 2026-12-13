@@ -745,6 +745,7 @@ function ProjectTasksContent({
 
   // Drag-and-drop moves reuse the same set-status command as the dialog, so
   // every server guard (failed agent-only, parts rollup, confirmation) applies.
+  // Blocked is not a drop target: it needs a reason, which only the dialog collects.
   const [draggedTaskId, setDraggedTaskId] = useState<Task["id"] | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<TaskStatus | null>(null);
   const dropOnStatus = async (target: TaskStatus) => {
@@ -848,7 +849,7 @@ function ProjectTasksContent({
                           ? "flex h-full w-72 flex-col rounded-lg outline outline-2 outline-[#5b8cff]/70"
                           : "flex h-full w-72 flex-col"
                       }
-                      {...boardColumnProps(column.status)}
+                      {...(column.status === "blocked" ? {} : boardColumnProps(column.status))}
                     >
                       <header className="mb-2 flex items-center gap-1.5 px-1">
                         <column.icon className="size-3.5" style={{ color: column.tone }} />
