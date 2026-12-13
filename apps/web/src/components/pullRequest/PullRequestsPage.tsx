@@ -36,6 +36,7 @@ import {
   pullRequestDiffStatKey,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
+  pullRequestListAwaitingAnswer,
   rankPullRequestMatches,
   pullRequestStatsRefreshBatches,
   pullRequestStatsRequestBatches,
@@ -687,6 +688,17 @@ export function PullRequestsPage() {
   const showingCarried = answered === null && carried !== null;
   const loadingMore = listQuery.isPending && listData !== null;
   const firstLoad = listQuery.isPending && listData === null;
+  // A kept answer paints immediately, but it cannot prove the list is empty: hold the skeleton
+  // until the current question has answered once.
+  const awaitingListAnswer = pullRequestListAwaitingAnswer({
+    isPending: listQuery.isPending,
+    answered: answered !== null,
+    fromSnapshot:
+      loaded !== null &&
+      loaded.source === null &&
+      loaded.scope === scopeKey &&
+      loaded.query === sentQuery,
+  });
 
   const pageAcceptance = useAcceptNextPage(
     answered,
@@ -1445,6 +1457,7 @@ export function PullRequestsPage() {
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
           hasProjects={!projectsKnown || projects.length > 0}
+          loading={awaitingListAnswer}
           refreshing={refreshing}
           onRefresh={() => void refreshFromHost()}
           query={typedQuery}
