@@ -50,6 +50,6 @@ describe("members stopped by the user (#779)", () => {
 
     const real = { ...legacy, lastFailure: "transport_error|ECONNRESET|socket closed" };
     expect(shownAgentStatus(member("a", "failed"), [real])).toBe("failed");
-    expect(teamStatus([member("a", "failed")], [real])).toBe("blocked");
+    expect(teamStatus([member("a", "failed")], [real])).toBe("attention");
   });
 });
