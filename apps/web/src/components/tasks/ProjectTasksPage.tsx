@@ -45,6 +45,7 @@ import { SidebarInset } from "../ui/sidebar";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { AgentAssigneePicker } from "./AgentAssigneePicker";
 import {
   canReopenTask,
   isClosedTaskStatus,
@@ -55,6 +56,7 @@ import {
   taskStatusChange,
   USER_SETTABLE_TASK_STATUSES,
 } from "./ProjectTasksPage.logic";
+import { type AssignableAgent, useProjectAssignableAgents } from "./useProjectAssignableAgents";
 
 const STATUS_DISPLAY = {
   todo: { label: msg("To do"), tone: "#7c9cff", icon: CircleDotIcon },
@@ -204,10 +206,12 @@ function TaskCard({
 }
 
 function CreateTaskDialog({
+  agents,
   busy,
   onClose,
   onCreate,
 }: {
+  agents: ReadonlyArray<AssignableAgent>;
   busy: boolean;
   onClose: () => void;
   onCreate: (input: {
@@ -236,7 +240,7 @@ function CreateTaskDialog({
             <T>Create task</T>
           </DialogTitle>
           <DialogDescription>
-            <T>Add work to the project task list and assign it to an agent label.</T>
+            <T>Add work to the project task list and assign it to one of its agents.</T>
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
@@ -280,11 +284,11 @@ function CreateTaskDialog({
                 ))}
               </SelectPopup>
             </Select>
-            <Input
-              aria-label={gt("Assigned agent")}
-              placeholder={gt("Assigned agent")}
+            <AgentAssigneePicker
+              agents={agents}
               value={agent}
-              onValueChange={setAgent}
+              onChange={setAgent}
+              ariaLabel={gt("Assigned agent")}
             />
             <Select
               value={status}
@@ -331,6 +335,7 @@ function CreateTaskDialog({
 
 function EditTaskDialog({
   task,
+  agents,
   busy,
   canOperate,
   onClose,
@@ -339,6 +344,7 @@ function EditTaskDialog({
   onDelete,
 }: {
   task: Task;
+  agents: ReadonlyArray<AssignableAgent>;
   busy: boolean;
   canOperate: boolean;
   onClose: () => void;
@@ -440,11 +446,11 @@ function EditTaskDialog({
               </SelectPopup>
             </Select>
           </div>
-          <Input
-            aria-label={gt("Assigned agent")}
-            placeholder={gt("Assigned agent")}
+          <AgentAssigneePicker
+            agents={agents}
             value={agent}
-            onValueChange={setAgent}
+            onChange={setAgent}
+            ariaLabel={gt("Assigned agent")}
           />
           <div>
             <p className="text-3xs uppercase tracking-wider text-muted-foreground">
@@ -603,6 +609,7 @@ function ProjectTasksContent({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const agents = useProjectAssignableAgents(project);
   const tasksQuery = useEnvironmentQuery(
     serverEnvironment.tasksLive({
       environmentId: project.environmentId as never,
@@ -888,6 +895,7 @@ function ProjectTasksContent({
         <EditTaskDialog
           key={editing.id}
           task={editing}
+          agents={agents}
           busy={busy}
           canOperate={canOperate}
           onClose={() => onEditingChange(null)}
@@ -899,6 +907,7 @@ function ProjectTasksContent({
 
       {createOpen ? (
         <CreateTaskDialog
+          agents={agents}
           busy={busy}
           onClose={() => onCreateOpenChange(false)}
           onCreate={(input) => void create(input)}
