@@ -75,7 +75,14 @@ describe("edit dialog save patch", () => {
 
 describe("edit dialog status", () => {
   it("offers a user only what TaskService accepts from a user", () => {
-    expect(USER_SETTABLE_TASK_STATUSES).toEqual(["todo", "blocked", "cancelled"]);
+    expect(USER_SETTABLE_TASK_STATUSES).toEqual([
+      "todo",
+      "in_progress",
+      "in_review",
+      "blocked",
+      "done",
+      "cancelled",
+    ]);
   });
 
   it("sends no status change when an agent-owned status was left alone", () => {

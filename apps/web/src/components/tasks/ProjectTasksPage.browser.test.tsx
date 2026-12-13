@@ -169,7 +169,13 @@ it("keeps the dialog open with the typed input when the save fails", async () =>
   await screen.getByText("Draft").click();
   const dialog = page.getByRole("dialog", { name: "Edit task" });
   await expect.element(dialog).toBeVisible();
-  await expect.element(dialog.getByRole("button", { name: "In review" })).not.toBeInTheDocument();
+  // The user may set every board status except the agent-only Failed.
+  await expect
+    .element(dialog.getByRole("button", { name: "In progress", exact: true }))
+    .toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "In review" })).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Failed" })).not.toBeInTheDocument();
 
   const title = dialog.getByRole("textbox", { name: "Task title" });
   await userEvent.clear(title);

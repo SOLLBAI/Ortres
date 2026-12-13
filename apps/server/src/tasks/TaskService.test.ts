@@ -303,16 +303,25 @@ it.layer(layer)("TaskService parent links", (it) => {
       yield* runMigrations();
       const tasks = yield* TaskService.TaskService;
 
-      const userInProgress = yield* Effect.flip(
+      const userFailed = yield* Effect.flip(
         tasks.create({
           projectId,
-          title: "A person cannot start work",
-          status: "in_progress",
+          title: "A person cannot mark work failed",
+          status: "failed",
           actor: { type: "user" },
         }),
       );
-      assert.instanceOf(userInProgress, TaskError);
-      assert.match(userInProgress.message, /Only the agent working the task/);
+      assert.instanceOf(userFailed, TaskError);
+      assert.match(userFailed.message, /Only the agent working the task/);
+
+      const userInProgress = yield* tasks.create({
+        projectId,
+        title: "Started by its person",
+        status: "in_progress",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(userInProgress.task.status, "in_progress");
+      assert.isDefined(userInProgress.task.startedAt);
 
       const blocked = yield* Effect.flip(
         tasks.create({
@@ -351,6 +360,58 @@ it.layer(layer)("TaskService parent links", (it) => {
         title: "Finished by its agent",
         status: "done",
         actor: { type: "agent" },
+      });
+      assert.strictEqual(done.task.status, "done");
+      assert.isDefined(done.task.completedAt);
+      assert.strictEqual(done.task.progress, 100);
+
+      const userDone = yield* tasks.create({
+        projectId,
+        title: "Finished by its person",
+        status: "done",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(userDone.task.status, "done");
+      assert.isDefined(userDone.task.completedAt);
+      assert.strictEqual(userDone.task.progress, 100);
+    }),
+  );
+
+  it.effect("the user moves a task between board columns by hand", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const created = yield* tasks.create({ projectId, title: "Move me by hand" });
+
+      const started = yield* tasks.setStatus({
+        id: created.task.id,
+        status: "in_progress",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(started.task.status, "in_progress");
+      assert.isDefined(started.task.startedAt);
+
+      const failed = yield* Effect.flip(
+        tasks.setStatus({
+          id: created.task.id,
+          status: "failed",
+          actor: { type: "user" },
+        }),
+      );
+      assert.instanceOf(failed, TaskError);
+      assert.match(failed.message, /Only the agent working the task/);
+
+      const reviewed = yield* tasks.setStatus({
+        id: created.task.id,
+        status: "in_review",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(reviewed.task.status, "in_review");
+
+      const done = yield* tasks.setStatus({
+        id: created.task.id,
+        status: "done",
+        actor: { type: "user" },
       });
       assert.strictEqual(done.task.status, "done");
       assert.isDefined(done.task.completedAt);
