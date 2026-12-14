@@ -14,6 +14,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
 import { readLocalApi } from "~/localApi";
+import { useQuietThreadShells } from "~/state/entities";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -47,7 +48,7 @@ export interface ConversationRow {
   readonly editable?: boolean;
   readonly lastMessageAt?: string;
   readonly lastMessageRole?: "user" | "agent" | "system";
-  /** Teams only: their agents' live sessions, shown in a box under the row. */
+  /** The live sessions of a team's agents, or of a lone agent, shown in a box under the row. */
   readonly sessions?: ReadonlyArray<TeamSession>;
 }
 
@@ -55,7 +56,7 @@ export interface DeletedConversationRow extends ConversationRow {
   readonly deletedAt: string;
 }
 
-type ConversationFilter = "all" | "unread";
+type ConversationFilter = "all" | "unread" | "needs-you";
 
 type RowMenuAction =
   | "open"
@@ -117,7 +118,10 @@ export function AgentsConversationList({
   );
   const rowRefs = useRef<Array<HTMLButtonElement | null>>([]);
   // Teams start expanded, like project folders in the chat sidebar; the row arrow folds one.
-  const [collapsedTeams, setCollapsedTeams] = useState<ReadonlySet<string>>(() => new Set());
+  // Rows whose sessions were toggled from their default: teams start open, agents start folded.
+  const [toggledSessions, setToggledSessions] = useState<ReadonlySet<string>>(() => new Set());
+  const sessionsHidden = (row: ConversationRow) =>
+    toggledSessions.has(row.key) === (row.kind === "group");
   const [now, setNow] = useState(() => Date.now());
   const [deletedOpen, setDeletedOpen] = useState(false);
 
@@ -140,9 +144,21 @@ export function AgentsConversationList({
     );
   };
 
+  const waitingThreadIds = new Set(
+    useQuietThreadShells()
+      .filter((shell) => shell.hasPendingApprovals || shell.hasPendingUserInput)
+      .map((shell) => String(shell.id)),
+  );
+  const needsYou = (row: ConversationRow) =>
+    row.sessions?.some(
+      (session) => session.threadId !== null && waitingThreadIds.has(session.threadId),
+    ) ?? false;
+  const needsYouCount = rows.filter(needsYou).length;
+
   const needle = query.trim().toLowerCase();
   const visible = rows.filter((row) => {
     if (filter === "unread" && !isUnread(row)) return false;
+    if (filter === "needs-you" && !needsYou(row)) return false;
     if (needle.length === 0) return true;
     return row.name.toLowerCase().includes(needle) || row.subtitle.toLowerCase().includes(needle);
   });
@@ -153,7 +169,7 @@ export function AgentsConversationList({
   };
 
   const toggleSessions = (key: string) => {
-    setCollapsedTeams((current) => {
+    setToggledSessions((current) => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -197,10 +213,10 @@ export function AgentsConversationList({
         );
       }
     }
-    if (row.kind === "group" && row.sessions !== undefined && row.sessions.length > 0) {
+    if (row.sessions !== undefined && row.sessions.length > 0) {
       items.push({
         id: "sessions",
-        label: collapsedTeams.has(row.key) ? gt("Show sessions") : gt("Hide sessions"),
+        label: sessionsHidden(row) ? gt("Show sessions") : gt("Hide sessions"),
         icon: "chevron-right",
       });
     }
@@ -325,6 +341,12 @@ export function AgentsConversationList({
             [
               ["all", gt("All")],
               ["unread", gt("Unread")],
+              [
+                "needs-you",
+                needsYouCount > 0
+                  ? gt("Needs you ({count})", { count: needsYouCount })
+                  : gt("Needs you"),
+              ],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -411,7 +433,7 @@ export function AgentsConversationList({
                     aria-current={selected ? "true" : undefined}
                     className={cn(
                       "mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors",
-                      row.kind === "group" ? "pe-9" : "pe-2",
+                      row.sessions !== undefined && row.sessions.length > 0 ? "pe-9" : "pe-2",
                       selected ? "bg-accent" : "hover:bg-accent/60",
                     )}
                     onClick={(event) => {
@@ -458,18 +480,20 @@ export function AgentsConversationList({
                         {row.subtitle}
                       </span>
                     </span>
-                    {row.kind === "group" ? (
+                    {needsYou(row) ? (
+                      <NeedsYouPill />
+                    ) : row.kind === "group" ? (
                       <StatusPill status={row.status} />
                     ) : (
                       <StatusDot status={row.status} />
                     )}
                   </button>
-                  {row.kind === "group" && row.sessions !== undefined && row.sessions.length > 0 ? (
+                  {row.sessions !== undefined && row.sessions.length > 0 ? (
                     <div className="absolute end-1.5 top-3.5">
                       <Button
-                        aria-expanded={!collapsedTeams.has(row.key)}
+                        aria-expanded={!sessionsHidden(row)}
                         aria-label={
-                          collapsedTeams.has(row.key)
+                          sessionsHidden(row)
                             ? gt("Show {name}'s sessions", { name: row.name })
                             : gt("Hide {name}'s sessions", { name: row.name })
                         }
@@ -477,7 +501,7 @@ export function AgentsConversationList({
                         variant="ghost-muted"
                         onClick={() => toggleSessions(row.key)}
                       >
-                        {collapsedTeams.has(row.key) ? (
+                        {sessionsHidden(row) ? (
                           <ChevronRightIcon className="size-3.5" />
                         ) : (
                           <ChevronDownIcon className="size-3.5" />
@@ -485,7 +509,7 @@ export function AgentsConversationList({
                       </Button>
                     </div>
                   ) : null}
-                  {row.sessions === undefined || collapsedTeams.has(row.key) ? null : (
+                  {row.sessions === undefined || sessionsHidden(row) ? null : (
                     <TeamSessionsBox
                       sessions={row.sessions}
                       teamName={row.name}
@@ -494,7 +518,7 @@ export function AgentsConversationList({
                       onPause={onPauseSession}
                       onResume={onResumeSession}
                       onEditAgent={onEditAgent}
-                      onRemoveFromTeam={onRemoveFromTeam}
+                      onRemoveFromTeam={row.kind === "group" ? onRemoveFromTeam : undefined}
                       readOnly={readOnly}
                     />
                   )}
@@ -576,5 +600,15 @@ export function AgentsConversationList({
         </div>
       )}
     </aside>
+  );
+}
+
+/** A member waits on an approval or an answer: the one state the user must act on. */
+function NeedsYouPill() {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-3xs font-semibold text-warning-foreground">
+      <span className="size-1.5 rounded-full bg-warning" />
+      <T>Needs you</T>
+    </span>
   );
 }

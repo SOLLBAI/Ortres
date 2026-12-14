@@ -7,6 +7,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 
 import { makeCliproxyApi } from "./cliproxyApi.ts";
+import { providerWorkspaceIdDigest } from "../provider/providerWorkspaceId.ts";
 
 const config = {
   kind: "cliproxy",
@@ -233,6 +234,19 @@ describe("CLIProxyAPI built-in management API", () => {
           ],
         ).toBe("account-b");
       }),
+  );
+
+  it.effect("sends the ChatGPT account id only to the hub, never to clients", () =>
+    Effect.gen(function* () {
+      const test = fixture();
+      const api = yield* test.api;
+      const result = yield* api.readAccounts(config);
+      expect(result.map((account) => account.workspaceId)).toEqual([
+        providerWorkspaceIdDigest("account-a"),
+        providerWorkspaceIdDigest("account-b"),
+      ]);
+      expect(JSON.stringify(result)).not.toMatch(/account-[ab]"/);
+    }),
   );
 
   it.effect("names the models the hub routes to each account, when the hub lists them", () =>

@@ -106,7 +106,7 @@ it("still adds a harness member with a name", async () => {
   const onChange = vi.fn();
   await using _screen = await renderPicker([agent("Standalone Free", null)], onChange);
 
-  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  await userEvent.click(page.getByRole("button", { name: "Add a new agent" }));
   await userEvent.type(page.getByPlaceholder("What the team calls it, e.g. Alex"), "Helper");
   await userEvent.click(page.getByRole("button", { name: "Add to team" }));
 
@@ -132,7 +132,7 @@ it("suffixes a typed name that the team already uses", async () => {
     />,
   );
 
-  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  await userEvent.click(page.getByRole("button", { name: "Add a new agent" }));
   await userEvent.type(page.getByPlaceholder("What the team calls it, e.g. Alex"), "Alex");
   await userEvent.click(page.getByRole("button", { name: "Add to team" }));
 

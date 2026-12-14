@@ -8,6 +8,13 @@ import { render } from "../../../test/render";
 import { AgentsConversationList, type ConversationRow } from "./AgentsConversationList";
 import type { TeamSession } from "./workspaceChat";
 
+const waitingShells = vi.hoisted(() => ({ ids: [] as string[] }));
+vi.mock("~/state/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/state/entities")>()),
+  useQuietThreadShells: () =>
+    waitingShells.ids.map((id) => ({ id, hasPendingApprovals: true, hasPendingUserInput: false })),
+}));
+
 function dismissMenus() {
   return { [Symbol.dispose]: () => dismissContextMenu() };
 }
@@ -480,4 +487,63 @@ it("explains teams and offers both ways to start when there are no agents", asyn
   await userEvent.click(screen.getByRole("button", { name: "Create a team" }));
   expect(onNewTeam).toHaveBeenCalledOnce();
   await expect.element(screen.getByRole("button", { name: "Create one agent" })).toBeVisible();
+});
+
+it("folds a lone agent's session under its row and opens its menu from the ⋯ button", async () => {
+  using _menus = dismissMenus();
+  const onOpenSession = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[
+        agentRow({
+          key: "agent:fox",
+          id: "fox",
+          name: "Fox Agent",
+          sessions: [session({ agentId: "fox", name: "Fox Agent", threadId: "thread-fox" })],
+        }),
+      ]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={onOpenSession}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      onEditAgent={() => {}}
+      onRemoveFromTeam={() => {}}
+    />,
+  );
+
+  expect(screen.container.textContent).not.toContain("API login");
+  await userEvent.click(screen.getByRole("button", { name: "Show Fox Agent's sessions" }));
+  expect(screen.container.textContent).toContain("API login");
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Fox Agent's session" }));
+  await expect.element(page.getByRole("menuitem", { name: /Edit agent/ })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: /Remove from team/ }).query()).toBeNull();
+  await userEvent.click(page.getByRole("menuitem", { name: /View session/ }));
+  expect(onOpenSession).toHaveBeenCalledWith("fox");
+});
+
+it("marks a team whose member waits on the user, and filters to it", async () => {
+  waitingShells.ids = ["thread-bao"];
+  await using screen = await render(
+    list([
+      groupRow({
+        key: "group:dev",
+        id: "dev",
+        name: "Dev Team",
+        sessions: [session({ agentId: "bao", name: "Bao", threadId: "thread-bao" })],
+      }),
+      groupRow({ key: "group:ops", id: "ops", name: "Ops Team" }),
+    ]),
+  );
+  try {
+    await expect.element(screen.getByText("Needs you", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Needs you (1)" }));
+    expect(screen.container.textContent).toContain("Dev Team");
+    expect(screen.container.textContent).not.toContain("Ops Team");
+  } finally {
+    waitingShells.ids = [];
+  }
 });
