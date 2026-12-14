@@ -1002,6 +1002,9 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/agent-host/**/*",
   "!apps/desktop/prod-resources/acp-mcp-bridge",
   "!apps/desktop/prod-resources/acp-mcp-bridge/**/*",
+  // A native library cannot load from inside app.asar.
+  "!apps/desktop/prod-resources/sqlite-worker",
+  "!apps/desktop/prod-resources/sqlite-worker/**/*",
   "!apps/desktop/gnome-extension",
   "!apps/desktop/gnome-extension/**/*",
 ] as const;
@@ -1116,6 +1119,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/acp-mcp-bridge",
     to: "acp-mcp-bridge",
+  },
+  {
+    from: "apps/desktop/prod-resources/sqlite-worker",
+    to: "sqlite-worker",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2336,6 +2343,8 @@ const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
   input: NativeBinaryStageInput & {
     readonly crate: string;
     readonly executableName: string;
+    /** What cargo names the output, when it differs from the staged name (libraries). */
+    readonly outputName?: string;
     readonly label: string;
     readonly reuseEnv: string;
   },
@@ -2378,7 +2387,7 @@ const stageNativeBinary = Effect.fn("stageNativeBinary")(function* (
       `native/${input.crate}/target`,
       rustTarget,
       "release",
-      executableName,
+      input.outputName ?? executableName,
     );
     if (!(yield* fs.exists(binaryPath))) {
       return yield* new ResourceMonitorBuildOutputMissingError({
@@ -2451,6 +2460,28 @@ export const stageAcpMcpBridge = Effect.fn("stageAcpMcpBridge")(function* (
     executableName: acpMcpBridgeExecutableName(input.platform),
     label: "ACP MCP bridge",
     reuseEnv: "ORTRES_DESKTOP_REUSE_ACP_MCP_BRIDGE",
+  });
+});
+
+export function sqliteWorkerOutputName(platform: typeof BuildPlatform.Type): string {
+  return platform === "win"
+    ? "ortres_sqlite_worker.dll"
+    : platform === "mac"
+      ? "libortres_sqlite_worker.dylib"
+      : "libortres_sqlite_worker.so";
+}
+
+/** SQLite connections on native threads; the server falls back to node:sqlite workers without it. */
+export const stageSqliteWorker = Effect.fn("stageSqliteWorker")(function* (
+  input: NativeBinaryStageInput,
+) {
+  yield* stageNativeBinary({
+    ...input,
+    crate: "sqlite-worker",
+    executableName: "ortres_sqlite_worker.node",
+    outputName: sqliteWorkerOutputName(input.platform),
+    label: "SQLite worker",
+    reuseEnv: "ORTRES_DESKTOP_REUSE_SQLITE_WORKER",
   });
 });
 
@@ -3876,6 +3907,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
   yield* stageAcpMcpBridge({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageSqliteWorker({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,

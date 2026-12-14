@@ -4,3 +4,8 @@
 # repository root, including `--manifest-path` builds of native/* crates.
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# node:sqlite builds SQLite with math functions, and the server's queries use them. The bundled
+# SQLite of native/sqlite-worker replaces node:sqlite's in the server, so it must have them too.
+[env]
+LIBSQLITE3_FLAGS = "SQLITE_ENABLE_MATH_FUNCTIONS"

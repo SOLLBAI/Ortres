@@ -137,7 +137,8 @@ jobs:
             native/resource-monitor/target
             native/agent-host/target
             native/acp-mcp-bridge/target
-          key: release-windows-native-v1-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/src/**', 'native/agent-host/Cargo.lock', 'native/agent-host/src/**', 'native/acp-mcp-bridge/Cargo.lock', 'native/acp-mcp-bridge/src/**') }}
+            native/sqlite-worker/target
+          key: release-windows-native-v1-${{ hashFiles('.cargo/config.toml', 'native/resource-monitor/Cargo.lock', 'native/resource-monitor/src/**', 'native/agent-host/Cargo.lock', 'native/agent-host/src/**', 'native/acp-mcp-bridge/Cargo.lock', 'native/acp-mcp-bridge/src/**', 'native/sqlite-worker/Cargo.lock', 'native/sqlite-worker/src/**') }}
           restore-keys: release-windows-native-v1-
 
       - name: Ensure Electron runtime is installed

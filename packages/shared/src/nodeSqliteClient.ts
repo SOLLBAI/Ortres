@@ -27,6 +27,13 @@ import type { Borrower, Connection } from "effect/sql/SqlConnection";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
 
+import {
+  loadNativeSqliteWorker,
+  startNativeCheckpointThread,
+  startNativeSqliteThread,
+  type SqliteThread,
+} from "./nativeSqliteWorker.ts";
+
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
 export interface SqliteClientConfig {
@@ -197,7 +204,9 @@ const hasLargeBinding = (params: ReadonlyArray<unknown>): boolean => {
 const NOT_WAL = "ERR_SQLITE_NOT_WAL";
 
 // Inline worker source also runs in bundles and single-executable builds without module files.
-const workerSource = `
+// native/sqlite-worker answers the same messages on a native thread: change both together;
+// nativeSqliteWorker.test.ts replays the same requests through each and compares the replies.
+export const workerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
 const describe = (error) => ({
@@ -370,7 +379,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   const readOnly = options.readOnly;
   let current:
     | {
-        readonly worker: NodeWorkerThreads.Worker;
+        readonly worker: SqliteThread;
         readonly connection: Connection;
         readonly started: Promise<WorkerStartup>;
       }
@@ -382,16 +391,20 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   let writerStopped: string | undefined;
 
   const start = () => {
-    const worker = new NodeWorkerThreads.Worker(workerSource, {
-      eval: true,
-      workerData: {
-        filename: options.filename,
-        readOnly,
-        requireWal: options.role === "reader",
-        allowExtension: false,
-        prepareCacheSize: 200,
-      },
-    });
+    const threadOptions = {
+      filename: options.filename,
+      readOnly,
+      requireWal: options.role === "reader",
+      prepareCacheSize: 200,
+    };
+    const native = loadNativeSqliteWorker();
+    const worker: SqliteThread =
+      native === undefined
+        ? new NodeWorkerThreads.Worker(workerSource, {
+            eval: true,
+            workerData: { ...threadOptions, allowExtension: false },
+          })
+        : startNativeSqliteThread(native, threadOptions);
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
       announce = resolve;
@@ -577,7 +590,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
     }),
   );
 
-  const retire = (worker: NodeWorkerThreads.Worker) => {
+  const retire = (worker: SqliteThread) => {
     if (current?.worker === worker) current = undefined;
     void worker.terminate();
   };
@@ -694,7 +707,8 @@ const CHECKPOINT_IDLE_MS = 100;
 // If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
 const WRITER_BACKSTOP_FRAMES = 10_000;
 
-const checkpointWorkerSource = `
+// Mirrored by CheckpointWorker in native/sqlite-worker, like workerSource.
+export const checkpointWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
 let db;
@@ -761,12 +775,15 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     yield* warn(`SQLite ${version} has no NOOP checkpoint`);
     return undefined;
   }
-  const started = Result.try(
-    () =>
-      new NodeWorkerThreads.Worker(checkpointWorkerSource, {
-        eval: true,
-        workerData: { filename, frames: CHECKPOINT_FRAMES, idleMs: CHECKPOINT_IDLE_MS },
-      }),
+  const checkpointOptions = { filename, frames: CHECKPOINT_FRAMES, idleMs: CHECKPOINT_IDLE_MS };
+  const native = loadNativeSqliteWorker();
+  const started = Result.try((): SqliteThread =>
+    native === undefined
+      ? new NodeWorkerThreads.Worker(checkpointWorkerSource, {
+          eval: true,
+          workerData: checkpointOptions,
+        })
+      : startNativeCheckpointThread(native, checkpointOptions),
   );
   if (Result.isFailure(started)) {
     yield* warn(String(started.failure));

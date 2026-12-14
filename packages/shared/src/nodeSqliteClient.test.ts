@@ -24,6 +24,11 @@ import { vi } from "vite-plus/test";
 
 import * as SqliteClient from "./nodeSqliteClient.ts";
 
+// These tests drive the node:sqlite worker script through a mocked Worker; the native thread
+// answers the same messages and is compared against it in nativeSqliteWorker.test.ts.
+vi.hoisted(() => {
+  process.env.ORTRES_SQLITE_WORKER = "0";
+});
 const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 const workerExits = vi.hoisted(() => new WeakMap<NodeWorkerThreads.Worker, Promise<void>>());
 const silentWorkers = vi.hoisted(() => ({ on: false, readyOnTerminate: false }));
