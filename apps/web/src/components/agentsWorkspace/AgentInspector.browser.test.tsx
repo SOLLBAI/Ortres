@@ -111,6 +111,11 @@ function inspector(
   );
 }
 
+/** Tools and skills, and Advanced, start folded; open the one a test uses. */
+async function openGroup(title: "Tools and skills" | "Advanced") {
+  await userEvent.click(page.getByText(title, { exact: true }));
+}
+
 it("keeps every settings field inside the panel, with a long model id", async () => {
   await using _screen = await render(inspector());
   const scroller = document.querySelector('[data-slot="agent-inspector-scroll"]')!;
@@ -133,6 +138,7 @@ it("edits what the Edit agent dialog used to hold: color, delegation and parent"
   await using _screen = await render(
     inspector({}, onUpdate, "settings", [{ id: "lead", name: "Lead" }]),
   );
+  await openGroup("Advanced");
   await expect.element(page.getByText("Harness")).toBeVisible();
   await expect.element(page.getByText("Worktree")).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: ROLE_COLORS[1]! }));
@@ -182,6 +188,7 @@ it("applies the avatar only on Save, and shows it in the header", async () => {
 it("saves a chosen skill to the agent, from an installed marketplace skill", async () => {
   const onUpdate = vi.fn();
   await using screen = await render(inspector({}, onUpdate));
+  await openGroup("Tools and skills");
   await userEvent.click(page.getByRole("combobox", { name: "Skills" }));
   await userEvent.click(page.getByRole("option", { name: "Deep Research" }));
   expect(onUpdate).toHaveBeenCalledWith({ skills: ["Deep Research"] });
@@ -194,6 +201,7 @@ it("saves a chosen skill to the agent, from an installed marketplace skill", asy
 it("saves a chosen MCP server", async () => {
   const onUpdate = vi.fn();
   await using _screen = await render(inspector({}, onUpdate));
+  await openGroup("Tools and skills");
   await userEvent.click(page.getByRole("combobox", { name: "MCP servers" }));
   await userEvent.click(page.getByRole("option", { name: "GitHub" }));
   expect(onUpdate).toHaveBeenCalledWith({ mcpServers: ["mcp-github"], mcpTools: [] });
@@ -202,6 +210,7 @@ it("saves a chosen MCP server", async () => {
 it("offers only an MCP server's enabled tools as options", async () => {
   const onUpdate = vi.fn();
   await using _screen = await render(inspector({}, onUpdate));
+  await openGroup("Tools and skills");
   await userEvent.click(page.getByRole("combobox", { name: "MCP tools" }));
   await expect.element(page.getByRole("option", { name: "read-repository" })).toBeVisible();
   await userEvent.click(page.getByRole("option", { name: "read-repository" }));
@@ -210,6 +219,7 @@ it("offers only an MCP server's enabled tools as options", async () => {
 
 it("offers the harness's tools, so a legacy tool still shows as a chip", async () => {
   await using _screen = await render(inspector({ tools: ["legacy-tool"] }));
+  await openGroup("Tools and skills");
   await expect.element(page.getByText("legacy-tool")).toBeVisible();
   await userEvent.click(page.getByRole("combobox", { name: "Tools" }));
   await expect.element(page.getByRole("option", { name: "legacy-tool" })).toBeVisible();
@@ -222,6 +232,7 @@ it("keeps an assignment whose marketplace item is gone, marked Unavailable and r
   await using _screen = await render(
     inspector({ skills: ["Removed Skill"], integrations: ["removed-integration"] }, onUpdate),
   );
+  await openGroup("Tools and skills");
   await expect.element(page.getByText("Unavailable").first()).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Remove Removed Skill" }));
   expect(onUpdate).toHaveBeenCalledWith({ skills: [] });
@@ -245,6 +256,7 @@ it("replaces the capability pickers with a retry when the catalog fails to load"
       onUpdate={() => {}}
     />,
   );
+  await openGroup("Tools and skills");
   await expect
     .element(page.getByRole("alert"))
     .toHaveTextContent("The environment request failed.");
