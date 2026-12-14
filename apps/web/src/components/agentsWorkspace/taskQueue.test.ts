@@ -284,6 +284,39 @@ describe("the team's task queue", () => {
     ]);
   });
 
+  it("keeps the manager's choice of worktree on a queued task", () => {
+    const ops = runQueueOps(
+      {
+        runs: [],
+        messages: [],
+        turnItems: [
+          {
+            runId: "run-1",
+            type: "dynamic_tool",
+            status: "completed",
+            toolName: "t3-code_team_queue_add",
+            input: {
+              tasks: [
+                { key: "review", task: "Review PR #213", worktree: false },
+                { key: "fix", task: "Fix #212" },
+              ],
+            },
+          },
+        ],
+      },
+      "run-1",
+    );
+    expect(ops).toEqual([
+      { kind: "add", key: "review", task: "Review PR #213", worktree: false },
+      { kind: "add", key: "fix", task: "Fix #212" },
+    ]);
+    const queued = queue(base(), ops).state.tasks;
+    expect(queued.map((task) => [task.queue?.key, task.worktree])).toEqual([
+      ["review", false],
+      ["fix", undefined],
+    ]);
+  });
+
   it("says so in the chat when a queue call arrived cut down, instead of dropping it (#727)", () => {
     const ops = runQueueOps(
       {
@@ -754,7 +787,7 @@ describe("one member per task", () => {
           workspaceMessageText(message.text).includes("@Fast is already working on"),
         ),
       ).toBe(true);
-      // Only team_silent hides a reply (#766): without it the reply is posted.
+      // Only team_silent hides a reply: without it the reply is posted.
       expect(log.find((message) => message.text === "Slow takes #565 too.")?.visibility).toBe(
         "group",
       );
@@ -784,7 +817,7 @@ describe("one member per task", () => {
     expect(asks.find((message) => message.text === "Should Slow review it?")?.visibility).toBe(
       "group",
     );
-    // A question with no "?" and a report the user needs are posted too (#766).
+    // A question with no "?" and a report the user needs are posted too.
     const decide = wake("w-3", "Billing is locked; options A, B, C. Cần m quyết.");
     expect(decide.find((message) => message.text.startsWith("Billing"))?.visibility).toBe("group");
     const hands = wake("w-2", "Slow takes the docs.", [{ to: "Slow", task: "Write the docs" }]);

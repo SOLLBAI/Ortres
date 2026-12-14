@@ -54,6 +54,7 @@ import {
   ProviderSessionId,
   RunId,
   RuntimeRequestId,
+  TEAM_SESSION_THREAD_TAG,
   ThreadId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
@@ -4103,6 +4104,51 @@ describe("storage cleanup reports and local file policies", () => {
         expect(yield* fs.exists(worktree)).toBe(outcome === "kept");
         // A full status walks the whole checkout; only a removable worktree pays for it.
         if (outcome === "kept") expect(statusCommands()).toBe(0);
+        expect(
+          (yield* command(repo, ["show-ref", "--verify", "refs/heads/feature"])).stdout,
+        ).not.toBe("");
+      }),
+    ),
+  );
+  it.live("removes an idle team member's unchanged worktree without waiting for it to settle", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        // Like the defaults most people keep: no unchanged rule, so only the team rule applies.
+        const { service, fs, repo, worktree, command, setThreads } = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+        });
+        const member = shell({
+          branch: "feature",
+          worktreePath: worktree,
+          status: "completed",
+          tags: [TEAM_SESSION_THREAD_TAG],
+        });
+        setThreads([member]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "member work\n");
+        yield* command(worktree, ["commit", "-am", "member work"]);
+
+        const withWork = yield* service.runNow;
+        expect(withWork.entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: "Has commits beyond the project branch",
+        });
+        expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("member work\n");
+
+        yield* command(worktree, ["reset", "--hard", "HEAD~1"]);
+        // A user's own thread in the same checkout still waits to settle.
+        setThreads([{ ...member, tags: [] }]);
+        const userThread = yield* service.runNow;
+        expect(userThread.entries[0]).toMatchObject({ outcome: "kept" });
+        expect(yield* fs.exists(worktree)).toBe(true);
+
+        setThreads([member]);
+        const idle = yield* service.runNow;
+        expect(idle.entries[0]).toMatchObject({
+          outcome: "removed",
+          reason: "No commits beyond the project branch",
+        });
+        expect(yield* fs.exists(worktree)).toBe(false);
         expect(
           (yield* command(repo, ["show-ref", "--verify", "refs/heads/feature"])).stdout,
         ).not.toBe("");

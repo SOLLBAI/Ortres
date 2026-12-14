@@ -1810,3 +1810,129 @@ describe("startingRequestIds", () => {
     expect(startingRequestIds(stopped, { id: "team" })).toEqual([]);
   });
 });
+
+describe("where team members work", () => {
+  const manager = { ...agent(), id: "lead", name: "Lead", instructions: "" };
+  const member = { ...agent(), id: "dev", name: "Dev", instructions: "" };
+  const team = { ...group(), leaderId: "lead", deputyId: "lead" };
+  const memberTurn = (extra: Partial<Parameters<typeof sessionTurnText>[0]>) =>
+    sessionTurnText({
+      agent: member,
+      group: team,
+      members: [manager],
+      edges: [],
+      text: "Review PR #213",
+      firstTurn: true,
+      gitProject: true,
+      ...extra,
+    }).text;
+
+  it("keeps the manager's choice of worktree on each task it hands out", () => {
+    const worker = (id: string, name: string) =>
+      ({ ...agent(), id, name, status: "idle", currentTask: "No active task" }) as WorkspaceAgent;
+    const started = {
+      ...startedState(),
+      agents: [agent(), worker("w1", "Kilo Code 1"), worker("w2", "Kilo Code 2")],
+    } as AgentsWorkspaceState;
+    const view: SessionTurnView = {
+      runs: [{ id: "run-1", userMessageId: "turn-msg-1", status: "running" }],
+      messages: [{ runId: "run-1", role: "assistant", text: "Handing out.", streaming: true }],
+      turnItems: [
+        {
+          id: "item-1",
+          runId: "run-1",
+          type: "dynamic_tool",
+          status: "completed",
+          toolName: "t3-code_team_handoff",
+          input: {
+            tasks: [
+              { to: "Kilo Code 1", task: "Review PR #213", worktree: false },
+              { to: "Kilo Code 2", task: "Fix #212 in a pull request", worktree: true },
+            ],
+          },
+        },
+      ],
+    };
+    const calls = handoffCalls(view, "turn-msg-1");
+    let nextId = 0;
+    const early = dispatchEarlyHandoffs(started, {
+      requestId: "req-1",
+      accepted: calls,
+      refused: calls,
+      at: LATER,
+      newId: () => `task-${(nextId += 1)}`,
+    });
+    expect(early.tasks.map((task) => [task.agentId, task.worktree])).toEqual([
+      ["w1", false],
+      ["w2", true],
+    ]);
+    // A hand-off at the turn's end keeps it too, and one without it leaves it to the team.
+    const settled = settleGroupRequest(startedStateWith(started.agents), {
+      requestId: "req-1",
+      succeeded: true,
+      text: "Handed out.",
+      handoffs: [
+        { to: "Kilo Code 1", task: "Review PR #213", worktree: false },
+        { to: "Kilo Code 2", task: "Answer the question" },
+      ],
+      at: LATER,
+      newId: () => `task-${(nextId += 1)}`,
+    });
+    expect(
+      settled.tasks
+        .filter((task) => task.assignedBy === "backend")
+        .map((task) => [task.agentId, "worktree" in task ? task.worktree : "unset"]),
+    ).toEqual([
+      ["w1", false],
+      ["w2", "unset"],
+    ]);
+  });
+
+  it("tells the manager of a git project how to place each task", () => {
+    const managerTurn = (gitProject: boolean) =>
+      sessionTurnText({
+        agent: manager,
+        group: team,
+        members: [member],
+        edges: [],
+        text: "Ship #212",
+        firstTurn: true,
+        gitProject,
+      }).text;
+    expect(managerTurn(true)).toContain("`worktree`: `false` for work that changes no files");
+    expect(managerTurn(false)).not.toContain("`worktree`");
+    expect(memberTurn({})).not.toContain("`worktree`: `false`");
+  });
+
+  it("keeps a member in the shared project folder off other branches", () => {
+    const shared = memberTurn({ sharedFolder: "C:/repo" });
+    expect(shared).toContain("You work in the project folder");
+    expect(shared).toContain("Never switch branches, check out a pull request");
+    const own = memberTurn({ worktreeOf: "C:/repo" });
+    expect(own).toContain("You work in your own git worktree");
+    expect(own).not.toContain("You work in the project folder");
+  });
+
+  it("tells a member when its session changes folder between tasks", () => {
+    const later = (extra: Partial<Parameters<typeof sessionTurnText>[0]>) =>
+      memberTurn({ firstTurn: false, ...extra });
+    const moved = later({ movedToSharedFolder: "C:/repo" });
+    expect(moved).toContain("your worktree was removed; its branch stays");
+    expect(moved).toContain("Never switch branches");
+    const isolated = later({
+      newWorktree: {
+        path: "C:/wt/t3-1",
+        branch: "t3/1",
+        previousBranch: null,
+        fromSharedFolder: true,
+      },
+    });
+    expect(isolated).toContain("You now work in your own git worktree at C:/wt/t3-1");
+    expect(isolated).toContain("Never create another worktree");
+    expect(isolated).not.toContain("Your last task is done and its branch");
+  });
+});
+
+function startedStateWith(agents: ReadonlyArray<WorkspaceAgent>): AgentsWorkspaceState {
+  return { ...startedState(), agents: [...agents] };
+}

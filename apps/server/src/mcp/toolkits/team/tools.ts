@@ -8,6 +8,11 @@ import * as TaskService from "../../../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+const TaskWorktree = Schema.Boolean.annotate({
+  description:
+    "Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, the team's setting decides.",
+});
+
 // The team chat runs in the web app, which reads these calls from the caller's thread when its
 // turn ends and sends each task to that member's session. The call itself only records the task.
 const TeamHandoffTool = Tool.make("team_handoff", {
@@ -23,6 +28,7 @@ const TeamHandoffTool = Tool.make("team_handoff", {
           description:
             "One task: the goal, the details, and what done looks like. They see only this. To name an issue with its title, write `#N: 'exact title from the tracker'`: the team checks that pair against the tracker and refuses the whole call if the title is another issue's. Elsewhere, such as a commit or PR template, write the number without quotes right after it.",
         }),
+        worktree: Schema.optional(TaskWorktree),
       }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(20)),
   }),
@@ -146,6 +152,7 @@ const TeamQueueAddTool = Tool.make("team_queue_add", {
           description: "Goes before the tasks that are not urgent.",
         }),
         review: Schema.optional(QueueReview),
+        worktree: Schema.optional(TaskWorktree),
       }),
     ).check(Schema.isMinLength(1), Schema.isMaxLength(50)),
   }),

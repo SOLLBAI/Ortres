@@ -190,6 +190,11 @@ export interface WorkspaceTask {
   readonly dependsOn?: ReadonlyArray<string>;
   /** What the manager expects back from this task. */
   readonly expectedOutput?: string;
+  /**
+   * The manager's choice: true runs the task in a git worktree of its own, false in the project
+   * folder. Left out, the team's setting decides (needsOwnWorktree).
+   */
+  readonly worktree?: boolean;
   /** The project to-do/backlog item this team task belongs to. */
   readonly parentTodoId?: string;
   /** Set on a task the manager queued (taskQueue); `agentId` is the manager until it is taken. */

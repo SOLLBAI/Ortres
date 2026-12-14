@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
+import * as Result from "effect/Result";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
@@ -47,8 +49,9 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
 
 /**
  * Git for Windows before 2.54 follows NTFS junctions; newer Git leaves them behind.
- * On Windows, mirror Git's removal checks, then delete with Node's `rm`, which
- * unlinks junctions without following them. Git then removes the worktree metadata.
+ * On Windows, mirror Git's removal checks, then move the folder aside and delete it
+ * with Node's `rm`, which unlinks junctions without following them. Git then removes
+ * the worktree metadata.
  */
 export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorktree")(function* <
   A,
@@ -202,15 +205,25 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
   }
 
-  // A file held open can stop the delete partway. Putting `.git` back, when
-  // that works, leaves a worktree that a retry can remove.
-  const gitFileContents = yield* fileSystem
-    .readFileString(gitFile)
-    .pipe(Effect.mapError(() => notAWorktree));
-  yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
-    Effect.tapError(() => fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore)),
-    Effect.mapError((cause) => refuse(`failed to delete '${worktreePath}'`, cause)),
+  // A file held open would stop a delete partway and leave a broken checkout. Windows refuses to
+  // rename a folder while anything in it is in use, so moving it aside first either keeps the
+  // checkout whole or clears its path, even if deleting the moved copy then fails.
+  const suffix = (yield* Random.nextIntBetween(0, 0xffffff)).toString(16).padStart(6, "0");
+  const trash = path.join(
+    path.dirname(worktreePath),
+    `${path.basename(worktreePath)}.trash-${suffix}`,
   );
-  // The folder is gone, so Git only drops the worktree's metadata.
-  return yield* input.run(["worktree", "remove", "--force", "--force", "--", worktreePath]);
+  yield* fileSystem
+    .rename(worktreePath, trash)
+    .pipe(
+      Effect.mapError((cause) =>
+        refuse(`cannot remove '${worktreePath}' while a program is using it`, cause),
+      ),
+    );
+  const deleted = yield* Effect.result(fileSystem.remove(trash, { recursive: true }));
+  // Its path is clear either way, so Git only drops the worktree's metadata.
+  const result = yield* input.run(["worktree", "remove", "--force", "--force", "--", worktreePath]);
+  if (Result.isFailure(deleted))
+    return yield* refuse(`failed to delete '${trash}'`, deleted.failure);
+  return result;
 }, Effect.scoped);

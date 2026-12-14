@@ -7,6 +7,7 @@ import {
   OrchestrationV2ProviderSessionJson,
   ProviderSessionId,
   StorageCleanupReportEntry,
+  TEAM_SESSION_THREAD_TAG,
 } from "@ortres/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
@@ -1709,9 +1710,17 @@ const make = Effect.gen(function* () {
           settledFor !== null &&
           settings.worktreeSettledAfterDays !== null &&
           settledFor >= settings.worktreeSettledAfterDays * DAY_MS;
+        // A team member's session takes its next task without settling, and the app makes or
+        // restores its worktree for that task, so an idle one with nothing new can go.
+        const teamSession =
+          !deleted &&
+          group.length > 0 &&
+          group.every((member) => member.tags?.includes(TEAM_SESSION_THREAD_TAG) === true);
         // A worktree is unchanged before its first commit, so only finished threads qualify.
         const unchangedApplies =
-          settings.worktreeUnchanged && (settledThread !== undefined || thread.archivedAt !== null);
+          teamSession ||
+          (settings.worktreeUnchanged &&
+            (settledThread !== undefined || thread.archivedAt !== null));
         let eligible = deleted || old || settled;
         let removalReason = deleted
           ? "thread was deleted"
