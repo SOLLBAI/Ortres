@@ -23,6 +23,8 @@ it("shows the manager's built-in rules and lets the team change its settings", a
   await expect
     .element(page.getByText("Never claims to have handed out work it did not send."))
     .toBeVisible();
+  await expect.element(page.getByRole("radiogroup", { name: "Rounds" })).not.toBeInTheDocument();
+  await userEvent.click(page.getByText("Pace", { exact: true }));
   await expect
     .element(page.getByRole("radio", { name: "Up to 6" }))
     .toHaveAttribute("aria-checked", "true");
@@ -30,6 +32,7 @@ it("shows the manager's built-in rules and lets the team change its settings", a
 
   await userEvent.click(page.getByRole("radio", { name: "Up to 3" }));
   expect(onChange).toHaveBeenLastCalledWith({ handoffLimit: 3 });
+  await userEvent.click(page.getByText("When a member stops", { exact: true }));
   await userEvent.click(page.getByRole("switch", { name: /^Take over when a member stops/ }));
   expect(onChange).toHaveBeenLastCalledWith({ takeOverStopped: false });
   await userEvent.click(page.getByRole("switch", { name: /^Require my approval/ }));
@@ -65,6 +68,7 @@ it("lets the team choose how a stopped member is got going again", async () => {
       />
     </div>,
   );
+  await userEvent.click(page.getByText("When a member stops", { exact: true }));
   await expect
     .element(page.getByRole("radio", { name: "Off", exact: true }))
     .toHaveAttribute("aria-checked", "true");

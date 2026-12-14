@@ -39,24 +39,38 @@ export function DeputyPolicyPicker({
 }) {
   const options = useDeputyPolicyOptions();
   return (
-    <div className="grid gap-1.5 sm:grid-cols-3">
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          aria-pressed={value === option.value}
-          className={cn(
-            "rounded-md border border-border px-2.5 py-2 text-left transition-colors",
-            value === option.value ? "border-primary/60 bg-primary/5" : "hover:bg-muted/50",
-          )}
-          onClick={() => onChange(option.value)}
-        >
-          <span className="block text-2xs font-medium">{option.label}</span>
-          <span className="mt-0.5 block text-3xs leading-relaxed text-muted-foreground">
-            {option.hint}
-          </span>
-        </button>
-      ))}
+    <div className="grid gap-1.5">
+      {options.map((option) => {
+        const selected = value === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={selected}
+            className={cn(
+              "flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
+              selected ? "border-primary/60 bg-primary/5" : "border-border hover:bg-muted/50",
+            )}
+            onClick={() => onChange(option.value)}
+          >
+            <span
+              aria-hidden
+              className={cn(
+                "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
+                selected ? "border-primary" : "border-muted-foreground/50",
+              )}
+            >
+              {selected ? <span className="size-2 rounded-full bg-primary" /> : null}
+            </span>
+            <span className="min-w-0">
+              <span className="block text-xs font-medium">{option.label}</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">
+                {option.hint}
+              </span>
+            </span>
+          </button>
+        );
+      })}
     </div>
   );
 }
