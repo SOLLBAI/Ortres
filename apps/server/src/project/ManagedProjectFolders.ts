@@ -199,7 +199,7 @@ function namedProjectReadme(name: string): string {
     "",
     `# ${name}`,
     "",
-    "Created in [Ortres](https://t3.codes).",
+    "Created in [Ortres](https://github.com/SOLLBAI/Ortres).",
     "",
   ].join("\n");
 }
