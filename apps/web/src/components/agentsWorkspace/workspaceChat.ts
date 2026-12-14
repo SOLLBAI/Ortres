@@ -323,6 +323,11 @@ export interface TeamSession {
  * sidebar lists a project's threads. The manager leads the box, then the order the members
  * were added to the team; status changes never reorder the list.
  */
+/** A routed model id such as "Tokenrouter/deepseek/deepseek-v4" reads as its last part. */
+export function shortModelLabel(label: string): string {
+  return label.slice(label.lastIndexOf("/") + 1);
+}
+
 export function teamSessions(
   members: ReadonlyArray<WorkspaceAgent>,
   tasks: ReadonlyArray<WorkspaceTask>,
@@ -356,7 +361,9 @@ export function teamSessions(
         name: agent.name,
         color: agent.color,
         avatar: agent.avatar,
-        runtime: [agentHarnessLabel(agent), modelLabel(agent)].filter(Boolean).join(" · "),
+        runtime: [agentHarnessLabel(agent), shortModelLabel(modelLabel(agent))]
+          .filter(Boolean)
+          .join(" · "),
         role: agent.role,
         badge: badgeOf(agent),
         status: agent.status,

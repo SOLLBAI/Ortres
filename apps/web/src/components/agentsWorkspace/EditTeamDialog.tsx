@@ -88,7 +88,7 @@ export function EditTeamDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="grid gap-1">
-            <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+            <span className="text-xs font-medium text-foreground">
               <T>Team name</T>
             </span>
             <Input
@@ -118,7 +118,7 @@ export function EditTeamDialog({
             )}
           </div>
           <label className="grid gap-1">
-            <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+            <span className="text-xs font-medium text-foreground">
               <T>Description</T>
             </span>
             <Textarea
@@ -129,7 +129,7 @@ export function EditTeamDialog({
             />
           </label>
           <div className="grid gap-1">
-            <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+            <span className="text-xs font-medium text-foreground">
               <T>Team avatar</T>
             </span>
             <AvatarPicker

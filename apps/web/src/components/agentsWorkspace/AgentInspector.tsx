@@ -21,6 +21,7 @@ import { AccessLevelPicker } from "./AccessLevelPicker";
 import { reasoningEffortDescriptor } from "./agentEffort";
 import { ColorField } from "./ColorField";
 import { AvatarPicker } from "./AvatarPicker";
+import { SettingsGroup } from "./SettingsGroup";
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { installedMarketplaceItems } from "../marketplace/marketplace.logic";
 import {
@@ -88,14 +89,18 @@ const WORKING_STATUSES: ReadonlySet<AgentStatus> = new Set([
   "blocked",
 ]);
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+const FIELD_LABEL_CLASS = "text-xs font-medium text-foreground";
+const FIELD_HINT_CLASS = "text-xs leading-relaxed text-muted-foreground";
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
-      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-        {label}
-      </span>
-      {children}
-    </label>
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5">
+      <label className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5">
+        <span className={FIELD_LABEL_CLASS}>{label}</span>
+        {children}
+      </label>
+      {hint === undefined ? null : <span className={FIELD_HINT_CLASS}>{hint}</span>}
+    </div>
   );
 }
 
@@ -103,22 +108,21 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
  * Same caption as Field for controls that name themselves (comboboxes): a wrapping label
  * swallows the first click on a trigger button inside it.
  */
-function CaptionField({ label, children }: { label: string; children: ReactNode }) {
+function CaptionField({
+  label,
+  hint,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
-      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-        {label}
-      </span>
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5">
+      <span className={FIELD_LABEL_CLASS}>{label}</span>
       {children}
+      {hint === undefined ? null : <span className={FIELD_HINT_CLASS}>{hint}</span>}
     </div>
-  );
-}
-
-function SectionLabel({ children }: { children: ReactNode }) {
-  return (
-    <p className="text-3xs font-semibold uppercase tracking-widest text-muted-foreground">
-      {children}
-    </p>
   );
 }
 
@@ -242,9 +246,9 @@ export function AgentInspector(props: AgentInspectorProps) {
             </PopoverTrigger>
             <PopoverPopup width="md" align="end" padding="compact">
               <div className="grid gap-3">
-                <SectionLabel>
+                <p className={FIELD_LABEL_CLASS}>
                   <T>Avatar</T>
-                </SectionLabel>
+                </p>
                 <AvatarPicker
                   name={agent.name}
                   color={agent.color}
@@ -389,11 +393,8 @@ export function AgentInspector(props: AgentInspectorProps) {
           ) : null}
 
           {activeTab === "settings" ? (
-            <div className="grid min-w-0 gap-3">
-              <section className="grid min-w-0 gap-2">
-                <SectionLabel>
-                  <T>Profile</T>
-                </SectionLabel>
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
+              <SettingsGroup title={gt("About")}>
                 <Field label={gt("Name")}>
                   <Input
                     size="compact"
@@ -401,7 +402,10 @@ export function AgentInspector(props: AgentInspectorProps) {
                     onValueChange={(value) => props.onUpdate({ name: value })}
                   />
                 </Field>
-                <Field label={gt("Job title (optional)")}>
+                <Field
+                  label={gt("Job title (optional)")}
+                  hint={gt("Shown under the name. Manager or member is set in the team.")}
+                >
                   <Input
                     size="compact"
                     value={agent.role}
@@ -409,12 +413,6 @@ export function AgentInspector(props: AgentInspectorProps) {
                     placeholder={gt("e.g. Backend developer, Code reviewer, Content writer")}
                     onValueChange={(value) => props.onUpdate({ role: value })}
                   />
-                  <span className="text-3xs leading-relaxed text-muted-foreground">
-                    <T>
-                      Shown under the name and given to the agent as "You are @Name, Backend
-                      developer". The team position (Manager / Member) is set in the team, not here.
-                    </T>
-                  </span>
                 </Field>
                 <Field label={gt("Description")}>
                   <Textarea
@@ -430,12 +428,12 @@ export function AgentInspector(props: AgentInspectorProps) {
                   value={agent.color}
                   onChange={(color) => props.onUpdate({ color })}
                 />
-              </section>
+              </SettingsGroup>
 
-              <section className="grid min-w-0 gap-2">
-                <SectionLabel>
-                  <T>Model</T>
-                </SectionLabel>
+              <SettingsGroup
+                title={gt("Model and access")}
+                hint={gt("Which AI runs this agent and what it may do on its own.")}
+              >
                 <Field label={gt("Provider")}>
                   <Select
                     value={agent.providerInstanceId}
@@ -490,29 +488,11 @@ export function AgentInspector(props: AgentInspectorProps) {
                     </Select>
                   </Field>
                 )}
-                <Field label={gt("Harness")}>
-                  <Input
-                    size="compact"
-                    value={agent.harness}
-                    onValueChange={(value) => props.onUpdate({ harness: value })}
-                  />
-                </Field>
-                <Field label={gt("Worktree")}>
-                  <Input
-                    size="compact"
-                    value={agent.worktree}
-                    placeholder={gt("Optional worktree path")}
-                    onValueChange={(value) => props.onUpdate({ worktree: value })}
-                  />
-                </Field>
-              </section>
-
-              <section className="grid min-w-0 gap-2">
-                <SectionLabel>
-                  <T>Behaviour</T>
-                </SectionLabel>
                 {props.environmentId === undefined ? null : (
-                  <CaptionField label={gt("Access mode")}>
+                  <CaptionField
+                    label={gt("Access mode")}
+                    hint={gt("What the agent may do without asking you first.")}
+                  >
                     <AccessLevelPicker
                       agent={agent}
                       group={props.group ?? null}
@@ -522,55 +502,13 @@ export function AgentInspector(props: AgentInspectorProps) {
                     />
                   </CaptionField>
                 )}
-                <Field label={gt("Delegation depth")}>
-                  <Input
-                    size="compact"
-                    type="number"
-                    min={0}
-                    max={8}
-                    value={agent.maxDelegationDepth}
-                    onValueChange={(value) =>
-                      props.onUpdate({ maxDelegationDepth: Number(value) || 0 })
-                    }
-                  />
-                </Field>
-                {props.parentOptions === undefined ? null : (
-                  <Field label={gt("Parent")}>
-                    <Select
-                      value={agent.parentId ?? "root"}
-                      onValueChange={(value) =>
-                        props.onUpdate({
-                          parentId: value === null || value === "root" ? null : value,
-                        })
-                      }
-                    >
-                      <SelectTrigger size="sm">
-                        <SelectValue>
-                          {agent.parentId == null
-                            ? gt("Root agent")
-                            : (props.parentOptions.find((option) => option.id === agent.parentId)
-                                ?.name ?? gt("Parent agent"))}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="root">{gt("Root agent")}</SelectItem>
-                        {props.parentOptions
-                          .filter((option) => option.id !== agent.id)
-                          .map((option) => (
-                            <SelectItem key={option.id} value={option.id}>
-                              {option.name}
-                            </SelectItem>
-                          ))}
-                      </SelectPopup>
-                    </Select>
-                  </Field>
-                )}
-              </section>
+              </SettingsGroup>
 
-              <section className="grid min-w-0 gap-2">
-                <SectionLabel>
-                  <T>Capabilities</T>
-                </SectionLabel>
+              <SettingsGroup
+                title={gt("Tools and skills")}
+                hint={gt("Extra tools, skills and MCP servers this agent may use.")}
+                collapsible
+              >
                 <CaptionField label={gt("Tools")}>
                   <MultiSelectPicker
                     options={toolOptions}
@@ -656,7 +594,83 @@ export function AgentInspector(props: AgentInspectorProps) {
                     </CaptionField>
                   </>
                 )}
-              </section>
+              </SettingsGroup>
+
+              <SettingsGroup
+                title={gt("Advanced")}
+                hint={gt("Most agents never need these.")}
+                collapsible
+              >
+                <Field
+                  label={gt("Harness")}
+                  hint={gt("The program that runs this agent. Changing the provider sets it.")}
+                >
+                  <Input
+                    size="compact"
+                    value={agent.harness}
+                    onValueChange={(value) => props.onUpdate({ harness: value })}
+                  />
+                </Field>
+                <Field
+                  label={gt("Worktree")}
+                  hint={gt(
+                    "A separate folder for this agent's edits. Leave empty to let the team decide.",
+                  )}
+                >
+                  <Input
+                    size="compact"
+                    value={agent.worktree}
+                    placeholder={gt("Optional worktree path")}
+                    onValueChange={(value) => props.onUpdate({ worktree: value })}
+                  />
+                </Field>
+                <Field
+                  label={gt("Delegation depth")}
+                  hint={gt("How many levels of helper agents this agent may start.")}
+                >
+                  <Input
+                    size="compact"
+                    type="number"
+                    min={0}
+                    max={8}
+                    value={agent.maxDelegationDepth}
+                    onValueChange={(value) =>
+                      props.onUpdate({ maxDelegationDepth: Number(value) || 0 })
+                    }
+                  />
+                </Field>
+                {props.parentOptions === undefined ? null : (
+                  <Field label={gt("Parent")}>
+                    <Select
+                      value={agent.parentId ?? "root"}
+                      onValueChange={(value) =>
+                        props.onUpdate({
+                          parentId: value === null || value === "root" ? null : value,
+                        })
+                      }
+                    >
+                      <SelectTrigger size="sm">
+                        <SelectValue>
+                          {agent.parentId == null
+                            ? gt("Root agent")
+                            : (props.parentOptions.find((option) => option.id === agent.parentId)
+                                ?.name ?? gt("Parent agent"))}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="root">{gt("Root agent")}</SelectItem>
+                        {props.parentOptions
+                          .filter((option) => option.id !== agent.id)
+                          .map((option) => (
+                            <SelectItem key={option.id} value={option.id}>
+                              {option.name}
+                            </SelectItem>
+                          ))}
+                      </SelectPopup>
+                    </Select>
+                  </Field>
+                )}
+              </SettingsGroup>
             </div>
           ) : null}
         </div>

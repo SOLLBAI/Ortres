@@ -34,7 +34,7 @@ import { ModelPicker } from "./ModelPicker";
 import type { TeamMemberEntry, TeamMemberSettings } from "./teamDraft";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 
-const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
+const LABEL_CLASS = "text-xs font-medium text-foreground";
 
 /** The values a member editor starts from: the existing agent, its overrides, or the harness. */
 function initialMemberSettings(

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { WorkspaceAgent, WorkspaceEdge, WorkspaceGroup } from "./types";
 import {
+  shortModelLabel,
   activeMention,
   canAgentMessage,
   derivePipeline,
@@ -342,5 +343,12 @@ describe("teamTaskCount", () => {
         { agentId: "outsider", assignedBy: "manager" },
       ]),
     ).toBe(2);
+  });
+});
+
+describe("shortModelLabel", () => {
+  it("keeps only the last part of a routed model id", () => {
+    expect(shortModelLabel("Tokenrouter/deepseek/deepseek-v4")).toBe("deepseek-v4");
+    expect(shortModelLabel("Claude Sonnet 4.6")).toBe("Claude Sonnet 4.6");
   });
 });

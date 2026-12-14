@@ -21,7 +21,7 @@ import type { WorkspaceAgent } from "./types";
 
 type MemberSource = "existing" | "harness";
 
-const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
+const LABEL_CLASS = "text-xs font-medium text-foreground";
 
 /**
  * Picks team members like adding contacts to a chat group: tick agents you already have, or add a
@@ -122,7 +122,7 @@ export function TeamMemberPicker({
         {(
           [
             ["existing", gt("Add existing agents")],
-            ["harness", gt("Add a harness")],
+            ["harness", gt("Add a new agent")],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -199,7 +199,7 @@ export function TeamMemberPicker({
         <div className="grid gap-2 rounded-xl border border-border p-3 sm:grid-cols-2">
           <label className="grid gap-1">
             <span className={LABEL_CLASS}>
-              <T>Harness</T>
+              <T>Runs on</T>
             </span>
             <Select
               value={harness?.id ?? ""}
