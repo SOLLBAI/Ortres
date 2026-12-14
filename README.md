@@ -15,7 +15,7 @@
 <br>
 <br>
 
-**A team of coding agents on your own machine. Bring your own subscription, or your own GPU.**
+**A multi-harness orchestration platform: one workspace to run, manage and orchestrate your AI coding agents, sessions and workflows.**
 
 [![GitHub Release](https://img.shields.io/github/v/release/SOLLBAI/Ortres?include_prereleases&color=8B5CF6&labelColor=0B0A10&logo=github&style=flat-square)](https://github.com/SOLLBAI/Ortres/releases)
 [![Downloads](https://img.shields.io/github/downloads/SOLLBAI/Ortres/total?color=6FD1A0&labelColor=0B0A10&label=downloads&style=flat-square)](https://github.com/SOLLBAI/Ortres/releases)
@@ -24,8 +24,8 @@
 [![License](https://img.shields.io/github/license/SOLLBAI/Ortres?color=DDD7E9&labelColor=0B0A10&style=flat-square)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-user%20guide-A78BFA?labelColor=0B0A10&style=flat-square)](docs/user/install.md)
 
-**Ortres** is a minimal GUI for coding agents: Codex, Claude Code, Cursor, OpenCode, Pi and more.<br>
-Use the subscriptions you already pay for, or models running on your own hardware.<br>
+**Ortres** unifies Codex, Claude Code, Cursor, OpenCode, Pi and other AI coding harnesses in a single workspace.<br>
+Run each one on the subscription you already pay for, or on models on your own hardware.<br>
 It is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), with no telemetry at all.
 
 </div>
