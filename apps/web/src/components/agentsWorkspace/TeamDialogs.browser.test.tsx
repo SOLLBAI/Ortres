@@ -191,7 +191,7 @@ it("numbers a new harness member past the names the team already uses", async ()
     />,
   );
 
-  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  await userEvent.click(page.getByRole("button", { name: "Add a new agent" }));
   await userEvent.click(page.getByRole("button", { name: "Add to team" }));
 
   await expect.element(page.getByText("Kilo Code 4")).toBeVisible();

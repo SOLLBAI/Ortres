@@ -51,13 +51,13 @@ it("keeps the add-member controls inside the Members section, after the list and
   await using _screen = await renderForm(agents);
 
   const emptyState = page
-    .getByText("Add an existing agent or a harness below; one of them becomes your manager.")
+    .getByText("Add an existing agent or a new one below; one of them becomes your manager.")
     .element();
   const membersSection = emptyState.closest("section");
   expect(membersSection).not.toBeNull();
 
   const addExisting = page.getByRole("button", { name: "Add existing agents" }).element();
-  const addHarness = page.getByRole("button", { name: "Add a harness" }).element();
+  const addHarness = page.getByRole("button", { name: "Add a new agent" }).element();
   const managerNote = page.getByText(/The manager is required:/).element();
 
   // The controls live inside Members, right after the list and before the manager helper text.
@@ -72,7 +72,7 @@ it("keeps the add-member controls inside the Members section, after the list and
   expect(membersSection!.contains(aliceRemove)).toBe(true);
   expect(isAfter(aliceRemove, addExisting)).toBe(true);
   await expect.element(page.getByText("Manager")).toBeVisible();
-  expect(document.body.textContent).not.toContain("Add an existing agent or a harness below");
+  expect(document.body.textContent).not.toContain("Add an existing agent or a new one below");
 });
 
 it("shows an existing agent's provider name rather than its stale harness label", async () => {
@@ -94,7 +94,7 @@ it("adds a harness with Enter and lists it above the add controls", async () => 
   await page.viewport(720, 1100);
   await using _screen = await renderForm([]);
 
-  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  await userEvent.click(page.getByRole("button", { name: "Add a new agent" }));
   await userEvent.fill(page.getByPlaceholder("What the team calls it, e.g. Alex"), "Alex");
   await userEvent.keyboard("{Enter}");
 
@@ -219,7 +219,7 @@ it("shows a member's model as the picker does and keeps a long model name inside
     </Dialog>,
   );
 
-  await userEvent.click(page.getByRole("button", { name: "Add a harness" }));
+  await userEvent.click(page.getByRole("button", { name: "Add a new agent" }));
   const trigger = page.getByText(longName).element().closest("button") as HTMLElement;
   // The harness and model columns share the box evenly; a long name must not widen its own.
   const box = trigger.closest("label")!.parentElement!.getBoundingClientRect();
