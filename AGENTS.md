@@ -91,7 +91,8 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - Never make a PR unless the developer explicitly asks you to do so.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
-- Body: the problem in a sentence or two, then how you fixed it. End with one trailer line: `Model: <model id>, harness: <harness label> (Ortres)`.
+- Body: the problem in a sentence or two, then how you fixed it. End with one line: `— Ortres`.
+- Sign as Ortres, never as yourself: commit messages, pull request bodies, reviews and pull request comments never name your model or harness (no `Model:`, `harness:` or `Co-authored-by` line for an agent). Where a signature goes, the last line is `— Ortres`.
 - UI changes need before/after images; motion or timing needs a short video. Upload PR evidence to GitHub—never commit PR-only screenshots or assets.
 - One request is one PR. Split only when asked. Outside contributions follow [CONTRIBUTING.md](CONTRIBUTING.md#one-problem).
 - When babysitting: call `watch_pull_request` and end your turn. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new; stop when bots are green on the latest commit.
