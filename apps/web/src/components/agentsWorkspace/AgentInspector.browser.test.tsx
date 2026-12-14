@@ -305,3 +305,8 @@ it("scrolls the settings body inside the details pane", async () => {
   scroller!.scrollTop = scroller!.scrollHeight;
   expect(scroller!.scrollTop).toBeGreaterThan(0);
 });
+
+it("opens on Settings when no tab of its own is chosen", async () => {
+  await using _screen = await render(inspector({}, vi.fn(), "chat" as never));
+  await expect.element(page.getByRole("textbox", { name: "Name" })).toBeVisible();
+});
