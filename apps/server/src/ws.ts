@@ -98,6 +98,8 @@ import {
   PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
+  TeamWorkspaceError,
+  type TeamWorkspaceSaveInput,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -131,6 +133,7 @@ import * as AgentProfiles from "./agentProfiles/AgentProfileService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TaskList from "./tasks/TaskService.ts";
 import * as TeamWorkspaces from "./team/TeamWorkspaceService.ts";
+import { workflowWriteRefusal } from "./team/teamLiveWork.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1985,6 +1988,22 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      /** Refuses a save that edits a running team's workflow, whichever client sent it. */
+      const saveTeamWorkspace = Effect.fn("ws.teamWorkspace.save")(function* (
+        input: TeamWorkspaceSaveInput,
+      ) {
+        yield* Effect.annotateCurrentSpan({ "team.project_id": input.projectId });
+        const previous = yield* teamWorkspaces
+          .get({ projectId: input.projectId })
+          .pipe(Effect.orElseSucceed(() => null));
+        const refusal =
+          previous === null ? null : yield* workflowWriteRefusal(previous.state, input.state);
+        if (refusal !== null) {
+          return yield* new TeamWorkspaceError({ message: refusal, projectId: input.projectId });
+        }
+        return yield* teamWorkspaces.save(input);
+      });
+
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -2474,10 +2493,7 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
             Effect.andThen(teamWorkspaces.get(input)),
           ),
-        [WS_METHODS.teamWorkspaceSave]: (input) =>
-          Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
-            Effect.andThen(teamWorkspaces.save(input)),
-          ),
+        [WS_METHODS.teamWorkspaceSave]: (input) => saveTeamWorkspace(input),
         [WS_METHODS.teamWorkspaceClaimRequest]: (input) =>
           Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
             Effect.andThen(teamWorkspaces.claimRequest(input)),

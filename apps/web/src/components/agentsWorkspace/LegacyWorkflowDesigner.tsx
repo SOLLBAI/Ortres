@@ -75,6 +75,7 @@ export function LegacyWorkflowDesigner({ scope }: { scope: AgentsWorkspaceState 
       : teamWorkflowLockReason(
           members,
           visibleState.tasks.filter((task) => memberIds.has(task.agentId)),
+          (visibleState.groupRequests ?? []).filter((request) => memberIds.has(request.agentId)),
         );
   const locked = lockReason !== null;
   const lockText = lockReason === null ? null : messages(lockReason);

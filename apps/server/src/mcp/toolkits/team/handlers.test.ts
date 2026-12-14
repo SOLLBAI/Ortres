@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 import type { Tool } from "effect/ai";
 
 import * as IssueService from "../../../issue/IssueService.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
 import { type TeamDocument, type TeamDocumentAgent } from "../../../team/teamDocument.ts";
@@ -88,8 +89,12 @@ const doc = (): TeamDocument => ({
   updatedAt: at,
 });
 
-const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocument = doc()) {
+const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (
+  initial: TeamDocument = doc(),
+  liveThreadIds: ReadonlySet<string> = new Set(),
+) {
   const state = yield* Ref.make(JSON.stringify(initial));
+  const callerThread = yield* Ref.make<ThreadId | null>(null);
   const store = Layer.succeed(TeamWorkspaceService.TeamWorkspaceService, {
     get: (_input: TeamWorkspaceGetInput) =>
       Ref.get(state).pipe(
@@ -103,9 +108,25 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocu
     releaseRequest: () => Effect.succeed({ released: true }),
     moveTeam: () => Effect.succeed({ moved: true }),
   });
+  // A member's real session, which the team document may not mark running yet. The caller's own
+  // thread must look live for `assertLiveCaller`, but the lock excludes the calling turn itself.
+  const threads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+    getThreadShell: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const caller = yield* Ref.get(callerThread);
+        const live = threadId === caller || liveThreadIds.has(threadId);
+        return live
+          ? McpToolAccessTestkit.liveThreadShell(threadId)
+          : {
+              ...McpToolAccessTestkit.liveThreadShell(threadId, { activeRunId: null }),
+              status: "idle" as const,
+              activityRunStatus: null,
+            };
+      }),
+  });
   const dependencies = Layer.mergeAll(
     store,
-    McpToolAccessTestkit.liveThreadsLayer,
+    threads,
     Layer.mock(TaskService.TaskService)({
       list: () => Effect.succeed({ tasks: [] }),
     }),
@@ -121,12 +142,18 @@ const makeHarness = Effect.fn("makeTeamMcpHarness")(function* (initial: TeamDocu
     params: Parameters<typeof toolkit.handle<Name>>[1],
     threadId: ThreadId = THREAD_ID,
   ) =>
-    toolkit.handle(name, params).pipe(
-      Stream.unwrap,
-      Stream.runCollect,
-      Effect.map((chunk) => chunk.at(-1)!.result as Tool.Success<(typeof TeamToolkit.tools)[Name]>),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(threadId)),
-      Effect.provide(dependencies),
+    Ref.set(callerThread, threadId).pipe(
+      Effect.andThen(
+        toolkit.handle(name, params).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map(
+            (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof TeamToolkit.tools)[Name]>,
+          ),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(threadId)),
+          Effect.provide(dependencies),
+        ),
+      ),
     );
   const read = () => Ref.get(state).pipe(Effect.map((value) => JSON.parse(value) as TeamDocument));
   return { call, read };
@@ -306,6 +333,52 @@ describe("team MCP tools", () => {
       });
       expect(again).toMatchObject({ status: "unchanged" });
     }),
+  );
+
+  it.effect(
+    "refuses a workflow apply while a member's live session runs, then applies once idle",
+    () =>
+      Effect.gen(function* () {
+        // The document says Worker is idle; only its real session says it is running.
+        const live = yield* makeHarness(doc(), new Set([WORKER_THREAD_ID]));
+        const refused = (yield* live.call("t3_team_workflow_apply", {
+          mermaid: `flowchart LR
+          m["Manager"] -->|delegates| w["Worker"]
+          m -->|delegates| o["Other"]`,
+        })) as unknown as { readonly code: string; readonly message: string };
+        expect(refused).toMatchObject({ code: "invalid_request" });
+        expect(refused.message).toContain("The team is running");
+        expect(refused.message).toContain("Worker is working");
+        expect((yield* live.read()).edges).toHaveLength(1);
+
+        // The manager's own turn is no exemption when the document marks it as working.
+        const ownTurnDoc = doc();
+        const ownTurn = yield* makeHarness({
+          ...ownTurnDoc,
+          agents: ownTurnDoc.agents.map((agent) =>
+            agent.id === "m" ? { ...agent, status: "running" as const } : agent,
+          ),
+        });
+        const ownRefused = (yield* ownTurn.call("t3_team_workflow_apply", {
+          mermaid: `flowchart LR
+          m["Manager"] -->|delegates| w["Worker"]
+          m -->|delegates| o["Other"]`,
+        })) as unknown as { readonly code: string };
+        expect(ownRefused).toMatchObject({ code: "invalid_request" });
+
+        // With every member idle the same edit succeeds.
+        const idle = yield* makeHarness();
+        const applied = yield* idle.call("t3_team_workflow_apply", {
+          mermaid: `flowchart LR
+          m["Manager"] -->|delegates| w["Worker"]
+          m -->|delegates| o["Other"]`,
+        });
+        expect(applied).toMatchObject({ status: "applied" });
+        expect((yield* idle.read()).edges.map((edge) => `${edge.source}>${edge.target}`)).toEqual([
+          "m>w",
+          "m>o",
+        ]);
+      }),
   );
 
   it.effect("a non-member thread cannot read a team", () =>

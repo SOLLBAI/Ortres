@@ -6,6 +6,7 @@ import { WorkflowCanvasPanel } from "./AgentsWorkspacePage";
 import type { AgentsWorkspaceState } from "./types";
 import { NODE_HEIGHT } from "./types";
 import { createAgent } from "./workspaceData";
+import { teamWorkflowLockReason } from "./workflowLock";
 
 const { workspace } = vi.hoisted(() => ({
   workspace: {
@@ -121,5 +122,35 @@ describe("WorkflowCanvasPanel", () => {
     await expect.element(screen.getByText("Read-only")).toBeVisible();
     expect(screen.getByRole("button", { name: "Connect agents" }).query()).toBeNull();
     expect(onDesignWorkflow).not.toHaveBeenCalled();
+  });
+
+  it("shows the paused banner and keeps editing disabled while the team runs", async () => {
+    const agent = createAgent({ name: "Alex", groupId: "team-1" });
+    const lock = teamWorkflowLockReason(
+      [{ id: agent.id, status: agent.status, name: agent.name }],
+      [],
+      [{ agentId: agent.id, status: "running" }],
+    );
+    await using screen = await render(
+      <WorkflowCanvasPanel
+        scope={stateWith([agent])}
+        onOpenAgent={() => {}}
+        workflowLockReason={lock}
+      />,
+    );
+    await expect.element(screen.getByText("Running: editing is paused")).toBeVisible();
+    await expect
+      .element(screen.getByText("The team is running (Alex is working).", { exact: false }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Connect agents" })).toBeDisabled();
+  });
+
+  it("edits again once the team is idle", async () => {
+    const agent = createAgent({ name: "Alex", groupId: "team-1" });
+    await using screen = await render(
+      <WorkflowCanvasPanel scope={stateWith([agent])} onOpenAgent={() => {}} />,
+    );
+    expect(screen.getByText("Running: editing is paused").query()).toBeNull();
+    await expect.element(screen.getByRole("button", { name: "Connect agents" })).toBeEnabled();
   });
 });

@@ -8,6 +8,7 @@ import { isCancelOnlyTask } from "@ortres/shared/teamWork";
 import * as IssueService from "../../../issue/IssueService.ts";
 import * as TaskService from "../../../tasks/TaskService.ts";
 import { quotedIssueReferences, quotedTitleMatches } from "../../../team/issueReferences.ts";
+import { liveWorkingMemberIds } from "../../../team/teamLiveWork.ts";
 import * as TeamWorkspaceService from "../../../team/TeamWorkspaceService.ts";
 import {
   addTasksToDocument,
@@ -96,6 +97,7 @@ const loadTeam = Effect.fn("team.loadTeam")(function* (input: TeamTarget) {
     doc,
     group: member.group,
     memberId: member.agent.id,
+    callerThreadId: caller.caller.id,
     managerId,
     revision: result.revision ?? result.updatedAt ?? undefined,
   };
@@ -244,7 +246,12 @@ const design = Effect.fn("team.design")(function* (input: WorkflowInput) {
 const apply = Effect.fn("team.apply")(function* (input: WorkflowInput) {
   const loaded = yield* loadTeam(input);
   if (loaded.memberId !== loaded.managerId) return yield* permissionDenied();
-  const lock = teamWorkflowLockReason(loaded.doc, loaded.group.id, loaded.memberId);
+  const liveWorking = yield* liveWorkingMemberIds(
+    loaded.doc,
+    loaded.group.id,
+    loaded.callerThreadId,
+  );
+  const lock = teamWorkflowLockReason(loaded.doc, loaded.group.id, liveWorking);
   if (lock !== null) return yield* invalid(lock);
   const preview = previewWorkflow({
     doc: loaded.doc,

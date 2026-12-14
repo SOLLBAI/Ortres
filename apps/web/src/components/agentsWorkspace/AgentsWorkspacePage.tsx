@@ -1827,9 +1827,12 @@ export function WorkflowCanvasPanel({
             <div
               id={workflowLockId}
               role="status"
-              className="pointer-events-none absolute start-2 top-2 max-w-[280px] rounded-md border border-border bg-background/90 px-2 py-1 text-3xs leading-relaxed text-muted-foreground backdrop-blur"
+              className="pointer-events-none absolute start-2 top-2 max-w-[320px] rounded-md border border-border bg-background/90 px-2 py-1 text-3xs leading-relaxed text-muted-foreground backdrop-blur"
             >
-              {lockText}
+              <div className="font-medium text-foreground">
+                <T>Running: editing is paused</T>
+              </div>
+              <div>{lockText}</div>
             </div>
           ) : null}
           {readOnly ? null : (
