@@ -35,6 +35,7 @@
     "build:desktop:bundle": "vp run --filter @ortres/desktop build:bundle",
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "build:acp-mcp-bridge": "cargo build --locked --release --manifest-path native/acp-mcp-bridge/Cargo.toml",
+    "build:sqlite-worker": "cargo build --locked --release --manifest-path native/sqlite-worker/Cargo.toml",
     "typecheck": "vp run -r --cache --concurrency-limit 4 typecheck",
     "tc": "vp run -r --cache --concurrency-limit 4 typecheck",
     "check:changed": "node scripts/check-changed.ts",

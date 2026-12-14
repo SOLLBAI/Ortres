@@ -590,6 +590,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly version: string;
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
+  readonly sqliteWorkerDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -639,6 +640,10 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  // Optional: without it the CLI's server keeps SQLite on node:sqlite workers.
+  if (Option.isSome(input.sqliteWorkerDir)) {
+    yield* fs.copy(input.sqliteWorkerDir.value, path.join(contentDir, "sqlite-worker"));
+  }
   yield* stageRuntimeExternals({
     repoRoot,
     stageDir: contentDir,
@@ -729,6 +734,12 @@ const command = Command.make(
     resourceMonitorDir: Flag.String("resource-monitor-dir").pipe(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",
+      ),
+      Flag.optional,
+    ),
+    sqliteWorkerDir: Flag.String("sqlite-worker-dir").pipe(
+      Flag.withDescription(
+        "Directory laid out as <platform>-<arch>/ortres_sqlite_worker.node, from native/sqlite-worker.",
       ),
       Flag.optional,
     ),

@@ -461,6 +461,16 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ELECTRON_RUN_AS_NODE: "1",
         ORTRES_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         ORTRES_CLI_PATH: Option.getOrUndefined(input.cliPath),
+        // The server falls back to node:sqlite workers when this file is missing.
+        ...(environment.isPackaged
+          ? {
+              ORTRES_SQLITE_WORKER: environment.path.join(
+                environment.resourcesPath,
+                "sqlite-worker",
+                "ortres_sqlite_worker.node",
+              ),
+            }
+          : {}),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
       extendEnv: true,
