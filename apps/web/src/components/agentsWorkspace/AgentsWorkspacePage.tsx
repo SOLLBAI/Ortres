@@ -125,10 +125,14 @@ function sessionRun(
 }
 
 const teamSubtitle = (gt: ReturnType<typeof useGT>, memberCount: number, taskCount: number) =>
-  gt("{memberCount} · {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}", {
-    memberCount,
-    taskCount,
-  });
+  taskCount === 0
+    ? gt("{memberCount, plural, one {{memberCount} member} other {{memberCount} members}}", {
+        memberCount,
+      })
+    : gt(
+        "{memberCount, plural, one {{memberCount} member} other {{memberCount} members}} · {taskCount, plural, one {{taskCount} task} other {{taskCount} tasks}}",
+        { memberCount, taskCount },
+      );
 
 export function AgentsWorkspacePage({
   requestedConversation = null,
@@ -1018,14 +1022,14 @@ function AgentsWorkspaceLayout({
                   </div>
                   <p className="truncate text-3xs text-muted-foreground">
                     {isGroup
-                      ? gt(
-                          "{count, plural, one {{count} member} other {{count} members}} • {kind}",
-                          {
+                      ? workflowScope.edges.length > 0
+                        ? gt(
+                            "{count, plural, one {{count} member} other {{count} members}} • follows a workflow",
+                            { count: members.length },
+                          )
+                        : gt("{count, plural, one {{count} member} other {{count} members}}", {
                             count: members.length,
-                            kind:
-                              workflowScope.edges.length > 0 ? gt("Structured Team") : gt("Team"),
-                          },
-                        )
+                          })
                       : [agent?.role, agent?.providerLabel].filter(Boolean).join(" • ")}
                   </p>
                 </div>

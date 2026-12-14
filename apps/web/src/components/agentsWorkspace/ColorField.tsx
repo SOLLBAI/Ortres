@@ -13,10 +13,8 @@ export function ColorField({
   onChange: (color: string) => void;
 }) {
   return (
-    <div className="grid gap-1 sm:col-span-2">
-      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-        {label}
-      </span>
+    <div className="grid gap-1.5 sm:col-span-2">
+      <span className="text-xs font-medium text-foreground">{label}</span>
       <div className="flex flex-wrap items-center gap-1.5">
         {ROLE_COLORS.map((color) => (
           <button
