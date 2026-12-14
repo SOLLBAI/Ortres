@@ -1,52 +1,152 @@
-# Ortres
+<div align="center">
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/ortres-wordmark.svg">
-    <img src="assets/brand/ortres-wordmark-light.svg" alt="Ortres" width="60%">
-  </picture>
-</p>
+<br>
 
-> [!WARNING]
-> **ALL TELEMETRY HAS BEEN REMOVED.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/ortres-wordmark.svg">
+  <img src="assets/brand/ortres-wordmark-light.svg" alt="Ortres" width="60%">
+</picture>
+
+<br>
+<br>
+
+<img src="assets/brand/ortres-mark.svg" alt="Ortres logo: a neural-network wave in violet on a dark rounded tile" width="140">
+
+<br>
+<br>
+
+**A team of coding agents on your own machine. Bring your own subscription, or your own GPU.**
+
+[![GitHub Release](https://img.shields.io/github/v/release/SOLLBAI/Ortres?include_prereleases&color=8B5CF6&labelColor=0B0A10&logo=github&style=flat-square)](https://github.com/SOLLBAI/Ortres/releases)
+[![Downloads](https://img.shields.io/github/downloads/SOLLBAI/Ortres/total?color=6FD1A0&labelColor=0B0A10&label=downloads&style=flat-square)](https://github.com/SOLLBAI/Ortres/releases)
+[![GitHub Stars](https://img.shields.io/github/stars/SOLLBAI/Ortres?color=EAAF55&labelColor=0B0A10&style=flat-square)](https://github.com/SOLLBAI/Ortres/stargazers)
+[![Contributors](https://img.shields.io/github/contributors/SOLLBAI/Ortres?color=B9A3E9&labelColor=0B0A10&style=flat-square)](https://github.com/SOLLBAI/Ortres/graphs/contributors)
+[![License](https://img.shields.io/github/license/SOLLBAI/Ortres?color=DDD7E9&labelColor=0B0A10&style=flat-square)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-user%20guide-A78BFA?labelColor=0B0A10&style=flat-square)](docs/user/install.md)
+
+**Ortres** is a minimal GUI for coding agents: Codex, Claude Code, Cursor, OpenCode, Pi and more.<br>
+Use the subscriptions you already pay for, or models running on your own hardware.<br>
+It is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), with no telemetry at all.
+
+</div>
+
+## Install
+
+**Windows:** download the installer from [Releases](https://github.com/SOLLBAI/Ortres/releases/latest).
+
+**Linux:** build the desktop app from source (see **Install options** below).
+
+[Command line and other options →](docs/user/install.md)
+
+<br>
+
+## What you get
+
+- **A team, not a single chat.**<br>
+  Put several agents in a team with one manager. You message the team; the manager splits the work,<br>
+  hands it out, and asks you when it needs a decision.
+
+- **Every agent you already use.**<br>
+  Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code and fx, side by side.<br>
+  Each one runs on your own login or API key; Ortres never resells a model.
+
+- **Local models first.**<br>
+  Ortres finds Ollama, LM Studio, llama.cpp, vLLM, SGLang and TensorFold on your machine and links an agent in one step.<br>
+  Requests queue per server, runaway replies stop, and **Local models only** keeps your code off the cloud.
+
+- **Web, desktop and mobile.**<br>
+  The desktop app bundles the server. Open the same work from a browser or the mobile app.
+
+- **Remote when you need it.**<br>
+  Reach your machine over the local network, Tailscale or Ortres Connect, with optional end-to-end encryption.
+
+- **Nothing phones home.**<br>
+  All analytics, crash reporting and tracing were deleted from the code, not switched off.<br>
+  The only traffic is what you start; see [every network call](docs/user/network-calls.md).
+
+<br>
+
+<div align="center">
+
+### Team chat
+
+<img src="assets/readme/team-chat.webp" alt="The Ortres desktop app in dark mode: the My Agents sidebar with Web Team and its manager Alex and members Bao and Chi, and the team chat where Alex answers a request with a summary, a code block and a table of the steps it ran" width="1000">
+
+A request to the team goes to its manager, who replies with what it did and how it checked it.
+
+[Download for Windows](https://github.com/SOLLBAI/Ortres/releases/latest) · [All releases →](https://github.com/SOLLBAI/Ortres/releases)
+
+</div>
+
+<br>
+
+> **Built on**
 >
-> **NOTHING is being sent from this fork — no analytics, no product usage data, no error or crash
-> reporting, no OpenTelemetry traces/metrics/logs, and no install, device, or account
-> identifiers.** Every telemetry, analytics, tracing and identity-collection pipeline (PostHog,
-> Axiom, OpenTelemetry/OTLP export, `ingest.t3.codes`, install IDs, `distinct_id`, client
-> fingerprint params) has been deleted from the code, not merely disabled — there is no flag that
-> turns any of it back on. The only server-side data collection is the mobile push-notification
-> feature you explicitly enable, which is a notification service, not analytics.
->
-> The only network traffic is the traffic you create: your prompts and files to the model
-> providers you configure, Ortres Connect tunnel traffic when you link environments, model-catalog /
-> model-price fetches, and app update checks. Ortres Connect uses upstream's relay and the app.t3.codes
-> pairing page, which are run by T3 Tools, Inc., not by Ortres; they are used only when you link
-> environments or open a pairing link. See [docs/user/network-calls.md](./docs/user/network-calls.md)
-> for the complete list.
+> <table>
+> <tr><td width="88" align="center"><a href="https://github.com/pingdotgg/t3code">T3 Code</a></td>
+> <td><b><a href="https://github.com/pingdotgg/t3code">T3 Code</a></b> by T3 Tools and its contributors<br>The app Ortres is forked from. Ortres is not affiliated with or endorsed by T3 Tools, Inc.</td></tr>
+> <tr><td width="88" align="center"><a href="https://hcmute.edu.vn/en">HCMUTE</a></td>
+> <td>Ortres is developed by two K23 students at <a href="https://hcmute.edu.vn/en">Ho Chi Minh City University of Technology and Engineering</a> (HCMUTE).</td></tr>
+> </table>
 
-**Ortres** is a minimal GUI for coding agents, with models on your own hardware first. It is an
-unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). This page covers what Ortres adds.
+<br>
 
-## Latest local-model improvements
+## Others
 
-- **Upstream updates**: merged recent upstream changes.
-- **Offline coding evals**: sample projects and tests for evaluating local models consistently.
-- **Clearer failures**: diagnostics for timeouts, cancellations, repetitive loops, and invalid responses.
-- **Better usage details**: reasoning-token tracking and actionable failure advice in the usage dashboard.
-- **One safe retry for non-streaming replies**: at most one empty-reply retry and one retry that removes an explicitly rejected optional setting, for replies up to 1 MiB. Tool actions, cancelled requests, and network failures are not retried.
-- **Reliable watchdog**: repetitive responses stop reliably, including when repetition is detected in the final chunk.
-- **Correct worktree tools**: the base Git reference is required only for the worktree strategy, where it is needed.
-- **Leaner prompts**: lean mode omits browser instructions and unnecessary device instructions.
-- **Better Pi compaction**: preserves errors and unfinished work, and instructs the model not to copy secrets; this is not a secret filter.
-- **Benchmarks not run**: no local inference server was reachable, so model-quality comparisons remain pending.
+[Docs](docs/user/install.md) · [Local models](docs/user/local-models.md) · [Remote access](docs/user/remote-access.md) · [Network calls](docs/user/network-calls.md) · [Releases](https://github.com/SOLLBAI/Ortres/releases)
 
-## What's different
+<details>
+<summary><b>Install options</b></summary>
+
+<br>
+
+**Windows:** run the `.exe` from [Releases](https://github.com/SOLLBAI/Ortres/releases/latest).
+
+**Command line** (installs the `t3` command once this project publishes CLI archives; until then it says so and stops):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/SOLLBAI/Ortres/main/scripts/install.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/SOLLBAI/Ortres/main/scripts/install.ps1 | iex
+```
+
+**Mobile:** the official T3 Code app from the App Store connects to Ortres servers.
+
+Updating and troubleshooting: [Updating](docs/user/updating.md) · [FAQ](docs/user/faq.md).
+
+### Build it
+
+Linux desktop app (needs Node 26, pnpm, a recent Rust, `libsecret-1-dev` and ImageMagick):
+
+```sh
+vp i
+scripts/build-remote-runtime.sh spark5   # optional: server archives for SSH machines
+vp run dist:desktop:linux
+```
+
+`build-remote-runtime.sh` builds the server for x64 here and for arm64 on the host you name
+(which needs Node 26 and Rust in its home directory and a checkout at `~/src/ortres`), both from
+the committed `HEAD`. Without it, the app falls back to upstream's server on SSH machines.
+
+The AppImage is written to `release/`. It does not auto-update; rebuild to update.
+
+See [Local models](./docs/user/local-models.md) for setting up servers and providers.
+
+</details>
+
+<details>
+<summary><b>Reference</b></summary>
+
+<br>
+
+### What's different
 
 Local models come first. Cloud providers keep working, but models on your own hardware are the
 default and the core of the app.
 
-### Local first
+#### Local first
 
 - **Use a local model**: one step from first run, Settings, the model picker, or the command
   palette. Ortres finds the model servers on your machine (Ollama, LM Studio, llama.cpp, vLLM,
@@ -69,7 +169,7 @@ default and the core of the app.
 - **No longer served**: when a server stops listing the model a thread is set to, the message box
   says so and offers the models it serves now, instead of failing on send.
 
-### Inference servers
+#### Inference servers
 
 - **Settings → Inference**: register your model servers (Ollama, LM Studio, llama.cpp, vLLM,
   SGLang, TensorFold, or anything OpenAI-compatible). Each shows its readiness, models, context
@@ -80,7 +180,7 @@ default and the core of the app.
   `t3-<server>` provider with every model the server reports, sized from what it serves. No
   `models.json` or `opencode.json` editing.
 
-### The inference gateway
+#### The inference gateway
 
 Linked providers send their requests through Ortres, which:
 
@@ -97,7 +197,7 @@ Linked providers send their requests through Ortres, which:
   token (2 minutes after). The thread says why, with **Continue** and **Choose model**. Turn it
   off per server with `"watchdog": { "enabled": false }`.
 
-### Images for local models
+#### Images for local models
 
 - **Check images**: on **Settings → Inference**, Ortres asks a model to name the colour of four
   test images and marks it **Reads images** or **Text only**. Ollama, LM Studio and llama.cpp
@@ -106,7 +206,7 @@ Linked providers send their requests through Ortres, which:
   it is known to read text only. Attaching an image to a model nobody has checked starts the check
   on its own, and the message box says when a model will not see the image.
 
-### Seeing what your hardware did
+#### Seeing what your hardware did
 
 - **Usage → Local compute**: requests, failures, tokens, cache share, and median and p95 queue
   wait, time to first token and decode speed, per server, model and purpose.
@@ -114,7 +214,7 @@ Linked providers send their requests through Ortres, which:
   server answered, and whether the instructions or tools changed since the previous request.
 - The mobile app shows the same server and compute views, read-only.
 
-### Agents tuned for local models
+#### Agents tuned for local models
 
 - **Lean Ortres tools** for Pi on a linked server: a smaller tool set and shorter instructions, about
   40% fewer prompt tokens with the same eval results on GLM.
@@ -125,7 +225,7 @@ Linked providers send their requests through Ortres, which:
 - **Local harness evals**: `evals/mcp-tool-use` runs a local model through Pi, Codex and OpenCode
   side by side (`--harness`), recording tool-call validity, tokens and time to first token.
 
-### Projects on any machine
+#### Projects on any machine
 
 - **Add project**: pick a machine, then click through its folders. Hosts in your `~/.ssh/config`
   are listed too; picking one connects it. Open it with the **New project** button next to
@@ -137,7 +237,7 @@ Linked providers send their requests through Ortres, which:
   your other machines with **Add here**, with `localhost` already changed to the machine that runs
   them.
 
-### NoName as a provider
+#### NoName as a provider
 
 - **NoName runs in Ortres like Pi**: add **NoName** in Settings → Providers and pick it in the
   model picker. A thread drives the NoName server on the same machine (port 8890 by default, or
@@ -147,7 +247,7 @@ Linked providers send their requests through Ortres, which:
   threads, and **Stop** stops NoName.
 - See [NoName](./docs/user/providers-noname.md).
 
-### A calmer sidebar
+#### A calmer sidebar
 
 - **Thread cards read title first**: the title with its status and time, then one quiet line with
   a short project name, the branch only when it is not the default, the pull request and the diff.
@@ -155,12 +255,12 @@ Linked providers send their requests through Ortres, which:
 - **Settled stays out of the way**: it collapses to one line, opens to the five most recent
   threads, and shows **Un-settle** when you hover a row.
 
-### Mobile
+#### Mobile
 
 - The upstream mobile app from the App Store connects to Ortres servers: Ortres only adds to the
   protocol, it never renames or removes anything.
 
-### Encrypted remote control
+#### Encrypted remote control
 
 - **Two optional switches**, both in **Settings → Sharing & access** and both off by default:
   **Private transports only** (refuse tunnels, proxies and plain LAN; allow this machine,
@@ -173,39 +273,34 @@ Linked providers send their requests through Ortres, which:
   working unless you set the mode to `require`.
 - See [Encrypted remote control](./docs/user/encrypted-remote-control.md).
 
-### Appearance
+#### Appearance
 
 - **Dark** is two-tone: gray sidebar and panels over a near-black main area. The original
   true-black dark is kept as **OLED**. Pick either in **Settings → Appearance** or the command
   palette.
 
-## Build it
+### Latest local-model improvements
 
-Linux desktop app (needs Node 26, pnpm, a recent Rust, `libsecret-1-dev` and ImageMagick):
+- **Upstream updates**: merged recent upstream changes.
+- **Offline coding evals**: sample projects and tests for evaluating local models consistently.
+- **Clearer failures**: diagnostics for timeouts, cancellations, repetitive loops, and invalid responses.
+- **Better usage details**: reasoning-token tracking and actionable failure advice in the usage dashboard.
+- **One safe retry for non-streaming replies**: at most one empty-reply retry and one retry that removes an explicitly rejected optional setting, for replies up to 1 MiB. Tool actions, cancelled requests, and network failures are not retried.
+- **Reliable watchdog**: repetitive responses stop reliably, including when repetition is detected in the final chunk.
+- **Correct worktree tools**: the base Git reference is required only for the worktree strategy, where it is needed.
+- **Leaner prompts**: lean mode omits browser instructions and unnecessary device instructions.
+- **Better Pi compaction**: preserves errors and unfinished work, and instructs the model not to copy secrets; this is not a secret filter.
+- **Benchmarks not run**: no local inference server was reachable, so model-quality comparisons remain pending.
 
-```sh
-vp i
-scripts/build-remote-runtime.sh spark5   # optional: server archives for SSH machines
-vp run dist:desktop:linux
-```
+### Contributors
 
-`build-remote-runtime.sh` builds the server for x64 here and for arm64 on the host you name
-(which needs Node 26 and Rust in its home directory and a checkout at `~/src/ortres`), both from
-the committed `HEAD`. Without it, the app falls back to upstream's server on SSH machines.
+<a href="https://github.com/SOLLBAI/Ortres/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=SOLLBAI/Ortres" alt="Ortres contributors" />
+</a>
 
-The AppImage is written to `release/`. It does not auto-update; rebuild to update.
+</details>
 
-See [Local models](./docs/user/local-models.md) for setting up servers and providers.
+## License
 
-## Credits and license
-
-Ortres is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), built by T3 Tools
-and its contributors. It is not affiliated with or endorsed by T3 Tools, Inc., and it keeps their
-copyright notice. The T3 Code name and logos belong to T3 Tools; Ortres uses its own.
-
-Released under the [MIT License](./LICENSE). Third-party notices are in
-[third-party-licenses](./third-party-licenses).
-
-> [!NOTE]
-> Ortres is developed by two K23 students at
-> [Ho Chi Minh City University of Technology and Engineering](https://hcmute.edu.vn/en) (HCMUTE).
+The source code is released under the [MIT License](./LICENSE). The license covers code only: the T3 Code name and logos belong to T3 Tools, and Ortres uses its own. Ortres keeps upstream's copyright notice.
+Third-party notices are in [third-party-licenses](./third-party-licenses).
