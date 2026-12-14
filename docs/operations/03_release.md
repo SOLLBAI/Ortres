@@ -26,9 +26,7 @@ This fork (`SOLLBAI/Ortres`) releases through one workflow, `.github/workflows/r
 These workflows belong to the upstream project, are gated on `github.repository == 'pingdotgg/t3code'`, and skip on this fork. Keep them only as reference; do not expect them to release anything here.
 
 - `.github/workflows/release.yml` — stable/nightly/preview channels for Linux, macOS, npm, and the hosted web app. Its hourly schedule was removed here (#692).
-- `.github/workflows/deploy-relay.yml` — deploys the upstream Ortres Connect relay.
-- `.github/workflows/publish-aur.yml` — publishes the Arch package.
-- `.github/workflows/mobile-eas-production.yml`, `.github/workflows/mobile-android-apk.yml` — mobile store builds and the Play APK mirror.
+- `.github/workflows/mobile-eas-production.yml` — mobile store builds.
 
 `.github/workflows/release-desktop.yml` is a reusable packaging/signing helper rather than a scheduled workflow. Upstream's `release.yml` calls it, and the macOS preview workflows can too; signing works only with upstream's credentials.
 
