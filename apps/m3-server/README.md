@@ -1,6 +1,6 @@
 # M3 Server
 
-Self-hosted, zero-Clerk, zero-tracker control plane & discovery relay for **Ortres**. Replaces T3 Connect's hosted Cloudflare/Clerk/PlanetScale stack with a single Node + SQLite process you own (run it on your MacBook, DGX Spark, or any WireGuard/VPS host).
+Self-hosted, zero-Clerk, zero-tracker control plane & discovery relay for **Ortres**. Replaces Ortres Connect's hosted Cloudflare/Clerk/PlanetScale stack with a single Node + SQLite process you own (run it on your MacBook, DGX Spark, or any WireGuard/VPS host).
 
 ## Quick Start
 

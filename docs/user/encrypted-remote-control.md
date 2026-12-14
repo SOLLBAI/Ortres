@@ -9,7 +9,7 @@ Both live in **Settings → Sharing & access**, in the section for the machine y
 ## Private transports only
 
 Refuses remote connections that do not arrive over this machine, Tailscale or SSH. Tunnels
-(Cloudflare, T3 Connect), public proxies and plain LAN addresses get a "not allowed" answer.
+(Cloudflare, Ortres Connect), public proxies and plain LAN addresses get a "not allowed" answer.
 Turn it on and off from the same switch. A connection that is already open stays open.
 
 ## End-to-end encryption
@@ -18,8 +18,6 @@ Encrypts the session itself, so a tunnel or an untrusted network only sees opaqu
 client also checks the host's identity, so someone in the middle cannot pose as your host.
 
 ### Turn it on
-
-![The End-to-end encryption switch in Settings → Sharing & access](../../pics/e2ee-sharing-access.png)
 
 1. On the host, open **Settings → Sharing & access** and switch on **End-to-end encryption**.
    The row shows the host's fingerprint, for example `AB12-CD34-EF56-7890`.

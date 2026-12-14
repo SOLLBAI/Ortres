@@ -1,7 +1,8 @@
 # Security
 
-Report vulnerabilities to [security@t3.codes](mailto:security@t3.codes). The
-[security policy](.github/SECURITY.md) covers disclosure and safe harbor.
+Report vulnerabilities privately through
+[GitHub security advisories](https://github.com/SOLLBAI/Ortres/security/advisories/new). The
+[security policy](.github/SECURITY.md) covers disclosure and scope.
 
 The rest of this file is for agents and maintainers auditing Ortres or triaging
 reports. It defines who is trusted with what, which boundaries a real finding

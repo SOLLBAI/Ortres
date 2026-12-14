@@ -25,7 +25,7 @@ describe("release source", () => {
     );
     for (const source of sources) {
       expect(source).toContain("SOLLBAI/Ortres");
-      expect(source).not.toMatch(/pingdotgg\/t3code|MiaAI-Lab\/m3code|t3\.codes\/install/);
+      expect(source).not.toMatch(/pingdotgg\/t3code|t3\.codes\/install/);
     }
   });
 });

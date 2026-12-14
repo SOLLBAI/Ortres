@@ -76,8 +76,6 @@ evals/mcp-tool-use/pi.ts
 evals/mcp-tool-use/templates/codex-local.json.gz
 evals/mcp-tool-use/templates/opencode.json.gz
 evals/mcp-tool-use/templates/pi.json.gz
-m3-code-box.png
-m3-code.png
 packages/client-runtime/src/state/inference.ts
 packages/client-runtime/src/state/inferenceActivity.test.ts
 packages/client-runtime/src/state/inferenceActivity.ts
@@ -116,4 +114,4 @@ packages/shared/src/errorTag.ts
 packages/shared/src/socketE2ee.test.ts
 packages/shared/src/socketE2ee.ts
 scripts/check-fork-invariants.sh
-scripts/mia-build-remote-runtime.sh
+scripts/build-remote-runtime.sh

@@ -24,7 +24,7 @@
 - [Marketplace](./user/marketplace.md)
 - [Remote access](./user/remote-access.md)
 - [Guest links](./user/guest-links.md)
-- [T3 Connect troubleshooting](./user/t3-connect-troubleshooting.md)
+- [Ortres Connect troubleshooting](./user/t3-connect-troubleshooting.md)
 - [Outside agents (MCP)](./user/outside-agents.md)
 - [Running in the background](./user/background-service.md)
 - [Updating Ortres](./user/updating.md)
@@ -35,8 +35,8 @@
 
 ## Working on Ortres
 
-Start with the [development runbook](./operations/00_development.md),
-[contribution policy](../CONTRIBUTING.md), and [trademark policy](../TRADEMARK.md).
+Start with the [development runbook](./operations/00_development.md)
+and the [contribution policy](../CONTRIBUTING.md).
 
 Internal docs preserve architectural decisions, trust boundaries, conventions, and cross-cutting
 traps that the source alone does not explain. Most code changes do not need an internal
@@ -51,7 +51,7 @@ anything.
 - [03 · Providers](./internals/03_providers.md)
 - [04 · Environment auth](./internals/04_environment-auth.md)
 - [05 · Remote environments](./internals/05_remote.md)
-- [06 · T3 Connect](./internals/06_t3-connect.md)
+- [06 · Ortres Connect](./internals/06_t3-connect.md)
 - [07 · Server updates](./internals/07_server-updates.md)
 - [09 · Connection runtime](./internals/09_connection-runtime.md)
 - [10 · Web UI](./internals/10_web-ui.md)
@@ -67,7 +67,7 @@ anything.
 
 - [00 · Development and local builds](./operations/00_development.md)
 - [01 · Dev container](./operations/01_devcontainer.md)
-- [02 · T3 Connect setup](./operations/02_connect-setup.md)
+- [02 · Ortres Connect setup](./operations/02_connect-setup.md)
 - [03 · Release](./operations/03_release.md)
 
 ## Fork docs

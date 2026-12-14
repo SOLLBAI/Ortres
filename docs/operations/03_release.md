@@ -26,13 +26,13 @@ This fork (`SOLLBAI/Ortres`) releases through one workflow, `.github/workflows/r
 These workflows belong to the upstream project, are gated on `github.repository == 'pingdotgg/t3code'`, and skip on this fork. Keep them only as reference; do not expect them to release anything here.
 
 - `.github/workflows/release.yml` — stable/nightly/preview channels for Linux, macOS, npm, and the hosted web app. Its hourly schedule was removed here (#692).
-- `.github/workflows/deploy-relay.yml` — deploys the upstream T3 Connect relay.
+- `.github/workflows/deploy-relay.yml` — deploys the upstream Ortres Connect relay.
 - `.github/workflows/publish-aur.yml` — publishes the Arch package.
 - `.github/workflows/mobile-eas-production.yml`, `.github/workflows/mobile-android-apk.yml` — mobile store builds and the Play APK mirror.
 
 `.github/workflows/release-desktop.yml` is a reusable packaging/signing helper rather than a scheduled workflow. Upstream's `release.yml` calls it, and the macOS preview workflows can too; signing works only with upstream's credentials.
 
-`.github/workflows/upstream-sync.yml` was deleted (#692). It was written for another fork, depended on `scripts/check-fork-invariants.sh`, which hard-codes `MiaAI-Lab/m3code`, and would have merged `upstream/main` into `main` and pushed directly. This fork does not auto-merge upstream.
+`.github/workflows/upstream-sync.yml` was deleted (#692). It was written for another fork, depended on `scripts/check-fork-invariants.sh`, and would have merged `upstream/main` into `main` and pushed directly. This fork does not auto-merge upstream.
 
 ## Recovering a bad release
 
