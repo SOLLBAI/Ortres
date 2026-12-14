@@ -25,12 +25,15 @@ import {
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { type AddedProjectPath } from "~/hooks/useAddProjectAtPath";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { lastUsedProjectKeySchema } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useOpenProjectFolder } from "~/hooks/useOpenProjectFolder";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
+import { openAddProjectDialogWith } from "../AddProjectDialog";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
@@ -239,6 +242,7 @@ function AgentsWorkspaceLayout({
 }) {
   const gt = useGT();
   const navigate = useNavigate();
+  const openProjectFolder = useOpenProjectFolder();
   const [designerOpen, setDesignerOpen] = useState(false);
   /** The team's workflow as it was when the designer opened, for Save / Cancel. */
   const [designerSnapshot, setDesignerSnapshot] = useState<WorkflowSnapshot | null>(null);
@@ -649,23 +653,22 @@ function AgentsWorkspaceLayout({
   };
 
   /**
-   * Picking another project in a team's chat moves the team there: same members, chats and
-   * tasks, working in the new folder. Outside a team, or across environments, it only switches.
+   * Moves the team to a project: same members, chats and tasks, working in the new folder.
+   * Outside a team, or across environments, it only switches.
    */
-  const selectProjectForTeam = async (key: string) => {
-    if (key === selectedProjectKey) return;
-    const target = projectChoices.find((choice) => choice.key === key);
+  const moveTeamToProjectChoice = async (target: AgentsProjectChoice) => {
     const team = activeGroup;
     if (
       team === null ||
       isGroupDeleted(team) ||
       readOnly ||
-      target === undefined ||
       target.project.environmentId !== project.environmentId
     ) {
-      onSelectProject(key);
+      onSelectProject(target.key);
       return;
     }
+    // Adding a folder that is already this team's project changes nothing.
+    if (target.project.id === project.id) return;
     const confirmed = await (requestConfirmDialog(
       gt(
         'Move "{team}" to {project}? It keeps its members, chats and tasks; members start new sessions in {path} on their next turn.',
@@ -675,7 +678,7 @@ function AgentsWorkspaceLayout({
     if (!confirmed) return;
     const outcome = await workspace.moveTeamToProject(team.id, target.project.id);
     if (outcome === "moved") {
-      onSelectProject(key, team.id);
+      onSelectProject(target.key, team.id);
       return;
     }
     toastManager.add({
@@ -693,6 +696,53 @@ function AgentsWorkspaceLayout({
           }
         : {}),
     });
+  };
+
+  /**
+   * Picking another project in a team's chat moves the team there. Picking a folder that is
+   * not a project yet adds it first, then moves the team in the same step.
+   */
+  const selectProjectForTeam = async (key: string) => {
+    if (key === selectedProjectKey) return;
+    const target = projectChoices.find((choice) => choice.key === key);
+    if (target === undefined) {
+      onSelectProject(key);
+      return;
+    }
+    await moveTeamToProjectChoice(target);
+  };
+
+  /** Opens the add-project picker for this team's machine, then moves the team in. */
+  const addProjectAndMoveTeam = async () => {
+    const team = activeGroup;
+    if (team === null || isGroupDeleted(team) || readOnly) return;
+    const moveToAdded = (added: AddedProjectPath) => {
+      void moveTeamToProjectChoice({
+        key: agentsWorkspaceProjectKey({
+          environmentId: added.environmentId,
+          id: added.projectId,
+        }),
+        title: added.title,
+        subtitle: added.workspaceRoot,
+        project: { id: added.projectId, environmentId: added.environmentId },
+      });
+    };
+    const picked = await openProjectFolder({
+      environmentId: project.environmentId,
+      openThread: false,
+    });
+    if (picked.kind === "added") {
+      moveToAdded(picked);
+      return;
+    }
+    // No native picker here; the dialog browses this machine's folders instead.
+    if (picked.kind === "fallback") {
+      openAddProjectDialogWith({
+        environmentId: project.environmentId,
+        openThread: false,
+        onAdded: moveToAdded,
+      });
+    }
   };
 
   const deleteAgent = async (candidate: WorkspaceAgent) => {
@@ -1366,6 +1416,11 @@ function AgentsWorkspaceLayout({
                     projectChoices={projectChoices}
                     selectedProjectKey={selectedProjectKey}
                     onSelectProject={(key) => void selectProjectForTeam(key)}
+                    onAddProject={
+                      isGroup && activeGroup !== null && !isGroupDeleted(activeGroup) && !readOnly
+                        ? addProjectAndMoveTeam
+                        : undefined
+                    }
                   />
                 </>
               ) : null}
