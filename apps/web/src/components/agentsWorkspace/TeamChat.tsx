@@ -120,6 +120,7 @@ export function TeamChat({
   projectChoices,
   selectedProjectKey,
   onSelectProject,
+  onAddProject,
   working,
   interrupted,
   queue,
@@ -173,6 +174,8 @@ export function TeamChat({
   projectChoices?: ReadonlyArray<ProjectChoice> | undefined;
   selectedProjectKey?: string | undefined;
   onSelectProject?: ((key: string) => void) | undefined;
+  /** Adds a folder that is not a project yet, then moves the team there. */
+  onAddProject?: (() => void) | undefined;
   /** Members whose sessions are running now, each with Stop; absent hides the bar. */
   working?:
     | {
@@ -990,6 +993,7 @@ export function TeamChat({
             choices={projectChoices}
             selectedKey={selectedProjectKey}
             onSelect={onSelectProject}
+            onAddProject={onAddProject}
             disabled={readOnly}
           />
           {teamAccess === undefined ? null : (
