@@ -303,16 +303,25 @@ it.layer(layer)("TaskService parent links", (it) => {
       yield* runMigrations();
       const tasks = yield* TaskService.TaskService;
 
-      const userInProgress = yield* Effect.flip(
+      const userFailed = yield* Effect.flip(
         tasks.create({
           projectId,
-          title: "A person cannot start work",
-          status: "in_progress",
+          title: "A person cannot mark work failed",
+          status: "failed",
           actor: { type: "user" },
         }),
       );
-      assert.instanceOf(userInProgress, TaskError);
-      assert.match(userInProgress.message, /Only the agent working the task/);
+      assert.instanceOf(userFailed, TaskError);
+      assert.match(userFailed.message, /Only the agent working the task/);
+
+      const userInProgress = yield* tasks.create({
+        projectId,
+        title: "Started by its person",
+        status: "in_progress",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(userInProgress.task.status, "in_progress");
+      assert.isDefined(userInProgress.task.startedAt);
 
       const blocked = yield* Effect.flip(
         tasks.create({
@@ -355,6 +364,109 @@ it.layer(layer)("TaskService parent links", (it) => {
       assert.strictEqual(done.task.status, "done");
       assert.isDefined(done.task.completedAt);
       assert.strictEqual(done.task.progress, 100);
+
+      const userDone = yield* tasks.create({
+        projectId,
+        title: "Finished by its person",
+        status: "done",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(userDone.task.status, "done");
+      assert.isDefined(userDone.task.completedAt);
+      assert.strictEqual(userDone.task.progress, 100);
+    }),
+  );
+
+  it.effect("the user moves a task between board columns by hand", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const created = yield* tasks.create({ projectId, title: "Move me by hand" });
+
+      const started = yield* tasks.setStatus({
+        id: created.task.id,
+        status: "in_progress",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(started.task.status, "in_progress");
+      assert.isDefined(started.task.startedAt);
+
+      const failed = yield* Effect.flip(
+        tasks.setStatus({
+          id: created.task.id,
+          status: "failed",
+          actor: { type: "user" },
+        }),
+      );
+      assert.instanceOf(failed, TaskError);
+      assert.match(failed.message, /Only the agent working the task/);
+
+      const reviewed = yield* tasks.setStatus({
+        id: created.task.id,
+        status: "in_review",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(reviewed.task.status, "in_review");
+
+      const done = yield* tasks.setStatus({
+        id: created.task.id,
+        status: "done",
+        actor: { type: "user" },
+      });
+      assert.strictEqual(done.task.status, "done");
+      assert.isDefined(done.task.completedAt);
+      assert.strictEqual(done.task.progress, 100);
+    }),
+  );
+
+  it.effect("the user cannot mark a parent with unfinished parts done", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const parent = yield* tasks.create({
+        id: TaskId.make("user-parent-unfinished"),
+        projectId,
+        title: "Parent with an unfinished part",
+      });
+      yield* tasks.create({
+        id: TaskId.make("user-parent-unfinished-part"),
+        projectId,
+        title: "Unfinished part",
+        parentTaskId: parent.task.id,
+      });
+
+      const error = yield* Effect.flip(
+        tasks.setStatus({
+          id: parent.task.id,
+          status: "done",
+          actor: { type: "user" },
+        }),
+      );
+      assert.instanceOf(error, TaskError);
+      assert.match(error.message, /Every part has to be done or cancelled first/);
+    }),
+  );
+
+  it.effect("the user cannot mark a confirmation-waiting task done by hand", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const tasks = yield* TaskService.TaskService;
+      const waiting = yield* tasks.create({
+        id: TaskId.make("user-waiting-confirmation"),
+        projectId,
+        title: "Waiting for confirmation",
+        requiresConfirmation: true,
+      });
+
+      const error = yield* Effect.flip(
+        tasks.setStatus({
+          id: waiting.task.id,
+          status: "done",
+          actor: { type: "user" },
+        }),
+      );
+      assert.instanceOf(error, TaskError);
+      assert.match(error.message, /waiting for the user to confirm/);
     }),
   );
 
