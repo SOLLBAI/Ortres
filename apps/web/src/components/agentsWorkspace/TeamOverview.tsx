@@ -1,7 +1,6 @@
-import type { EnvironmentId, MarketplaceItem, ServerProvider } from "@ortres/contracts";
+import type { EnvironmentId } from "@ortres/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
-  ArrowLeftIcon,
   ChevronRightIcon,
   CircleHelpIcon,
   CrownIcon,
@@ -15,7 +14,7 @@ import {
   WorkflowIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
@@ -24,10 +23,10 @@ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
 import { MemberRoleBadge } from "./MemberRoleBadge";
 import { managerSettings } from "./managerPackage";
-import { AgentInspector } from "./AgentInspector";
 import { EditTeamDialog } from "./EditTeamDialog";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
+import type { InspectorTab } from "./useAgentsWorkspace";
 import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
 import { AGENT_STATUS_TONES } from "./types";
 import type {
@@ -37,7 +36,6 @@ import type {
   WorkspaceGroup,
   WorkspaceTask,
 } from "./types";
-import type { InspectorTab } from "./useAgentsWorkspace";
 import { agentRemovalBlock, type RemoveAgentFromTeamBlock } from "./teamWorkspace";
 import { teamStatus } from "./workspaceChat";
 
@@ -166,16 +164,9 @@ export function TeamOverview({
   tasks,
   events,
   environmentId,
-  projectId,
   providerOptions,
-  marketplaceItems,
-  marketplaceError = null,
-  marketplaceLoading = false,
-  onRetryMarketplace,
-  inspectorTab,
-  inspectorAgent,
   onClose,
-  onSetInspectorTab,
+  onOpenAgent,
   onUpdateAgent,
   onUpdateGroup,
   onAddMembers,
@@ -183,10 +174,6 @@ export function TeamOverview({
   workflowLockReason = null,
   onDissolveTeam,
   onRemoveFromTeam,
-  providers,
-  parentOptions,
-  detailsRequest = null,
-  onDelete,
   readOnly = false,
   onUndoDelete,
   tab: controlledTab,
@@ -202,21 +189,13 @@ export function TeamOverview({
   tasks: ReadonlyArray<WorkspaceTask>;
   events: ReadonlyArray<WorkspaceEvent>;
   environmentId?: EnvironmentId | undefined;
-  /** The project whose scoped marketplace installs the inspector may offer. */
-  projectId?: string | null;
   providerOptions: ReadonlyArray<ProviderOption>;
-  marketplaceItems: ReadonlyArray<MarketplaceItem>;
-  /** A failed catalog read, so the inspector can offer a retry instead of empty pickers. */
-  marketplaceError?: string | null;
-  marketplaceLoading?: boolean;
-  onRetryMarketplace?: (() => void) | undefined;
-  inspectorTab: InspectorTab;
-  inspectorAgent: WorkspaceAgent | null;
   /** Which team section is open; the page controls it so the header can open Settings. */
   tab?: OverviewTab | undefined;
   onTabChange?: ((tab: OverviewTab) => void) | undefined;
   onClose: () => void;
-  onSetInspectorTab: (tab: InspectorTab) => void;
+  /** Opens Agent details over the overview on one agent, on its Settings tab unless told otherwise. */
+  onOpenAgent: (agentId: string, tab?: InspectorTab) => void;
   onUpdateAgent: (id: string, patch: Partial<WorkspaceAgent>) => void;
   /** Updates the team itself, such as its avatar or which member manages it. */
   onUpdateGroup?: ((id: string, patch: Partial<WorkspaceGroup>) => void) | undefined;
@@ -230,16 +209,6 @@ export function TeamOverview({
   onDissolveTeam?: (() => void) | undefined;
   /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
   onRemoveFromTeam?: ((id: string) => void) | undefined;
-  /** Server providers, for the reasoning effort choices in Agent details. */
-  providers?: ReadonlyArray<ServerProvider> | undefined;
-  /** Agents a member may be nested under, for Agent details. */
-  parentOptions?: ReadonlyArray<Pick<WorkspaceAgent, "id" | "name">> | undefined;
-  /**
-   * Opens Agent details on one agent, such as from the sidebar's Edit agent. A new object
-   * opens it again for the same agent.
-   */
-  detailsRequest?: { readonly agentId: string } | null | undefined;
-  onDelete: (id: string) => void;
   /** A soft-deleted team's snapshot is strictly read-only until it is restored. */
   readOnly?: boolean;
   onUndoDelete?: (() => void) | undefined;
@@ -269,81 +238,15 @@ export function TeamOverview({
     setTeamEditSession((session) => session + 1);
     setTeamDialog({ selectName });
   };
-  const [detailsOpen, setDetailsOpen] = useState(detailsRequest !== null);
-  const [detailAgentId, setDetailAgentId] = useState<string | null>(
-    detailsRequest?.agentId ?? null,
-  );
-  useEffect(() => {
-    if (detailsRequest === null) return;
-    setDetailAgentId(detailsRequest.agentId);
-    setDetailsOpen(true);
-  }, [detailsRequest]);
-
   const subject = group ?? agent;
   if (subject === null) return null;
-
-  const detailAgent =
-    detailAgentId === null
-      ? inspectorAgent
-      : (members.find((member) => member.id === detailAgentId) ?? inspectorAgent);
-
-  if (detailsOpen && detailAgent !== null && !readOnly) {
-    return (
-      <aside className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-2">
-          <Button
-            aria-label={gt("Back to overview")}
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => setDetailsOpen(false)}
-          >
-            <ArrowLeftIcon className="size-4" />
-          </Button>
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">
-            <T>Agent details</T>
-          </span>
-          <Button
-            aria-label={gt("Close overview")}
-            size="icon-sm"
-            variant="ghost"
-            onClick={onClose}
-          >
-            <XIcon className="size-4" />
-          </Button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <AgentInspector
-            agent={detailAgent}
-            tab={inspectorTab}
-            environmentId={environmentId}
-            projectId={projectId ?? null}
-            providerOptions={providerOptions}
-            marketplaceItems={marketplaceItems}
-            marketplaceError={marketplaceError}
-            marketplaceLoading={marketplaceLoading}
-            onRetryMarketplace={onRetryMarketplace}
-            tasks={tasks.filter((task) => task.agentId === detailAgent.id)}
-            deleteDisabledReason={
-              detailAgent.groupId !== null ? gt("Remove this agent from its team first") : undefined
-            }
-            onDelete={() => onDelete(detailAgent.id)}
-            onTabChange={onSetInspectorTab}
-            onUpdate={(patch) => onUpdateAgent(detailAgent.id, patch)}
-            providers={providers}
-            group={group}
-            parentOptions={parentOptions}
-          />
-        </div>
-      </aside>
-    );
-  }
 
   const isTeam = group !== null;
   const canEditTeam = isTeam && group !== null && onUpdateGroup !== undefined && !readOnly;
   const status = isTeam ? teamStatus(members) : (agent?.status ?? "idle");
 
   return (
-    <aside className="flex min-h-0 flex-1 flex-col">
+    <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
         <span className="min-w-0 flex-1 truncate text-xs font-semibold">
           {isTeam ? <T>Team Overview</T> : <T>Agent Details</T>}
@@ -451,19 +354,20 @@ export function TeamOverview({
               </>
             )}
           </div>
-          <Button
-            className="mt-3 w-full"
-            disabled={readOnly}
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setDetailAgentId(null);
-              setDetailsOpen(true);
-            }}
-          >
-            <T>Members and settings</T>
-            <ChevronRightIcon className="size-3.5" />
-          </Button>
+          {isTeam ? null : (
+            <Button
+              className="mt-3 w-full"
+              disabled={readOnly || agent === null}
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                if (agent !== null) onOpenAgent(agent.id, "settings");
+              }}
+            >
+              <T>Details and settings</T>
+              <ChevronRightIcon className="size-3.5" />
+            </Button>
+          )}
         </div>
 
         {isTeam ? (
@@ -532,18 +436,13 @@ export function TeamOverview({
                       member={member}
                       isLeader={group?.ownerIsUser !== true && member.id === leader?.id}
                       isDeputy={group?.ownerIsUser === true && member.id === group.deputyId}
-                      onOpen={() => {
-                        setDetailAgentId(member.id);
-                        setDetailsOpen(true);
-                      }}
+                      onOpen={() => onOpenAgent(member.id)}
                       // The same settings as a left-click, on their tab: one place to edit a member.
                       onEdit={
                         readOnly
                           ? undefined
                           : () => {
-                              setDetailAgentId(member.id);
-                              onSetInspectorTab("settings");
-                              setDetailsOpen(true);
+                              onOpenAgent(member.id, "settings");
                             }
                       }
                       onMakeManager={
