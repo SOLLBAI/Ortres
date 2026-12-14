@@ -7,7 +7,6 @@ bad=0
 
 # Fork-only paths that must keep existing.
 required=(
-  MIA_CHANGELOG.md
   packages/provider-omp
   packages/provider-noname
   apps/server/src/inference

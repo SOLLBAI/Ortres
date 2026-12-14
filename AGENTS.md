@@ -10,7 +10,7 @@ Ortres is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), 
 
 ### 1. Open at the core
 
-Ortres is truly open. We share our roadmap, we share how we think about things, and of course we share all our code. The MIT license covers source code only, not upstream's trademarks or branding; see [TRADEMARK.md](TRADEMARK.md). We work in the open, and should strive to stay that way.
+Ortres is truly open. We share our roadmap, we share how we think about things, and of course we share all our code. The MIT license covers source code only, not upstream's trademarks or branding. We work in the open, and should strive to stay that way.
 
 ### 2. Performance without compromise
 
@@ -18,7 +18,7 @@ Lots of apps have gotten bogged down with bad tech decisions and "slop". We have
 
 ### 3. Remote ready
 
-The architecture of Ortres's websocket layer (`t3`) enables a lot of awesome remote features. These have become core to the product. Whether users are connecting directly over their local network, using Tailscale, or leaning in fully with T3 Connect (upstream's tunnel service, run by T3 Tools; its relay code is in this repo), we need to make sure new features are properly supported.
+The architecture of Ortres's websocket layer (`t3`) enables a lot of awesome remote features. These have become core to the product. Whether users are connecting directly over their local network, using Tailscale, or leaning in fully with Ortres Connect (our tunnel; it uses upstream's relay, run by T3 Tools, and the relay code is in this repo), we need to make sure new features are properly supported.
 
 ### 4. Multi-surface
 
@@ -133,7 +133,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Providers & ACP                            | [03_providers.md](docs/internals/03_providers.md)                                                                                                                                                 |
 | Auth, MCP, guest links, assets, security   | [04_environment-auth.md](docs/internals/04_environment-auth.md), [SECURITY.md](SECURITY.md)                                                                                                       |
 | Remote routes, peer links, previews        | [05_remote.md](docs/internals/05_remote.md)                                                                                                                                                       |
-| T3 Connect & relay                         | [06_t3-connect.md](docs/internals/06_t3-connect.md)                                                                                                                                               |
+| Ortres Connect & relay                     | [06_t3-connect.md](docs/internals/06_t3-connect.md)                                                                                                                                               |
 | Server updates & crash recovery            | [07_server-updates.md](docs/internals/07_server-updates.md)                                                                                                                                       |
 | Telemetry & analytics                      | [08_product-analytics.md](docs/internals/08_product-analytics.md)                                                                                                                                 |
 | Client connection & sync runtime           | [09_connection-runtime.md](docs/internals/09_connection-runtime.md)                                                                                                                               |

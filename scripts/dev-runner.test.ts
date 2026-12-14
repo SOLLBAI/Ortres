@@ -166,7 +166,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
       }),
     );
 
-    it.effect("drops an inherited ORTRES_HOST and ORTRES_LAN from a parent T3 server", () =>
+    it.effect("drops an inherited ORTRES_HOST and ORTRES_LAN from a parent Ortres server", () =>
       Effect.gen(function* () {
         const env = yield* createDevRunnerEnv({
           mode: "dev",
@@ -190,7 +190,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
   });
 
   describe("cli", () => {
-    it("ignores the parent T3 server's ORTRES_PORT and ORTRES_HOST", () => {
+    it("ignores the parent Ortres server's ORTRES_PORT and ORTRES_HOST", () => {
       const result = NodeChildProcess.spawnSync(
         process.execPath,
         ["scripts/dev-runner.ts", "dev:server", "--dry-run"],

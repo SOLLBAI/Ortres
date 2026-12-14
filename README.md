@@ -1,7 +1,10 @@
 # Ortres
 
 <p align="center">
-  <img src="m3-code.png" alt="Ortres" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/ortres-wordmark.svg">
+    <img src="assets/brand/ortres-wordmark-light.svg" alt="Ortres" width="60%">
+  </picture>
 </p>
 
 > [!WARNING]
@@ -16,20 +19,18 @@
 > feature you explicitly enable, which is a notification service, not analytics.
 >
 > The only network traffic is the traffic you create: your prompts and files to the model
-> providers you configure, T3 Connect tunnel traffic when you link environments, model-catalog /
-> model-price fetches, and app update checks. T3 Connect and the app.t3.codes pairing page are
-> services run by T3 Tools, Inc., not by Ortres; they are used only when you link environments or
-> open a pairing link. See [docs/user/network-calls.md](./docs/user/network-calls.md)
+> providers you configure, Ortres Connect tunnel traffic when you link environments, model-catalog /
+> model-price fetches, and app update checks. Ortres Connect uses upstream's relay and the app.t3.codes
+> pairing page, which are run by T3 Tools, Inc., not by Ortres; they are used only when you link
+> environments or open a pairing link. See [docs/user/network-calls.md](./docs/user/network-calls.md)
 > for the complete list.
 
-**Ortres** is this fork's name for the app. It is a fork of
-[T3 Code](https://github.com/pingdotgg/t3code); "T3 Code" below refers to that upstream project.
-For everything upstream does, see the upstream README. This page covers only what this fork adds;
-[MIA_CHANGELOG.md](./MIA_CHANGELOG.md) lists every change in order.
+**Ortres** is a minimal GUI for coding agents, with models on your own hardware first. It is an
+unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code). This page covers what Ortres adds.
 
 ## Latest local-model improvements
 
-- **Upstream updates**: merged recent T3 Code changes.
+- **Upstream updates**: merged recent upstream changes.
 - **Offline coding evals**: sample projects and tests for evaluating local models consistently.
 - **Clearer failures**: diagnostics for timeouts, cancellations, repetitive loops, and invalid responses.
 - **Better usage details**: reasoning-token tracking and actionable failure advice in the usage dashboard.
@@ -68,8 +69,6 @@ default and the core of the app.
 - **No longer served**: when a server stops listing the model a thread is set to, the message box
   says so and offers the models it serves now, instead of failing on send.
 
-![Use a local model: servers found on this machine, the model to use, and the agent to run it](pics/use-local-model.png)
-
 ### Inference servers
 
 - **Settings → Inference**: register your model servers (Ollama, LM Studio, llama.cpp, vLLM,
@@ -80,10 +79,6 @@ default and the core of the app.
 - **Link a provider to a server**: Pi, OpenCode and Codex (experimental) get a managed
   `t3-<server>` provider with every model the server reports, sized from what it serves. No
   `models.json` or `opencode.json` editing.
-
-![Settings → Inference: two servers, one ready with its prompt cache and load, one unreachable and falling back](pics/inference-servers.png)
-
-![Settings → Providers: linking Pi to a registered inference server](pics/provider-inference-link.png)
 
 ### The inference gateway
 
@@ -111,10 +106,6 @@ Linked providers send their requests through Ortres, which:
   it is known to read text only. Attaching an image to a model nobody has checked starts the check
   on its own, and the message box says when a model will not see the image.
 
-![Settings → Inference: GLM-5.3-Flash on a TensorFold server, checked as reading images](pics/inference-reads-images.png)
-
-![Pi on a local GLM-5.3-Flash names the colour of an attached image](pics/local-model-image.png)
-
 ### Seeing what your hardware did
 
 - **Usage → Local compute**: requests, failures, tokens, cache share, and median and p95 queue
@@ -125,11 +116,11 @@ Linked providers send their requests through Ortres, which:
 
 ### Agents tuned for local models
 
-- **Lean T3 tools** for Pi on a linked server: a smaller tool set and shorter instructions, about
+- **Lean Ortres tools** for Pi on a linked server: a smaller tool set and shorter instructions, about
   40% fewer prompt tokens with the same eval results on GLM.
 - **Cache-friendly compaction**: Pi compacts long threads from the server's prompt cache instead
   of re-reading the whole thread.
-- **Codex on a local server**: T3's tool groups are flattened for servers that accept only plain
+- **Codex on a local server**: Ortres's tool groups are flattened for servers that accept only plain
   function tools.
 - **Local harness evals**: `evals/mcp-tool-use` runs a local model through Pi, Codex and OpenCode
   side by side (`--harness`), recording tool-call validity, tokens and time to first token.
@@ -152,7 +143,7 @@ Linked providers send their requests through Ortres, which:
   model picker. A thread drives the NoName server on the same machine (port 8890 by default, or
   any **Server URL**), in agent mode in the thread's folder. It works on SSH machines too.
 - **Its models, its tools**: the picker lists every model of NoName's own providers. NoName's
-  replies, reasoning, tool calls with their diffs, plans, approvals and questions show up as T3
+  replies, reasoning, tool calls with their diffs, plans, approvals and questions show up as Ortres
   threads, and **Stop** stops NoName.
 - See [NoName](./docs/user/providers-noname.md).
 
@@ -164,12 +155,10 @@ Linked providers send their requests through Ortres, which:
 - **Settled stays out of the way**: it collapses to one line, opens to the five most recent
   threads, and shows **Un-settle** when you hover a row.
 
-### Works with the T3 Code mobile app
+### Mobile
 
-- The official T3 Code app for iPhone connects to this fork's server and keeps working: the fork
-  only adds to the protocol, it never renames or removes anything.
-- Settings and thread states keep T3 Code's own pages and names (**Settled**, **Environments**,
-  **Inference**), so the desktop and the phone read the same.
+- The upstream mobile app from the App Store connects to Ortres servers: Ortres only adds to the
+  protocol, it never renames or removes anything.
 
 ### Encrypted remote control
 
@@ -180,11 +169,9 @@ Linked providers send their requests through Ortres, which:
 - **To use encryption**: switch it on, press **Create link**, and pair each device from that
   link. Devices paired earlier keep working, unencrypted, until you pair them again.
 - **Known limits**: file and image transfers are not covered, `t3 pair` links do not carry the
-  key yet, and turning it off disconnects devices paired while it was on. The official T3 Code mobile app keeps
+  key yet, and turning it off disconnects devices paired while it was on. The upstream mobile app keeps
   working unless you set the mode to `require`.
 - See [Encrypted remote control](./docs/user/encrypted-remote-control.md).
-
-![Settings → Sharing & access: the End-to-end encryption switch with the host fingerprint](pics/e2ee-sharing-access.png)
 
 ### Appearance
 
@@ -192,20 +179,18 @@ Linked providers send their requests through Ortres, which:
   true-black dark is kept as **OLED**. Pick either in **Settings → Appearance** or the command
   palette.
 
-![Settings → Appearance: System, Light, Dark and OLED](pics/appearance-dark-oled.png)
-
 ## Build it
 
 Linux desktop app (needs Node 26, pnpm, a recent Rust, `libsecret-1-dev` and ImageMagick):
 
 ```sh
 vp i
-scripts/mia-build-remote-runtime.sh spark5   # optional: server archives for SSH machines
+scripts/build-remote-runtime.sh spark5   # optional: server archives for SSH machines
 vp run dist:desktop:linux
 ```
 
-`mia-build-remote-runtime.sh` builds the server for x64 here and for arm64 on the host you name
-(which needs Node 26 and Rust in its home directory and a checkout at `~/src/t3code-mia`), both from
+`build-remote-runtime.sh` builds the server for x64 here and for arm64 on the host you name
+(which needs Node 26 and Rust in its home directory and a checkout at `~/src/ortres`), both from
 the committed `HEAD`. Without it, the app falls back to upstream's server on SSH machines.
 
 The AppImage is written to `release/`. It does not auto-update; rebuild to update.
@@ -214,24 +199,12 @@ See [Local models](./docs/user/local-models.md) for setting up servers and provi
 
 ## Credits and license
 
-Upstream T3 Code is built by [T3 Tools](https://github.com/pingdotgg/t3code) and its contributors.
-Ortres also includes changes from MiaAI-Lab's fork (see [MIA_CHANGELOG.md](./MIA_CHANGELOG.md)).
-This fork builds on their work and keeps their copyright notices. It is an independent fork, not
-affiliated with or endorsed by T3 Tools.
+Ortres is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), built by T3 Tools
+and its contributors. It is not affiliated with or endorsed by T3 Tools, Inc., and it keeps their
+copyright notice. The T3 Code name and logos belong to T3 Tools; Ortres uses its own.
 
-Released under the [MIT License](./LICENSE), the same as upstream. Third-party notices are in
+Released under the [MIT License](./LICENSE). Third-party notices are in
 [third-party-licenses](./third-party-licenses).
-
-## Trademarks
-
-The MIT license applies **only to the source code**. It grants no rights to T3 Tools, Inc.'s
-trademarks or branding, including the **T3 Code** and **T3 Connect** names, the T3 wordmark, logos
-and application icons. Ortres uses its own name and icons. Where this page or the app names T3 Code,
-T3 Connect or app.t3.codes, it refers to upstream's project and services.
-
-Ortres is an unofficial fork. It is not affiliated with, endorsed by, or maintained by
-T3 Tools, Inc. See [TRADEMARK.md](./TRADEMARK.md) for upstream's trademark policy, which also
-applies to forks of Ortres.
 
 > [!NOTE]
 > Ortres is developed by two K23 students at

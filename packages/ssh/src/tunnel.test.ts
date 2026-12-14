@@ -322,7 +322,7 @@ describe("ssh tunnel scripts", () => {
       const path = yield* Path.Path;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-runner-" });
-      const version = "1.2.3-mia.1";
+      const version = "1.2.3-ortres.1";
       const uname = yield* spawner.string(ChildProcess.make("uname", ["-sm"]));
       const archiveName = `t3-${version}-${SshTunnel.remoteArchivePlatformKey(uname)}.tar.gz`;
       const stage = path.join(home, "stage", "t3-root");
@@ -1577,7 +1577,7 @@ server.listen(Number(flag("--port") ?? 0), "127.0.0.1", () => {
       const error = yield* Effect.flip(launch);
       assert.include(
         error.message,
-        `The previous remote T3 server (PID ${pid}) is still shutting down.`,
+        `The previous remote Ortres server (PID ${pid}) is still shutting down.`,
       );
       assert.isTrue(yield* isRunning(pid), "the launcher signalled the stopping server");
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

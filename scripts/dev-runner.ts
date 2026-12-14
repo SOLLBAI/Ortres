@@ -377,7 +377,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     delete output.ORTRES_DEV_AUTH_TOKEN;
   }
 
-  // Agent shells inherit the parent T3 server's bind settings; only --host widens the dev server.
+  // Agent shells inherit the parent Ortres server's bind settings; only --host widens the dev server.
   delete output.ORTRES_LAN;
   if (!isDesktopMode && host !== undefined) {
     output.ORTRES_HOST = host;
@@ -990,7 +990,7 @@ const devRunnerCli = Command.make("dev-runner", {
   ),
   host: Flag.String("host").pipe(
     Flag.withDescription(
-      "Server host/interface override (forwards to ORTRES_HOST). Ambient ORTRES_HOST is ignored: agent shells inherit it from the T3 server that spawned them.",
+      "Server host/interface override (forwards to ORTRES_HOST). Ambient ORTRES_HOST is ignored: agent shells inherit it from the Ortres server that spawned them.",
     ),
     Flag.optional,
     Flag.map(Option.getOrUndefined),
@@ -998,7 +998,7 @@ const devRunnerCli = Command.make("dev-runner", {
   port: Flag.Int("port").pipe(
     Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65535 }))),
     Flag.withDescription(
-      "Server port override (forwards to ORTRES_PORT). Ambient ORTRES_PORT is ignored: agent shells inherit it from the T3 server that spawned them.",
+      "Server port override (forwards to ORTRES_PORT). Ambient ORTRES_PORT is ignored: agent shells inherit it from the Ortres server that spawned them.",
     ),
     Flag.optional,
     Flag.map(Option.getOrUndefined),

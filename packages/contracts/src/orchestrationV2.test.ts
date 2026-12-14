@@ -707,14 +707,18 @@ describe("withMessageSenderNote", () => {
     senderThreadId: ThreadId.make("t"),
   } as const;
   it.each([
-    [thread, "Hi", '[Ortres: the agent in T3 thread "t" sent this message, not the user.]\n\nHi'],
-    [thread, "", '[Ortres: the agent in T3 thread "t" sent this message, not the user.]'],
+    [
+      thread,
+      "Hi",
+      '[Ortres: the agent in Ortres thread "t" sent this message, not the user.]\n\nHi',
+    ],
+    [thread, "", '[Ortres: the agent in Ortres thread "t" sent this message, not the user.]'],
     [thread, " /git/review staged", " /git/review staged"],
     [thread, "$deploy ship it", "$deploy ship it"],
     [
       thread,
       "$25 left",
-      '[Ortres: the agent in T3 thread "t" sent this message, not the user.]\n\n$25 left',
+      '[Ortres: the agent in Ortres thread "t" sent this message, not the user.]\n\n$25 left',
     ],
     [
       {
@@ -727,7 +731,7 @@ describe("withMessageSenderNote", () => {
         },
       },
       "Hi",
-      '[Ortres: the agent in T3 thread "r" on linked environment "e" sent this message, not the user.]\n\nHi',
+      '[Ortres: the agent in Ortres thread "r" on linked environment "e" sent this message, not the user.]\n\nHi',
     ],
     [
       { createdBy: "user", creationSource: "web", scheduledTaskId: ScheduledTaskId.make("s") },
