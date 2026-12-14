@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { WorkflowCanvasPanel } from "./AgentsWorkspacePage";
 import type { AgentsWorkspaceState } from "./types";
+import { NODE_HEIGHT } from "./types";
 import { createAgent } from "./workspaceData";
 
 const { workspace } = vi.hoisted(() => ({
@@ -17,7 +18,7 @@ const { workspace } = vi.hoisted(() => ({
     removeEdge: () => {},
     updateAgent: () => {},
     toggleSelected: () => {},
-    setViewport: () => {},
+    setViewport: vi.fn(),
     updateGroup: () => {},
     setConnectMode: () => {},
     setState: () => {},
@@ -59,6 +60,38 @@ describe("WorkflowCanvasPanel", () => {
     expect(node).not.toBeNull();
     const canvas = node!.parentElement!.parentElement!;
     expect(canvas.getBoundingClientRect().height).toBeGreaterThan(0);
+  });
+
+  it("fits a team the saved viewport leaves off screen", async () => {
+    workspace.setViewport.mockClear();
+    const agent = createAgent({ name: "Builder", groupId: "team-1", x: 80, y: 4200 });
+    await using screen = await render(
+      <div style={{ display: "flex", flexDirection: "column", height: 400 }}>
+        <WorkflowCanvasPanel scope={stateWith([agent])} onOpenAgent={() => {}} />
+      </div>,
+    );
+    const node = screen.container.querySelector("[data-agent-node]")!;
+    const canvasHeight = node.parentElement!.parentElement!.getBoundingClientRect().height;
+    await vi.waitFor(() => expect(workspace.setViewport).toHaveBeenCalled());
+    const viewport = workspace.setViewport.mock.calls.at(-1)![0]!;
+    const top = viewport.y + agent.y * viewport.zoom;
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top + NODE_HEIGHT * viewport.zoom).toBeLessThanOrEqual(canvasHeight + 1);
+  });
+
+  it("keeps a saved viewport that already shows the team", async () => {
+    using _timers = fakeTimers();
+    workspace.setViewport.mockClear();
+    const agent = createAgent({ name: "Builder", groupId: "team-1", x: 80, y: 80 });
+    await using _screen = await render(
+      <div style={{ display: "flex", flexDirection: "column", height: 400 }}>
+        <WorkflowCanvasPanel scope={stateWith([agent])} onOpenAgent={() => {}} />
+      </div>,
+    );
+    await act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    expect(workspace.setViewport).not.toHaveBeenCalled();
   });
 
   it("shows an empty state with a Design workflow action", async () => {
