@@ -461,7 +461,7 @@ export function TeamOverview({
               setDetailsOpen(true);
             }}
           >
-            <T>View Details</T>
+            <T>Members and settings</T>
             <ChevronRightIcon className="size-3.5" />
           </Button>
         </div>
