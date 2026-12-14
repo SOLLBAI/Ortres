@@ -40,6 +40,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
+import { findTelemetry, telemetryCheckApplies } from "./telemetry-check.ts";
 
 const GiB = 1024 ** 3;
 
@@ -507,7 +508,23 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
+  const telemetryFiles = present.filter(telemetryCheckApplies);
+  const checkTelemetry = Effect.forEach(telemetryFiles, (file) =>
+    fs.readFileString(inRoot(file)).pipe(Effect.map((content) => findTelemetry(file, content))),
+  ).pipe(
+    Effect.map((found) => found.flat()),
+    Effect.map((findings) => ({
+      ok: findings.length === 0,
+      output:
+        findings.length === 0
+          ? ""
+          : `Ortres sends no telemetry (docs/user/network-calls.md). Remove:\n${findings.join("\n")}`,
+    })),
+    Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })),
+  );
+
   const steps: Array<Step<never>> = [
+    ...(telemetryFiles.length > 0 ? [{ name: "telemetry", run: checkTelemetry }] : []),
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
