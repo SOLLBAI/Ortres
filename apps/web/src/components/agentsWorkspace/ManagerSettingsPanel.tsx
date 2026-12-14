@@ -112,9 +112,11 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
+export type ManagerSettingsSection = "decisions" | "access" | "pace" | "stopped" | "code";
+
 /**
  * The manager's package: what it always does (in a disclosure), and the settings this team can
- * change, grouped by what they control. Used when creating a team and from the team overview.
+ * change, grouped by what they control. Used when creating a team and from the team window.
  */
 export function ManagerSettingsPanel({
   value,
@@ -124,6 +126,7 @@ export function ManagerSettingsPanel({
   environmentId,
   followingMembers = 0,
   onApplyAccessToAll,
+  section,
 }: {
   value: ManagerSettings;
   onChange: (patch: Partial<ManagerSettings>) => void;
@@ -136,10 +139,13 @@ export function ManagerSettingsPanel({
   followingMembers?: number;
   /** Marks every following member explicit at the team default. */
   onApplyAccessToAll?: (() => void) | undefined;
+  /** Show only this group, as one rail item of the team settings window. */
+  section?: ManagerSettingsSection | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const managedPolicy = useManagedPolicy(environmentId as never);
+  const shows = (id: ManagerSettingsSection) => section === undefined || section === id;
   const delayLabel = (seconds: number) =>
     seconds === 0
       ? gt("Right away")
@@ -148,227 +154,246 @@ export function ManagerSettingsPanel({
         : gt("{count} min", { count: seconds / 60 });
   return (
     <div className={cn("grid gap-3", disabled && "pointer-events-none opacity-60")}>
-      <SettingsGroup title={gt("Decisions")} hint={gt("How far the manager goes on its own.")}>
-        <Field label={gt("How much the manager decides before asking you")}>
-          <DeputyPolicyPicker
-            value={value.decidePolicy}
-            onChange={(decidePolicy) => onChange({ decidePolicy })}
+      {shows("decisions") ? (
+        <SettingsGroup title={gt("Decisions")} hint={gt("How far the manager goes on its own.")}>
+          <Field label={gt("How much the manager decides before asking you")}>
+            <DeputyPolicyPicker
+              value={value.decidePolicy}
+              onChange={(decidePolicy) => onChange({ decidePolicy })}
+            />
+          </Field>
+          <ToggleRow
+            title={gt("Require my approval")}
+            hint={gt("Plans and workflows wait for you before they are applied.")}
+            checked={value.requireApproval}
+            onChange={(requireApproval) => onChange({ requireApproval })}
           />
-        </Field>
-        <ToggleRow
-          title={gt("Require my approval")}
-          hint={gt("Plans and workflows wait for you before they are applied.")}
-          checked={value.requireApproval}
-          onChange={(requireApproval) => onChange({ requireApproval })}
-        />
-      </SettingsGroup>
+        </SettingsGroup>
+      ) : null}
 
-      <SettingsGroup
-        title={gt("Access")}
-        hint={gt(
-          "How much members may do on their own. Members with their own access keep it; new members start from the team default.",
-        )}
-      >
-        <Field label={gt("Team default access")}>
-          <Choices
-            label={gt("Team default access")}
-            value={value.defaultExecutionMode ?? "supervised"}
-            options={executionModeOptions}
-            onChange={(mode) => onChange({ defaultExecutionMode: mode })}
-            format={(mode) => messages(runtimeModeConfig[runtimeModeForExecutionMode(mode)].label)}
-          />
-          {executionModeOptions
-            .filter(
-              (mode) =>
-                runtimeModeDenial(managedPolicy, runtimeModeForExecutionMode(mode)) !== undefined,
-            )
-            .map((mode) => (
-              <span key={mode} className="text-3xs text-muted-foreground">
-                {runtimeModeDenial(managedPolicy, runtimeModeForExecutionMode(mode), messages)}
-              </span>
-            ))}
-        </Field>
-        {onApplyAccessToAll === undefined ||
-        value.defaultExecutionMode === null ? null : value.defaultExecutionMode === "autonomous" ? (
-          <AlertDialog>
-            <AlertDialogTrigger
-              render={
-                <Button size="xs" variant="outline" disabled={disabled || followingMembers === 0} />
+      {shows("access") ? (
+        <SettingsGroup
+          title={gt("Access")}
+          hint={gt(
+            "How much members may do on their own. Members with their own access keep it; new members start from the team default.",
+          )}
+        >
+          <Field label={gt("Team default access")}>
+            <Choices
+              label={gt("Team default access")}
+              value={value.defaultExecutionMode ?? "supervised"}
+              options={executionModeOptions}
+              onChange={(mode) => onChange({ defaultExecutionMode: mode })}
+              format={(mode) =>
+                messages(runtimeModeConfig[runtimeModeForExecutionMode(mode)].label)
               }
+            />
+            {executionModeOptions
+              .filter(
+                (mode) =>
+                  runtimeModeDenial(managedPolicy, runtimeModeForExecutionMode(mode)) !== undefined,
+              )
+              .map((mode) => (
+                <span key={mode} className="text-3xs text-muted-foreground">
+                  {runtimeModeDenial(managedPolicy, runtimeModeForExecutionMode(mode), messages)}
+                </span>
+              ))}
+          </Field>
+          {onApplyAccessToAll === undefined ||
+          value.defaultExecutionMode === null ? null : value.defaultExecutionMode ===
+            "autonomous" ? (
+            <AlertDialog>
+              <AlertDialogTrigger
+                render={
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={disabled || followingMembers === 0}
+                  />
+                }
+              >
+                {gt("Apply full access to {count} members", { count: followingMembers })}
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>
+                    {gt("Give full access to {count} members?", { count: followingMembers })}
+                  </AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {gt(
+                      "Full access lets commands and edits run without prompts. It applies to the {count} members following the team default; members with their own access keep it.",
+                      { count: followingMembers },
+                    )}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <Button
+                    size="sm"
+                    variant="ghost-muted"
+                    onClick={() => {
+                      /* The dialog closes on the trigger's own handling. */
+                    }}
+                  >
+                    <T>Cancel</T>
+                  </Button>
+                  <Button size="sm" onClick={onApplyAccessToAll}>
+                    <T>Apply to all</T>
+                  </Button>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          ) : (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={disabled || followingMembers === 0}
+              onClick={onApplyAccessToAll}
             >
-              {gt("Apply full access to {count} members", { count: followingMembers })}
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  {gt("Give full access to {count} members?", { count: followingMembers })}
-                </AlertDialogTitle>
-                <AlertDialogDescription>
-                  {gt(
-                    "Full access lets commands and edits run without prompts. It applies to the {count} members following the team default; members with their own access keep it.",
-                    { count: followingMembers },
-                  )}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <Button
-                  size="sm"
-                  variant="ghost-muted"
-                  onClick={() => {
-                    /* The dialog closes on the trigger's own handling. */
-                  }}
-                >
-                  <T>Cancel</T>
-                </Button>
-                <Button size="sm" onClick={onApplyAccessToAll}>
-                  <T>Apply to all</T>
-                </Button>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-        ) : (
-          <Button
-            size="xs"
-            variant="outline"
-            disabled={disabled || followingMembers === 0}
-            onClick={onApplyAccessToAll}
-          >
-            {gt("Apply to {count} members following the team", { count: followingMembers })}
-          </Button>
-        )}
-      </SettingsGroup>
-
-      <SettingsGroup
-        title={gt("Pace")}
-        collapsible
-        hint={gt("How fast the team answers and how much it does per message.")}
-      >
-        <Field
-          label={gt("Reply after your last message")}
-          hint={gt(
-            "Waiting lets you send several messages in a row; the team gets them together as one. Right away answers each message as it arrives.",
+              {gt("Apply to {count} members following the team", { count: followingMembers })}
+            </Button>
           )}
+        </SettingsGroup>
+      ) : null}
+
+      {shows("pace") ? (
+        <SettingsGroup
+          title={gt("Pace")}
+          collapsible={section === undefined}
+          hint={gt("How fast the team answers and how much it does per message.")}
         >
-          <Choices
+          <Field
             label={gt("Reply after your last message")}
-            value={value.replyDelaySeconds}
-            options={REPLY_DELAY_CHOICES}
-            onChange={(replyDelaySeconds) => onChange({ replyDelaySeconds })}
-            format={delayLabel}
-          />
-        </Field>
-        <Field
-          label={gt("Rounds")}
-          hint={gt(
-            "How many rounds of hand-offs one message may start. A hand-off to another member is one round; after this many, the team stops passing work on and reports back.",
-          )}
-        >
-          <Choices
+            hint={gt(
+              "Waiting lets you send several messages in a row; the team gets them together as one. Right away answers each message as it arrives.",
+            )}
+          >
+            <Choices
+              label={gt("Reply after your last message")}
+              value={value.replyDelaySeconds}
+              options={REPLY_DELAY_CHOICES}
+              onChange={(replyDelaySeconds) => onChange({ replyDelaySeconds })}
+              format={delayLabel}
+            />
+          </Field>
+          <Field
             label={gt("Rounds")}
-            value={value.handoffLimit}
-            options={HANDOFF_LIMIT_CHOICES}
-            onChange={(handoffLimit) => onChange({ handoffLimit })}
-            format={(count) => gt("Up to {count}", { count })}
-          />
-        </Field>
-        <Field
-          label={gt("Wake the manager after a member replies")}
-          hint={gt(
-            "While other members still work, replies that come in within this wait wake the manager once. Right away tells it about each reply as it comes in. The last reply always wakes it right away.",
-          )}
-        >
-          <Choices
+            hint={gt(
+              "How many rounds of hand-offs one message may start. A hand-off to another member is one round; after this many, the team stops passing work on and reports back.",
+            )}
+          >
+            <Choices
+              label={gt("Rounds")}
+              value={value.handoffLimit}
+              options={HANDOFF_LIMIT_CHOICES}
+              onChange={(handoffLimit) => onChange({ handoffLimit })}
+              format={(count) => gt("Up to {count}", { count })}
+            />
+          </Field>
+          <Field
             label={gt("Wake the manager after a member replies")}
-            value={value.managerWakeDelaySeconds}
-            options={MANAGER_WAKE_DELAY_CHOICES}
-            onChange={(managerWakeDelaySeconds) => onChange({ managerWakeDelaySeconds })}
-            format={delayLabel}
-          />
-        </Field>
-        <Field
-          label={gt("Wake the manager for queued tasks")}
-          hint={gt("Waking it more often checks results sooner and costs more tokens.")}
-        >
-          <Choices
+            hint={gt(
+              "While other members still work, replies that come in within this wait wake the manager once. Right away tells it about each reply as it comes in. The last reply always wakes it right away.",
+            )}
+          >
+            <Choices
+              label={gt("Wake the manager after a member replies")}
+              value={value.managerWakeDelaySeconds}
+              options={MANAGER_WAKE_DELAY_CHOICES}
+              onChange={(managerWakeDelaySeconds) => onChange({ managerWakeDelaySeconds })}
+              format={delayLabel}
+            />
+          </Field>
+          <Field
             label={gt("Wake the manager for queued tasks")}
-            value={value.managerInvolvement}
-            options={MANAGER_INVOLVEMENT_CHOICES}
-            onChange={(managerInvolvement) => onChange({ managerInvolvement })}
-            format={(level) =>
-              level === "low"
-                ? gt("Only for problems and the end")
-                : level === "balanced"
-                  ? gt("Also for reviews and a low queue")
-                  : gt("For every reply")
-            }
-          />
-        </Field>
-      </SettingsGroup>
+            hint={gt("Waking it more often checks results sooner and costs more tokens.")}
+          >
+            <Choices
+              label={gt("Wake the manager for queued tasks")}
+              value={value.managerInvolvement}
+              options={MANAGER_INVOLVEMENT_CHOICES}
+              onChange={(managerInvolvement) => onChange({ managerInvolvement })}
+              format={(level) =>
+                level === "low"
+                  ? gt("Only for problems and the end")
+                  : level === "balanced"
+                    ? gt("Also for reviews and a low queue")
+                    : gt("For every reply")
+              }
+            />
+          </Field>
+        </SettingsGroup>
+      ) : null}
 
-      <SettingsGroup
-        title={gt("When a member stops")}
-        collapsible
-        hint={gt(
-          "In order: tell it to continue, move it to a backup model, then let the manager take over.",
-        )}
-      >
-        <Field label={gt("Tell it to continue")}>
-          <Choices
-            label={gt("Tell it to continue")}
-            value={value.retryStopped}
-            options={RETRY_STOPPED_CHOICES}
-            onChange={(retryStopped) => onChange({ retryStopped })}
-            format={(count) =>
-              count === 0
-                ? gt("Off")
-                : gt("{count, plural, one {Once} other {{count} times}}", { count })
-            }
-          />
-        </Field>
-        <Field label={gt("Backup models")}>
-          <BackupModels
-            value={value.backupModels}
-            providers={providers}
-            onChange={(backupModels) => onChange({ backupModels })}
-          />
-        </Field>
-        <ToggleRow
-          title={gt("Take over when a member stops")}
-          hint={gt("The manager finishes the work with someone else.")}
-          checked={value.takeOverStopped}
-          onChange={(takeOverStopped) => onChange({ takeOverStopped })}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup title={gt("Code")} hint={gt("How members share the project's files.")}>
-        <ToggleRow
-          title={gt("Each member works in its own git worktree")}
+      {shows("stopped") ? (
+        <SettingsGroup
+          title={gt("When a member stops")}
+          collapsible={section === undefined}
           hint={gt(
-            "Off: members share the project folder and get a worktree only when two of them change files at once or the manager asks for one. Git projects only.",
+            "In order: tell it to continue, move it to a backup model, then let the manager take over.",
           )}
-          checked={value.memberWorktrees}
-          onChange={(memberWorktrees) => onChange({ memberWorktrees })}
-        />
-        <ToggleRow
-          title={gt("New session for each handed-out task")}
-          hint={gt("A member's context does not pile up across tasks.")}
-          checked={value.newSessionPerTask}
-          onChange={(newSessionPerTask) => onChange({ newSessionPerTask })}
-        />
-      </SettingsGroup>
-      <details className="group rounded-xl border border-dashed border-border">
-        <summary className="cursor-pointer rounded-xl px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:bg-muted/40">
-          <T>What the manager always does</T>
-        </summary>
-        <ul className="grid gap-1.5 px-3.5 pb-3">
-          {MANAGER_BUILT_INS.map((rule) => (
-            <li key={rule} className="flex items-start gap-1.5 text-xs leading-relaxed">
-              <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-foreground" />
-              {messages(rule)}
-            </li>
-          ))}
-        </ul>
-      </details>
+        >
+          <Field label={gt("Tell it to continue")}>
+            <Choices
+              label={gt("Tell it to continue")}
+              value={value.retryStopped}
+              options={RETRY_STOPPED_CHOICES}
+              onChange={(retryStopped) => onChange({ retryStopped })}
+              format={(count) =>
+                count === 0
+                  ? gt("Off")
+                  : gt("{count, plural, one {Once} other {{count} times}}", { count })
+              }
+            />
+          </Field>
+          <Field label={gt("Backup models")}>
+            <BackupModels
+              value={value.backupModels}
+              providers={providers}
+              onChange={(backupModels) => onChange({ backupModels })}
+            />
+          </Field>
+          <ToggleRow
+            title={gt("Take over when a member stops")}
+            hint={gt("The manager finishes the work with someone else.")}
+            checked={value.takeOverStopped}
+            onChange={(takeOverStopped) => onChange({ takeOverStopped })}
+          />
+        </SettingsGroup>
+      ) : null}
+
+      {shows("code") ? (
+        <SettingsGroup title={gt("Code")} hint={gt("How members share the project's files.")}>
+          <ToggleRow
+            title={gt("Each member works in its own git worktree")}
+            hint={gt(
+              "Off: members share the project folder and get a worktree only when two of them change files at once or the manager asks for one. Git projects only.",
+            )}
+            checked={value.memberWorktrees}
+            onChange={(memberWorktrees) => onChange({ memberWorktrees })}
+          />
+          <ToggleRow
+            title={gt("New session for each handed-out task")}
+            hint={gt("A member's context does not pile up across tasks.")}
+            checked={value.newSessionPerTask}
+            onChange={(newSessionPerTask) => onChange({ newSessionPerTask })}
+          />
+        </SettingsGroup>
+      ) : null}
+      {shows("decisions") ? (
+        <details className="group rounded-xl border border-dashed border-border">
+          <summary className="cursor-pointer rounded-xl px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:bg-muted/40">
+            <T>What the manager always does</T>
+          </summary>
+          <ul className="grid gap-1.5 px-3.5 pb-3">
+            {MANAGER_BUILT_INS.map((rule) => (
+              <li key={rule} className="flex items-start gap-1.5 text-xs leading-relaxed">
+                <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-foreground" />
+                {messages(rule)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
     </div>
   );
 }

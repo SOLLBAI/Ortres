@@ -23,11 +23,17 @@ export function AppRouteModal({
   label,
   children,
   onClose,
+  onRequestClose,
   className,
 }: {
   label: string;
   children: ReactNode;
   onClose?: () => void;
+  /**
+   * Asked before Esc, the close button or a backdrop press closes the modal. Returning false
+   * keeps it open, so a page with unsaved changes can confirm first.
+   */
+  onRequestClose?: (() => boolean) | undefined;
   /** Extra classes for the modal surface, e.g. a stronger frame. */
   className?: string;
 }) {
@@ -72,6 +78,7 @@ export function AppRouteModal({
       disablePointerDismissal
       onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
+        if (onRequestClose !== undefined && !onRequestClose()) return eventDetails.cancel();
         // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
         if (eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
           return eventDetails.cancel();
