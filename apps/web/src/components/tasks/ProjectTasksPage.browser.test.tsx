@@ -16,6 +16,14 @@ vi.mock(import("../../state/entities"), async (original) => ({
   useProjects: (() => [{ id: "project", environmentId: "local", title: "Project" }]) as never,
 }));
 
+vi.mock(import("./useProjectAssignableAgents"), async (original) => ({
+  ...(await original()),
+  useProjectAssignableAgents: () => [
+    { id: "agent-1", name: "Kilo Code 1", role: "Manager", teamName: "Development Team" },
+    { id: "agent-2", name: "Kilo Code 3", role: "Member", teamName: "Development Team" },
+  ],
+}));
+
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -223,6 +231,38 @@ it("shows translated labels in the create dialog pickers", async () => {
   await expect.element(dialog.getByText("To do", { exact: true })).toBeVisible();
 });
 
+it("creates a task assigned to one of the project's agents", async () => {
+  setup([]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+  await screen.getByRole("button", { name: "Create task" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create task" });
+  await expect.element(dialog).toBeVisible();
+
+  await dialog.getByRole("combobox", { name: /Assigned agent/ }).click();
+  await page.getByRole("option", { name: /Kilo Code 1/ }).click();
+
+  await userEvent.type(dialog.getByRole("textbox", { name: "Task title" }), "Write docs");
+  await dialog.getByRole("button", { name: "Create task" }).click();
+
+  await vi.waitFor(() =>
+    expect(state.calls).toContainEqual({
+      label: "create",
+      input: {
+        projectId: "project",
+        title: "Write docs",
+        priority: "medium",
+        phase: "implementation",
+        status: "todo",
+        assignedAgent: "Kilo Code 1",
+      },
+    }),
+  );
+});
+
 it("moves a task to another column by drag and drop", async () => {
   setup([makeTask("task", "Draft", "todo")]);
   await using screen = await render(
@@ -230,7 +270,6 @@ it("moves a task to another column by drag and drop", async () => {
       <ProjectTasksPage />
     </ToastProvider>,
   );
-
   const drag = async (targetStatus: string) => {
     const column = document.querySelector(`[data-task-column="${targetStatus}"]`);
     const card = screen.getByRole("button", { name: /Draft/ }).element();
