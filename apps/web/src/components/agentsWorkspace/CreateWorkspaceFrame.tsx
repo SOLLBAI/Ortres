@@ -605,7 +605,7 @@ export function CreateWorkspaceFrame({
 
                   {!templateApplied ? (
                     <label className="grid gap-1">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <span className="text-xs font-medium text-foreground">
                         <T>Start from a template</T>
                       </span>
                       <Select
@@ -635,7 +635,7 @@ export function CreateWorkspaceFrame({
 
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="grid gap-1" data-agent-field="name">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <span className="text-xs font-medium text-foreground">
                         <T>Name</T>
                       </span>
                       <div className="flex items-center gap-2">
@@ -657,7 +657,7 @@ export function CreateWorkspaceFrame({
                       ) : null}
                     </label>
                     <label className="grid gap-1">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <span className="text-xs font-medium text-foreground">
                         <T>Job title (optional)</T>
                       </span>
                       <Input
@@ -676,7 +676,7 @@ export function CreateWorkspaceFrame({
                       </span>
                     </label>
                     <label className="grid gap-1 sm:col-span-2">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <span className="text-xs font-medium text-foreground">
                         <T>Description</T>
                       </span>
                       <Input
@@ -687,7 +687,7 @@ export function CreateWorkspaceFrame({
                       />
                     </label>
                     <div className="grid gap-1 sm:col-span-2">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <span className="text-xs font-medium text-foreground">
                         <T>Avatar</T>
                       </span>
                       <AvatarPicker
@@ -709,7 +709,7 @@ export function CreateWorkspaceFrame({
               {step === "model" ? (
                 <div className="mx-auto grid max-w-2xl gap-3 sm:grid-cols-2">
                   <label className="grid gap-1" data-agent-field="provider">
-                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                    <span className="text-xs font-medium text-foreground">
                       <T>Provider</T>
                     </span>
                     <Select
@@ -746,7 +746,7 @@ export function CreateWorkspaceFrame({
                     ) : null}
                   </label>
                   <label className="grid gap-1" data-agent-field="model">
-                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                    <span className="text-xs font-medium text-foreground">
                       <T>Model</T>
                     </span>
                     <ModelPicker
@@ -769,7 +769,7 @@ export function CreateWorkspaceFrame({
                   </label>
                   {effortDescriptor === null ? null : (
                     <label className="grid gap-1">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <span className="text-xs font-medium text-foreground">
                         <T>Reasoning effort</T>
                       </span>
                       <Select
@@ -806,7 +806,7 @@ export function CreateWorkspaceFrame({
                     </label>
                   )}
                   <label className="grid gap-1">
-                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                    <span className="text-xs font-medium text-foreground">
                       <T>Harness</T>
                     </span>
                     <Input
@@ -816,7 +816,7 @@ export function CreateWorkspaceFrame({
                     />
                   </label>
                   <label className="grid gap-1">
-                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                    <span className="text-xs font-medium text-foreground">
                       <T>Worktree</T>
                     </span>
                     <Input
@@ -859,7 +859,7 @@ export function CreateWorkspaceFrame({
                       }))}
                     />
                     <div className="min-w-0 space-y-1">
-                      <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <p className="text-xs font-medium text-foreground">
                         <T>MCP servers</T>
                       </p>
                       {mcpServerEntries.length === 0 && orphanToolEntries.length === 0 ? (
@@ -910,7 +910,7 @@ export function CreateWorkspaceFrame({
                       )}
                       {orphanToolEntries.length === 0 ? null : (
                         <div className="pt-1">
-                          <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                          <p className="text-xs font-medium text-foreground">
                             <T>Unavailable tools</T>
                           </p>
                           {orphanToolEntries.map((entry) => (
@@ -939,7 +939,7 @@ export function CreateWorkspaceFrame({
               {step === "behaviour" ? (
                 <div className="mx-auto grid max-w-2xl gap-3">
                   <label className="grid gap-1">
-                    <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                    <span className="text-xs font-medium text-foreground">
                       <T>Instructions</T>
                     </span>
                     <Textarea
@@ -950,7 +950,7 @@ export function CreateWorkspaceFrame({
                   </label>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <label className="grid gap-1">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <span className="text-xs font-medium text-foreground">
                         <T>Access mode</T>
                       </span>
                       <Select
@@ -981,7 +981,7 @@ export function CreateWorkspaceFrame({
                       </Select>
                     </label>
                     <label className="grid gap-1">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <span className="text-xs font-medium text-foreground">
                         <T>Delegation depth</T>
                       </span>
                       <Input
@@ -1023,7 +1023,7 @@ export function CreateWorkspaceFrame({
                       )}
                     </p>
                     <label className="mt-3 grid gap-1">
-                      <span className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
+                      <span className="text-xs font-medium text-foreground">
                         <T>Parent</T>
                       </span>
                       <Select
@@ -1181,9 +1181,7 @@ function CapabilityColumn({
 }) {
   return (
     <div className="min-w-0 space-y-1">
-      <p className="text-3xs font-medium uppercase tracking-widest text-muted-foreground">
-        {title}
-      </p>
+      <p className="text-xs font-medium text-foreground">{title}</p>
       {items.length === 0 ? (
         <div className="space-y-1">
           <p className="text-2xs text-muted-foreground">{empty}</p>

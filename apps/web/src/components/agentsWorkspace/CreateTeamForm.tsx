@@ -29,7 +29,7 @@ import { ROLE_COLORS, type WorkspaceAgent, type WorkspaceGroup } from "./types";
 const harnessDetail = (harness: string, model: string) =>
   model.length > 0 ? `${harness} · ${model}` : harness;
 
-const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
+const LABEL_CLASS = "text-xs font-medium text-foreground";
 
 /** The defaults paragraph under Advanced settings, in the form's voice. */
 function managerSummary(manager: ManagerSettings, gt: ReturnType<typeof useGT>) {
@@ -291,7 +291,7 @@ export function CreateTeamForm({
               </div>
               {members.length === 0 ? (
                 <p className="px-3 py-4 text-center text-2xs text-muted-foreground">
-                  <T>Add an existing agent or a harness below; one of them becomes your manager.</T>
+                  <T>Add an existing agent or a new one below; one of them becomes your manager.</T>
                 </p>
               ) : (
                 members.map((member) => {

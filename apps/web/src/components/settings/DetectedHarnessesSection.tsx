@@ -428,33 +428,42 @@ export function DetectedHarnessesSection({
     ? allHarnesses
     : allHarnesses.filter((harness) => !hidden.has(harness.id));
   const rescanning = scan.status === "scanning";
+  const startScan = () => {
+    requestedScan.current = true;
+    setScan({ status: "scanning" });
+    setScanCount((count) => count + 1);
+  };
 
   return (
     <SettingsSection
       title={gt("Detected on this machine")}
       headerAction={
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          disabled={scan.status === "scanning"}
-          aria-busy={scan.status === "scanning"}
-          onClick={() => {
-            requestedScan.current = true;
-            setScan({ status: "scanning" });
-            setScanCount((count) => count + 1);
-          }}
-        >
-          <RefreshIcon refreshing={rescanning} />
-          {scan.status === "done" || scan.status === "failed" ? gt("Rescan") : gt("Scan")}
-        </Button>
+        scan.status === "idle" ? undefined : (
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            disabled={rescanning}
+            aria-busy={rescanning}
+            onClick={startScan}
+          >
+            <RefreshIcon refreshing={rescanning} />
+            {scan.status === "done" || scan.status === "failed" ? gt("Rescan") : gt("Scan")}
+          </Button>
+        )
       }
     >
       {scan.status === "idle" ? (
-        <div className="px-3 py-4 text-sm text-muted-foreground sm:px-4">
-          <T>
-            Scan this machine for agent CLIs, VS Code extensions, and desktop apps installed outside
-            Ortres.
-          </T>
+        <div className="flex flex-col items-start gap-2.5 px-3 py-4 sm:px-4">
+          <Button size="sm" onClick={startScan}>
+            <RefreshIcon refreshing={false} />
+            {gt("Scan")}
+          </Button>
+          <p className="text-sm text-muted-foreground">
+            <T>
+              Scan this machine for agent CLIs, VS Code extensions, and desktop apps installed
+              outside Ortres.
+            </T>
+          </p>
         </div>
       ) : scan.status === "scanning" ? (
         <div className="flex items-center gap-2 px-3 py-4 text-sm text-muted-foreground sm:px-4">

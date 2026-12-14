@@ -3,7 +3,7 @@ import { AuthSettingsWriteScope } from "@ortres/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useServerConfigs } from "../../state/entities";
-import { InfoIcon, Undo2Icon } from "lucide-react";
+import { ChevronDownIcon, InfoIcon, Undo2Icon } from "lucide-react";
 import {
   DEFAULT_SERVER_SETTINGS,
   isManagedSettingPath,
@@ -12,7 +12,14 @@ import {
 import * as Equal from "effect/Equal";
 import { useGT } from "gt-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { createContext, type ComponentPropsWithoutRef, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+  useContext,
+  useId,
+  useState,
+} from "react";
 
 import {
   PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
@@ -217,6 +224,7 @@ export function SettingsSection({
   titleAction,
   headerAction,
   variant = "grouped",
+  collapsible = false,
   children,
   className,
   ...sectionProps
@@ -227,9 +235,20 @@ export function SettingsSection({
   titleAction?: ReactNode;
   headerAction?: ReactNode;
   variant?: "grouped" | "plain";
+  /** The title folds and unfolds the section; a search jump to the section unfolds it. */
+  collapsible?: boolean;
   children: ReactNode;
 }) {
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
+  const groupId = useId();
+  const [open, setOpen] = useState(true);
+  const searchTargetId = useSettingsSearchTargetId();
+  const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
+  if (seenSearchTargetId !== searchTargetId) {
+    setSeenSearchTargetId(searchTargetId);
+    if (searchTargetId !== null && searchTargetId === sectionProps.id) setOpen(true);
+  }
+  const showGroup = !collapsible || open;
 
   return (
     <section
@@ -247,8 +266,30 @@ export function SettingsSection({
         >
           <div className="flex min-w-0 items-center gap-1">
             <h2 className="flex min-h-7 items-center gap-2 text-base font-semibold text-foreground">
-              {icon}
-              {title}
+              {collapsible ? (
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={groupId}
+                  onClick={() => setOpen(!open)}
+                  className="-mx-1 flex min-h-7 items-center gap-2 rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  {icon}
+                  {title}
+                  <ChevronDownIcon
+                    aria-hidden
+                    className={cn(
+                      "size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+                      open && "rotate-180",
+                    )}
+                  />
+                </button>
+              ) : (
+                <>
+                  {icon}
+                  {title}
+                </>
+              )}
             </h2>
             {titleAction}
           </div>
@@ -257,9 +298,15 @@ export function SettingsSection({
           ) : null}
         </div>
       )}
-      <SettingsGroup data-settings-scroll-target={hideTitle ? "" : undefined} variant={variant}>
-        {children}
-      </SettingsGroup>
+      {showGroup ? (
+        <SettingsGroup
+          id={groupId}
+          data-settings-scroll-target={hideTitle ? "" : undefined}
+          variant={variant}
+        >
+          {children}
+        </SettingsGroup>
+      ) : null}
     </section>
   );
 }

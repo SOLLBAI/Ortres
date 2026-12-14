@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ShieldIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
@@ -38,6 +38,9 @@ export function DeputyModeMenu({
         render={<Button size="xs" variant="ghost" />}
       >
         <ShieldIcon className="size-3" />
+        <span className="text-muted-foreground">
+          <T>Manager:</T>
+        </span>
         {current.label}
         <ChevronDownIcon className="size-3 opacity-60" />
       </MenuTrigger>
