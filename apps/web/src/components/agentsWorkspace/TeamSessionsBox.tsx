@@ -7,7 +7,7 @@ import type {
   ThreadId,
 } from "@ortres/contracts";
 import { useGT } from "gt-react";
-import { PauseIcon, PlayIcon } from "lucide-react";
+import { EllipsisIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
@@ -285,6 +285,22 @@ function SessionRow({
           )}
         </Button>
       ) : null}
+      <span className="opacity-0 group-hover/session:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100">
+        <Button
+          aria-label={gt("Actions for {name}'s session", { name: session.name })}
+          size="icon-xs"
+          variant="ghost-muted"
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            void openMenu(
+              { x: rect.left, y: rect.bottom },
+              event.detail === 0 ? "keyboard" : "mouse",
+            );
+          }}
+        >
+          <EllipsisIcon className="size-3.5" />
+        </Button>
+      </span>
     </li>
   );
 }
