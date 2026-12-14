@@ -1,5 +1,7 @@
 import { decodeOptions, msg } from "gt-react";
 
+import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@ortres/contracts";
+
 import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
 import { memberHasWorkOut, sameTeamWork } from "@ortres/shared/teamWork";
 
@@ -989,6 +991,33 @@ export function taskHeadline(title: string): string {
 /** What an asker that already heard of a held stop hears when the user dismisses it. */
 const DISMISSED_STOP_NOTICE =
   "[The user dismissed this stopped run; it will not continue. Do not restart it unless the user asks]";
+
+/**
+ * A session whose worktree could not be made has none, and the server holds every later turn in
+ * it rather than run it in the project folder, so the member's next task would never start.
+ * The member leaves that session; its next task starts a new one, which asks for a worktree again.
+ */
+function withoutSessionMissingWorktree(
+  agent: WorkspaceAgent,
+  request: Pick<WorkspaceGroupRequest, "threadId" | "text">,
+  input: { readonly failure?: RunFailure | undefined; readonly at: string },
+): WorkspaceAgent {
+  if (
+    input.failure?.code !== ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE ||
+    request.threadId === undefined ||
+    agent.threadId !== request.threadId
+  ) {
+    return agent;
+  }
+  const {
+    threadId: _threadId,
+    sessionRosterKey: _roster,
+    sessionTagged: _tagged,
+    worktreeRemoved: _removed,
+    ...rest
+  } = agent;
+  return retireSession(rest, { threadId: request.threadId, task: request.text, at: input.at });
+}
 
 /** What an asker hears when the user stopped the member it asked, with the work so far. */
 function stoppedReplyText(workSoFar: string): string {
@@ -2277,11 +2306,15 @@ export function settleGroupRequest(
       }
       if (candidate.id !== request.agentId) return candidate;
       const settled = releaseBackupModel(
-        {
-          ...candidate,
-          status,
-          progress: input.succeeded ? 100 : candidate.progress,
-        },
+        withoutSessionMissingWorktree(
+          {
+            ...candidate,
+            status,
+            progress: input.succeeded ? 100 : candidate.progress,
+          },
+          request,
+          input,
+        ),
         request,
         input.at,
       );

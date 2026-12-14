@@ -604,6 +604,35 @@ describe("talking along workflow links", () => {
     ]);
   });
 
+  it("leaves a session whose worktree could not be made, so the next task starts a new one", () => {
+    const failure = {
+      class: "validation_error",
+      code: "workspace_preparation_failed",
+      message: "Workspace preparation failed during provision worktree: git worktree add failed",
+    };
+    const failed = settleGroupRequest(running("three"), {
+      requestId: "req",
+      succeeded: false,
+      text: "",
+      failure,
+      at: AT,
+      newId: ids(),
+    });
+    const three = failed.agents.find((agent) => agent.id === "three")!;
+    expect(three.threadId).toBeUndefined();
+    expect(three.pastSessions?.map((session) => session.threadId)).toEqual(["t"]);
+
+    const otherFailure = settleGroupRequest(running("three"), {
+      requestId: "req",
+      succeeded: false,
+      text: "",
+      failure: { ...failure, class: "provider_error", code: "-32603" },
+      at: AT,
+      newId: ids(),
+    });
+    expect(otherFailure.agents.find((agent) => agent.id === "three")?.threadId).toBe("t");
+  });
+
   it("stops the manager's own run without telling anyone else", () => {
     const stopped = settleGroupRequest(markStopRequested(running("lead"), "req"), {
       requestId: "req",

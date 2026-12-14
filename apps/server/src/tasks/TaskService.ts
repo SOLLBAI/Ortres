@@ -92,11 +92,18 @@ type TaskUpdateRow = {
 const UserActor: TaskActor = { type: "user" };
 
 /**
- * A person can move a task by hand without pretending the work happened.
- * `in_progress`, `in_review` and `failed` belong to execution, so only an
- * agent's own status change may enter them.
+ * Every status a person may set by hand, except that `done` keeps its
+ * lifecycle rules below (parts finished first, a finished parent confirmed).
+ * `failed` stays with the agent that ran the work.
  */
-const MANUAL_STATUSES: ReadonlySet<TaskStatus> = new Set(["todo", "blocked", "cancelled"]);
+const MANUAL_STATUSES: ReadonlySet<TaskStatus> = new Set([
+  "todo",
+  "in_progress",
+  "in_review",
+  "blocked",
+  "done",
+  "cancelled",
+]);
 
 /**
  * Database failures are defects; a refusal stays a `TaskError` so its message
@@ -534,8 +541,8 @@ export const layer = Layer.effect(
         };
       },
     ) {
-      // A person may only move a task sideways; only an agent can enter the
-      // execution states, so a hand edit never claims the work is done.
+      // A person may move a task by hand between the board columns; only
+      // `failed` is reserved for the agent that ran the work.
       if (actor.type === "user" && !MANUAL_STATUSES.has(status)) {
         return yield* taskError(
           `Only the agent working the task can move it to ${status.replace(/_/g, " ")}.`,
@@ -551,14 +558,9 @@ export const layer = Layer.effect(
       }
 
       if (status === "done") {
-        // Finishing a part is the agent's call; closing a backlog item is the
-        // user's confirmation, or a coordinator's call when none is required.
-        if (actor.type === "user") {
-          return yield* taskError(
-            "Confirm the backlog item instead of marking it done by hand.",
-            id,
-          );
-        }
+        // Closing a backlog item that waits on confirmation goes through
+        // `confirm`, which stamps it; marking any other task done by hand is
+        // allowed once every part is settled, or when there are no parts.
         if (
           context.rollup !== undefined &&
           context.rollup.partsDone + context.rollup.partsCancelled < context.rollup.partsTotal
@@ -824,16 +826,6 @@ export const layer = Layer.effect(
       const timestamp = yield* nowIso;
       const startedAt = status === "in_progress" ? timestamp : null;
       const completedAt = status === "done" || status === "cancelled" ? timestamp : null;
-
-      // Creating in a terminal state must not slip past the same gate persistStatus applies.
-      if (status === "done") {
-        if (input.requiresConfirmation === true) {
-          return yield* taskError("This task is waiting for the user to confirm it.", id);
-        }
-        if (actor.type === "user") {
-          return yield* taskError("Only the agent working the task can move it to done.", id);
-        }
-      }
 
       yield* sql`INSERT INTO agent_tasks (
         task_id, project_id, title, description, status, priority, phase, sort_index,

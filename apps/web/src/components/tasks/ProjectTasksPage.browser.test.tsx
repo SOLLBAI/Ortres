@@ -16,6 +16,14 @@ vi.mock(import("../../state/entities"), async (original) => ({
   useProjects: (() => [{ id: "project", environmentId: "local", title: "Project" }]) as never,
 }));
 
+vi.mock(import("./useProjectAssignableAgents"), async (original) => ({
+  ...(await original()),
+  useProjectAssignableAgents: () => [
+    { id: "agent-1", name: "Kilo Code 1", role: "Manager", teamName: "Development Team" },
+    { id: "agent-2", name: "Kilo Code 3", role: "Member", teamName: "Development Team" },
+  ],
+}));
+
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
@@ -169,7 +177,13 @@ it("keeps the dialog open with the typed input when the save fails", async () =>
   await screen.getByText("Draft").click();
   const dialog = page.getByRole("dialog", { name: "Edit task" });
   await expect.element(dialog).toBeVisible();
-  await expect.element(dialog.getByRole("button", { name: "In review" })).not.toBeInTheDocument();
+  // The user may set every board status except the agent-only Failed.
+  await expect
+    .element(dialog.getByRole("button", { name: "In progress", exact: true }))
+    .toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "In review" })).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+  await expect.element(dialog.getByRole("button", { name: "Failed" })).not.toBeInTheDocument();
 
   const title = dialog.getByRole("textbox", { name: "Task title" });
   await userEvent.clear(title);
@@ -215,6 +229,155 @@ it("shows translated labels in the create dialog pickers", async () => {
   await expect.element(dialog.getByText("Medium", { exact: true })).toBeVisible();
   await expect.element(dialog.getByText("Implementation", { exact: true })).toBeVisible();
   await expect.element(dialog.getByText("To do", { exact: true })).toBeVisible();
+});
+
+it("creates a task assigned to one of the project's agents", async () => {
+  setup([]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+  await screen.getByRole("button", { name: "Create task" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create task" });
+  await expect.element(dialog).toBeVisible();
+
+  await dialog.getByRole("combobox", { name: /Assigned agent/ }).click();
+  await page.getByRole("option", { name: /Kilo Code 1/ }).click();
+
+  await userEvent.type(dialog.getByRole("textbox", { name: "Task title" }), "Write docs");
+  await dialog.getByRole("button", { name: "Create task" }).click();
+
+  await vi.waitFor(() =>
+    expect(state.calls).toContainEqual({
+      label: "create",
+      input: {
+        projectId: "project",
+        title: "Write docs",
+        priority: "medium",
+        phase: "implementation",
+        status: "todo",
+        assignedAgent: "Kilo Code 1",
+      },
+    }),
+  );
+});
+
+it("moves a task to another column by drag and drop", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+  const drag = async (targetStatus: string) => {
+    const column = document.querySelector(`[data-task-column="${targetStatus}"]`);
+    const card = screen.getByRole("button", { name: /Draft/ }).element();
+    const dataTransfer = new DataTransfer();
+    await act(async () => {
+      card.dispatchEvent(
+        new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }),
+      );
+      column?.dispatchEvent(
+        new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }),
+      );
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, t3code/no-frame-waits-in-browser-tests -- one macrotask lets React commit the drag state before drop; the assertion itself is event-driven via vi.waitFor
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      column?.dispatchEvent(
+        new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }),
+      );
+    });
+  };
+
+  await drag("in_progress");
+  await vi.waitFor(() =>
+    expect(state.calls).toEqual([
+      { label: "status", input: { id: "task", status: "in_progress" } },
+    ]),
+  );
+
+  // The mocked command does not move the card, so a second drag still starts
+  // from the card in its todo column and must reach In review, then Done.
+  state.calls = [];
+  await drag("in_review");
+  await vi.waitFor(() =>
+    expect(state.calls).toEqual([{ label: "status", input: { id: "task", status: "in_review" } }]),
+  );
+
+  state.calls = [];
+  await screen.getByRole("button", { name: /Closed/ }).click();
+  const closed = screen
+    .getByText("Closed", { exact: true })
+    .element()
+    .closest("[data-slot='collapsible']");
+  const card = screen.getByRole("button", { name: /Draft/ }).element();
+  const dataTransfer = new DataTransfer();
+  await act(async () => {
+    card.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+    closed?.dispatchEvent(
+      new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, t3code/no-frame-waits-in-browser-tests -- one macrotask lets React commit the drag state before drop; the assertion itself is event-driven via vi.waitFor
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    closed?.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  });
+  await vi.waitFor(() =>
+    expect(state.calls).toEqual([{ label: "status", input: { id: "task", status: "done" } }]),
+  );
+});
+
+it("does not start a drag that would not change the status", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  const column = document.querySelector('[data-task-column="todo"]');
+  const card = screen.getByRole("button", { name: /Draft/ }).element();
+  const dataTransfer = new DataTransfer();
+  await act(async () => {
+    card.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+    column?.dispatchEvent(
+      new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, t3code/no-frame-waits-in-browser-tests -- one macrotask lets React commit the drag state before drop
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    column?.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  });
+
+  expect(state.calls).toEqual([]);
+});
+
+it("does not accept a drop on the Blocked column, which needs a reason", async () => {
+  setup([makeTask("task", "Draft", "todo")]);
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <ProjectTasksPage />
+    </ToastProvider>,
+  );
+
+  const column = document.querySelector('[data-task-column="blocked"]');
+  const card = screen.getByRole("button", { name: /Draft/ }).element();
+  const dataTransfer = new DataTransfer();
+  await act(async () => {
+    card.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+    column?.dispatchEvent(
+      new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }),
+    );
+    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, t3code/no-frame-waits-in-browser-tests -- one macrotask lets React commit the drag state before drop
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    column?.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+  });
+
+  expect(state.calls).toEqual([]);
 });
 
 it("translates the update kind in the edit dialog", async () => {
