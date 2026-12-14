@@ -1093,7 +1093,7 @@ export const WSL_RUNTIME_EXTRA_RESOURCES = [
   WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
 ] as const;
-// Fork: server archives for SSH hosts, built by scripts/mia-build-remote-runtime.sh.
+// Fork: server archives for SSH hosts, built by scripts/build-remote-runtime.sh.
 const REMOTE_RUNTIME_SOURCE_DIR = "release/remote-runtime";
 const REMOTE_RUNTIME_EXTRA_RESOURCE = {
   from: "apps/desktop/prod-resources/remote-runtime",

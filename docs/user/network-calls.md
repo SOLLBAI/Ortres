@@ -8,8 +8,8 @@ you or your tools explicitly initiate:
   configure (Anthropic, OpenAI, local servers, and so on), under their own privacy policies.
 - **Explicit update / release lookups**: if you explicitly trigger a provider CLI update check or
   open the update-track dialog, Ortres queries your configured npm registry.
-- **Remote access**: when you link environments with T3 Connect or open a pairing link, traffic
-  goes through the T3 Connect relay and the app.t3.codes pairing page. Both are run by
+- **Remote access**: when you link environments with Ortres Connect or open a pairing link, traffic
+  goes through the Ortres Connect relay and the app.t3.codes pairing page. Both are run by
   T3 Tools, Inc. (upstream), not by Ortres, under their own privacy policy. Local network,
   Tailscale and SSH connections do not use them.
 - **Desktop app updates**: packaged builds from this fork embed no update feed; set

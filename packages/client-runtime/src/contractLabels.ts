@@ -146,7 +146,9 @@ function managedCapabilityDeniedMessage(
         }),
       );
     case "connect":
-      return resolve(msg("{organization}'s policy does not allow T3 Connect.", { organization }));
+      return resolve(
+        msg("{organization}'s policy does not allow Ortres Connect.", { organization }),
+      );
     case "webhookTasks":
       return resolve(
         msg("{organization}'s policy does not allow webhook tasks.", { organization }),

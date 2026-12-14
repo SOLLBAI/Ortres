@@ -8,7 +8,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeVM from "node:vm";
 
-/** The T3 thread id the capture names its MCP server after: `t3-code-<thread id>`. */
+/** The Ortres thread id the capture names its MCP server after: `t3-code-<thread id>`. */
 export const OPENCODE_THREAD_ID = "00000000-0000-4000-8000-000000000001";
 
 /** Which T3 tools the session lists: T3 hides some from children and from link-less sessions. */
@@ -186,7 +186,7 @@ const resultText = (value: unknown) =>
   value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
 
 /**
- * Runs an `execute` cell. `tools[<T3 server>].<name>` calls go to `answer`; OpenCode's own
+ * Runs an `execute` cell. `tools[<Ortres server>].<name>` calls go to `answer`; OpenCode's own
  * namespaces return an empty result. Only serialized data crosses into the sandbox.
  */
 export const executeOpenCode = async (
