@@ -9,6 +9,7 @@ export type AgentStatus =
   | "running"
   | "waiting"
   | "blocked"
+  | "attention"
   | "completed"
   | "failed"
   | "paused";
@@ -389,6 +390,7 @@ export const AGENT_STATUS_LABELS: Record<AgentStatus, string> = {
   running: msg("Running"),
   waiting: msg("Waiting"),
   blocked: msg("Blocked"),
+  attention: msg("Needs attention"),
   completed: msg("Completed"),
   failed: msg("Failed"),
   paused: msg("Paused"),
@@ -408,6 +410,7 @@ export const AGENT_STATUS_TONES: Record<AgentStatus, string> = {
   running: "#40c4ff",
   waiting: "#f2b84b",
   blocked: "#ff6b7a",
+  attention: "#f2b84b",
   completed: "#53d69a",
   failed: "#ff5c5c",
   paused: "#b085ff",

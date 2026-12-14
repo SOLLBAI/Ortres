@@ -477,7 +477,7 @@ describe("session-backed group requests", () => {
     expect(repaired.groupRequests?.[0]?.status).toBe("done");
     expect(repaired.agents[0]?.status).toBe("completed");
   });
-  it("keeps a provider error failed with its lastFailure and blocks the team", () => {
+  it("keeps a provider error failed with its lastFailure and needs the team's attention", () => {
     const settled = settleGroupRequest(startedState(), {
       requestId: "req-1",
       succeeded: false,
@@ -490,7 +490,7 @@ describe("session-backed group requests", () => {
     expect(settled.groupRequests?.[0]?.status).toBe("failed");
     expect(settled.groupRequests?.[0]?.lastFailure).toContain("transport_error");
     expect(settled.agents[0]?.status).toBe("failed");
-    expect(teamStatus(settled.agents, settled.groupRequests)).toBe("blocked");
+    expect(teamStatus(settled.agents, settled.groupRequests)).toBe("attention");
   });
   it("does not block the team when members are only stopped or paused", () => {
     const stopped = settleGroupRequest(startedState(), {

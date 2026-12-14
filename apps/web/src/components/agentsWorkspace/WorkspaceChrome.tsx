@@ -1,4 +1,4 @@
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { BotIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -64,8 +64,18 @@ export function AgentAvatar({
   );
 }
 
-export function StatusPill({ status, className }: { status: AgentStatus; className?: string }) {
+export function StatusPill({
+  status,
+  failedCount = 0,
+  className,
+}: {
+  status: AgentStatus;
+  /** Teams only: how many members failed, shown with the attention status. */
+  failedCount?: number;
+  className?: string;
+}) {
   const messages = useMessages();
+  const gt = useGT();
   const tone = AGENT_STATUS_TONES[status];
   return (
     <span
@@ -80,6 +90,16 @@ export function StatusPill({ status, className }: { status: AgentStatus; classNa
     >
       <span className="size-1.5 rounded-full" style={{ backgroundColor: tone }} />
       {messages(AGENT_STATUS_LABELS[status])}
+      {status === "attention" && failedCount > 0 ? (
+        <>
+          <span aria-hidden>{" · "}</span>
+          <span className="opacity-80">
+            {gt("{count, plural, one {{count} failed} other {{count} failed}}", {
+              count: failedCount,
+            })}
+          </span>
+        </>
+      ) : null}
     </span>
   );
 }
