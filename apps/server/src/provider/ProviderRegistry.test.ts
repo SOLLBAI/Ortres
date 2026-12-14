@@ -54,6 +54,7 @@ import {
   mapCodexModelCapabilities,
   type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
+import { providerWorkspaceIdDigest } from "./providerWorkspaceId.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
 import { checkClaudeProviderStatus } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -683,6 +684,22 @@ it.layer(
 
         const unknown = yield* statusWithUsagePlan("unknown");
         assert.strictEqual(unknown.auth.label, "ChatGPT Pro 200 Subscription");
+      }),
+    );
+
+    it.effect("keeps the ChatGPT account id out of the snapshot clients receive", () =>
+      Effect.gen(function* () {
+        const accountId = "8f2c1d4e-0b6a-4c3e-9f1a-2d7b5e8c0a91";
+        const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
+          Effect.succeed(
+            makeCodexProbeSnapshot({
+              rateLimits: { snapshot: { planType: "pro" }, resetCredits: null, accountId },
+            }),
+          ),
+        );
+
+        assert.strictEqual(status.auth.workspaceId, providerWorkspaceIdDigest(accountId));
+        assert.notInclude(JSON.stringify(status), accountId);
       }),
     );
 
