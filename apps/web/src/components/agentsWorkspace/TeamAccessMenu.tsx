@@ -1,4 +1,4 @@
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
@@ -73,6 +73,9 @@ export function TeamAccessMenu({
         render={<Button size="xs" variant="ghost" />}
       >
         {Icon === undefined ? null : <Icon aria-hidden="true" className="size-3" />}
+        <span className="text-muted-foreground">
+          <T>Access:</T>
+        </span>
         {label}
         <ChevronDownIcon className="size-3 opacity-60" />
       </MenuTrigger>
