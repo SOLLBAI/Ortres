@@ -6,6 +6,10 @@ you or your tools explicitly initiate:
 
 - **Provider traffic**: your prompts, replies, and file context go to the model providers you
   configure (Anthropic, OpenAI, local servers, and so on), under their own privacy policies.
+- **Plan usage**: Ortres asks your signed-in Claude Code and Codex accounts how much of their
+  plan is left, and, if you configure a CLIProxyAPI hub, asks the hub. Your Claude organization
+  and ChatGPT account IDs go only to Anthropic, OpenAI or your hub. Your devices see only a
+  one-way hash of them, used to tell your accounts apart.
 - **Explicit update / release lookups**: if you explicitly trigger a provider CLI update check or
   open the update-track dialog, Ortres queries your configured npm registry.
 - **Remote access**: when you link environments with Ortres Connect or open a pairing link, traffic
