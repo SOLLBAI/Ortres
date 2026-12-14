@@ -1,5 +1,5 @@
 import { T, useGT, useMessages } from "gt-react";
-import { CheckIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronsUpDownIcon, XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -40,8 +40,8 @@ import {
 } from "./managerPackage";
 import { REPLY_DELAY_CHOICES } from "./replyBatching";
 
-const LABEL_CLASS = "text-3xs font-medium uppercase tracking-widest text-muted-foreground";
-const GROUP_LABEL_CLASS = "text-2xs font-semibold text-foreground";
+const LABEL_CLASS = "text-xs font-medium text-foreground";
+const GROUP_LABEL_CLASS = "text-sm font-semibold text-foreground";
 const HINT_CLASS = "text-xs leading-relaxed text-muted-foreground";
 
 function Choices<V extends number | string>({
@@ -66,7 +66,7 @@ function Choices<V extends number | string>({
           role="radio"
           aria-checked={value === option}
           className={cn(
-            "rounded-md border px-2.5 py-1 text-3xs transition-colors",
+            "rounded-md border px-2.5 py-1.5 text-xs transition-colors",
             value === option
               ? "border-primary/60 bg-primary/5 font-medium text-foreground"
               : "border-border text-muted-foreground hover:bg-muted/50",
@@ -102,30 +102,52 @@ function ToggleRow({
   );
 }
 
-/** One box of related settings, with a heading, so the groups read apart. */
+/**
+ * One box of related settings, with a heading, so the groups read apart. A collapsible group
+ * opens on its heading, so the panel leads with the choices most teams change.
+ */
 function SettingsGroup({
   title,
   hint,
+  collapsible = false,
   children,
 }: {
   title: string;
   hint?: string;
+  collapsible?: boolean;
   children: ReactNode;
 }) {
+  const heading = (
+    <span className="grid min-w-0 gap-0.5">
+      <h4 className={GROUP_LABEL_CLASS}>{title}</h4>
+      {hint === undefined ? null : <span className={HINT_CLASS}>{hint}</span>}
+    </span>
+  );
+  if (collapsible) {
+    return (
+      <details className="group rounded-xl border border-border bg-card/40">
+        <summary className="flex cursor-pointer list-none items-start justify-between gap-3 rounded-xl p-3.5 hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
+          {heading}
+          <ChevronDownIcon
+            aria-hidden
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+          />
+        </summary>
+        <div className="grid gap-5 px-3.5 pb-3.5">{children}</div>
+      </details>
+    );
+  }
   return (
-    <section className="grid gap-3 rounded-xl border border-border bg-card/40 p-3">
-      <header className="grid gap-0.5">
-        <h4 className={GROUP_LABEL_CLASS}>{title}</h4>
-        {hint === undefined ? null : <p className={HINT_CLASS}>{hint}</p>}
-      </header>
-      <div className="grid gap-4 border-t border-border/60 pt-3">{children}</div>
+    <section className="grid gap-4 rounded-xl border border-border bg-card/40 p-3.5">
+      <header>{heading}</header>
+      {children}
     </section>
   );
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
-    <div className="grid gap-1.5">
+    <div className="grid gap-2">
       <span className={LABEL_CLASS}>{label}</span>
       {hint === undefined ? null : <p className={HINT_CLASS}>{hint}</p>}
       {children}
@@ -169,20 +191,6 @@ export function ManagerSettingsPanel({
         : gt("{count} min", { count: seconds / 60 });
   return (
     <div className={cn("grid gap-3", disabled && "pointer-events-none opacity-60")}>
-      <details className="rounded-lg border border-border bg-muted/30">
-        <summary className="cursor-pointer px-2.5 py-2 text-xs font-medium text-muted-foreground">
-          <T>What the manager always does</T>
-        </summary>
-        <ul className="grid gap-1 border-t border-border/60 p-2.5">
-          {MANAGER_BUILT_INS.map((rule) => (
-            <li key={rule} className="flex items-start gap-1.5 text-xs leading-relaxed">
-              <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-foreground" />
-              {messages(rule)}
-            </li>
-          ))}
-        </ul>
-      </details>
-
       <SettingsGroup title={gt("Decisions")} hint={gt("How far the manager goes on its own.")}>
         <Field label={gt("How much the manager decides before asking you")}>
           <DeputyPolicyPicker
@@ -195,106 +203,6 @@ export function ManagerSettingsPanel({
           hint={gt("Plans and workflows wait for you before they are applied.")}
           checked={value.requireApproval}
           onChange={(requireApproval) => onChange({ requireApproval })}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup
-        title={gt("Pace")}
-        hint={gt("How fast the team answers and how much it does per message.")}
-      >
-        <Field
-          label={gt("Reply after your last message")}
-          hint={gt(
-            "Waiting lets you send several messages in a row; the team gets them together as one. Right away answers each message as it arrives.",
-          )}
-        >
-          <Choices
-            label={gt("Reply after your last message")}
-            value={value.replyDelaySeconds}
-            options={REPLY_DELAY_CHOICES}
-            onChange={(replyDelaySeconds) => onChange({ replyDelaySeconds })}
-            format={delayLabel}
-          />
-        </Field>
-        <Field
-          label={gt("Rounds")}
-          hint={gt(
-            "How many rounds of hand-offs one message may start. A hand-off to another member is one round; after this many, the team stops passing work on and reports back.",
-          )}
-        >
-          <Choices
-            label={gt("Rounds")}
-            value={value.handoffLimit}
-            options={HANDOFF_LIMIT_CHOICES}
-            onChange={(handoffLimit) => onChange({ handoffLimit })}
-            format={(count) => gt("Up to {count}", { count })}
-          />
-        </Field>
-        <Field
-          label={gt("Wake the manager after a member replies")}
-          hint={gt(
-            "While other members still work, replies that come in within this wait wake the manager once. Right away tells it about each reply as it comes in. The last reply always wakes it right away.",
-          )}
-        >
-          <Choices
-            label={gt("Wake the manager after a member replies")}
-            value={value.managerWakeDelaySeconds}
-            options={MANAGER_WAKE_DELAY_CHOICES}
-            onChange={(managerWakeDelaySeconds) => onChange({ managerWakeDelaySeconds })}
-            format={delayLabel}
-          />
-        </Field>
-        <Field
-          label={gt("Wake the manager for queued tasks")}
-          hint={gt("Waking it more often checks results sooner and costs more tokens.")}
-        >
-          <Choices
-            label={gt("Wake the manager for queued tasks")}
-            value={value.managerInvolvement}
-            options={MANAGER_INVOLVEMENT_CHOICES}
-            onChange={(managerInvolvement) => onChange({ managerInvolvement })}
-            format={(level) =>
-              level === "low"
-                ? gt("Only for problems and the end")
-                : level === "balanced"
-                  ? gt("Also for reviews and a low queue")
-                  : gt("For every reply")
-            }
-          />
-        </Field>
-      </SettingsGroup>
-
-      <SettingsGroup
-        title={gt("When a member stops")}
-        hint={gt(
-          "In order: tell it to continue, move it to a backup model, then let the manager take over.",
-        )}
-      >
-        <Field label={gt("Tell it to continue")}>
-          <Choices
-            label={gt("Tell it to continue")}
-            value={value.retryStopped}
-            options={RETRY_STOPPED_CHOICES}
-            onChange={(retryStopped) => onChange({ retryStopped })}
-            format={(count) =>
-              count === 0
-                ? gt("Off")
-                : gt("{count, plural, one {Once} other {{count} times}}", { count })
-            }
-          />
-        </Field>
-        <Field label={gt("Backup models")}>
-          <BackupModels
-            value={value.backupModels}
-            providers={providers}
-            onChange={(backupModels) => onChange({ backupModels })}
-          />
-        </Field>
-        <ToggleRow
-          title={gt("Take over when a member stops")}
-          hint={gt("The manager finishes the work with someone else.")}
-          checked={value.takeOverStopped}
-          onChange={(takeOverStopped) => onChange({ takeOverStopped })}
         />
       </SettingsGroup>
 
@@ -373,6 +281,108 @@ export function ManagerSettingsPanel({
         )}
       </SettingsGroup>
 
+      <SettingsGroup
+        title={gt("Pace")}
+        collapsible
+        hint={gt("How fast the team answers and how much it does per message.")}
+      >
+        <Field
+          label={gt("Reply after your last message")}
+          hint={gt(
+            "Waiting lets you send several messages in a row; the team gets them together as one. Right away answers each message as it arrives.",
+          )}
+        >
+          <Choices
+            label={gt("Reply after your last message")}
+            value={value.replyDelaySeconds}
+            options={REPLY_DELAY_CHOICES}
+            onChange={(replyDelaySeconds) => onChange({ replyDelaySeconds })}
+            format={delayLabel}
+          />
+        </Field>
+        <Field
+          label={gt("Rounds")}
+          hint={gt(
+            "How many rounds of hand-offs one message may start. A hand-off to another member is one round; after this many, the team stops passing work on and reports back.",
+          )}
+        >
+          <Choices
+            label={gt("Rounds")}
+            value={value.handoffLimit}
+            options={HANDOFF_LIMIT_CHOICES}
+            onChange={(handoffLimit) => onChange({ handoffLimit })}
+            format={(count) => gt("Up to {count}", { count })}
+          />
+        </Field>
+        <Field
+          label={gt("Wake the manager after a member replies")}
+          hint={gt(
+            "While other members still work, replies that come in within this wait wake the manager once. Right away tells it about each reply as it comes in. The last reply always wakes it right away.",
+          )}
+        >
+          <Choices
+            label={gt("Wake the manager after a member replies")}
+            value={value.managerWakeDelaySeconds}
+            options={MANAGER_WAKE_DELAY_CHOICES}
+            onChange={(managerWakeDelaySeconds) => onChange({ managerWakeDelaySeconds })}
+            format={delayLabel}
+          />
+        </Field>
+        <Field
+          label={gt("Wake the manager for queued tasks")}
+          hint={gt("Waking it more often checks results sooner and costs more tokens.")}
+        >
+          <Choices
+            label={gt("Wake the manager for queued tasks")}
+            value={value.managerInvolvement}
+            options={MANAGER_INVOLVEMENT_CHOICES}
+            onChange={(managerInvolvement) => onChange({ managerInvolvement })}
+            format={(level) =>
+              level === "low"
+                ? gt("Only for problems and the end")
+                : level === "balanced"
+                  ? gt("Also for reviews and a low queue")
+                  : gt("For every reply")
+            }
+          />
+        </Field>
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={gt("When a member stops")}
+        collapsible
+        hint={gt(
+          "In order: tell it to continue, move it to a backup model, then let the manager take over.",
+        )}
+      >
+        <Field label={gt("Tell it to continue")}>
+          <Choices
+            label={gt("Tell it to continue")}
+            value={value.retryStopped}
+            options={RETRY_STOPPED_CHOICES}
+            onChange={(retryStopped) => onChange({ retryStopped })}
+            format={(count) =>
+              count === 0
+                ? gt("Off")
+                : gt("{count, plural, one {Once} other {{count} times}}", { count })
+            }
+          />
+        </Field>
+        <Field label={gt("Backup models")}>
+          <BackupModels
+            value={value.backupModels}
+            providers={providers}
+            onChange={(backupModels) => onChange({ backupModels })}
+          />
+        </Field>
+        <ToggleRow
+          title={gt("Take over when a member stops")}
+          hint={gt("The manager finishes the work with someone else.")}
+          checked={value.takeOverStopped}
+          onChange={(takeOverStopped) => onChange({ takeOverStopped })}
+        />
+      </SettingsGroup>
+
       <SettingsGroup title={gt("Code")} hint={gt("How members share the project's files.")}>
         <ToggleRow
           title={gt("Each member works in its own git worktree")}
@@ -387,6 +397,19 @@ export function ManagerSettingsPanel({
           onChange={(newSessionPerTask) => onChange({ newSessionPerTask })}
         />
       </SettingsGroup>
+      <details className="group rounded-xl border border-dashed border-border">
+        <summary className="cursor-pointer rounded-xl px-3.5 py-2.5 text-xs font-medium text-muted-foreground hover:bg-muted/40">
+          <T>What the manager always does</T>
+        </summary>
+        <ul className="grid gap-1.5 px-3.5 pb-3">
+          {MANAGER_BUILT_INS.map((rule) => (
+            <li key={rule} className="flex items-start gap-1.5 text-xs leading-relaxed">
+              <CheckIcon className="mt-0.5 size-3 shrink-0 text-success-foreground" />
+              {messages(rule)}
+            </li>
+          ))}
+        </ul>
+      </details>
     </div>
   );
 }
