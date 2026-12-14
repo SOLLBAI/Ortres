@@ -165,7 +165,7 @@ export function AgentInspector(props: AgentInspectorProps) {
     effortDescriptor?.options.find((option) => option.isDefault)?.id ||
     "";
   // Older saved tabs (chat, worktree, files) are gone; they open on the instructions.
-  const activeTab = TABS.some((candidate) => candidate.id === props.tab) ? props.tab : "context";
+  const activeTab = TABS.some((candidate) => candidate.id === props.tab) ? props.tab : "settings";
   const scope = { projectId: props.projectId ?? null, agentId: agent.id };
   const marketplaceSkills = installedMarketplaceItems(props.marketplaceItems, "skill", scope);
   const marketplaceMcpServers = installedMarketplaceItems(props.marketplaceItems, "mcp", scope);
