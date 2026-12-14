@@ -357,14 +357,36 @@ export function AgentsConversationList({
           }
         }}
       >
-        {visible.length === 0 ? (
+        {rows.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 px-3 py-8 text-center">
+            <UsersIcon className="size-6 text-muted-foreground" />
+            <div className="grid gap-1">
+              <p className="text-xs font-medium">
+                <T>Start with a team</T>
+              </p>
+              <p className="text-3xs leading-relaxed text-muted-foreground">
+                <T>
+                  A team is a few AI agents with one manager. You message the team; the manager
+                  splits the work and asks you when it needs a decision.
+                </T>
+              </p>
+            </div>
+            {readOnly ? null : (
+              <div className="grid w-full gap-1.5">
+                <Button size="sm" onClick={onNewTeam}>
+                  <T>Create a team</T>
+                </Button>
+                <Button size="sm" variant="outline" onClick={onNewAgent}>
+                  <T>Create one agent</T>
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : visible.length === 0 ? (
           <div className="px-2 py-8 text-center">
             <UsersIcon className="mx-auto size-6 text-muted-foreground" />
             <p className="mt-2 text-xs font-medium">
-              {rows.length === 0 ? <T>No agents yet</T> : <T>No agents match</T>}
-            </p>
-            <p className="mt-1 text-3xs leading-relaxed text-muted-foreground">
-              <T>Create an agent or start from a template below.</T>
+              <T>No agents match</T>
             </p>
           </div>
         ) : (
