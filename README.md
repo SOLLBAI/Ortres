@@ -26,7 +26,7 @@
 
 **Ortres** unifies Codex, Claude Code, Cursor, OpenCode, Pi and other AI coding harnesses in a single workspace.<br>
 Run each one on the subscription you already pay for, or on models on your own hardware.<br>
-It is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), with no telemetry at all.
+Open source, and it sends no telemetry at all.
 
 </div>
 
