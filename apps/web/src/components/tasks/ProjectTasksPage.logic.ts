@@ -22,10 +22,14 @@ export function isClosedTaskStatus(status: TaskStatus): boolean {
 }
 
 // Mirrors MANUAL_STATUSES in apps/server/src/tasks/TaskService.ts: the server
-// rejects every other target status when a user sets it.
+// rejects every other target status when a user sets it. Only `failed` stays
+// with the agent; the server still guards `done` for parts and confirmation.
 export const USER_SETTABLE_TASK_STATUSES: ReadonlyArray<TaskStatus> = [
   "todo",
+  "in_progress",
+  "in_review",
   "blocked",
+  "done",
   "cancelled",
 ];
 

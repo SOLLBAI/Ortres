@@ -38,6 +38,7 @@ import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
 import { backupModelBadge } from "./stoppedRecovery";
 import type { ProviderOption } from "./agentForm";
 import { edgeLanes, routeEdge, type Box } from "./workflowEdgeRoute";
+import { viewportShowsAnyAgent } from "./viewportFit";
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2;
@@ -434,6 +435,31 @@ export const AgentCanvas = forwardRef<AgentCanvasHandle, AgentCanvasProps>(
         y: (rect.height - (maxY - minY) * zoom) / 2 - minY * zoom,
       });
     };
+
+    const fitIfOffscreen = () => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0 || visibleAgents.length === 0) return;
+      if (
+        viewportShowsAnyAgent(
+          view.viewport,
+          { width: rect.width, height: rect.height },
+          visibleAgents,
+        )
+      ) {
+        return;
+      }
+      fit();
+    };
+
+    // The saved viewport is shared by the whole workspace, so opening a team whose cards sit
+    // outside it would show an empty canvas. Fit once on open; a usable view is left untouched.
+    const autoFittedRef = useRef(false);
+    useEffect(() => {
+      if (autoFittedRef.current || visibleAgents.length === 0) return;
+      autoFittedRef.current = true;
+      const frame = requestAnimationFrame(fitIfOffscreen);
+      return () => cancelAnimationFrame(frame);
+    }, [visibleAgents.length]);
 
     useImperativeHandle(ref, () => ({
       fit,

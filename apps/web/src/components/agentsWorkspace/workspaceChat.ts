@@ -40,6 +40,7 @@ export function pipelineState(status: AgentStatus): PipelineState {
     case "blocked":
       return "blocked";
     case "failed":
+    case "attention":
       return "failed";
     case "paused":
       return "paused";
@@ -138,8 +139,14 @@ export function teamStatus(
   if (members.some((agent) => agent.status === "running" || agent.status === "planning")) {
     return "running";
   }
-  if (members.some((agent) => agent.status === "failed" || agent.status === "blocked")) {
+  // Work waits on something: a member is blocked by a dependency that did not finish.
+  if (members.some((agent) => agent.status === "blocked")) {
     return "blocked";
+  }
+  // A failed member nothing waits on is not blocked: it needs attention, and clearing or retrying
+  // it returns the team to idle.
+  if (members.some((agent) => agent.status === "failed")) {
+    return "attention";
   }
   if (members.some((agent) => agent.status === "waiting")) return "waiting";
   if (members.some((agent) => agent.status === "paused")) return "paused";

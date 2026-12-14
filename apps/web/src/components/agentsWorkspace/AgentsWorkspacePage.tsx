@@ -431,6 +431,7 @@ function AgentsWorkspaceLayout({
   }, [
     gt,
     providerOptions,
+    state.groupRequests,
     state.messages,
     visibleState.agents,
     visibleState.groups,
@@ -462,7 +463,7 @@ function AgentsWorkspaceLayout({
             : { lastMessageAt: message.at, lastMessageRole: message.role }),
         };
       });
-  }, [gt, state.agents, state.groups, state.messages, state.tasks]);
+  }, [gt, state.agents, state.groups, state.groupRequests, state.messages, state.tasks]);
 
   const selectedKey = conversation === null ? null : `${conversation.kind}:${conversation.id}`;
 
@@ -499,6 +500,9 @@ function AgentsWorkspaceLayout({
     : agent === null || agent === undefined
       ? "idle"
       : shownAgentStatus(agent, state.groupRequests);
+  const teamFailed = isGroup
+    ? members.filter((member) => shownAgentStatus(member, state.groupRequests) === "failed").length
+    : 0;
   // Team Overview shows what each member is doing now: a stopped run waits for Continue (paused),
   // as in the header and the sidebar, not the stored "running".
   const overviewMembers = useMemo(
@@ -548,7 +552,7 @@ function AgentsWorkspaceLayout({
                 ?.models ?? [],
             locked: !canChangeAgentModel(viewedSession, state.tasks, state.groupRequests),
           },
-    [providerOptions, state.tasks, viewedSession],
+    [providerOptions, state.groupRequests, state.tasks, viewedSession],
   );
 
   const openDesigner = () => {
@@ -979,7 +983,7 @@ function AgentsWorkspaceLayout({
                       : [agent?.role, agent?.providerLabel].filter(Boolean).join(" • ")}
                   </p>
                 </div>
-                <StatusPill status={status} />
+                <StatusPill status={status} failedCount={teamFailed} />
                 <Button
                   aria-label={gt("Team members")}
                   aria-pressed={overviewOpen}

@@ -673,6 +673,18 @@ export function pullRequestListAnsweredEmpty(view: {
   return view.data?.entries.length === 0 && !view.isPending && view.error === null;
 }
 
+/**
+ * A kept snapshot may paint its rows before the host answers, but it cannot prove the list is
+ * empty: until this question has a live answer the page holds the skeleton.
+ */
+export function pullRequestListAwaitingAnswer(view: {
+  readonly isPending: boolean;
+  readonly answered: boolean;
+  readonly fromSnapshot: boolean;
+}): boolean {
+  return view.isPending && (!view.answered || view.fromSnapshot);
+}
+
 export const pullRequestEnvironmentSetKey = (environmentIds: ReadonlyArray<string>): string =>
   [...environmentIds].sort((left, right) => left.localeCompare(right)).join(",");
 

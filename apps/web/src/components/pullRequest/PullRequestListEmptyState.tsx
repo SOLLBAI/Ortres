@@ -53,6 +53,7 @@ export function PullRequestListEmptyState({
   query,
   filtered,
   searching,
+  loading = false,
   hasProjects,
   canLoadMore,
   loadingMore,
@@ -69,6 +70,8 @@ export function PullRequestListEmptyState({
   query: string;
   filtered: boolean;
   searching: boolean;
+  /** The list is still being read, so its emptiness is not yet known. */
+  loading?: boolean;
   hasProjects: boolean;
   canLoadMore: boolean;
   loadingMore: boolean;
@@ -147,6 +150,10 @@ export function PullRequestListEmptyState({
         caption={gt("Searching every host for “{query}”", { query: shownQuery })}
       />
     );
+  }
+
+  if (loading) {
+    return <PullRequestListGhost rows={7} caption={gt("Loading pull requests…")} />;
   }
 
   if (query.length > 0) {

@@ -161,6 +161,15 @@ describe("workspace chat logic", () => {
     expect(teamStatus([agent("a", "A", "A", "completed")])).toBe("completed");
     expect(pipelineState("waiting")).toBe("pending");
   });
+
+  it("treats a failed member nothing waits on as attention, not a blocked team (#866)", () => {
+    const settled = [agent("a", "A", "A", "completed"), agent("b", "B", "B", "completed")];
+    const failed = [...settled, agent("c", "C", "C", "failed")];
+    expect(teamStatus(failed)).toBe("attention");
+    // Blocked means work waits on something: a member blocked by its dependency still blocks.
+    expect(teamStatus([...settled, agent("c", "C", "C", "blocked")])).toBe("blocked");
+    expect(teamStatus([...failed, agent("d", "D", "D", "blocked")])).toBe("blocked");
+  });
 });
 
 describe("chat mentions", () => {

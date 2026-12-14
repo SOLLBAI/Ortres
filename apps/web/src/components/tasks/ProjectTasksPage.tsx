@@ -139,17 +139,23 @@ function PriorityDot({ priority }: { priority: TaskPriority }) {
 function TaskCard({
   task,
   selected,
+  draggable,
   onClick,
+  onDragStart,
 }: {
   task: Task;
   selected: boolean;
+  draggable: boolean;
   onClick: () => void;
+  onDragStart?: (event: React.DragEvent) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   return (
     <button
       type="button"
+      draggable={draggable}
+      onDragStart={onDragStart}
       className={
         selected
           ? "w-full rounded-lg border border-[#5b8cff]/60 bg-[#5b8cff]/10 p-2.5 text-left"
@@ -459,12 +465,21 @@ function EditTaskDialog({
             <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {USER_SETTABLE_TASK_STATUSES.map((entry) => {
                 const display = STATUS_DISPLAY[entry];
+                // Done is refused server-side while parts are unfinished or the
+                // task waits for confirmation; disable it here when the rollup
+                // already says so, instead of letting the save fail.
+                const doneBlocked =
+                  entry === "done" &&
+                  task.rollup !== undefined &&
+                  (task.rollup.awaitingConfirmation ||
+                    (task.rollup.partsTotal > 0 &&
+                      task.rollup.partsDone + task.rollup.partsCancelled < task.rollup.partsTotal));
                 return (
                   <Button
                     key={entry}
                     size="xs"
                     variant={entry === status ? "secondary" : "outline"}
-                    disabled={!canOperate}
+                    disabled={!canOperate || doneBlocked}
                     onClick={() => setStatus(entry)}
                   >
                     <display.icon className="size-3.5" style={{ color: display.tone }} />
@@ -735,6 +750,40 @@ function ProjectTasksContent({
     if (commandSucceeded(result, gt("Could not change the task status"))) onEditingChange(null);
   };
 
+  // Drag-and-drop moves reuse the same set-status command as the dialog, so
+  // every server guard (failed agent-only, parts rollup, confirmation) applies.
+  // Blocked is not a drop target: it needs a reason, which only the dialog collects.
+  const [draggedTaskId, setDraggedTaskId] = useState<Task["id"] | null>(null);
+  const [dragOverStatus, setDragOverStatus] = useState<TaskStatus | null>(null);
+  const dropOnStatus = async (target: TaskStatus) => {
+    const id = draggedTaskId;
+    setDraggedTaskId(null);
+    setDragOverStatus(null);
+    if (id === null || !canOperate || busy) return;
+    const task = tasks.find((candidate) => candidate.id === id);
+    if (task === undefined || taskStatusChange(task.status, target, "") === null) return;
+    setBusy(true);
+    const result = await setTaskStatus({
+      environmentId: project.environmentId as never,
+      input: { id, status: target },
+    });
+    setBusy(false);
+    commandSucceeded(result, gt("Could not change the task status"));
+  };
+  const boardColumnProps = (target: TaskStatus) => ({
+    onDragOver: (event: React.DragEvent) => {
+      if (draggedTaskId === null || !canOperate) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setDragOverStatus(target);
+    },
+    onDragLeave: () => setDragOverStatus((current) => (current === target ? null : current)),
+    onDrop: (event: React.DragEvent) => {
+      event.preventDefault();
+      void dropOnStatus(target);
+    },
+  });
+
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <div className="flex min-h-0 flex-1">
@@ -797,8 +846,18 @@ function ProjectTasksContent({
               <div className="flex h-full min-w-max gap-3 p-4">
                 {COLUMNS.map((column) => {
                   const columnTasks = tasks.filter((task) => task.status === column.status);
+                  const isDropTarget = dragOverStatus === column.status;
                   return (
-                    <section key={column.status} className="flex h-full w-72 flex-col">
+                    <section
+                      key={column.status}
+                      data-task-column={column.status}
+                      className={
+                        isDropTarget
+                          ? "flex h-full w-72 flex-col rounded-lg outline outline-2 outline-[#5b8cff]/70"
+                          : "flex h-full w-72 flex-col"
+                      }
+                      {...(column.status === "blocked" ? {} : boardColumnProps(column.status))}
+                    >
                       <header className="mb-2 flex items-center gap-1.5 px-1">
                         <column.icon className="size-3.5" style={{ color: column.tone }} />
                         <h2 className="text-xs font-medium">{messages(column.label)}</h2>
@@ -817,6 +876,12 @@ function ProjectTasksContent({
                               key={task.id}
                               task={task}
                               selected={task.id === selectedId}
+                              draggable={canOperate}
+                              onDragStart={(event) => {
+                                setDraggedTaskId(task.id);
+                                event.dataTransfer.effectAllowed = "move";
+                                event.dataTransfer.setData("text/plain", task.id);
+                              }}
                               onClick={() => {
                                 onSelect(task.id);
                                 onEditingChange(task.id);
@@ -828,7 +893,7 @@ function ProjectTasksContent({
                     </section>
                   );
                 })}
-                <Collapsible className="flex h-full w-72 flex-col">
+                <Collapsible className="flex h-full w-72 flex-col" {...boardColumnProps("done")}>
                   <CollapsibleTrigger className="group mb-2 flex items-center gap-1.5 px-1 text-left">
                     <ChevronRightIcon className="size-3.5 text-muted-foreground transition-transform group-data-panel-open:rotate-90" />
                     <span className="text-xs font-medium">
@@ -852,6 +917,12 @@ function ProjectTasksContent({
                               <TaskCard
                                 task={task}
                                 selected={task.id === selectedId}
+                                draggable={canOperate}
+                                onDragStart={(event) => {
+                                  setDraggedTaskId(task.id);
+                                  event.dataTransfer.effectAllowed = "move";
+                                  event.dataTransfer.setData("text/plain", task.id);
+                                }}
                                 onClick={() => {
                                   onSelect(task.id);
                                   onEditingChange(task.id);

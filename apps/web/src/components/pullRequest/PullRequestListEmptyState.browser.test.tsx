@@ -51,6 +51,15 @@ describe("pull request list empty state", () => {
     expect(text).not.toContain("Repository access required");
   });
 
+  it("holds the skeleton while the list is still loading", async () => {
+    await using screen = await render(empty({ loading: true, refreshing: true }));
+
+    const text = screen.container.textContent ?? "";
+    expect(text).not.toContain("Nothing under these filters");
+    expect(text).not.toContain("Checking...");
+    await expect.element(screen.getByRole("status")).toBeVisible();
+  });
+
   it("names the active filters and clears them in one click", async () => {
     const onClearFilters = vi.fn();
     await using screen = await render(
