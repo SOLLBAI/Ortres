@@ -1,4 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@ortres/provider-core/server/snapshotProbe";
+import { providerWorkspaceIdDigest } from "./providerWorkspaceId.ts";
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -982,8 +983,9 @@ function accountProbeStatus(
     rateLimits && "snapshot" in rateLimits ? rateLimits.snapshot.planType : undefined,
   );
   const authEmail = codexAccountEmail(account.account);
-  const workspaceId =
+  const accountId =
     rateLimits && "accountId" in rateLimits ? rateLimits.accountId?.trim() : undefined;
+  const workspaceId = accountId ? providerWorkspaceIdDigest(accountId) : undefined;
   const auth = {
     status: account.account ? ("authenticated" as const) : ("unknown" as const),
     ...(account.account?.type ? { type: account.account?.type } : {}),

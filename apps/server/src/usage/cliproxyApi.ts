@@ -1,3 +1,4 @@
+import { providerWorkspaceIdDigest } from "../provider/providerWorkspaceId.ts";
 import {
   ProviderDriverKind,
   UsageLimitSourceError,
@@ -216,7 +217,7 @@ interface HubProvider {
 const listedIdentity = (account: AuthFile) => ({
   ...(account.email ? { email: account.email } : {}),
   ...(account.id_token?.chatgpt_account_id?.trim()
-    ? { workspaceId: account.id_token.chatgpt_account_id.trim() }
+    ? { workspaceId: providerWorkspaceIdDigest(account.id_token.chatgpt_account_id.trim()) }
     : {}),
 });
 
