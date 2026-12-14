@@ -28,7 +28,6 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { lastUsedProjectKeySchema } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
@@ -235,7 +234,6 @@ function AgentsWorkspaceLayout({
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const isWide = useMediaQuery("xl");
   const [designerOpen, setDesignerOpen] = useState(false);
   /** The team's workflow as it was when the designer opened, for Save / Cancel. */
   const [designerSnapshot, setDesignerSnapshot] = useState<WorkflowSnapshot | null>(null);
@@ -351,9 +349,8 @@ function AgentsWorkspaceLayout({
           model: firstHarness.models[0]?.slug ?? "",
         };
   const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
-  const [overviewPreference, setOverviewPreference] = useState<boolean | null>(null);
+  const [overviewOpen, setOverviewOpen] = useState(false);
   const [overviewTab, setOverviewTab] = useState<OverviewTab>("members");
-  const overviewOpen = overviewPreference ?? isWide;
 
   const agent =
     conversation?.kind === "agent"
@@ -621,7 +618,7 @@ function AgentsWorkspaceLayout({
         : { kind: "group", id: target.groupId },
     );
     workspace.setInspectorTab("settings");
-    setOverviewPreference(true);
+    setOverviewOpen(true);
     setDetailsRequest({ agentId });
   };
 
@@ -829,7 +826,7 @@ function AgentsWorkspaceLayout({
         return;
       }
       if (overviewOpen) {
-        setOverviewPreference(false);
+        setOverviewOpen(false);
       } else if (mobilePane === "chat") {
         setMobilePane("list");
       }
@@ -893,7 +890,7 @@ function AgentsWorkspaceLayout({
             onOpenOverview={(row) => {
               if (row.kind !== "group") return;
               selectConversation({ kind: "group", id: row.id });
-              setOverviewPreference(true);
+              setOverviewOpen(true);
               setOverviewTab("members");
             }}
             onEditTeam={
@@ -902,7 +899,7 @@ function AgentsWorkspaceLayout({
                 : (row) => {
                     if (row.kind !== "group") return;
                     selectConversation({ kind: "group", id: row.id });
-                    setOverviewPreference(true);
+                    setOverviewOpen(true);
                     setOverviewTab("settings");
                   }
             }
@@ -1035,7 +1032,7 @@ function AgentsWorkspaceLayout({
                   size="icon-sm"
                   variant="ghost"
                   onClick={() => {
-                    setOverviewPreference(!overviewOpen);
+                    setOverviewOpen(!overviewOpen);
                     if (isGroup) setOverviewTab("members");
                   }}
                 >
@@ -1046,7 +1043,7 @@ function AgentsWorkspaceLayout({
                   size="icon-sm"
                   variant="ghost"
                   onClick={() => {
-                    setOverviewPreference(true);
+                    setOverviewOpen(true);
                     // A team you lead has its settings to change; another team sets its workflow.
                     if (isGroup) {
                       setOverviewTab(activeGroup?.ownerIsUser === true ? "settings" : "workflow");
@@ -1416,10 +1413,10 @@ function AgentsWorkspaceLayout({
             <button
               type="button"
               aria-label={gt("Close overview")}
-              className="absolute inset-0 z-20 bg-foreground/10 xl:hidden"
-              onClick={() => setOverviewPreference(false)}
+              className="absolute inset-0 z-20 bg-foreground/20"
+              onClick={() => setOverviewOpen(false)}
             />
-            <div className="absolute inset-y-0 end-0 z-30 flex max-xl:shadow-2xl xl:static">
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-2 sm:p-6 [&>*]:pointer-events-auto">
               <TeamOverview
                 key={selectedKey}
                 group={isGroup ? activeGroup : null}
@@ -1447,7 +1444,7 @@ function AgentsWorkspaceLayout({
                     ? () => undoTeam(activeGroup.id)
                     : undefined
                 }
-                onClose={() => setOverviewPreference(false)}
+                onClose={() => setOverviewOpen(false)}
                 onSetInspectorTab={workspace.setInspectorTab}
                 onUpdateAgent={
                   readOnly ? () => {} : (id, patch) => workspace.updateAgent(id, patch)

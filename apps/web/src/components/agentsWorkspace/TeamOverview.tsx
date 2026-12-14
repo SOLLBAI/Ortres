@@ -289,7 +289,7 @@ export function TeamOverview({
 
   if (detailsOpen && detailAgent !== null && !readOnly) {
     return (
-      <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">
+      <aside className="flex h-[min(760px,100%)] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-2">
           <Button
             aria-label={gt("Back to overview")}
@@ -343,7 +343,7 @@ export function TeamOverview({
   const status = isTeam ? teamStatus(members) : (agent?.status ?? "idle");
 
   return (
-    <aside className="flex min-h-0 w-[340px] shrink-0 flex-col border-s border-border bg-background">
+    <aside className="flex h-[min(760px,100%)] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
         <span className="min-w-0 flex-1 truncate text-xs font-semibold">
           {isTeam ? <T>Team Overview</T> : <T>Agent Details</T>}
