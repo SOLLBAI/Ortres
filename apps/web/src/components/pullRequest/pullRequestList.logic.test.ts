@@ -18,6 +18,7 @@ import {
   mergePullRequestLists,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
+  pullRequestListAwaitingAnswer,
   groupPullRequestsByInvolvement,
   pullRequestStatsBatches,
   pullRequestStatsKeysToRequest,
@@ -573,6 +574,21 @@ describe("merging the environments' own listings", () => {
 
     expect(pullRequestListAnsweredEmpty({ data, isPending: false, error: null })).toBe(true);
     expect(pullRequestListAnsweredEmpty({ data, isPending: true, error: null })).toBe(false);
+  });
+
+  it("holds the skeleton until the list has answered, even over a kept snapshot", () => {
+    expect(
+      pullRequestListAwaitingAnswer({ isPending: true, answered: false, fromSnapshot: false }),
+    ).toBe(true);
+    expect(
+      pullRequestListAwaitingAnswer({ isPending: true, answered: true, fromSnapshot: true }),
+    ).toBe(true);
+    expect(
+      pullRequestListAwaitingAnswer({ isPending: true, answered: true, fromSnapshot: false }),
+    ).toBe(false);
+    expect(
+      pullRequestListAwaitingAnswer({ isPending: false, answered: true, fromSnapshot: false }),
+    ).toBe(false);
   });
 
   it("folds a host reached from two environments into one switcher row", () => {
