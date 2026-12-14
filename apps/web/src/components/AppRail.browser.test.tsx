@@ -24,6 +24,8 @@ vi.mock(
       usePullRequestsSupported: () => false,
     }) as never,
 );
+// The rail's account menu owns its own environment queries; these tests are about navigation.
+vi.mock(import("./AppRailAccountButton"), () => ({ AppRailAccountButton: () => null }));
 vi.mock(import("../uiStateStore"), async (original) => {
   const actual = await original();
   return {

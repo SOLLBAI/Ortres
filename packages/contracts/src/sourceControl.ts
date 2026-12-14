@@ -119,6 +119,8 @@ export const SourceControlProviderAuth = Schema.Struct({
   account: Schema.Option(TrimmedNonEmptyString),
   host: Schema.Option(TrimmedNonEmptyString),
   detail: Schema.Option(TrimmedNonEmptyString),
+  /** An https image URL for the account, when the host reports one. */
+  avatarUrl: Schema.optionalKey(TrimmedNonEmptyString),
   accounts: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

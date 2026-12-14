@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@ortres/contracts";
+import { WS_METHODS, type EnvironmentId } from "@ortres/contracts";
 import { Atom } from "effect/reactivity";
 
 import {
@@ -14,12 +14,24 @@ import { invalidateCachedVcsRefs } from "./vcsRefInvalidation.ts";
 
 export function createSourceControlEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
+  options: {
+    /**
+     * A signal that changes whenever the account settings do, so a mounted view re-checks the
+     * credentials without polling. Callers derive it from their settings atoms.
+     */
+    readonly discoveryRefreshTrigger?: (target: {
+      readonly environmentId: EnvironmentId;
+    }) => Atom.Atom<unknown> | undefined;
+  } = {},
 ) {
   const commandScheduler = createAtomCommandScheduler();
   return {
     discovery: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:source-control-discovery",
       tag: WS_METHODS.serverDiscoverSourceControl,
+      ...(options.discoveryRefreshTrigger === undefined
+        ? {}
+        : { refreshTrigger: options.discoveryRefreshTrigger }),
     }),
     appAccess: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:app-access",

@@ -138,12 +138,15 @@ export function providerAuth(input: {
   readonly account?: string | undefined;
   readonly host?: string | undefined;
   readonly detail?: string | undefined;
+  readonly avatarUrl?: string | undefined;
 }): SourceControlProviderAuth {
+  const avatarUrl = input.avatarUrl?.trim();
   return {
     status: input.status,
     account: authAccount(input.account),
     host: authHost(input.host),
     detail: authDetail(input.detail),
+    ...(avatarUrl === undefined || avatarUrl.length === 0 ? {} : { avatarUrl }),
   };
 }
 

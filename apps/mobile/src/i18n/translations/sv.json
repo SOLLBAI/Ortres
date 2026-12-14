@@ -5438,6 +5438,8 @@
   "9c7df6d5e2fd6c5c": "Hantera {provider}",
   "a8b3689b7848d529": "Inställningarna kunde inte sparas.",
   "dd6fa89752876767": "Inte tillgängligt på den här servern: {hint}",
+  "603ec230678e2b5e": "Autentiserad som {account} på {host} · {detail}",
+  "7087f9833a23187a": "Autentiserad som {account} på {host}",
   "342c0a9b4ac363e1": "Autentiserad som {account} · {detail}",
   "9fe255482b5f3af1": "Autentiserad som {account}",
   "fe7dcfd7312bfa4e": "Autentiserad · {detail}",

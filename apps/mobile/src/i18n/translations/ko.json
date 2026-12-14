@@ -5418,6 +5418,8 @@
   "9c7df6d5e2fd6c5c": "{provider} 관리",
   "a8b3689b7848d529": "설정을 저장할 수 없습니다.",
   "dd6fa89752876767": "이 서버에서 사용할 수 없음: {hint}",
+  "603ec230678e2b5e": "{host}에서 {account}(으)로 인증됨 · {detail}",
+  "7087f9833a23187a": "{host}에서 {account}(으)로 인증됨",
   "342c0a9b4ac363e1": "{account}(으)로 인증됨 · {detail}",
   "9fe255482b5f3af1": "{account}(으)로 인증됨",
   "fe7dcfd7312bfa4e": "인증됨 · {detail}",

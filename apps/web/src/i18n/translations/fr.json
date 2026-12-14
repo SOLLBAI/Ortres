@@ -1727,6 +1727,38 @@
   "0a75e464d833bca8": "Paramètres",
   "481dd7524adb0dbc": "Navigation principale",
   "c1b7649ac731ed07": "Plugins",
+  "7ec27b93651bc46a": "Compte GitHub",
+  "2543655df54b5176": "Actif",
+  "0d77317043269532": "Ouvrir les réglages",
+  "b844b54d488e58a0": "Vérification de GitHub…",
+  "02e4bf54628c1e2b": "Non connecté à GitHub",
+  "45ca4a0f08683788": [
+    "Exécutez ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "gh auth login"
+    },
+    " sur l’hôte du serveur, ou ajoutez un jeton dans Réglages → Gestion de versions et tickets."
+  ],
+  "75d1d1550101be9d": "Connecté à GitHub",
+  "166a500d91121bd0": [
+    "Connecté en tant que ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "696a1a6eca708738": [
+    "Hôte : ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "45fe62464661f746": "Comptes connectés",
   "86d287aa1993a091": "Fermer",
   "68c3fc91482c027e": "Fermer (Esc)",
   "1e66fd3a60fe2d6f": "Afficher/masquer la barre latérale principale",
