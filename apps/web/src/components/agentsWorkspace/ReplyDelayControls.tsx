@@ -47,6 +47,9 @@ export function ReplyDelayMenu({
         render={<Button size="xs" variant="ghost" />}
       >
         <ClockIcon className="size-3" />
+        <span className="text-muted-foreground">
+          <T>Send:</T>
+        </span>
         {label(value)}
         <ChevronDownIcon className="size-3 opacity-60" />
       </MenuTrigger>
