@@ -646,6 +646,52 @@ it.effect("fails a read-only transaction whose reader stops, then starts a new r
   ),
 );
 
+// Only the idle-stop timers are faked; worker messages and Effect's scheduler stay real.
+const passIdleStop = Effect.promise(async () => {
+  await vi.advanceTimersByTimeAsync(60_000);
+});
+
+it.effect("stops an idle reader and starts a new one for the next read", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
+      const reader = startedWorkers.at(-1)!;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      yield* countEntries(sql).pipe(SqliteClient.readOnly);
+      yield* passIdleStop;
+      yield* Effect.promise(() => workerExits.get(reader)!);
+      const startedBefore = startedWorkers.length;
+
+      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
+      assert.equal(startedWorkers.length, startedBefore + 1);
+    }).pipe(Effect.scoped),
+  ),
+);
+
+it.effect("keeps a reader with an open transaction past the idle stop", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 1);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      const startedBefore = startedWorkers.length;
+      const count = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* countEntries(sql);
+            yield* passIdleStop;
+            return yield* countEntries(sql);
+          }),
+        )
+        .pipe(SqliteClient.readOnly);
+
+      assert.equal(count, 1);
+      assert.equal(startedWorkers.length, startedBefore);
+    }).pipe(Effect.scoped),
+  ),
+);
+
 const withFileClient = <A, E>(
   setup: (
     sql: SqlClient.SqlClient,

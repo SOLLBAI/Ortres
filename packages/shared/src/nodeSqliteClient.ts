@@ -356,6 +356,8 @@ const READER_POOL_SIZE = 4;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
+// Each worker holds its own V8 isolate (~14 MB); an idle reader stops and the next read restarts it.
+const READER_IDLE_STOP_MS = 60_000;
 
 // Bind transactions to one worker; fail after its exit instead of resuming outside the transaction on a replacement.
 const makeWorkerConnection = Effect.fnUntraced(function* (options: {
@@ -395,6 +397,19 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       announce = resolve;
     });
     let stoppedMessage: string | undefined;
+    let inTransaction = false;
+    let idleStop: ReturnType<typeof setTimeout> | undefined;
+    const armIdleStop = () => {
+      if (options.role !== "reader" || pending.size > 0 || inTransaction) return;
+      clearTimeout(idleStop);
+      // @effect-diagnostics-next-line globalTimers:off - armed from worker message callbacks, outside any fiber.
+      idleStop = setTimeout(() => {
+        if (current?.worker !== worker || pending.size > 0 || inTransaction) return;
+        current = undefined;
+        void worker.terminate();
+      }, READER_IDLE_STOP_MS);
+      idleStop.unref();
+    };
     const pending = new Map<
       number,
       {
@@ -405,6 +420,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       }
     >();
     const stop = (message: string) => {
+      clearTimeout(idleStop);
       stoppedMessage = message;
       if (options.role === "writer") writerStopped = message;
       announce({ type: "unavailable", message });
@@ -422,6 +438,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       if ("type" in reply) {
         announce(reply);
         if (pending.size === 0) worker.unref();
+        armIdleStop();
         return;
       }
       const request = pending.get(reply.id);
@@ -435,6 +452,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       pending.delete(reply.id);
       if (pending.size === 0) worker.unref();
       options.onReply?.();
+      armIdleStop();
       if ("rows" in reply && request.rows.length > 0) {
         for (const row of reply.rows) request.rows.push(row);
         request.resume({ id: reply.id, rows: request.rows });
@@ -458,6 +476,9 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         }
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
         const reply = Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
+          clearTimeout(idleStop);
+          if (/^\s*BEGIN\b/i.test(input.sql)) inTransaction = true;
+          if (endsTransaction) inTransaction = false;
           const id = nextRequestId++;
           const received = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
           pending.set(id, {
