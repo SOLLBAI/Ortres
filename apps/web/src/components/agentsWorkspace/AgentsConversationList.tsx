@@ -14,6 +14,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "~/contextMenuSource";
 import { readLocalApi } from "~/localApi";
+import { useQuietThreadShells } from "~/state/entities";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -55,7 +56,7 @@ export interface DeletedConversationRow extends ConversationRow {
   readonly deletedAt: string;
 }
 
-type ConversationFilter = "all" | "unread";
+type ConversationFilter = "all" | "unread" | "needs-you";
 
 type RowMenuAction =
   | "open"
@@ -143,9 +144,21 @@ export function AgentsConversationList({
     );
   };
 
+  const waitingThreadIds = new Set(
+    useQuietThreadShells()
+      .filter((shell) => shell.hasPendingApprovals || shell.hasPendingUserInput)
+      .map((shell) => String(shell.id)),
+  );
+  const needsYou = (row: ConversationRow) =>
+    row.sessions?.some(
+      (session) => session.threadId !== null && waitingThreadIds.has(session.threadId),
+    ) ?? false;
+  const needsYouCount = rows.filter(needsYou).length;
+
   const needle = query.trim().toLowerCase();
   const visible = rows.filter((row) => {
     if (filter === "unread" && !isUnread(row)) return false;
+    if (filter === "needs-you" && !needsYou(row)) return false;
     if (needle.length === 0) return true;
     return row.name.toLowerCase().includes(needle) || row.subtitle.toLowerCase().includes(needle);
   });
@@ -328,6 +341,12 @@ export function AgentsConversationList({
             [
               ["all", gt("All")],
               ["unread", gt("Unread")],
+              [
+                "needs-you",
+                needsYouCount > 0
+                  ? gt("Needs you ({count})", { count: needsYouCount })
+                  : gt("Needs you"),
+              ],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -439,7 +458,9 @@ export function AgentsConversationList({
                         {row.subtitle}
                       </span>
                     </span>
-                    {row.kind === "group" ? (
+                    {needsYou(row) ? (
+                      <NeedsYouPill />
+                    ) : row.kind === "group" ? (
                       <StatusPill status={row.status} />
                     ) : (
                       <StatusDot status={row.status} />
@@ -557,5 +578,15 @@ export function AgentsConversationList({
         </div>
       )}
     </aside>
+  );
+}
+
+/** A member waits on an approval or an answer: the one state the user must act on. */
+function NeedsYouPill() {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-3xs font-semibold text-warning-foreground">
+      <span className="size-1.5 rounded-full bg-warning" />
+      <T>Needs you</T>
+    </span>
   );
 }
