@@ -1,3 +1,4 @@
+import { ProviderDriverKind } from "@ortres/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -54,13 +55,20 @@ it("uses the duty-cycled, reduced-motion-safe pulse for running sessions", async
   expect(runningDot?.className).not.toContain("motion-safe:animate-pulse");
 });
 
-it("shows provider and model for an idle member instead of the default thread title", async () => {
+it("shows the model for an idle member instead of the default thread title", async () => {
   const session: TeamSession = {
     agentId: "member",
     threadId: "t-default",
     name: "Kilo Code 2",
     color: "blue",
     runtime: "Kilo Code · muse-ember-1.1",
+    model: "muse-ember-1.1",
+    provider: {
+      id: "kilo",
+      label: "Kilo Code",
+      models: [],
+      driverKind: ProviderDriverKind.make("codex"),
+    },
     role: "Member",
     badge: null,
     status: "idle",
@@ -80,7 +88,11 @@ it("shows provider and model for an idle member instead of the default thread ti
     />,
   );
 
-  await expect.element(screen.getByText(/muse-ember-1\.1/)).toBeVisible();
+  // The provider's name is the logo's accessible label; the row itself shows only the model.
+  await expect.element(screen.getByLabelText("Kilo Code")).toBeVisible();
+  await expect.element(screen.getByText("muse-ember-1.1")).toBeVisible();
+  // The generic role label no longer repeats on every member row.
+  expect(screen.getByText("Member").query()).toBeNull();
   expect(screen.getByText(/Develop Team .* Kilo Code 2/).query()).toBeNull();
 });
 

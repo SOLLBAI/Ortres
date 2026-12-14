@@ -27,6 +27,7 @@ import { managerSettings } from "./managerPackage";
 import { AgentInspector } from "./AgentInspector";
 import { EditTeamDialog } from "./EditTeamDialog";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
+import { ProviderModelLabel } from "./ProviderModelLabel";
 import type { ProviderOption } from "./agentForm";
 import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
 import { AGENT_STATUS_TONES } from "./types";
@@ -63,6 +64,8 @@ function removalBlockMessage(block: RemoveAgentFromTeamBlock, gt: (text: string)
 
 function MemberRow({
   member,
+  provider,
+  model,
   isLeader,
   isDeputy = false,
   onOpen,
@@ -73,6 +76,10 @@ function MemberRow({
   disabled = false,
 }: {
   member: WorkspaceAgent;
+  /** The provider the member runs on, for its logo. */
+  provider?: ProviderOption | undefined;
+  /** The friendly model label, shortened for the row. */
+  model: string;
   isLeader: boolean;
   isDeputy?: boolean;
   onOpen: () => void;
@@ -110,9 +117,7 @@ function MemberRow({
             ) : null}
           </span>
           <span className="block truncate text-3xs text-muted-foreground">
-            {member.role.trim() === ""
-              ? agentHarnessLabel(member)
-              : `${member.role} (${agentHarnessLabel(member)})`}
+            <ProviderModelLabel provider={provider} model={model} />
           </span>
         </span>
         <StatusPill status={member.status} />
@@ -273,11 +278,13 @@ export function TeamOverview({
   const [detailAgentId, setDetailAgentId] = useState<string | null>(
     detailsRequest?.agentId ?? null,
   );
+  /* oxlint-disable t3code/no-unreasoned-state-sync, react/set-state-in-effect -- a details request from outside opens the panel */
   useEffect(() => {
     if (detailsRequest === null) return;
     setDetailAgentId(detailsRequest.agentId);
     setDetailsOpen(true);
   }, [detailsRequest]);
+  /* oxlint-enable t3code/no-unreasoned-state-sync, react/set-state-in-effect */
 
   const subject = group ?? agent;
   if (subject === null) return null;
@@ -530,6 +537,16 @@ export function TeamOverview({
                     <MemberRow
                       key={member.id}
                       member={member}
+                      provider={providerOptions.find(
+                        (option) => option.id === member.providerInstanceId,
+                      )}
+                      model={
+                        modelLabelForSlug(
+                          providerOptions,
+                          member.providerInstanceId,
+                          member.model,
+                        ) || agentHarnessLabel(member)
+                      }
                       isLeader={group?.ownerIsUser !== true && member.id === leader?.id}
                       isDeputy={group?.ownerIsUser === true && member.id === group.deputyId}
                       onOpen={() => {

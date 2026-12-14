@@ -1,3 +1,4 @@
+import type { ProviderDriverKind } from "@ortres/contracts";
 import { msg } from "gt-react";
 
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
@@ -18,6 +19,11 @@ export interface ProviderOption {
   readonly id: string;
   readonly label: string;
   readonly models: ReadonlyArray<AgentModelOption>;
+  /** The provider's brand, so a row can show its logo instead of repeating its name. */
+  readonly driverKind?: ProviderDriverKind | undefined;
+  readonly accentColor?: string | undefined;
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly acpRegistryIconUrl?: string | undefined;
 }
 
 function defaultModelSlug(provider: ProviderOption | undefined): string {

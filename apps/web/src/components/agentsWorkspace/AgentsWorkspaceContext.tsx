@@ -102,6 +102,10 @@ function AgentsWorkspaceView({
           id: entry.instanceId as string,
           label: entry.displayName,
           models: getAppModelOptionsForInstance(settings, entry),
+          driverKind: entry.driverKind,
+          accentColor: entry.accentColor,
+          acpRegistryAgentId: entry.acpRegistryAgentId,
+          acpRegistryIconUrl: entry.acpRegistryIconUrl,
         })),
     [providers, project.id, settings],
   );
