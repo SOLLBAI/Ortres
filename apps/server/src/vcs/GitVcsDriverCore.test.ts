@@ -7627,6 +7627,54 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("tries a checkout once more when Git abandoned it and left nothing behind", () =>
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let worktreeAdds = 0;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes("worktree") &&
+              command.args.includes("add") &&
+              !command.args.includes("-h")
+            ) {
+              worktreeAdds += 1;
+              // What Git prints when it cannot write a file, after deleting the attempt.
+              if (worktreeAdds === 1) {
+                return ChildProcessSpawner.makeHandle({
+                  ...makeNonRepositoryHandle(),
+                  stderr: Stream.encodeText(
+                    Stream.make(
+                      "error: unable to create file README.md: Permission denied\nfatal: Could not reset index file to revision 'HEAD'.",
+                    ),
+                  ),
+                });
+              }
+            }
+            return yield* delegate.spawn(command);
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const path = yield* Path.Path;
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "second-try");
+
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/second-try",
+        });
+
+        assert.equal(worktreeAdds, 2);
+        assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "feature/second-try");
+      }),
+    );
+
     // regression: #28354 a failed worktree add left its new branch behind and blocked retries
     it.effect("removes the new branch when the worktree cannot be added", () =>
       Effect.gen(function* () {

@@ -6026,13 +6026,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...(sparsePatterns === null ? checkoutProgressOptions : {}),
       },
     );
-    // Git refuses a path whose folder was deleted without `git worktree remove`, because
-    // the registration still names it. Prune that stale metadata and retry once: a manual
-    // delete or a failed cleanup must not keep every later session from getting a checkout.
+    // Retry once when Git left nothing of the worktree behind. A folder deleted without
+    // `git worktree remove` keeps a registration that blocks the path until it is pruned. A
+    // checkout failing for no known reason, which Git then deletes, may just have met a busy
+    // disk or a scanner holding a file. A failed hook keeps its worktree, so it is not retried.
     const stockCheckout = stockCheckoutOnce.pipe(
       Effect.catchIf(
         (error) =>
-          error._tag === "GitCommandError" && error.reason === "worktree_missing_but_registered",
+          error._tag === "GitCommandError" &&
+          (error.reason === undefined || error.reason === "worktree_missing_but_registered"),
         (error) =>
           Effect.gen(function* () {
             const pathStillMissing = yield* fileSystem.exists(worktreePath).pipe(
@@ -6040,7 +6042,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               Effect.orElseSucceed(() => false),
             );
             if (!pathStillMissing) return yield* error;
-            yield* pruneWorktrees({ cwd: input.cwd }).pipe(Effect.ignore);
+            if (error.reason === "worktree_missing_but_registered") {
+              yield* pruneWorktrees({ cwd: input.cwd }).pipe(Effect.ignore);
+            }
             return yield* stockCheckoutOnce;
           }),
       ),
