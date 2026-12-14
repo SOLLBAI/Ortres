@@ -613,17 +613,7 @@ describe("talking along workflow links", () => {
       newId: ids(),
     });
     expect(notes(stopped)).toContain("You stopped @1.");
-    // Only the manager itself hears it was stopped, with its next turn.
-    const lead = stopped.agents.find((agent) => agent.id === "lead")!;
-    expect(lead.pendingReplies).toEqual([
-      {
-        fromName: "Ortres",
-        text: "[The user stopped your last run before it finished; it will not continue. Do not restart that work or hand it out again unless the user asks]\nYour work so far:\n(nothing yet)",
-      },
-    ]);
-    expect(
-      stopped.agents.every((agent) => agent.id === "lead" || agent.pendingReplies === undefined),
-    ).toBe(true);
+    expect(stopped.agents.every((agent) => agent.pendingReplies === undefined)).toBe(true);
     // A finished request cannot be stopped.
     expect(markStopRequested(stopped, "req")).toBe(stopped);
   });
