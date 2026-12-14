@@ -469,6 +469,26 @@ it("opens a member session's menu from the team box", async () => {
   expect(onEditAgent).toHaveBeenCalledWith("agent-a");
 });
 
+it("explains teams and offers both ways to start when there are no agents", async () => {
+  const onNewTeam = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={onNewTeam}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+    />,
+  );
+  await expect.element(screen.getByText("Start with a team")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Create a team" }));
+  expect(onNewTeam).toHaveBeenCalledOnce();
+  await expect.element(screen.getByRole("button", { name: "Create one agent" })).toBeVisible();
+});
+
 it("folds a lone agent's session under its row and opens its menu from the ⋯ button", async () => {
   using _menus = dismissMenus();
   const onOpenSession = vi.fn();
