@@ -5,6 +5,7 @@ import type { AgentsWorkspaceState, WorkspaceEdge, WorkspaceGroup } from "./type
 import {
   applyTaskPlanProposal,
   applyWorkflowProposal,
+  resolveFirstServerRead,
   managerTurnRunning,
   mergeTeamWorkspaceFromServer,
   resolveWorkspaceOnLoad,
@@ -238,6 +239,39 @@ describe("saving while the team works", () => {
     expect(
       managerTurnRunning(state({ groupRequests: [{ ...request("m"), status: "done" }] })),
     ).toBe(false);
+  });
+});
+
+describe("resolveFirstServerRead", () => {
+  it("treats an untouched sample as no copy for a browser that never held this project", () => {
+    const server = state();
+    const read = resolveFirstServerRead(
+      { status: "ok", state: server },
+      false,
+      (candidate) => candidate === server,
+    );
+    expect(read).toEqual({ status: "empty" });
+  });
+
+  it("keeps the server copy when this browser already holds one", () => {
+    const server = state();
+    const read = resolveFirstServerRead({ status: "ok", state: server }, true, () => true);
+    expect(read).toEqual({ status: "ok", state: server });
+  });
+
+  it("keeps a server team that is not the sample", () => {
+    const server = state();
+    const read = resolveFirstServerRead({ status: "ok", state: server }, false, () => false);
+    expect(read).toEqual({ status: "ok", state: server });
+  });
+
+  it("passes failed and empty reads through", () => {
+    expect(resolveFirstServerRead({ status: "failed" }, false, () => true)).toEqual({
+      status: "failed",
+    });
+    expect(resolveFirstServerRead({ status: "empty" }, false, () => true)).toEqual({
+      status: "empty",
+    });
   });
 });
 

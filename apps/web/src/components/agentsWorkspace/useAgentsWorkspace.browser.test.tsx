@@ -5,6 +5,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup, WorkspaceTask } from "./types";
 import { useAgentsWorkspace } from "./useAgentsWorkspace";
+import { seedWorkspace } from "./workspaceData";
 
 const mock = vi.hoisted(() => {
   let resolveServerLoad!: (value: unknown) => void;
@@ -466,6 +467,50 @@ it("a reload with unsaved local edits restores them from the migrated browser co
   expect(input.input.message.text).toContain("Task from local");
   // The copy moved to IndexedDB, so localStorage keeps only the pending flag.
   expect(window.localStorage.getItem(key)).toBeNull();
+});
+
+it("a new install opens empty when the server still holds the seeded sample team", async () => {
+  mock.saveTeamWorkspace.mockReset();
+  mock.saveTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: { revision: "rev-2", updatedAt: LATER },
+  });
+  mock.getTeamWorkspace.mockReset();
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      state: JSON.stringify(seedWorkspace("project-new-install-sample", "/repo")),
+      revision: "rev-1",
+      updatedAt: AT,
+      olderMessages: [],
+    },
+  });
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
+  function Probe({ onApi }: { onApi: (api: ReturnType<typeof useAgentsWorkspace>) => void }) {
+    const api = useAgentsWorkspace({
+      environmentId: "env",
+      projectId: "project-new-install-sample",
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    useEffect(() => onApi(api));
+    return null;
+  }
+
+  await using _screen = await render(
+    <Probe
+      onApi={(api) => {
+        probe.api = api;
+      }}
+    />,
+  );
+  await vi.waitFor(() => expect(mock.saveTeamWorkspace).toHaveBeenCalled());
+  expect(probe.api?.state.groups).toEqual([]);
+  const saved = mock.saveTeamWorkspace.mock.calls.at(-1)?.[0] as {
+    input: { state: string };
+  };
+  expect(JSON.parse(saved.input.state).groups).toEqual([]);
 });
 
 it("a change is seen at once by the next action, before any render", async () => {

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createAgent,
   draftAgentFromDescription,
+  isStarterTeamWorkspace,
   normalizeWorkspaceState,
   parseWorkspaceState,
   seedWorkspace,
@@ -22,6 +23,51 @@ describe("agent workspace data", () => {
     const state = seedWorkspace("project", "/workspace");
     expect(state.agents).toHaveLength(5);
     expect(state.edges.some((edge) => edge.kind === "dependency")).toBe(true);
+  });
+
+  it("recognises the untouched sample so a new install can ignore it", () => {
+    expect(isStarterTeamWorkspace(seedWorkspace("project", "/workspace"))).toBe(true);
+  });
+
+  it("keeps a sample the user has edited as their own team", () => {
+    const renamed = seedWorkspace("project", "/workspace");
+    const edited = {
+      ...renamed,
+      groups: renamed.groups.map((group) => ({ ...group, name: "My delivery team" })),
+    };
+    expect(isStarterTeamWorkspace(edited)).toBe(false);
+
+    const withTask = seedWorkspace("project", "/workspace");
+    const task = {
+      ...withTask,
+      tasks: [
+        {
+          id: "task-1",
+          agentId: withTask.agents[0]!.id,
+          title: "Ship it",
+          status: "queued" as const,
+          progress: 0,
+          startedAt: withTask.updatedAt,
+          finishedAt: null,
+          result: "",
+        },
+      ],
+    };
+    expect(isStarterTeamWorkspace(task)).toBe(false);
+
+    const withChat = seedWorkspace("project", "/workspace");
+    const conversationId = withChat.groups[0]!.id;
+    const chatted = {
+      ...withChat,
+      messages: {
+        ...withChat.messages,
+        [conversationId]: [
+          ...withChat.messages[conversationId]!,
+          { id: "m-extra", role: "user" as const, text: "Hello team", at: withChat.updatedAt },
+        ],
+      },
+    };
+    expect(isStarterTeamWorkspace(chatted)).toBe(false);
   });
 
   it("defaults new agents to idle and root when none is given", () => {

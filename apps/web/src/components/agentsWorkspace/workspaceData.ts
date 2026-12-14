@@ -325,6 +325,64 @@ export function seedWorkspace(projectId: string, workspaceRoot: string): AgentsW
   };
 }
 
+const STARTER_TEAM_MEMBERS: ReadonlyArray<readonly [name: string, role: string]> = [
+  ["Project Manager", "Project Manager"],
+  ["Architecture", "Architecture Agent"],
+  ["Backend", "Backend Agent"],
+  ["Frontend", "Frontend Agent"],
+  ["QA", "QA Agent"],
+];
+const STARTER_TEAM_MESSAGES: ReadonlyArray<string> = [
+  "Team is ready. Share the goal and I will split it into tasks.",
+  "Ship the authentication flow this week.",
+  "I will start with the API contract and rate limiting.",
+  "Task assigned to Backend Agent - Implement authentication endpoint with rate limiting.",
+];
+
+/**
+ * Recognises the untouched prototype sample from `seedWorkspace`. Builds before the empty start
+ * could still write that sample to a browser or server envelope; a new install must not open it.
+ * Any edit the user made (a message, task, rename, pin, deleted link) means it is their team, so
+ * every field of the sample has to match for this to return true.
+ */
+export function isStarterTeamWorkspace(state: AgentsWorkspaceState): boolean {
+  if (
+    state.groups.length !== 1 ||
+    state.agents.length !== STARTER_TEAM_MEMBERS.length ||
+    state.edges.length !== 6 ||
+    state.tasks.length !== 0 ||
+    (state.groupRequests?.length ?? 0) !== 0 ||
+    (state.proposals?.length ?? 0) !== 0 ||
+    state.tombstones !== undefined
+  ) {
+    return false;
+  }
+  const group = state.groups[0]!;
+  if (
+    group.name !== "Product Delivery" ||
+    group.description !== "A software development team" ||
+    group.favorite !== true ||
+    group.deletedAt !== undefined
+  ) {
+    return false;
+  }
+  if (!state.agents.every((agent) => agent.groupId === group.id)) return false;
+  for (const [name, role] of STARTER_TEAM_MEMBERS) {
+    if (!state.agents.some((agent) => agent.name === name && agent.role === role)) return false;
+  }
+  if (
+    !state.events.some((event) => event.text === "Workspace created with a starter delivery team.")
+  )
+    return false;
+  const conversationIds = Object.keys(state.messages);
+  if (conversationIds.length !== 1 || conversationIds[0] !== group.id) return false;
+  const messages = state.messages[group.id] ?? [];
+  return (
+    messages.length === STARTER_TEAM_MESSAGES.length &&
+    STARTER_TEAM_MESSAGES.every((text, index) => messages[index]?.text === text)
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
