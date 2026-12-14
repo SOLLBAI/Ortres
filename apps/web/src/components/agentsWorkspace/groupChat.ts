@@ -446,6 +446,8 @@ function taskLines(text: string): ReadonlyArray<{ readonly name: string; readonl
 export interface TeamHandoff {
   readonly to: string;
   readonly task: string;
+  /** Whether the task runs in a git worktree of its own; left out, the team's setting decides. */
+  readonly worktree?: boolean;
   /** Why the server refused it, when it did ("Kilo Code 9 is already working on …"). */
   readonly reason?: string;
 }
@@ -454,12 +456,19 @@ export interface TeamHandoff {
 function handoffLines(
   text: string,
   handoffs: ReadonlyArray<TeamHandoff>,
-): ReadonlyArray<{ readonly name: string; readonly title: string }> {
+): ReadonlyArray<{ readonly name: string; readonly title: string; readonly worktree?: boolean }> {
   return [
     ...handoffs.flatMap((handoff) => {
       const name = handoff.to.trim().replace(/^@/, "").trim();
       const title = handoff.task.trim();
-      return name.length === 0 || title.length === 0 ? [] : [{ name, title }];
+      if (name.length === 0 || title.length === 0) return [];
+      return [
+        {
+          name,
+          title,
+          ...(handoff.worktree === undefined ? {} : { worktree: handoff.worktree }),
+        },
+      ];
     }),
     ...taskLines(text),
   ];
@@ -474,12 +483,22 @@ export function taskAssignments(
   text: string,
   members: ReadonlyArray<Pick<WorkspaceAgent, "id" | "name">>,
   handoffs: ReadonlyArray<TeamHandoff> = [],
-): ReadonlyArray<{ readonly agentId: string; readonly title: string }> {
+): ReadonlyArray<{
+  readonly agentId: string;
+  readonly title: string;
+  readonly worktree?: boolean;
+}> {
   const byName = new Map(members.map((member) => [member.name.trim().toLowerCase(), member.id]));
-  const out: Array<{ agentId: string; title: string }> = [];
+  const out: Array<{ agentId: string; title: string; worktree?: boolean }> = [];
   for (const line of handoffLines(text, handoffs)) {
     const agentId = byName.get(line.name.toLowerCase());
-    if (agentId !== undefined) out.push({ agentId, title: line.title });
+    if (agentId !== undefined) {
+      out.push({
+        agentId,
+        title: line.title,
+        ...(line.worktree === undefined ? {} : { worktree: line.worktree }),
+      });
+    }
   }
   return out;
 }
@@ -1443,9 +1462,19 @@ const SILENT_LOOP = 1;
 // out again, four times in 16 minutes; the first batch had already gone out, the rest was refused.
 
 const asHandoff = (value: unknown): ReadonlyArray<TeamHandoff> => {
-  const entry = value as { readonly to?: unknown; readonly task?: unknown } | null;
+  const entry = value as {
+    readonly to?: unknown;
+    readonly task?: unknown;
+    readonly worktree?: unknown;
+  } | null;
   return typeof entry?.to === "string" && typeof entry.task === "string"
-    ? [{ to: entry.to, task: entry.task }]
+    ? [
+        {
+          to: entry.to,
+          task: entry.task,
+          ...(typeof entry.worktree === "boolean" ? { worktree: entry.worktree } : {}),
+        },
+      ]
     : [];
 };
 
@@ -2100,6 +2129,7 @@ export function settleGroupRequest(
           result: "",
           assignedBy: request.agentId,
           depth,
+          ...(assignment.worktree === undefined ? {} : { worktree: assignment.worktree }),
           // The work the assigner was itself asked for, so it can report back up the chain.
           ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
         }));
@@ -2483,6 +2513,7 @@ export function dispatchEarlyHandoffs(
           result: "",
           assignedBy: request.agentId,
           depth,
+          ...(assignment.worktree === undefined ? {} : { worktree: assignment.worktree }),
           ...(request.handoffTaskId === undefined ? {} : { parentTaskId: request.handoffTaskId }),
         }));
   const linked = linkToTakeover(state.tasks, request.agentId, assigned);
@@ -2573,6 +2604,8 @@ function teamSnapshot(input: {
   readonly tasks?: ReadonlyArray<WorkspaceTask>;
   /** Tasks whose runs the user or the manager stopped (see stoppedTaskIds). */
   readonly stoppedTaskIds?: ReadonlySet<string>;
+  /** The project is a git repository, so a task may run in a worktree of its own. */
+  readonly gitProject?: boolean | undefined;
 }): TeamSnapshot {
   const everyone = [input.agent, ...input.members.filter((member) => member.id !== input.agent.id)];
   const manager = everyone.find((member) => member.id === input.group.deputyId) ?? null;
@@ -2637,6 +2670,7 @@ function teamSnapshot(input: {
       isDeputy,
       managerName: manager?.name ?? null,
       contactNames: contacts.map((member) => member.name),
+      gitProject: input.gitProject === true,
     }),
     ...(seesWholeTeam
       ? [
@@ -2665,6 +2699,7 @@ function teamRules(input: {
   readonly managerName: string | null;
   /** Who this agent may hand work to (mayHandTo). */
   readonly contactNames: ReadonlyArray<string>;
+  readonly gitProject: boolean;
 }): string {
   // Whom this agent answers to, so a member knows where its replies go.
   const chain = input.isDeputy
@@ -2688,6 +2723,11 @@ function teamRules(input: {
     ...(input.isDeputy
       ? [
           "- If you handed work to the wrong member, or the same work to two, end the extra runs with team_cancel and a one-sentence reason; those members are free from your next turn.",
+        ]
+      : []),
+    ...(input.isDeputy && input.gitProject
+      ? [
+          "- Say where each task you hand out or queue runs with `worktree`: `false` for work that changes no files, such as a review, a question or research, so the member works in the project folder; `true` for code changes on a branch of their own, such as work that ends in a pull request, or work that must check out another branch. Left out, the team's setting decides.",
         ]
       : []),
     `- ${
@@ -2754,6 +2794,18 @@ function worktreeRules(manager: boolean): string {
     manager
       ? "- Members get their own worktrees and branches from the app too. Never tell them to create or remove worktrees; just hand out the work and ask for the branch in their reply."
       : "- The app keeps your worktree across tasks: when a task is done its branch stays, and your next task starts on a new branch in the same worktree. While you wait for a teammate you asked to report back, stay on the same branch, so your own commits are there to merge theirs into. Anything left uncommitted keeps the worktree as it is, so commit everything before you reply.",
+  ].join("\n");
+}
+
+/**
+ * How a member in the project folder of a git project works there: the user and other members
+ * use the same checkout, so switching its branch or resetting it would pull work from under them.
+ */
+function sharedFolderRules(): string {
+  return [
+    "Your workspace:",
+    "- You work in the project folder, which the user and other members use too. Never switch branches, check out a pull request, stash, reset or clean there; read other branches with `git diff`, `git show <branch>:<file>` or `gh pr diff`.",
+    "- Commit only files you changed. If the task needs a branch of its own, say so in your reply instead of switching.",
   ].join("\n");
 }
 
@@ -2831,10 +2883,22 @@ export function sessionTurnText(input: {
   readonly heading?: string | undefined;
   /** The session was started in its own git worktree of this project folder. */
   readonly worktreeOf?: string | undefined;
+  /** The member's session was started in this project folder, shared with the team (git only). */
+  readonly sharedFolder?: string | undefined;
+  /** The project is a git repository, so a task may run in a worktree of its own. */
+  readonly gitProject?: boolean | undefined;
   /** The member's last task is done and this turn runs on a new branch (a fresh or kept worktree). */
   readonly newWorktree?:
-    | { readonly path: string; readonly branch: string; readonly previousBranch?: string | null }
+    | {
+        readonly path: string;
+        readonly branch: string;
+        readonly previousBranch?: string | null;
+        /** It worked in the shared project folder until now, so it never heard the worktree rules. */
+        readonly fromSharedFolder?: boolean;
+      }
     | undefined;
+  /** The member's worktree is gone, and from this turn on it works in this project folder. */
+  readonly movedToSharedFolder?: string | undefined;
   /** A short recap when a provider switch moved the agent to a fresh session. */
   readonly carryover?: string | undefined;
   /**
@@ -2866,6 +2930,7 @@ export function sessionTurnText(input: {
       input.worktreeOf === undefined
         ? ""
         : worktreeRules(group.leaderId === agent.id || group.deputyId === agent.id),
+      input.worktreeOf === undefined && input.sharedFolder !== undefined ? sharedFolderRules() : "",
       snapshot.instructions === "" ? "" : `Your instructions:\n${snapshot.instructions}`,
       input.carryover === undefined ? "" : input.carryover,
       `${heading}:\n${input.text}`,
@@ -2889,7 +2954,13 @@ export function sessionTurnText(input: {
     previous.instructions === snapshot.instructions
       ? ""
       : `Your instructions now:\n${snapshot.instructions === "" ? "(none)" : snapshot.instructions}`,
-    input.newWorktree === undefined
+    input.newWorktree?.fromSharedFolder === true
+      ? [
+          `Your last task is done. You now work in your own git worktree at ${input.newWorktree.path}, on the new branch ${input.newWorktree.branch}, started from what the project folder has checked out. Install dependencies there if the project needs them.`,
+          worktreeRules(false),
+        ].join("\n")
+      : "",
+    input.newWorktree === undefined || input.newWorktree.fromSharedFolder === true
       ? ""
       : [
           `Your last task is done and its branch${input.newWorktree.previousBranch ? ` ${input.newWorktree.previousBranch}` : ""} stays. You now work in the worktree at ${input.newWorktree.path}, on the new branch ${input.newWorktree.branch}, started from what the project folder has checked out.`,
@@ -2900,6 +2971,12 @@ export function sessionTurnText(input: {
         ]
           .filter((part) => part.length > 0)
           .join(" "),
+    input.movedToSharedFolder === undefined
+      ? ""
+      : [
+          `Your last task is done and your worktree was removed; its branch stays. You now work in the project folder at ${input.movedToSharedFolder}.`,
+          sharedFolderRules(),
+        ].join("\n"),
   ].filter((part) => part.length > 0);
   // One short line on every later turn: a session the harness compacted on its own may have lost
   // its opening prompt, and the member must still know which member it is.

@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup, WorkspaceTask } from "./types";
 import { useAgentsWorkspace } from "./useAgentsWorkspace";
 
 const mock = vi.hoisted(() => {
@@ -124,6 +124,7 @@ const group = {
   deputyId: "manager",
   ownerIsUser: true,
   collapsed: false,
+  memberWorktrees: true,
 } as WorkspaceGroup;
 
 function workspace(taskTitle: string, updatedAt: string): AgentsWorkspaceState {
@@ -209,6 +210,233 @@ it("a reload dispatches a queued task after the server copy and Git status load"
   expect(input.input.message.text).toContain("Task from server");
   expect(input.input.message.text).not.toContain("Task from local");
   expect(input.input.bootstrap?.prepareWorktree?.requireWorktree).toBe(true);
+});
+
+it("a member whose kept worktree was cleaned up starts its next task in a fresh one", async () => {
+  for (const name of [
+    "startTurn",
+    "setTag",
+    "interruptTurn",
+    "deleteThread",
+    "resumeThreadQueue",
+    "cancelQueuedRun",
+    "updateMetadata",
+    "removeWorktree",
+  ] as const) {
+    mock[name].mockReset();
+    mock[name].mockResolvedValue({ _tag: "Success", value: {} });
+  }
+  mock.saveTeamWorkspace.mockResolvedValue({ _tag: "Success", value: {} });
+  mock.claimTeamWorkspaceRequest.mockResolvedValue({ _tag: "Success", value: { claimed: true } });
+  mock.createWorktree.mockReset();
+  mock.createWorktree.mockResolvedValue({
+    _tag: "Success",
+    value: { worktree: { path: "/worktrees/fresh", refName: "t3/fresh" } },
+  });
+  // Storage cleanup removed the worktree the member kept, so its status reads as no repository.
+  mock.otherCommand.mockReset();
+  mock.otherCommand.mockImplementation(async (request: { input?: { cwd?: string } }) =>
+    request.input?.cwd === "/worktrees/kept"
+      ? { _tag: "Success", value: { isRepo: false } }
+      : { _tag: "Success", value: {} },
+  );
+  const base = workspace("Review the fix", AT);
+  mock.getTeamWorkspace.mockReset();
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      state: JSON.stringify({
+        ...base,
+        projectId: "project-kept",
+        agents: [
+          manager,
+          {
+            ...member,
+            threadId: "member-thread",
+            keptWorktree: { path: "/worktrees/kept", finished: true },
+          },
+        ],
+        tasks: [{ ...base.tasks[0]!, agentId: "member" }],
+      }),
+      olderMessages: [],
+    },
+  });
+
+  function Probe() {
+    useAgentsWorkspace({
+      environmentId: "env",
+      projectId: "project-kept",
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    return null;
+  }
+
+  await using _screen = await render(<Probe />);
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
+  expect(mock.createWorktree).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ cwd: "/repo", refName: "HEAD", path: null }),
+    }),
+  );
+  expect(mock.updateMetadata).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: { threadId: "member-thread", worktreePath: "/worktrees/fresh", branch: "t3/fresh" },
+    }),
+  );
+  const turn = mock.startTurn.mock.calls[0]?.[0] as {
+    input: { threadId: string; message: { text: string } };
+  };
+  expect(turn.input.threadId).toBe("member-thread");
+  expect(turn.input.message.text).toContain("/worktrees/fresh");
+});
+
+function resetTeamMocks() {
+  for (const name of [
+    "startTurn",
+    "setTag",
+    "interruptTurn",
+    "deleteThread",
+    "resumeThreadQueue",
+    "cancelQueuedRun",
+    "updateMetadata",
+    "removeWorktree",
+    "createWorktree",
+    "otherCommand",
+    "getTeamWorkspace",
+  ] as const) {
+    mock[name].mockReset();
+    mock[name].mockResolvedValue({ _tag: "Success", value: {} });
+  }
+  mock.saveTeamWorkspace.mockResolvedValue({ _tag: "Success", value: {} });
+  mock.claimTeamWorkspaceRequest.mockResolvedValue({ _tag: "Success", value: { claimed: true } });
+  mock.createWorktree.mockResolvedValue({
+    _tag: "Success",
+    value: { worktree: { path: "/worktrees/fresh", refName: "t3/fresh" } },
+  });
+}
+
+/** Serves a team whose one queued task the member takes, then returns the turn it starts. */
+async function memberTurnFor(input: {
+  readonly projectId: string;
+  readonly memberWorktrees: boolean;
+  readonly task: Partial<WorkspaceTask>;
+  readonly member?: Partial<WorkspaceAgent>;
+}) {
+  const base = workspace("Review PR #213", AT);
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      state: JSON.stringify({
+        ...base,
+        projectId: input.projectId,
+        groups: [{ ...group, memberWorktrees: input.memberWorktrees }],
+        agents: [manager, { ...member, ...input.member }],
+        tasks: [{ ...base.tasks[0]!, ...input.task }],
+      }),
+      olderMessages: [],
+    },
+  });
+  function Probe() {
+    useAgentsWorkspace({
+      environmentId: "env",
+      projectId: input.projectId,
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    return null;
+  }
+  const screen = await render(<Probe />);
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
+  const turn = mock.startTurn.mock.calls[0]?.[0] as {
+    input: {
+      threadId: string;
+      message: { text: string };
+      bootstrap?: {
+        createThread?: { worktreePath: string | null };
+        prepareWorktree?: { requireWorktree?: boolean };
+      };
+    };
+  };
+  return { screen, turn: turn.input };
+}
+
+it("a member alone in a team that shares the project folder works there, off other branches", async () => {
+  resetTeamMocks();
+  const { screen, turn } = await memberTurnFor({
+    projectId: "project-shared",
+    memberWorktrees: false,
+    task: {},
+  });
+  await using _screen = screen;
+  expect(turn.bootstrap?.prepareWorktree).toBeUndefined();
+  expect(turn.bootstrap?.createThread?.worktreePath).toBeNull();
+  expect(turn.message.text).toContain("You work in the project folder");
+  expect(turn.message.text).toContain("Never switch branches, check out a pull request");
+});
+
+it("a review the manager placed in the project folder gets no worktree, even when members get one", async () => {
+  resetTeamMocks();
+  const { screen, turn } = await memberTurnFor({
+    projectId: "project-review",
+    memberWorktrees: true,
+    task: { worktree: false },
+  });
+  await using _screen = screen;
+  expect(turn.bootstrap?.prepareWorktree).toBeUndefined();
+  expect(turn.bootstrap?.createThread?.worktreePath).toBeNull();
+  expect(mock.createWorktree).not.toHaveBeenCalled();
+});
+
+it("a member whose kept worktree was cleaned up moves to the project folder for a task that needs none", async () => {
+  resetTeamMocks();
+  mock.otherCommand.mockImplementation(async (request: { input?: { cwd?: string } }) =>
+    request.input?.cwd === "/worktrees/kept"
+      ? { _tag: "Success", value: { isRepo: false } }
+      : { _tag: "Success", value: {} },
+  );
+  const { screen, turn } = await memberTurnFor({
+    projectId: "project-moved",
+    memberWorktrees: false,
+    task: { agentId: "member" },
+    member: {
+      threadId: "member-thread",
+      keptWorktree: { path: "/worktrees/kept", finished: true },
+    },
+  });
+  await using _screen = screen;
+  expect(mock.createWorktree).not.toHaveBeenCalled();
+  expect(mock.updateMetadata).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: { threadId: "member-thread", worktreePath: null, branch: null },
+    }),
+  );
+  expect(turn.threadId).toBe("member-thread");
+  expect(turn.message.text).toContain("You now work in the project folder at /repo");
+});
+
+it("a member in the shared project folder moves to a fresh worktree for a task that needs one", async () => {
+  resetTeamMocks();
+  const { screen, turn } = await memberTurnFor({
+    projectId: "project-isolated",
+    memberWorktrees: false,
+    task: { agentId: "member", worktree: true },
+    member: { threadId: "member-thread" },
+  });
+  await using _screen = screen;
+  expect(mock.createWorktree).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ cwd: "/repo", refName: "HEAD", path: null }),
+    }),
+  );
+  expect(mock.updateMetadata).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: { threadId: "member-thread", worktreePath: "/worktrees/fresh", branch: "t3/fresh" },
+    }),
+  );
+  expect(turn.message.text).toContain("You now work in your own git worktree at /worktrees/fresh");
 });
 
 it("a reload with unsaved local edits restores them from the migrated browser copy", async () => {

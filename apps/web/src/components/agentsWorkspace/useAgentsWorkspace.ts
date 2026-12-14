@@ -108,9 +108,12 @@ import { useRetiredTeamSessions } from "./useRetiredTeamSessions";
 import { managerSettings, managerWakeDelaySeconds } from "./managerPackage";
 import {
   memberTaskSettled,
+  needsOwnWorktree,
   recoveryWorktree,
   releasableMemberWorktree,
+  samePath,
   withKeptWorktree,
+  withKeptWorktreeGone,
   withWorktreeRemoved,
   worktreeToReuse,
 } from "./memberWorktrees";
@@ -579,7 +582,12 @@ export function useAgentsWorkspace(input: {
         return null;
       };
       const kept = await readStatusRef.current({ environmentId, input: { cwd: path } });
-      if (kept._tag !== "Success" || !kept.value.isRepo) return forget();
+      if (kept._tag === "Success" && !kept.value.isRepo) {
+        stateRef.current = withKeptWorktreeGone(stateRef.current, agentId);
+        writeState.current((current) => withKeptWorktreeGone(current, agentId));
+        return null;
+      }
+      if (kept._tag !== "Success") return forget();
       if (kept.value.hasWorkingTreeChanges) return "dirty";
       const project = await readStatusRef.current({
         environmentId,
@@ -1304,16 +1312,43 @@ export function useAgentsWorkspace(input: {
         model,
         ...(effortOptions === undefined ? {} : { options: effortOptions }),
       } as never;
-      // A member keeps one worktree across tasks: a new task starts a new branch in it.
-      const reusePath =
+      const environmentId = hookInput.environmentId as never;
+      const self = () =>
+        stateRef.current.agents.find((candidate) => candidate.id === agent.id) ?? agent;
+      const request = stateRef.current.groupRequests?.find(
+        (candidate) => candidate.id === input.requestId,
+      );
+      const ownWorktree =
         group !== null &&
         hookInput.isGitRepo === true &&
-        managerSettings(group).memberWorktrees &&
-        input.worktree === undefined
-          ? worktreeToReuse(
-              stateRef.current.agents.find((candidate) => candidate.id === agent.id) ?? agent,
-              firstTurn,
-            )
+        needsOwnWorktree(
+          stateRef.current,
+          group,
+          agent.id,
+          stateRef.current.tasks.find((task) => task.id === request?.handoffTaskId),
+        );
+      // A member's session changes folder only between tasks, never under work in progress.
+      const kept = self().keptWorktree;
+      const placesMember =
+        !firstTurn &&
+        group !== null &&
+        hookInput.isGitRepo === true &&
+        input.worktree === undefined &&
+        agent.id !== group.leaderId &&
+        agent.id !== group.deputyId &&
+        (kept?.finished ?? memberTaskSettled(stateRef.current, { agentId: agent.id }));
+      const shell = threadShellsRef.current.find(
+        (candidate) =>
+          candidate.environmentId === hookInput.environmentId && candidate.id === threadId,
+      );
+      // While the thread list loads, the worktree it keeps is where its session runs.
+      const sessionPath = shell === undefined ? (kept?.path ?? null) : (shell.worktreePath ?? null);
+      const inProjectFolder =
+        sessionPath === null || samePath(sessionPath, hookInput.workspaceRoot);
+      // A member keeps one worktree across tasks: a new task starts a new branch in it.
+      const reusePath =
+        ownWorktree && input.worktree === undefined
+          ? worktreeToReuse(self(), firstTurn)
           : undefined;
       const reused =
         reusePath === undefined ? null : await startBranchInKeptWorktree(agent.id, reusePath);
@@ -1332,22 +1367,23 @@ export function useAgentsWorkspace(input: {
       ) {
         markWorktreeRemoved(agent.id, false);
       }
-      let newWorktree: { path: string; branch: string; previousBranch: string | null } | undefined;
+      let newWorktree:
+        | {
+            path: string;
+            branch: string;
+            previousBranch: string | null;
+            fromSharedFolder?: boolean;
+          }
+        | undefined;
       if (!firstTurn && reused !== null && reused !== "dirty") {
         await updateThreadMetadataRef.current({
           environmentId: hookInput.environmentId as never,
           input: { threadId: threadId as never, worktreePath: reused.path, branch: reused.branch },
         });
-        newWorktree = reused;
+        newWorktree = { ...reused, ...(inProjectFolder ? { fromSharedFolder: true } : {}) };
       }
-      if (
-        !firstTurn &&
-        group !== null &&
-        hookInput.isGitRepo === true &&
-        managerSettings(group).memberWorktrees &&
-        stateRef.current.agents.find((candidate) => candidate.id === agent.id)?.worktreeRemoved ===
-          true
-      ) {
+      const fromSharedFolder = placesMember && ownWorktree && reused === null && inProjectFolder;
+      if (!firstTurn && ownWorktree && (self().worktreeRemoved === true || fromSharedFolder)) {
         const created = await createWorktreeRef.current({
           environmentId: hookInput.environmentId as never,
           input: {
@@ -1378,8 +1414,30 @@ export function useAgentsWorkspace(input: {
           path: created.value.worktree.path,
           branch: created.value.worktree.refName,
           previousBranch: null,
+          ...(fromSharedFolder ? { fromSharedFolder: true } : {}),
         };
         markWorktreeRemoved(agent.id, false);
+      }
+      // A task that needs no worktree stays in the one the member has, but one that is gone would
+      // be checked out again when the turn starts: the member moves to the project folder instead.
+      let movedToSharedFolder: string | undefined;
+      if (placesMember && !ownWorktree && !inProjectFolder && sessionPath !== null) {
+        const status = await readStatusRef.current({ environmentId, input: { cwd: sessionPath } });
+        if (status._tag === "Success" && !status.value.isRepo) {
+          const moved = await updateThreadMetadataRef.current({
+            environmentId,
+            input: { threadId: threadId as never, worktreePath: null, branch: null },
+          });
+          if (moved._tag !== "Success") {
+            fail(
+              `${agent.name}'s worktree is gone, and its session could not move to the project folder.`,
+            );
+            return;
+          }
+          stateRef.current = withKeptWorktree(stateRef.current, agent.id, null);
+          writeState.current((current) => withKeptWorktree(current, agent.id, null));
+          movedToSharedFolder = hookInput.workspaceRoot;
+        }
       }
       const current = stateRef.current;
       const members =
@@ -1390,12 +1448,8 @@ export function useAgentsWorkspace(input: {
             );
       const teamIds = new Set([agent.id, ...members.map((member) => member.id)]);
       // A new session gets its own worktree, branched from what the project folder has checked out.
-      const inWorktree =
-        group !== null &&
-        firstTurn &&
-        carriedWorktree === undefined &&
-        hookInput.isGitRepo === true &&
-        managerSettings(group).memberWorktrees;
+      const inWorktree = firstTurn && carriedWorktree === undefined && ownWorktree;
+      const isMember = group !== null && agent.id !== group.leaderId && agent.id !== group.deputyId;
       const title = group === null ? agent.name : `${group.name} · ${agent.name}`;
       let turnText: string;
       let rosterKey: string | undefined;
@@ -1423,7 +1477,17 @@ export function useAgentsWorkspace(input: {
           heading: input.heading,
           worktreeOf:
             inWorktree || carriedWorktree !== undefined ? hookInput.workspaceRoot : undefined,
+          sharedFolder:
+            firstTurn &&
+            isMember &&
+            hookInput.isGitRepo === true &&
+            !inWorktree &&
+            carriedWorktree === undefined
+              ? hookInput.workspaceRoot
+              : undefined,
+          gitProject: hookInput.isGitRepo === true,
           newWorktree,
+          movedToSharedFolder,
           carryover: input.carryover,
           reintroduce: input.reintroduce,
         });
