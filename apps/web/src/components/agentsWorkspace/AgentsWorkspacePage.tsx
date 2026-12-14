@@ -242,12 +242,13 @@ function AgentsWorkspaceLayout({
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string } | null>(null);
   /** The team whose name the user asked to edit from an undo toast. */
   const [renameTeamId, setRenameTeamId] = useState<string | null>(null);
-  /** The standalone agent just deleted, with the workspace it was in, for the undo window. */
-  const [agentUndo, setAgentUndo] = useState<{
-    agent: WorkspaceAgent;
-    before: AgentsWorkspaceState;
-    expiresAt: number;
-  } | null>(null);
+  /**
+   * Standalone agents deleted this visit, with the workspace each was in, for the undo window.
+   * They wait under "Recently deleted" with the deleted teams, not in a toast of their own.
+   */
+  const [deletedAgents, setDeletedAgents] = useState<
+    ReadonlyArray<{ agent: WorkspaceAgent; before: AgentsWorkspaceState; deletedAt: string }>
+  >([]);
   /** Applies Mermaid code to the open team: new nodes join as members, links are replaced. */
   const applyTeamMermaid = (code: string) => {
     if (activeGroup === null || isGroupDeleted(activeGroup) || !workspace.canOperate) return;
@@ -438,7 +439,20 @@ function AgentsWorkspaceLayout({
   ]);
 
   const deletedRows = useMemo<ReadonlyArray<DeletedConversationRow>>(() => {
-    return state.groups
+    const agentRows = deletedAgents.map(({ agent: removed, deletedAt }) => ({
+      key: `agent:${removed.id}`,
+      kind: "agent" as const,
+      id: removed.id,
+      name: removed.name,
+      avatar: removed.avatar,
+      subtitle: [removed.role, removed.providerLabel].filter(Boolean).join(" • "),
+      color: removed.color,
+      status: removed.status,
+      favorite: removed.favorite ?? false,
+      groupId: null,
+      deletedAt,
+    }));
+    const groupRows = state.groups
       .filter((group) => isGroupDeleted(group))
       .toSorted((left, right) => Date.parse(right.deletedAt!) - Date.parse(left.deletedAt!))
       .map((group) => {
@@ -462,7 +476,10 @@ function AgentsWorkspaceLayout({
             : { lastMessageAt: message.at, lastMessageRole: message.role }),
         };
       });
-  }, [gt, state.agents, state.groups, state.messages, state.tasks]);
+    return [...agentRows, ...groupRows].toSorted(
+      (left, right) => Date.parse(right.deletedAt) - Date.parse(left.deletedAt),
+    );
+  }, [deletedAgents, gt, state.agents, state.groups, state.messages, state.tasks]);
 
   const selectedKey = conversation === null ? null : `${conversation.kind}:${conversation.id}`;
 
@@ -673,22 +690,26 @@ function AgentsWorkspaceLayout({
     if (!confirmed) return;
     const before = state;
     workspace.removeAgents([candidate.id]);
-    setAgentUndo({ agent: candidate, before, expiresAt: Date.now() + AGENT_UNDO_TTL_MS });
+    setDeletedAgents((current) => [
+      ...current.filter((entry) => entry.agent.id !== candidate.id),
+      { agent: candidate, before, deletedAt: new Date().toISOString() },
+    ]);
     if (conversation?.kind === "agent" && conversation.id === candidate.id) {
       selectConversation(null);
     }
   };
 
-  const undoDeleteAgent = () => {
-    if (agentUndo === null) return;
-    const { agent, before } = agentUndo;
+  const undoDeleteAgent = (agentId: string) => {
+    const entry = deletedAgents.find((candidate) => candidate.agent.id === agentId);
+    if (entry === undefined) return;
+    const { agent, before } = entry;
     let renamedTo: string | null = null;
     workspace.setState((current) => {
       const restored = restoreRemovedAgentWithFreeName(current, before, agent.id);
       renamedTo = restored.renamedTo;
       return restored.state;
     });
-    setAgentUndo(null);
+    setDeletedAgents((current) => current.filter((candidate) => candidate.agent.id !== agentId));
     if (renamedTo === null) return;
     toastManager.add({
       type: "success",
@@ -700,14 +721,23 @@ function AgentsWorkspaceLayout({
     });
   };
 
+  // Each deleted agent leaves "Recently deleted" when its undo window ends.
   useEffect(() => {
-    if (agentUndo === null) return;
+    if (deletedAgents.length === 0) return;
+    const nextExpiry = Math.min(
+      ...deletedAgents.map((entry) => Date.parse(entry.deletedAt) + AGENT_UNDO_TTL_MS),
+    );
     const timer = setTimeout(
-      () => setAgentUndo(null),
-      Math.max(0, agentUndo.expiresAt - Date.now()),
+      () => {
+        const now = Date.now();
+        setDeletedAgents((current) =>
+          current.filter((entry) => Date.parse(entry.deletedAt) + AGENT_UNDO_TTL_MS > now),
+        );
+      },
+      Math.max(0, nextExpiry - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [agentUndo]);
+  }, [deletedAgents]);
 
   /** Sends a task the deputy handed out to its member's session, as a team-chat request. */
   const sendTeamTask = (task: WorkspaceTask) => {
@@ -820,7 +850,14 @@ function AgentsWorkspaceLayout({
               if (!readOnly) workspace.updateAgent(id, { status: "running" });
             }}
             deletedRows={deletedRows}
-            onUndoDelete={readOnly ? undefined : undoTeam}
+            onUndoDelete={
+              readOnly
+                ? undefined
+                : (id) => {
+                    if (deletedAgents.some((entry) => entry.agent.id === id)) undoDeleteAgent(id);
+                    else undoTeam(id);
+                  }
+            }
             onEditAgent={readOnly ? undefined : openEditAgent}
             onDeleteAgent={
               readOnly
@@ -1508,18 +1545,6 @@ function AgentsWorkspaceLayout({
             }}
           />
         </>
-      ) : null}
-      {agentUndo !== null ? (
-        <div
-          role="status"
-          className="fixed inset-x-0 bottom-4 z-50 mx-auto flex w-fit items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs shadow-lg"
-        >
-          <span className="font-medium">{agentUndo.agent.name}</span>
-          <Button size="sm" variant="secondary" onClick={undoDeleteAgent}>
-            <Undo2Icon className="size-3.5" />
-            <T>Undo deletion</T>
-          </Button>
-        </div>
       ) : null}
       {renameTeam !== null ? (
         <EditTeamDialog

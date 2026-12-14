@@ -451,6 +451,7 @@ export function holdInterruptedRequest(
       workSoFar: input.workSoFar,
       ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
       ...(told === undefined ? {} : { toldManager: true }),
+      ...(request.teamStop === true ? { teamStop: true } : {}),
     },
   };
   // One note per member: its other held requests already said it waits.

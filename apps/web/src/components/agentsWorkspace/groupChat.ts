@@ -990,6 +990,14 @@ export function taskHeadline(title: string): string {
 const DISMISSED_STOP_NOTICE =
   "[The user dismissed this stopped run; it will not continue. Do not restart it unless the user asks]";
 
+/** What the manager hears on its next turn when the user stopped its own run. */
+function managerStoppedText(workSoFar: string): string {
+  return [
+    "[The user stopped your last run before it finished; it will not continue. Do not restart that work or hand it out again unless the user asks]",
+    `Your work so far:\n${workSoFar.trim() || "(nothing yet)"}`,
+  ].join("\n");
+}
+
 /** What an asker hears when the user stopped the member it asked, with the work so far. */
 function stoppedReplyText(workSoFar: string): string {
   return [
@@ -2087,6 +2095,21 @@ export function settleGroupRequest(
             candidate.id !== request.agentId &&
             candidate.groupId === request.groupId,
         );
+  // Stop all stops the whole team, so the manager hears of every member it stopped, even one
+  // another member asked: its next turn must know who is stopped and not count on them.
+  const managerId = group?.deputyId ?? null;
+  const teamStopped = request.teamStop === true || request.interrupted?.teamStop === true;
+  const managerAlsoTold =
+    stoppedByUser &&
+    !cancelled &&
+    teamStopped &&
+    managerId !== null &&
+    managerId !== request.agentId &&
+    managerId !== toldOfStop?.id
+      ? managerId
+      : null;
+  // The manager's own run the user stopped: it hears so with its next turn, since nobody asked it.
+  const managerStopped = stoppedByUser && !cancelled && managerId === request.agentId;
   const stopNote: ReadonlyArray<WorkspaceMessage> =
     !stoppedByUser || cancelled
       ? []
@@ -2250,6 +2273,18 @@ export function settleGroupRequest(
           ],
         };
       }
+      if (candidate.id === managerAlsoTold) {
+        return {
+          ...candidate,
+          pendingReplies: [
+            ...(candidate.pendingReplies ?? []),
+            {
+              fromName: replier?.name ?? "",
+              text: stoppedReplyText(input.workSoFar ?? input.text),
+            },
+          ],
+        };
+      }
       if (candidate.id !== request.agentId) return candidate;
       const settled = releaseBackupModel(
         {
@@ -2262,7 +2297,14 @@ export function settleGroupRequest(
       );
       // Even a workflow the deputy drew itself is told back on its next turn: what was applied
       // can differ from what it wrote (a node for the user dropped, labels and new prompts).
-      return settled;
+      if (!managerStopped) return settled;
+      return {
+        ...settled,
+        pendingReplies: [
+          ...(settled.pendingReplies ?? []),
+          { fromName: "Ortres", text: managerStoppedText(input.workSoFar ?? input.text) },
+        ],
+      };
     }),
     tasks: queued.tasks,
     messages: {

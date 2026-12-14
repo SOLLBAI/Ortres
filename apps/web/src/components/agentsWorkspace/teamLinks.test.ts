@@ -569,6 +569,41 @@ describe("talking along workflow links", () => {
     expect(workingMembers(stopped, team)).toEqual([]);
   });
 
+  it("tells the manager too when Stop all stops a member another member asked", () => {
+    const newId = ids();
+    const handed = settleGroupRequest(running("two"), {
+      requestId: "req",
+      succeeded: true,
+      text: "```tasks\n@3: write the tests\n```",
+      at: AT,
+      newId,
+    });
+    const task = handed.tasks.find((candidate) => candidate.assignedBy === "two")!;
+    const working = startGroupRequest(handed, {
+      groupId: "team",
+      agentId: "three",
+      text: task.title,
+      requestId: "req-3",
+      at: AT,
+      threadId: "t3",
+      handoff: { fromAgentId: "two", taskId: task.id },
+      depth: 1,
+    });
+    const stopped = settleGroupRequest(markStopRequested(working, "req-3", { teamStop: true }), {
+      requestId: "req-3",
+      succeeded: false,
+      text: "Wrote 2 of 4 tests",
+      at: AT,
+      newId,
+    });
+    const heard = (id: string) =>
+      stopped.agents.find((agent) => agent.id === id)?.pendingReplies?.map((reply) => reply.text);
+    expect(heard("two")?.[0]).toContain("The user stopped this run");
+    expect(heard("lead")).toEqual([
+      "[The user stopped this run before it finished; do not restart it unless the user asks]\nWork so far:\nWrote 2 of 4 tests",
+    ]);
+  });
+
   it("stops the manager's own run without telling anyone else", () => {
     const stopped = settleGroupRequest(markStopRequested(running("lead"), "req"), {
       requestId: "req",
@@ -578,7 +613,17 @@ describe("talking along workflow links", () => {
       newId: ids(),
     });
     expect(notes(stopped)).toContain("You stopped @1.");
-    expect(stopped.agents.every((agent) => agent.pendingReplies === undefined)).toBe(true);
+    // Only the manager itself hears it was stopped, with its next turn.
+    const lead = stopped.agents.find((agent) => agent.id === "lead")!;
+    expect(lead.pendingReplies).toEqual([
+      {
+        fromName: "Ortres",
+        text: "[The user stopped your last run before it finished; it will not continue. Do not restart that work or hand it out again unless the user asks]\nYour work so far:\n(nothing yet)",
+      },
+    ]);
+    expect(
+      stopped.agents.every((agent) => agent.id === "lead" || agent.pendingReplies === undefined),
+    ).toBe(true);
     // A finished request cannot be stopped.
     expect(markStopRequested(stopped, "req")).toBe(stopped);
   });
