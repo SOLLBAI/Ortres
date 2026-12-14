@@ -37,6 +37,17 @@ describe("pull requests route search", () => {
     expect(matchedSearch("/pull-requests?q=%224089%22")?.q).toBe("4089");
   });
 
+  it("keeps involvement=all so Clear filters can reach every pull request", () => {
+    expect(matchedSearch("/pull-requests?involvement=all")?.involvement).toBe("all");
+    expect(matchedSearch("/pull-requests?involvement=reviewing")?.involvement).toBe("reviewing");
+    expect(matchedSearch("/pull-requests?involvement=authored")?.involvement).toBe("authored");
+  });
+
+  it("defaults to every pull request, not only review-requested ones", () => {
+    expect(matchedSearch("/pull-requests")?.involvement).toBe("all");
+    expect(matchedSearch("/pull-requests?involvement=bogus")?.involvement).toBe("all");
+  });
+
   it("drops an author or labels the URL parser turned into a number", () => {
     expect(matchedSearch("/pull-requests?author=4089")?.author).toBeUndefined();
     expect(matchedSearch("/pull-requests?labels=4089")?.labels).toBeUndefined();

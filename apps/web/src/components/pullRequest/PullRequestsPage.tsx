@@ -56,6 +56,7 @@ import {
   largestPullRequestReadCount,
   repositoryAccessRequired,
   sameMergedPullRequestList,
+  scopedPullRequestListError,
 } from "./pullRequestList.logic";
 import {
   CLEARED_PULL_REQUEST_LIST_FILTERS,
@@ -857,6 +858,11 @@ export function PullRequestsPage() {
     scopedProjectId,
     scopedProject?.environmentId,
   );
+  const scopedListError = scopedPullRequestListError(
+    listErrors,
+    scopedProjectId,
+    scopedProject?.environmentId,
+  );
   const facets = collectPullRequestListFacets(
     [
       ...(facetQuery.data?.entries ?? []),
@@ -1454,6 +1460,16 @@ export function PullRequestsPage() {
         />
       ) : carriedToNothing ? (
         <PullRequestListGhost rows={7} />
+      ) : shownCount === 0 &&
+        scopedListError !== null &&
+        repositoryAccess === null &&
+        answered !== null &&
+        !listQuery.isPending ? (
+        <PullRequestsUnavailableState
+          error={`${scopedListError.projectTitle}: ${scopedListError.message}`}
+          refreshing={refreshing}
+          onRetry={() => void refreshFromHost()}
+        />
       ) : shownCount === 0 ? (
         <PullRequestListEmptyState
           hasProjects={!projectsKnown || projects.length > 0}

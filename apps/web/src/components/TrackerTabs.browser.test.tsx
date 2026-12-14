@@ -33,6 +33,6 @@ it("opens Pull requests with its remembered filters and ignores the active tab",
   expect(state.navigate).toHaveBeenCalledTimes(1);
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/pull-requests",
-    search: { involvement: "reviewing", state: "open" },
+    search: { involvement: "all", state: "open" },
   });
 });

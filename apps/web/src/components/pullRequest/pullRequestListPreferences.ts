@@ -39,7 +39,7 @@ export type PullRequestListPreferencePatch = {
 };
 
 const DEFAULT_PULL_REQUEST_LIST_PREFERENCES = {
-  involvement: "reviewing",
+  involvement: "all",
   state: "open",
 } as const satisfies PullRequestListPreferences;
 
