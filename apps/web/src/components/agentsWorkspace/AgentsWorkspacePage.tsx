@@ -32,6 +32,7 @@ import { cn } from "~/lib/utils";
 import { useProjects } from "~/state/entities";
 import { useEnvironmentProviders } from "~/state/environments";
 import { Button } from "../ui/button";
+import { Dialog, DialogPopup } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
@@ -1408,75 +1409,71 @@ function AgentsWorkspaceLayout({
           )}
         </main>
 
-        {overviewOpen && conversation !== null ? (
-          <>
-            <button
-              type="button"
-              aria-label={gt("Close overview")}
-              className="absolute inset-0 z-20 bg-foreground/20"
-              onClick={() => setOverviewOpen(false)}
+        <Dialog
+          open={overviewOpen && conversation !== null}
+          onOpenChange={(open) => {
+            if (!open) setOverviewOpen(false);
+          }}
+        >
+          <DialogPopup
+            showCloseButton={false}
+            className="h-[min(760px,100%)] max-w-xl overflow-hidden"
+          >
+            <TeamOverview
+              key={selectedKey}
+              group={isGroup ? activeGroup : null}
+              agent={isGroup ? null : agent}
+              members={overviewMembers}
+              leader={leader}
+              teams={state.groups}
+              edges={isDeleted ? state.edges : visibleState.edges}
+              tasks={conversationTasks}
+              events={conversationEvents}
+              environmentId={project.environmentId}
+              projectId={project.id}
+              providerOptions={providerOptions}
+              marketplaceItems={marketplace.items}
+              marketplaceError={marketplace.error}
+              marketplaceLoading={marketplace.loading}
+              onRetryMarketplace={marketplace.refresh}
+              inspectorTab={workspace.inspectorTab}
+              inspectorAgent={isGroup ? leader : agent}
+              tab={overviewTab}
+              onTabChange={setOverviewTab}
+              readOnly={readOnly}
+              onUndoDelete={
+                isDeleted && activeGroup !== null && !deletedExpired
+                  ? () => undoTeam(activeGroup.id)
+                  : undefined
+              }
+              onClose={() => setOverviewOpen(false)}
+              onSetInspectorTab={workspace.setInspectorTab}
+              onUpdateAgent={readOnly ? () => {} : (id, patch) => workspace.updateAgent(id, patch)}
+              onUpdateGroup={readOnly ? undefined : (id, patch) => workspace.updateGroup(id, patch)}
+              onAddMembers={isGroup && !readOnly ? () => setAddMembersOpen(true) : undefined}
+              onDesignWorkflow={isGroup && !readOnly ? openDesigner : undefined}
+              workflowLockReason={workflowLockReason}
+              onDissolveTeam={
+                isGroup && activeGroup !== null && !readOnly
+                  ? () => setDeleteTarget({ id: activeGroup.id, name: activeGroup.name })
+                  : undefined
+              }
+              onRemoveFromTeam={
+                isGroup && !readOnly ? (id) => workspace.removeAgentFromTeam(id) : undefined
+              }
+              providers={providers}
+              parentOptions={visibleState.agents.filter(
+                (candidate) => (candidate.groupId ?? null) === (isGroup ? activeGroup.id : null),
+              )}
+              detailsRequest={detailsRequest}
+              onDelete={(id) => {
+                if (readOnly) return;
+                const candidate = state.agents.find((member) => member.id === id);
+                if (candidate !== undefined) void deleteAgent(candidate);
+              }}
             />
-            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center p-2 sm:p-6 [&>*]:pointer-events-auto">
-              <TeamOverview
-                key={selectedKey}
-                group={isGroup ? activeGroup : null}
-                agent={isGroup ? null : agent}
-                members={overviewMembers}
-                leader={leader}
-                teams={state.groups}
-                edges={isDeleted ? state.edges : visibleState.edges}
-                tasks={conversationTasks}
-                events={conversationEvents}
-                environmentId={project.environmentId}
-                projectId={project.id}
-                providerOptions={providerOptions}
-                marketplaceItems={marketplace.items}
-                marketplaceError={marketplace.error}
-                marketplaceLoading={marketplace.loading}
-                onRetryMarketplace={marketplace.refresh}
-                inspectorTab={workspace.inspectorTab}
-                inspectorAgent={isGroup ? leader : agent}
-                tab={overviewTab}
-                onTabChange={setOverviewTab}
-                readOnly={readOnly}
-                onUndoDelete={
-                  isDeleted && activeGroup !== null && !deletedExpired
-                    ? () => undoTeam(activeGroup.id)
-                    : undefined
-                }
-                onClose={() => setOverviewOpen(false)}
-                onSetInspectorTab={workspace.setInspectorTab}
-                onUpdateAgent={
-                  readOnly ? () => {} : (id, patch) => workspace.updateAgent(id, patch)
-                }
-                onUpdateGroup={
-                  readOnly ? undefined : (id, patch) => workspace.updateGroup(id, patch)
-                }
-                onAddMembers={isGroup && !readOnly ? () => setAddMembersOpen(true) : undefined}
-                onDesignWorkflow={isGroup && !readOnly ? openDesigner : undefined}
-                workflowLockReason={workflowLockReason}
-                onDissolveTeam={
-                  isGroup && activeGroup !== null && !readOnly
-                    ? () => setDeleteTarget({ id: activeGroup.id, name: activeGroup.name })
-                    : undefined
-                }
-                onRemoveFromTeam={
-                  isGroup && !readOnly ? (id) => workspace.removeAgentFromTeam(id) : undefined
-                }
-                providers={providers}
-                parentOptions={visibleState.agents.filter(
-                  (candidate) => (candidate.groupId ?? null) === (isGroup ? activeGroup.id : null),
-                )}
-                detailsRequest={detailsRequest}
-                onDelete={(id) => {
-                  if (readOnly) return;
-                  const candidate = state.agents.find((member) => member.id === id);
-                  if (candidate !== undefined) void deleteAgent(candidate);
-                }}
-              />
-            </div>
-          </>
-        ) : null}
+          </DialogPopup>
+        </Dialog>
       </div>
       {activeGroup !== null && !readOnly ? (
         <>
