@@ -17,7 +17,9 @@
 >
 > The only network traffic is the traffic you create: your prompts and files to the model
 > providers you configure, T3 Connect tunnel traffic when you link environments, model-catalog /
-> model-price fetches, and app update checks. See [docs/user/network-calls.md](./docs/user/network-calls.md)
+> model-price fetches, and app update checks. T3 Connect and the app.t3.codes pairing page are
+> services run by T3 Tools, Inc., not by Ortres; they are used only when you link environments or
+> open a pairing link. See [docs/user/network-calls.md](./docs/user/network-calls.md)
 > for the complete list.
 
 **Ortres** is this fork's name for the app. It is a fork of
@@ -212,24 +214,25 @@ See [Local models](./docs/user/local-models.md) for setting up servers and provi
 
 ## Credits and license
 
-Upstream T3 Code is built by [T3 Tools](https://github.com/pingdotgg/t3code) and its contributors. This
-fork builds on their work and keeps their copyright notice. It is an independent fork, not
+Upstream T3 Code is built by [T3 Tools](https://github.com/pingdotgg/t3code) and its contributors.
+Ortres also includes changes from MiaAI-Lab's fork (see [MIA_CHANGELOG.md](./MIA_CHANGELOG.md)).
+This fork builds on their work and keeps their copyright notices. It is an independent fork, not
 affiliated with or endorsed by T3 Tools.
 
 Released under the [MIT License](./LICENSE), the same as upstream. Third-party notices are in
 [third-party-licenses](./third-party-licenses).
 
-## Trademarks and forks
+## Trademarks
 
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
+The MIT license applies **only to the source code**. It grants no rights to T3 Tools, Inc.'s
+trademarks or branding, including the **T3 Code** and **T3 Connect** names, the T3 wordmark, logos
+and application icons. Ortres uses its own name and icons. Where this page or the app names T3 Code,
+T3 Connect or app.t3.codes, it refers to upstream's project and services.
 
-If you fork, redistribute, or build on T3 Code's source code:
+Ortres is an unofficial fork. It is not affiliated with, endorsed by, or maintained by
+T3 Tools, Inc. See [TRADEMARK.md](./TRADEMARK.md) for upstream's trademark policy, which also
+applies to forks of Ortres.
 
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
-
-Ortres is an unofficial fork. It is not affiliated with or endorsed by T3 Tools, Inc.
+> [!NOTE]
+> Ortres is developed by two K23 students at
+> [Ho Chi Minh City University of Technology and Engineering](https://hcmute.edu.vn/en) (HCMUTE).

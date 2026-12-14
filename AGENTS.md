@@ -6,11 +6,11 @@ You can think of Ortres as an open source "bring-your-own-subscription" alternat
 
 ## What makes Ortres special?
 
-We have over 500,000 users who love Ortres. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
+Ortres is an unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code), not affiliated with or endorsed by T3 Tools, Inc. These are the things we never compromise on, most of them inherited from upstream.
 
 ### 1. Open at the core
 
-Ortres is truly open. We share our roadmap, we share how we think about things, and of course we share all our code. A large number of our users run forks (our MIT license covers source code only, not Ortres's trademarks or branding; see [TRADEMARK.md](TRADEMARK.md)). We work in the open, and should strive to stay that way.
+Ortres is truly open. We share our roadmap, we share how we think about things, and of course we share all our code. The MIT license covers source code only, not upstream's trademarks or branding; see [TRADEMARK.md](TRADEMARK.md). We work in the open, and should strive to stay that way.
 
 ### 2. Performance without compromise
 
@@ -18,21 +18,21 @@ Lots of apps have gotten bogged down with bad tech decisions and "slop". We have
 
 ### 3. Remote ready
 
-The architecture of Ortres's websocket layer (`t3`) enables a lot of awesome remote features. These have become core to the product. Whether users are connecting directly over their local network, using Tailscale, or leaning in fully with T3 Connect (our tunnel solution, also in this repo), we need to make sure new features are properly supported.
+The architecture of Ortres's websocket layer (`t3`) enables a lot of awesome remote features. These have become core to the product. Whether users are connecting directly over their local network, using Tailscale, or leaning in fully with T3 Connect (upstream's tunnel service, run by T3 Tools; its relay code is in this repo), we need to make sure new features are properly supported.
 
 ### 4. Multi-surface
 
 Ortres has 3 key app surfaces: **web**, **desktop**, and **mobile**.
 
-**Web** is kind of two surfaces, as we have the public facing "app.t3.codes" as well as locally hosting the web app through the `t3` command. Both need to be supported by all new features where reasonable.
+**Web** is kind of two surfaces, as there is upstream's hosted "app.t3.codes" as well as locally hosting the web app through the `t3` command. Both need to be supported by all new features where reasonable.
 
 **Desktop** is the main surface most users install first. It's a full Electron app that bundles the server runner as well. The desktop app can also be used as the host server, allowing remote connections from app.t3.codes or the mobile app.
 
-**Mobile** is a React Native app for both iOS and Android, available on the App Store and Google Play. The mobile app allows for connecting to any Ortres server to control work remotely.
+**Mobile** is a React Native app for both iOS and Android. Ortres does not publish it to the stores; the official T3 Code app from the stores connects to Ortres servers. The mobile app allows for connecting to any Ortres server to control work remotely.
 
-## A note from Theo
+## Design principles
 
-I like ambitious ideas, simple systems, and software that feels obvious. Do not preserve complexity just because it already exists. Do not introduce machinery because it looks architecturally impressive. Understand the real constraint, then fight for the smallest model that makes the correct behavior unsurprising.
+These come from upstream T3 Code's guidance, and we keep them. Prefer ambitious ideas, simple systems, and software that feels obvious. Do not preserve complexity just because it already exists. Do not introduce machinery because it looks architecturally impressive. Understand the real constraint, then fight for the smallest model that makes the correct behavior unsurprising.
 
 Channel both "measure twice, cut once" and "yagni". Fight scope creep. Try to honor the dev's intent in both a minimal and realistic fashion.
 
@@ -42,7 +42,7 @@ Of note: Most Ortres contributions will come from Ortres itself, often controlle
 
 ## Terminology
 
-- **you** = the agent reading this file. **we / us / maintainers** = Theo, Julius, and the people building Ortres. **user** = person driving coding agents in Ortres. **agent** = coding agent running inside Ortres.
+- **you** = the agent reading this file. **we / us / maintainers** = the people building Ortres. **user** = person driving coding agents in Ortres. **agent** = coding agent running inside Ortres.
 - Domain terms (environment, project, thread, turn, provider, checkpoint, etc.): [00_glossary.md](docs/internals/00_glossary.md).
 
 ## The three ways to hurt yourself
