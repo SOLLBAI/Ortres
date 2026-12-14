@@ -483,7 +483,7 @@ export function AgentsConversationList({
         )}
       </div>
       {deletedRows.length === 0 ? null : (
-        // Pinned under the list, folded by default: deleted teams wait here until they purge.
+        // Pinned under the list, folded by default: deleted teams and agents wait here until they purge.
         <div className="shrink-0 border-t border-border p-1.5">
           <button
             type="button"
@@ -511,6 +511,9 @@ export function AgentsConversationList({
                     <button
                       type="button"
                       className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      // A deleted team still opens read-only; a deleted agent has nothing left
+                      // to open until it is restored.
+                      disabled={row.kind !== "group"}
                       onClick={() => onSelect(row)}
                     >
                       <AgentAvatar

@@ -2116,6 +2116,19 @@ export function settleGroupRequest(
             candidate.id !== request.agentId &&
             candidate.groupId === request.groupId,
         );
+  // Stop all stops the whole team, so the manager hears of every member it stopped, even one
+  // another member asked: its next turn must know who is stopped and not count on them.
+  const managerId = group?.deputyId ?? null;
+  const teamStopped = request.teamStop === true || request.interrupted?.teamStop === true;
+  const managerAlsoTold =
+    stoppedByUser &&
+    !cancelled &&
+    teamStopped &&
+    managerId !== null &&
+    managerId !== request.agentId &&
+    managerId !== toldOfStop?.id
+      ? managerId
+      : null;
   const stopNote: ReadonlyArray<WorkspaceMessage> =
     !stoppedByUser || cancelled
       ? []
@@ -2276,6 +2289,18 @@ export function settleGroupRequest(
           pendingReplies: [
             ...(candidate.pendingReplies ?? []),
             { fromName: replier?.name ?? "", text: input.text },
+          ],
+        };
+      }
+      if (candidate.id === managerAlsoTold) {
+        return {
+          ...candidate,
+          pendingReplies: [
+            ...(candidate.pendingReplies ?? []),
+            {
+              fromName: replier?.name ?? "",
+              text: stoppedReplyText(input.workSoFar ?? input.text),
+            },
           ],
         };
       }

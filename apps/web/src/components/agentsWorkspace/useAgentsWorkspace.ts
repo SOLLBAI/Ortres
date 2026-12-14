@@ -45,7 +45,7 @@ import {
   type WorkspaceMessage,
   type WorkspaceViewport,
 } from "./types";
-import { enforceTeamManagers } from "./teamManager";
+import { enforceTeamManagers, swapManagerPlaces, teamManagerId } from "./teamManager";
 import { resolveExecutionMode, runtimeModeForExecutionMode } from "./executionMode";
 import { agentEffortSelection } from "./agentEffort";
 import {
@@ -1934,13 +1934,19 @@ export function useAgentsWorkspace(input: {
 
   const updateGroup = useCallback(
     (id: string, patch: Partial<WorkspaceGroup>) => {
-      writeState.current((current) =>
-        enforceTeamManagers({
+      writeState.current((current) => {
+        const before = teamManagerId(current.groups.find((group) => group.id === id));
+        const next = enforceTeamManagers({
           ...current,
           groups: current.groups.map((group) => (group.id === id ? { ...group, ...patch } : group)),
           updatedAt: nowIso(),
-        }),
-      );
+        });
+        const after = teamManagerId(next.groups.find((group) => group.id === id));
+        // A new manager takes the old one's place in the workflow, and the old one takes its.
+        return before === null || after === null || before === after
+          ? next
+          : swapManagerPlaces(next, id, before, after);
+      });
       // Every caller that can change the delay goes through here, so waiting messages are
       // re-timed in one place rather than at each control.
       if (patch.replyDelaySeconds !== undefined) {

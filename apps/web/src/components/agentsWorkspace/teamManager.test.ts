@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { enforceTeamManagers, normalizeTeamManagers } from "./teamManager";
+import { enforceTeamManagers, normalizeTeamManagers, swapManagerPlaces } from "./teamManager";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
 
 const group = (overrides: Partial<WorkspaceGroup> = {}): WorkspaceGroup => ({
@@ -84,5 +84,61 @@ describe("enforceTeamManagers", () => {
     const next = enforceTeamManagers(current);
     expect(next).not.toBe(current);
     expect(next.groups[0]?.deputyId).toBe("b");
+  });
+});
+
+describe("swapManagerPlaces", () => {
+  const placed = (id: string, parentId: string | null, x: number, y: number, groupId = "team") =>
+    ({ id, groupId, parentId, name: id, x, y }) as unknown as WorkspaceAgent;
+  const edge = (id: string, source: string, target: string) => ({
+    id,
+    source,
+    target,
+    kind: "delegation" as const,
+    condition: "always" as const,
+  });
+  // b manages; a and c report to it; c also hands to a.
+  const workspace = (): AgentsWorkspaceState => ({
+    version: 1,
+    projectId: "project",
+    agents: [
+      placed("b", null, 0, 0),
+      placed("a", "b", -100, 100),
+      placed("c", "b", 100, 100),
+      placed("other", "b", 9, 9, "elsewhere"),
+    ],
+    groups: [group({ leaderId: "a", deputyId: "a" })],
+    edges: [edge("e1", "b", "a"), edge("e2", "b", "c"), edge("e3", "c", "a"), edge("x", "o", "p")],
+    tasks: [],
+    messages: {},
+    events: [],
+    viewport: { x: 0, y: 0, zoom: 1 },
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const byId = (state: AgentsWorkspaceState, id: string) =>
+    state.agents.find((agent) => agent.id === id)!;
+
+  it("puts the new manager where the old one stood, and the old one in its place", () => {
+    const next = swapManagerPlaces(workspace(), "team", "b", "a");
+    expect(byId(next, "a")).toMatchObject({ x: 0, y: 0, parentId: null });
+    expect(byId(next, "b")).toMatchObject({ x: -100, y: 100, parentId: "a" });
+    expect(byId(next, "c").parentId).toBe("a");
+  });
+
+  it("redraws the links around the new manager", () => {
+    const next = swapManagerPlaces(workspace(), "team", "b", "a");
+    expect(next.edges.map((link) => [link.id, link.source, link.target])).toEqual([
+      ["e1", "a", "b"],
+      ["e2", "a", "c"],
+      ["e3", "c", "b"],
+      ["x", "o", "p"],
+    ]);
+  });
+
+  it("leaves other teams and an unchanged manager alone", () => {
+    const current = workspace();
+    expect(swapManagerPlaces(current, "team", "b", "b")).toBe(current);
+    expect(byId(swapManagerPlaces(current, "team", "b", "a"), "other").parentId).toBe("b");
+    expect(swapManagerPlaces(current, "team", "b", "missing")).toBe(current);
   });
 });

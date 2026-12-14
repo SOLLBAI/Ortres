@@ -336,6 +336,8 @@ export interface WorkspaceGroupRequest {
     readonly worktree?: { readonly path: string; readonly branch: string | null };
     /** The user stopped it and its asker (or the manager) was told then, not only on Dismiss. */
     readonly toldManager?: boolean;
+    /** Held by Stop all, so the manager hears of it when it ends, even if another member asked. */
+    readonly teamStop?: boolean;
   };
 }
 
