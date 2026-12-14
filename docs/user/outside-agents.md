@@ -17,7 +17,7 @@ the same connection, turn on **Linked environments** in Labs and
 [link them](./remote-access.md#link-another-environment).
 
 When the app opens the sign-in page, choose what it may do and approve with your
-T3 Connect account. On an older environment, the wizard asks for the level and
+Ortres Connect account. On an older environment, the wizard asks for the level and
 gives you a code to paste instead. A code works once, for 5 minutes, and
 approves only that level.
 
@@ -35,7 +35,7 @@ example:
 https://<environment-address>/mcp
 ```
 
-When T3 Connect serves the environment, the copied URL is its T3 Connect
+When Ortres Connect serves the environment, the copied URL is its Ortres Connect
 address, which agents can reach from anywhere. Otherwise it uses the route this
 device is connected over, so an agent on the same device can reach it.
 
@@ -47,14 +47,14 @@ device is connected over, so an agent on the same device can reach it.
   `http://100.x.y.z:3773`, lets an agent find the environment but not finish
   signing in.
 - **A hosted agent**, such as ChatGPT or a bot running in the cloud, must reach
-  the environment from the internet. Use the T3 Connect address. A Tailscale
+  the environment from the internet. Use the Ortres Connect address. A Tailscale
   address only works from your own tailnet.
 
 ## Approve a sign-in
 
 The first time an agent connects, it opens a sign-in page. When the agent
-reaches the environment through T3 Connect, the page opens on the Ortres web
-app: sign in with the T3 Connect account the environment is linked to and
+reaches the environment through Ortres Connect, the page opens on the Ortres web
+app: sign in with the Ortres Connect account the environment is linked to and
 approve there, without a code. Otherwise the page opens on the environment.
 Either page names the agent and where its access goes:
 
@@ -86,7 +86,7 @@ policy. Approving without a code starts at **Read only**:
 
 ## What outside agents can call
 
-Some tools only work for an agent running inside a T3 thread, because they act
+Some tools only work for an agent running inside an Ortres thread, because they act
 as that thread: subagents, secret requests, rendered HTML, the browser preview,
 devices, and worktree handoff. They still appear in an outside agent's tool
 list, but calling one returns an error saying it needs an agent running inside

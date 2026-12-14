@@ -111,7 +111,7 @@ const WHOLE_TEXT_NAMES = new Set([
 const PROPER_NOUNS = [
   "Ortres",
   "Ortres",
-  "T3 Connect",
+  "Ortres Connect",
   "T3 Chat",
   "GitHub",
   "GitLab",

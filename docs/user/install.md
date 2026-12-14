@@ -179,7 +179,7 @@ Install Ortres from the
 [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or
 [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code).
 The phone connects to a server on another machine. Follow
-[remote access](./remote-access.md) to link it through T3 Connect or a pairing URL.
+[remote access](./remote-access.md) to link it through Ortres Connect or a pairing URL.
 
 Store links and QR codes are also available in **Settings → About → Mobile app**
 on web and desktop. The store apps work with both stable and Nightly servers. Test builds are optional:
@@ -260,14 +260,14 @@ For provider-specific setup and accounts, see [Local models](./local-models.md),
 ### Provider check timeouts
 
 If a provider works in its CLI but Ortres reports a timeout while checking it,
-allow more time in the T3 server's environment. For example, give Codex and
+allow more time in the Ortres server's environment. For example, give Codex and
 Claude readiness checks 60 seconds:
 
 ```bash
 ORTRES_CODEX_PROBE_TIMEOUT_MS=60000 ORTRES_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serve
 ```
 
-For a remote environment, set these on the machine running the T3 server.
+For a remote environment, set these on the machine running the Ortres server.
 Keep them in your launcher or service configuration to retain them across
 updates, then restart the server. For systemd, add
 `Environment=ORTRES_CODEX_PROBE_TIMEOUT_MS=60000` under `[Service]` in a service

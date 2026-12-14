@@ -1093,7 +1093,7 @@ export const WSL_RUNTIME_EXTRA_RESOURCES = [
   WSL_RUNTIME_ARCHIVE_EXTRA_RESOURCE,
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
 ] as const;
-// Fork: server archives for SSH hosts, built by scripts/mia-build-remote-runtime.sh.
+// Fork: server archives for SSH hosts, built by scripts/build-remote-runtime.sh.
 const REMOTE_RUNTIME_SOURCE_DIR = "release/remote-runtime";
 const REMOTE_RUNTIME_EXTRA_RESOURCE = {
   from: "apps/desktop/prod-resources/remote-runtime",
@@ -2965,7 +2965,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "T3 Tools <hello@t3.codes>",
+      maintainer: "Ortres contributors <ortres@users.noreply.github.com>",
       protocols: [
         {
           name: "Ortres",
@@ -3996,7 +3996,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     description:
       "Ortres is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
     license: "MIT",
-    homepage: "https://t3.codes",
+    homepage: "https://github.com/SOLLBAI/Ortres",
     author: "T3 Tools",
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(

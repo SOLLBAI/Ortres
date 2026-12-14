@@ -1,4 +1,4 @@
-// A second T3 server for scenarios that need another machine: its own T3 home, the replay
+// A second Ortres server for scenarios that need another machine: its own T3 home, the replay
 // agent, and a pairing token for Settings > Connections > Add environment.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@ortres/shared/HostProcess";
