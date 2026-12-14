@@ -89,13 +89,13 @@ it("lets the team choose how a stopped member is got going again", async () => {
   expect(onChange).toHaveBeenLastCalledWith({ backupModels: [] });
 });
 
-it("turns member worktrees off and on", async () => {
+it("leaves member worktrees off until turned on", async () => {
   const onChange = vi.fn();
   await using _screen = await render(
     <ManagerSettingsPanel value={MANAGER_DEFAULTS} onChange={onChange} providers={[]} />,
   );
   const toggle = page.getByRole("switch", { name: /Each member works in its own git worktree/ });
-  await expect.element(toggle).toBeChecked();
+  await expect.element(toggle).not.toBeChecked();
   await userEvent.click(toggle);
-  expect(onChange).toHaveBeenLastCalledWith({ memberWorktrees: false });
+  expect(onChange).toHaveBeenLastCalledWith({ memberWorktrees: true });
 });

@@ -42,7 +42,7 @@ function managerSummary(manager: ManagerSettings, gt: ReturnType<typeof useGT>) 
   return gt("{policy} · up to {count} rounds · {worktrees}", {
     policy,
     count: manager.handoffLimit,
-    worktrees: manager.memberWorktrees ? gt("own git worktrees") : gt("shared working tree"),
+    worktrees: manager.memberWorktrees ? gt("own git worktrees") : gt("worktrees when needed"),
   });
 }
 

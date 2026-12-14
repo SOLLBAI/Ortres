@@ -8651,6 +8651,105 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("refuses to delete a worktree a program is using on Windows, leaving it whole", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const pathService = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "held");
+        yield* (yield* GitVcsDriver.GitVcsDriver).createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/held",
+        });
+        const busy = (method: string, target: string) =>
+          Effect.fail(
+            PlatformError.systemError({
+              _tag: "Busy",
+              module: "FileSystem",
+              method,
+              pathOrDescriptor: target,
+            }),
+          );
+        // Windows will not move a folder a program uses, and deleting one stops at the held file.
+        const holding = FileSystem.FileSystem.of({
+          ...fileSystem,
+          rename: (from, to) =>
+            from === worktreePath ? busy("rename", from) : fileSystem.rename(from, to),
+          remove: (target, options) =>
+            target === worktreePath
+              ? fileSystem
+                  .remove(pathService.join(worktreePath, "README.md"))
+                  .pipe(Effect.andThen(busy("remove", target)))
+              : fileSystem.remove(target, options),
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(FileSystem.FileSystem, holding),
+          Effect.provide(layerServerConfig),
+        );
+
+        const result = yield* Effect.result(
+          driver
+            .removeWorktree({ cwd, path: worktreePath })
+            .pipe(Effect.provideService(HostProcess.Platform, "win32")),
+        );
+
+        assert.isTrue(Result.isFailure(result));
+        assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        assert.deepEqual(NodeFS.readdirSync(pathService.dirname(worktreePath)), ["held"]);
+      }),
+    );
+
+    it.effect("clears a worktree's path on Windows even when its moved folder stays", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const pathService = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const parent = yield* makeTmpDir("git-worktrees-");
+        const worktreePath = pathService.join(parent, "stuck");
+        yield* (yield* GitVcsDriver.GitVcsDriver).createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/stuck",
+        });
+        const stuck = FileSystem.FileSystem.of({
+          ...fileSystem,
+          remove: (target, options) =>
+            target.startsWith(`${worktreePath}.trash-`)
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "remove",
+                    pathOrDescriptor: target,
+                  }),
+                )
+              : fileSystem.remove(target, options),
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(FileSystem.FileSystem, stuck),
+          Effect.provide(layerServerConfig),
+        );
+
+        const result = yield* Effect.result(
+          driver
+            .removeWorktree({ cwd, path: worktreePath })
+            .pipe(Effect.provideService(HostProcess.Platform, "win32")),
+        );
+
+        // The failure names the leftover, and Git no longer holds the branch or the path.
+        const [leftover = ""] = NodeFS.readdirSync(parent);
+        assert.match(leftover, /^stuck\.trash-/);
+        assert.include(Result.isFailure(result) ? result.failure.detail : "", leftover);
+        assert.notInclude(yield* git(cwd, ["worktree", "list", "--porcelain"]), "stuck");
+        yield* git(cwd, ["worktree", "add", worktreePath, "feature/stuck"]);
+      }),
+    );
+
     it.effect("prunes stale registrations when removing an already-gone worktree", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

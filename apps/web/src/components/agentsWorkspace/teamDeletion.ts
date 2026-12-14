@@ -4,7 +4,6 @@ import type {
   WorkspaceGroup,
   WorkspaceMessage,
 } from "./types";
-import { managerSettings } from "./managerPackage";
 import { nextRestoredName, normalizedName } from "./nameUniqueness";
 import { addTombstones } from "./teamWorkspaceSync";
 
@@ -149,9 +148,10 @@ export function purgedSessionThreadIds(
 }
 
 /**
- * The members whose worktrees the next purge should remove: expired teams that give members their
- * own worktrees, minus the manager and deputy (their work belongs to the team's branch). Read
- * before the purge, which drops the agents that name the sessions.
+ * The members whose worktrees the next purge should remove: those of expired teams, minus the
+ * manager and deputy (their work belongs to the team's branch). Members in the project folder
+ * have none; the removal skips it. Read before the purge, which drops the agents that name the
+ * sessions.
  */
 export function purgedMemberSessions(
   state: AgentsWorkspaceState,
@@ -170,7 +170,7 @@ export function purgedMemberSessions(
     const threadId = agent.threadId;
     if (groupId === null || threadId === undefined || !expired.has(groupId)) return [];
     const group = groups.get(groupId);
-    if (group === undefined || !managerSettings(group).memberWorktrees) return [];
+    if (group === undefined) return [];
     if (agent.id === group.leaderId || agent.id === group.deputyId) return [];
     return [{ agentId: agent.id, agentName: agent.name, threadId, groupId }];
   });

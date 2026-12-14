@@ -27,6 +27,7 @@ export type QueueOp =
       readonly after?: ReadonlyArray<string>;
       readonly urgent?: boolean;
       readonly review?: boolean;
+      readonly worktree?: boolean;
     }
   | {
       readonly kind: "edit";
@@ -112,6 +113,7 @@ export function runQueueOps(view: SessionTurnView, runId: string): ReadonlyArray
               after: names(entry.after),
               urgent: flag(entry.urgent),
               review: flag(entry.review),
+              worktree: flag(entry.worktree),
             }),
           },
         ];
@@ -319,6 +321,7 @@ export function applyQueueOps(
         assignedBy: input.managerId,
         depth: input.depth,
         ...(input.parentTaskId === undefined ? {} : { parentTaskId: input.parentTaskId }),
+        ...(op.worktree === undefined ? {} : { worktree: op.worktree }),
         queue: {
           groupId: input.groupId,
           key: op.key,

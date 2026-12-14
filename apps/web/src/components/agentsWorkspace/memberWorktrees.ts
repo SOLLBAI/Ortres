@@ -1,15 +1,20 @@
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroupRequest } from "./types";
+import type {
+  AgentsWorkspaceState,
+  WorkspaceAgent,
+  WorkspaceGroup,
+  WorkspaceGroupRequest,
+  WorkspaceTask,
+} from "./types";
 import { managerSettings } from "./managerPackage";
 
-function samePath(left: string, right: string): boolean {
+export function samePath(left: string, right: string): boolean {
   const normalize = (path: string) => path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
   return normalize(left) === normalize(right);
 }
 
 /**
- * Whether a path is a member's own worktree the app may remove: a member (not the manager, whose
- * branch the final report merges into) of a team whose members work in their own worktrees, in a
- * worktree other than the project folder itself.
+ * Whether a path is a member's own worktree the app may remove: a member's (not the manager's,
+ * whose branch the final report merges into), in a worktree other than the project folder itself.
  */
 export function removableMemberWorktreePath(
   state: Pick<AgentsWorkspaceState, "groups">,
@@ -22,9 +27,50 @@ export function removableMemberWorktreePath(
     return false;
   }
   const group = state.groups.find((candidate) => candidate.id === groupId);
-  if (group === undefined || !managerSettings(group).memberWorktrees) return false;
+  if (group === undefined) return false;
   if (agentId === group.leaderId || agentId === group.deputyId) return false;
   return !samePath(worktreePath, projectRoot);
+}
+
+/**
+ * Whether a team agent's task runs in a git worktree of its own. The manager follows the team's
+ * setting. For a member the manager's choice for the task wins; otherwise the setting decides,
+ * and with it off a member shares the project folder unless someone else may be changing files
+ * there at the same time.
+ */
+export function needsOwnWorktree(
+  state: Pick<AgentsWorkspaceState, "groups" | "groupRequests" | "tasks">,
+  group: WorkspaceGroup,
+  agentId: string,
+  task: Pick<WorkspaceTask, "worktree"> | undefined,
+): boolean {
+  const ownSetting = managerSettings(group).memberWorktrees;
+  if (agentId === group.leaderId || agentId === group.deputyId) return ownSetting;
+  if (task?.worktree !== undefined) return task.worktree;
+  if (ownSetting) return true;
+  return (state.groupRequests ?? []).some(
+    (request) =>
+      request.status === "running" &&
+      request.agentId !== agentId &&
+      mayChangeProjectFolder(state, request),
+  );
+}
+
+/**
+ * A running request that may be changing files in the project folder: a member's (managers hand
+ * work out instead of doing it in the same turn) whose task the manager did not place itself, in
+ * a team whose members share the project folder.
+ */
+function mayChangeProjectFolder(
+  state: Pick<AgentsWorkspaceState, "groups" | "tasks">,
+  request: Pick<WorkspaceGroupRequest, "groupId" | "agentId" | "handoffTaskId">,
+): boolean {
+  const group = state.groups.find((candidate) => candidate.id === request.groupId);
+  if (group === undefined) return false;
+  if (request.agentId === group.leaderId || request.agentId === group.deputyId) return false;
+  const task = state.tasks.find((candidate) => candidate.id === request.handoffTaskId);
+  if (task?.worktree !== undefined) return false;
+  return !managerSettings(group).memberWorktrees;
 }
 
 export function releasableMemberWorktree(
@@ -92,6 +138,18 @@ export function withKeptWorktree(
       return kept === null ? rest : { ...rest, keptWorktree: kept };
     }),
   };
+}
+
+/**
+ * Forgets a kept worktree that no longer exists (storage cleanup removes an idle one with nothing
+ * new), so the member's next turn gets a fresh one from the project folder. Restoring the old one
+ * would bring back the last task's branch.
+ */
+export function withKeptWorktreeGone(
+  state: AgentsWorkspaceState,
+  agentId: string,
+): AgentsWorkspaceState {
+  return withWorktreeRemoved(withKeptWorktree(state, agentId, null), agentId, true);
 }
 
 /**
