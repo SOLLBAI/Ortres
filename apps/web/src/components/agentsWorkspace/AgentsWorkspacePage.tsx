@@ -425,6 +425,9 @@ function AgentsWorkspaceLayout({
         status: candidate.status,
         favorite: candidate.favorite ?? false,
         groupId: candidate.groupId,
+        sessions: teamSessions([candidate], visibleState.tasks, (member) =>
+          modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
+        ),
       }));
     return [...groupRows, ...agentRows];
   }, [

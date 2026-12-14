@@ -461,3 +461,39 @@ it("opens a member session's menu from the team box", async () => {
   await userEvent.click(page.getByRole("menuitem", { name: /Edit agent/ }));
   expect(onEditAgent).toHaveBeenCalledWith("agent-a");
 });
+
+it("folds a lone agent's session under its row and opens its menu from the ⋯ button", async () => {
+  using _menus = dismissMenus();
+  const onOpenSession = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[
+        agentRow({
+          key: "agent:fox",
+          id: "fox",
+          name: "Fox Agent",
+          sessions: [session({ agentId: "fox", name: "Fox Agent", threadId: "thread-fox" })],
+        }),
+      ]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={onOpenSession}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      onEditAgent={() => {}}
+      onRemoveFromTeam={() => {}}
+    />,
+  );
+
+  expect(screen.container.textContent).not.toContain("API login");
+  await userEvent.click(screen.getByRole("button", { name: "Show Fox Agent's sessions" }));
+  expect(screen.container.textContent).toContain("API login");
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for Fox Agent's session" }));
+  await expect.element(page.getByRole("menuitem", { name: /Edit agent/ })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: /Remove from team/ }).query()).toBeNull();
+  await userEvent.click(page.getByRole("menuitem", { name: /View session/ }));
+  expect(onOpenSession).toHaveBeenCalledWith("fox");
+});
