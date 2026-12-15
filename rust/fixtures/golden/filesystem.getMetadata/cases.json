@@ -1,0 +1,66 @@
+[
+  {
+    "name": "batch",
+    "method": "filesystem.getMetadata",
+    "payload": {
+      "paths": [
+        "<ROOT>/notes.txt",
+        "<ROOT>/empty-noext",
+        "<ROOT>/image",
+        "<ROOT>/doc",
+        "<ROOT>/tool",
+        "<ROOT>/run",
+        "<ROOT>/hello",
+        "<ROOT>/.bashrc",
+        "<ROOT>/dotted.",
+        "<ROOT>/photo.png",
+        "<ROOT>/dir",
+        "<ROOT>/dir/",
+        "<ROOT>/dir/inner.txt",
+        "<ROOT>/dir.d/Makefile",
+        "<ROOT>/big",
+        "<ROOT>/empty-dir",
+        "<ROOT>/missing",
+        "<ROOT>/dir/../image",
+        "<ROOT>/image",
+        "<ROOT_GITBASH>/image",
+        "<ROOT_BACKSLASH>\\doc",
+        "relative/path",
+        "~",
+        "~/ortres-golden-no-such-file-7f3a",
+        "\\\\no-such-host.invalid\\share\\x",
+        "//no-such-host.invalid/share/x",
+        "<BASE>/userdata",
+        "<BASE>/userdata/statev2.sqlite",
+        "<BASE>/userdata/secrets",
+        "<BASE>/userdata/secrets/x"
+      ]
+    }
+  },
+  {
+    "name": "single-dir",
+    "method": "filesystem.getMetadata",
+    "payload": {
+      "paths": ["<ROOT>/dir"]
+    }
+  },
+  {
+    "name": "windows-names",
+    "method": "filesystem.getMetadata",
+    "payload": {
+      "paths": [
+        "<ROOT>/notes.txt.",
+        "<ROOT>/dir./inner.txt",
+        "<ROOT>/NOTES.TXT",
+        "<ROOT>//dir//inner.txt",
+        "<ROOT>/dir/./inner.txt",
+        "<ROOT>/./big",
+        "<ROOT>/image/",
+        "/c",
+        "<BASE>/userdata/STATEV2.sqlite",
+        "<BASE>/userdata/statev2.sqlite-wal",
+        "<BASE>/USERDATA/secrets"
+      ]
+    }
+  }
+]
