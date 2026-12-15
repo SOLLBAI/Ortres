@@ -1,0 +1,15 @@
+[package]
+name = "ortres-db"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rusqlite = { version = "0.44", features = ["bundled"] }
+thiserror = "2.0"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
