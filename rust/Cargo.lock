@@ -218,6 +218,13 @@ name = "ortres-orchestration"
 version = "0.1.0"
 
 [[package]]
+name = "ortres-paths"
+version = "0.1.0"
+dependencies = [
+ "pretty_assertions",
+]
+
+[[package]]
 name = "ortres-protocol"
 version = "0.1.0"
 dependencies = [
