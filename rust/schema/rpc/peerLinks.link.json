@@ -1,0 +1,207 @@
+{
+  "method": "peerLinks.link",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        },
+        "alternateUrls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pairingCode": {
+          "type": "string"
+        },
+        "access": {
+          "type": "string",
+          "enum": [
+            "read-only",
+            "approval-required",
+            "auto-accept-edits",
+            "auto",
+            "full-access"
+          ]
+        },
+        "expectedEnvironmentId": {
+          "type": "string"
+        },
+        "expectedLabel": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "pairingCode",
+        "access"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "environmentId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "urls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "access": {
+          "type": "string",
+          "enum": [
+            "read-only",
+            "approval-required",
+            "auto-accept-edits",
+            "auto",
+            "full-access"
+          ]
+        },
+        "linkedAt": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "lastReachedAt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastError": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "environmentId",
+        "label",
+        "urls",
+        "access",
+        "linkedAt",
+        "expiresAt",
+        "lastReachedAt",
+        "lastError"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "PeerLinkError"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "unreachable",
+                "not_a_t3_environment",
+                "incompatible",
+                "self",
+                "pairing_rejected",
+                "expired",
+                "unknown_link",
+                "storage",
+                "disabled"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "answeredAs": {
+              "type": "string"
+            },
+            "cause": {}
+          },
+          "required": [
+            "_tag",
+            "reason",
+            "message"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}

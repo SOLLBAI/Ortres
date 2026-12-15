@@ -1,0 +1,338 @@
+{
+  "method": "server.searchAcpRegistry",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 1024
+              },
+              "authors": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 256
+                },
+                "maxItems": 16
+              },
+              "license": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "website": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "repository": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "icon": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "distribution": {
+                "type": "string",
+                "enum": [
+                  "binary",
+                  "npx",
+                  "uvx"
+                ]
+              },
+              "integrity": {
+                "type": "string",
+                "enum": [
+                  "sha256",
+                  "registry"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "version",
+              "description",
+              "authors",
+              "license",
+              "website",
+              "repository",
+              "icon",
+              "distribution",
+              "integrity"
+            ],
+            "additionalProperties": true
+          },
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "agents"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "AcpRegistryOperationError"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "agent_not_configured",
+                "agent_not_found",
+                "archive_invalid",
+                "authentication_failed",
+                "checksum_mismatch",
+                "download_failed",
+                "install_failed",
+                "instance_not_found",
+                "logout_unsupported",
+                "logout_failed",
+                "probe_failed",
+                "project_not_found",
+                "registry_unavailable",
+                "runner_unavailable",
+                "session_import_failed",
+                "session_delete_unsupported",
+                "session_delete_failed",
+                "session_list_unsupported",
+                "session_resume_unsupported",
+                "providers_unsupported",
+                "providers_list_failed",
+                "provider_configuration_failed",
+                "unsupported_distribution",
+                "unsupported_platform"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "authMethods": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 1024
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "agent",
+                      "env_var",
+                      "terminal"
+                    ]
+                  },
+                  "command": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "envVarNames": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 16
+                  },
+                  "link": {
+                    "type": "string",
+                    "maxLength": 2048
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "description",
+                  "type"
+                ],
+                "additionalProperties": true
+              },
+              "maxItems": 32
+            },
+            "authAction": {
+              "type": "object",
+              "properties": {
+                "elicitationId": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 1024
+                },
+                "createdAt": {
+                  "type": "string",
+                  "maxLength": 128
+                },
+                "expiresAt": {
+                  "type": "string",
+                  "maxLength": 128
+                }
+              },
+              "required": [
+                "elicitationId",
+                "url",
+                "message"
+              ],
+              "additionalProperties": true
+            },
+            "cause": {}
+          },
+          "required": [
+            "_tag",
+            "reason",
+            "message"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}

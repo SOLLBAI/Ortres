@@ -1,0 +1,376 @@
+{
+  "method": "terminal.write",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "terminalId": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "reply": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "threadId",
+        "terminalId",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "null"
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalCwdNotFoundError"
+              ]
+            },
+            "cwd": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "cwd"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalCwdNotDirectoryError"
+              ]
+            },
+            "cwd": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "cwd"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalCwdStatError"
+              ]
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "cause": {}
+          },
+          "required": [
+            "_tag",
+            "cwd",
+            "cause"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalHistoryError"
+              ]
+            },
+            "operation": {
+              "type": "string",
+              "enum": [
+                "read",
+                "truncate",
+                "migrate"
+              ]
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "terminalId": {
+              "type": "string"
+            },
+            "cause": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "operation",
+            "threadId",
+            "terminalId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalSessionLookupError"
+              ]
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "terminalId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "threadId",
+            "terminalId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalProviderInstanceNotFoundError"
+              ]
+            },
+            "providerInstanceId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "providerInstanceId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalProviderEnvironmentError"
+              ]
+            },
+            "providerInstanceId": {
+              "type": "string"
+            },
+            "cause": {}
+          },
+          "required": [
+            "_tag",
+            "providerInstanceId",
+            "cause"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalNotRunningError"
+              ]
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "terminalId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "threadId",
+            "terminalId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalWriteError"
+              ]
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "terminalId": {
+              "type": "string"
+            },
+            "terminalPid": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "cause": {}
+          },
+          "required": [
+            "_tag",
+            "threadId",
+            "terminalId",
+            "terminalPid",
+            "cause"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "TerminalResizeError"
+              ]
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "terminalId": {
+              "type": "string"
+            },
+            "terminalPid": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "cols": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "rows": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            },
+            "cause": {}
+          },
+          "required": [
+            "_tag",
+            "threadId",
+            "terminalId",
+            "terminalPid",
+            "cols",
+            "rows",
+            "cause"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}

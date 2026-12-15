@@ -1,0 +1,986 @@
+{
+  "method": "subscribeServerLifecycle",
+  "stream": true,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "enum": [
+                1
+              ]
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "welcome"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "environment": {
+                  "type": "object",
+                  "properties": {
+                    "environmentId": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "platform": {
+                      "type": "object",
+                      "properties": {
+                        "os": {
+                          "type": "string",
+                          "enum": [
+                            "darwin",
+                            "linux",
+                            "windows",
+                            "unknown"
+                          ]
+                        },
+                        "arch": {
+                          "type": "string",
+                          "enum": [
+                            "arm64",
+                            "x64",
+                            "other"
+                          ]
+                        },
+                        "machine": {}
+                      },
+                      "required": [
+                        "os",
+                        "arch"
+                      ],
+                      "additionalProperties": true
+                    },
+                    "serverVersion": {
+                      "type": "string"
+                    },
+                    "orchestrationProtocolVersion": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "databaseMigration": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "capabilities": {
+                      "type": "object",
+                      "properties": {
+                        "repositoryIdentity": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "connectionProbe": {
+                          "type": "boolean"
+                        },
+                        "accessTokenRenewal": {
+                          "type": "boolean"
+                        },
+                        "attachmentUploads": {
+                          "type": "boolean"
+                        },
+                        "questionAttachments": {
+                          "type": "boolean"
+                        },
+                        "fileAttachments": {
+                          "type": "object",
+                          "properties": {
+                            "maxUploadBytes": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "maxUploadBytes"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "pullRequests": {
+                          "type": "boolean"
+                        },
+                        "pullRequestChecks": {
+                          "type": "boolean"
+                        },
+                        "issues": {
+                          "type": "boolean"
+                        },
+                        "sideChats": {
+                          "type": "boolean"
+                        },
+                        "vcsBranchStatus": {
+                          "type": "boolean"
+                        },
+                        "inlineMessageContext": {
+                          "type": "boolean"
+                        },
+                        "requiredWorktreeBootstrap": {
+                          "type": "boolean"
+                        },
+                        "threadSettlement": {
+                          "type": "boolean"
+                        },
+                        "threadAutoSettlement": {
+                          "type": "boolean"
+                        },
+                        "storageCleanup": {
+                          "type": "boolean"
+                        },
+                        "storageCleanupRun": {
+                          "type": "boolean"
+                        },
+                        "databaseStorage": {
+                          "type": "boolean"
+                        },
+                        "secretSourceCheck": {
+                          "type": "boolean"
+                        },
+                        "projectWorktreeCleanup": {
+                          "type": "boolean"
+                        },
+                        "settledWorktreeCleanup": {
+                          "type": "boolean"
+                        },
+                        "worktreesDirectory": {
+                          "type": "boolean"
+                        },
+                        "fastWorktreeCheckout": {
+                          "type": "boolean"
+                        },
+                        "threadAutoSettlementScope": {
+                          "type": "boolean"
+                        },
+                        "threadRestartContinuation": {
+                          "type": "boolean"
+                        },
+                        "projectSettingsOverrides": {
+                          "type": "boolean"
+                        },
+                        "projectProviderInstanceOverrides": {
+                          "type": "boolean"
+                        },
+                        "threadSnooze": {
+                          "type": "boolean"
+                        },
+                        "threadForceStop": {
+                          "type": "boolean"
+                        },
+                        "environmentThemes": {
+                          "type": "boolean"
+                        },
+                        "usageLimitSources": {
+                          "type": "boolean"
+                        },
+                        "providerWorkspaceSnapshotsOnDemand": {
+                          "type": "boolean"
+                        },
+                        "modelCatalogRefresh": {
+                          "type": "boolean"
+                        },
+                        "usagePriceOverrides": {
+                          "type": "boolean"
+                        },
+                        "usageModelAliases": {
+                          "type": "boolean"
+                        },
+                        "threadPinning": {
+                          "type": "boolean"
+                        },
+                        "threadPinReorder": {
+                          "type": "boolean"
+                        },
+                        "threadActiveReorder": {
+                          "type": "boolean"
+                        },
+                        "threadAutoSettleOptOut": {
+                          "type": "boolean"
+                        },
+                        "threadProjectFromScratch": {
+                          "type": "boolean"
+                        },
+                        "threadTitleRegeneration": {
+                          "type": "boolean"
+                        },
+                        "threadVisitedTracking": {
+                          "type": "boolean"
+                        },
+                        "threadPullRequestLinking": {
+                          "type": "boolean"
+                        },
+                        "serverResolvedCommandContext": {
+                          "type": "boolean"
+                        },
+                        "threadStop": {
+                          "type": "boolean"
+                        },
+                        "localServerStop": {
+                          "type": "boolean"
+                        },
+                        "previewTunnelSetting": {
+                          "type": "boolean"
+                        },
+                        "threadPullRequests": {
+                          "type": "boolean"
+                        },
+                        "threadPullRequestWatch": {
+                          "type": "boolean"
+                        },
+                        "pullRequestStackActions": {
+                          "type": "boolean"
+                        },
+                        "serverSelfUpdate": {
+                          "type": "string",
+                          "enum": [
+                            "boot-service",
+                            "respawn",
+                            "desktop-managed"
+                          ]
+                        },
+                        "npmReleaseLookup": {
+                          "type": "boolean"
+                        },
+                        "serverInstallation": {},
+                        "serverSelfUpdateProgress": {
+                          "type": "boolean"
+                        },
+                        "serverUpdateStaging": {
+                          "type": "boolean"
+                        },
+                        "serverUpdateThreadContinuation": {
+                          "type": "boolean"
+                        },
+                        "agentActivityPublishing": {
+                          "type": "boolean"
+                        },
+                        "projectCloneTracking": {
+                          "type": "boolean"
+                        },
+                        "projectOrganization": {
+                          "type": "boolean"
+                        },
+                        "ignoredFileListing": {
+                          "type": "boolean"
+                        },
+                        "ignoredFileSearch": {
+                          "type": "boolean"
+                        },
+                        "environmentIcon": {
+                          "type": "boolean"
+                        },
+                        "desktopAppUpdate": {
+                          "type": "boolean"
+                        },
+                        "desktopAppChannelSwitch": {
+                          "type": "boolean"
+                        },
+                        "commandOutputStreaming": {
+                          "type": "boolean"
+                        },
+                        "serverBrowser": {
+                          "type": "boolean"
+                        },
+                        "peerLinks": {
+                          "type": "boolean"
+                        },
+                        "mcpModeLimitHeader": {
+                          "type": "boolean"
+                        },
+                        "linkFence": {
+                          "type": "boolean"
+                        },
+                        "linkThreadStream": {
+                          "type": "boolean"
+                        },
+                        "linkClientPairing": {
+                          "type": "boolean"
+                        },
+                        "linkPairingForLink": {
+                          "type": "boolean"
+                        },
+                        "mcpApprovalCodes": {
+                          "type": "boolean"
+                        },
+                        "peerLinkPairingCodes": {
+                          "type": "boolean"
+                        },
+                        "mcpHostedApproval": {
+                          "type": "boolean"
+                        },
+                        "triage": {
+                          "type": "boolean"
+                        },
+                        "oneTimeSchedules": {
+                          "type": "boolean"
+                        },
+                        "freshContext": {
+                          "type": "boolean"
+                        },
+                        "scheduledTaskThreadModes": {
+                          "type": "boolean"
+                        },
+                        "voiceTranscription": {
+                          "type": "boolean"
+                        },
+                        "cloudVoiceTranscription": {
+                          "type": "boolean"
+                        },
+                        "shellThreadFamilies": {
+                          "type": "boolean"
+                        },
+                        "shellOlderSettled": {
+                          "type": "boolean"
+                        },
+                        "linkedThreadRefreshes": {
+                          "type": "boolean"
+                        },
+                        "issueLinkedThreads": {
+                          "type": "boolean"
+                        },
+                        "issueTrackerAccounts": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "environmentId",
+                    "label",
+                    "platform",
+                    "serverVersion",
+                    "capabilities"
+                  ],
+                  "additionalProperties": true
+                },
+                "cwd": {
+                  "type": "string"
+                },
+                "projectName": {
+                  "type": "string"
+                },
+                "bootstrapStatus": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "pending",
+                        "complete"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "bootstrapProjectId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "bootstrapThreadId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "bootstrapProjectCreated": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "bootstrapThreadCreated": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "environment",
+                "cwd",
+                "projectName"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "version",
+            "sequence",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "enum": [
+                1
+              ]
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "ready"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "environment": {
+                  "type": "object",
+                  "properties": {
+                    "environmentId": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "platform": {
+                      "type": "object",
+                      "properties": {
+                        "os": {
+                          "type": "string",
+                          "enum": [
+                            "darwin",
+                            "linux",
+                            "windows",
+                            "unknown"
+                          ]
+                        },
+                        "arch": {
+                          "type": "string",
+                          "enum": [
+                            "arm64",
+                            "x64",
+                            "other"
+                          ]
+                        },
+                        "machine": {}
+                      },
+                      "required": [
+                        "os",
+                        "arch"
+                      ],
+                      "additionalProperties": true
+                    },
+                    "serverVersion": {
+                      "type": "string"
+                    },
+                    "orchestrationProtocolVersion": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "databaseMigration": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "capabilities": {
+                      "type": "object",
+                      "properties": {
+                        "repositoryIdentity": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "connectionProbe": {
+                          "type": "boolean"
+                        },
+                        "accessTokenRenewal": {
+                          "type": "boolean"
+                        },
+                        "attachmentUploads": {
+                          "type": "boolean"
+                        },
+                        "questionAttachments": {
+                          "type": "boolean"
+                        },
+                        "fileAttachments": {
+                          "type": "object",
+                          "properties": {
+                            "maxUploadBytes": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "maxUploadBytes"
+                          ],
+                          "additionalProperties": true
+                        },
+                        "pullRequests": {
+                          "type": "boolean"
+                        },
+                        "pullRequestChecks": {
+                          "type": "boolean"
+                        },
+                        "issues": {
+                          "type": "boolean"
+                        },
+                        "sideChats": {
+                          "type": "boolean"
+                        },
+                        "vcsBranchStatus": {
+                          "type": "boolean"
+                        },
+                        "inlineMessageContext": {
+                          "type": "boolean"
+                        },
+                        "requiredWorktreeBootstrap": {
+                          "type": "boolean"
+                        },
+                        "threadSettlement": {
+                          "type": "boolean"
+                        },
+                        "threadAutoSettlement": {
+                          "type": "boolean"
+                        },
+                        "storageCleanup": {
+                          "type": "boolean"
+                        },
+                        "storageCleanupRun": {
+                          "type": "boolean"
+                        },
+                        "databaseStorage": {
+                          "type": "boolean"
+                        },
+                        "secretSourceCheck": {
+                          "type": "boolean"
+                        },
+                        "projectWorktreeCleanup": {
+                          "type": "boolean"
+                        },
+                        "settledWorktreeCleanup": {
+                          "type": "boolean"
+                        },
+                        "worktreesDirectory": {
+                          "type": "boolean"
+                        },
+                        "fastWorktreeCheckout": {
+                          "type": "boolean"
+                        },
+                        "threadAutoSettlementScope": {
+                          "type": "boolean"
+                        },
+                        "threadRestartContinuation": {
+                          "type": "boolean"
+                        },
+                        "projectSettingsOverrides": {
+                          "type": "boolean"
+                        },
+                        "projectProviderInstanceOverrides": {
+                          "type": "boolean"
+                        },
+                        "threadSnooze": {
+                          "type": "boolean"
+                        },
+                        "threadForceStop": {
+                          "type": "boolean"
+                        },
+                        "environmentThemes": {
+                          "type": "boolean"
+                        },
+                        "usageLimitSources": {
+                          "type": "boolean"
+                        },
+                        "providerWorkspaceSnapshotsOnDemand": {
+                          "type": "boolean"
+                        },
+                        "modelCatalogRefresh": {
+                          "type": "boolean"
+                        },
+                        "usagePriceOverrides": {
+                          "type": "boolean"
+                        },
+                        "usageModelAliases": {
+                          "type": "boolean"
+                        },
+                        "threadPinning": {
+                          "type": "boolean"
+                        },
+                        "threadPinReorder": {
+                          "type": "boolean"
+                        },
+                        "threadActiveReorder": {
+                          "type": "boolean"
+                        },
+                        "threadAutoSettleOptOut": {
+                          "type": "boolean"
+                        },
+                        "threadProjectFromScratch": {
+                          "type": "boolean"
+                        },
+                        "threadTitleRegeneration": {
+                          "type": "boolean"
+                        },
+                        "threadVisitedTracking": {
+                          "type": "boolean"
+                        },
+                        "threadPullRequestLinking": {
+                          "type": "boolean"
+                        },
+                        "serverResolvedCommandContext": {
+                          "type": "boolean"
+                        },
+                        "threadStop": {
+                          "type": "boolean"
+                        },
+                        "localServerStop": {
+                          "type": "boolean"
+                        },
+                        "previewTunnelSetting": {
+                          "type": "boolean"
+                        },
+                        "threadPullRequests": {
+                          "type": "boolean"
+                        },
+                        "threadPullRequestWatch": {
+                          "type": "boolean"
+                        },
+                        "pullRequestStackActions": {
+                          "type": "boolean"
+                        },
+                        "serverSelfUpdate": {
+                          "type": "string",
+                          "enum": [
+                            "boot-service",
+                            "respawn",
+                            "desktop-managed"
+                          ]
+                        },
+                        "npmReleaseLookup": {
+                          "type": "boolean"
+                        },
+                        "serverInstallation": {},
+                        "serverSelfUpdateProgress": {
+                          "type": "boolean"
+                        },
+                        "serverUpdateStaging": {
+                          "type": "boolean"
+                        },
+                        "serverUpdateThreadContinuation": {
+                          "type": "boolean"
+                        },
+                        "agentActivityPublishing": {
+                          "type": "boolean"
+                        },
+                        "projectCloneTracking": {
+                          "type": "boolean"
+                        },
+                        "projectOrganization": {
+                          "type": "boolean"
+                        },
+                        "ignoredFileListing": {
+                          "type": "boolean"
+                        },
+                        "ignoredFileSearch": {
+                          "type": "boolean"
+                        },
+                        "environmentIcon": {
+                          "type": "boolean"
+                        },
+                        "desktopAppUpdate": {
+                          "type": "boolean"
+                        },
+                        "desktopAppChannelSwitch": {
+                          "type": "boolean"
+                        },
+                        "commandOutputStreaming": {
+                          "type": "boolean"
+                        },
+                        "serverBrowser": {
+                          "type": "boolean"
+                        },
+                        "peerLinks": {
+                          "type": "boolean"
+                        },
+                        "mcpModeLimitHeader": {
+                          "type": "boolean"
+                        },
+                        "linkFence": {
+                          "type": "boolean"
+                        },
+                        "linkThreadStream": {
+                          "type": "boolean"
+                        },
+                        "linkClientPairing": {
+                          "type": "boolean"
+                        },
+                        "linkPairingForLink": {
+                          "type": "boolean"
+                        },
+                        "mcpApprovalCodes": {
+                          "type": "boolean"
+                        },
+                        "peerLinkPairingCodes": {
+                          "type": "boolean"
+                        },
+                        "mcpHostedApproval": {
+                          "type": "boolean"
+                        },
+                        "triage": {
+                          "type": "boolean"
+                        },
+                        "oneTimeSchedules": {
+                          "type": "boolean"
+                        },
+                        "freshContext": {
+                          "type": "boolean"
+                        },
+                        "scheduledTaskThreadModes": {
+                          "type": "boolean"
+                        },
+                        "voiceTranscription": {
+                          "type": "boolean"
+                        },
+                        "cloudVoiceTranscription": {
+                          "type": "boolean"
+                        },
+                        "shellThreadFamilies": {
+                          "type": "boolean"
+                        },
+                        "shellOlderSettled": {
+                          "type": "boolean"
+                        },
+                        "linkedThreadRefreshes": {
+                          "type": "boolean"
+                        },
+                        "issueLinkedThreads": {
+                          "type": "boolean"
+                        },
+                        "issueTrackerAccounts": {
+                          "type": "boolean"
+                        }
+                      },
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "environmentId",
+                    "label",
+                    "platform",
+                    "serverVersion",
+                    "capabilities"
+                  ],
+                  "additionalProperties": true
+                },
+                "updateOutcome": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "fromVersion": {
+                      "type": "string"
+                    },
+                    "targetVersion": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "committed",
+                        "rolled-back",
+                        "failed"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "fromVersion",
+                    "targetVersion",
+                    "status"
+                  ],
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "at",
+                "environment"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "version",
+            "sequence",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "enum": [
+                1
+              ]
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "legacyThreadMigration"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "running",
+                    "complete"
+                  ]
+                },
+                "totalThreadCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "status",
+                "totalThreadCount"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "version",
+            "sequence",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "_tag": {
+          "type": "string",
+          "enum": [
+            "EnvironmentAuthorizationError"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "requiredScope": {
+          "type": "string",
+          "enum": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "filesystem:read",
+            "filesystem:write",
+            "review:write",
+            "source-control:write",
+            "access:read",
+            "access:write",
+            "relay:read",
+            "relay:write",
+            "relay:configure"
+          ]
+        },
+        "requiredPermission": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "_tag",
+        "message",
+        "requiredScope"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  }
+}
