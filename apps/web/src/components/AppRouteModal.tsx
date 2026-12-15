@@ -23,11 +23,17 @@ export function AppRouteModal({
   label,
   children,
   onClose,
+  onRequestClose,
   className,
 }: {
   label: string;
   children: ReactNode;
   onClose?: () => void;
+  /**
+   * Asked before Esc, the close button or a backdrop press closes the modal. Returning false
+   * keeps it open, so a page with unsaved changes can confirm first.
+   */
+  onRequestClose?: (() => boolean) | undefined;
   /** Extra classes for the modal surface, e.g. a stronger frame. */
   className?: string;
 }) {
@@ -86,6 +92,7 @@ export function AppRouteModal({
         ) {
           return eventDetails.cancel();
         }
+        if (onRequestClose?.() === false) return eventDetails.cancel();
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
         blurFocusedWithin(popupRef.current);
@@ -115,8 +122,9 @@ export function AppRouteModal({
             backdropPressRef.current = event.target === event.currentTarget;
           }}
           onClick={(event) => {
-            if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
+            const pressed = backdropPressRef.current && event.target === event.currentTarget;
             backdropPressRef.current = false;
+            if (pressed && onRequestClose?.() !== false) setOpen(false);
           }}
         >
           <DialogPrimitive.Popup

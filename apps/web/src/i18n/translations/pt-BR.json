@@ -3943,6 +3943,11 @@
   "a31f32bb9b3c36b1": "Continuar {name}",
   "f7913e5d92ae8b24": "Pausar {name}",
   "271e2520a3bfbc4a": "Ações da sessão de {name}",
+  "ed69350273df3765": "Descartar suas alterações?",
+  "fd3376cc8695a0b4": "Configurações da equipe",
+  "762fcce45b65eea9": "Salvar",
+  "f677b4add394629c": "Configurações da equipe",
+  "f1c2b5efcc7cc7e7": "Alterações não salvas",
   "ed64337f8d8aef9d": "Quando os líderes da equipe trabalham para um membro, isso aparece aqui.",
   "0d5db7cd2b062e58": "Quando @{name} mãos trabalham para um membro, isso aparece aqui.",
   "8adc4baad5021979": "{done} de {count} tarefas concluídas",
@@ -4108,7 +4113,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "no computador que abriu esta página"],
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4120,7 +4128,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quem executar recebe este acesso"],
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4921,7 +4932,6 @@
   "43b2a8e70313b310": "Recolher plano",
   "8e11a9c7b61add92": "Expandir plano",
   "3414b088dde8621b": "Salvando...",
-  "762fcce45b65eea9": "Salvar",
   "ac670afc4c280e6f": "Baixar como Markdown",
   "7b4d16e6e203579d": "Salvar no workspace",
   "2e6574ee1fa81515": "Salvar plano no workspace",

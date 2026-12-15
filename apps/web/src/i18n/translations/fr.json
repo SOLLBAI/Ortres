@@ -3943,6 +3943,11 @@
   "a31f32bb9b3c36b1": "Reprendre {name}",
   "f7913e5d92ae8b24": "Mettre {name} en pause",
   "271e2520a3bfbc4a": "Actions pour la session de {name}",
+  "ed69350273df3765": "Supprimer vos modifications ?",
+  "fd3376cc8695a0b4": "Paramètres de l'équipe",
+  "762fcce45b65eea9": "Enregistrer",
+  "f677b4add394629c": "Paramètres de l'équipe",
+  "f1c2b5efcc7cc7e7": "Modifications non enregistrées",
   "ed64337f8d8aef9d": "Lorsque les responsables de l'équipe travaillent auprès d'un membre, celui-ci apparaît ici.",
   "0d5db7cd2b062e58": "Lorsque @{name} mains travaillent sur un membre, cela apparaît ici.",
   "8adc4baad5021979": "{done} sur {count} tâches effectuées",
@@ -4108,7 +4113,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"],
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4120,7 +4128,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quiconque l’exécute obtient cet accès"],
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4921,7 +4932,6 @@
   "43b2a8e70313b310": "Réduire le plan",
   "8e11a9c7b61add92": "Développer le plan",
   "3414b088dde8621b": "Enregistrement...",
-  "762fcce45b65eea9": "Enregistrer",
   "ac670afc4c280e6f": "Télécharger en Markdown",
   "7b4d16e6e203579d": "Enregistrer dans l’espace de travail",
   "2e6574ee1fa81515": "Enregistrer le plan dans l’espace de travail",

@@ -20,9 +20,7 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
 import { MemberRoleBadge } from "./MemberRoleBadge";
-import { managerSettings } from "./managerPackage";
 import { EditTeamDialog } from "./EditTeamDialog";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import type { ProviderOption } from "./agentForm";
@@ -39,7 +37,7 @@ import type {
 import { agentRemovalBlock, type RemoveAgentFromTeamBlock } from "./teamWorkspace";
 import { teamStatus } from "./workspaceChat";
 
-type OverviewTab = "members" | "workflow" | "settings";
+type OverviewTab = "members" | "workflow";
 export type { OverviewTab };
 
 const EDGE_KIND_MESSAGES: Record<WorkspaceEdge["kind"], string> = {
@@ -379,10 +377,6 @@ export function TeamOverview({
                 tabs={[
                   { id: "members", label: gt("Members") },
                   { id: "workflow", label: gt("Workflow") },
-                  // Only a team you lead has settings to change.
-                  ...(group?.ownerIsUser === true
-                    ? [{ id: "settings" as const, label: gt("Settings") }]
-                    : []),
                 ]}
               />
             </div>
@@ -467,34 +461,6 @@ export function TeamOverview({
                     />
                   );
                 })}
-              </div>
-            ) : tab === "settings" && group !== null ? (
-              <div className="px-3 pb-3">
-                <ManagerSettingsPanel
-                  value={managerSettings(group)}
-                  onChange={({ defaultExecutionMode, ...patch }) =>
-                    // The panel's null ("members choose") is no team default on the group.
-                    onUpdateGroup?.(group.id, {
-                      ...patch,
-                      ...(defaultExecutionMode == null ? {} : { defaultExecutionMode }),
-                    })
-                  }
-                  disabled={readOnly || onUpdateGroup === undefined}
-                  providers={providerOptions}
-                  environmentId={environmentId}
-                  followingMembers={
-                    members.filter((member) => member.followsTeamAccess === true).length
-                  }
-                  onApplyAccessToAll={() => {
-                    const mode = group.defaultExecutionMode;
-                    if (mode === undefined) return;
-                    for (const member of members) {
-                      if (member.followsTeamAccess === true) {
-                        onUpdateAgent(member.id, { executionMode: mode, followsTeamAccess: false });
-                      }
-                    }
-                  }}
-                />
               </div>
             ) : (
               <div className="space-y-3 px-2 pb-3">

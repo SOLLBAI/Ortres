@@ -48,31 +48,20 @@ function overview(
 }
 
 describe("team overview", () => {
-  it("opens on the settings tab when the page asks for settings", async () => {
+  it("keeps settings out of the overview; they have their own window", async () => {
     await using screen = await render(
-      <TeamOverview
-        group={{ ...group, ownerIsUser: true }}
-        agent={null}
-        members={[]}
-        leader={null}
-        edges={[]}
-        tasks={[]}
-        events={[]}
-        providerOptions={[]}
-        onOpenAgent={onOpenAgent}
-        tab="settings"
-        onTabChange={() => {}}
-        onClose={() => {}}
-        onUpdateAgent={() => {}}
-        onUpdateGroup={() => {}}
-        onDissolveTeam={() => {}}
-      />,
+      overview(
+        () => {},
+        () => {},
+        { ...group, ownerIsUser: true },
+      ),
     );
 
+    expect(screen.getByRole("tab", { name: "Settings" }).query()).toBeNull();
     await expect
-      .element(screen.getByRole("tab", { name: "Settings" }))
+      .element(screen.getByRole("tab", { name: "Members" }))
       .toHaveAttribute("aria-selected", "true");
-    await expect.element(screen.getByText("What the manager always does")).toBeVisible();
+    expect(screen.getByText("What the manager always does").query()).toBeNull();
   });
 
   it("keeps the dissolve team button at the bottom of the panel", async () => {

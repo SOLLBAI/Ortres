@@ -3943,6 +3943,11 @@
   "a31f32bb9b3c36b1": "Resume {name}",
   "f7913e5d92ae8b24": "Pause {name}",
   "271e2520a3bfbc4a": "Actions for {name}'s session",
+  "ed69350273df3765": "Discard your changes?",
+  "fd3376cc8695a0b4": "Team settings",
+  "762fcce45b65eea9": "Save",
+  "f677b4add394629c": "Team settings",
+  "f1c2b5efcc7cc7e7": "Unsaved changes",
   "ed64337f8d8aef9d": "When the team's lead hands work to a member, it shows up here.",
   "0d5db7cd2b062e58": "When @{name} hands work to a member, it shows up here.",
   "8adc4baad5021979": "{done} of {count} tasks done",
@@ -4110,7 +4115,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4122,7 +4130,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -4922,7 +4933,6 @@
   "43b2a8e70313b310": "Collapse plan",
   "8e11a9c7b61add92": "Expand plan",
   "3414b088dde8621b": "Saving...",
-  "762fcce45b65eea9": "Save",
   "ac670afc4c280e6f": "Download as markdown",
   "7b4d16e6e203579d": "Save to workspace",
   "2e6574ee1fa81515": "Save plan to workspace",

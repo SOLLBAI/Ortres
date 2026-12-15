@@ -63,6 +63,7 @@ import { Route as ChatAgentsNewRouteImport } from './routes/_chat.agents.new'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatAgentsAgentIdEditRouteImport } from './routes/_chat.agents.$agentId.edit'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
+import { Route as ChatAgentsTeamsGroupIdSettingsRouteImport } from './routes/_chat.agents.teams.$groupId.settings'
 
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
@@ -343,6 +344,12 @@ const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
       getParentRoute: () => ChatRoute,
     } as any,
   )
+const ChatAgentsTeamsGroupIdSettingsRoute =
+  ChatAgentsTeamsGroupIdSettingsRouteImport.update({
+    id: '/teams/$groupId/settings',
+    path: '/teams/$groupId/settings',
+    getParentRoute: () => ChatAgentsRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof ChatIndexRoute
@@ -397,6 +404,7 @@ export interface FileRoutesByFullPath {
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/agents/$agentId/edit': typeof ChatAgentsAgentIdEditRoute
+  '/agents/teams/$groupId/settings': typeof ChatAgentsTeamsGroupIdSettingsRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -452,6 +460,7 @@ export interface FileRoutesByTo {
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/agents/$agentId/edit': typeof ChatAgentsAgentIdEditRoute
+  '/agents/teams/$groupId/settings': typeof ChatAgentsTeamsGroupIdSettingsRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -509,6 +518,7 @@ export interface FileRoutesById {
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
   '/_chat/agents/$agentId/edit': typeof ChatAgentsAgentIdEditRoute
+  '/_chat/agents/teams/$groupId/settings': typeof ChatAgentsTeamsGroupIdSettingsRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -566,6 +576,7 @@ export interface FileRouteTypes {
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
     | '/agents/$agentId/edit'
+    | '/agents/teams/$groupId/settings'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -621,6 +632,7 @@ export interface FileRouteTypes {
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
     | '/agents/$agentId/edit'
+    | '/agents/teams/$groupId/settings'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -677,6 +689,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/worktrees'
     | '/threads/$environmentId/$threadId'
     | '/_chat/agents/$agentId/edit'
+    | '/_chat/agents/teams/$groupId/settings'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -1072,17 +1085,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/agents/teams/$groupId/settings': {
+      id: '/_chat/agents/teams/$groupId/settings'
+      path: '/teams/$groupId/settings'
+      fullPath: '/agents/teams/$groupId/settings'
+      preLoaderRoute: typeof ChatAgentsTeamsGroupIdSettingsRouteImport
+      parentRoute: typeof ChatAgentsRoute
+    }
   }
 }
 
 interface ChatAgentsRouteChildren {
   ChatAgentsNewRoute: typeof ChatAgentsNewRoute
   ChatAgentsAgentIdEditRoute: typeof ChatAgentsAgentIdEditRoute
+  ChatAgentsTeamsGroupIdSettingsRoute: typeof ChatAgentsTeamsGroupIdSettingsRoute
 }
 
 const ChatAgentsRouteChildren: ChatAgentsRouteChildren = {
   ChatAgentsNewRoute: ChatAgentsNewRoute,
   ChatAgentsAgentIdEditRoute: ChatAgentsAgentIdEditRoute,
+  ChatAgentsTeamsGroupIdSettingsRoute: ChatAgentsTeamsGroupIdSettingsRoute,
 }
 
 const ChatAgentsRouteWithChildren = ChatAgentsRoute._addFileChildren(
