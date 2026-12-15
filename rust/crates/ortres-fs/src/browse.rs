@@ -207,7 +207,7 @@ mod tests {
             ["Alpha", "alpha-2"]
         );
         assert_eq!(
-            names(browse(&format!("{root}{sep}."), None, "")),
+            names(browse(&format!("{root}{sep}.h"), None, "")),
             [".hidden"]
         );
         assert_eq!(names(browse("./deep/", Some(&root), "")), ["one"]);
