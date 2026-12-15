@@ -14,6 +14,7 @@ const LIST_ENTRIES: &str = "projects.listEntries";
 const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
+const PEER_LINK_NAMES: &str = "peerLinks.names";
 /// The defect a local method fails with to hand its request back to Node.
 const DEFER_TAG: &str = "OrtresdDefer";
 /// `FILESYSTEM_PATH_MAX_LENGTH` and `FILESYSTEM_METADATA_BATCH_LIMIT` in packages/contracts/src/filesystem.ts.
@@ -32,6 +33,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(LIST_ENTRIES) => payload.is_some_and(is_ported_list_entries),
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
+                    Some(PEER_LINK_NAMES) => payload.is_some_and(Value::is_object),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -126,7 +128,10 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
 
 /// Methods whose handler may hand its request back to Node.
 pub fn may_hand_back(tag: &str) -> bool {
-    matches!(tag, READ_FILE | GET_THREAD_INFERENCE_REQUEST)
+    matches!(
+        tag,
+        READ_FILE | GET_THREAD_INFERENCE_REQUEST | PEER_LINK_NAMES
+    )
 }
 
 fn hand_back() -> Failure {
@@ -174,10 +179,33 @@ fn metadata_json(entry: Option<EntryMetadata>) -> Value {
 pub fn router(scopes: Vec<String>, files: Arc<MetadataHost>, db: Arc<Store>) -> Router {
     let scopes = Arc::new(scopes);
     let inference_scopes = scopes.clone();
+    let peer_scopes = scopes.clone();
+    let peer_db = db.clone();
     let metadata_scopes = scopes.clone();
     let read_scopes = scopes.clone();
     let read_files = files.clone();
     Router::new()
+        .unary(PEER_LINK_NAMES, move |_, _| {
+            let scopes = peer_scopes.clone();
+            let db = peer_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|since| i64::try_from(since.as_millis()).ok());
+                match tokio::task::spawn_blocking(move || {
+                    db.read(|connection| crate::peer_links::names(connection, now?))
+                })
+                .await
+                {
+                    Ok(Some(value)) => Ok(value),
+                    Ok(None) => Err(hand_back()),
+                    Err(join) => Err(Failure::Die(json!(join.to_string()))),
+                }
+            }
+            .boxed()
+        })
         .unary(GET_THREAD_INFERENCE_REQUEST, move |payload, _| {
             let scopes = inference_scopes.clone();
             let db = db.clone();
