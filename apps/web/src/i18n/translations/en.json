@@ -1776,6 +1776,7 @@
     }
   ],
   "45fe62464661f746": "Connected accounts",
+  "78a1a02732fc74e8": "Sign out",
   "d15cc7522e8d9637": "Manage on GitHub",
   "86d287aa1993a091": "Close",
   "68c3fc91482c027e": "Close (Esc)",
@@ -10608,7 +10609,6 @@
   "366e370da9d8b04c": "Open browser",
   "50c877d9fa8db3ec": "Copy sign-in link",
   "663df6ba60de573b": "Open docs",
-  "78a1a02732fc74e8": "Sign out",
   "e53ca6f665197e44": [
     "Enter code",
     " ",

@@ -1,11 +1,20 @@
 import type { EnvironmentId } from "@ortres/contracts";
+import { thrownErrorMessage } from "@ortres/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@ortres/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { CheckIcon, CopyIcon, ExternalLinkIcon, UserRoundIcon } from "lucide-react";
 import { msg, T, useGT, Var } from "gt-react";
+import { useState } from "react";
 
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { m } from "../i18n/messages";
 import { useEnvironmentQuery } from "../state/query";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import { useAtomCommand } from "../state/use-atom-command";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import {
   GITHUB_SOURCE_CONTROL_KIND,
@@ -208,12 +217,51 @@ function SignedOutContent({
 
 function SignedInContent({
   view,
+  environmentId,
   onNavigate,
+  onSignedOut,
 }: {
   readonly view: RailAccountView;
+  readonly environmentId: EnvironmentId;
   readonly onNavigate: () => void;
+  readonly onSignedOut: () => void;
 }) {
   const appSignIn = githubAppSignIn();
+  const host = view.host ?? appSignIn?.hosts[0] ?? "github.com";
+  const canSignOut = useAtomValue(sourceControlEnvironment.signOut.permissionAtom(environmentId));
+  const signOutRequest = useAtomCommand(sourceControlEnvironment.signOut, {
+    reportFailure: false,
+  });
+  const [signOutState, setSignOutState] = useState<
+    | { readonly status: "idle" }
+    | { readonly status: "signing-out" }
+    | { readonly status: "failed"; readonly message: string }
+  >({ status: "idle" });
+
+  const signOut = async () => {
+    setSignOutState({ status: "signing-out" });
+    const result = await signOutRequest({
+      environmentId,
+      input: { provider: GITHUB_SOURCE_CONTROL_KIND, host },
+    });
+    if (result._tag === "Success") {
+      setSignOutState({ status: "idle" });
+      onSignedOut();
+      return;
+    }
+    // An interrupted command is not a failure the user asked about.
+    setSignOutState(
+      isAtomCommandInterrupted(result)
+        ? { status: "idle" }
+        : {
+            status: "failed",
+            message:
+              thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+              m(msg("An error occurred.")),
+          },
+    );
+  };
+
   return (
     <div className="grid w-72 gap-3">
       <div className="flex min-w-0 items-center gap-2.5">
@@ -254,12 +302,21 @@ function SignedInContent({
           </ul>
         </div>
       ) : null}
-      {/*
-        TODO(#992): add a Sign out action once the sourceControl.signOut RPC from #991 lands.
-        It must also link the definition's appSignIn.revokeUrl. Do not invent the RPC here.
-      */}
+      {signOutState.status === "failed" ? (
+        <p role="alert" className="text-xs text-destructive">
+          {signOutState.message}
+        </p>
+      ) : null}
       <div className="flex items-center justify-between gap-2">
-        <SettingsLink onNavigate={onNavigate} />
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={!canSignOut || signOutState.status === "signing-out"}
+          onClick={() => void signOut()}
+        >
+          {signOutState.status === "signing-out" ? <Spinner /> : null}
+          <T>Sign out</T>
+        </Button>
         {appSignIn === null ? null : (
           <InlineButton
             render={<a href={appSignIn.revokeUrl} target="_blank" rel="noreferrer noopener" />}
@@ -270,6 +327,7 @@ function SignedInContent({
           </InlineButton>
         )}
       </div>
+      <SettingsLink onNavigate={onNavigate} />
     </div>
   );
 }
@@ -301,7 +359,12 @@ function AppRailAccountMenu({ environmentId }: { readonly environmentId: Environ
       </PopoverTrigger>
       <PopoverPopup align="start" side="right" sideOffset={8}>
         {view.connected ? (
-          <SignedInContent onNavigate={openSettings} view={view} />
+          <SignedInContent
+            environmentId={environmentId}
+            onNavigate={openSettings}
+            onSignedOut={discovery.refresh}
+            view={view}
+          />
         ) : (
           <SignedOutContent
             checking={discovery.isPending && discovery.data === null}

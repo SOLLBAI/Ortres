@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
     start: vi.fn(),
     cancel: vi.fn(),
   },
+  signOut: vi.fn(),
 }));
 
 vi.mock("../state/query", () => ({
@@ -32,8 +33,18 @@ vi.mock("../state/query", () => ({
     refresh: () => {},
   }),
 }));
-vi.mock("../state/sourceControl", () => ({
-  sourceControlEnvironment: { discovery: () => ({}) },
+vi.mock("../state/sourceControl", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const permission = Atom.make(true);
+  return {
+    sourceControlEnvironment: {
+      discovery: () => ({}),
+      signOut: { permissionAtom: () => permission },
+    },
+  };
+});
+vi.mock("../state/use-atom-command", () => ({
+  useAtomCommand: () => state.signOut,
 }));
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => "environment-1",
@@ -84,6 +95,8 @@ const resetSignIn = () => {
   state.signIn.status = { status: "idle" };
   state.signIn.start.mockReset();
   state.signIn.cancel.mockReset();
+  state.signOut.mockReset();
+  state.signOut.mockResolvedValue({ _tag: "Success", value: undefined });
 };
 
 describe("the app rail's GitHub account button", () => {
@@ -143,6 +156,21 @@ describe("the app rail's GitHub account button", () => {
 
     await expect.element(page.getByText("ABCD-1234")).toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  });
+
+  it("signs out through the source control RPC and keeps the GitHub manage link", async () => {
+    resetSignIn();
+    state.discovery.data = discoveryWith(GITHUB_AUTH);
+    await using screen = await render(<AppRailAccountButton />);
+    await userEvent.click(screen.getByRole("button", { name: "GitHub account" }));
+
+    await expect.element(page.getByRole("link", { name: "Manage on GitHub" })).toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Sign out" }));
+
+    expect(state.signOut).toHaveBeenCalledWith({
+      environmentId: "environment-1",
+      input: { provider: "github", host: "github.com" },
+    });
   });
 
   it("shows the avatar, login, host and where the credential comes from", async () => {
