@@ -1,5 +1,9 @@
 use sha2::{Digest, Sha256};
 
+mod catalog;
+
+pub use catalog::{Catalog, CatalogError, translate};
+
 pub fn message_key(message: &str, context: Option<&str>) -> String {
     let mut json = String::from("{");
     if let Some(context) = context.filter(|value| !value.is_empty()) {
