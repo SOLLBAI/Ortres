@@ -80,14 +80,9 @@ A request to the team goes to its manager, who replies with what it did and how 
 
 <br>
 
-> **Built on**
+> **Built by** two K23 students at [Ho Chi Minh City University of Technology and Engineering](https://hcmute.edu.vn/en) (HCMUTE).
 >
-> <table>
-> <tr><td width="88" align="center"><a href="https://github.com/pingdotgg/t3code">T3 Code</a></td>
-> <td><b><a href="https://github.com/pingdotgg/t3code">T3 Code</a></b> by T3 Tools and its contributors<br>The app Ortres is forked from. Ortres is not affiliated with or endorsed by T3 Tools, Inc.</td></tr>
-> <tr><td width="88" align="center"><a href="https://hcmute.edu.vn/en">HCMUTE</a></td>
-> <td>Ortres is developed by two K23 students at <a href="https://hcmute.edu.vn/en">Ho Chi Minh City University of Technology and Engineering</a> (HCMUTE).</td></tr>
-> </table>
+> <sub>Ortres is a fork of [T3 Code](https://github.com/pingdotgg/t3code), not affiliated with T3 Tools, Inc. It drops telemetry and connects Claude Code, Codex and the other harnesses on your machine automatically.</sub>
 
 <br>
 
