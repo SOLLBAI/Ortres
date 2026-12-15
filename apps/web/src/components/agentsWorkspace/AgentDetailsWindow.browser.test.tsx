@@ -188,10 +188,25 @@ it("saves edited instructions from the footer", async () => {
   await userEvent.fill(instructions, "Ship the API.");
   await userEvent.click(page.getByRole("button", { name: "Save" }));
 
-  expect(onUpdate).toHaveBeenCalledWith({
-    instructions: "Ship the API.",
-    avatar: undefined,
-  });
+  expect(onUpdate).toHaveBeenCalledWith({ instructions: "Ship the API." });
+});
+
+it("compares drafts with what was saved when it opened, not the live agent", async () => {
+  const onUpdate = vi.fn();
+  await using screen = await render(window_({ instructions: "Old." }, onUpdate, "context"));
+  await expect.element(page.getByRole("button", { name: "Save" })).not.toBeInTheDocument();
+
+  // The manager rewrites the instructions while the window is open.
+  await screen.rerender(window_({ instructions: "From the manager." }, onUpdate, "context"));
+  await expect.element(page.getByText("You have unsaved changes.")).not.toBeInTheDocument();
+
+  // An avatar pick saves only the avatar, so the manager's instructions are not overwritten.
+  await userEvent.click(page.getByRole("button", { name: "Change avatar" }));
+  await userEvent.click(page.getByRole("button", { name: "Use 🦊 as the avatar" }));
+  await userEvent.click(page.getByRole("button", { name: "Done" }));
+  await userEvent.click(page.getByRole("button", { name: "Save" }));
+  expect(onUpdate).toHaveBeenCalledExactlyOnceWith({ avatar: "🦊" });
+  await expect.element(page.getByRole("button", { name: "Save" })).not.toBeInTheDocument();
 });
 
 it("keeps every settings field inside the window, with a long model id", async () => {
@@ -228,10 +243,25 @@ it("edits color, delegation and parent from Settings", async () => {
   expect(onUpdate).toHaveBeenCalledWith({ parentId: "lead" });
 });
 
-it("shows the agent's status in the rail", async () => {
+it("hides a stale completed badge, but shows a live one", async () => {
   await page.viewport(1280, 900);
-  await using _screen = await render(window_({ status: "running" }));
+  await using screen = await render(window_({ status: "completed" }));
+  await expect.element(page.getByRole("button", { name: "Settings" })).toBeVisible();
+  await expect.element(page.getByText("Completed", { exact: true })).not.toBeInTheDocument();
+
+  await screen.rerender(window_({ status: "running" }));
   await expect.element(page.getByText("Running", { exact: true })).toBeVisible();
+});
+
+it("says what a running agent is working on", async () => {
+  await page.viewport(1280, 900);
+  await using screen = await render(
+    window_({ status: "running", currentTask: "Wire the login form" }),
+  );
+  await expect.element(page.getByText("Working on: Wire the login form")).toBeVisible();
+
+  await screen.rerender(window_({ status: "idle", currentTask: "Wire the login form" }));
+  await expect.element(page.getByText("Working on: Wire the login form")).not.toBeInTheDocument();
 });
 
 it("applies the avatar only on Save, and shows it in the rail", async () => {
@@ -247,9 +277,12 @@ it("applies the avatar only on Save, and shows it in the rail", async () => {
   await userEvent.click(page.getByRole("button", { name: "Change avatar" }));
   await userEvent.click(page.getByRole("button", { name: "Use 🦊 as the avatar" }));
   await userEvent.click(page.getByRole("button", { name: "Done" }));
+  // Reopening keeps the unsaved pick, and Cancel returns to it rather than the saved avatar.
+  await userEvent.click(page.getByRole("button", { name: "Change avatar" }));
+  await userEvent.click(page.getByRole("button", { name: "Use 🤖 as the avatar" }));
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
   await userEvent.click(page.getByRole("button", { name: "Save" }));
-  expect(onUpdate).toHaveBeenCalledWith({ instructions: "", avatar: "🦊" });
-  expect(onUpdate).not.toHaveBeenCalledWith({ instructions: "", avatar: "🤖" });
+  expect(onUpdate).toHaveBeenCalledExactlyOnceWith({ avatar: "🦊" });
 
   await screen.rerender(window_({ avatar: "🦊" }, onUpdate));
   await expect.element(page.getByText("🦊")).toBeVisible();
@@ -337,6 +370,23 @@ it("replaces the capability pickers with a retry when the catalog fails to load"
   expect(page.getByRole("combobox", { name: "Skills" }).query()).toBeNull();
   await userEvent.click(page.getByRole("button", { name: "Retry" }));
   expect(onRetry).toHaveBeenCalledOnce();
+});
+
+it("scrolls the settings body inside the window", async () => {
+  await page.viewport(1280, 480);
+  await using _screen = await render(window_({ instructions: "Ship the API." }));
+  await openGroup("Tools and skills");
+  await openGroup("Advanced");
+
+  // The window keeps the viewport's height instead of growing with its content, so the
+  // settings body has something to scroll against.
+  const dialog = page.getByRole("dialog", { name: "Agent details" }).element();
+  expect(dialog.getBoundingClientRect().height).toBeLessThanOrEqual(480);
+  const scroller = document.querySelector<HTMLElement>('[data-slot="agent-details-scroll"]')!;
+  expect(scroller.clientHeight).toBeLessThan(scroller.scrollHeight);
+
+  scroller.scrollTop = scroller.scrollHeight;
+  expect(scroller.scrollTop).toBeGreaterThan(0);
 });
 
 it("opens on Settings when no tab of its own is chosen", async () => {

@@ -36,7 +36,6 @@ function overview(
       tasks={[]}
       events={[]}
       providerOptions={[]}
-      marketplaceItems={[]}
       onOpenAgent={onOpenAgent}
       onClose={() => {}}
       onUpdateAgent={() => {}}
@@ -60,7 +59,6 @@ describe("team overview", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
         onOpenAgent={onOpenAgent}
         tab="settings"
         onTabChange={() => {}}
@@ -144,7 +142,6 @@ describe("edit team", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
         onOpenAgent={onOpenAgent}
         readOnly={readOnly}
         onClose={() => {}}
@@ -244,7 +241,6 @@ describe("team manager", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
         onOpenAgent={onOpenAgent}
         onClose={() => {}}
         onUpdateAgent={() => {}}
@@ -274,7 +270,6 @@ describe("team manager", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
         onOpenAgent={onOpenAgent}
         onClose={() => {}}
         onUpdateAgent={() => {}}
@@ -306,7 +301,6 @@ describe("team manager", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
         onOpenAgent={onOpenAgent}
         onClose={() => {}}
         onUpdateAgent={() => {}}
@@ -332,7 +326,6 @@ describe("team manager", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
         onOpenAgent={onOpenAgent}
         onClose={() => {}}
         onUpdateAgent={() => {}}
@@ -369,7 +362,6 @@ describe("member actions", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
         onOpenAgent={onOpenAgent}
         onClose={() => {}}
         onUpdateAgent={() => {}}
@@ -402,7 +394,6 @@ describe("member actions", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
         onOpenAgent={onOpenAgent}
         onClose={() => {}}
         onUpdateAgent={() => {}}

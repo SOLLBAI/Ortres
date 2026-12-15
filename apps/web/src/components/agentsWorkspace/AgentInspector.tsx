@@ -1,6 +1,6 @@
 import type { EnvironmentId, MarketplaceItem, ServerProvider } from "@ortres/contracts";
 import { BotIcon, Settings2Icon, SquarePenIcon } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
 import { Button } from "../ui/button";
@@ -39,11 +39,11 @@ export interface AgentInspectorBodyProps {
   providerOptions: ReadonlyArray<ProviderOption>;
   marketplaceItems: ReadonlyArray<MarketplaceItem>;
   /** The project whose scoped marketplace installs apply; null when the panel has no project. */
-  projectId?: string | null;
+  projectId?: string | null | undefined;
   /** A failed catalog read, shown in place of the capability pickers so it can be retried. */
-  marketplaceError?: string | null;
+  marketplaceError?: string | null | undefined;
   /** The catalog is still loading; the pickers would otherwise look empty. */
-  marketplaceLoading?: boolean;
+  marketplaceLoading?: boolean | undefined;
   onRetryMarketplace?: (() => void) | undefined;
   tasks: ReadonlyArray<{
     id: string;
@@ -134,6 +134,7 @@ function uniqueOptions(ids: ReadonlyArray<string>): ReadonlyArray<MultiSelectOpt
 /** The selected tab of Agent details. The window around it owns the rail, header and footer. */
 export function AgentInspectorBody(props: AgentInspectorBodyProps) {
   const gt = useGT();
+  const messages = useMessages();
   const agent = props.agent;
   const provider = props.providerOptions.find((option) => option.id === agent.providerInstanceId);
   const effortDescriptor = reasoningEffortDescriptor(
@@ -233,7 +234,7 @@ export function AgentInspectorBody(props: AgentInspectorBodyProps) {
                 <div className="flex items-center justify-between gap-2 text-2xs">
                   <span className="truncate text-muted-foreground">{task.title}</span>
                   <span className="shrink-0 text-4xs uppercase tracking-wider text-muted-foreground">
-                    {TASK_STATUS_LABELS[task.status]}
+                    {messages(TASK_STATUS_LABELS[task.status])}
                   </span>
                 </div>
                 <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">

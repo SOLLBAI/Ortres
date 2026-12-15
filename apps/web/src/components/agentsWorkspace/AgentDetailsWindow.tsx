@@ -14,7 +14,15 @@ import { AGENT_TABS, AgentInspectorBody, type AgentInspectorBodyProps } from "./
 import { WorkspaceAgentProfileButton } from "./WorkspaceAgentProfileButton";
 import { WorkspaceRailHeader, WorkspaceRailItem, WorkspaceWindow } from "./WorkspaceWindow";
 import type { InspectorTab } from "./useAgentsWorkspace";
-import type { WorkspaceAgent } from "./types";
+import type { AgentStatus, WorkspaceAgent } from "./types";
+
+/** A finished status left over from an earlier run says nothing now, so only live work shows. */
+const WORKING_STATUSES: ReadonlySet<AgentStatus> = new Set([
+  "planning",
+  "running",
+  "waiting",
+  "blocked",
+]);
 
 /**
  * Agent details in the create window's frame: a rail with the agent's identity and its
@@ -74,14 +82,27 @@ function AgentDetailsContent({
 }: Omit<AgentDetailsWindowProps, "open" | "agent"> & { agent: WorkspaceAgent }) {
   const gt = useGT();
   const messages = useMessages();
+  // Drafts compare against what was saved when the window opened (or last saved here), so a
+  // change made elsewhere meanwhile is neither shown as unsaved nor written back.
+  const [saved, setSaved] = useState(() => ({
+    instructions: agent.instructions,
+    avatar: agent.avatar,
+  }));
   const [instructions, setInstructions] = useState(agent.instructions);
   const [avatar, setAvatar] = useState<string | undefined>(agent.avatar);
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [avatarBeforePick, setAvatarBeforePick] = useState<string | undefined>(agent.avatar);
 
-  const dirty = instructions !== agent.instructions || avatar !== agent.avatar;
+  const instructionsChanged = instructions !== saved.instructions;
+  const avatarChanged = avatar !== saved.avatar;
+  const dirty = instructionsChanged || avatarChanged;
   const save = () => {
     if (!dirty) return;
-    onUpdate({ instructions, avatar });
+    onUpdate({
+      ...(instructionsChanged ? { instructions } : {}),
+      ...(avatarChanged ? { avatar } : {}),
+    });
+    setSaved({ instructions, avatar });
   };
   const requestClose = () => {
     if (!dirty) {
@@ -123,8 +144,8 @@ function AgentDetailsContent({
                     open={avatarOpen}
                     onOpenChange={(next) => {
                       setAvatarOpen(next);
-                      // A new pick starts from the avatar already chosen in this window.
-                      if (next) setAvatar(agent.avatar);
+                      // Cancel returns to the avatar chosen before this pick, saved or not.
+                      if (next) setAvatarBeforePick(avatar);
                     }}
                   >
                     <PopoverTrigger
@@ -155,7 +176,7 @@ function AgentDetailsContent({
                             size="xs"
                             variant="ghost"
                             onClick={() => {
-                              setAvatar(agent.avatar);
+                              setAvatar(avatarBeforePick);
                               setAvatarOpen(false);
                             }}
                           >
@@ -173,7 +194,7 @@ function AgentDetailsContent({
                 hint={[agent.role, agent.harness].filter(Boolean).join(" · ")}
               />
               <div className="mb-3 flex items-center gap-1 px-1">
-                <StatusPill status={agent.status} />
+                {WORKING_STATUSES.has(agent.status) ? <StatusPill status={agent.status} /> : null}
                 <span className="ms-auto flex items-center gap-1">
                   {environmentId === undefined ? null : (
                     <WorkspaceAgentProfileButton
@@ -194,6 +215,12 @@ function AgentDetailsContent({
                   </Button>
                 </span>
               </div>
+              {agent.status === "running" && agent.currentTask.trim() !== "" ? (
+                // What it is doing now; finished work lives in the Tasks tab.
+                <p className="mb-3 line-clamp-2 px-1 text-3xs text-muted-foreground">
+                  {gt("Working on: {task}", { task: agent.currentTask })}
+                </p>
+              ) : null}
               <ol className="space-y-0.5">
                 {AGENT_TABS.map((entry) => {
                   const isActive = entry.id === activeTab;
