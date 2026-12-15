@@ -205,6 +205,13 @@ name = "ortres-desktop"
 version = "0.1.0"
 
 [[package]]
+name = "ortres-fs"
+version = "0.1.0"
+dependencies = [
+ "pretty_assertions",
+]
+
+[[package]]
 name = "ortres-i18n"
 version = "0.1.0"
 dependencies = [
