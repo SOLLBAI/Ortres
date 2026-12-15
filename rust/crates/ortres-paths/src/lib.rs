@@ -2,8 +2,6 @@
 //! `packages/shared/src/path.ts` and `expandHomePath` in
 //! `packages/provider-core/src/server/pathExpansion.ts`.
 
-use std::path::Path;
-
 /// Joins a home directory with a `~`-relative value the way Node's `path.join` does.
 pub fn expand_home_path(value: &str, home: &str) -> String {
     if value.is_empty() {
@@ -13,12 +11,105 @@ pub fn expand_home_path(value: &str, home: &str) -> String {
         return home.to_string();
     }
     if value.starts_with("~/") || value.starts_with("~\\") {
-        return Path::new(home)
-            .join(&value[2..])
-            .to_string_lossy()
-            .into_owned();
+        return node_join(home, &value[2..], cfg!(windows));
     }
     value.to_string()
+}
+
+/// Node's `path.join(home, rest)`: empty parts are skipped and the result is normalized.
+fn node_join(home: &str, rest: &str, windows: bool) -> String {
+    let joined = match (home.is_empty(), rest.is_empty()) {
+        (true, true) => return ".".to_string(),
+        (true, false) => rest.to_string(),
+        (false, true) => home.to_string(),
+        (false, false) => format!("{home}{}{rest}", if windows { '\\' } else { '/' }),
+    };
+    if windows {
+        normalize_win32_path(&joined)
+    } else {
+        normalize_posix(&joined)
+    }
+}
+
+/// Node's `normalizeString`: drops empty and `.` segments and resolves `..`.
+fn normalize_segments<'a>(
+    segments: impl Iterator<Item = &'a str>,
+    allow_above_root: bool,
+) -> Vec<&'a str> {
+    let mut out: Vec<&str> = Vec::new();
+    for segment in segments {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if out.last().is_some_and(|last| *last != "..") {
+                    out.pop();
+                } else if allow_above_root {
+                    out.push("..");
+                }
+            }
+            _ => out.push(segment),
+        }
+    }
+    out
+}
+
+fn normalize_posix(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let mut tail = normalize_segments(path.split('/'), !absolute).join("/");
+    if tail.is_empty() && !absolute {
+        tail = ".".to_string();
+    }
+    if !tail.is_empty() && path.ends_with('/') {
+        tail.push('/');
+    }
+    if absolute { format!("/{tail}") } else { tail }
+}
+
+/// Node's `path.win32.normalize`.
+pub fn normalize_win32_path(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let (device, absolute, rest) =
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            let absolute = bytes.len() > 2 && is_sep(bytes[2]);
+            (&path[..2], absolute, &path[if absolute { 3 } else { 2 }..])
+        } else if bytes.len() > 2 && is_sep(bytes[0]) && is_sep(bytes[1]) && !is_sep(bytes[2]) {
+            unc_device(path)
+        } else {
+            ("", bytes.first().copied().is_some_and(is_sep), path)
+        };
+    let mut tail = normalize_segments(rest.split(['/', '\\']), !absolute).join("\\");
+    if tail.is_empty() && !absolute {
+        tail = ".".to_string();
+    }
+    if !tail.is_empty() && bytes.last().copied().is_some_and(is_sep) {
+        tail.push('\\');
+    }
+    let device = device.replace('/', "\\");
+    if absolute {
+        format!("{device}\\{tail}")
+    } else {
+        format!("{device}{tail}")
+    }
+}
+
+/// Splits `\\server\share` off a UNC path; anything shorter is a plain rooted path.
+fn unc_device(path: &str) -> (&str, bool, &str) {
+    let mut parts = path[2..]
+        .match_indices(['/', '\\'])
+        .map(|(index, _)| index + 2);
+    let Some(server_end) = parts.next().filter(|end| *end > 2) else {
+        return ("", true, path);
+    };
+    let share_end = parts.next().unwrap_or(path.len());
+    if share_end == server_end + 1 {
+        return ("", true, path);
+    }
+    let rest = if share_end < path.len() {
+        &path[share_end + 1..]
+    } else {
+        ""
+    };
+    (&path[..share_end], true, rest)
 }
 
 fn is_sep(byte: u8) -> bool {
@@ -353,6 +444,37 @@ mod tests {
         assert_eq!(expand_home_path("~", "H"), "H");
         assert_eq!(expand_home_path("~x", "H"), "~x");
         assert_eq!(expand_home_path("/a", "H"), "/a");
+    }
+
+    // regression: Node's path.join normalizes `.` and `..`; Path::join kept them.
+    #[test]
+    fn joins_like_node_path_join() {
+        let cases = [
+            ("a/../b", "C:\\Users\\me\\b", "/home/me/b"),
+            ("./x//y/", "C:\\Users\\me\\x\\y\\", "/home/me/x/y/"),
+            ("..\\..\\up", "C:\\up", "/home/me/..\\..\\up"),
+            ("a\\b/c/", "C:\\Users\\me\\a\\b\\c\\", "/home/me/a\\b/c/"),
+            (".", "C:\\Users\\me", "/home/me"),
+            ("", "C:\\Users\\me", "/home/me"),
+            ("..", "C:\\Users", "/home"),
+        ];
+        for (rest, win32, posix) in cases {
+            assert_eq!(
+                node_join("C:\\Users\\me", rest, true),
+                win32,
+                "win32 {rest:?}"
+            );
+            assert_eq!(node_join("/home/me", rest, false), posix, "posix {rest:?}");
+        }
+        assert_eq!(
+            node_join("\\\\srv\\share", "a/../b", true),
+            "\\\\srv\\share\\b"
+        );
+        assert_eq!(node_join("H", "code", true), "H\\code");
+        assert_eq!(node_join("\\\\srv\\share", "..", true), "\\\\srv\\share\\");
+        assert_eq!(node_join("\\\\srv", "x", true), "\\\\srv\\x\\");
+        assert_eq!(node_join("\\x", "..\\..\\y", true), "\\y");
+        assert_eq!(node_join("C:", "x", true), "C:\\x");
     }
 
     #[cfg(windows)]
