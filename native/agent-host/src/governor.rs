@@ -274,7 +274,7 @@ mod platform {
         #[cfg(target_os = "linux")]
         {
             loop {
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 if tree_rss_bytes(root_pid).is_some_and(|rss| limit > 0 && rss > limit) {
                     return;
                 }
