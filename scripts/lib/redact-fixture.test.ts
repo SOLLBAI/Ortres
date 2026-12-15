@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { redactFixtureLines } from "./redact-fixture.ts";
+import { joinFrameParts, redactFixtureLines } from "./redact-fixture.ts";
 
 const HOME = "C:\\Users\\me";
 
@@ -26,6 +26,33 @@ describe("redactFixtureLines", () => {
       first: "<ID:1>",
       again: "<ID:1>",
       different: "<ID:2>",
+    });
+  });
+
+  it("replaces the machine name in any case", () => {
+    const [line] = redactFixtureLines(
+      [
+        JSON.stringify({
+          dir: "out",
+          t: 0,
+          msg: { label: "DESKTOP-AB12", url: "http://desktop-ab12:3773" },
+        }),
+      ],
+      HOME,
+      { host: "DESKTOP-AB12" },
+    );
+    expect(JSON.parse(line!).msg).toEqual({ label: "<HOST>", url: "http://<HOST>:3773" });
+  });
+
+  it("replaces extra words such as a login", () => {
+    const [line] = redactFixtureLines(
+      [JSON.stringify({ dir: "out", t: 0, msg: { login: "Octo", url: "https://x/u/42?v=4" } })],
+      HOME,
+      { words: ["octo", "42"] },
+    );
+    expect(JSON.parse(line!).msg).toEqual({
+      login: "<REDACTED>",
+      url: "https://x/u/<REDACTED>?v=4",
     });
   });
 
@@ -61,5 +88,26 @@ describe("redactFixtureLines", () => {
   it("keeps numbers and key names", () => {
     const redacted = redactMsg({ count: 42, nested: { cwd: "C:\\Users\\me\\p" } });
     expect(redacted.msg).toEqual({ count: 42, nested: { cwd: "<HOME>\\p" } });
+  });
+});
+
+const out = (raw: string) => JSON.stringify({ dir: "out", t: 5, raw });
+const inbound = (tag: string) => JSON.stringify({ dir: "in", t: 6, msg: { _tag: tag } });
+
+describe("joinFrameParts", () => {
+  it("joins marked parts with the frame that ends them", () => {
+    expect(
+      joinFrameParts([out('\u001e{"_tag":'), out('\u001e"Chunk",'), out('"id":"1"}')]),
+    ).toEqual([JSON.stringify({ dir: "out", t: 5, msg: { _tag: "Chunk", id: "1" } })]);
+  });
+
+  it("keeps client frames that arrive mid-run after the joined frame", () => {
+    expect(
+      joinFrameParts([out('\u001e{"_tag":'), inbound("Ping"), out('"Pong"}'), inbound("Ack")]),
+    ).toEqual([
+      JSON.stringify({ dir: "out", t: 5, msg: { _tag: "Pong" } }),
+      inbound("Ping"),
+      inbound("Ack"),
+    ]);
   });
 });

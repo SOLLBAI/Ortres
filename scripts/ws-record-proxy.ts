@@ -96,6 +96,8 @@ function upgradeHeaders(incoming: NodeHttp.IncomingHttpHeaders): NodeHttp.Outgoi
     const value = incoming[name];
     if (value !== undefined) headers[name] = value;
   }
+  // DPoP proofs sign the URL the client dialed, so the server must see the proxy's authority.
+  if (incoming.host !== undefined) headers.host = incoming.host;
   return headers;
 }
 
