@@ -1,0 +1,373 @@
+[
+  {
+    "name": "relative",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "a.txt"
+    }
+  },
+  {
+    "name": "empty",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "empty.txt"
+    }
+  },
+  {
+    "name": "bom",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "bom.txt"
+    }
+  },
+  {
+    "name": "utf8",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "viet.txt"
+    }
+  },
+  {
+    "name": "escapes",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "crlf.txt"
+    }
+  },
+  {
+    "name": "deep",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "sub/deep/x.txt"
+    }
+  },
+  {
+    "name": "deep-backslash",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "sub\\deep\\x.txt"
+    }
+  },
+  {
+    "name": "dot",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "./a.txt"
+    }
+  },
+  {
+    "name": "dotdot-inside",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "sub/../a.txt"
+    }
+  },
+  {
+    "name": "case",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "A.TXT"
+    }
+  },
+  {
+    "name": "trailing-slash",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "a.txt/"
+    }
+  },
+  {
+    "name": "double-slash",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "sub//deep/x.txt"
+    }
+  },
+  {
+    "name": "outside",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "../outside.txt"
+    }
+  },
+  {
+    "name": "outside-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "../outside.txt",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "root-itself",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "."
+    }
+  },
+  {
+    "name": "missing",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "missing.txt"
+    }
+  },
+  {
+    "name": "missing-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "missing.txt",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "missing-dir-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "nodir/missing.txt",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "through-file-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "a.txt/x",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "directory",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "sub"
+    }
+  },
+  {
+    "name": "directory-slash",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "sub/"
+    }
+  },
+  {
+    "name": "binary",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "bin.dat"
+    }
+  },
+  {
+    "name": "invalid-utf8",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "bad.txt"
+    }
+  },
+  {
+    "name": "truncated",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "big.txt"
+    }
+  },
+  {
+    "name": "exact-limit",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "exact.txt"
+    }
+  },
+  {
+    "name": "trailing-dot",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "a.txt."
+    }
+  },
+  {
+    "name": "trailing-dot-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "a.txt.",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "absolute",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<ROOT>/a.txt"
+    }
+  },
+  {
+    "name": "absolute-backslash",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<ROOT_BACKSLASH>\\a.txt"
+    }
+  },
+  {
+    "name": "absolute-gitbash",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<ROOT_GITBASH>/a.txt"
+    }
+  },
+  {
+    "name": "absolute-dotdot",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<ROOT>/sub/../a.txt"
+    }
+  },
+  {
+    "name": "absolute-missing",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<ROOT>/missing.txt"
+    }
+  },
+  {
+    "name": "absolute-missing-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<ROOT>/missing.txt",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "absolute-dir",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<ROOT>/sub"
+    }
+  },
+  {
+    "name": "absolute-trailing-dot-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<ROOT>/a.txt.",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "home-missing-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "~/ortres-golden-no-such-file-7f3a",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "tilde-alone",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "~"
+    }
+  },
+  {
+    "name": "server-db",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<BASE>/userdata/statev2.sqlite"
+    }
+  },
+  {
+    "name": "server-db-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<BASE>/userdata/statev2.sqlite",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "server-secrets-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "<BASE>/userdata/secrets/x",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "network",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "\\\\no-such-host.invalid\\share\\x"
+    }
+  },
+  {
+    "name": "gone-root",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>/gone",
+      "relativePath": "x.txt"
+    }
+  },
+  {
+    "name": "gone-root-allow",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>/gone",
+      "relativePath": "x.txt",
+      "allowMissing": true
+    }
+  },
+  {
+    "name": "relative-cwd",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "relative/cwd",
+      "relativePath": "a.txt"
+    }
+  },
+  {
+    "name": "drive-relative",
+    "method": "projects.readFile",
+    "payload": {
+      "cwd": "<ROOT>",
+      "relativePath": "C:a.txt"
+    }
+  }
+]

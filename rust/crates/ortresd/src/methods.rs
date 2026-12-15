@@ -3,12 +3,16 @@
 use crate::list_entries;
 use futures::FutureExt;
 use ortres_fs::metadata::{EntryMetadata, MetadataHost, get_metadata};
-use ortres_protocol::{Failure, RequestId, Router, Session};
+use ortres_fs::read_file::{ReadFile, read_file};
+use ortres_protocol::{CauseReason, Exit, Failure, FromServer, RequestId, Router, Session};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 const LIST_ENTRIES: &str = "projects.listEntries";
 const GET_METADATA: &str = "filesystem.getMetadata";
+pub const READ_FILE: &str = "projects.readFile";
+/// The defect a local method fails with to hand its request back to Node.
+const DEFER_TAG: &str = "OrtresdDefer";
 /// `FILESYSTEM_PATH_MAX_LENGTH` and `FILESYSTEM_METADATA_BATCH_LIMIT` in packages/contracts/src/filesystem.ts.
 const PATH_MAX_LENGTH: usize = 512;
 const METADATA_BATCH_LIMIT: usize = 64;
@@ -24,6 +28,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                 && match message.get("tag").and_then(Value::as_str) {
                     Some(LIST_ENTRIES) => payload.is_some_and(is_ported_list_entries),
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
+                    Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
                     _ => false,
                 }
         }
@@ -72,6 +77,63 @@ fn is_valid_get_metadata(payload: &Value) -> bool {
         })
 }
 
+/// `ProjectReadFileInput`; anything it would reject or rewrite goes to Node.
+fn is_valid_read_file(payload: &Value) -> bool {
+    let cwd = payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .is_some_and(|cwd| !cwd.is_empty() && is_untrimmed(cwd));
+    let relative_path = payload
+        .get("relativePath")
+        .and_then(Value::as_str)
+        .is_some_and(|path| !path.is_empty() && path.encode_utf16().count() <= PATH_MAX_LENGTH);
+    let allow_missing = payload.get("allowMissing").is_none_or(Value::is_boolean);
+    cwd && relative_path && allow_missing
+}
+
+fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
+    match answer {
+        ReadFile::Read {
+            relative_path,
+            contents,
+            byte_length,
+            truncated,
+        } => Ok(json!({
+            "relativePath": relative_path,
+            "contents": contents,
+            "byteLength": byte_length,
+            "truncated": truncated,
+        })),
+        ReadFile::Absent { relative_path } => Ok(json!({
+            "relativePath": relative_path,
+            "contents": "",
+            "byteLength": 0,
+            "truncated": false,
+            "exists": false,
+        })),
+        ReadFile::Defer => Err(Failure::Die(json!({ "_tag": DEFER_TAG }))),
+    }
+}
+
+/// The request a reply hands back to Node, when it does.
+pub fn deferred_request(reply: &FromServer) -> Option<&RequestId> {
+    let FromServer::Exit {
+        request_id,
+        exit: Exit::Failure(reasons),
+    } = reply
+    else {
+        return None;
+    };
+    match reasons.as_slice() {
+        [CauseReason::Die(defect)]
+            if defect.get("_tag").and_then(Value::as_str) == Some(DEFER_TAG) =>
+        {
+            Some(request_id)
+        }
+        _ => None,
+    }
+}
+
 fn metadata_json(entry: Option<EntryMetadata>) -> Value {
     match entry {
         None => Value::Null,
@@ -94,7 +156,31 @@ fn metadata_json(entry: Option<EntryMetadata>) -> Value {
 pub fn router(scopes: Vec<String>, files: Arc<MetadataHost>) -> Router {
     let scopes = Arc::new(scopes);
     let metadata_scopes = scopes.clone();
+    let read_scopes = scopes.clone();
+    let read_files = files.clone();
     Router::new()
+        .unary(READ_FILE, move |payload, _| {
+            let scopes = read_scopes.clone();
+            let files = read_files.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+                let relative_path = payload["relativePath"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                let allow_missing = payload["allowMissing"].as_bool().unwrap_or(false);
+                match tokio::task::spawn_blocking(move || {
+                    read_file(&cwd, &relative_path, allow_missing, &files)
+                })
+                .await
+                {
+                    Ok(answer) => read_file_json(answer),
+                    Err(join) => Err(Failure::Die(json!(join.to_string()))),
+                }
+            }
+            .boxed()
+        })
         .unary(GET_METADATA, move |payload, _| {
             let scopes = metadata_scopes.clone();
             let files = files.clone();
@@ -170,6 +256,7 @@ fn legacy_parent(scope: &str) -> &str {
 }
 
 #[cfg(test)]
+#[allow(clippy::panic)]
 mod tests {
     use super::*;
 
@@ -244,5 +331,53 @@ mod tests {
             r#"{"kind":"file","byteLength":0}"#
         );
         assert_eq!(metadata_json(None), Value::Null);
+    }
+
+    #[test]
+    fn takes_only_valid_read_files() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": READ_FILE, "payload": payload, "headers": [] });
+        assert!(is_local(
+            &request(json!({ "cwd": "/p", "relativePath": " a" })),
+            &session
+        ));
+        assert!(is_local(
+            &request(json!({ "cwd": "/p", "relativePath": "a", "allowMissing": true })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "cwd": " /p", "relativePath": "a" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "cwd": "/p", "relativePath": "" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "cwd": "/p", "relativePath": "a", "allowMissing": "yes" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "cwd": "/p", "relativePath": "a".repeat(PATH_MAX_LENGTH + 1) })),
+            &session
+        ));
+    }
+
+    #[test]
+    fn recognizes_a_hand_back() {
+        let id = RequestId::String("7".into());
+        let Err(Failure::Die(defect)) = read_file_json(ReadFile::Defer) else {
+            panic!("a deferred read fails with a defect");
+        };
+        let handed_back = FromServer::Exit {
+            request_id: id.clone(),
+            exit: Exit::die(defect),
+        };
+        assert_eq!(deferred_request(&handed_back), Some(&id));
+        let failed = FromServer::Exit {
+            request_id: id,
+            exit: Exit::die(json!({ "_tag": "Other" })),
+        };
+        assert_eq!(deferred_request(&failed), None);
     }
 }

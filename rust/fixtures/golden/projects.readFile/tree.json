@@ -1,0 +1,39 @@
+{
+  "dirs": ["sub/deep"],
+  "files": {
+    "a.txt": {
+      "text": "alpha\nbeta\n"
+    },
+    "empty.txt": {
+      "text": ""
+    },
+    "bom.txt": {
+      "hex": "efbbbf686920626f6d0a"
+    },
+    "viet.txt": {
+      "text": "Tiếng Việt có dấu ✓ 日本語\n"
+    },
+    "crlf.txt": {
+      "text": "one\r\ntwo\r\n\ttab \"quote\" \\ back\u001f\n"
+    },
+    "bin.dat": {
+      "hex": "6869006869"
+    },
+    "bad.txt": {
+      "hex": "68c328"
+    },
+    "big.txt": {
+      "repeat": "a",
+      "count": 1048575,
+      "tail": "é and more"
+    },
+    "exact.txt": {
+      "repeat": "b",
+      "count": 1048576,
+      "tail": ""
+    },
+    "sub/deep/x.txt": {
+      "text": "deep\n"
+    }
+  }
+}

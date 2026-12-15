@@ -1,0 +1,45 @@
+{"name": "relative", "payload": {"cwd": "<ROOT>", "relativePath": "a.txt"}, "exit": {"ok": {"relativePath": "a.txt", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}
+{"name": "empty", "payload": {"cwd": "<ROOT>", "relativePath": "empty.txt"}, "exit": {"ok": {"relativePath": "empty.txt", "contents": "", "byteLength": 0, "truncated": false}}}
+{"name": "bom", "payload": {"cwd": "<ROOT>", "relativePath": "bom.txt"}, "exit": {"ok": {"relativePath": "bom.txt", "contents": "hi bom\n", "byteLength": 10, "truncated": false}}}
+{"name": "utf8", "payload": {"cwd": "<ROOT>", "relativePath": "viet.txt"}, "exit": {"ok": {"relativePath": "viet.txt", "contents": "Tiếng Việt có dấu ✓ 日本語\n", "byteLength": 39, "truncated": false}}}
+{"name": "escapes", "payload": {"cwd": "<ROOT>", "relativePath": "crlf.txt"}, "exit": {"ok": {"relativePath": "crlf.txt", "contents": "one\r\ntwo\r\n\ttab \"quote\" \\ back\u001f\n", "byteLength": 31, "truncated": false}}}
+{"name": "deep", "payload": {"cwd": "<ROOT>", "relativePath": "sub/deep/x.txt"}, "exit": {"ok": {"relativePath": "sub/deep/x.txt", "contents": "deep\n", "byteLength": 5, "truncated": false}}}
+{"name": "deep-backslash", "payload": {"cwd": "<ROOT>", "relativePath": "sub\\deep\\x.txt"}, "exit": {"ok": {"relativePath": "sub/deep/x.txt", "contents": "deep\n", "byteLength": 5, "truncated": false}}}
+{"name": "dot", "payload": {"cwd": "<ROOT>", "relativePath": "./a.txt"}, "exit": {"ok": {"relativePath": "a.txt", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}
+{"name": "dotdot-inside", "payload": {"cwd": "<ROOT>", "relativePath": "sub/../a.txt"}, "exit": {"ok": {"relativePath": "a.txt", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}
+{"name": "case", "payload": {"cwd": "<ROOT>", "relativePath": "A.TXT"}, "exit": {"ok": {"relativePath": "A.TXT", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}
+{"name": "trailing-slash", "payload": {"cwd": "<ROOT>", "relativePath": "a.txt/"}, "exit": {"ok": {"relativePath": "a.txt", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}
+{"name": "double-slash", "payload": {"cwd": "<ROOT>", "relativePath": "sub//deep/x.txt"}, "exit": {"ok": {"relativePath": "sub/deep/x.txt", "contents": "deep\n", "byteLength": 5, "truncated": false}}}
+{"name": "outside", "payload": {"cwd": "<ROOT>", "relativePath": "../outside.txt"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "workspace_path_outside_root"}}}
+{"name": "outside-allow", "payload": {"cwd": "<ROOT>", "relativePath": "../outside.txt", "allowMissing": true}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "workspace_path_outside_root"}}}
+{"name": "root-itself", "payload": {"cwd": "<ROOT>", "relativePath": "."}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "workspace_path_outside_root"}}}
+{"name": "missing", "payload": {"cwd": "<ROOT>", "relativePath": "missing.txt"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "operation_failed"}}}
+{"name": "missing-allow", "payload": {"cwd": "<ROOT>", "relativePath": "missing.txt", "allowMissing": true}, "exit": {"ok": {"relativePath": "missing.txt", "contents": "", "byteLength": 0, "truncated": false, "exists": false}}}
+{"name": "missing-dir-allow", "payload": {"cwd": "<ROOT>", "relativePath": "nodir/missing.txt", "allowMissing": true}, "exit": {"ok": {"relativePath": "nodir/missing.txt", "contents": "", "byteLength": 0, "truncated": false, "exists": false}}}
+{"name": "through-file-allow", "payload": {"cwd": "<ROOT>", "relativePath": "a.txt/x", "allowMissing": true}, "exit": {"ok": {"relativePath": "a.txt/x", "contents": "", "byteLength": 0, "truncated": false, "exists": false}}}
+{"name": "directory", "payload": {"cwd": "<ROOT>", "relativePath": "sub"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "path_not_file"}}}
+{"name": "directory-slash", "payload": {"cwd": "<ROOT>", "relativePath": "sub/"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "path_not_file"}}}
+{"name": "binary", "payload": {"cwd": "<ROOT>", "relativePath": "bin.dat"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "binary_file"}}}
+{"name": "invalid-utf8", "payload": {"cwd": "<ROOT>", "relativePath": "bad.txt"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "binary_file"}}}
+{"name": "truncated", "payload": {"cwd": "<ROOT>", "relativePath": "big.txt"}, "exit": {"ok": {"relativePath": "big.txt", "byteLength": 1048586, "truncated": true, "contentsSha256": "3311ea1faad557de3899e89a39076c69d9d0cc5b4cff56a0b61339f487395d56"}}}
+{"name": "exact-limit", "payload": {"cwd": "<ROOT>", "relativePath": "exact.txt"}, "exit": {"ok": {"relativePath": "exact.txt", "byteLength": 1048576, "truncated": false, "contentsSha256": "e56ec8dc1862be6c09c53620cbc0f00f639de2a51c882745fbbc4e144714b3c2"}}}
+{"name": "trailing-dot", "payload": {"cwd": "<ROOT>", "relativePath": "a.txt."}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "operation_failed"}}}
+{"name": "trailing-dot-allow", "payload": {"cwd": "<ROOT>", "relativePath": "a.txt.", "allowMissing": true}, "exit": {"ok": {"relativePath": "a.txt.", "contents": "", "byteLength": 0, "truncated": false, "exists": false}}}
+{"name": "absolute", "payload": {"cwd": "<ROOT>", "relativePath": "<ROOT>/a.txt"}, "exit": {"ok": {"relativePath": "<ROOT>/a.txt", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}
+{"name": "absolute-backslash", "payload": {"cwd": "<ROOT>", "relativePath": "<ROOT_BACKSLASH>\\a.txt"}, "exit": {"ok": {"relativePath": "<ROOT_BACKSLASH>\\a.txt", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}
+{"name": "absolute-gitbash", "payload": {"cwd": "<ROOT>", "relativePath": "<ROOT_GITBASH>/a.txt"}, "exit": {"ok": {"relativePath": "<ROOT_GITBASH>/a.txt", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}
+{"name": "absolute-dotdot", "payload": {"cwd": "<ROOT>", "relativePath": "<ROOT>/sub/../a.txt"}, "exit": {"ok": {"relativePath": "<ROOT>/sub/../a.txt", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}
+{"name": "absolute-missing", "payload": {"cwd": "<ROOT>", "relativePath": "<ROOT>/missing.txt"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "operation_failed"}}}
+{"name": "absolute-missing-allow", "payload": {"cwd": "<ROOT>", "relativePath": "<ROOT>/missing.txt", "allowMissing": true}, "exit": {"ok": {"relativePath": "<ROOT>/missing.txt", "contents": "", "byteLength": 0, "truncated": false, "exists": false}}}
+{"name": "absolute-dir", "payload": {"cwd": "<ROOT>", "relativePath": "<ROOT>/sub"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "path_not_file"}}}
+{"name": "absolute-trailing-dot-allow", "payload": {"cwd": "<ROOT>", "relativePath": "<ROOT>/a.txt.", "allowMissing": true}, "exit": {"ok": {"relativePath": "<ROOT>/a.txt.", "contents": "", "byteLength": 0, "truncated": false, "exists": false}}}
+{"name": "home-missing-allow", "payload": {"cwd": "<ROOT>", "relativePath": "~/ortres-golden-no-such-file-7f3a", "allowMissing": true}, "exit": {"ok": {"relativePath": "~/ortres-golden-no-such-file-7f3a", "contents": "", "byteLength": 0, "truncated": false, "exists": false}}}
+{"name": "tilde-alone", "payload": {"cwd": "<ROOT>", "relativePath": "~"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "operation_failed"}}}
+{"name": "server-db", "payload": {"cwd": "<ROOT>", "relativePath": "<BASE>/userdata/statev2.sqlite"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "workspace_path_outside_root"}}}
+{"name": "server-db-allow", "payload": {"cwd": "<ROOT>", "relativePath": "<BASE>/userdata/statev2.sqlite", "allowMissing": true}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "workspace_path_outside_root"}}}
+{"name": "server-secrets-allow", "payload": {"cwd": "<ROOT>", "relativePath": "<BASE>/userdata/secrets/x", "allowMissing": true}, "exit": {"ok": {"relativePath": "<BASE>/userdata/secrets/x", "contents": "", "byteLength": 0, "truncated": false, "exists": false}}}
+{"name": "network", "payload": {"cwd": "<ROOT>", "relativePath": "\\\\no-such-host.invalid\\share\\x"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "workspace_path_outside_root"}}}
+{"name": "gone-root", "payload": {"cwd": "<ROOT>/gone", "relativePath": "x.txt"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "operation_failed"}}}
+{"name": "gone-root-allow", "payload": {"cwd": "<ROOT>/gone", "relativePath": "x.txt", "allowMissing": true}, "exit": {"ok": {"relativePath": "x.txt", "contents": "", "byteLength": 0, "truncated": false, "exists": false}}}
+{"name": "relative-cwd", "payload": {"cwd": "relative/cwd", "relativePath": "a.txt"}, "exit": {"err": {"_tag": "ProjectReadFileError", "failure": "operation_failed"}}}
+{"name": "drive-relative", "payload": {"cwd": "<ROOT>", "relativePath": "C:a.txt"}, "exit": {"ok": {"relativePath": "a.txt", "contents": "alpha\nbeta\n", "byteLength": 11, "truncated": false}}}

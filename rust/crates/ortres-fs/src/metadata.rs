@@ -81,7 +81,7 @@ fn metadata_for_path(requested: &str, host: &MetadataHost) -> Option<EntryMetada
 /// Node's `fs` calls go through `path.toNamespacedPath`: on Windows a resolved `\\\\?\\` path,
 /// so Win32 does not strip trailing dots and spaces (`notes.txt.` is not `notes.txt`).
 #[cfg(windows)]
-fn namespaced_path(absolute: &str) -> PathBuf {
+pub(crate) fn namespaced_path(absolute: &str) -> PathBuf {
     let mut resolved = ortres_paths::normalize_win32_path(absolute);
     if resolved.starts_with('\\') && !resolved.starts_with("\\\\") {
         // A rooted path without a drive takes the current one, as `path.resolve` does.
@@ -99,7 +99,7 @@ fn namespaced_path(absolute: &str) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn namespaced_path(absolute: &str) -> PathBuf {
+pub(crate) fn namespaced_path(absolute: &str) -> PathBuf {
     PathBuf::from(absolute)
 }
 
@@ -113,12 +113,12 @@ fn read_header_mime_type(path: &Path) -> Option<&'static str> {
     file_header_mime_type(&header)
 }
 
-fn is_sep(c: char) -> bool {
+pub(crate) fn is_sep(c: char) -> bool {
     c == '/' || (cfg!(windows) && c == '\\')
 }
 
 /// Node's `path.isAbsolute` for this platform.
-fn is_node_absolute(path: &str) -> bool {
+pub(crate) fn is_node_absolute(path: &str) -> bool {
     let mut chars = path.chars();
     match chars.next() {
         Some(c) if is_sep(c) => true,
@@ -141,7 +141,7 @@ fn extname_is_empty(path: &str) -> bool {
 
 /// Git Bash, which runs Claude Code's Bash tool on Windows, prints `C:\x` as `/c/x`.
 #[cfg(windows)]
-fn to_host_drive_path(requested: &str) -> String {
+pub(crate) fn to_host_drive_path(requested: &str) -> String {
     let bytes = requested.as_bytes();
     let is_drive = bytes.len() >= 2
         && bytes[0] == b'/'
@@ -156,7 +156,7 @@ fn to_host_drive_path(requested: &str) -> String {
 
 /// WSL mounts Windows drives under a configurable automount root, so only `wslpath` knows where.
 #[cfg(target_os = "linux")]
-fn to_host_drive_path(requested: &str) -> String {
+pub(crate) fn to_host_drive_path(requested: &str) -> String {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
@@ -198,7 +198,7 @@ fn to_host_drive_path(requested: &str) -> String {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn to_host_drive_path(requested: &str) -> String {
+pub(crate) fn to_host_drive_path(requested: &str) -> String {
     requested.to_string()
 }
 
@@ -211,7 +211,7 @@ fn real_path(path: &Path) -> String {
 }
 
 /// `canonicalize` on Windows returns `\\?\C:\x` or `\\?\UNC\srv\x`; Node prints `C:\x`, `\\srv\x`.
-fn strip_verbatim(path: &str) -> String {
+pub(crate) fn strip_verbatim(path: &str) -> String {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
     } else if let Some(rest) = path.strip_prefix(r"\\?\") {
@@ -222,7 +222,7 @@ fn strip_verbatim(path: &str) -> String {
 }
 
 /// `isWithinRoot`: Node's `path.relative` compares Windows paths case-insensitively.
-fn is_within_root(candidate: &str, root: &str) -> bool {
+pub(crate) fn is_within_root(candidate: &str, root: &str) -> bool {
     let fold = |value: &str| {
         let trimmed = value.trim_end_matches(is_sep);
         let value = if trimmed.is_empty() { value } else { trimmed };
@@ -245,7 +245,7 @@ fn is_within_root(candidate: &str, root: &str) -> bool {
     candidate.starts_with(&prefix)
 }
 
-fn is_server_internal_path(path: &Path, dirs: &ServerDirs) -> bool {
+pub(crate) fn is_server_internal_path(path: &Path, dirs: &ServerDirs) -> bool {
     let file = real_path(path);
     let state_dir = real_path(&dirs.state_dir);
     let parent_and_name = file
