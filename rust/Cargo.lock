@@ -992,7 +992,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "prettyplease",
- "proc-macro2",
  "quote",
  "schemars",
  "serde_json",
