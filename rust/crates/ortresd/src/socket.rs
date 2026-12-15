@@ -87,7 +87,15 @@ pub async fn handle(
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |client| pipe(client, upstream, mode, state.files.clone()))
+        .on_upgrade(move |client| {
+            pipe(
+                client,
+                upstream,
+                mode,
+                state.files.clone(),
+                state.db.clone(),
+            )
+        })
 }
 
 fn has_query_param(query: &str, name: &str) -> bool {
@@ -107,6 +115,7 @@ async fn pipe(
     mut upstream: Upstream,
     mode: Mode,
     files: Arc<ortres_fs::metadata::MetadataHost>,
+    db: Arc<crate::db::Store>,
 ) {
     let mut local = None;
     let mut split_frames = false;
@@ -124,7 +133,7 @@ async fn pipe(
         split_frames = split;
         if answer_locally {
             local = Some(Session::new(
-                Arc::new(methods::router(scopes, files)),
+                Arc::new(methods::router(scopes, files, db)),
                 Vec::new(),
             ));
         }
@@ -248,7 +257,10 @@ fn route(
         return (Some(text.to_string()), Vec::new());
     }
     for message in &mine {
-        if message.get("tag").and_then(Value::as_str) == Some(methods::READ_FILE)
+        if message
+            .get("tag")
+            .and_then(Value::as_str)
+            .is_some_and(methods::may_hand_back)
             && let Some(id) = message
                 .get("id")
                 .and_then(ortres_protocol::RequestId::from_value)

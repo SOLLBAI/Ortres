@@ -20,6 +20,9 @@ pub struct Listen {
     pub state_dir: String,
     pub secrets_dir: String,
     pub mtls_dir: String,
+    pub db_path: String,
+    /// Node's `BUILD_MIGRATION_HEAD`: the schema ortresd may read.
+    pub migration_head: i64,
 }
 
 impl Listen {
@@ -34,6 +37,8 @@ impl Listen {
             state_dir: value.get("stateDir")?.as_str()?.to_string(),
             secrets_dir: value.get("secretsDir")?.as_str()?.to_string(),
             mtls_dir: value.get("mtlsDir")?.as_str()?.to_string(),
+            db_path: value.get("dbPath")?.as_str()?.to_string(),
+            migration_head: value.get("migrationHead")?.as_i64()?,
         })
     }
 }
@@ -88,7 +93,7 @@ mod tests {
 
     #[test]
     fn parses_the_listen_line() {
-        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"privateNetworkOnly":true,"mtls":false,"homeDir":"/h","stateDir":"/h/u","secretsDir":"/h/u/secrets","mtlsDir":"/h/u/mtls"}"#;
+        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"privateNetworkOnly":true,"mtls":false,"homeDir":"/h","stateDir":"/h/u","secretsDir":"/h/u/secrets","mtlsDir":"/h/u/mtls","dbPath":"/h/u/statev2.sqlite","migrationHead":144}"#;
         assert_eq!(
             Listen::parse(line),
             Some(Listen {
@@ -100,6 +105,8 @@ mod tests {
                 state_dir: "/h/u".into(),
                 secrets_dir: "/h/u/secrets".into(),
                 mtls_dir: "/h/u/mtls".into(),
+                db_path: "/h/u/statev2.sqlite".into(),
+                migration_head: 144,
             })
         );
         assert_eq!(Listen::parse("pairingUrl: http://x"), None);

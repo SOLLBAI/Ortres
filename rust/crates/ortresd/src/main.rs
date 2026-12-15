@@ -4,6 +4,8 @@
 //!
 //! Usage: ortresd [--node <exe>] [--node-entry <file>] [Node server args...]
 
+mod db;
+mod inference;
 mod list_entries;
 mod methods;
 mod net;
@@ -78,6 +80,10 @@ async fn run(args: Args) -> anyhow::Result<()> {
                 mtls_dir: listen.mtls_dir.clone().into(),
             },
         }),
+        db: Arc::new(db::Store::new(
+            listen.db_path.clone().into(),
+            listen.migration_head,
+        )),
     });
     let app = Router::new()
         .fallback(proxy::handle)

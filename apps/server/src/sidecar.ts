@@ -16,9 +16,10 @@ export const SidecarConfig = Config.all({
 });
 
 /**
- * The stdout line that tells ortresd which public listener to open, and the
+ * The stdout line that tells ortresd which public listener to open, the
  * paths its file methods need to answer like this server (home for `~`, and
- * the state folders whose files reads refuse).
+ * the state folders whose files reads refuse), and the database it may read
+ * once it records this build's migrations (SOLLBAI/Ortres#1021).
  */
 export const sidecarListenLine = (listen: {
   readonly host: string | null;
@@ -29,6 +30,8 @@ export const sidecarListenLine = (listen: {
   readonly stateDir: string;
   readonly secretsDir: string;
   readonly mtlsDir: string;
+  readonly dbPath: string;
+  readonly migrationHead: number;
 }): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
 
 /** Marks a request forwarded by ortresd; clients cannot know its value. */

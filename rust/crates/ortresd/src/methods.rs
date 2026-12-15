@@ -1,5 +1,7 @@
 //! RPC methods ortresd answers itself. Everything else goes to the Node server.
 
+use crate::db::Store;
+use crate::inference::latest_for_thread;
 use crate::list_entries;
 use futures::FutureExt;
 use ortres_fs::metadata::{EntryMetadata, MetadataHost, get_metadata};
@@ -10,7 +12,8 @@ use std::sync::Arc;
 
 const LIST_ENTRIES: &str = "projects.listEntries";
 const GET_METADATA: &str = "filesystem.getMetadata";
-pub const READ_FILE: &str = "projects.readFile";
+const READ_FILE: &str = "projects.readFile";
+const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
 /// The defect a local method fails with to hand its request back to Node.
 const DEFER_TAG: &str = "OrtresdDefer";
 /// `FILESYSTEM_PATH_MAX_LENGTH` and `FILESYSTEM_METADATA_BATCH_LIMIT` in packages/contracts/src/filesystem.ts.
@@ -29,6 +32,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(LIST_ENTRIES) => payload.is_some_and(is_ported_list_entries),
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
+                    Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
+                        payload
+                            .get("threadId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| !id.is_empty() && is_untrimmed(id))
+                    }),
                     _ => false,
                 }
         }
@@ -42,7 +51,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
 
 /// A string `TrimmedNonEmptyString` would keep as is. Rust and JavaScript trim
 /// different characters, so any edge whitespace by either rule goes to Node.
-fn is_untrimmed(text: &str) -> bool {
+pub fn is_untrimmed(text: &str) -> bool {
     let edge = |c: char| c.is_whitespace() || c == '\u{feff}';
     !text.starts_with(edge) && !text.ends_with(edge)
 }
@@ -111,8 +120,17 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
             "truncated": false,
             "exists": false,
         })),
-        ReadFile::Defer => Err(Failure::Die(json!({ "_tag": DEFER_TAG }))),
+        ReadFile::Defer => Err(hand_back()),
     }
+}
+
+/// Methods whose handler may hand its request back to Node.
+pub fn may_hand_back(tag: &str) -> bool {
+    matches!(tag, READ_FILE | GET_THREAD_INFERENCE_REQUEST)
+}
+
+fn hand_back() -> Failure {
+    Failure::Die(json!({ "_tag": DEFER_TAG }))
 }
 
 /// The request a reply hands back to Node, when it does.
@@ -153,12 +171,31 @@ fn metadata_json(entry: Option<EntryMetadata>) -> Value {
 }
 
 /// Methods for one connection, authorized with that session's scopes.
-pub fn router(scopes: Vec<String>, files: Arc<MetadataHost>) -> Router {
+pub fn router(scopes: Vec<String>, files: Arc<MetadataHost>, db: Arc<Store>) -> Router {
     let scopes = Arc::new(scopes);
+    let inference_scopes = scopes.clone();
     let metadata_scopes = scopes.clone();
     let read_scopes = scopes.clone();
     let read_files = files.clone();
     Router::new()
+        .unary(GET_THREAD_INFERENCE_REQUEST, move |payload, _| {
+            let scopes = inference_scopes.clone();
+            let db = db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
+                match tokio::task::spawn_blocking(move || {
+                    db.read(|connection| latest_for_thread(connection, &thread_id))
+                })
+                .await
+                {
+                    Ok(Some(value)) => Ok(value),
+                    Ok(None) => Err(hand_back()),
+                    Err(join) => Err(Failure::Die(json!(join.to_string()))),
+                }
+            }
+            .boxed()
+        })
         .unary(READ_FILE, move |payload, _| {
             let scopes = read_scopes.clone();
             let files = read_files.clone();
