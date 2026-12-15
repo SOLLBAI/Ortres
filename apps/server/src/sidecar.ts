@@ -24,7 +24,7 @@ export const sidecarListenLine = (listen: {
 }): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
 
 /** Marks a request forwarded by ortresd; clients cannot know its value. */
-export const SIDECAR_HEADER = "x-ortres-sidecar";
+const SIDECAR_HEADER = "x-ortres-sidecar";
 
 export const isSidecarRequest = (
   headers: Readonly<Record<string, string | undefined>>,
@@ -47,7 +47,7 @@ export const isSidecarRequest = (
  * ortresd reads it to authorize the methods it answers itself and never
  * passes it to the client.
  */
-export const sidecarSessionFrame = (scopes: ReadonlyArray<string>): string =>
+const sidecarSessionFrame = (scopes: ReadonlyArray<string>): string =>
   JSON.stringify({ _tag: "OrtresdSession", scopes });
 
 /**
