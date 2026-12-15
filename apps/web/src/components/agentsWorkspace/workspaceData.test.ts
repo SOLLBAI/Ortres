@@ -68,6 +68,24 @@ describe("agent workspace data", () => {
       },
     };
     expect(isStarterTeamWorkspace(chatted)).toBe(false);
+
+    const withModel = seedWorkspace("project", "/workspace");
+    const ownModel = {
+      ...withModel,
+      agents: withModel.agents.map((agent, index) =>
+        index === 1 ? { ...agent, providerInstanceId: "codex", model: "gpt-5" } : agent,
+      ),
+    };
+    expect(isStarterTeamWorkspace(ownModel)).toBe(false);
+
+    const withSession = seedWorkspace("project", "/workspace");
+    const openedSession = {
+      ...withSession,
+      agents: withSession.agents.map((agent, index) =>
+        index === 2 ? { ...agent, threadId: "thread-1" } : agent,
+      ),
+    };
+    expect(isStarterTeamWorkspace(openedSession)).toBe(false);
   });
 
   it("defaults new agents to idle and root when none is given", () => {
