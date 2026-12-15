@@ -168,7 +168,9 @@ impl Record {
         last.insert("model".into(), Value::String(self.model));
         last.insert(
             "completedAt".into(),
-            Value::String(iso_at(self.received_at + self.duration_ms.unwrap_or(0.0))?),
+            Value::String(crate::iso::format(
+                self.received_at + self.duration_ms.unwrap_or(0.0),
+            )?),
         );
         last.insert("promptTokens".into(), count(self.prompt_tokens)?);
         last.insert(
@@ -224,64 +226,12 @@ fn js_number(value: f64) -> Option<Value> {
     None
 }
 
-/// `DateTime.formatIso` for whole milliseconds in years 1970 to 9999.
-fn iso_at(millis: f64) -> Option<String> {
-    if millis.fract() != 0.0 || !(0.0..=253_402_300_799_999.0).contains(&millis) {
-        return None;
-    }
-    let millis = millis as i64;
-    let days = millis.div_euclid(86_400_000);
-    let of_day = millis.rem_euclid(86_400_000);
-    let (year, month, day) = civil_from_days(days);
-    Some(format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
-        of_day / 3_600_000,
-        of_day / 60_000 % 60,
-        of_day / 1_000 % 60,
-        of_day % 1_000
-    ))
-}
-
-/// Howard Hinnant's `civil_from_days`, for days since 1970-01-01.
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month, day)
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
     use serde_json::json;
-
-    #[test]
-    fn formats_dates_like_to_iso_string() {
-        assert_eq!(iso_at(0.0).as_deref(), Some("1970-01-01T00:00:00.000Z"));
-        assert_eq!(
-            iso_at(1_765_800_123_456.0).as_deref(),
-            Some("2025-12-15T12:02:03.456Z")
-        );
-        assert_eq!(
-            iso_at(951_782_400_000.0).as_deref(),
-            Some("2000-02-29T00:00:00.000Z")
-        );
-        assert_eq!(
-            iso_at(253_402_300_799_999.0).as_deref(),
-            Some("9999-12-31T23:59:59.999Z")
-        );
-        assert_eq!(iso_at(253_402_300_800_000.0), None);
-        assert_eq!(iso_at(1.5), None);
-        assert_eq!(iso_at(-1.0), None);
-    }
 
     #[test]
     fn writes_numbers_like_json_stringify() {
