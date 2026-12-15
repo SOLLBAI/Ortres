@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, shadcn/no-restyle -- The orchestration workspace derives conversations from live orchestration state. */
 import { Outlet, useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -368,8 +368,9 @@ function AgentsWorkspaceLayout({
       : null;
   const isGroup = activeGroup !== null;
   // A team that is still working may be viewed, but its workflow graph stays as it is.
+  const locale = useLocale();
   const workflowLockReason =
-    activeGroup === null ? null : teamWorkflowLockReasonForGroup(state, activeGroup.id);
+    activeGroup === null ? null : teamWorkflowLockReasonForGroup(state, activeGroup.id, locale);
 
   // Leave Connect mode as soon as the workflow locks, so the canvas does not stay armed.
   useEffect(() => {
@@ -1879,9 +1880,12 @@ export function WorkflowCanvasPanel({
             <div
               id={workflowLockId}
               role="status"
-              className="pointer-events-none absolute start-2 top-2 max-w-[280px] rounded-md border border-border bg-background/90 px-2 py-1 text-3xs leading-relaxed text-muted-foreground backdrop-blur"
+              className="pointer-events-none absolute start-2 top-2 max-w-[320px] rounded-md border border-border bg-background/90 px-2 py-1 text-3xs leading-relaxed text-muted-foreground backdrop-blur"
             >
-              {lockText}
+              <div className="font-medium text-foreground">
+                <T>Running: editing is paused</T>
+              </div>
+              <div>{lockText}</div>
             </div>
           ) : null}
           {readOnly ? null : (

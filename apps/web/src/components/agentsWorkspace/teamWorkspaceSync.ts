@@ -285,6 +285,54 @@ export function mergeTeamWorkspaceFromServer(
   };
 }
 
+/**
+ * Drops this browser's workflow edits (links, members' team, parent, position and prompt, removed
+ * members) for the server's copy after a save was refused because a team runs. Everything else
+ * stays local, so the next save carries no workflow change and goes through.
+ */
+export function rollbackWorkflowToServer(
+  local: AgentsWorkspaceState,
+  remote: AgentsWorkspaceState,
+): AgentsWorkspaceState {
+  const remoteAgents = new Map(remote.agents.map((agent) => [agent.id, agent]));
+  const localIds = new Set(local.agents.map((agent) => agent.id));
+  const agents: WorkspaceAgent[] = [
+    ...local.agents.map((agent) => {
+      const stored = remoteAgents.get(agent.id);
+      return stored === undefined
+        ? agent
+        : {
+            ...agent,
+            groupId: stored.groupId,
+            parentId: stored.parentId,
+            x: stored.x,
+            y: stored.y,
+            instructions: stored.instructions,
+          };
+    }),
+    ...remote.agents.filter((agent) => !localIds.has(agent.id)),
+  ];
+  const agentIds = new Set(agents.map((agent) => agent.id));
+  const edges = remote.edges.filter(
+    (edge) => agentIds.has(edge.source) && agentIds.has(edge.target),
+  );
+  const edgeIds = new Set(edges.map((edge) => edge.id));
+  const current = local.tombstones ?? {};
+  const tombstones = cleanTombstones({
+    agents: uniqueIds(current.agents).filter((id) => !remoteAgents.has(id)),
+    groups: uniqueIds(current.groups),
+    edges: uniqueIds(current.edges).filter((id) => !edgeIds.has(id)),
+    proposals: uniqueIds(current.proposals),
+  });
+  const { tombstones: _dropped, ...rest } = local;
+  return {
+    ...rest,
+    agents,
+    edges,
+    ...(tombstones === undefined ? {} : { tombstones }),
+  };
+}
+
 /** Applies a workflow proposal the user approved, as the manager's apply would have. */
 export function applyWorkflowProposal(
   state: AgentsWorkspaceState,

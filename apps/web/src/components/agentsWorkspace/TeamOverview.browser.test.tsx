@@ -416,7 +416,9 @@ describe("team workflow lock", () => {
     await expect.element(screen.getByRole("button", { name: "Design workflow" })).toBeDisabled();
     await expect
       .element(
-        screen.getByText("The team is working. You can edit the workflow when all work finishes."),
+        screen.getByText(
+          "The team is running. The workflow can't be changed until it finishes. Try again after the run.",
+        ),
       )
       .toBeVisible();
   });

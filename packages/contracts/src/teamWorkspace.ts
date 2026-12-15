@@ -117,6 +117,8 @@ export class TeamWorkspaceError extends Schema.TaggedError<TeamWorkspaceError>()
   {
     message: Schema.String,
     projectId: Schema.optional(ProjectId),
+    /** `workflowLocked`: the save edits a running team's workflow; reload the workflow, not retry. */
+    reason: Schema.optional(Schema.Literal("workflowLocked")),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -138,4 +140,3 @@ export const TeamWorkspaceMoveTeamResult = Schema.Struct({
   reason: Schema.optional(Schema.Literals(["missing-team", "team-running"])),
 });
 export type TeamWorkspaceMoveTeamResult = typeof TeamWorkspaceMoveTeamResult.Type;
-

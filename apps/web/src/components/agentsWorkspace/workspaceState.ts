@@ -218,6 +218,18 @@ export function workspaceSaveResult<A, E>(result: AtomCommandResult<A, E>): Work
   };
 }
 
+/** True when the server refused a save because it edits a running team's workflow. */
+export function workflowLockedSave<A, E>(result: AtomCommandResult<A, E>): boolean {
+  if (result._tag === "Success") return false;
+  const error = squashAtomCommandFailure(result);
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "reason" in error &&
+    error.reason === "workflowLocked"
+  );
+}
+
 /**
  * Soft-deletes a team without touching its agents, edges, tasks, messages or events. Repeating
  * the delete is a no-op so a double confirmation cannot restart the undo window.

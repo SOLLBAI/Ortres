@@ -724,27 +724,54 @@ const ACTIVE_TASK_STATUSES: ReadonlySet<TeamDocumentTask["status"]> = new Set([
   "running",
 ]);
 
+/** "Alex", "Alex and Bao", "Alex, Bao and Cy": the people named in a refusal. */
+function memberNameList(names: ReadonlyArray<string>): string {
+  const unique = [...new Set(names.map((name) => name.trim()).filter((name) => name.length > 0))];
+  if (unique.length <= 1) return unique[0] ?? "";
+  if (unique.length === 2) return `${unique[0]} and ${unique[1]}`;
+  return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1]}`;
+}
+
 /**
- * Why a team's workflow cannot be applied right now, or null when it can. The caller's own turn is
- * left out: a manager may apply a workflow while it works, but not while another member does.
+ * The one refusal every workflow write returns while a team works, naming who still has to
+ * finish so the model stops retrying and the user knows what to wait for.
+ */
+function teamWorkflowRunningMessage(names: ReadonlyArray<string>): string {
+  const unique = [...new Set(names.map((name) => name.trim()).filter((name) => name.length > 0))];
+  const list = memberNameList(unique);
+  return list === ""
+    ? "The team is running. The workflow can't be changed until it finishes. Try again after the run."
+    : `The team is running (${list} ${unique.length === 1 ? "is" : "are"} working). The workflow can't be changed until they finish. Try again after the run.`;
+}
+
+/**
+ * Why a team's workflow cannot be applied right now, or null when it can. Every write path to the
+ * workflow uses this, including the caller's own turn: nobody redesigns the graph mid-run.
+ * `liveWorkingMemberIds` holds members whose real session is running or waiting on an approval or
+ * question, which the team document may not mark yet.
  */
 export function teamWorkflowLockReason(
   doc: TeamDocument,
   groupId: string,
-  exceptMemberId?: string,
+  liveWorkingMemberIds: ReadonlySet<string> = new Set(),
 ): string | null {
-  const members = doc.agents.filter(
-    (agent) => agent.groupId === groupId && agent.id !== exceptMemberId,
+  const members = doc.agents.filter((agent) => agent.groupId === groupId);
+  const working = members.filter(
+    (member) => WORKING_MEMBER_STATUSES.has(member.status) || liveWorkingMemberIds.has(member.id),
   );
-  if (members.some((member) => WORKING_MEMBER_STATUSES.has(member.status))) {
-    return "The team is working. You can edit the workflow when all work finishes.";
-  }
   const memberIds = new Set(members.map((member) => member.id));
-  return doc.tasks.some(
-    (task) => memberIds.has(task.agentId) && ACTIVE_TASK_STATUSES.has(task.status),
-  )
-    ? "The team is working. You can edit the workflow when all work finishes."
-    : null;
+  const activeTaskMemberIds = doc.tasks
+    .filter((task) => memberIds.has(task.agentId) && ACTIVE_TASK_STATUSES.has(task.status))
+    .map((task) => task.agentId);
+  if (working.length === 0 && activeTaskMemberIds.length === 0) return null;
+  const names = members
+    .filter(
+      (member) =>
+        working.some((candidate) => candidate.id === member.id) ||
+        activeTaskMemberIds.includes(member.id),
+    )
+    .map((member) => member.name);
+  return teamWorkflowRunningMessage(names);
 }
 
 export function handoffRefusal(

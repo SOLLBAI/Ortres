@@ -243,6 +243,14 @@ export function mergedState(existingState: string, incomingState: string): strin
   return JSON.stringify({ ...incoming, messages });
 }
 
+export interface TeamWorkspaceSaveOptions {
+  /**
+   * Runs inside the save, after the revision check and merge, on the stored copy and the merged
+   * result. A message refuses the save as `workflowLocked` and nothing is written.
+   */
+  readonly refuseWorkflowEdit?: (stored: string, merged: string) => Effect.Effect<string | null>;
+}
+
 export class TeamWorkspaceService extends Context.Service<
   TeamWorkspaceService,
   {
@@ -251,6 +259,7 @@ export class TeamWorkspaceService extends Context.Service<
     ) => Effect.Effect<TeamWorkspaceResult, TeamWorkspaceError>;
     readonly save: (
       input: TeamWorkspaceSaveInput,
+      options?: TeamWorkspaceSaveOptions,
     ) => Effect.Effect<TeamWorkspaceSaveResult, TeamWorkspaceError>;
     readonly claimRequest: (
       input: TeamWorkspaceClaimRequestInput,
@@ -310,7 +319,10 @@ export const layer = Layer.effect(
       };
     });
 
-    const save = Effect.fn("TeamWorkspaceService.save")(function* (input: TeamWorkspaceSaveInput) {
+    const save = Effect.fn("TeamWorkspaceService.save")(function* (
+      input: TeamWorkspaceSaveInput,
+      options?: TeamWorkspaceSaveOptions,
+    ) {
       return yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -336,6 +348,17 @@ export const layer = Layer.effect(
             }
             const merged =
               existing === undefined ? input.state : mergedState(existing.state_json, input.state);
+            const refusal =
+              existing === undefined || options?.refuseWorkflowEdit === undefined
+                ? null
+                : yield* options.refuseWorkflowEdit(existing.state_json, merged);
+            if (refusal !== null) {
+              return yield* TeamWorkspaceError.make({
+                message: refusal,
+                projectId: input.projectId,
+                reason: "workflowLocked",
+              });
+            }
             const state = retainedState(merged);
             const revision = nextRevision(existing?.updated_at, timestamp);
             yield* sql`

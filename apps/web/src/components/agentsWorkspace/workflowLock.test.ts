@@ -53,6 +53,56 @@ describe("teamWorkflowLockReason", () => {
   it("locks a paused team that still has a queued task", () => {
     expect(teamWorkflowLockReason([member("a", "paused")], [task("a", "queued")])).not.toBeNull();
   });
+
+  it("locks while a member's live session runs, even when its status says idle", () => {
+    const reason = teamWorkflowLockReason(
+      [{ id: "a", status: "idle", name: "Alex" }],
+      [],
+      [{ agentId: "a", status: "running" }],
+    );
+    expect(reason).toContain("Alex is working");
+  });
+
+  it("names every member still working", () => {
+    const reason = teamWorkflowLockReason(
+      [
+        { id: "a", status: "running", name: "Alex" },
+        { id: "b", status: "idle", name: "Bao" },
+      ],
+      [],
+      [{ agentId: "b", status: "running" }],
+      "en",
+    );
+    expect(reason).toContain("Alex and Bao are working");
+  });
+
+  it("joins the names in the UI's language", () => {
+    const members = [
+      { id: "a", status: "running" as const, name: "Alex" },
+      { id: "b", status: "running" as const, name: "Bao" },
+      { id: "c", status: "running" as const, name: "Cy" },
+    ];
+    expect(teamWorkflowLockReason(members, [], [], "en")).toContain(
+      "Alex, Bao, and Cy are working",
+    );
+    expect(teamWorkflowLockReason(members, [], [], "de")).toContain("Alex, Bao und Cy");
+  });
+
+  it("does not lock for a live request that is only waiting for Continue", () => {
+    expect(
+      teamWorkflowLockReason(
+        [{ id: "a", status: "idle" }],
+        [],
+        [
+          {
+            agentId: "a",
+            status: "running",
+            interrupted: { status: "interrupted", workSoFar: "" },
+          },
+        ],
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("team workflow mutations", () => {

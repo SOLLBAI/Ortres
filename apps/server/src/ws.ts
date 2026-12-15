@@ -131,6 +131,7 @@ import * as AgentProfiles from "./agentProfiles/AgentProfileService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TaskList from "./tasks/TaskService.ts";
 import * as TeamWorkspaces from "./team/TeamWorkspaceService.ts";
+import { workflowWriteRefusal } from "./team/teamLiveWork.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1985,6 +1986,12 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      /** Refuses a save that edits a running team's workflow, whichever client sent it. */
+      const refuseWorkflowEdit = (stored: string, merged: string) =>
+        workflowWriteRefusal(stored, merged).pipe(
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+        );
+
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -2476,7 +2483,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.teamWorkspaceSave]: (input) =>
           Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
-            Effect.andThen(teamWorkspaces.save(input)),
+            Effect.andThen(teamWorkspaces.save(input, { refuseWorkflowEdit })),
           ),
         [WS_METHODS.teamWorkspaceClaimRequest]: (input) =>
           Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
