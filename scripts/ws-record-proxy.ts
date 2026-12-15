@@ -27,13 +27,11 @@ const HOP_BY_HOP = new Set([
   "upgrade",
 ]);
 
-/** The upgrade headers the server needs to authenticate and negotiate the same session. */
-const WEBSOCKET_REQUEST_HEADERS = [
-  "authorization",
-  "cookie",
-  "origin",
-  "sec-websocket-protocol",
-] as const;
+/** The upgrade headers the server needs to authenticate the same session. */
+const WEBSOCKET_REQUEST_HEADERS = ["authorization", "cookie", "origin"] as const;
+
+/** Close codes `ws` reports locally but that may not be sent in a close frame. */
+const UNSENDABLE_CLOSE_CODES = new Set([1005, 1006]);
 
 interface Recording {
   readonly write: (direction: "in" | "out", data: unknown, isBinary: boolean) => void;
@@ -101,6 +99,22 @@ function upgradeHeaders(incoming: NodeHttp.IncomingHttpHeaders): NodeHttp.Outgoi
   return headers;
 }
 
+function offeredProtocols(incoming: NodeHttp.IncomingHttpHeaders): string[] {
+  const header = incoming["sec-websocket-protocol"];
+  if (header === undefined) return [];
+  return header
+    .split(",")
+    .map((protocol) => protocol.trim())
+    .filter((protocol) => protocol !== "");
+}
+
+function forwardClose(to: WebSocket | undefined, code: number, reason: Buffer): void {
+  if (to === undefined) return;
+  if (to.readyState !== WebSocket.OPEN && to.readyState !== WebSocket.CONNECTING) return;
+  if (UNSENDABLE_CLOSE_CODES.has(code)) to.close();
+  else to.close(code, reason);
+}
+
 function websocketTarget(target: URL, requestUrl: string): URL {
   const path = requestUrl.startsWith("/") ? requestUrl : `/${requestUrl}`;
   const url = new URL(path, target);
@@ -166,66 +180,73 @@ function main(): void {
     request.pipe(upstream);
   });
 
+  // The client is accepted only after the upstream handshake, with the subprotocol it chose.
+  const chosenProtocols = new WeakMap<NodeHttp.IncomingMessage, string>();
   const sockets = new WebSocketServer({
     noServer: true,
-    // The upstream server picks a subprotocol; the proxy accepts the same one for the client.
-    handleProtocols: (protocols) => [...protocols][0] ?? false,
+    handleProtocols: (_offered, request) => chosenProtocols.get(request) ?? false,
   });
   let connections = 0;
 
   server.on("upgrade", (request, socket, head) => {
     const connection = ++connections;
-    const recording = recordingFor(outDir, connection);
-    const upstream = new WebSocket(websocketTarget(target, request.url ?? "/"), {
-      headers: upgradeHeaders(request.headers),
-      handshakeTimeout: 10_000,
-    });
-    const queued: Array<{ data: WebSocket.RawData; isBinary: boolean }> = [];
-    let open = false;
-    let upstreamClosed = false;
+    const upstream = new WebSocket(
+      websocketTarget(target, request.url ?? "/"),
+      offeredProtocols(request.headers),
+      { headers: upgradeHeaders(request.headers), handshakeTimeout: 10_000 },
+    );
+    let recording: Recording | undefined;
     let client: WebSocket | undefined;
 
-    const closeUpstream = () => {
-      if (upstreamClosed) return;
-      upstreamClosed = true;
-      recording.close();
-      if (upstream.readyState === WebSocket.OPEN) upstream.close();
-      else upstream.terminate();
+    const abandonUpstream = () => {
+      if (client === undefined) upstream.terminate();
     };
-
-    sockets.handleUpgrade(request, socket, head, (accepted) => {
-      client = accepted;
-      accepted.on("message", (data, isBinary) => {
-        if (!open) {
-          queued.push({ data, isBinary });
-          return;
-        }
-        recording.write("in", data, isBinary);
-        upstream.send(data, { binary: isBinary });
-      });
-      accepted.on("close", closeUpstream);
-      accepted.on("error", closeUpstream);
-    });
+    socket.on("close", abandonUpstream);
+    socket.on("error", abandonUpstream);
 
     upstream.on("open", () => {
-      open = true;
-      for (const frame of queued.splice(0)) {
-        recording.write("in", frame.data, frame.isBinary);
-        upstream.send(frame.data, { binary: frame.isBinary });
+      socket.off("close", abandonUpstream);
+      socket.off("error", abandonUpstream);
+      if (socket.destroyed) {
+        upstream.terminate();
+        return;
       }
+      recording = recordingFor(outDir, connection);
+      if (upstream.protocol !== "") chosenProtocols.set(request, upstream.protocol);
+      sockets.handleUpgrade(request, socket, head, (accepted) => {
+        client = accepted;
+        accepted.on("message", (data, isBinary) => {
+          recording?.write("in", data, isBinary);
+          if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary: isBinary });
+        });
+        accepted.on("close", (code, reason) => {
+          recording?.close();
+          forwardClose(upstream, code, reason);
+        });
+        accepted.on("error", () => {
+          recording?.close();
+          upstream.terminate();
+        });
+      });
     });
     upstream.on("message", (data, isBinary) => {
-      recording.write("out", data, isBinary);
+      recording?.write("out", data, isBinary);
       if (client?.readyState === WebSocket.OPEN) client.send(data, { binary: isBinary });
     });
-    upstream.on("close", () => {
-      recording.close();
-      client?.close();
+    upstream.on("close", (code, reason) => {
+      recording?.close();
+      forwardClose(client, code, reason);
     });
     upstream.on("error", (cause) => {
       console.error(`[ws-record-proxy] connection ${connection} failed:`, cause.message);
-      recording.close();
-      client?.terminate();
+      recording?.close();
+      if (client !== undefined) {
+        client.terminate();
+        return;
+      }
+      if (!socket.destroyed) {
+        socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      }
     });
   });
 
