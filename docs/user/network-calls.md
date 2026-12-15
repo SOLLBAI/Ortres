@@ -17,13 +17,14 @@ you or your tools explicitly initiate:
 - **GitHub API**: GitHub features call `api.github.com` over REST and GraphQL (your Enterprise
   host's own API paths instead). The Ortres for GitHub sign-in uses GitHub's device flow at
   `/login/device/code`, then polls or refreshes its token at `/login/oauth/access_token`. Tokens
-  stay server-side, held redacted, and are sent only to your GitHub host; they are never
-  telemetry. Ortres does not bypass GitHub's rules: GitHub performs merges and refuses them when
-  branch protection, required checks or reviews are unmet, and the app shows that error.
-  Auto-merge runs only when you enable it (or when the repository's merge queue requires it).
-  Commits come from `git push` in the checkout, not the Git Data API. Prefer a fine-grained PAT
-  with Issues and Pull requests read/write, Contents read/write, and Metadata read-only over a
-  classic `repo` token.
+  stay on the server and are never sent to your devices or to telemetry. Ortres does not bypass
+  GitHub's rules: GitHub performs merges and refuses them when branch protection, required checks
+  or reviews are unmet, and the app shows that error. Auto-merge runs only when you enable it (or
+  when the repository's merge queue requires it). Commits come from `git push` in the checkout,
+  not the Git Data API. A fine-grained PAT covers one resource owner, so use one when the
+  repository belongs to an owner you manage: Issues and Pull requests read/write, Contents
+  read/write, Checks read, Actions read, and Metadata read-only, with Actions write only to
+  approve or re-run workflows. Prefer it over a classic `repo` token.
 - **Explicit update / release lookups**: if you explicitly trigger a provider CLI update check or
   open the update-track dialog, Ortres queries your configured npm registry.
 - **Remote access**: when you link environments with Ortres Connect or open a pairing link, traffic
