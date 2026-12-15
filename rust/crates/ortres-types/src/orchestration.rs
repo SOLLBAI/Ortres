@@ -4,6 +4,9 @@
 pub type OrchestrationGetArchivedShellSnapshotPayload = ::serde_json::Value;
 /// Always `null`.
 pub type OrchestrationStopWorkflowSuccess = ();
+/// `null` or a value.
+pub type OrchestrationSubscribePromptSuggestionSuccess =
+    ::std::option::Option<OrchestrationSubscribePromptSuggestionSuccessValue>;
 ///`Objects`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct Objects {
@@ -95157,9 +95160,9 @@ pub struct OrchestrationSubscribePromptSuggestionPayload {
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
-///`OrchestrationSubscribePromptSuggestionSuccess`
+///`OrchestrationSubscribePromptSuggestionSuccessValue`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub struct OrchestrationSubscribePromptSuggestionSuccess {
+pub struct OrchestrationSubscribePromptSuggestionSuccessValue {
     #[serde(rename = "runId")]
     pub run_id: ::std::string::String,
     pub text: ::std::string::String,
@@ -102373,3 +102376,10 @@ pub mod error {
         }
     }
 }
+pub type OrchestrationGetThreadLinkMetadataSuccess = ::std::collections::BTreeMap<
+    ::std::string::String,
+    OrchestrationGetThreadLinkMetadataSuccessValue,
+>;
+pub type OrchestrationGetThreadTitlesSuccess =
+    ::std::collections::BTreeMap<::std::string::String, ::std::string::String>;
+pub type OrchestrationSubscribeThreadSuccess = ::serde_json::Value;

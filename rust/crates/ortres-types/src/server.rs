@@ -6,14 +6,22 @@ pub type ServerDiscoverSourceControlPayload = ::serde_json::Value;
 pub type ServerGetConfigPayload = ::serde_json::Value;
 /// Any value but `null`; clients send `{}`.
 pub type ServerGetDatabaseStoragePayload = ::serde_json::Value;
+/// `null` or a value.
+pub type ServerGetDatabaseStorageSuccess =
+    ::std::option::Option<ServerGetDatabaseStorageSuccessValue>;
 /// Any value but `null`; clients send `{}`.
 pub type ServerGetHostResourcesPayload = ::serde_json::Value;
+/// `null` or a value.
+pub type ServerGetNpmReleaseSuccess = ::std::option::Option<ServerGetNpmReleaseSuccessValue>;
 /// Any value but `null`; clients send `{}`.
 pub type ServerGetProcessDiagnosticsPayload = ::serde_json::Value;
 /// Any value but `null`; clients send `{}`.
 pub type ServerGetSettingsPayload = ::serde_json::Value;
 /// Any value but `null`; clients send `{}`.
 pub type ServerGetStorageCleanupReportPayload = ::serde_json::Value;
+/// `null` or a value.
+pub type ServerGetStorageCleanupReportSuccess =
+    ::std::option::Option<ServerGetStorageCleanupReportSuccessValue>;
 /// Any value but `null`; clients send `{}`.
 pub type ServerProbePayload = ::serde_json::Value;
 /// Any value but `null`; clients send `{}`.
@@ -10879,9 +10887,9 @@ pub enum ServerGetDatabaseStorageErrorRequiredScope {
 pub enum ServerGetDatabaseStorageErrorTag {
     EnvironmentAuthorizationError,
 }
-///`ServerGetDatabaseStorageSuccess`
+///`ServerGetDatabaseStorageSuccessValue`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub struct ServerGetDatabaseStorageSuccess {
+pub struct ServerGetDatabaseStorageSuccessValue {
     #[serde(
         rename = "canReclaim",
         default,
@@ -10892,7 +10900,7 @@ pub struct ServerGetDatabaseStorageSuccess {
     #[serde(rename = "compactCommand")]
     pub compact_command: ::std::string::String,
     #[serde(rename = "databaseBytes")]
-    pub database_bytes: ServerGetDatabaseStorageSuccessDatabaseBytes,
+    pub database_bytes: ServerGetDatabaseStorageSuccessValueDatabaseBytes,
     #[serde(rename = "incrementalVacuumEnabled")]
     pub incremental_vacuum_enabled: bool,
     #[serde(
@@ -10903,61 +10911,63 @@ pub struct ServerGetDatabaseStorageSuccess {
     )]
     pub reclaim_failure: ::std::option::Option<::std::string::String>,
     #[serde(rename = "reclaimableBytes")]
-    pub reclaimable_bytes: ServerGetDatabaseStorageSuccessReclaimableBytes,
+    pub reclaimable_bytes: ServerGetDatabaseStorageSuccessValueReclaimableBytes,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
-///`ServerGetDatabaseStorageSuccessDatabaseBytes`
+///`ServerGetDatabaseStorageSuccessValueDatabaseBytes`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum ServerGetDatabaseStorageSuccessDatabaseBytes {
+pub enum ServerGetDatabaseStorageSuccessValueDatabaseBytes {
     Number(::serde_json::Number),
-    String(ServerGetDatabaseStorageSuccessDatabaseBytesString),
+    String(ServerGetDatabaseStorageSuccessValueDatabaseBytesString),
 }
-impl ::std::convert::From<::serde_json::Number> for ServerGetDatabaseStorageSuccessDatabaseBytes {
+impl ::std::convert::From<::serde_json::Number>
+    for ServerGetDatabaseStorageSuccessValueDatabaseBytes
+{
     fn from(value: ::serde_json::Number) -> Self {
         Self::Number(value)
     }
 }
-impl ::std::convert::From<ServerGetDatabaseStorageSuccessDatabaseBytesString>
-    for ServerGetDatabaseStorageSuccessDatabaseBytes
+impl ::std::convert::From<ServerGetDatabaseStorageSuccessValueDatabaseBytesString>
+    for ServerGetDatabaseStorageSuccessValueDatabaseBytes
 {
-    fn from(value: ServerGetDatabaseStorageSuccessDatabaseBytesString) -> Self {
+    fn from(value: ServerGetDatabaseStorageSuccessValueDatabaseBytesString) -> Self {
         Self::String(value)
     }
 }
-///`ServerGetDatabaseStorageSuccessDatabaseBytesString`
+///`ServerGetDatabaseStorageSuccessValueDatabaseBytesString`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetDatabaseStorageSuccessDatabaseBytesString {
+pub enum ServerGetDatabaseStorageSuccessValueDatabaseBytesString {
     Infinity,
     #[serde(rename = "-Infinity")]
     XInfinity,
     NaN,
 }
-///`ServerGetDatabaseStorageSuccessReclaimableBytes`
+///`ServerGetDatabaseStorageSuccessValueReclaimableBytes`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum ServerGetDatabaseStorageSuccessReclaimableBytes {
+pub enum ServerGetDatabaseStorageSuccessValueReclaimableBytes {
     Number(::serde_json::Number),
-    String(ServerGetDatabaseStorageSuccessReclaimableBytesString),
+    String(ServerGetDatabaseStorageSuccessValueReclaimableBytesString),
 }
 impl ::std::convert::From<::serde_json::Number>
-    for ServerGetDatabaseStorageSuccessReclaimableBytes
+    for ServerGetDatabaseStorageSuccessValueReclaimableBytes
 {
     fn from(value: ::serde_json::Number) -> Self {
         Self::Number(value)
     }
 }
-impl ::std::convert::From<ServerGetDatabaseStorageSuccessReclaimableBytesString>
-    for ServerGetDatabaseStorageSuccessReclaimableBytes
+impl ::std::convert::From<ServerGetDatabaseStorageSuccessValueReclaimableBytesString>
+    for ServerGetDatabaseStorageSuccessValueReclaimableBytes
 {
-    fn from(value: ServerGetDatabaseStorageSuccessReclaimableBytesString) -> Self {
+    fn from(value: ServerGetDatabaseStorageSuccessValueReclaimableBytesString) -> Self {
         Self::String(value)
     }
 }
-///`ServerGetDatabaseStorageSuccessReclaimableBytesString`
+///`ServerGetDatabaseStorageSuccessValueReclaimableBytesString`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetDatabaseStorageSuccessReclaimableBytesString {
+pub enum ServerGetDatabaseStorageSuccessValueReclaimableBytesString {
     Infinity,
     #[serde(rename = "-Infinity")]
     XInfinity,
@@ -11614,9 +11624,9 @@ impl<'de> ::serde::Deserialize<'de> for ServerGetNpmReleasePayloadSpec {
             })
     }
 }
-///`ServerGetNpmReleaseSuccess`
+///`ServerGetNpmReleaseSuccessValue`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub struct ServerGetNpmReleaseSuccess {
+pub struct ServerGetNpmReleaseSuccessValue {
     #[serde(
         rename = "databaseMigration",
         default,
@@ -16651,9 +16661,9 @@ pub enum ServerGetStorageCleanupReportErrorRequiredScope {
 pub enum ServerGetStorageCleanupReportErrorTag {
     EnvironmentAuthorizationError,
 }
-///`ServerGetStorageCleanupReportSuccess`
+///`ServerGetStorageCleanupReportSuccessValue`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub struct ServerGetStorageCleanupReportSuccess {
+pub struct ServerGetStorageCleanupReportSuccessValue {
     #[serde(
         rename = "bytesFreed",
         default,
@@ -16661,152 +16671,156 @@ pub struct ServerGetStorageCleanupReportSuccess {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub bytes_freed: ::std::option::Option<
-        ::std::option::Option<ServerGetStorageCleanupReportSuccessBytesFreed>,
+        ::std::option::Option<ServerGetStorageCleanupReportSuccessValueBytesFreed>,
     >,
-    pub counts: ServerGetStorageCleanupReportSuccessCounts,
-    pub entries: ::std::vec::Vec<ServerGetStorageCleanupReportSuccessEntriesItem>,
+    pub counts: ServerGetStorageCleanupReportSuccessValueCounts,
+    pub entries: ::std::vec::Vec<ServerGetStorageCleanupReportSuccessValueEntriesItem>,
     #[serde(rename = "finishedAt")]
     pub finished_at: ::std::string::String,
     #[serde(rename = "omittedCount")]
-    pub omitted_count: ServerGetStorageCleanupReportSuccessOmittedCount,
+    pub omitted_count: ServerGetStorageCleanupReportSuccessValueOmittedCount,
     #[serde(rename = "startedAt")]
     pub started_at: ::std::string::String,
-    pub trigger: ServerGetStorageCleanupReportSuccessTrigger,
+    pub trigger: ServerGetStorageCleanupReportSuccessValueTrigger,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
 ///ortres-typegen: optional and nullable
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum ServerGetStorageCleanupReportSuccessBytesFreed {
+pub enum ServerGetStorageCleanupReportSuccessValueBytesFreed {
     Number(::serde_json::Number),
-    String(ServerGetStorageCleanupReportSuccessBytesFreedString),
+    String(ServerGetStorageCleanupReportSuccessValueBytesFreedString),
     Null,
 }
-impl ::std::convert::From<::serde_json::Number> for ServerGetStorageCleanupReportSuccessBytesFreed {
+impl ::std::convert::From<::serde_json::Number>
+    for ServerGetStorageCleanupReportSuccessValueBytesFreed
+{
     fn from(value: ::serde_json::Number) -> Self {
         Self::Number(value)
     }
 }
-impl ::std::convert::From<ServerGetStorageCleanupReportSuccessBytesFreedString>
-    for ServerGetStorageCleanupReportSuccessBytesFreed
+impl ::std::convert::From<ServerGetStorageCleanupReportSuccessValueBytesFreedString>
+    for ServerGetStorageCleanupReportSuccessValueBytesFreed
 {
-    fn from(value: ServerGetStorageCleanupReportSuccessBytesFreedString) -> Self {
+    fn from(value: ServerGetStorageCleanupReportSuccessValueBytesFreedString) -> Self {
         Self::String(value)
     }
 }
-///`ServerGetStorageCleanupReportSuccessBytesFreedString`
+///`ServerGetStorageCleanupReportSuccessValueBytesFreedString`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessBytesFreedString {
+pub enum ServerGetStorageCleanupReportSuccessValueBytesFreedString {
     Infinity,
     #[serde(rename = "-Infinity")]
     XInfinity,
     NaN,
 }
-///`ServerGetStorageCleanupReportSuccessCounts`
+///`ServerGetStorageCleanupReportSuccessValueCounts`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub struct ServerGetStorageCleanupReportSuccessCounts {
-    pub failed: ServerGetStorageCleanupReportSuccessCountsFailed,
-    pub kept: ServerGetStorageCleanupReportSuccessCountsKept,
-    pub removed: ServerGetStorageCleanupReportSuccessCountsRemoved,
+pub struct ServerGetStorageCleanupReportSuccessValueCounts {
+    pub failed: ServerGetStorageCleanupReportSuccessValueCountsFailed,
+    pub kept: ServerGetStorageCleanupReportSuccessValueCountsKept,
+    pub removed: ServerGetStorageCleanupReportSuccessValueCountsRemoved,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
 }
-///`ServerGetStorageCleanupReportSuccessCountsFailed`
+///`ServerGetStorageCleanupReportSuccessValueCountsFailed`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum ServerGetStorageCleanupReportSuccessCountsFailed {
+pub enum ServerGetStorageCleanupReportSuccessValueCountsFailed {
     Number(::serde_json::Number),
-    String(ServerGetStorageCleanupReportSuccessCountsFailedString),
+    String(ServerGetStorageCleanupReportSuccessValueCountsFailedString),
 }
 impl ::std::convert::From<::serde_json::Number>
-    for ServerGetStorageCleanupReportSuccessCountsFailed
+    for ServerGetStorageCleanupReportSuccessValueCountsFailed
 {
     fn from(value: ::serde_json::Number) -> Self {
         Self::Number(value)
     }
 }
-impl ::std::convert::From<ServerGetStorageCleanupReportSuccessCountsFailedString>
-    for ServerGetStorageCleanupReportSuccessCountsFailed
+impl ::std::convert::From<ServerGetStorageCleanupReportSuccessValueCountsFailedString>
+    for ServerGetStorageCleanupReportSuccessValueCountsFailed
 {
-    fn from(value: ServerGetStorageCleanupReportSuccessCountsFailedString) -> Self {
+    fn from(value: ServerGetStorageCleanupReportSuccessValueCountsFailedString) -> Self {
         Self::String(value)
     }
 }
-///`ServerGetStorageCleanupReportSuccessCountsFailedString`
+///`ServerGetStorageCleanupReportSuccessValueCountsFailedString`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessCountsFailedString {
+pub enum ServerGetStorageCleanupReportSuccessValueCountsFailedString {
     Infinity,
     #[serde(rename = "-Infinity")]
     XInfinity,
     NaN,
 }
-///`ServerGetStorageCleanupReportSuccessCountsKept`
+///`ServerGetStorageCleanupReportSuccessValueCountsKept`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum ServerGetStorageCleanupReportSuccessCountsKept {
+pub enum ServerGetStorageCleanupReportSuccessValueCountsKept {
     Number(::serde_json::Number),
-    String(ServerGetStorageCleanupReportSuccessCountsKeptString),
-}
-impl ::std::convert::From<::serde_json::Number> for ServerGetStorageCleanupReportSuccessCountsKept {
-    fn from(value: ::serde_json::Number) -> Self {
-        Self::Number(value)
-    }
-}
-impl ::std::convert::From<ServerGetStorageCleanupReportSuccessCountsKeptString>
-    for ServerGetStorageCleanupReportSuccessCountsKept
-{
-    fn from(value: ServerGetStorageCleanupReportSuccessCountsKeptString) -> Self {
-        Self::String(value)
-    }
-}
-///`ServerGetStorageCleanupReportSuccessCountsKeptString`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessCountsKeptString {
-    Infinity,
-    #[serde(rename = "-Infinity")]
-    XInfinity,
-    NaN,
-}
-///`ServerGetStorageCleanupReportSuccessCountsRemoved`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(untagged)]
-pub enum ServerGetStorageCleanupReportSuccessCountsRemoved {
-    Number(::serde_json::Number),
-    String(ServerGetStorageCleanupReportSuccessCountsRemovedString),
+    String(ServerGetStorageCleanupReportSuccessValueCountsKeptString),
 }
 impl ::std::convert::From<::serde_json::Number>
-    for ServerGetStorageCleanupReportSuccessCountsRemoved
+    for ServerGetStorageCleanupReportSuccessValueCountsKept
 {
     fn from(value: ::serde_json::Number) -> Self {
         Self::Number(value)
     }
 }
-impl ::std::convert::From<ServerGetStorageCleanupReportSuccessCountsRemovedString>
-    for ServerGetStorageCleanupReportSuccessCountsRemoved
+impl ::std::convert::From<ServerGetStorageCleanupReportSuccessValueCountsKeptString>
+    for ServerGetStorageCleanupReportSuccessValueCountsKept
 {
-    fn from(value: ServerGetStorageCleanupReportSuccessCountsRemovedString) -> Self {
+    fn from(value: ServerGetStorageCleanupReportSuccessValueCountsKeptString) -> Self {
         Self::String(value)
     }
 }
-///`ServerGetStorageCleanupReportSuccessCountsRemovedString`
+///`ServerGetStorageCleanupReportSuccessValueCountsKeptString`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessCountsRemovedString {
+pub enum ServerGetStorageCleanupReportSuccessValueCountsKeptString {
     Infinity,
     #[serde(rename = "-Infinity")]
     XInfinity,
     NaN,
 }
-///`ServerGetStorageCleanupReportSuccessEntriesItem`
+///`ServerGetStorageCleanupReportSuccessValueCountsRemoved`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub struct ServerGetStorageCleanupReportSuccessEntriesItem {
+#[serde(untagged)]
+pub enum ServerGetStorageCleanupReportSuccessValueCountsRemoved {
+    Number(::serde_json::Number),
+    String(ServerGetStorageCleanupReportSuccessValueCountsRemovedString),
+}
+impl ::std::convert::From<::serde_json::Number>
+    for ServerGetStorageCleanupReportSuccessValueCountsRemoved
+{
+    fn from(value: ::serde_json::Number) -> Self {
+        Self::Number(value)
+    }
+}
+impl ::std::convert::From<ServerGetStorageCleanupReportSuccessValueCountsRemovedString>
+    for ServerGetStorageCleanupReportSuccessValueCountsRemoved
+{
+    fn from(value: ServerGetStorageCleanupReportSuccessValueCountsRemovedString) -> Self {
+        Self::String(value)
+    }
+}
+///`ServerGetStorageCleanupReportSuccessValueCountsRemovedString`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub enum ServerGetStorageCleanupReportSuccessValueCountsRemovedString {
+    Infinity,
+    #[serde(rename = "-Infinity")]
+    XInfinity,
+    NaN,
+}
+///`ServerGetStorageCleanupReportSuccessValueEntriesItem`
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+pub struct ServerGetStorageCleanupReportSuccessValueEntriesItem {
     #[serde(
         default,
         deserialize_with = "crate::deserialize_some",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub bytes: ::std::option::Option<
-        ::std::option::Option<ServerGetStorageCleanupReportSuccessEntriesItemBytes>,
+        ::std::option::Option<ServerGetStorageCleanupReportSuccessValueEntriesItemBytes>,
     >,
     #[serde(
         default,
@@ -16814,10 +16828,10 @@ pub struct ServerGetStorageCleanupReportSuccessEntriesItem {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub files: ::std::option::Option<
-        ::std::option::Option<ServerGetStorageCleanupReportSuccessEntriesItemFiles>,
+        ::std::option::Option<ServerGetStorageCleanupReportSuccessValueEntriesItemFiles>,
     >,
-    pub kind: ServerGetStorageCleanupReportSuccessEntriesItemKind,
-    pub outcome: ServerGetStorageCleanupReportSuccessEntriesItemOutcome,
+    pub kind: ServerGetStorageCleanupReportSuccessValueEntriesItemKind,
+    pub outcome: ServerGetStorageCleanupReportSuccessValueEntriesItemOutcome,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub path: ::std::option::Option<::std::string::String>,
     #[serde(
@@ -16844,28 +16858,28 @@ pub struct ServerGetStorageCleanupReportSuccessEntriesItem {
 ///ortres-typegen: optional and nullable
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum ServerGetStorageCleanupReportSuccessEntriesItemBytes {
+pub enum ServerGetStorageCleanupReportSuccessValueEntriesItemBytes {
     Number(::serde_json::Number),
-    String(ServerGetStorageCleanupReportSuccessEntriesItemBytesString),
+    String(ServerGetStorageCleanupReportSuccessValueEntriesItemBytesString),
     Null,
 }
 impl ::std::convert::From<::serde_json::Number>
-    for ServerGetStorageCleanupReportSuccessEntriesItemBytes
+    for ServerGetStorageCleanupReportSuccessValueEntriesItemBytes
 {
     fn from(value: ::serde_json::Number) -> Self {
         Self::Number(value)
     }
 }
-impl ::std::convert::From<ServerGetStorageCleanupReportSuccessEntriesItemBytesString>
-    for ServerGetStorageCleanupReportSuccessEntriesItemBytes
+impl ::std::convert::From<ServerGetStorageCleanupReportSuccessValueEntriesItemBytesString>
+    for ServerGetStorageCleanupReportSuccessValueEntriesItemBytes
 {
-    fn from(value: ServerGetStorageCleanupReportSuccessEntriesItemBytesString) -> Self {
+    fn from(value: ServerGetStorageCleanupReportSuccessValueEntriesItemBytesString) -> Self {
         Self::String(value)
     }
 }
-///`ServerGetStorageCleanupReportSuccessEntriesItemBytesString`
+///`ServerGetStorageCleanupReportSuccessValueEntriesItemBytesString`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessEntriesItemBytesString {
+pub enum ServerGetStorageCleanupReportSuccessValueEntriesItemBytesString {
     Infinity,
     #[serde(rename = "-Infinity")]
     XInfinity,
@@ -16874,36 +16888,36 @@ pub enum ServerGetStorageCleanupReportSuccessEntriesItemBytesString {
 ///ortres-typegen: optional and nullable
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum ServerGetStorageCleanupReportSuccessEntriesItemFiles {
+pub enum ServerGetStorageCleanupReportSuccessValueEntriesItemFiles {
     Number(::serde_json::Number),
-    String(ServerGetStorageCleanupReportSuccessEntriesItemFilesString),
+    String(ServerGetStorageCleanupReportSuccessValueEntriesItemFilesString),
     Null,
 }
 impl ::std::convert::From<::serde_json::Number>
-    for ServerGetStorageCleanupReportSuccessEntriesItemFiles
+    for ServerGetStorageCleanupReportSuccessValueEntriesItemFiles
 {
     fn from(value: ::serde_json::Number) -> Self {
         Self::Number(value)
     }
 }
-impl ::std::convert::From<ServerGetStorageCleanupReportSuccessEntriesItemFilesString>
-    for ServerGetStorageCleanupReportSuccessEntriesItemFiles
+impl ::std::convert::From<ServerGetStorageCleanupReportSuccessValueEntriesItemFilesString>
+    for ServerGetStorageCleanupReportSuccessValueEntriesItemFiles
 {
-    fn from(value: ServerGetStorageCleanupReportSuccessEntriesItemFilesString) -> Self {
+    fn from(value: ServerGetStorageCleanupReportSuccessValueEntriesItemFilesString) -> Self {
         Self::String(value)
     }
 }
-///`ServerGetStorageCleanupReportSuccessEntriesItemFilesString`
+///`ServerGetStorageCleanupReportSuccessValueEntriesItemFilesString`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessEntriesItemFilesString {
+pub enum ServerGetStorageCleanupReportSuccessValueEntriesItemFilesString {
     Infinity,
     #[serde(rename = "-Infinity")]
     XInfinity,
     NaN,
 }
-///`ServerGetStorageCleanupReportSuccessEntriesItemKind`
+///`ServerGetStorageCleanupReportSuccessValueEntriesItemKind`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessEntriesItemKind {
+pub enum ServerGetStorageCleanupReportSuccessValueEntriesItemKind {
     #[serde(rename = "worktree")]
     Worktree,
     #[serde(rename = "browser-artifacts")]
@@ -16911,9 +16925,9 @@ pub enum ServerGetStorageCleanupReportSuccessEntriesItemKind {
     #[serde(rename = "logs")]
     Logs,
 }
-///`ServerGetStorageCleanupReportSuccessEntriesItemOutcome`
+///`ServerGetStorageCleanupReportSuccessValueEntriesItemOutcome`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessEntriesItemOutcome {
+pub enum ServerGetStorageCleanupReportSuccessValueEntriesItemOutcome {
     #[serde(rename = "removed")]
     Removed,
     #[serde(rename = "kept")]
@@ -16921,38 +16935,38 @@ pub enum ServerGetStorageCleanupReportSuccessEntriesItemOutcome {
     #[serde(rename = "failed")]
     Failed,
 }
-///`ServerGetStorageCleanupReportSuccessOmittedCount`
+///`ServerGetStorageCleanupReportSuccessValueOmittedCount`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(untagged)]
-pub enum ServerGetStorageCleanupReportSuccessOmittedCount {
+pub enum ServerGetStorageCleanupReportSuccessValueOmittedCount {
     Number(::serde_json::Number),
-    String(ServerGetStorageCleanupReportSuccessOmittedCountString),
+    String(ServerGetStorageCleanupReportSuccessValueOmittedCountString),
 }
 impl ::std::convert::From<::serde_json::Number>
-    for ServerGetStorageCleanupReportSuccessOmittedCount
+    for ServerGetStorageCleanupReportSuccessValueOmittedCount
 {
     fn from(value: ::serde_json::Number) -> Self {
         Self::Number(value)
     }
 }
-impl ::std::convert::From<ServerGetStorageCleanupReportSuccessOmittedCountString>
-    for ServerGetStorageCleanupReportSuccessOmittedCount
+impl ::std::convert::From<ServerGetStorageCleanupReportSuccessValueOmittedCountString>
+    for ServerGetStorageCleanupReportSuccessValueOmittedCount
 {
-    fn from(value: ServerGetStorageCleanupReportSuccessOmittedCountString) -> Self {
+    fn from(value: ServerGetStorageCleanupReportSuccessValueOmittedCountString) -> Self {
         Self::String(value)
     }
 }
-///`ServerGetStorageCleanupReportSuccessOmittedCountString`
+///`ServerGetStorageCleanupReportSuccessValueOmittedCountString`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessOmittedCountString {
+pub enum ServerGetStorageCleanupReportSuccessValueOmittedCountString {
     Infinity,
     #[serde(rename = "-Infinity")]
     XInfinity,
     NaN,
 }
-///`ServerGetStorageCleanupReportSuccessTrigger`
+///`ServerGetStorageCleanupReportSuccessValueTrigger`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-pub enum ServerGetStorageCleanupReportSuccessTrigger {
+pub enum ServerGetStorageCleanupReportSuccessValueTrigger {
     #[serde(rename = "automatic")]
     Automatic,
     #[serde(rename = "manual")]

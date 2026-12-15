@@ -14162,3 +14162,5 @@ pub mod error {
         }
     }
 }
+pub type PeerLinksSubscribeThreadSuccess = ::serde_json::Value;
+pub type PeerLinksThreadHistoryPageSuccess = ::serde_json::Value;

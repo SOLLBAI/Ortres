@@ -57,9 +57,11 @@ fn main() -> Result<ExitCode> {
         let module_name = module_file(module);
         let generated = generate(&rust, &entries).with_context(|| module.to_string())?;
         files.push((out.join(format!("{module_name}.rs")), generated.code));
-        parts.extend(generated.generated.into_iter().map(|(method, part, name)| {
-            (method, part, format!("crate::{module_name}::{name}"))
-        }));
+        parts.extend(
+            generated.generated.into_iter().map(|(method, part, name)| {
+                (method, part, format!("crate::{module_name}::{name}"))
+            }),
+        );
         methods.extend(
             entries
                 .into_iter()
@@ -102,7 +104,6 @@ fn main() -> Result<ExitCode> {
 
 /// One method's schemas, ready for typify.
 struct MethodTypes {
-    method: String,
     /// `(type name, schema)` for typify.
     types: Vec<(String, Value)>,
     /// Types written by hand: `Schema.Void` payloads and `null` successes.
@@ -141,13 +142,25 @@ fn typify_code(
             .map(|(name, schema)| Ok((name.clone(), serde_json::from_value(schema.clone())?)))
             .collect::<Result<Vec<(String, schemars::schema::Schema)>>>()?,
     )?;
+    let mut ids = Vec::new();
     for (name, schema) in types {
         let schema: schemars::schema::Schema = serde_json::from_value(schema.clone())?;
-        space
+        let id = space
             .add_type_with_name(&schema, Some(name.clone()))
             .with_context(|| name.clone())?;
+        ids.push((name, id));
     }
-    Ok(space.to_stream()?)
+    let mut code = space.to_stream()?;
+    // A map, a list or a reference keeps typify's own type, without our name: alias it.
+    let typespace = space.to_typespace()?;
+    for (name, id) in ids {
+        let ident = typespace.get_type(&id).ident();
+        if ident.to_string() != *name {
+            let name = quote::format_ident!("{}", name);
+            code.extend(quote::quote! { pub type #name = #ident; });
+        }
+    }
+    Ok(code)
 }
 
 /// `typify_code`, with typify's unimplemented cases (it panics on them) as errors.
@@ -167,7 +180,6 @@ fn read_method(rust: &Path, method: &str) -> Result<(MethodTypes, BTreeMap<Strin
     let mut file: Value = serde_json::from_str(&text.replace("#/$defs/", "#/definitions/"))?;
     any_of_to_one_of(&mut file);
     let mut found = MethodTypes {
-        method: method.to_string(),
         types: Vec::new(),
         aliases: String::new(),
         generated: Vec::new(),
@@ -201,6 +213,27 @@ fn read_method(rust: &Path, method: &str) -> Result<(MethodTypes, BTreeMap<Strin
                 .push_str(&format!("/// Always `null`.\npub type {name} = ();\n"));
             continue;
         }
+        // A top-level `T | null`: typify would name `T` after the method too.
+        let null = serde_json::json!({ "type": "null" });
+        if let Some(members) = schema["oneOf"]
+            .as_array()
+            .filter(|members| members.contains(&null))
+        {
+            let rest: Vec<Value> = members
+                .iter()
+                .filter(|member| **member != null)
+                .cloned()
+                .collect();
+            let inner = match rest.as_slice() {
+                [only] => only.clone(),
+                _ => serde_json::json!({ "oneOf": rest }),
+            };
+            found.aliases.push_str(&format!(
+                "/// `null` or a value.\npub type {name} = ::std::option::Option<{name}Value>;\n"
+            ));
+            found.types.push((format!("{name}Value"), inner));
+            continue;
+        }
         found.types.push((name, schema.clone()));
     }
     Ok((found, definitions))
@@ -219,7 +252,10 @@ fn generate(rust: &Path, methods: &[(String, bool)]) -> Result<Module> {
             .find(|(name, schema)| definitions.get(*name).is_some_and(|known| known != *schema))
             .map(|(name, _)| name.clone())
         {
-            skipped.push((method.clone(), format!("definition {name} differs from an earlier one")));
+            skipped.push((
+                method.clone(),
+                format!("definition {name} differs from an earlier one"),
+            ));
             continue;
         }
         let mut with_own = definitions.clone();
@@ -245,7 +281,10 @@ fn generate(rust: &Path, methods: &[(String, bool)]) -> Result<Module> {
         "\"::json_serde::deserialize_some\"",
         "\"crate::deserialize_some\"",
     );
-    let aliases: String = accepted.iter().map(|found| found.aliases.as_str()).collect();
+    let aliases: String = accepted
+        .iter()
+        .map(|found| found.aliases.as_str())
+        .collect();
     Ok(Module {
         code: rustfmt(&format!("{HEADER}{aliases}{code}"))?,
         generated: accepted
@@ -280,7 +319,9 @@ fn methods_file(
         text.push_str(&format!("    ({method:?}, {stream}),\n"));
     }
     text.push_str("];\n\n");
-    text.push_str("/// Methods typify could not build, and why.\npub const SKIPPED: &[(&str, &str)] = &[\n");
+    text.push_str(
+        "/// Methods typify could not build, and why.\npub const SKIPPED: &[(&str, &str)] = &[\n",
+    );
     for (method, reason) in skipped {
         text.push_str(&format!("    ({method:?}, {reason:?}),\n"));
     }
