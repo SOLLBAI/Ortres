@@ -95,6 +95,22 @@ export type FirstServerRead =
   | { readonly status: "ok"; readonly state: AgentsWorkspaceState };
 
 /**
+ * The server's answer for a browser that has never held this project's workspace. A copy that is
+ * still the untouched prototype sample counts as no copy: it came from a build that seeded every
+ * new project, so a new install must open empty and overwrite it rather than show that team.
+ */
+export function resolveFirstServerRead(
+  server: FirstServerRead,
+  localCopy: boolean,
+  isStarterTeam: (state: AgentsWorkspaceState) => boolean,
+): FirstServerRead {
+  if (server.status === "ok" && !localCopy && isStarterTeam(server.state)) {
+    return { status: "empty" };
+  }
+  return server;
+}
+
+/**
  * Picks the workspace to open with on the first load. The server copy is the source of truth, so
  * a browser with no local copy, a stale copy or an old-format document never overwrites it; only
  * a local copy holding unconfirmed edits may win, and then it is uploaded rather than replaced.

@@ -325,6 +325,68 @@ export function seedWorkspace(projectId: string, workspaceRoot: string): AgentsW
   };
 }
 
+/**
+ * Recognises the untouched prototype sample from `seedWorkspace`. Builds before the empty start
+ * could still write that sample to a browser or server envelope; a new install must not open it.
+ * Any edit the user made (a message, task, rename, pin, deleted link, model, opened session)
+ * means it is their team, so every field of the sample has to match for this to return true.
+ */
+export function isStarterTeamWorkspace(state: AgentsWorkspaceState): boolean {
+  const seed = seedWorkspace(state.projectId, "");
+  const seedGroup = seed.groups[0]!;
+  if (
+    state.groups.length !== 1 ||
+    state.agents.length !== seed.agents.length ||
+    state.edges.length !== seed.edges.length ||
+    state.events.length !== seed.events.length ||
+    state.tasks.length !== 0 ||
+    (state.groupRequests?.length ?? 0) !== 0 ||
+    (state.proposals?.length ?? 0) !== 0 ||
+    state.tombstones !== undefined
+  ) {
+    return false;
+  }
+  const group = state.groups[0]!;
+  if (
+    group.name !== seedGroup.name ||
+    group.description !== seedGroup.description ||
+    group.color !== seedGroup.color ||
+    group.favorite !== seedGroup.favorite ||
+    group.deletedAt !== undefined
+  ) {
+    return false;
+  }
+  if (!state.agents.every((agent) => agent.groupId === group.id)) return false;
+  const seedLeaderName = seed.agents.find((agent) => agent.id === seedGroup.leaderId)?.name;
+  if (state.agents.find((agent) => agent.id === group.leaderId)?.name !== seedLeaderName) {
+    return false;
+  }
+  for (const seedAgent of seed.agents) {
+    const agent = state.agents.find(
+      (candidate) => candidate.name === seedAgent.name && candidate.role === seedAgent.role,
+    );
+    if (
+      !agent ||
+      agent.threadId !== undefined ||
+      (agent.pastSessions?.length ?? 0) !== 0 ||
+      agent.providerInstanceId !== seedAgent.providerInstanceId ||
+      agent.model !== seedAgent.model ||
+      agent.instructions !== seedAgent.instructions
+    ) {
+      return false;
+    }
+  }
+  if (!state.events.every((event, index) => event.text === seed.events[index]?.text)) return false;
+  const conversationIds = Object.keys(state.messages);
+  if (conversationIds.length !== 1 || conversationIds[0] !== group.id) return false;
+  const messages = state.messages[group.id] ?? [];
+  const seedMessages = seed.messages[seedGroup.id] ?? [];
+  return (
+    messages.length === seedMessages.length &&
+    seedMessages.every((message, index) => messages[index]?.text === message.text)
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
