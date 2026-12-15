@@ -82,7 +82,7 @@ A request to the team goes to its manager, who replies with what it did and how 
 
 > **Built by** two K23 students at [Ho Chi Minh City University of Technology and Engineering](https://hcmute.edu.vn/en) (HCMUTE).
 >
-> <sub>Ortres is a fork of [T3 Code](https://github.com/pingdotgg/t3code), not affiliated with T3 Tools, Inc. It drops telemetry and connects Claude Code, Codex and the other harnesses on your machine automatically.</sub>
+> <sub>Ortres is a fork of [T3 Code](https://github.com/pingdotgg/t3code), not affiliated with or endorsed by T3 Tools, Inc. It drops telemetry and connects Claude Code, Codex and the other harnesses on your machine automatically.</sub>
 
 <br>
 
