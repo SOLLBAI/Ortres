@@ -15,7 +15,7 @@
 <br>
 <br>
 
-**A multi-harness orchestration platform: one workspace to run, manage and orchestrate your AI coding agents, sessions and workflows.**
+**A multi-harness orchestration platform that unifies multiple AI coding harnesses into a single workspace to manage and orchestrate agents, sessions, and workflows.**
 
 [![GitHub Release](https://img.shields.io/github/v/release/SOLLBAI/Ortres?include_prereleases&color=8B5CF6&labelColor=0B0A10&logo=github&style=flat-square)](https://github.com/SOLLBAI/Ortres/releases)
 [![Downloads](https://img.shields.io/github/downloads/SOLLBAI/Ortres/total?color=6FD1A0&labelColor=0B0A10&label=downloads&style=flat-square)](https://github.com/SOLLBAI/Ortres/releases)
