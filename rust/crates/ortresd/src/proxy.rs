@@ -19,6 +19,7 @@ pub struct AppState {
     pub secret: String,
     pub http: reqwest::Client,
     pub files: Arc<ortres_fs::metadata::MetadataHost>,
+    pub db: Arc<crate::db::Store>,
 }
 
 pub async fn handle(

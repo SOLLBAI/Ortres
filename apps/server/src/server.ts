@@ -63,6 +63,7 @@ import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import { BUILD_MIGRATION_HEAD } from "./persistence/databaseMigrationHead.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -428,6 +429,8 @@ const layerHttpServer = Layer.unwrap(
           stateDir: config.stateDir,
           secretsDir: config.secretsDir,
           mtlsDir: config.mtlsDir,
+          dbPath: config.dbPath,
+          migrationHead: BUILD_MIGRATION_HEAD,
         }),
       );
     }
