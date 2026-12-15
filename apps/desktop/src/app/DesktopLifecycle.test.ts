@@ -180,13 +180,14 @@ describe("DesktopLifecycle", () => {
   );
 
   it.effect.each([
-    ["win32", true, false],
-    ["win32", false, true],
-    ["linux", true, false],
-    ["linux", false, true],
+    ["win32", true, true, false],
+    ["win32", false, true, true],
+    ["linux", true, true, false],
+    ["linux", false, true, true],
+    ["win32", true, false, true],
   ] as const)(
-    "on %s with running in the background %s, closing the last window quits: %s",
-    ([platform, keepRunningInBackground, quits]) =>
+    "on %s with running in the background %s and a tray %s, closing the last window quits: %s",
+    ([platform, keepRunningInBackground, trayShown, quits]) =>
       Effect.gen(function* () {
         const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
         const settingsRead = yield* Deferred.make<void>();
@@ -221,6 +222,7 @@ describe("DesktopLifecycle", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+            yield* Ref.set((yield* DesktopState.DesktopState).trayShown, trayShown);
             yield* lifecycle.register;
             appListeners.get("window-all-closed")?.();
             if (quits) {

@@ -2,12 +2,15 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopState from "../app/DesktopState.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m, onLocaleChange } from "../i18n/messages.ts";
@@ -28,12 +31,17 @@ export class DesktopTray extends Context.Service<
 
 const { logWarning } = makeComponentLogger("desktop-tray");
 
+class TrayCreateError extends Schema.TaggedError<TrayCreateError>()("TrayCreateError", {
+  cause: Schema.Defect(),
+}) {}
+
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const assets = yield* DesktopAssets.DesktopAssets;
   const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const electronApp = yield* ElectronApp.ElectronApp;
+  const desktopState = yield* DesktopState.DesktopState;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const iconPaths = yield* assets.iconPaths;
   const icon = environment.platform === "win32" ? iconPaths.ico : iconPaths.png;
@@ -59,6 +67,22 @@ export const make = Effect.gen(function* () {
     tray?.destroy();
     tray = null;
   };
+  const create = (iconPath: string) =>
+    Effect.try({
+      try: () => {
+        const created = new Electron.Tray(iconPath);
+        created.setToolTip(environment.displayName);
+        created.setContextMenu(menu());
+        created.on("click", () => runFork(open));
+        return created;
+      },
+      catch: (cause) => new TrayCreateError({ cause }),
+    }).pipe(
+      Effect.asSome,
+      Effect.catch((cause) =>
+        logWarning("failed to show the tray icon", { cause }).pipe(Effect.as(Option.none())),
+      ),
+    );
   yield* Effect.addFinalizer(() => Effect.sync(remove));
   const stopLocaleListener = onLocaleChange(() => tray?.setContextMenu(menu()));
   yield* Effect.addFinalizer(() => Effect.sync(stopLocaleListener));
@@ -70,13 +94,11 @@ export const make = Effect.gen(function* () {
       remove();
       return;
     }
-    if (tray !== null) return;
-    const created = new Electron.Tray(icon.value);
-    created.setToolTip(environment.displayName);
-    created.setContextMenu(menu());
-    created.on("click", () => runFork(open));
-    tray = created;
-  }).pipe(Effect.withSpan("desktop.tray.sync"));
+    if (tray === null) tray = Option.getOrNull(yield* create(icon.value));
+  }).pipe(
+    Effect.ensuring(Effect.suspend(() => Ref.set(desktopState.trayShown, tray !== null))),
+    Effect.withSpan("desktop.tray.sync"),
+  );
 
   return DesktopTray.of({ sync });
 });

@@ -303,7 +303,7 @@ export const make = DesktopLifecycle.of({
           if (environment.platform === "darwin" || (yield* Ref.get(state.quitting))) return;
           // Agents keep running; the closed window gives its renderer's memory back.
           const settings = yield* (yield* DesktopAppSettings.DesktopAppSettings).get;
-          if (settings.keepRunningInBackground) return;
+          if (settings.keepRunningInBackground && (yield* Ref.get(state.trayShown))) return;
           yield* app.quit;
         }).pipe(Effect.withSpan("desktop.lifecycle.windowAllClosed")),
       );
