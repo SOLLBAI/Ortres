@@ -1,4 +1,7 @@
-import type { SourceControlProviderDiscoveryItem } from "@ortres/contracts";
+import {
+  SourceControlProviderKind,
+  type SourceControlProviderDiscoveryItem,
+} from "@ortres/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -7,7 +10,7 @@ import { connectedGitHubAccounts, githubProvider, railAccountView } from "./appR
 const githubItem = (
   auth: SourceControlProviderDiscoveryItem["auth"],
 ): SourceControlProviderDiscoveryItem => ({
-  kind: "github",
+  kind: SourceControlProviderKind.make("github"),
   label: "GitHub",
   status: "available",
   version: Option.some("gh version 2.81.0"),

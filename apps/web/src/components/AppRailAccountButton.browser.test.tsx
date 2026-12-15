@@ -1,4 +1,4 @@
-import type { SourceControlDiscoveryResult } from "@ortres/contracts";
+import { SourceControlProviderKind, type SourceControlDiscoveryResult } from "@ortres/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -43,7 +43,7 @@ const discoveryWith = (
   versionControlSystems: [],
   sourceControlProviders: [
     {
-      kind: "github",
+      kind: SourceControlProviderKind.make("github"),
       label: "GitHub",
       status: "available",
       version: Option.some("gh version 2.81.0"),
