@@ -1,0 +1,247 @@
+{
+  "method": "issues.create",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "tracker": {
+          "type": "string"
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scope": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 65536
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50
+        },
+        "assignees": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 25
+        }
+      },
+      "required": [
+        "projectId",
+        "tracker",
+        "scope",
+        "title",
+        "body",
+        "labels",
+        "assignees"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "displayKey": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "displayKey",
+        "url"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "IssueUnavailableError"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "tool-missing",
+                "unauthenticated",
+                "tracker-unsupported"
+              ]
+            },
+            "tracker": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cause": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "reason"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "IssueOperationError"
+              ]
+            },
+            "operation": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "not-found",
+                    "read-only",
+                    "rate-limited"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "retryAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cause": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "operation",
+            "detail"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}

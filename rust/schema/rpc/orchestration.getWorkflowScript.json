@@ -1,0 +1,143 @@
+{
+  "method": "orchestration.getWorkflowScript",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "scriptPath": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threadId",
+        "scriptPath"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "scriptPath": {
+          "type": "string"
+        },
+        "contents": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scriptPath",
+        "contents",
+        "truncated"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "OrchestrationGetWorkflowScriptError"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "invalid-path",
+                "root-unavailable",
+                "not-found",
+                "outside-root",
+                "not-js",
+                "not-regular-file",
+                "changed-during-read",
+                "read-failed"
+              ]
+            },
+            "scriptPath": {
+              "type": "string"
+            },
+            "cause": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "reason",
+            "scriptPath"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}

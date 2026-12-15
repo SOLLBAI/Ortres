@@ -1,0 +1,1258 @@
+{
+  "method": "subscribeResourceMonitor",
+  "stream": true,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "readAt": {
+          "type": "string"
+        },
+        "sampleIntervalMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "identity": {
+                "type": "object",
+                "properties": {
+                  "pid": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "startTimeMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "pid",
+                  "startTimeMs"
+                ],
+                "additionalProperties": true
+              },
+              "ppid": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "childPids": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "depth": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "name": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "server",
+                  "server-child",
+                  "provider-root",
+                  "terminal-root",
+                  "electron-main",
+                  "electron-renderer",
+                  "electron-gpu",
+                  "electron-utility",
+                  "resource-monitor",
+                  "unknown-t3"
+                ]
+              },
+              "electronType": {
+                "type": "string",
+                "enum": [
+                  "Browser",
+                  "Tab",
+                  "Utility",
+                  "Zygote",
+                  "Sandbox helper",
+                  "GPU",
+                  "Pepper Plugin",
+                  "Pepper Plugin Broker",
+                  "Unknown"
+                ]
+              },
+              "electronServiceName": {
+                "type": "string"
+              },
+              "cpuPercent": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "cpuTimeMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "residentBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "peakResidentBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "virtualBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ioReadBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ioWriteBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "ioReadBytesPerSecond": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "ioWriteBytesPerSecond": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "ioSemantics": {
+                "type": "string",
+                "enum": [
+                  "storage",
+                  "logical",
+                  "all-io",
+                  "unavailable"
+                ]
+              },
+              "idleWakeupsPerSecond": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "runTimeMs": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "firstSeenAt": {
+                "type": "string"
+              },
+              "lastSeenAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "identity",
+              "ppid",
+              "childPids",
+              "depth",
+              "name",
+              "command",
+              "status",
+              "category",
+              "cpuPercent",
+              "cpuTimeMs",
+              "residentBytes",
+              "peakResidentBytes",
+              "virtualBytes",
+              "ioReadBytes",
+              "ioWriteBytes",
+              "ioReadBytesPerSecond",
+              "ioWriteBytesPerSecond",
+              "ioSemantics",
+              "runTimeMs",
+              "firstSeenAt",
+              "lastSeenAt"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "groups": {
+          "type": "object",
+          "properties": {
+            "backend": {
+              "type": "object",
+              "properties": {
+                "processCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "currentCpuPercent": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "cpuTimeMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "currentRssBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "peakRssBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioReadBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioWriteBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioReadBytesPerSecond": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "ioWriteBytesPerSecond": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "processStarts": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "processExits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "processCount",
+                "currentCpuPercent",
+                "cpuTimeMs",
+                "currentRssBytes",
+                "peakRssBytes",
+                "ioReadBytes",
+                "ioWriteBytes",
+                "ioReadBytesPerSecond",
+                "ioWriteBytesPerSecond",
+                "processStarts",
+                "processExits"
+              ],
+              "additionalProperties": true
+            },
+            "electron": {
+              "type": "object",
+              "properties": {
+                "processCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "currentCpuPercent": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "cpuTimeMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "currentRssBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "peakRssBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioReadBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioWriteBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioReadBytesPerSecond": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "ioWriteBytesPerSecond": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "processStarts": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "processExits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "processCount",
+                "currentCpuPercent",
+                "cpuTimeMs",
+                "currentRssBytes",
+                "peakRssBytes",
+                "ioReadBytes",
+                "ioWriteBytes",
+                "ioReadBytesPerSecond",
+                "ioWriteBytesPerSecond",
+                "processStarts",
+                "processExits"
+              ],
+              "additionalProperties": true
+            },
+            "monitor": {
+              "type": "object",
+              "properties": {
+                "processCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "currentCpuPercent": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "cpuTimeMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "currentRssBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "peakRssBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioReadBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioWriteBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioReadBytesPerSecond": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "ioWriteBytesPerSecond": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "processStarts": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "processExits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "processCount",
+                "currentCpuPercent",
+                "cpuTimeMs",
+                "currentRssBytes",
+                "peakRssBytes",
+                "ioReadBytes",
+                "ioWriteBytes",
+                "ioReadBytesPerSecond",
+                "ioWriteBytesPerSecond",
+                "processStarts",
+                "processExits"
+              ],
+              "additionalProperties": true
+            },
+            "allT3": {
+              "type": "object",
+              "properties": {
+                "processCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "currentCpuPercent": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "cpuTimeMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "currentRssBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "peakRssBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioReadBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioWriteBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "ioReadBytesPerSecond": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "ioWriteBytesPerSecond": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "processStarts": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "processExits": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "processCount",
+                "currentCpuPercent",
+                "cpuTimeMs",
+                "currentRssBytes",
+                "peakRssBytes",
+                "ioReadBytes",
+                "ioWriteBytes",
+                "ioReadBytesPerSecond",
+                "ioWriteBytesPerSecond",
+                "processStarts",
+                "processExits"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "backend",
+            "electron",
+            "monitor",
+            "allT3"
+          ],
+          "additionalProperties": true
+        },
+        "power": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "unknown",
+                "node-macos-shell",
+                "node-macos-native",
+                "node-linux",
+                "node-windows",
+                "electron-main"
+              ]
+            },
+            "idle": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "unknown"
+              ]
+            },
+            "idleSeconds": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "locked": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "unknown"
+              ]
+            },
+            "suspended": {
+              "type": "boolean"
+            },
+            "onBattery": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "unknown"
+              ]
+            },
+            "lowPowerMode": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false",
+                "unknown"
+              ]
+            },
+            "thermalState": {
+              "type": "string",
+              "enum": [
+                "unknown",
+                "nominal",
+                "fair",
+                "serious",
+                "critical"
+              ]
+            },
+            "stale": {
+              "type": "boolean"
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "idle",
+            "idleSeconds",
+            "locked",
+            "suspended",
+            "onBattery",
+            "lowPowerMode",
+            "thermalState",
+            "stale",
+            "updatedAt"
+          ],
+          "additionalProperties": true
+        },
+        "speedLimitPercent": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "Some"
+                  ]
+                },
+                "value": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "_tag",
+                "value"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "None"
+                  ]
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "additionalProperties": true
+            }
+          ]
+        },
+        "attribution": {
+          "type": "object",
+          "properties": {
+            "readAt": {
+              "type": "string"
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "component": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "logicalReadBytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "logicalWriteBytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "durationMs": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "component",
+                  "operation",
+                  "logicalReadBytes",
+                  "logicalWriteBytes",
+                  "count",
+                  "durationMs"
+                ],
+                "additionalProperties": true
+              }
+            }
+          },
+          "required": [
+            "readAt",
+            "entries"
+          ],
+          "additionalProperties": true
+        },
+        "health": {
+          "type": "object",
+          "properties": {
+            "native": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "starting",
+                    "healthy",
+                    "degraded",
+                    "unavailable",
+                    "stopped"
+                  ]
+                },
+                "lastSampleAt": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "_tag": {
+                          "type": "string",
+                          "enum": [
+                            "Some"
+                          ]
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "_tag",
+                        "value"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "_tag": {
+                          "type": "string",
+                          "enum": [
+                            "None"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "_tag"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "lastError": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "_tag": {
+                          "type": "string",
+                          "enum": [
+                            "Some"
+                          ]
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "_tag",
+                        "value"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "_tag": {
+                          "type": "string",
+                          "enum": [
+                            "None"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "_tag"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "status",
+                "lastSampleAt",
+                "lastError"
+              ],
+              "additionalProperties": true
+            },
+            "desktop": {
+              "type": "object",
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "starting",
+                    "healthy",
+                    "degraded",
+                    "unavailable",
+                    "stopped"
+                  ]
+                },
+                "lastSampleAt": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "_tag": {
+                          "type": "string",
+                          "enum": [
+                            "Some"
+                          ]
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "_tag",
+                        "value"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "_tag": {
+                          "type": "string",
+                          "enum": [
+                            "None"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "_tag"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                },
+                "lastError": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "_tag": {
+                          "type": "string",
+                          "enum": [
+                            "Some"
+                          ]
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "_tag",
+                        "value"
+                      ],
+                      "additionalProperties": true
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "_tag": {
+                          "type": "string",
+                          "enum": [
+                            "None"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "_tag"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "status",
+                "lastSampleAt",
+                "lastError"
+              ],
+              "additionalProperties": true
+            },
+            "sidecarVersion": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "Some"
+                      ]
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "value"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "None"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_tag"
+                  ],
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "sidecarPid": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "Some"
+                      ]
+                    },
+                    "value": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "_tag",
+                    "value"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "_tag": {
+                      "type": "string",
+                      "enum": [
+                        "None"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "_tag"
+                  ],
+                  "additionalProperties": true
+                }
+              ]
+            },
+            "restartCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "collectionDurationMicros": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "scannedProcessCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "retainedProcessCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "inaccessibleProcessCount": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "native",
+            "desktop",
+            "sidecarVersion",
+            "sidecarPid",
+            "restartCount",
+            "collectionDurationMicros",
+            "scannedProcessCount",
+            "retainedProcessCount",
+            "inaccessibleProcessCount"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "readAt",
+        "sampleIntervalMs",
+        "processes",
+        "groups",
+        "power",
+        "speedLimitPercent",
+        "attribution",
+        "health"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "_tag": {
+          "type": "string",
+          "enum": [
+            "EnvironmentAuthorizationError"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "requiredScope": {
+          "type": "string",
+          "enum": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "filesystem:read",
+            "filesystem:write",
+            "review:write",
+            "source-control:write",
+            "access:read",
+            "access:write",
+            "relay:read",
+            "relay:write",
+            "relay:configure"
+          ]
+        },
+        "requiredPermission": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "_tag",
+        "message",
+        "requiredScope"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  }
+}

@@ -1,0 +1,263 @@
+{
+  "method": "projectClone.start",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remoteUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "destinationPath": {
+          "type": "string"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "auto",
+                "ssh",
+                "https"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "projectId",
+        "title",
+        "createdAt",
+        "destinationPath"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "remoteUrl": {
+          "type": "string"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "nameWithOwner": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "sshUrl": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "nameWithOwner",
+                "url",
+                "sshUrl"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "projectId",
+        "cwd",
+        "remoteUrl",
+        "repository"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "SourceControlRepositoryError"
+              ]
+            },
+            "provider": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "cause": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "provider",
+            "operation",
+            "detail"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "OrchestrationDispatchCommandError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "cause": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "bootstrapThreadDisposition": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "deleted",
+                    "not-created"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "message"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}

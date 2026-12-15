@@ -1,0 +1,680 @@
+{
+  "method": "server.upsertKeybinding",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "workspace.focusNext",
+                "workspace.focusPrevious",
+                "sidebar.toggle",
+                "navigation.back",
+                "navigation.forward",
+                "terminal.toggle",
+                "terminal.split",
+                "terminal.splitVertical",
+                "terminal.new",
+                "terminal.close",
+                "rightPanel.toggle",
+                "rightPanel.new",
+                "threadPanel.toggle",
+                "rightPanel.toggleMaximized",
+                "rightPanel.close",
+                "view.reopenClosed",
+                "pullRequest.copyNumber",
+                "diff.toggle",
+                "preview.toggle",
+                "preview.refresh",
+                "preview.focusUrl",
+                "preview.zoomIn",
+                "preview.zoomOut",
+                "preview.resetZoom",
+                "preview.find",
+                "commandPalette.toggle",
+                "filePicker.toggle",
+                "projectSearch.toggle",
+                "usage.open",
+                "theme.select",
+                "appearance.cycle",
+                "themeEditor.toggle",
+                "composer.stash",
+                "composer.sendAlternate",
+                "composer.sendBackground",
+                "composer.sendAndNewThread",
+                "composer.dictation",
+                "composer.host",
+                "composer.cycleHost",
+                "composer.effort",
+                "composer.increaseEffort",
+                "composer.decreaseEffort",
+                "composer.mode",
+                "composer.workspace",
+                "composer.previousWorktree",
+                "composer.branch",
+                "chat.new",
+                "chat.newLocal",
+                "chat.newWithoutProject",
+                "chat.find",
+                "editor.openFavorite",
+                "usage.cost",
+                "usage.tokens",
+                "usage.limits",
+                "usage.period.day",
+                "usage.period.week",
+                "usage.period.month",
+                "usage.period.quarter",
+                "modelPicker.toggle",
+                "modelPicker.previousProvider",
+                "modelPicker.nextProvider",
+                "modelPicker.jump.1",
+                "modelPicker.jump.2",
+                "modelPicker.jump.3",
+                "modelPicker.jump.4",
+                "modelPicker.jump.5",
+                "modelPicker.jump.6",
+                "modelPicker.jump.7",
+                "modelPicker.jump.8",
+                "modelPicker.jump.9",
+                "thread.stop",
+                "thread.steerQueuedMessage",
+                "thread.editQueuedMessage",
+                "thread.previous",
+                "thread.next",
+                "thread.copyReference",
+                "thread.settle",
+                "thread.pin",
+                "thread.regenerateTitle",
+                "thread.undo",
+                "thread.jump.1",
+                "thread.jump.2",
+                "thread.jump.3",
+                "thread.jump.4",
+                "thread.jump.5",
+                "thread.jump.6",
+                "thread.jump.7",
+                "thread.jump.8",
+                "thread.jump.9"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "^script\\.[\\s\\S]*?\\.run$"
+            }
+          ]
+        },
+        "when": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "replace": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "command": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "workspace.focusNext",
+                        "workspace.focusPrevious",
+                        "sidebar.toggle",
+                        "navigation.back",
+                        "navigation.forward",
+                        "terminal.toggle",
+                        "terminal.split",
+                        "terminal.splitVertical",
+                        "terminal.new",
+                        "terminal.close",
+                        "rightPanel.toggle",
+                        "rightPanel.new",
+                        "threadPanel.toggle",
+                        "rightPanel.toggleMaximized",
+                        "rightPanel.close",
+                        "view.reopenClosed",
+                        "pullRequest.copyNumber",
+                        "diff.toggle",
+                        "preview.toggle",
+                        "preview.refresh",
+                        "preview.focusUrl",
+                        "preview.zoomIn",
+                        "preview.zoomOut",
+                        "preview.resetZoom",
+                        "preview.find",
+                        "commandPalette.toggle",
+                        "filePicker.toggle",
+                        "projectSearch.toggle",
+                        "usage.open",
+                        "theme.select",
+                        "appearance.cycle",
+                        "themeEditor.toggle",
+                        "composer.stash",
+                        "composer.sendAlternate",
+                        "composer.sendBackground",
+                        "composer.sendAndNewThread",
+                        "composer.dictation",
+                        "composer.host",
+                        "composer.cycleHost",
+                        "composer.effort",
+                        "composer.increaseEffort",
+                        "composer.decreaseEffort",
+                        "composer.mode",
+                        "composer.workspace",
+                        "composer.previousWorktree",
+                        "composer.branch",
+                        "chat.new",
+                        "chat.newLocal",
+                        "chat.newWithoutProject",
+                        "chat.find",
+                        "editor.openFavorite",
+                        "usage.cost",
+                        "usage.tokens",
+                        "usage.limits",
+                        "usage.period.day",
+                        "usage.period.week",
+                        "usage.period.month",
+                        "usage.period.quarter",
+                        "modelPicker.toggle",
+                        "modelPicker.previousProvider",
+                        "modelPicker.nextProvider",
+                        "modelPicker.jump.1",
+                        "modelPicker.jump.2",
+                        "modelPicker.jump.3",
+                        "modelPicker.jump.4",
+                        "modelPicker.jump.5",
+                        "modelPicker.jump.6",
+                        "modelPicker.jump.7",
+                        "modelPicker.jump.8",
+                        "modelPicker.jump.9",
+                        "thread.stop",
+                        "thread.steerQueuedMessage",
+                        "thread.editQueuedMessage",
+                        "thread.previous",
+                        "thread.next",
+                        "thread.copyReference",
+                        "thread.settle",
+                        "thread.pin",
+                        "thread.regenerateTitle",
+                        "thread.undo",
+                        "thread.jump.1",
+                        "thread.jump.2",
+                        "thread.jump.3",
+                        "thread.jump.4",
+                        "thread.jump.5",
+                        "thread.jump.6",
+                        "thread.jump.7",
+                        "thread.jump.8",
+                        "thread.jump.9"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^script\\.[\\s\\S]*?\\.run$"
+                    }
+                  ]
+                },
+                "when": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "command"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "command"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "keybindings": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "command": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "workspace.focusNext",
+                          "workspace.focusPrevious",
+                          "sidebar.toggle",
+                          "navigation.back",
+                          "navigation.forward",
+                          "terminal.toggle",
+                          "terminal.split",
+                          "terminal.splitVertical",
+                          "terminal.new",
+                          "terminal.close",
+                          "rightPanel.toggle",
+                          "rightPanel.new",
+                          "threadPanel.toggle",
+                          "rightPanel.toggleMaximized",
+                          "rightPanel.close",
+                          "view.reopenClosed",
+                          "pullRequest.copyNumber",
+                          "diff.toggle",
+                          "preview.toggle",
+                          "preview.refresh",
+                          "preview.focusUrl",
+                          "preview.zoomIn",
+                          "preview.zoomOut",
+                          "preview.resetZoom",
+                          "preview.find",
+                          "commandPalette.toggle",
+                          "filePicker.toggle",
+                          "projectSearch.toggle",
+                          "usage.open",
+                          "theme.select",
+                          "appearance.cycle",
+                          "themeEditor.toggle",
+                          "composer.stash",
+                          "composer.sendAlternate",
+                          "composer.sendBackground",
+                          "composer.sendAndNewThread",
+                          "composer.dictation",
+                          "composer.host",
+                          "composer.cycleHost",
+                          "composer.effort",
+                          "composer.increaseEffort",
+                          "composer.decreaseEffort",
+                          "composer.mode",
+                          "composer.workspace",
+                          "composer.previousWorktree",
+                          "composer.branch",
+                          "chat.new",
+                          "chat.newLocal",
+                          "chat.newWithoutProject",
+                          "chat.find",
+                          "editor.openFavorite",
+                          "usage.cost",
+                          "usage.tokens",
+                          "usage.limits",
+                          "usage.period.day",
+                          "usage.period.week",
+                          "usage.period.month",
+                          "usage.period.quarter",
+                          "modelPicker.toggle",
+                          "modelPicker.previousProvider",
+                          "modelPicker.nextProvider",
+                          "modelPicker.jump.1",
+                          "modelPicker.jump.2",
+                          "modelPicker.jump.3",
+                          "modelPicker.jump.4",
+                          "modelPicker.jump.5",
+                          "modelPicker.jump.6",
+                          "modelPicker.jump.7",
+                          "modelPicker.jump.8",
+                          "modelPicker.jump.9",
+                          "thread.stop",
+                          "thread.steerQueuedMessage",
+                          "thread.editQueuedMessage",
+                          "thread.previous",
+                          "thread.next",
+                          "thread.copyReference",
+                          "thread.settle",
+                          "thread.pin",
+                          "thread.regenerateTitle",
+                          "thread.undo",
+                          "thread.jump.1",
+                          "thread.jump.2",
+                          "thread.jump.3",
+                          "thread.jump.4",
+                          "thread.jump.5",
+                          "thread.jump.6",
+                          "thread.jump.7",
+                          "thread.jump.8",
+                          "thread.jump.9"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^script\\.[\\s\\S]*?\\.run$"
+                      }
+                    ]
+                  },
+                  "shortcut": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "metaKey": {
+                        "type": "boolean"
+                      },
+                      "ctrlKey": {
+                        "type": "boolean"
+                      },
+                      "shiftKey": {
+                        "type": "boolean"
+                      },
+                      "altKey": {
+                        "type": "boolean"
+                      },
+                      "modKey": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "metaKey",
+                      "ctrlKey",
+                      "shiftKey",
+                      "altKey",
+                      "modKey"
+                    ],
+                    "additionalProperties": true
+                  },
+                  "whenAst": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/Union_"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "command",
+                  "shortcut"
+                ],
+                "additionalProperties": true
+              },
+              {}
+            ]
+          }
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "keybindings.malformed-config"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "message"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "keybindings.invalid-entry"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "index": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "message",
+                  "index"
+                ],
+                "additionalProperties": true
+              },
+              {}
+            ]
+          }
+        }
+      },
+      "required": [
+        "keybindings",
+        "issues"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {
+      "Union_": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "identifier"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "type",
+              "name"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "not"
+                ]
+              },
+              "node": {
+                "$ref": "#/$defs/Union_"
+              }
+            },
+            "required": [
+              "type",
+              "node"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "and"
+                ]
+              },
+              "left": {
+                "$ref": "#/$defs/Union_"
+              },
+              "right": {
+                "$ref": "#/$defs/Union_"
+              }
+            },
+            "required": [
+              "type",
+              "left",
+              "right"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "or"
+                ]
+              },
+              "left": {
+                "$ref": "#/$defs/Union_"
+              },
+              "right": {
+                "$ref": "#/$defs/Union_"
+              }
+            },
+            "required": [
+              "type",
+              "left",
+              "right"
+            ],
+            "additionalProperties": true
+          }
+        ]
+      }
+    }
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "KeybindingsConfigParseError"
+              ]
+            },
+            "configPath": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "cause": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "configPath",
+            "detail"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}

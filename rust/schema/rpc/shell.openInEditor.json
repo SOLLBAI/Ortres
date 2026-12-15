@@ -1,0 +1,451 @@
+{
+  "method": "shell.openInEditor",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string"
+        },
+        "editor": {
+          "type": "string",
+          "enum": [
+            "cursor",
+            "trae",
+            "kiro",
+            "vscode",
+            "vscode-insiders",
+            "vscodium",
+            "zed",
+            "antigravity",
+            "idea",
+            "aqua",
+            "clion",
+            "datagrip",
+            "dataspell",
+            "goland",
+            "phpstorm",
+            "pycharm",
+            "rider",
+            "rubymine",
+            "rustrover",
+            "webstorm",
+            "file-manager"
+          ]
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "line": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "column": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectRoot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reveal": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cwd",
+        "editor"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "null"
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "ExternalLauncherUnknownEditorError"
+              ]
+            },
+            "editor": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "editor"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "ExternalLauncherUnsupportedEditorError"
+              ]
+            },
+            "editor": {
+              "type": "string",
+              "enum": [
+                "cursor",
+                "trae",
+                "kiro",
+                "vscode",
+                "vscode-insiders",
+                "vscodium",
+                "zed",
+                "antigravity",
+                "idea",
+                "aqua",
+                "clion",
+                "datagrip",
+                "dataspell",
+                "goland",
+                "phpstorm",
+                "pycharm",
+                "rider",
+                "rubymine",
+                "rustrover",
+                "webstorm",
+                "file-manager"
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "editor"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "ExternalLauncherCommandNotFoundError"
+              ]
+            },
+            "editor": {
+              "type": "string",
+              "enum": [
+                "cursor",
+                "trae",
+                "kiro",
+                "vscode",
+                "vscode-insiders",
+                "vscodium",
+                "zed",
+                "antigravity",
+                "idea",
+                "aqua",
+                "clion",
+                "datagrip",
+                "dataspell",
+                "goland",
+                "phpstorm",
+                "pycharm",
+                "rider",
+                "rubymine",
+                "rustrover",
+                "webstorm",
+                "file-manager"
+              ]
+            },
+            "command": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "editor",
+            "command"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "ExternalLauncherUnsupportedTargetError"
+              ]
+            },
+            "editor": {
+              "type": "string",
+              "enum": [
+                "cursor",
+                "trae",
+                "kiro",
+                "vscode",
+                "vscode-insiders",
+                "vscodium",
+                "zed",
+                "antigravity",
+                "idea",
+                "aqua",
+                "clion",
+                "datagrip",
+                "dataspell",
+                "goland",
+                "phpstorm",
+                "pycharm",
+                "rider",
+                "rubymine",
+                "rustrover",
+                "webstorm",
+                "file-manager"
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "editor"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "ExternalLauncherRevealTargetMissingError"
+              ]
+            },
+            "editor": {
+              "type": "string",
+              "enum": [
+                "cursor",
+                "trae",
+                "kiro",
+                "vscode",
+                "vscode-insiders",
+                "vscodium",
+                "zed",
+                "antigravity",
+                "idea",
+                "aqua",
+                "clion",
+                "datagrip",
+                "dataspell",
+                "goland",
+                "phpstorm",
+                "pycharm",
+                "rider",
+                "rubymine",
+                "rustrover",
+                "webstorm",
+                "file-manager"
+              ]
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "editor",
+            "target"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "ExternalLauncherBrowserSpawnError"
+              ]
+            },
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "cause": {},
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "command",
+            "args",
+            "cause",
+            "target"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "ExternalLauncherEditorSpawnError"
+              ]
+            },
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "cause": {},
+            "editor": {
+              "type": "string",
+              "enum": [
+                "cursor",
+                "trae",
+                "kiro",
+                "vscode",
+                "vscode-insiders",
+                "vscodium",
+                "zed",
+                "antigravity",
+                "idea",
+                "aqua",
+                "clion",
+                "datagrip",
+                "dataspell",
+                "goland",
+                "phpstorm",
+                "pycharm",
+                "rider",
+                "rubymine",
+                "rustrover",
+                "webstorm",
+                "file-manager"
+              ]
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "command",
+            "args",
+            "cause",
+            "editor",
+            "target"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}

@@ -1,0 +1,155 @@
+{
+  "method": "server.signalProcess",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "startTimeMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "signal": {
+          "type": "string",
+          "enum": [
+            "SIGINT",
+            "SIGKILL"
+          ]
+        }
+      },
+      "required": [
+        "pid",
+        "startTimeMs",
+        "signal"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "signal": {
+          "type": "string",
+          "enum": [
+            "SIGINT",
+            "SIGKILL"
+          ]
+        },
+        "signaled": {
+          "type": "boolean"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "Some"
+                  ]
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "_tag",
+                "value"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "None"
+                  ]
+                }
+              },
+              "required": [
+                "_tag"
+              ],
+              "additionalProperties": true
+            }
+          ]
+        }
+      },
+      "required": [
+        "pid",
+        "signal",
+        "signaled",
+        "message"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "_tag": {
+          "type": "string",
+          "enum": [
+            "EnvironmentAuthorizationError"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "requiredScope": {
+          "type": "string",
+          "enum": [
+            "orchestration:read",
+            "orchestration:operate",
+            "settings:write",
+            "providers:manage",
+            "environment:maintain",
+            "preview:operate",
+            "diagnostics:read",
+            "terminal:read",
+            "terminal:operate",
+            "filesystem:read",
+            "filesystem:write",
+            "review:write",
+            "source-control:write",
+            "access:read",
+            "access:write",
+            "relay:read",
+            "relay:write",
+            "relay:configure"
+          ]
+        },
+        "requiredPermission": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "_tag",
+        "message",
+        "requiredScope"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  }
+}

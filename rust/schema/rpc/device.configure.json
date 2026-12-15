@@ -1,0 +1,1102 @@
+{
+  "method": "device.configure",
+  "stream": false,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agentAccessEnabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onboardingCompleted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "supportsHostRetry": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supportsToolUpdate": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supportsToolInspection": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supportsEasHosts": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supportsSimlockHosts": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hostStatus": {
+          "type": "string",
+          "enum": [
+            "disabled",
+            "idle",
+            "installing",
+            "starting",
+            "ready",
+            "failed"
+          ]
+        },
+        "hostStatusDetail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hostStatuses": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "disabled",
+                  "idle",
+                  "installing",
+                  "starting",
+                  "ready",
+                  "failed"
+                ]
+              },
+              "detail": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "androidDiscoveryIncomplete": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "incompletePlatforms": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "ios",
+                        "android"
+                      ]
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "hostId": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "ios",
+                  "android"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "booted": {
+                "type": "boolean"
+              },
+              "physical": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "hostId",
+              "id",
+              "platform",
+              "name",
+              "version",
+              "booted",
+              "physical"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "threadId": {
+                "type": "string"
+              },
+              "hostId": {
+                "type": "string"
+              },
+              "deviceId": {
+                "type": "string"
+              },
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "ios",
+                  "android"
+                ]
+              },
+              "openedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "threadId",
+              "hostId",
+              "deviceId",
+              "platform",
+              "openedAt"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "bootingDevices": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "hostId": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "ios",
+                      "android"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "booted": {
+                    "type": "boolean"
+                  },
+                  "physical": {
+                    "type": "boolean"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "hostId",
+                  "id",
+                  "platform",
+                  "name",
+                  "version",
+                  "booted",
+                  "physical",
+                  "threadId"
+                ],
+                "additionalProperties": true
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
+        "agentAccessEnabled": {
+          "type": "boolean"
+        },
+        "hubBasePath": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "hosts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "platforms": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "enum": [
+                        "ios",
+                        "android"
+                      ]
+                    },
+                    "available": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "platform",
+                    "available"
+                  ],
+                  "additionalProperties": true
+                }
+              },
+              "tools": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "hub": {
+                        "type": "object",
+                        "properties": {
+                          "requiredVersion": {
+                            "type": "string"
+                          },
+                          "installedVersions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "runningVersion": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "requiredVersion",
+                          "installedVersions",
+                          "runningVersion"
+                        ],
+                        "additionalProperties": true
+                      },
+                      "agent": {
+                        "type": "object",
+                        "properties": {
+                          "requiredVersion": {
+                            "type": "string"
+                          },
+                          "installedVersions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "runningVersion": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "requiredVersion",
+                          "installedVersions",
+                          "runningVersion"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "required": [
+                      "hub",
+                      "agent"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "toolInspectionError": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hubInstalled": {
+                "type": "boolean"
+              },
+              "agentDeviceInstalled": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "local",
+                  "ssh"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "platforms",
+              "hubInstalled",
+              "agentDeviceInstalled",
+              "kind"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "easHosts": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "platforms": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "platform": {
+                          "type": "string",
+                          "enum": [
+                            "ios",
+                            "android"
+                          ]
+                        },
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "platform",
+                        "available"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "tools": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "hub": {
+                            "type": "object",
+                            "properties": {
+                              "requiredVersion": {
+                                "type": "string"
+                              },
+                              "installedVersions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "runningVersion": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "requiredVersion",
+                              "installedVersions",
+                              "runningVersion"
+                            ],
+                            "additionalProperties": true
+                          },
+                          "agent": {
+                            "type": "object",
+                            "properties": {
+                              "requiredVersion": {
+                                "type": "string"
+                              },
+                              "installedVersions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "runningVersion": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "requiredVersion",
+                              "installedVersions",
+                              "runningVersion"
+                            ],
+                            "additionalProperties": true
+                          }
+                        },
+                        "required": [
+                          "hub",
+                          "agent"
+                        ],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "toolInspectionError": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "hubInstalled": {
+                    "type": "boolean"
+                  },
+                  "agentDeviceInstalled": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "eas"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "label",
+                  "platforms",
+                  "hubInstalled",
+                  "agentDeviceInstalled",
+                  "kind"
+                ],
+                "additionalProperties": true
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "simlockHosts": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "platforms": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "platform": {
+                          "type": "string",
+                          "enum": [
+                            "ios",
+                            "android"
+                          ]
+                        },
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "reason": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "platform",
+                        "available"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "tools": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "hub": {
+                            "type": "object",
+                            "properties": {
+                              "requiredVersion": {
+                                "type": "string"
+                              },
+                              "installedVersions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "runningVersion": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "requiredVersion",
+                              "installedVersions",
+                              "runningVersion"
+                            ],
+                            "additionalProperties": true
+                          },
+                          "agent": {
+                            "type": "object",
+                            "properties": {
+                              "requiredVersion": {
+                                "type": "string"
+                              },
+                              "installedVersions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "runningVersion": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "requiredVersion",
+                              "installedVersions",
+                              "runningVersion"
+                            ],
+                            "additionalProperties": true
+                          }
+                        },
+                        "required": [
+                          "hub",
+                          "agent"
+                        ],
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "toolInspectionError": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "hubInstalled": {
+                    "type": "boolean"
+                  },
+                  "agentDeviceInstalled": {
+                    "type": "boolean"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "simlock"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "label",
+                  "platforms",
+                  "hubInstalled",
+                  "agentDeviceInstalled",
+                  "kind"
+                ],
+                "additionalProperties": true
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "hostStatus",
+        "hostStatuses",
+        "devices",
+        "sessions",
+        "onboardingCompleted",
+        "agentAccessEnabled",
+        "hubBasePath",
+        "revision",
+        "hosts"
+      ],
+      "additionalProperties": true
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "DeviceHostUnavailableError"
+              ]
+            },
+            "hostId": {
+              "type": "string"
+            },
+            "hostLabel": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "cause": {
+              "anyOf": [
+                {},
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "hostId",
+            "reason"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "DevicePlatformUnavailableError"
+              ]
+            },
+            "hostId": {
+              "type": "string"
+            },
+            "platform": {
+              "type": "string",
+              "enum": [
+                "ios",
+                "android"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "hostId",
+            "platform",
+            "reason"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "DeviceNotFoundError"
+              ]
+            },
+            "hostId": {
+              "type": "string"
+            },
+            "deviceId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "hostId",
+            "deviceId"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "DeviceBootError"
+              ]
+            },
+            "hostId": {
+              "type": "string"
+            },
+            "deviceId": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "disk_space",
+                "timeout",
+                "launch_failed"
+              ]
+            },
+            "diagnostics": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cause": {}
+          },
+          "required": [
+            "_tag",
+            "hostId",
+            "deviceId",
+            "reason",
+            "cause"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "DeviceOperationError"
+              ]
+            },
+            "operation": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "command_failed",
+                "request_failed",
+                "invalid_payload",
+                "settings_failed",
+                "hub_rejected",
+                "package_manager_missing"
+              ]
+            },
+            "exitCode": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cause": {}
+          },
+          "required": [
+            "_tag",
+            "operation",
+            "reason",
+            "cause"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "DeviceActionUnavailableError"
+              ]
+            },
+            "operation": {
+              "type": "string"
+            },
+            "platform": {
+              "type": "string",
+              "enum": [
+                "ios",
+                "android"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "unsupported",
+                "helper_missing"
+              ]
+            }
+          },
+          "required": [
+            "_tag",
+            "operation",
+            "platform",
+            "reason"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}

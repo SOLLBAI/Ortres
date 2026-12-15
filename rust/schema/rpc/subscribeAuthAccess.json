@@ -1,0 +1,938 @@
+{
+  "method": "subscribeAuthAccess",
+  "stream": true,
+  "payload": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "definitions": {}
+  },
+  "success": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "enum": [
+                1
+              ]
+            },
+            "revision": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "snapshot"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "pairingLinks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "scopes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "orchestration:read",
+                            "orchestration:operate",
+                            "settings:write",
+                            "providers:manage",
+                            "environment:maintain",
+                            "preview:operate",
+                            "diagnostics:read",
+                            "terminal:read",
+                            "terminal:operate",
+                            "filesystem:read",
+                            "filesystem:write",
+                            "review:write",
+                            "source-control:write",
+                            "access:read",
+                            "access:write",
+                            "relay:read",
+                            "relay:write",
+                            "relay:configure"
+                          ]
+                        }
+                      },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "orchestration:read",
+                                "orchestration:operate",
+                                "settings:write",
+                                "providers:manage",
+                                "environment:maintain",
+                                "preview:operate",
+                                "diagnostics:read",
+                                "terminal:read",
+                                "terminal:operate",
+                                "filesystem:read",
+                                "filesystem:write",
+                                "review:write",
+                                "source-control:write",
+                                "access:read",
+                                "access:write",
+                                "relay:read",
+                                "relay:write",
+                                "relay:configure"
+                              ]
+                            },
+                            {}
+                          ]
+                        }
+                      },
+                      "subject": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "createdAt": {
+                        "type": "string"
+                      },
+                      "expiresAt": {
+                        "type": "string"
+                      },
+                      "connectDeviceRequest": {
+                        "type": "object",
+                        "properties": {
+                          "verificationCode": {
+                            "type": "string"
+                          },
+                          "client": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "ipAddress": {
+                                "type": "string"
+                              },
+                              "userAgent": {
+                                "type": "string"
+                              },
+                              "deviceType": {
+                                "type": "string",
+                                "enum": [
+                                  "desktop",
+                                  "mobile",
+                                  "tablet",
+                                  "bot",
+                                  "unknown"
+                                ]
+                              },
+                              "os": {
+                                "type": "string"
+                              },
+                              "browser": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "deviceType"
+                            ],
+                            "additionalProperties": true
+                          }
+                        },
+                        "required": [
+                          "verificationCode"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "scopes",
+                      "subject",
+                      "createdAt",
+                      "expiresAt"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "clientSessions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "sessionId": {
+                        "type": "string"
+                      },
+                      "subject": {
+                        "type": "string"
+                      },
+                      "scopes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "orchestration:read",
+                            "orchestration:operate",
+                            "settings:write",
+                            "providers:manage",
+                            "environment:maintain",
+                            "preview:operate",
+                            "diagnostics:read",
+                            "terminal:read",
+                            "terminal:operate",
+                            "filesystem:read",
+                            "filesystem:write",
+                            "review:write",
+                            "source-control:write",
+                            "access:read",
+                            "access:write",
+                            "relay:read",
+                            "relay:write",
+                            "relay:configure"
+                          ]
+                        }
+                      },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "orchestration:read",
+                                "orchestration:operate",
+                                "settings:write",
+                                "providers:manage",
+                                "environment:maintain",
+                                "preview:operate",
+                                "diagnostics:read",
+                                "terminal:read",
+                                "terminal:operate",
+                                "filesystem:read",
+                                "filesystem:write",
+                                "review:write",
+                                "source-control:write",
+                                "access:read",
+                                "access:write",
+                                "relay:read",
+                                "relay:write",
+                                "relay:configure"
+                              ]
+                            },
+                            {}
+                          ]
+                        }
+                      },
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "browser-session-cookie",
+                          "bearer-access-token",
+                          "dpop-access-token"
+                        ]
+                      },
+                      "client": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "ipAddress": {
+                            "type": "string"
+                          },
+                          "userAgent": {
+                            "type": "string"
+                          },
+                          "deviceType": {
+                            "type": "string",
+                            "enum": [
+                              "desktop",
+                              "mobile",
+                              "tablet",
+                              "bot",
+                              "unknown"
+                            ]
+                          },
+                          "os": {
+                            "type": "string"
+                          },
+                          "browser": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "deviceType"
+                        ],
+                        "additionalProperties": true
+                      },
+                      "issuedAt": {
+                        "type": "string"
+                      },
+                      "expiresAt": {
+                        "type": "string"
+                      },
+                      "lastConnectedAt": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "connected": {
+                        "type": "boolean"
+                      },
+                      "current": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "sessionId",
+                      "subject",
+                      "scopes",
+                      "method",
+                      "client",
+                      "issuedAt",
+                      "expiresAt",
+                      "lastConnectedAt",
+                      "connected",
+                      "current"
+                    ],
+                    "additionalProperties": true
+                  }
+                },
+                "connectDevices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "proofKeyThumbprint": {
+                        "type": "string"
+                      },
+                      "verificationCode": {
+                        "type": "string"
+                      },
+                      "client": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "ipAddress": {
+                            "type": "string"
+                          },
+                          "userAgent": {
+                            "type": "string"
+                          },
+                          "deviceType": {
+                            "type": "string",
+                            "enum": [
+                              "desktop",
+                              "mobile",
+                              "tablet",
+                              "bot",
+                              "unknown"
+                            ]
+                          },
+                          "os": {
+                            "type": "string"
+                          },
+                          "browser": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "deviceType"
+                        ],
+                        "additionalProperties": true
+                      },
+                      "approvedAt": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "proofKeyThumbprint",
+                      "verificationCode",
+                      "approvedAt"
+                    ],
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "required": [
+                "pairingLinks",
+                "clientSessions"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "version",
+            "revision",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "enum": [
+                1
+              ]
+            },
+            "revision": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "pairingLinkUpserted"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "orchestration:read",
+                      "orchestration:operate",
+                      "settings:write",
+                      "providers:manage",
+                      "environment:maintain",
+                      "preview:operate",
+                      "diagnostics:read",
+                      "terminal:read",
+                      "terminal:operate",
+                      "filesystem:read",
+                      "filesystem:write",
+                      "review:write",
+                      "source-control:write",
+                      "access:read",
+                      "access:write",
+                      "relay:read",
+                      "relay:write",
+                      "relay:configure"
+                    ]
+                  }
+                },
+                "permissions": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "orchestration:read",
+                          "orchestration:operate",
+                          "settings:write",
+                          "providers:manage",
+                          "environment:maintain",
+                          "preview:operate",
+                          "diagnostics:read",
+                          "terminal:read",
+                          "terminal:operate",
+                          "filesystem:read",
+                          "filesystem:write",
+                          "review:write",
+                          "source-control:write",
+                          "access:read",
+                          "access:write",
+                          "relay:read",
+                          "relay:write",
+                          "relay:configure"
+                        ]
+                      },
+                      {}
+                    ]
+                  }
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": "string"
+                },
+                "connectDeviceRequest": {
+                  "type": "object",
+                  "properties": {
+                    "verificationCode": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "ipAddress": {
+                          "type": "string"
+                        },
+                        "userAgent": {
+                          "type": "string"
+                        },
+                        "deviceType": {
+                          "type": "string",
+                          "enum": [
+                            "desktop",
+                            "mobile",
+                            "tablet",
+                            "bot",
+                            "unknown"
+                          ]
+                        },
+                        "os": {
+                          "type": "string"
+                        },
+                        "browser": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "deviceType"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  "required": [
+                    "verificationCode"
+                  ],
+                  "additionalProperties": true
+                }
+              },
+              "required": [
+                "id",
+                "scopes",
+                "subject",
+                "createdAt",
+                "expiresAt"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "version",
+            "revision",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "enum": [
+                1
+              ]
+            },
+            "revision": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "pairingLinkRemoved"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "version",
+            "revision",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "enum": [
+                1
+              ]
+            },
+            "revision": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "clientUpserted"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "type": "string"
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "orchestration:read",
+                      "orchestration:operate",
+                      "settings:write",
+                      "providers:manage",
+                      "environment:maintain",
+                      "preview:operate",
+                      "diagnostics:read",
+                      "terminal:read",
+                      "terminal:operate",
+                      "filesystem:read",
+                      "filesystem:write",
+                      "review:write",
+                      "source-control:write",
+                      "access:read",
+                      "access:write",
+                      "relay:read",
+                      "relay:write",
+                      "relay:configure"
+                    ]
+                  }
+                },
+                "permissions": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "orchestration:read",
+                          "orchestration:operate",
+                          "settings:write",
+                          "providers:manage",
+                          "environment:maintain",
+                          "preview:operate",
+                          "diagnostics:read",
+                          "terminal:read",
+                          "terminal:operate",
+                          "filesystem:read",
+                          "filesystem:write",
+                          "review:write",
+                          "source-control:write",
+                          "access:read",
+                          "access:write",
+                          "relay:read",
+                          "relay:write",
+                          "relay:configure"
+                        ]
+                      },
+                      {}
+                    ]
+                  }
+                },
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "browser-session-cookie",
+                    "bearer-access-token",
+                    "dpop-access-token"
+                  ]
+                },
+                "client": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "ipAddress": {
+                      "type": "string"
+                    },
+                    "userAgent": {
+                      "type": "string"
+                    },
+                    "deviceType": {
+                      "type": "string",
+                      "enum": [
+                        "desktop",
+                        "mobile",
+                        "tablet",
+                        "bot",
+                        "unknown"
+                      ]
+                    },
+                    "os": {
+                      "type": "string"
+                    },
+                    "browser": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "deviceType"
+                  ],
+                  "additionalProperties": true
+                },
+                "issuedAt": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": "string"
+                },
+                "lastConnectedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "connected": {
+                  "type": "boolean"
+                },
+                "current": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "sessionId",
+                "subject",
+                "scopes",
+                "method",
+                "client",
+                "issuedAt",
+                "expiresAt",
+                "lastConnectedAt",
+                "connected",
+                "current"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "version",
+            "revision",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "number",
+              "enum": [
+                1
+              ]
+            },
+            "revision": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "clientRemoved"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "sessionId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sessionId"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "version",
+            "revision",
+            "type",
+            "payload"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  },
+  "error": {
+    "dialect": "draft-2020-12",
+    "schema": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "AuthAccessStreamError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message"
+          ],
+          "additionalProperties": true
+        },
+        {
+          "type": "object",
+          "properties": {
+            "_tag": {
+              "type": "string",
+              "enum": [
+                "EnvironmentAuthorizationError"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "requiredScope": {
+              "type": "string",
+              "enum": [
+                "orchestration:read",
+                "orchestration:operate",
+                "settings:write",
+                "providers:manage",
+                "environment:maintain",
+                "preview:operate",
+                "diagnostics:read",
+                "terminal:read",
+                "terminal:operate",
+                "filesystem:read",
+                "filesystem:write",
+                "review:write",
+                "source-control:write",
+                "access:read",
+                "access:write",
+                "relay:read",
+                "relay:write",
+                "relay:configure"
+              ]
+            },
+            "requiredPermission": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "_tag",
+            "message",
+            "requiredScope"
+          ],
+          "additionalProperties": true
+        }
+      ]
+    },
+    "definitions": {}
+  }
+}
