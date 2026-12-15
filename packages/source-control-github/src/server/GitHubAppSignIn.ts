@@ -92,6 +92,8 @@ export class GitHubAppSignIn extends Context.Service<
     /** Resolves once the sign-in `start` began has saved a session. */
     readonly wait: (host: string) => Effect.Effect<void, SourceControlSignInError>;
     readonly cancel: (host: string) => Effect.Effect<void>;
+    /** Drops the saved session for `host`; the saved token in Settings is separate and stays. */
+    readonly signOut: (host: string) => Effect.Effect<void, SourceControlSignInError>;
   }
 >()("@ortres/source-control-github/server/GitHubAppSignIn") {}
 
@@ -468,7 +470,25 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  return GitHubAppSignIn.of({ enabled, token, invalidate, start, wait, cancel });
+  // Signed out locally only: revoking the app on GitHub itself is the user's call there.
+  const signOut = Effect.fn("GitHubAppSignIn.signOut")(function* (rawHost: string) {
+    const host = rawHost.trim().toLowerCase();
+    yield* cancel(host);
+    yield* writeSession(host, null).pipe(
+      Effect.mapError(
+        (cause) =>
+          new SourceControlSignInError({
+            provider: KIND,
+            host,
+            reason: "failed",
+            detail: "The server could not drop the saved sign-in.",
+            cause,
+          }),
+      ),
+    );
+  });
+
+  return GitHubAppSignIn.of({ enabled, token, invalidate, start, wait, cancel, signOut });
 });
 
 export const layer = Layer.effect(GitHubAppSignIn, make);

@@ -44,6 +44,8 @@ export interface SourceControlSignIn {
   ) => Effect.Effect<SourceControlSignInResult, SourceControlSignInError>;
   /** Ends the sign-in pending for `host`; its `wait` fails as cancelled. */
   readonly cancel: (host: string) => Effect.Effect<void>;
+  /** Drops the saved sign-in session for `host`, leaving other credential sources alone. */
+  readonly signOut: (host: string) => Effect.Effect<void, SourceControlSignInError>;
   /** Whether the sign-in reaches `owner/name`, so clients can suggest installing the app there. */
   readonly access: (
     host: string,
