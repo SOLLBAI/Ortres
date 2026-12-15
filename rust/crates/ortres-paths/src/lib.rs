@@ -27,7 +27,7 @@ fn node_join(home: &str, rest: &str, windows: bool) -> String {
     if windows {
         normalize_win32_path(&joined)
     } else {
-        normalize_posix(&joined)
+        normalize_posix_path(&joined)
     }
 }
 
@@ -53,7 +53,8 @@ fn normalize_segments<'a>(
     out
 }
 
-fn normalize_posix(path: &str) -> String {
+/// Node's `path.posix.normalize`.
+pub fn normalize_posix_path(path: &str) -> String {
     let absolute = path.starts_with('/');
     let mut tail = normalize_segments(path.split('/'), !absolute).join("/");
     if tail.is_empty() && !absolute {

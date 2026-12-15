@@ -1,0 +1,298 @@
+//! `projects.readFile`, ported from `resolveReadTarget` and `readFile` in
+//! `apps/server/src/workspace/WorkspaceFileSystem.ts`.
+//!
+//! Only answers that succeed are computed here. Every error Node returns carries
+//! the platform's own failure text, so any path that would fail is [`ReadFile::Defer`]:
+//! the caller hands the request to Node for Node's own answer.
+
+use std::fs::{self, File};
+use std::io::{self, Read};
+
+use ortres_paths::{expand_home_path, is_network_path};
+
+use crate::metadata::{
+    MetadataHost, is_node_absolute, is_sep, is_server_internal_path, is_within_root,
+    namespaced_path, strip_verbatim, to_host_drive_path,
+};
+
+/// `PROJECT_READ_FILE_MAX_BYTES` in WorkspaceFileSystem.ts.
+pub const READ_FILE_MAX_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadFile {
+    Read {
+        relative_path: String,
+        contents: String,
+        byte_length: u64,
+        truncated: bool,
+    },
+    /// An optional file that is not there (`allowMissing`).
+    Absent { relative_path: String },
+    /// Node answers this one, with an error.
+    Defer,
+}
+
+/// `cwd` must already be trimmed and non-empty, as `ProjectReadFileInput` leaves it.
+pub fn read_file(
+    cwd: &str,
+    relative_path: &str,
+    allow_missing: bool,
+    host: &MetadataHost,
+) -> ReadFile {
+    let host_path = if relative_path.starts_with("~/") || relative_path.starts_with("~\\") {
+        expand_home_path(relative_path, &host.home)
+    } else {
+        to_host_drive_path(relative_path)
+    };
+    // Node signs in to a network host to check these; the outcome is Node's to give.
+    if is_network_path(&host_path) {
+        return ReadFile::Defer;
+    }
+    let target = if is_node_absolute(&host_path) {
+        match node_realpath(&host_path) {
+            Ok(real) => Target::Exists {
+                real,
+                relative_path: relative_path.to_string(),
+            },
+            Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
+                Target::Absent(relative_path.to_string())
+            }
+            Err(_) => return ReadFile::Defer,
+        }
+    } else {
+        match resolve_in_root(cwd, relative_path, allow_missing) {
+            Some(target) => target,
+            None => return ReadFile::Defer,
+        }
+    };
+    match target {
+        Target::Absent(relative_path) => ReadFile::Absent { relative_path },
+        Target::Exists {
+            real,
+            relative_path,
+        } => read_real_file(&real, relative_path, allow_missing, host),
+    }
+}
+
+enum Target {
+    Exists { real: String, relative_path: String },
+    Absent(String),
+}
+
+/// `fs.promises.realpath`: Windows gets a resolved `\\?\` path, so a trailing dot is not trimmed.
+fn node_realpath(path: &str) -> io::Result<String> {
+    let real = fs::canonicalize(namespaced_path(path))?;
+    Ok(strip_verbatim(&real.to_string_lossy()))
+}
+
+fn separator() -> char {
+    if cfg!(windows) { '\\' } else { '/' }
+}
+
+/// `path.resolve` for an absolute path: normalized, no trailing separator but the root's.
+fn resolve_absolute(path: &str) -> String {
+    let mut resolved = if cfg!(windows) {
+        ortres_paths::normalize_win32_path(path)
+    } else {
+        ortres_paths::normalize_posix_path(path)
+    };
+    let root = if cfg!(windows) { 3 } else { 1 };
+    while resolved.len() > root && resolved.ends_with(is_sep) {
+        resolved.pop();
+    }
+    resolved
+}
+
+/// A root this port resolves exactly: `C:\...` on Windows, `/...` elsewhere.
+fn is_plain_root(cwd: &str) -> bool {
+    if cfg!(windows) {
+        let bytes = cwd.as_bytes();
+        bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && is_sep(char::from(bytes[2]))
+    } else {
+        cwd.starts_with('/')
+    }
+}
+
+/// `resolveRelativePathWithinRoot`, then the realpath walk of `resolveReadTarget`.
+fn resolve_in_root(cwd: &str, relative_path: &str, allow_missing: bool) -> Option<Target> {
+    // A drive-relative path or an NTFS stream name resolves in ways not ported here.
+    if !is_plain_root(cwd) || (cfg!(windows) && relative_path.contains(':')) {
+        return None;
+    }
+    let root = resolve_absolute(cwd);
+    let absolute = resolve_absolute(&format!("{root}{}{relative_path}", separator()));
+    let prefix = if root.ends_with(is_sep) {
+        root.clone()
+    } else {
+        format!("{root}{}", separator())
+    };
+    let fold = |text: &str| {
+        if cfg!(windows) {
+            text.to_lowercase()
+        } else {
+            text.to_string()
+        }
+    };
+    if absolute.len() <= prefix.len() || !fold(&absolute).starts_with(&fold(&prefix)) {
+        return None;
+    }
+    let inside = absolute.get(prefix.len()..)?;
+    let relative_to_root = if cfg!(windows) {
+        inside.replace('\\', "/")
+    } else {
+        inside.to_string()
+    };
+
+    let real_root = match node_realpath(&root) {
+        Ok(real) => real,
+        // Storage cleanup removes idle worktrees but keeps their path.
+        Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
+            return Some(Target::Absent(relative_to_root));
+        }
+        Err(_) => return None,
+    };
+    let mut candidate = absolute.clone();
+    loop {
+        match node_realpath(&candidate) {
+            Ok(real) => {
+                let exists = candidate == absolute;
+                // The missing tail below `real` is plain names, so `real` decides containment.
+                if !is_within_root(&real, &real_root) {
+                    return None;
+                }
+                return Some(if exists {
+                    Target::Exists {
+                        real,
+                        relative_path: relative_to_root,
+                    }
+                } else {
+                    Target::Absent(relative_to_root)
+                });
+            }
+            Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
+                // An entry that exists but cannot resolve is a dangling link: Node fails.
+                if fs::symlink_metadata(namespaced_path(&candidate)).is_ok() {
+                    return None;
+                }
+                let parent = parent_of(&candidate)?;
+                if parent == candidate {
+                    return None;
+                }
+                candidate = parent;
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// `path.dirname` of a resolved absolute path.
+fn parent_of(path: &str) -> Option<String> {
+    let index = path.rfind(is_sep)?;
+    let root = if cfg!(windows) { 3 } else { 1 };
+    Some(path[..index.max(root).min(path.len())].to_string())
+}
+
+fn read_real_file(
+    real: &str,
+    relative_path: String,
+    allow_missing: bool,
+    host: &MetadataHost,
+) -> ReadFile {
+    let fs_path = namespaced_path(real);
+    if is_server_internal_path(&fs_path, &host.server) {
+        return ReadFile::Defer;
+    }
+    // Checked before opening: a FIFO would block the open itself.
+    match fs::metadata(&fs_path) {
+        Ok(stat) if stat.is_file() => {}
+        Err(error) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
+            return ReadFile::Absent { relative_path };
+        }
+        _ => return ReadFile::Defer,
+    }
+    let Ok(file) = File::open(&fs_path) else {
+        return ReadFile::Defer;
+    };
+    let Ok(stat) = file.metadata() else {
+        return ReadFile::Defer;
+    };
+    if !stat.is_file() {
+        return ReadFile::Defer;
+    }
+    let size = stat.len();
+    let mut bytes = Vec::new();
+    if file
+        .take(size.min(READ_FILE_MAX_BYTES))
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return ReadFile::Defer;
+    }
+    let truncated = size > READ_FILE_MAX_BYTES;
+    match decode(&bytes, truncated) {
+        Some(contents) => ReadFile::Read {
+            relative_path,
+            contents,
+            byte_length: size,
+            truncated,
+        },
+        None => ReadFile::Defer,
+    }
+}
+
+/// `new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated })`:
+/// drops a leading BOM, and when streaming drops a character the byte limit split.
+/// `None` is Node's binary-file error, as is any NUL byte.
+fn decode(bytes: &[u8], truncated: bool) -> Option<String> {
+    if bytes.contains(&0) {
+        return None;
+    }
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Some(text.to_string()),
+        Err(error) if truncated && error.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..error.valid_up_to()])
+                .ok()
+                .map(str::to_string)
+        }
+        Err(_) => None,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn decodes_like_a_fatal_text_decoder() {
+        assert_eq!(decode(b"\xEF\xBB\xBFhi", false).as_deref(), Some("hi"));
+        assert_eq!(decode(b"a\0b", false), None);
+        assert_eq!(decode(b"\xFF", false), None);
+        assert_eq!(decode(b"ab\xE2\x82", false), None);
+        assert_eq!(decode(b"ab\xE2\x82", true).as_deref(), Some("ab"));
+        assert_eq!(decode(b"ab\xFF\xE2", true), None);
+        assert_eq!(decode(b"\xED\xA0\x80", false), None);
+    }
+
+    #[test]
+    fn resolves_and_trims_like_path_resolve() {
+        let (root, sep) = if cfg!(windows) {
+            ("C:\\r", "\\")
+        } else {
+            ("/r", "/")
+        };
+        assert_eq!(
+            resolve_absolute(&format!("{root}{sep}a{sep}..{sep}b{sep}")),
+            format!("{root}{sep}b")
+        );
+        assert_eq!(
+            resolve_absolute(if cfg!(windows) { "C:\\" } else { "/" }),
+            if cfg!(windows) { "C:\\" } else { "/" }
+        );
+    }
+}

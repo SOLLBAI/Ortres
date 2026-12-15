@@ -625,6 +625,7 @@ dependencies = [
  "ortres-paths",
  "pretty_assertions",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 

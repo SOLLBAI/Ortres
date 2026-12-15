@@ -13,9 +13,9 @@ use axum::http::request::Parts;
 use axum::http::{Response, StatusCode};
 use futures::{SinkExt, StreamExt};
 use ortres_protocol::frame::{FRAME_PARTS_QUERY_PARAM, decode_frame};
-use ortres_protocol::{Session, encode_frames};
+use ortres_protocol::{FromServer, Session, encode_frames};
 use serde_json::Value;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -132,15 +132,18 @@ async fn pipe(
     // Local replies wait while Node is mid-way through a split frame.
     let mut in_parts = false;
     let mut held: VecDeque<String> = VecDeque::new();
+    // Requests a local method may still hand back to Node, by request id.
+    let mut handed_back: HashMap<String, Value> = HashMap::new();
+    let mut to_node: Vec<Value> = Vec::new();
     loop {
         tokio::select! {
             message = client.recv() => {
                 let Some(Ok(message)) = message else { break };
                 let forward = match (message, local.as_mut()) {
                     (AxumMessage::Text(text), Some(session)) => {
-                        let (remote, replies) = route(text.as_str(), session);
+                        let (remote, replies) = route(text.as_str(), session, &mut handed_back);
                         for reply in replies {
-                            held.extend(encode_frames(&reply, split_frames));
+                            settle(reply, &mut handed_back, &mut held, &mut to_node, split_frames);
                         }
                         remote.map(|text| UpMessage::Text(text.into()))
                     }
@@ -167,7 +170,16 @@ async fn pipe(
                     Some(session) => session.next().await,
                     None => std::future::pending().await,
                 }
-            } => held.extend(encode_frames(&reply, split_frames)),
+            } => settle(reply, &mut handed_back, &mut held, &mut to_node, split_frames),
+        }
+        for request in to_node.drain(..) {
+            if upstream
+                .send(UpMessage::Text(request.to_string().into()))
+                .await
+                .is_err()
+            {
+                return;
+            }
         }
         if !in_parts {
             while let Some(text) = held.pop_front() {
@@ -198,9 +210,34 @@ async fn read_session_frame(upstream: &mut Upstream) -> Option<Vec<String>> {
         .collect()
 }
 
+/// Queues a local reply for the client, or hands its request to Node when the
+/// method could not answer exactly like Node.
+fn settle(
+    reply: FromServer,
+    handed_back: &mut HashMap<String, Value>,
+    held: &mut VecDeque<String>,
+    to_node: &mut Vec<Value>,
+    split_frames: bool,
+) {
+    if let Some(id) = methods::deferred_request(&reply)
+        && let Some(request) = handed_back.remove(&id.to_string())
+    {
+        to_node.push(request);
+        return;
+    }
+    if let FromServer::Exit { request_id, .. } = &reply {
+        handed_back.remove(&request_id.to_string());
+    }
+    held.extend(encode_frames(&reply, split_frames));
+}
+
 /// Splits one client frame: messages for local methods go to the session,
 /// the rest go to Node, unchanged when nothing was taken out.
-fn route(text: &str, session: &mut Session) -> (Option<String>, Vec<ortres_protocol::FromServer>) {
+fn route(
+    text: &str,
+    session: &mut Session,
+    handed_back: &mut HashMap<String, Value>,
+) -> (Option<String>, Vec<FromServer>) {
     let Ok(messages) = decode_frame(text) else {
         return (Some(text.to_string()), Vec::new());
     };
@@ -209,6 +246,15 @@ fn route(text: &str, session: &mut Session) -> (Option<String>, Vec<ortres_proto
         .partition(|message| methods::is_local(message, session));
     if mine.is_empty() {
         return (Some(text.to_string()), Vec::new());
+    }
+    for message in &mine {
+        if message.get("tag").and_then(Value::as_str) == Some(methods::READ_FILE)
+            && let Some(id) = message
+                .get("id")
+                .and_then(ortres_protocol::RequestId::from_value)
+        {
+            handed_back.insert(id.to_string(), message.clone());
+        }
     }
     let replies = mine
         .iter()
