@@ -627,6 +627,10 @@
       "types": "./src/sourceControlClients.ts",
       "default": "./src/sourceControlClients.ts"
     },
+    "./source-control-repositories": {
+      "types": "./src/sourceControlRepositories.ts",
+      "default": "./src/sourceControlRepositories.ts"
+    },
     "./review-guide-tour": {
       "types": "./src/reviewGuideTour.ts",
       "default": "./src/reviewGuideTour.ts"

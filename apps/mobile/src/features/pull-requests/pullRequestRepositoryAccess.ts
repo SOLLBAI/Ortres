@@ -17,9 +17,9 @@ type AccessError = {
 type AccessProject = Pick<EnvironmentProject, "id" | "environmentId" | "repositoryIdentity">;
 
 /**
- * A listing error the client can act on: the project's own repository is not authorized by the
- * server's source-control account, so signing in on its provider page fixes it. Every other
- * listing error stays text.
+ * A listing error the client can act on: the project's own repository is already reachable through
+ * the server's signed-in forge app but is not in the host's authorized list, so the provider page
+ * that picks repositories fixes it. Signing in alone does not, and every other error stays text.
  */
 export function repositoryAccessFix(
   error: AccessError,

@@ -54,7 +54,7 @@ import { repositoryAccessFix } from "./pullRequestRepositoryAccess";
 
 function PullRequestListError(props: {
   readonly message: string;
-  /** Provided when signing in on the provider page can clear this error. */
+  /** Provided when managing repository access on the provider page can clear this error. */
   readonly onFix?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -93,8 +93,8 @@ function PullRequestListError(props: {
       {props.onFix === undefined ? null : (
         <View className="px-4 pb-2">
           <Button
-            label={gt("Sign in")}
-            accessibilityLabel={gt("Sign in")}
+            label={gt("Manage access")}
+            accessibilityLabel={gt("Manage access")}
             tone="secondary"
             size="compact"
             onPress={props.onFix}

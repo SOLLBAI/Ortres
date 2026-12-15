@@ -36,6 +36,7 @@ import {
   sourceControlProviderSummary,
 } from "./components/SourceControlProvidersSection";
 import { AppSignInRow } from "./components/SourceControlSignInSection";
+import { SourceControlRepositoryAccess } from "./components/SourceControlRepositoryAccess";
 import type { SettingsTarget } from "./settings-environment-filter";
 
 /** The environment a detail page edits, once it is connected, and whether this session may. */
@@ -128,6 +129,15 @@ export function SettingsSourceControlProviderRouteScreen({
                 disabled={disabled}
               />
             </SettingsSection>
+          ) : null}
+          {appSignIn ? (
+            <SourceControlRepositoryAccess
+              environment={environment}
+              definition={definition}
+              appSignIn={appSignIn}
+              disabled={disabled}
+              onSaved={discovery.refresh}
+            />
           ) : null}
           {!credentials && definition.settings ? (
             <SettingsSection title={gt("Credentials")}>
