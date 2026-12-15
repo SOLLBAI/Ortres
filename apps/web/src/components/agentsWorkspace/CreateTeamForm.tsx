@@ -147,14 +147,17 @@ export function CreateTeamForm({
     }
     const agent = agents.find((candidate) => candidate.id === member.agentId);
     const name = settings.name?.trim() || agent?.name || gt("Missing agent");
+    // Member settings override the agent on create, so the row shows them first.
+    const providerInstanceId = settings.providerInstanceId ?? agent?.providerInstanceId;
+    const model = settings.model ?? agent?.model;
     return {
       name,
       detail:
         agent === undefined ? null : (
           <ProviderModelLabel
-            provider={providerOptions.find((option) => option.id === agent.providerInstanceId)}
+            provider={providerOptions.find((option) => option.id === providerInstanceId)}
             model={
-              modelLabelForSlug(providerOptions, agent.providerInstanceId, agent.model) ||
+              modelLabelForSlug(providerOptions, providerInstanceId, model) ||
               agentHarnessLabel(agent)
             }
           />

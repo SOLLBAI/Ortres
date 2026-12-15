@@ -104,6 +104,52 @@ it("shows the member's provider logo and model, not its role or stale harness la
   await expect.element(page.getByText(/ACP/)).not.toBeInTheDocument();
 });
 
+it("shows the harness and model chosen in an existing member's settings", async () => {
+  await page.viewport(720, 1100);
+  const options = [
+    ...providerOptions,
+    {
+      id: "kilo-code",
+      label: "Kilo Code",
+      models: [{ slug: "deepseek-free", name: "DeepSeek Free" }],
+      driverKind: ProviderDriverKind.make("kilo"),
+    },
+  ];
+  const alice = createAgent({ name: "Alice", providerInstanceId: "codex-local", model: "gpt-5" });
+  await using _screen = await render(
+    <Dialog open>
+      <DialogPopup>
+        <CreateTeamForm
+          agents={[alice]}
+          providerOptions={options}
+          marketplaceItems={[]}
+          parentId={null}
+          initialName="Development Team"
+          initialDescription=""
+          initialColor="#6366f1"
+          initialRoles={[]}
+          onCancel={() => {}}
+          onCreate={vi.fn()}
+        />
+      </DialogPopup>
+    </Dialog>,
+  );
+
+  await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
+  await expect.element(page.getByText("GPT-5").first()).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Edit Alice" }));
+  await userEvent.click(page.getByRole("combobox", { name: "Harness" }));
+  await userEvent.click(page.getByRole("option", { name: "Kilo Code" }));
+  await userEvent.click(page.getByRole("button", { name: "Save member" }));
+
+  // The team is created on these settings, so the row must not keep showing the agent's own.
+  const row = page.getByRole("button", { name: "Remove Alice" }).element().parentElement!;
+  await expect.element(page.getByText("DeepSeek Free").first()).toBeVisible();
+  expect(row.textContent).toContain("DeepSeek Free");
+  expect(row.textContent).not.toContain("GPT-5");
+  expect(row.querySelector('[aria-label="Kilo Code"]')).not.toBeNull();
+});
+
 it("adds a harness with Enter and lists it above the add controls", async () => {
   await page.viewport(720, 1100);
   await using _screen = await renderForm([]);
