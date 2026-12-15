@@ -3,6 +3,15 @@
 On Linux, macOS, and Windows, Ortres can run as a service for your user so you
 do not need to keep a terminal open.
 
+## Close the desktop app's window
+
+On Windows and Linux, closing the desktop app's window leaves Ortres running:
+agents keep working and other devices stay connected, and the window's memory
+is given back. Click the Ortres icon in the system tray to open the window
+again, or open its menu and choose **Quit**. To have closing the window quit
+Ortres instead, turn off **Settings → General → Keep running in the
+background**. On macOS, closing the window already leaves the app in the Dock.
+
 ## Manage the service
 
 Install the `t3` CLI first ([Install Ortres](./install.md#command-line)), then
