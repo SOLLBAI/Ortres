@@ -35,7 +35,7 @@ const { project, providerOptions, workspace } = vi.hoisted(() => {
     project: { id: "project-one", environmentId: "env-one", workspaceRoot: "/workspace" },
     providerOptions: [] as ReadonlyArray<never>,
     workspace: {
-      state: { groups: [group], agents: [] as ReadonlyArray<never> },
+      state: { groups: [group], agents: [] as ReadonlyArray<object> },
       canOperate: true,
       updateGroup: vi.fn(),
       updateAgent: vi.fn(),
@@ -158,6 +158,86 @@ describe("TeamSettingsFrame", () => {
       await expect.element(dialog).not.toBeInTheDocument();
       await vi.waitFor(() => expect(router.state.location.pathname).toBe("/agents"));
       expect(workspace.updateGroup).not.toHaveBeenCalled();
+    });
+  });
+
+  it("asks before a backdrop press discards unsaved changes", async () => {
+    vi.clearAllMocks();
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 900);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    await withSettings(async ({ router }) => {
+      const dialog = page.getByRole("dialog", { name: "Team settings" });
+      await userEvent.click(dialog.getByRole("switch").first());
+      await expect.element(dialog.getByText("Unsaved changes")).toBeVisible();
+
+      await userEvent.click(dialog.element().parentElement!, { position: { x: 4, y: 4 } });
+      const confirm = page.getByRole("alertdialog");
+      await expect.element(confirm.getByText("Discard your changes?")).toBeVisible();
+      await userEvent.click(confirm.getByRole("button", { name: "Cancel" }));
+
+      await expect.element(dialog.getByText("Unsaved changes")).toBeVisible();
+      expect(router.state.location.pathname).toBe("/agents/teams/team-one/settings");
+    });
+  });
+
+  it("stages apply-to-all until Save, so Discard leaves members unchanged", async () => {
+    vi.clearAllMocks();
+    workspace.state.agents = [
+      { id: "member-one", name: "Member One", groupId: "team-one", followsTeamAccess: true },
+    ];
+    using _agents = {
+      [Symbol.dispose]: () => {
+        workspace.state.agents = [];
+      },
+    };
+    await withSettings(async ({ router }) => {
+      const dialog = page.getByRole("dialog", { name: "Team settings" });
+      await userEvent.click(dialog.getByRole("button", { name: "Access" }));
+      await userEvent.click(dialog.getByRole("radio", { name: "Full access" }));
+      await userEvent.click(dialog.getByRole("button", { name: "Apply full access to 1 members" }));
+      const apply = page.getByRole("alertdialog");
+      await userEvent.click(apply.getByRole("button", { name: "Apply to all" }));
+      await expect.element(apply).not.toBeInTheDocument();
+      expect(workspace.updateAgent).not.toHaveBeenCalled();
+
+      await userEvent.click(dialog.getByRole("button", { name: "Close" }));
+      await userEvent.click(page.getByRole("button", { name: "Confirm" }));
+      await expect.element(dialog).not.toBeInTheDocument();
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe("/agents"));
+      expect(workspace.updateAgent).not.toHaveBeenCalled();
+      expect(workspace.updateGroup).not.toHaveBeenCalled();
+    });
+  });
+
+  it("saves only the changed settings and applies staged access to following members", async () => {
+    vi.clearAllMocks();
+    workspace.state.agents = [
+      { id: "member-one", name: "Member One", groupId: "team-one", followsTeamAccess: true },
+    ];
+    using _agents = {
+      [Symbol.dispose]: () => {
+        workspace.state.agents = [];
+      },
+    };
+    await withSettings(async () => {
+      const dialog = page.getByRole("dialog", { name: "Team settings" });
+      await userEvent.click(dialog.getByRole("button", { name: "Access" }));
+      await userEvent.click(dialog.getByRole("radio", { name: "Full access" }));
+      await userEvent.click(dialog.getByRole("button", { name: "Apply full access to 1 members" }));
+      await userEvent.click(page.getByRole("button", { name: "Apply to all" }));
+
+      await userEvent.click(dialog.getByRole("button", { name: "Save" }));
+      await vi.waitFor(() => expect(workspace.updateGroup).toHaveBeenCalledTimes(1));
+      expect(workspace.updateGroup).toHaveBeenCalledWith("team-one", {
+        defaultExecutionMode: "autonomous",
+      });
+      expect(workspace.updateAgent).toHaveBeenCalledWith("member-one", {
+        executionMode: "autonomous",
+        followsTeamAccess: false,
+      });
     });
   });
 });

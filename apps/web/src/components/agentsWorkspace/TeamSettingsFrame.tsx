@@ -32,8 +32,14 @@ const SECTIONS: ReadonlyArray<{
   { id: "code", label: msg("Code"), icon: GitBranchIcon },
 ];
 
-function sameSettings(left: ManagerSettings, right: ManagerSettings) {
-  return JSON.stringify(left) === JSON.stringify(right);
+/** The settings changed from `initial`, so Save does not revert what changed elsewhere. */
+function changedSettings(draft: ManagerSettings, initial: ManagerSettings) {
+  return Object.fromEntries(
+    Object.entries(draft).filter(
+      ([key, value]) =>
+        JSON.stringify(value) !== JSON.stringify(initial[key as keyof ManagerSettings]),
+    ),
+  ) as Partial<ManagerSettings>;
 }
 
 /**
@@ -49,6 +55,9 @@ export function TeamSettingsFrame({ groupId }: { groupId: string }) {
     group === null ? null : managerSettings(group),
   );
   const [draft, setDraft] = useState<ManagerSettings>(() => initial ?? MANAGER_DEFAULTS);
+  // Apply-to-all is staged like the settings, at the access chosen when it was pressed.
+  const [accessForFollowing, setAccessForFollowing] =
+    useState<ManagerSettings["defaultExecutionMode"]>(null);
   const [section, setSection] = useState<ManagerSettingsSection>("decisions");
   const leaving = useRef(false);
   const closeAppModal = useCloseAppModal("/agents");
@@ -57,7 +66,8 @@ export function TeamSettingsFrame({ groupId }: { groupId: string }) {
 
   const members = teamMembers(group.id, workspace.state.agents);
   const followingMembers = members.filter((member) => member.followsTeamAccess === true).length;
-  const dirty = initial !== null && !sameSettings(draft, initial);
+  const changed = initial === null ? {} : changedSettings(draft, initial);
+  const dirty = Object.keys(changed).length > 0 || accessForFollowing !== null;
   const canSave = dirty && workspace.canOperate;
 
   const close = () => {
@@ -85,22 +95,27 @@ export function TeamSettingsFrame({ groupId }: { groupId: string }) {
 
   const save = () => {
     if (!canSave) return;
-    const { defaultExecutionMode, ...patch } = draft;
-    workspace.updateGroup(group.id, {
+    const { defaultExecutionMode, ...patch } = changed;
+    const groupPatch = {
       ...patch,
       ...(defaultExecutionMode == null ? {} : { defaultExecutionMode }),
-    });
+    };
+    if (Object.keys(groupPatch).length > 0) workspace.updateGroup(group.id, groupPatch);
+    if (accessForFollowing !== null) {
+      for (const member of members) {
+        if (member.followsTeamAccess === true) {
+          workspace.updateAgent(member.id, {
+            executionMode: accessForFollowing,
+            followsTeamAccess: false,
+          });
+        }
+      }
+    }
     close();
   };
 
   const applyAccessToAll = () => {
-    const mode = draft.defaultExecutionMode;
-    if (mode == null) return;
-    for (const member of members) {
-      if (member.followsTeamAccess === true) {
-        workspace.updateAgent(member.id, { executionMode: mode, followsTeamAccess: false });
-      }
-    }
+    if (draft.defaultExecutionMode != null) setAccessForFollowing(draft.defaultExecutionMode);
   };
 
   return (
@@ -122,7 +137,7 @@ export function TeamSettingsFrame({ groupId }: { groupId: string }) {
             />
             <div className="min-w-0">
               <p className="text-3xs uppercase tracking-widest text-muted-foreground">
-                <T>Settings</T>
+                {gt("Settings")}
               </p>
               <p className="mt-0.5 truncate text-sm font-semibold">{group.name}</p>
               <p className="mt-0.5 line-clamp-2 text-3xs leading-relaxed text-muted-foreground">

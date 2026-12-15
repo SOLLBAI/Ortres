@@ -7,6 +7,7 @@ import { useManagedPolicy } from "~/state/managedPolicy";
 import { Button } from "../ui/button";
 import {
   AlertDialog,
+  AlertDialogClose,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -227,18 +228,12 @@ export function ManagerSettingsPanel({
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
-                  <Button
-                    size="sm"
-                    variant="ghost-muted"
-                    onClick={() => {
-                      /* The dialog closes on the trigger's own handling. */
-                    }}
-                  >
+                  <AlertDialogClose render={<Button size="sm" variant="ghost-muted" />}>
                     <T>Cancel</T>
-                  </Button>
-                  <Button size="sm" onClick={onApplyAccessToAll}>
+                  </AlertDialogClose>
+                  <AlertDialogClose render={<Button size="sm" />} onClick={onApplyAccessToAll}>
                     <T>Apply to all</T>
-                  </Button>
+                  </AlertDialogClose>
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>

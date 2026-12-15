@@ -78,7 +78,6 @@ export function AppRouteModal({
       disablePointerDismissal
       onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
-        if (onRequestClose !== undefined && !onRequestClose()) return eventDetails.cancel();
         // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
         if (eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
           return eventDetails.cancel();
@@ -93,6 +92,7 @@ export function AppRouteModal({
         ) {
           return eventDetails.cancel();
         }
+        if (onRequestClose?.() === false) return eventDetails.cancel();
         // Closing unmounts a focused field without a blur, so commit-on-blur rows would
         // drop what was typed. Blur first so they commit.
         blurFocusedWithin(popupRef.current);
@@ -122,8 +122,9 @@ export function AppRouteModal({
             backdropPressRef.current = event.target === event.currentTarget;
           }}
           onClick={(event) => {
-            if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
+            const pressed = backdropPressRef.current && event.target === event.currentTarget;
             backdropPressRef.current = false;
+            if (pressed && onRequestClose?.() !== false) setOpen(false);
           }}
         >
           <DialogPrimitive.Popup
