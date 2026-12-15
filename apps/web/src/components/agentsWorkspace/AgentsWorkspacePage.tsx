@@ -58,7 +58,7 @@ import {
   agentsWorkspaceProjectKey,
   resolveAgentsWorkspaceProject,
 } from "./agentsProjectSelection";
-import { modelLabelForSlug } from "./agentModelLabels";
+import { modelLabelForSlug, providerOptionFor } from "./agentModelLabels";
 import { backupModelBadge } from "./stoppedRecovery";
 import { canChangeAgentModel } from "./agentModelLock";
 import { shownAgentStatus } from "./heldRuns";
@@ -402,6 +402,7 @@ function AgentsWorkspaceLayout({
         visibleState.tasks,
         (member) => modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
         group,
+        (member) => providerOptionFor(providerOptions, member.providerInstanceId),
       );
       return {
         ...lastMessage(group.id),
@@ -433,8 +434,12 @@ function AgentsWorkspaceLayout({
         status: candidate.status,
         favorite: candidate.favorite ?? false,
         groupId: candidate.groupId,
-        sessions: teamSessions([candidate], visibleState.tasks, (member) =>
-          modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
+        sessions: teamSessions(
+          [candidate],
+          visibleState.tasks,
+          (member) => modelLabelForSlug(providerOptions, member.providerInstanceId, member.model),
+          undefined,
+          (member) => providerOptionFor(providerOptions, member.providerInstanceId),
         ),
       }));
     return [...groupRows, ...agentRows];
