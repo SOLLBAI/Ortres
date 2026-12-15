@@ -21,6 +21,8 @@ pub struct AppState {
     pub files: Arc<ortres_fs::metadata::MetadataHost>,
     pub db: Arc<crate::db::Store>,
     pub git: Arc<Option<String>>,
+    /// Node's `localeCompare` sorts like English, which is all `filesystem.browse` ports.
+    pub english_collation: bool,
 }
 
 pub async fn handle(

@@ -87,16 +87,7 @@ pub async fn handle(
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |client| {
-            pipe(
-                client,
-                upstream,
-                mode,
-                state.files.clone(),
-                state.db.clone(),
-                state.git.clone(),
-            )
-        })
+        .on_upgrade(move |client| pipe(client, upstream, mode, state))
 }
 
 fn has_query_param(query: &str, name: &str) -> bool {
@@ -111,14 +102,7 @@ enum Mode {
     Rpc { local: bool, split_frames: bool },
 }
 
-async fn pipe(
-    mut client: WebSocket,
-    mut upstream: Upstream,
-    mode: Mode,
-    files: Arc<ortres_fs::metadata::MetadataHost>,
-    db: Arc<crate::db::Store>,
-    git: Arc<Option<String>>,
-) {
+async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode, state: Arc<AppState>) {
     let mut local = None;
     let mut split_frames = false;
     if let Mode::Rpc {
@@ -135,7 +119,7 @@ async fn pipe(
         split_frames = split;
         if answer_locally {
             local = Some(Session::new(
-                Arc::new(methods::router(scopes, files, db, git)),
+                Arc::new(methods::router(scopes, &state)),
                 Vec::new(),
             ));
         }

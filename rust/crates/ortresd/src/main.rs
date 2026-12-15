@@ -88,6 +88,8 @@ async fn run(args: Args) -> anyhow::Result<()> {
             listen.migration_head,
         )),
         git: Arc::new(listen.git_command.clone()),
+        english_collation: listen.collation_locale == "en"
+            || listen.collation_locale.starts_with("en-"),
     });
     let app = Router::new()
         .fallback(proxy::handle)

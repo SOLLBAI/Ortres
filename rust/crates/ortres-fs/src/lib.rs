@@ -1,3 +1,4 @@
+pub mod browse;
 pub mod ignored;
 pub mod metadata;
 pub mod mime;

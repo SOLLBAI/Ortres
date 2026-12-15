@@ -435,6 +435,7 @@ const layerHttpServer = Layer.unwrap(
           gitCommand: yield* resolveSpawnCommand("git", []).pipe(
             Effect.map((git) => (git.shell ? null : git.command)),
           ),
+          collationLocale: new Intl.Collator().resolvedOptions().locale,
         }),
       );
     }
