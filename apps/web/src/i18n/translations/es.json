@@ -1723,15 +1723,32 @@
   "0f3a6c8fc59020b7": "Atajos de teclado",
   "ee3e8bd8b7918aec": "Buscar",
   "6d9bf91f0d4b7ba3": "Hilos",
+  "8e9626aa27cb188a": "Asuntos",
   "da9a6e38757e32f9": "Lista de tareas pendientes",
   "0a75e464d833bca8": "Ajustes",
   "481dd7524adb0dbc": "Navegación primaria",
   "c1b7649ac731ed07": "Complementos",
+  "b53527a02b031077": "La API del portapapeles no está disponible al copiar el código de inicio de sesión.",
+  "a9a5c6fe0166c0e3": "No se pudo copiar el código de inicio de sesión al portapapeles.",
+  "fe8ed6127f1d8a28": "Volver a intentar",
+  "e860c536bb9cad2d": "Iniciar sesión con GitHub",
+  "7c1923203049d602": "Copiar código",
   "7ec27b93651bc46a": "Cuenta de GitHub",
   "2543655df54b5176": "Activo",
   "0d77317043269532": "Abrir ajustes",
   "b844b54d488e58a0": "Comprobando GitHub…",
   "02e4bf54628c1e2b": "No has iniciado sesión en GitHub",
+  "45d35d67df693f2c": "Un límite de solicitudes de la API de GitHub mucho mayor que con un token personal o gh login.",
+  "72d2da60b574031b": "Aprueba la app en GitHub para terminar de iniciar sesión.",
+  "a9d6996c73500a5c": "Copiar código y abrir GitHub",
+  "4b4a237faa5c3ded": [
+    "Esperando aprobación · el código caduca a las ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "45ca4a0f08683788": [
     "Ejecuta ",
     {
@@ -1759,6 +1776,8 @@
     }
   ],
   "45fe62464661f746": "Cuentas conectadas",
+  "78a1a02732fc74e8": "Cerrar sesión",
+  "d15cc7522e8d9637": "Gestionar en GitHub",
   "86d287aa1993a091": "Cerrar",
   "68c3fc91482c027e": "Cerrar (Esc)",
   "1e66fd3a60fe2d6f": "Mostrar u ocultar la barra lateral principal",
@@ -1962,6 +1981,7 @@
   "a1fcc064a5cece14": "Copiar hilo",
   "2eb493c9e7a5fe9a": "Vincular una pull request al hilo",
   "abbbacfec60327d7": "Mostrar elementos vinculados",
+  "de548fe0a3abe599": "Abrir cambios",
   "67f5b13c3c7bcd40": "Compartir con un invitado",
   "82da5b8b340217ac": "Reiniciar sesión del agente",
   "963d099509eabcd6": "La sesión del agente se reiniciará",
@@ -4149,10 +4169,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ],
+      "c": [" ", "en el ordenador que abrió esta página"],
       "i": 2,
       "t": "span"
     }
@@ -4164,10 +4181,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ],
+      "c": [" ", "· quien lo ejecute obtiene este acceso"],
       "i": 2,
       "t": "span"
     }
@@ -4735,7 +4749,6 @@
   "eb6e0584cf4a2a1d": "Lenguaje: {language}",
   "d76c606a3c519b78": "Desactivar ajuste de línea",
   "2b683498cee8c8a7": "Ajustar líneas",
-  "7c1923203049d602": "Copiar código",
   "637817e4ff79c90e": "Acciones del bloque de código",
   "ebf3a2b1e314aa5f": "Ejecutar en la terminal",
   "122a8512abc51180": "Detalles",
@@ -5894,7 +5907,6 @@
   "69d4ae8c0ea74441": "Actualizar micrófonos",
   "9eb2900e080885a9": "Otros modelos",
   "692ab6310c81b85f": "Elige un modelo",
-  "fe8ed6127f1d8a28": "Volver a intentar",
   "b587aeb10f238d17": "Descargar modelo",
   "c89e52c7e756475e": "Necesita un administrador para descargarlo",
   "0ce52f02e2622a13": [
@@ -9850,6 +9862,7 @@
   "97c7de6aaab317a2": "Panel derecho: cerrar",
   "97b8f50a68ff3e02": "Pull request: copiar número",
   "a608714c5062154d": "Diff: alternar",
+  "430c43b0333e0080": "Issues: Abrir",
   "c63b12ef6fc2d448": "Vista previa: alternar",
   "6ca1f18ba380f986": "Vista previa: actualizar",
   "a5b6c1936995ec20": "Vista previa: acercar",
@@ -10587,7 +10600,6 @@
   "366e370da9d8b04c": "Abrir navegador",
   "50c877d9fa8db3ec": "Copiar enlace de inicio de sesión",
   "663df6ba60de573b": "Abrir documentación",
-  "78a1a02732fc74e8": "Cerrar sesión",
   "e53ca6f665197e44": [
     "Introduce el código",
     " ",
@@ -12451,8 +12463,6 @@
     },
     " está definido en el servidor, así que anula la cuenta elegida aquí hasta que se quite."
   ],
-  "b53527a02b031077": "La API del portapapeles no está disponible al copiar el código de inicio de sesión.",
-  "a9a5c6fe0166c0e3": "No se pudo copiar el código de inicio de sesión al portapapeles.",
   "f18f93cf2941bfc3": "Cuenta de GitHub con sesión iniciada",
   "f7b3ac7ea71b2a41": "Mostrar cuenta",
   "8de5a4366b58bdba": "Ocultar cuenta",
@@ -12460,7 +12470,6 @@
   "9e8db85a88bbfa4a": "Sesión iniciada",
   "4e4ab7e39d3cb684": "Aprueba la app en GitHub para terminar de iniciar sesión.",
   "154b0a0947b7f831": "Un límite de solicitudes de la API de GitHub mucho mayor que con un token personal o gh login.",
-  "e860c536bb9cad2d": "Iniciar sesión con GitHub",
   "c97e21dd6897fa79": [
     "Sesión iniciada como",
     {
@@ -12468,18 +12477,8 @@
       "t": "RedactedSensitiveText"
     }
   ],
-  "a9d6996c73500a5c": "Copiar código y abrir GitHub",
-  "4b4a237faa5c3ded": [
-    "Esperando aprobación · el código caduca a las ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "795283fe03fcfac4": "Llega a los repositorios de las cuentas y organizaciones que instalaron la app.",
   "834dced9a4651f60": "Instalar en una organización",
-  "d15cc7522e8d9637": "Gestionar en GitHub",
   "7813f10f3f534004": "Estado desconocido",
   "4f3c3b40b25cac07": "Alternar visibilidad de la cuenta de control de versiones",
   "16ffdd2f02752973": "Alternar detalles de {label}",
@@ -13303,7 +13302,6 @@
   "300a948f90c4d75c": "Atrás",
   "2a50e229df85d553": "Adelante",
   "ae82c69888741405": "casa de ortres",
-  "8e9626aa27cb188a": "Asuntos",
   "aed763efb0a6d555": "Nuevo hilo",
   "ce9a4284583ec40b": "Nuevo proyecto",
   "20283eb1dd6119f9": "{count, plural, one {{count} adjunto} other {{count} adjuntos}}",

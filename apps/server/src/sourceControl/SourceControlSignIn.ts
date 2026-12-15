@@ -28,6 +28,9 @@ export class SourceControlSignIn extends Context.Service<
     readonly cancel: (
       input: SourceControlSignInInput,
     ) => Effect.Effect<void, SourceControlSignInError>;
+    readonly signOut: (
+      input: SourceControlSignInInput,
+    ) => Effect.Effect<void, SourceControlSignInError>;
     readonly access: (input: SourceControlAppAccessInput) => Effect.Effect<SourceControlAppAccess>;
     readonly repositories: (
       input: SourceControlAppRepositoriesInput,
@@ -63,6 +66,9 @@ const make = Effect.gen(function* () {
     }),
     cancel: Effect.fn("SourceControlSignIn.cancel")(function* (input) {
       return yield* (yield* signInFor(input)).cancel(input.host);
+    }),
+    signOut: Effect.fn("SourceControlSignIn.signOut")(function* (input) {
+      return yield* (yield* signInFor(input)).signOut(input.host);
     }),
     access: Effect.fn("SourceControlSignIn.access")(function* (input) {
       const signIn = drivers.find(({ driver }) => driver.kind === input.provider)?.instance.signIn;

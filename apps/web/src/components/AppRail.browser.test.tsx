@@ -8,6 +8,7 @@ import { TEAM_SESSION_THREAD_TAG } from "./agentsWorkspace/teamSessionTag";
 const state = vi.hoisted(() => ({
   threads: [] as Array<Record<string, unknown>>,
   lastVisitedAtById: {} as Record<string, string>,
+  issuesSupported: false,
 }));
 
 vi.mock(
@@ -22,6 +23,7 @@ vi.mock(
   () =>
     ({
       usePullRequestsSupported: () => false,
+      useIssuesSupported: () => state.issuesSupported,
     }) as never,
 );
 // The rail's account menu owns its own environment queries; these tests are about navigation.
@@ -93,6 +95,31 @@ describe("Threads rail button", () => {
 
     await vi.waitFor(() => {
       expect(screen.router?.state.location.pathname).toBe("/environment-1/chat");
+    });
+  });
+});
+
+describe("Issues rail button", () => {
+  it("is hidden when the environment has no issue tracker", async () => {
+    resetThreads();
+    state.issuesSupported = false;
+
+    await page.viewport(1280, 800);
+    await using screen = await render(<AppRail />, { router: "/marketplace" });
+
+    await expect.element(screen.getByRole("button", { name: "Issues" })).not.toBeInTheDocument();
+  });
+
+  it("opens the issues page when the environment supports it", async () => {
+    resetThreads();
+    state.issuesSupported = true;
+
+    await page.viewport(1280, 800);
+    await using screen = await render(<AppRail />, { router: "/marketplace" });
+    await userEvent.click(screen.getByRole("button", { name: "Issues" }));
+
+    await vi.waitFor(() => {
+      expect(screen.router?.state.location.pathname).toBe("/issues");
     });
   });
 });

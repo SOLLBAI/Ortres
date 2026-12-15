@@ -5,7 +5,12 @@ import {
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { connectedGitHubAccounts, githubProvider, railAccountView } from "./appRailAccount.logic";
+import {
+  connectedGitHubAccounts,
+  githubAppSignIn,
+  githubProvider,
+  railAccountView,
+} from "./appRailAccount.logic";
 
 const githubItem = (
   auth: SourceControlProviderDiscoveryItem["auth"],
@@ -31,6 +36,15 @@ describe("githubProvider", () => {
     expect(githubProvider({ versionControlSystems: [], sourceControlProviders: [item] })).toBe(
       item,
     );
+  });
+});
+
+describe("githubAppSignIn", () => {
+  it("exposes GitHub's app sign-in hosts and revoke link", () => {
+    const appSignIn = githubAppSignIn();
+    expect(appSignIn).not.toBeNull();
+    expect(appSignIn?.hosts).toContain("github.com");
+    expect(appSignIn?.revokeUrl).toMatch(/^https:\/\/github\.com\//u);
   });
 });
 

@@ -139,9 +139,31 @@ describe("command palette shortcuts", () => {
   });
 });
 
+describe("issues shortcut", () => {
+  it("opens the issues page from the app shell", async () => {
+    setup();
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using screen = await render(<MountedPalette />, { router: "/" });
+    using commands = new DisposableStack();
+    commands.defer(
+      installCommandPaletteCommands(screen.router!, {
+        keybindings: () =>
+          compileResolvedKeybindingsConfig([
+            { key: "mod+shift+i", command: "issues.open", when: "!terminalFocus" },
+          ]),
+      }),
+    );
+
+    await userEvent.keyboard("{Control>}{Shift>}i{/Shift}{/Control}");
+
+    await vi.waitFor(() => {
+      expect(screen.router?.state.location.pathname).toBe("/issues");
+    });
+  });
+});
+
 describe("openCommandPalette", () => {
   it("drops a request made while no palette is mounted", async () => {
-    setup();
     await using screen = await render(null, { router: "/pair" });
 
     openCommandPalette({ open: "new-thread-in" });

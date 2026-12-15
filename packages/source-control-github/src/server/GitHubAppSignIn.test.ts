@@ -265,6 +265,49 @@ describe("GitHubAppSignIn", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("signs out by dropping the saved session and nothing else", () => {
+    const { layer, requests } = harness({
+      signIns: { "github.com": session() },
+      tokens: { "github.com": "saved-pat" },
+      handle: () => ({ body: { login: "octocat" } }),
+    });
+    return Effect.gen(function* () {
+      const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
+      expect(Object.keys(yield* savedSignIns)).toEqual(["github.com"]);
+      yield* signIn.signOut("github.com");
+      expect(yield* savedSignIns).toEqual({});
+      expect(yield* signIn.token("github.com")).toEqual(Option.none());
+      // Signing out again, or on a host with no session, is a no-op.
+      yield* signIn.signOut("github.com");
+      yield* signIn.signOut("ghe.acme.test");
+      expect(requests).toEqual([]);
+      // The Settings token is a separate credential, and stays.
+      const settings = yield* SourceControlHost.SourceControlHost.pipe(
+        Effect.flatMap((host) => host.settings.get),
+      );
+      expect(readSourceControlHostSettings(GitHubClient.settings, settings.sourceControlHosts.github).tokens).toEqual({
+        "github.com": "saved-pat",
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("signing out ends a sign-in still waiting for its code", () => {
+    const { layer } = harness({
+      handle: (sent) =>
+        sent.path === "/login/device/code"
+          ? { body: deviceCode }
+          : { body: { access_token: "ghu_new", expires_in: 28_800 } },
+    });
+    return Effect.gen(function* () {
+      const signIn = yield* GitHubAppSignIn.GitHubAppSignIn;
+      yield* signIn.start("github.com");
+      const waiting = yield* Effect.forkChild(Effect.flip(signIn.wait("github.com")));
+      yield* signIn.signOut("github.com");
+      expect((yield* Fiber.join(waiting)).reason).toBe("cancelled");
+      expect(yield* savedSignIns).toEqual({});
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("refuses hosts the app is not registered on", () => {
     const { layer, requests } = harness({ handle: () => ({ body: {} }) });
     return Effect.gen(function* () {

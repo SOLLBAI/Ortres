@@ -13,11 +13,13 @@ import { useGT } from "gt-react";
 import type { ReactNode } from "react";
 
 import { isChatPathname } from "../customSchemePages";
-import { usePullRequestsSupported } from "../state/environments";
+import { useIssuesSupported, usePullRequestsSupported } from "../state/environments";
 import { useVisibleThreadShells } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
 import { AppRailAccountButton } from "./AppRailAccountButton";
 import { resolveLastVisitedChatThread } from "./chatSidebarThread";
+import { readIssueListPreferences } from "./issue/issueListPreferences";
+import { IssueGlyph } from "./issue/issuePresentation";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { openM3PluginsManager, useM3PluginsState } from "./m3PluginsStore";
@@ -81,6 +83,7 @@ export function AppRail() {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const pullRequestsSupported = usePullRequestsSupported();
+  const issuesSupported = useIssuesSupported();
   const threads = useVisibleThreadShells();
   const lastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const { activeCount: pluginCount } = useM3PluginsState();
@@ -136,6 +139,17 @@ export function AppRail() {
                 to: "/pull-requests",
                 search: readPullRequestListPreferences(),
               }),
+          } satisfies RailItem,
+        ]
+      : []),
+    ...(issuesSupported
+      ? [
+          {
+            id: "issues",
+            label: gt("Issues", { $context: "sidebar link to the list of issues" }),
+            icon: IssueGlyph.issue,
+            active: pathname === "/issues",
+            onClick: () => void navigate({ to: "/issues", search: readIssueListPreferences() }),
           } satisfies RailItem,
         ]
       : []),

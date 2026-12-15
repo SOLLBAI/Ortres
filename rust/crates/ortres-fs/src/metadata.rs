@@ -1,0 +1,373 @@
+//! `filesystem.getMetadata`, ported from `metadataForPath` in
+//! `apps/server/src/workspace/WorkspaceFileSystem.ts`, with `toHostDrivePath`
+//! (`workspace/hostDrivePath.ts`) and `makeIsServerInternalPath` (`auth/serverInternalPaths.ts`).
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use ortres_paths::{expand_home_path, is_network_path};
+
+use crate::mime::file_header_mime_type;
+
+/// One entry of `FilesystemGetMetadataResult`; `None` in the result means missing or refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EntryMetadata {
+    File {
+        byte_length: u64,
+        mime_type: Option<&'static str>,
+    },
+    Directory,
+    Other,
+}
+
+/// The server's own state folders, from `ServerConfig`.
+#[derive(Debug, Clone)]
+pub struct ServerDirs {
+    pub state_dir: PathBuf,
+    pub secrets_dir: PathBuf,
+    pub mtls_dir: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct MetadataHost {
+    pub home: String,
+    pub server: ServerDirs,
+}
+
+/// Answers each requested path in order; a repeated path is looked up once.
+pub fn get_metadata(paths: &[String], host: &MetadataHost) -> Vec<Option<EntryMetadata>> {
+    let mut seen: HashMap<&str, Option<EntryMetadata>> = HashMap::new();
+    paths
+        .iter()
+        .map(|path| {
+            seen.entry(path.as_str())
+                .or_insert_with(|| metadata_for_path(path, host))
+                .clone()
+        })
+        .collect()
+}
+
+fn metadata_for_path(requested: &str, host: &MetadataHost) -> Option<EntryMetadata> {
+    let expanded = expand_home_path(&to_host_drive_path(requested), &host.home);
+    // Touching a network path makes Windows sign in to its host with the user's NTLM credentials.
+    if !is_node_absolute(&expanded) || is_network_path(&expanded) {
+        return None;
+    }
+    let fs_path = namespaced_path(&expanded);
+    let stat = fs::metadata(&fs_path).ok()?;
+    // Server state files answer like missing paths, as readFile refuses them.
+    if is_server_internal_path(&fs_path, &host.server) {
+        return None;
+    }
+    if stat.is_dir() {
+        return Some(EntryMetadata::Directory);
+    }
+    if !stat.is_file() {
+        return Some(EntryMetadata::Other);
+    }
+    let mime_type = if extname_is_empty(&expanded) && stat.len() > 0 {
+        read_header_mime_type(&fs_path)
+    } else {
+        None
+    };
+    Some(EntryMetadata::File {
+        byte_length: stat.len(),
+        mime_type,
+    })
+}
+
+/// Node's `fs` calls go through `path.toNamespacedPath`: on Windows a resolved `\\\\?\\` path,
+/// so Win32 does not strip trailing dots and spaces (`notes.txt.` is not `notes.txt`).
+#[cfg(windows)]
+fn namespaced_path(absolute: &str) -> PathBuf {
+    let mut resolved = ortres_paths::normalize_win32_path(absolute);
+    if resolved.starts_with('\\') && !resolved.starts_with("\\\\") {
+        // A rooted path without a drive takes the current one, as `path.resolve` does.
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let cwd = strip_verbatim(&cwd.to_string_lossy());
+        resolved = format!("{}{resolved}", cwd.get(..2).unwrap_or("C:"));
+    }
+    if resolved.len() > 3 {
+        resolved.truncate(resolved.trim_end_matches('\\').len());
+    }
+    match resolved.strip_prefix("\\\\") {
+        Some(unc) => PathBuf::from(format!(r"\\?\UNC\{unc}")),
+        None => PathBuf::from(format!(r"\\?\{resolved}")),
+    }
+}
+
+#[cfg(not(windows))]
+fn namespaced_path(absolute: &str) -> PathBuf {
+    PathBuf::from(absolute)
+}
+
+fn read_header_mime_type(path: &Path) -> Option<&'static str> {
+    let file = File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut header = Vec::with_capacity(512);
+    file.take(512).read_to_end(&mut header).ok()?;
+    file_header_mime_type(&header)
+}
+
+fn is_sep(c: char) -> bool {
+    c == '/' || (cfg!(windows) && c == '\\')
+}
+
+/// Node's `path.isAbsolute` for this platform.
+fn is_node_absolute(path: &str) -> bool {
+    let mut chars = path.chars();
+    match chars.next() {
+        Some(c) if is_sep(c) => true,
+        Some(c) if cfg!(windows) && c.is_ascii_alphabetic() => {
+            chars.next() == Some(':') && chars.next().is_some_and(is_sep)
+        }
+        _ => false,
+    }
+}
+
+/// Node's `path.extname(path) === ""`: no dot, a leading dot (`.bashrc`), or `..`.
+fn extname_is_empty(path: &str) -> bool {
+    let trimmed = path.trim_end_matches(is_sep);
+    let base = trimmed.rsplit(is_sep).next().unwrap_or(trimmed);
+    match base.rfind('.') {
+        None | Some(0) => true,
+        Some(_) => base == "..",
+    }
+}
+
+/// Git Bash, which runs Claude Code's Bash tool on Windows, prints `C:\x` as `/c/x`.
+#[cfg(windows)]
+fn to_host_drive_path(requested: &str) -> String {
+    let bytes = requested.as_bytes();
+    let is_drive = bytes.len() >= 2
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && (bytes.len() == 2 || bytes[2] == b'/');
+    if !is_drive {
+        return requested.to_string();
+    }
+    let rest = requested.get(3..).unwrap_or("");
+    format!("{}:/{rest}", char::from(bytes[1].to_ascii_uppercase()))
+}
+
+/// WSL mounts Windows drives under a configurable automount root, so only `wslpath` knows where.
+#[cfg(target_os = "linux")]
+fn to_host_drive_path(requested: &str) -> String {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    if !ortres_paths::is_windows_drive_path(requested) || requested.contains('\0') {
+        return requested.to_string();
+    }
+    let Ok(mut child) = Command::new("wslpath")
+        .args(["-u", requested])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return requested.to_string();
+    };
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let exited = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break true,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            _ => break false,
+        }
+    };
+    if !exited {
+        let _ = child.kill();
+        let _ = child.wait();
+        return requested.to_string();
+    }
+    let mut output = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_string(&mut output);
+    }
+    let linux_path = output.strip_suffix('\n').unwrap_or(&output);
+    if linux_path.starts_with('/') {
+        linux_path.to_string()
+    } else {
+        requested.to_string()
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn to_host_drive_path(requested: &str) -> String {
+    requested.to_string()
+}
+
+/// Node's native `realpath`, falling back to `path.resolve` for a path that does not exist.
+fn real_path(path: &Path) -> String {
+    let resolved = fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_path_buf());
+    strip_verbatim(&resolved.to_string_lossy())
+}
+
+/// `canonicalize` on Windows returns `\\?\C:\x` or `\\?\UNC\srv\x`; Node prints `C:\x`, `\\srv\x`.
+fn strip_verbatim(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        path.to_string()
+    }
+}
+
+/// `isWithinRoot`: Node's `path.relative` compares Windows paths case-insensitively.
+fn is_within_root(candidate: &str, root: &str) -> bool {
+    let fold = |value: &str| {
+        let trimmed = value.trim_end_matches(is_sep);
+        let value = if trimmed.is_empty() { value } else { trimmed };
+        if cfg!(windows) {
+            value.replace('/', "\\").to_lowercase()
+        } else {
+            value.to_string()
+        }
+    };
+    let (candidate, root) = (fold(candidate), fold(root));
+    if candidate == root {
+        return true;
+    }
+    let sep = if cfg!(windows) { '\\' } else { '/' };
+    let prefix = if root.ends_with(sep) {
+        root
+    } else {
+        format!("{root}{sep}")
+    };
+    candidate.starts_with(&prefix)
+}
+
+fn is_server_internal_path(path: &Path, dirs: &ServerDirs) -> bool {
+    let file = real_path(path);
+    let state_dir = real_path(&dirs.state_dir);
+    let parent_and_name = file
+        .rfind(is_sep)
+        .map(|index| (&file[..index.max(root_len(&file))], &file[index + 1..]));
+    is_within_root(&file, &real_path(&dirs.secrets_dir))
+        || is_within_root(&file, &real_path(&dirs.mtls_dir))
+        || parent_and_name
+            .is_some_and(|(parent, name)| parent == state_dir && name.contains(".sqlite"))
+        // macOS does not resolve `/dev/fd/N` to the open file's path.
+        || is_within_root(&file, &real_path(Path::new("/dev/fd")))
+}
+
+/// Length of the root kept by `path.dirname` (`/` or `C:\`), so `dirname("C:\x")` is `C:\`.
+fn root_len(path: &str) -> usize {
+    let bytes = path.as_bytes();
+    if cfg!(windows) && bytes.len() >= 3 && bytes[1] == b':' {
+        3
+    } else {
+        usize::from(path.starts_with(is_sep))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn extname_matches_node() {
+        for (path, empty) in [
+            ("/a/.bashrc", true),
+            ("/a/..foo", false),
+            ("/a/foo.", false),
+            ("/a/a.b.c", false),
+            ("/a/Makefile", true),
+            ("/a/dir.d/Makefile", true),
+            ("/a/...", false),
+            ("/a/..", true),
+        ] {
+            assert_eq!(extname_is_empty(path), empty, "{path}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn maps_git_bash_drive_paths() {
+        assert_eq!(to_host_drive_path("/c/x/y"), "C:/x/y");
+        assert_eq!(to_host_drive_path("/d"), "D:/");
+        assert_eq!(to_host_drive_path("/c:"), "/c:");
+        assert_eq!(to_host_drive_path("/cd/x"), "/cd/x");
+        assert_eq!(to_host_drive_path("C:\\x"), "C:\\x");
+    }
+
+    #[test]
+    fn within_root_is_by_whole_segments() {
+        let root = if cfg!(windows) {
+            "C:\\s\\secrets"
+        } else {
+            "/s/secrets"
+        };
+        let sep = if cfg!(windows) { "\\" } else { "/" };
+        assert!(is_within_root(root, root));
+        assert!(is_within_root(&format!("{root}{sep}k"), root));
+        assert!(!is_within_root(&format!("{root}-old{sep}k"), root));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn within_root_ignores_case_on_windows() {
+        assert!(is_within_root("c:\\S\\Secrets\\k", "C:\\s\\secrets"));
+        assert!(is_within_root("C:\\x", "C:\\"));
+    }
+
+    #[test]
+    fn refuses_server_state_and_reads_other_files() {
+        let base = tempfile::tempdir().expect("base");
+        let state_dir = base.path().join("userdata");
+        fs::create_dir_all(state_dir.join("secrets")).expect("secrets");
+        fs::write(state_dir.join("secrets").join("key"), b"k").expect("key");
+        fs::write(state_dir.join("statev2.sqlite"), b"db").expect("db");
+        fs::write(state_dir.join("notes"), b"%PDF-1.7").expect("notes");
+        let host = MetadataHost {
+            home: base.path().to_string_lossy().into_owned(),
+            server: ServerDirs {
+                secrets_dir: state_dir.join("secrets"),
+                mtls_dir: state_dir.join("mtls"),
+                state_dir: state_dir.clone(),
+            },
+        };
+        let path = |rel: &str| state_dir.join(rel).to_string_lossy().into_owned();
+        let paths = [
+            path("statev2.sqlite"),
+            path("secrets"),
+            path(&format!("secrets{}key", std::path::MAIN_SEPARATOR)),
+            path("notes"),
+            "~/userdata".to_string(),
+            "userdata".to_string(),
+            path("missing"),
+        ];
+        assert_eq!(
+            get_metadata(&paths, &host),
+            vec![
+                None,
+                None,
+                None,
+                Some(EntryMetadata::File {
+                    byte_length: 8,
+                    mime_type: Some("application/pdf"),
+                }),
+                Some(EntryMetadata::Directory),
+                None,
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn strips_verbatim_prefixes() {
+        assert_eq!(strip_verbatim(r"\\?\C:\x"), r"C:\x");
+        assert_eq!(strip_verbatim(r"\\?\UNC\srv\share"), r"\\srv\share");
+        assert_eq!(strip_verbatim("/x"), "/x");
+    }
+}
