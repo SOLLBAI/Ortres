@@ -161,6 +161,7 @@ import {
   addTombstones,
   applyTaskPlanProposal,
   applyWorkflowProposal,
+  resolveFirstServerRead,
   type FirstServerRead,
   managerTurnGroupIds,
   mergeTeamWorkspaceFromServer,
@@ -173,7 +174,7 @@ import {
   OLDER_MESSAGE_PAGE,
   trimToHotWindow,
 } from "./messagePaging";
-import { newId, nowIso, parseWorkspaceState } from "./workspaceData";
+import { isStarterTeamWorkspace, newId, nowIso, parseWorkspaceState } from "./workspaceData";
 import {
   emptyWorkspace,
   workspaceLocalStore,
@@ -837,7 +838,11 @@ export function useAgentsWorkspace(input: {
           if (stateRef.current === initialState.current) {
             capturePurgedMemberSessions(parsed, now);
           }
-          server = { status: "ok", state: purgeDeletedGroups(parsed, now) };
+          server = resolveFirstServerRead(
+            { status: "ok", state: purgeDeletedGroups(parsed, now) },
+            initialLoad.localCopy,
+            isStarterTeamWorkspace,
+          );
         }
       }
 
@@ -848,8 +853,8 @@ export function useAgentsWorkspace(input: {
       if (!resolved.savingEnabled) return;
 
       if (server.status === "empty") {
-        // The server has no copy yet; this browser's starter team creates the first one. Only
-        // this project's document is seeded; another project's state must never be written here.
+        // The server has no copy yet, so this install writes the first one (empty for a new
+        // project). Only this project's document is written; another project's state never is.
         if (canOperate && stateRef.current.projectId === input.projectId) {
           const saved = await saveWorkspaceWithRevision(stateRef.current);
           reportBackgroundSave(workspaceSaveResult(saved));
