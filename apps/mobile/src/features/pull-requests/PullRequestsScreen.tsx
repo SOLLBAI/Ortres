@@ -49,39 +49,59 @@ import { useDebouncedValue } from "../../state/queries";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { openSettings } from "../settings/settings-navigation";
+import { repositoryAccessFix } from "./pullRequestRepositoryAccess";
 
-function PullRequestListError(props: { readonly message: string }) {
+function PullRequestListError(props: {
+  readonly message: string;
+  /** Provided when managing repository access on the provider page can clear this error. */
+  readonly onFix?: () => void;
+}) {
   const [expanded, setExpanded] = useState(false);
+  const gt = useGT();
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={props.message}
-      accessibilityState={{ expanded }}
-      onPress={() => setExpanded((value) => !value)}
-      // A long press selects the text; collapsing under that selection crashes Android's
-      // smart-select animation, so it must not also count as a press.
-      onLongPress={() => undefined}
-      className="min-h-11 flex-row items-center gap-3 px-4 py-2.5 active:opacity-70"
-    >
-      <SymbolView
-        name="exclamationmark.triangle"
-        size={18}
-        tintColorClassName="accent-icon-muted"
-      />
-      <Text
-        selectable={expanded}
-        numberOfLines={expanded ? undefined : 1}
-        ellipsizeMode="tail"
-        className="min-w-0 flex-1 text-sm text-foreground-muted"
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={props.message}
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded((value) => !value)}
+        // A long press selects the text; collapsing under that selection crashes Android's
+        // smart-select animation, so it must not also count as a press.
+        onLongPress={() => undefined}
+        className="min-h-11 flex-row items-center gap-3 px-4 py-2.5 active:opacity-70"
       >
-        {props.message}
-      </Text>
-      <SymbolView
-        name={expanded ? "chevron.up" : "chevron.down"}
-        size={11}
-        tintColorClassName="accent-icon-muted"
-      />
-    </Pressable>
+        <SymbolView
+          name="exclamationmark.triangle"
+          size={18}
+          tintColorClassName="accent-icon-muted"
+        />
+        <Text
+          selectable={expanded}
+          numberOfLines={expanded ? undefined : 1}
+          ellipsizeMode="tail"
+          className="min-w-0 flex-1 text-sm text-foreground-muted"
+        >
+          {props.message}
+        </Text>
+        <SymbolView
+          name={expanded ? "chevron.up" : "chevron.down"}
+          size={11}
+          tintColorClassName="accent-icon-muted"
+        />
+      </Pressable>
+      {props.onFix === undefined ? null : (
+        <View className="px-4 pb-2">
+          <Button
+            label={gt("Manage access")}
+            accessibilityLabel={gt("Manage access")}
+            tone="secondary"
+            size="compact"
+            onPress={props.onFix}
+          />
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -362,12 +382,24 @@ export function PullRequestsScreen(
             />
             {result.data?.errors.length ? (
               <View key={JSON.stringify(targets)}>
-                {result.data.errors.map((error) => (
-                  <PullRequestListError
-                    key={`${error.environmentId} ${error.projectTitle} ${error.message}`}
-                    message={`${error.projectTitle || environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt("Environment", { $context: "fallback name for a server" })}: ${error.message}`}
-                  />
-                ))}
+                {result.data.errors.map((error) => {
+                  const fix = repositoryAccessFix(error, allProjects);
+                  return (
+                    <PullRequestListError
+                      key={`${error.environmentId} ${error.projectTitle} ${error.message}`}
+                      message={`${error.projectTitle || environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt("Environment", { $context: "fallback name for a server" })}: ${error.message}`}
+                      {...(fix === null
+                        ? {}
+                        : {
+                            onFix: () =>
+                              openSettings(navigation, "SettingsSourceControlProvider", {
+                                environmentId: fix.environmentId,
+                                kind: fix.kind,
+                              }),
+                          })}
+                    />
+                  );
+                })}
               </View>
             ) : null}
           </>
