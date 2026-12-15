@@ -161,7 +161,7 @@ it("lists each group's running sessions underneath it and opens one on click", a
     .toHaveAttribute("aria-disabled", "true");
 });
 
-it("shows a member's role and the manager badge in the team's session list", async () => {
+it("shows the manager badge, the task, and the model instead of the role", async () => {
   await using screen = await render(
     list([
       groupRow({
@@ -191,11 +191,15 @@ it("shows a member's role and the manager badge in the team's session list", asy
 
   const text = screen.container.textContent ?? "";
   expect(text).toContain("Manager");
-  expect(text).toContain("Content writer");
+  expect(text).toContain("Coordinate the team");
   expect(text).toContain("Fix GitHub issue #46 trên SOLLBAI");
+  // The role repeats on every row and pushed the model out; the tooltip still has it.
+  expect(text).not.toContain("Project Manager");
+  expect(text).not.toContain("Content writer");
 
   await userEvent.hover(screen.getByRole("button", { name: "View Kilo Code 8's session" }));
   await expect.element(page.getByText("Cursor · composer")).toBeVisible();
+  await expect.element(page.getByText("Project Manager")).toBeVisible();
 });
 
 it("collapses and reopens the nested session list", async () => {

@@ -10,13 +10,14 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { modelAfterProviderSwitch, type ProviderOption } from "./agentForm";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
+import { ProviderModelLabel } from "./ProviderModelLabel";
 import {
   newHarnessMember,
   nextFreeMemberName,
   uniqueMemberName,
   type TeamMemberEntry,
 } from "./teamDraft";
-import { agentHarnessLabel } from "./agentModelLabels";
+import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
 import type { WorkspaceAgent } from "./types";
 
 type MemberSource = "existing" | "harness";
@@ -185,7 +186,18 @@ export function TeamMemberPicker({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-xs font-medium">{agent.name}</span>
                       <span className="block truncate text-3xs text-muted-foreground">
-                        {[agent.role, agentHarnessLabel(agent)].filter(Boolean).join(" · ")}
+                        <ProviderModelLabel
+                          provider={providerOptions.find(
+                            (option) => option.id === agent.providerInstanceId,
+                          )}
+                          model={
+                            modelLabelForSlug(
+                              providerOptions,
+                              agent.providerInstanceId,
+                              agent.model,
+                            ) || agentHarnessLabel(agent)
+                          }
+                        />
                       </span>
                     </span>
                     {checked ? <CheckIcon className="size-3.5 text-primary" /> : null}

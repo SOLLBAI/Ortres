@@ -47,6 +47,14 @@ function findProviderOption(
   return providerOptions.find((option) => option.id === providerInstanceId);
 }
 
+/** The provider an agent runs on, for its logo; unknown instances fall back to none. */
+export function providerOptionFor(
+  providerOptions: ReadonlyArray<ProviderOption>,
+  providerInstanceId: string | null | undefined,
+): ProviderOption | undefined {
+  return findProviderOption(providerOptions, providerInstanceId);
+}
+
 function findModelOption(
   providerOptions: ReadonlyArray<ProviderOption>,
   providerInstanceId: string | null | undefined,

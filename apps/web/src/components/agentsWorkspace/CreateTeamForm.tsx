@@ -13,8 +13,9 @@ import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
 import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { MemberConfigDialog } from "./MemberConfigDialog";
 import { TeamMemberPicker } from "./TeamMemberPicker";
+import { ProviderModelLabel } from "./ProviderModelLabel";
 import { AgentAvatar } from "./WorkspaceChrome";
-import { agentHarnessLabel, modelTriggerLabelForSlug } from "./agentModelLabels";
+import { agentHarnessLabel, modelLabelForSlug, modelTriggerLabelForSlug } from "./agentModelLabels";
 import {
   buildTeamFromDraft,
   newHarnessMember,
@@ -25,9 +26,6 @@ import {
   type TeamMemberSettings,
 } from "./teamDraft";
 import { ROLE_COLORS, type WorkspaceAgent, type WorkspaceGroup } from "./types";
-
-const harnessDetail = (harness: string, model: string) =>
-  model.length > 0 ? `${harness} · ${model}` : harness;
 
 const LABEL_CLASS = "text-xs font-medium text-foreground";
 
@@ -126,16 +124,19 @@ export function CreateTeamForm({
   const describe = (member: TeamMemberEntry) => {
     const settings = member.settings ?? {};
     if (member.kind === "harness") {
+      const providerInstanceId = settings.providerInstanceId ?? member.providerInstanceId;
       return {
         name: settings.name?.trim() || member.name,
-        detail: harnessDetail(
-          settings.providerLabel ?? member.providerLabel,
-          // The picker's own label, not the stored slug ("11/deepseek/…").
-          modelTriggerLabelForSlug(
-            providerOptions,
-            settings.providerInstanceId ?? member.providerInstanceId,
-            settings.model ?? member.model,
-          ),
+        detail: (
+          <ProviderModelLabel
+            provider={providerOptions.find((option) => option.id === providerInstanceId)}
+            // The picker's own label, not the stored slug ("11/deepseek/…").
+            model={modelTriggerLabelForSlug(
+              providerOptions,
+              providerInstanceId,
+              settings.model ?? member.model,
+            )}
+          />
         ),
         color: settings.color ?? member.color,
         avatar: settings.avatar,
@@ -146,13 +147,21 @@ export function CreateTeamForm({
     }
     const agent = agents.find((candidate) => candidate.id === member.agentId);
     const name = settings.name?.trim() || agent?.name || gt("Missing agent");
+    // Member settings override the agent on create, so the row shows them first.
+    const providerInstanceId = settings.providerInstanceId ?? agent?.providerInstanceId;
+    const model = settings.model ?? agent?.model;
     return {
       name,
-      detail: agent
-        ? [settings.role?.trim() || agent.role, settings.providerLabel || agentHarnessLabel(agent)]
-            .filter(Boolean)
-            .join(" · ")
-        : "",
+      detail:
+        agent === undefined ? null : (
+          <ProviderModelLabel
+            provider={providerOptions.find((option) => option.id === providerInstanceId)}
+            model={
+              modelLabelForSlug(providerOptions, providerInstanceId, model) ||
+              agentHarnessLabel(agent)
+            }
+          />
+        ),
       color: settings.color ?? agent?.color ?? ROLE_COLORS[0]!,
       avatar: settings.avatar ?? agent?.avatar,
       role: settings.role?.trim() || agent?.role || gt("No role yet"),

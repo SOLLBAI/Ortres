@@ -269,6 +269,7 @@ describe("team manager", () => {
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
+    await expect.element(page.getByRole("menuitem", { name: "Remove from team" })).toBeVisible();
     const labels = page
       .getByRole("menuitem")
       .all()

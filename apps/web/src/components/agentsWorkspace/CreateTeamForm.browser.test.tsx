@@ -1,3 +1,4 @@
+import { ProviderDriverKind } from "@ortres/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -9,7 +10,12 @@ import { CreateTeamForm } from "./CreateTeamForm";
 import { createAgent } from "./workspaceData";
 
 const providerOptions = [
-  { id: "codex-local", label: "Codex", models: [{ slug: "gpt-5", name: "GPT-5" }] },
+  {
+    id: "codex-local",
+    label: "Codex",
+    models: [{ slug: "gpt-5", name: "GPT-5" }],
+    driverKind: ProviderDriverKind.make("codex"),
+  },
 ];
 
 function renderForm(
@@ -75,10 +81,15 @@ it("keeps the add-member controls inside the Members section, after the list and
   expect(document.body.textContent).not.toContain("Add an existing agent or a new one below");
 });
 
-it("shows an existing agent's provider name rather than its stale harness label", async () => {
+it("shows the member's provider logo and model, not its role or stale harness label", async () => {
   await page.viewport(720, 1100);
   const cline = {
-    ...createAgent({ name: "Agent A Test", role: "Project Manager" }),
+    ...createAgent({
+      name: "Agent A Test",
+      role: "Project Manager",
+      providerInstanceId: "codex-local",
+      model: "gpt-5",
+    }),
     providerLabel: "Cline",
     harness: "ACP",
   };
@@ -86,8 +97,57 @@ it("shows an existing agent's provider name rather than its stale harness label"
 
   await userEvent.click(page.getByRole("checkbox", { name: /Agent A Test/ }));
 
-  await expect.element(page.getByText(/Project Manager · Cline/).first()).toBeVisible();
-  await expect.element(page.getByText(/Project Manager · ACP/)).not.toBeInTheDocument();
+  // The provider name lives on the logo's accessible label; the row shows the model.
+  await expect.element(page.getByLabelText("Codex").first()).toBeVisible();
+  await expect.element(page.getByText("GPT-5").first()).toBeVisible();
+  await expect.element(page.getByText("Project Manager")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/ACP/)).not.toBeInTheDocument();
+});
+
+it("shows the harness and model chosen in an existing member's settings", async () => {
+  await page.viewport(720, 1100);
+  const options = [
+    ...providerOptions,
+    {
+      id: "kilo-code",
+      label: "Kilo Code",
+      models: [{ slug: "deepseek-free", name: "DeepSeek Free" }],
+      driverKind: ProviderDriverKind.make("kilo"),
+    },
+  ];
+  const alice = createAgent({ name: "Alice", providerInstanceId: "codex-local", model: "gpt-5" });
+  await using _screen = await render(
+    <Dialog open>
+      <DialogPopup>
+        <CreateTeamForm
+          agents={[alice]}
+          providerOptions={options}
+          marketplaceItems={[]}
+          parentId={null}
+          initialName="Development Team"
+          initialDescription=""
+          initialColor="#6366f1"
+          initialRoles={[]}
+          onCancel={() => {}}
+          onCreate={vi.fn()}
+        />
+      </DialogPopup>
+    </Dialog>,
+  );
+
+  await userEvent.click(page.getByRole("checkbox", { name: /Alice/ }));
+  await expect.element(page.getByText("GPT-5").first()).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Edit Alice" }));
+  await userEvent.click(page.getByRole("combobox", { name: "Harness" }));
+  await userEvent.click(page.getByRole("option", { name: "Kilo Code" }));
+  await userEvent.click(page.getByRole("button", { name: "Save member" }));
+
+  // The team is created on these settings, so the row must not keep showing the agent's own.
+  const row = page.getByRole("button", { name: "Remove Alice" }).element().parentElement!;
+  await expect.element(page.getByText("DeepSeek Free").first()).toBeVisible();
+  expect(row.textContent).toContain("DeepSeek Free");
+  expect(row.textContent).not.toContain("GPT-5");
+  expect(row.querySelector('[aria-label="Kilo Code"]')).not.toBeNull();
 });
 
 it("adds a harness with Enter and lists it above the add controls", async () => {
@@ -157,7 +217,7 @@ it("edits a member's role, description and instructions before creating the team
   );
   await userEvent.click(page.getByRole("button", { name: "Save member" }));
 
-  await expect.element(page.getByText(/Architect/)).toBeVisible();
+  // The row shows the model, not the role; the saved role is checked at creation below.
   await userEvent.click(page.getByRole("button", { name: "Create team" }));
   const team = onCreate.mock.calls[0]?.[0] as {
     agents: ReadonlyArray<{
@@ -228,7 +288,11 @@ it("shows a member's model as the picker does and keeps a long model name inside
 
   await userEvent.fill(page.getByPlaceholder("What the team calls it, e.g. Alex"), "Alex");
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText(`Kilo Code · ${longName}`)).toBeInTheDocument();
+  // The row names the model once, shortened after the routing prefix, with no provider text.
+  await expect
+    .element(page.getByText("deepseek-v4.1-flash-1017-free-with-a-very-long-suffix"))
+    .toBeVisible();
+  expect(document.body.textContent).not.toContain("Kilo Code · ");
   expect(document.body.textContent).not.toContain("11/deepseek");
 });
 
