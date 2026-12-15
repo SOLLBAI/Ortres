@@ -1723,15 +1723,32 @@
   "0f3a6c8fc59020b7": "Keyboard Shortcuts",
   "ee3e8bd8b7918aec": "Search",
   "6d9bf91f0d4b7ba3": "Threads",
+  "8e9626aa27cb188a": "Issues",
   "da9a6e38757e32f9": "To-do list",
   "0a75e464d833bca8": "Settings",
   "481dd7524adb0dbc": "Primary navigation",
   "c1b7649ac731ed07": "Plugins",
+  "b53527a02b031077": "Clipboard API is unavailable while copying sign-in code.",
+  "a9a5c6fe0166c0e3": "Failed to copy sign-in code to the clipboard.",
+  "fe8ed6127f1d8a28": "Try again",
+  "e860c536bb9cad2d": "Sign in with GitHub",
+  "7c1923203049d602": "Copy code",
   "7ec27b93651bc46a": "GitHub account",
   "2543655df54b5176": "Active",
   "0d77317043269532": "Open Settings",
   "b844b54d488e58a0": "Checking GitHub…",
   "02e4bf54628c1e2b": "Not signed in to GitHub",
+  "45d35d67df693f2c": "A far higher GitHub API rate limit than a personal token or gh login.",
+  "72d2da60b574031b": "Approve the app on GitHub to finish signing in.",
+  "a9d6996c73500a5c": "Copy code & open GitHub",
+  "4b4a237faa5c3ded": [
+    "Waiting for approval · code expires at ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "45ca4a0f08683788": [
     "Run ",
     {
@@ -1759,6 +1776,8 @@
     }
   ],
   "45fe62464661f746": "Connected accounts",
+  "78a1a02732fc74e8": "Sign out",
+  "d15cc7522e8d9637": "Manage on GitHub",
   "86d287aa1993a091": "Close",
   "68c3fc91482c027e": "Close (Esc)",
   "1e66fd3a60fe2d6f": "Toggle main sidebar",
@@ -1962,6 +1981,7 @@
   "a1fcc064a5cece14": "Copy thread",
   "2eb493c9e7a5fe9a": "Link pull request to thread",
   "abbbacfec60327d7": "Show linked items",
+  "de548fe0a3abe599": "Open changes",
   "67f5b13c3c7bcd40": "Share with guest",
   "82da5b8b340217ac": "Restart agent session",
   "963d099509eabcd6": "Agent session will restart",
@@ -4151,10 +4171,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "on the computer that opened this page"
-      ]
+      "c": [" ", "on the computer that opened this page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4166,10 +4183,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· whoever runs it gets this access"
-      ]
+      "c": [" ", "· whoever runs it gets this access"]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -4735,7 +4749,6 @@
   "eb6e0584cf4a2a1d": "Language: {language}",
   "d76c606a3c519b78": "Disable line wrap",
   "2b683498cee8c8a7": "Wrap lines",
-  "7c1923203049d602": "Copy code",
   "637817e4ff79c90e": "Code block actions",
   "ebf3a2b1e314aa5f": "Run in terminal",
   "122a8512abc51180": "Details",
@@ -5896,7 +5909,6 @@
   "69d4ae8c0ea74441": "Refresh microphones",
   "9eb2900e080885a9": "Other models",
   "692ab6310c81b85f": "Choose a model",
-  "fe8ed6127f1d8a28": "Try again",
   "b587aeb10f238d17": "Download model",
   "c89e52c7e756475e": "Needs an admin to download",
   "0ce52f02e2622a13": [
@@ -9859,6 +9871,7 @@
   "97c7de6aaab317a2": "Right Panel: Close",
   "97b8f50a68ff3e02": "Pull Request: Copy Number",
   "a608714c5062154d": "Diff: Toggle",
+  "430c43b0333e0080": "Issues: Open",
   "c63b12ef6fc2d448": "Preview: Toggle",
   "6ca1f18ba380f986": "Preview: Refresh",
   "a5b6c1936995ec20": "Preview: Zoom In",
@@ -10596,7 +10609,6 @@
   "366e370da9d8b04c": "Open browser",
   "50c877d9fa8db3ec": "Copy sign-in link",
   "663df6ba60de573b": "Open docs",
-  "78a1a02732fc74e8": "Sign out",
   "e53ca6f665197e44": [
     "Enter code",
     " ",
@@ -12464,8 +12476,6 @@
     },
     " is set on the server, so it overrides the account chosen here until it is unset."
   ],
-  "b53527a02b031077": "Clipboard API is unavailable while copying sign-in code.",
-  "a9a5c6fe0166c0e3": "Failed to copy sign-in code to the clipboard.",
   "f18f93cf2941bfc3": "Signed-in GitHub account",
   "f7b3ac7ea71b2a41": "Show account",
   "8de5a4366b58bdba": "Hide account",
@@ -12473,7 +12483,6 @@
   "9e8db85a88bbfa4a": "Signed in",
   "4e4ab7e39d3cb684": "Approve the app on GitHub to finish signing in.",
   "154b0a0947b7f831": "A far higher GitHub API rate limit than a personal token or gh login.",
-  "e860c536bb9cad2d": "Sign in with GitHub",
   "c97e21dd6897fa79": [
     "Signed in as",
     {
@@ -12481,18 +12490,8 @@
       "i": 1
     }
   ],
-  "a9d6996c73500a5c": "Copy code & open GitHub",
-  "4b4a237faa5c3ded": [
-    "Waiting for approval · code expires at ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "795283fe03fcfac4": "Reaches repositories in accounts and organizations that installed the app.",
   "834dced9a4651f60": "Install on an organization",
-  "d15cc7522e8d9637": "Manage on GitHub",
   "7813f10f3f534004": "Status unknown",
   "4f3c3b40b25cac07": "Toggle source control account visibility",
   "16ffdd2f02752973": "Toggle {label} details",
@@ -13317,7 +13316,6 @@
   "300a948f90c4d75c": "Go back",
   "2a50e229df85d553": "Go forward",
   "ae82c69888741405": "Ortres home",
-  "8e9626aa27cb188a": "Issues",
   "aed763efb0a6d555": "New thread",
   "ce9a4284583ec40b": "New project",
   "20283eb1dd6119f9": "{count, plural, one {{count} attachment} other {{count} attachments}}",

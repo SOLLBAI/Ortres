@@ -71,6 +71,7 @@ import {
   ChevronRightIcon,
   ChevronUpIcon,
   CornerLeftUpIcon,
+  FileDiffIcon,
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
@@ -1856,6 +1857,21 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  if (activeThread !== null) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-changes",
+      searchTerms: ["changes", "diff", "patch", "review", "working tree", "files"],
+      title: gt("Open changes"),
+      icon: <FileDiffIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "diff.toggle",
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "diff");
+      },
+    });
+  }
+
   if (activeThread !== null && canShareActiveThreadWithGuest) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
@@ -2033,6 +2049,7 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: ["issues", "issue", "bugs", "tracker", "github", "triage"],
       title: gt("Open issues"),
       icon: <IssueGlyph.issue className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "issues.open",
       run: async () => {
         await navigate({ to: "/issues", search: readIssueListPreferences() });
       },

@@ -1,13 +1,21 @@
-import type {
-  SourceControlDiscoveryResult,
-  SourceControlProviderAuth,
-  SourceControlProviderDiscoveryItem,
+import {
+  SourceControlProviderKind,
+  type SourceControlDiscoveryResult,
+  type SourceControlProviderAuth,
+  type SourceControlProviderDiscoveryItem,
 } from "@ortres/contracts";
+import type { SourceControlAppSignIn } from "@ortres/client-runtime/source-control-clients";
+import { sourceControlClients } from "@ortres/client-runtime/source-control-clients";
 import * as Option from "effect/Option";
 
-const GITHUB_SOURCE_CONTROL_KIND = "github";
+export const GITHUB_SOURCE_CONTROL_KIND = SourceControlProviderKind.make("github");
 
 export type GitHubAccount = NonNullable<SourceControlProviderAuth["accounts"]>[number];
+
+/** GitHub's app sign-in definition, for its host list and the revoke link. */
+export function githubAppSignIn(): SourceControlAppSignIn | null {
+  return sourceControlClients.find(GITHUB_SOURCE_CONTROL_KIND)?.credentials?.appSignIn ?? null;
+}
 
 export interface RailAccountView {
   readonly connected: boolean;
