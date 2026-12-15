@@ -17,6 +17,7 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 function layerElectronApp(
@@ -60,6 +61,17 @@ function layerElectronApp(
     on: (eventName, listener) =>
       registerListener(eventName, listener as unknown as (...args: readonly unknown[]) => void),
   } satisfies ElectronApp.ElectronApp["Service"]);
+}
+
+function layerAppSettings(
+  keepRunningInBackground = true,
+  onRead: Effect.Effect<void> = Effect.void,
+) {
+  return Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
+    get: onRead.pipe(
+      Effect.as({ ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, keepRunningInBackground }),
+    ),
+  } as DesktopAppSettings.DesktopAppSettings["Service"]);
 }
 
 const layerElectronTheme = Layer.succeed(ElectronTheme.ElectronTheme, {
@@ -135,6 +147,7 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(DesktopShutdown.layer),
         Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(layerAppSettings()),
       );
 
       return Effect.scoped(
@@ -164,6 +177,62 @@ describe("DesktopLifecycle", () => {
         }),
       ).pipe(Effect.provide(layer));
     },
+  );
+
+  it.effect.each([
+    ["win32", true, false],
+    ["win32", false, true],
+    ["linux", true, false],
+    ["linux", false, true],
+  ] as const)(
+    "on %s with running in the background %s, closing the last window quits: %s",
+    ([platform, keepRunningInBackground, quits]) =>
+      Effect.gen(function* () {
+        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+        const settingsRead = yield* Deferred.make<void>();
+        const quitRequested = yield* Deferred.make<void>();
+        const layer = DesktopLifecycle.layer.pipe(
+          Layer.provideMerge(
+            layerElectronApp(
+              appListeners,
+              Deferred.succeed(quitRequested, undefined).pipe(Effect.asVoid),
+            ),
+          ),
+          Layer.provideMerge(layerElectronTheme),
+          Layer.provideMerge(layerElectronWindow()),
+          Layer.provideMerge(layerDesktopWindow()),
+          Layer.provideMerge(
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              platform,
+              isDevelopment: false,
+              appImagePath: Option.none(),
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          ),
+          Layer.provideMerge(DesktopShutdown.layer),
+          Layer.provideMerge(DesktopState.layer),
+          Layer.provideMerge(
+            layerAppSettings(
+              keepRunningInBackground,
+              Deferred.succeed(settingsRead, undefined).pipe(Effect.asVoid),
+            ),
+          ),
+        );
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+            yield* lifecycle.register;
+            appListeners.get("window-all-closed")?.();
+            if (quits) {
+              yield* Deferred.await(quitRequested);
+              return;
+            }
+            yield* Deferred.await(settingsRead);
+            yield* Effect.yieldNow;
+            assert.isFalse(yield* Deferred.isDone(quitRequested));
+          }),
+        ).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect("destroys windows before waiting for backend shutdown", () =>
@@ -207,6 +276,7 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(layerDesktopShutdown),
         Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(layerAppSettings()),
       );
 
       yield* Effect.scoped(
@@ -251,6 +321,7 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(DesktopShutdown.layer),
         Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(layerAppSettings()),
       );
 
       const options = yield* Effect.gen(function* () {
@@ -294,6 +365,7 @@ describe("DesktopLifecycle", () => {
         // Nothing marks this shutdown complete, so it stays pending.
         Layer.provideMerge(DesktopShutdown.layer),
         Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(layerAppSettings()),
       );
 
       yield* Effect.scoped(
@@ -346,6 +418,7 @@ describe("DesktopLifecycle", () => {
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(DesktopShutdown.layer),
         Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(layerAppSettings()),
       );
 
       yield* Effect.scoped(

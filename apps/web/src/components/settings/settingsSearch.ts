@@ -985,6 +985,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "keep-running-in-background",
+    title: msg("Keep running in the background"),
+    to: "/settings/general",
+    searchTerms: [msg("tray close window minimize background agents memory quit")],
+    desktopOnly: true,
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",

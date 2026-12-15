@@ -847,6 +847,33 @@ function AutoSettleDaysInput({
   );
 }
 
+function KeepRunningInBackgroundRow() {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const bridge = window.desktopBridge;
+  const [enabled, setEnabled] = useState(() => bridge?.getKeepRunningInBackground() ?? true);
+  // macOS keeps a closed app in the Dock already.
+  if (!bridge || isMacPlatform(navigator.platform)) return null;
+  return (
+    <SettingsRow
+      {...setting("keep-running-in-background")}
+      description={gt(
+        "Closing the window keeps agents running and frees the window's memory. Reopen or quit Ortres from the tray icon.",
+      )}
+      control={
+        <Switch
+          checked={enabled}
+          onCheckedChange={(checked) => {
+            setEnabled(checked);
+            void bridge.setKeepRunningInBackground(checked).catch(() => setEnabled(!checked));
+          }}
+          aria-label={gt("Keep running in the background")}
+        />
+      }
+    />
+  );
+}
+
 export function GeneralSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
@@ -1137,6 +1164,7 @@ export function GeneralSettingsPanel() {
             }
           />
         ) : null}
+        <KeepRunningInBackgroundRow />
       </SettingsSection>
 
       <SettingsSection id="display" title={gt("Display")}>
