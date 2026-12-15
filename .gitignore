@@ -57,3 +57,4 @@ node_modules/
 /E2EE_HANDOFF.md
 /docs/handoffs/
 /plan.md
+rust/target/
