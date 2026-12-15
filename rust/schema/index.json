@@ -1,0 +1,1222 @@
+[
+  {
+    "method": "agentProfiles.create",
+    "stream": false
+  },
+  {
+    "method": "agentProfiles.delete",
+    "stream": false
+  },
+  {
+    "method": "agentProfiles.setArchived",
+    "stream": false
+  },
+  {
+    "method": "agentProfiles.subscribe",
+    "stream": true
+  },
+  {
+    "method": "agentProfiles.update",
+    "stream": false
+  },
+  {
+    "method": "agentSessions.import",
+    "stream": false
+  },
+  {
+    "method": "agentSessions.scan",
+    "stream": false
+  },
+  {
+    "method": "assets.createUrl",
+    "stream": false
+  },
+  {
+    "method": "assets.persistChatAttachments",
+    "stream": false
+  },
+  {
+    "method": "attachments.createUploadUrl",
+    "stream": false
+  },
+  {
+    "method": "attachments.delete",
+    "stream": false
+  },
+  {
+    "method": "cloud.getRelayClientStatus",
+    "stream": false
+  },
+  {
+    "method": "cloud.installRelayClient",
+    "stream": true
+  },
+  {
+    "method": "device.action",
+    "stream": false
+  },
+  {
+    "method": "device.close",
+    "stream": false
+  },
+  {
+    "method": "device.configure",
+    "stream": false
+  },
+  {
+    "method": "device.detail",
+    "stream": false
+  },
+  {
+    "method": "device.easAccount",
+    "stream": false
+  },
+  {
+    "method": "device.list",
+    "stream": false
+  },
+  {
+    "method": "device.open",
+    "stream": false
+  },
+  {
+    "method": "device.shutdown",
+    "stream": false
+  },
+  {
+    "method": "device.simlockIdentity",
+    "stream": false
+  },
+  {
+    "method": "device.testHost",
+    "stream": false
+  },
+  {
+    "method": "filesystem.browse",
+    "stream": false
+  },
+  {
+    "method": "filesystem.getMetadata",
+    "stream": false
+  },
+  {
+    "method": "git.preparePullRequestThread",
+    "stream": false
+  },
+  {
+    "method": "git.resolvePullRequest",
+    "stream": false
+  },
+  {
+    "method": "git.runStackedAction",
+    "stream": true
+  },
+  {
+    "method": "guestShare.create",
+    "stream": false
+  },
+  {
+    "method": "issueTrackers.bindProject",
+    "stream": false
+  },
+  {
+    "method": "issueTrackers.connect",
+    "stream": false
+  },
+  {
+    "method": "issueTrackers.list",
+    "stream": false
+  },
+  {
+    "method": "issues.candidates",
+    "stream": false
+  },
+  {
+    "method": "issues.comment",
+    "stream": false
+  },
+  {
+    "method": "issues.comments",
+    "stream": false
+  },
+  {
+    "method": "issues.create",
+    "stream": false
+  },
+  {
+    "method": "issues.detail",
+    "stream": false
+  },
+  {
+    "method": "issues.linkedThreads",
+    "stream": false
+  },
+  {
+    "method": "issues.list",
+    "stream": false
+  },
+  {
+    "method": "issues.react",
+    "stream": false
+  },
+  {
+    "method": "issues.setState",
+    "stream": false
+  },
+  {
+    "method": "issues.templates",
+    "stream": false
+  },
+  {
+    "method": "issues.update",
+    "stream": false
+  },
+  {
+    "method": "localEngines.control",
+    "stream": false
+  },
+  {
+    "method": "localEngines.getLogs",
+    "stream": false
+  },
+  {
+    "method": "localEngines.list",
+    "stream": false
+  },
+  {
+    "method": "localEngines.manageModel",
+    "stream": false
+  },
+  {
+    "method": "localEngines.saveConfig",
+    "stream": false
+  },
+  {
+    "method": "localEngines.update",
+    "stream": false
+  },
+  {
+    "method": "marketplace.assign",
+    "stream": false
+  },
+  {
+    "method": "marketplace.configure",
+    "stream": false
+  },
+  {
+    "method": "marketplace.install",
+    "stream": false
+  },
+  {
+    "method": "marketplace.list",
+    "stream": false
+  },
+  {
+    "method": "marketplace.setEnabled",
+    "stream": false
+  },
+  {
+    "method": "marketplace.setTool",
+    "stream": false
+  },
+  {
+    "method": "marketplace.subscribe",
+    "stream": true
+  },
+  {
+    "method": "marketplace.test",
+    "stream": false
+  },
+  {
+    "method": "marketplace.uninstall",
+    "stream": false
+  },
+  {
+    "method": "marketplace.update",
+    "stream": false
+  },
+  {
+    "method": "mcpApps.callTool",
+    "stream": false
+  },
+  {
+    "method": "mcpApps.readResource",
+    "stream": false
+  },
+  {
+    "method": "mcpApps.toolInfo",
+    "stream": false
+  },
+  {
+    "method": "mcpApps.updateModelContext",
+    "stream": false
+  },
+  {
+    "method": "orchestration.dispatchCommand",
+    "stream": false
+  },
+  {
+    "method": "orchestration.forceStopThread",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getArchivedShellSnapshot",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getFullThreadDiff",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getNativeChildWork",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getOlderSettledThreads",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getThreadFamily",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getThreadLinkMetadata",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getThreadProjection",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getThreadTitles",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getTurnDiff",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getTurnItem",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getWorkflowScript",
+    "stream": false
+  },
+  {
+    "method": "orchestration.getWorktreeThreadIds",
+    "stream": false
+  },
+  {
+    "method": "orchestration.launchThread",
+    "stream": false
+  },
+  {
+    "method": "orchestration.searchThread",
+    "stream": false
+  },
+  {
+    "method": "orchestration.searchThreadStream",
+    "stream": true
+  },
+  {
+    "method": "orchestration.searchThreads",
+    "stream": false
+  },
+  {
+    "method": "orchestration.stopWorkflow",
+    "stream": false
+  },
+  {
+    "method": "orchestration.subscribeCommandOutput",
+    "stream": true
+  },
+  {
+    "method": "orchestration.subscribePromptSuggestion",
+    "stream": true
+  },
+  {
+    "method": "orchestration.subscribeShell",
+    "stream": true
+  },
+  {
+    "method": "orchestration.subscribeThread",
+    "stream": true
+  },
+  {
+    "method": "peerLinks.answerRequest",
+    "stream": false
+  },
+  {
+    "method": "peerLinks.link",
+    "stream": false
+  },
+  {
+    "method": "peerLinks.list",
+    "stream": false
+  },
+  {
+    "method": "peerLinks.names",
+    "stream": false
+  },
+  {
+    "method": "peerLinks.pairClient",
+    "stream": false
+  },
+  {
+    "method": "peerLinks.pairLink",
+    "stream": false
+  },
+  {
+    "method": "peerLinks.subscribeThread",
+    "stream": true
+  },
+  {
+    "method": "peerLinks.threadHistoryPage",
+    "stream": false
+  },
+  {
+    "method": "peerLinks.threadItem",
+    "stream": false
+  },
+  {
+    "method": "peerLinks.unlink",
+    "stream": false
+  },
+  {
+    "method": "preview.adjust",
+    "stream": false
+  },
+  {
+    "method": "preview.clearProfile",
+    "stream": false
+  },
+  {
+    "method": "preview.close",
+    "stream": false
+  },
+  {
+    "method": "preview.list",
+    "stream": false
+  },
+  {
+    "method": "preview.open",
+    "stream": false
+  },
+  {
+    "method": "preview.reportProfiles",
+    "stream": false
+  },
+  {
+    "method": "preview.reportStatus",
+    "stream": false
+  },
+  {
+    "method": "preview.resize",
+    "stream": false
+  },
+  {
+    "method": "preview.stopLocalServer",
+    "stream": false
+  },
+  {
+    "method": "projectClone.cancel",
+    "stream": false
+  },
+  {
+    "method": "projectClone.retry",
+    "stream": false
+  },
+  {
+    "method": "projectClone.start",
+    "stream": false
+  },
+  {
+    "method": "projects.createFromThread",
+    "stream": false
+  },
+  {
+    "method": "projects.createNew",
+    "stream": false
+  },
+  {
+    "method": "projects.ensureScratch",
+    "stream": false
+  },
+  {
+    "method": "projects.listEntries",
+    "stream": false
+  },
+  {
+    "method": "projects.listIgnoredFiles",
+    "stream": false
+  },
+  {
+    "method": "projects.mutate",
+    "stream": false
+  },
+  {
+    "method": "projects.readFile",
+    "stream": false
+  },
+  {
+    "method": "projects.searchContents",
+    "stream": false
+  },
+  {
+    "method": "projects.searchEntries",
+    "stream": false
+  },
+  {
+    "method": "projects.writeFile",
+    "stream": false
+  },
+  {
+    "method": "provider.auth.cancel",
+    "stream": false
+  },
+  {
+    "method": "provider.auth.complete",
+    "stream": false
+  },
+  {
+    "method": "provider.auth.logout",
+    "stream": false
+  },
+  {
+    "method": "provider.auth.removeMethod",
+    "stream": false
+  },
+  {
+    "method": "provider.auth.respond",
+    "stream": false
+  },
+  {
+    "method": "provider.auth.start",
+    "stream": false
+  },
+  {
+    "method": "provider.auth.subscribe",
+    "stream": true
+  },
+  {
+    "method": "provider.chatgpt.handoff.subscribe",
+    "stream": true
+  },
+  {
+    "method": "provider.chatgpt.import-profile",
+    "stream": false
+  },
+  {
+    "method": "provider.chatgpt.reconnect-profile",
+    "stream": false
+  },
+  {
+    "method": "provider.consumeResetCredit",
+    "stream": false
+  },
+  {
+    "method": "provider.install.cancel",
+    "stream": false
+  },
+  {
+    "method": "provider.install.remove",
+    "stream": false
+  },
+  {
+    "method": "provider.install.start",
+    "stream": false
+  },
+  {
+    "method": "provider.install.subscribe",
+    "stream": true
+  },
+  {
+    "method": "provider.mcpSignIn.complete",
+    "stream": false
+  },
+  {
+    "method": "provider.mcpSignIn.start",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.activity",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.changeBreakdown",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.checks",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.comment",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.detail",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.diffFileContents",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.filesViewed",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.filterOptions",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.generateReviewGuide",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.invalidate",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.labelCandidates",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.linkedThreads",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.list",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.listStats",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.preview",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.replyToThread",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.reportState",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.requestReviewers",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.reviewGuide",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.reviewerCandidates",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.routing",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.routingIdentity",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.runAction",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.setFilesViewed",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.setLabels",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.setReaction",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.setThreadResolution",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.stack",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.submitReview",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.subscribeLinkedThreadRefreshes",
+    "stream": true
+  },
+  {
+    "method": "pullRequests.subscribeRefreshes",
+    "stream": true
+  },
+  {
+    "method": "pullRequests.summary",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.threadComments",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.update",
+    "stream": false
+  },
+  {
+    "method": "pullRequests.updateComment",
+    "stream": false
+  },
+  {
+    "method": "review.getBranchCommits",
+    "stream": false
+  },
+  {
+    "method": "review.getDiffFileContents",
+    "stream": false
+  },
+  {
+    "method": "review.getDiffPreview",
+    "stream": false
+  },
+  {
+    "method": "scheduledTasks.delete",
+    "stream": false
+  },
+  {
+    "method": "scheduledTasks.getWebhookDelivery",
+    "stream": false
+  },
+  {
+    "method": "scheduledTasks.listWebhookDeliveries",
+    "stream": false
+  },
+  {
+    "method": "scheduledTasks.rotateWebhookToken",
+    "stream": false
+  },
+  {
+    "method": "scheduledTasks.runNow",
+    "stream": false
+  },
+  {
+    "method": "scheduledTasks.setEnabled",
+    "stream": false
+  },
+  {
+    "method": "scheduledTasks.subscribe",
+    "stream": true
+  },
+  {
+    "method": "scheduledTasks.upsert",
+    "stream": false
+  },
+  {
+    "method": "secrets.answerRequest",
+    "stream": false
+  },
+  {
+    "method": "server.acceptAcpRegistryUrlAuth",
+    "stream": false
+  },
+  {
+    "method": "server.checkInferenceModelImages",
+    "stream": false
+  },
+  {
+    "method": "server.checkSecretSource",
+    "stream": false
+  },
+  {
+    "method": "server.commitDesktopUpdate",
+    "stream": false
+  },
+  {
+    "method": "server.deleteAcpRegistrySession",
+    "stream": false
+  },
+  {
+    "method": "server.disableAcpRegistryProvider",
+    "stream": false
+  },
+  {
+    "method": "server.discoverHarnesses",
+    "stream": false
+  },
+  {
+    "method": "server.discoverInferenceServers",
+    "stream": false
+  },
+  {
+    "method": "server.discoverSourceControl",
+    "stream": false
+  },
+  {
+    "method": "server.getConfig",
+    "stream": false
+  },
+  {
+    "method": "server.getDatabaseStorage",
+    "stream": true
+  },
+  {
+    "method": "server.getHostResources",
+    "stream": false
+  },
+  {
+    "method": "server.getInferenceUsage",
+    "stream": false
+  },
+  {
+    "method": "server.getNpmRelease",
+    "stream": false
+  },
+  {
+    "method": "server.getProcessDiagnostics",
+    "stream": false
+  },
+  {
+    "method": "server.getProcessResourceHistory",
+    "stream": false
+  },
+  {
+    "method": "server.getResourceMonitorHistory",
+    "stream": false
+  },
+  {
+    "method": "server.getSettings",
+    "stream": false
+  },
+  {
+    "method": "server.getStorageCleanupReport",
+    "stream": true
+  },
+  {
+    "method": "server.getThreadInferenceRequest",
+    "stream": false
+  },
+  {
+    "method": "server.getThreadInferenceStop",
+    "stream": false
+  },
+  {
+    "method": "server.getUsageSummary",
+    "stream": false
+  },
+  {
+    "method": "server.importAcpRegistrySession",
+    "stream": false
+  },
+  {
+    "method": "server.installAgentSkill",
+    "stream": false
+  },
+  {
+    "method": "server.listAcpRegistryProviders",
+    "stream": false
+  },
+  {
+    "method": "server.listAcpRegistrySessions",
+    "stream": false
+  },
+  {
+    "method": "server.listAgentAssets",
+    "stream": false
+  },
+  {
+    "method": "server.listTextGeneratorModels",
+    "stream": false
+  },
+  {
+    "method": "server.logoutAcpRegistry",
+    "stream": false
+  },
+  {
+    "method": "server.prepareAcpRegistryAgent",
+    "stream": false
+  },
+  {
+    "method": "server.prepareTriage",
+    "stream": false
+  },
+  {
+    "method": "server.probe",
+    "stream": false
+  },
+  {
+    "method": "server.reclaimDatabaseSpace",
+    "stream": false
+  },
+  {
+    "method": "server.refreshInferenceServers",
+    "stream": false
+  },
+  {
+    "method": "server.refreshProviders",
+    "stream": false
+  },
+  {
+    "method": "server.refreshUsageRates",
+    "stream": false
+  },
+  {
+    "method": "server.removeAgentMcpServer",
+    "stream": false
+  },
+  {
+    "method": "server.removeAgentSkill",
+    "stream": false
+  },
+  {
+    "method": "server.removeKeybinding",
+    "stream": false
+  },
+  {
+    "method": "server.reportClientActivity",
+    "stream": false
+  },
+  {
+    "method": "server.retryResourceMonitor",
+    "stream": false
+  },
+  {
+    "method": "server.runStorageCleanup",
+    "stream": false
+  },
+  {
+    "method": "server.searchAcpRegistry",
+    "stream": false
+  },
+  {
+    "method": "server.setAcpRegistryProvider",
+    "stream": false
+  },
+  {
+    "method": "server.setAgentMcpServerEnabled",
+    "stream": false
+  },
+  {
+    "method": "server.signalProcess",
+    "stream": false
+  },
+  {
+    "method": "server.uninstallAcpRegistryManagedBinary",
+    "stream": false
+  },
+  {
+    "method": "server.updateAgentSkill",
+    "stream": false
+  },
+  {
+    "method": "server.updateProvider",
+    "stream": false
+  },
+  {
+    "method": "server.updateServer",
+    "stream": false
+  },
+  {
+    "method": "server.updateServerWithProgress",
+    "stream": true
+  },
+  {
+    "method": "server.updateSettings",
+    "stream": false
+  },
+  {
+    "method": "server.upsertKeybinding",
+    "stream": false
+  },
+  {
+    "method": "shell.openInEditor",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.appAccess",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.appRepositories",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.cloneRepository",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.lookupRepository",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.publishRepository",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.signInCancel",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.signInStart",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.signInWait",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.star",
+    "stream": false
+  },
+  {
+    "method": "sourceControl.starred",
+    "stream": false
+  },
+  {
+    "method": "subscribeAuthAccess",
+    "stream": true
+  },
+  {
+    "method": "subscribeDeviceState",
+    "stream": true
+  },
+  {
+    "method": "subscribeDiscoveredLocalServers",
+    "stream": true
+  },
+  {
+    "method": "subscribePreviewEvents",
+    "stream": true
+  },
+  {
+    "method": "subscribeProjectClones",
+    "stream": true
+  },
+  {
+    "method": "subscribeResourceMonitor",
+    "stream": true
+  },
+  {
+    "method": "subscribeServerConfig",
+    "stream": true
+  },
+  {
+    "method": "subscribeServerLifecycle",
+    "stream": true
+  },
+  {
+    "method": "subscribeTerminalMetadata",
+    "stream": true
+  },
+  {
+    "method": "subscribeVcsBranch",
+    "stream": true
+  },
+  {
+    "method": "subscribeVcsStatus",
+    "stream": true
+  },
+  {
+    "method": "subscribeWorktreeSetup",
+    "stream": true
+  },
+  {
+    "method": "tasks.addUpdate",
+    "stream": false
+  },
+  {
+    "method": "tasks.assign",
+    "stream": false
+  },
+  {
+    "method": "tasks.claim",
+    "stream": false
+  },
+  {
+    "method": "tasks.confirm",
+    "stream": false
+  },
+  {
+    "method": "tasks.create",
+    "stream": false
+  },
+  {
+    "method": "tasks.delete",
+    "stream": false
+  },
+  {
+    "method": "tasks.getDetail",
+    "stream": false
+  },
+  {
+    "method": "tasks.setStatus",
+    "stream": false
+  },
+  {
+    "method": "tasks.subscribe",
+    "stream": true
+  },
+  {
+    "method": "tasks.update",
+    "stream": false
+  },
+  {
+    "method": "teamWorkspace.claimRequest",
+    "stream": false
+  },
+  {
+    "method": "teamWorkspace.get",
+    "stream": false
+  },
+  {
+    "method": "teamWorkspace.moveTeam",
+    "stream": false
+  },
+  {
+    "method": "teamWorkspace.releaseRequest",
+    "stream": false
+  },
+  {
+    "method": "teamWorkspace.save",
+    "stream": false
+  },
+  {
+    "method": "terminal.attach",
+    "stream": true
+  },
+  {
+    "method": "terminal.clear",
+    "stream": false
+  },
+  {
+    "method": "terminal.close",
+    "stream": false
+  },
+  {
+    "method": "terminal.observe",
+    "stream": true
+  },
+  {
+    "method": "terminal.open",
+    "stream": false
+  },
+  {
+    "method": "terminal.resize",
+    "stream": false
+  },
+  {
+    "method": "terminal.write",
+    "stream": false
+  },
+  {
+    "method": "vcs.createRef",
+    "stream": false
+  },
+  {
+    "method": "vcs.createWorktree",
+    "stream": false
+  },
+  {
+    "method": "vcs.init",
+    "stream": false
+  },
+  {
+    "method": "vcs.listRefs",
+    "stream": false
+  },
+  {
+    "method": "vcs.pull",
+    "stream": false
+  },
+  {
+    "method": "vcs.refreshBranch",
+    "stream": false
+  },
+  {
+    "method": "vcs.refreshStatus",
+    "stream": false
+  },
+  {
+    "method": "vcs.removeWorktree",
+    "stream": false
+  },
+  {
+    "method": "vcs.switchRef",
+    "stream": false
+  },
+  {
+    "method": "workflows.answer",
+    "stream": false
+  },
+  {
+    "method": "workflows.cancel",
+    "stream": false
+  },
+  {
+    "method": "workflows.counts",
+    "stream": true
+  },
+  {
+    "method": "workflows.deleteDefinition",
+    "stream": false
+  },
+  {
+    "method": "workflows.get",
+    "stream": false
+  },
+  {
+    "method": "workflows.getDefinition",
+    "stream": false
+  },
+  {
+    "method": "workflows.resume",
+    "stream": false
+  },
+  {
+    "method": "workflows.saveDefinition",
+    "stream": false
+  },
+  {
+    "method": "workflows.subscribe",
+    "stream": true
+  },
+  {
+    "method": "workspace.addTaskFolderRepository",
+    "stream": false
+  },
+  {
+    "method": "workspace.approveLayoutCommands",
+    "stream": false
+  },
+  {
+    "method": "workspace.layoutCommands",
+    "stream": false
+  },
+  {
+    "method": "workspace.listFolders",
+    "stream": false
+  },
+  {
+    "method": "workspace.scanFolders",
+    "stream": false
+  },
+  {
+    "method": "workspace.taskFolder",
+    "stream": false
+  },
+  {
+    "method": "worktreeSetup.cancel",
+    "stream": false
+  }
+]
