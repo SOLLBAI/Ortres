@@ -58,13 +58,13 @@ if (process.argv.includes("--check")) {
     if (onDisk !== content) differing.push(relative(path));
   }
 
-  // A removed method left a stale file behind; that is drift too.
+  // A removed method left a stale file behind, and the set must match exactly; that is drift too.
   if (NodeFS.existsSync(rpcDirectory)) {
     for (const entry of NodeFS.readdirSync(rpcDirectory, {
       recursive: true,
       withFileTypes: true,
     })) {
-      if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+      if (!entry.isFile()) continue;
       const path = NodePath.join(entry.parentPath, entry.name);
       if (!files.has(path)) differing.push(relative(path));
     }
