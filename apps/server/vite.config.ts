@@ -15,6 +15,7 @@ import {
   isExternalCliDependency,
   shouldBundleCliDependency,
 } from "../../scripts/lib/cli-external-packages.ts";
+import { withOneByteSource } from "../../scripts/lib/one-byte-source.ts";
 
 export { shouldBundleCliDependency };
 
@@ -96,7 +97,7 @@ export default mergeConfig(
         },
       },
     },
-    pack: {
+    pack: withOneByteSource({
       plugins: [
         {
           // Every server module reads its version from this manifest import.
@@ -160,7 +161,7 @@ export default mergeConfig(
           repoEnv.ORTRES_CLERK_CLI_OAUTH_CLIENT_ID?.trim() ?? "",
         ),
       },
-    },
+    }),
     test: {
       // Parallel sqlite/git/worktree/orchestration tests introduce load-sensitive flakes.
       fileParallelism: false,

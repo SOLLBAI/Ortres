@@ -2,9 +2,10 @@ import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
 import { defaultInclude, defineConfig } from "vite-plus";
-import { Rolldown } from "vite-plus/pack";
+import { Rolldown, type PackUserConfig } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
+import { withOneByteSource } from "../../scripts/lib/one-byte-source.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 const repoEnv = loadRepoEnv();
@@ -87,97 +88,99 @@ export default defineConfig({
       },
     },
   },
-  pack: [
-    {
-      format: "cjs",
-      outDir: "dist-electron",
-      dts: false,
-      sourcemap: true,
-      outExtensions: () => ({ js: ".cjs" }),
-      define: publicConfigDefine,
-      outputOptions: { codeSplitting: false },
-      entry: ["src/main.ts"],
-      clean: true,
-      deps: {
-        alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
-        neverBundle: isMainProcessExternal,
-        onlyBundle: false,
+  pack: (
+    [
+      {
+        format: "cjs",
+        outDir: "dist-electron",
+        dts: false,
+        sourcemap: true,
+        outExtensions: () => ({ js: ".cjs" }),
+        define: publicConfigDefine,
+        outputOptions: { codeSplitting: false },
+        entry: ["src/main.ts"],
+        clean: true,
+        deps: {
+          alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
+          neverBundle: isMainProcessExternal,
+          onlyBundle: false,
+        },
+        ...(shouldLaunchElectronAfterPack ? { onSuccess: devElectronCommand } : {}),
       },
-      ...(shouldLaunchElectronAfterPack ? { onSuccess: devElectronCommand } : {}),
-    },
-    {
-      format: "cjs",
-      outDir: "dist-electron",
-      dts: false,
-      sourcemap: true,
-      outExtensions: () => ({ js: ".cjs" }),
-      define: publicConfigDefine,
-      entry: [
-        "src/backend/DesktopBackendRecoveryWorker.ts",
-        "src/electron/WindowsForegroundFocusWorker.ts",
-        "src/snapShot/GlobalShiftShortcutWorker.ts",
-        "src/snapShot/RegionSnapShotWorker.ts",
-        "src/snapShot/SnapShotAccessibilityWorker.ts",
-      ],
-      clean: false,
-      deps: {
-        alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
-        neverBundle: isMainProcessExternal,
-        onlyBundle: false,
+      {
+        format: "cjs",
+        outDir: "dist-electron",
+        dts: false,
+        sourcemap: true,
+        outExtensions: () => ({ js: ".cjs" }),
+        define: publicConfigDefine,
+        entry: [
+          "src/backend/DesktopBackendRecoveryWorker.ts",
+          "src/electron/WindowsForegroundFocusWorker.ts",
+          "src/snapShot/GlobalShiftShortcutWorker.ts",
+          "src/snapShot/RegionSnapShotWorker.ts",
+          "src/snapShot/SnapShotAccessibilityWorker.ts",
+        ],
+        clean: false,
+        deps: {
+          alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
+          neverBundle: isMainProcessExternal,
+          onlyBundle: false,
+        },
       },
-    },
-    {
-      // boot.cjs requires the other two at runtime, so all three stay separate files.
-      format: "cjs",
-      outDir: "dist-electron",
-      dts: false,
-      sourcemap: true,
-      outExtensions: () => ({ js: ".cjs" }),
-      entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
-      clean: false,
-      deps: {
-        neverBundle: (id) => id === "./main.cjs" || id === "./compileCache.cjs",
+      {
+        // boot.cjs requires the other two at runtime, so all three stay separate files.
+        format: "cjs",
+        outDir: "dist-electron",
+        dts: false,
+        sourcemap: true,
+        outExtensions: () => ({ js: ".cjs" }),
+        entry: ["src/boot.ts", "src/compileCache.ts", "src/serverCompileCache.ts"],
+        clean: false,
+        deps: {
+          neverBundle: (id) => id === "./main.cjs" || id === "./compileCache.cjs",
+        },
       },
-    },
-    {
-      format: "cjs",
-      outDir: "dist-electron",
-      dts: false,
-      sourcemap: true,
-      outExtensions: () => ({ js: ".cjs" }),
-      define: publicConfigDefine,
-      entry: ["src/preload.ts"],
-    },
-    {
-      format: "cjs",
-      outDir: "dist-electron",
-      dts: false,
-      sourcemap: true,
-      outExtensions: () => ({ js: ".cjs" }),
-      entry: ["src/preview-pick-preload.ts"],
-      plugins: [pageWorldFunction()],
-      deps: {
-        alwaysBundle: (id) => id === "@ortres/shared/keybindingMatching",
+      {
+        format: "cjs",
+        outDir: "dist-electron",
+        dts: false,
+        sourcemap: true,
+        outExtensions: () => ({ js: ".cjs" }),
+        define: publicConfigDefine,
+        entry: ["src/preload.ts"],
       },
-    },
-    {
-      format: "cjs",
-      outDir: "dist-electron",
-      dts: false,
-      sourcemap: true,
-      outExtensions: () => ({ js: ".cjs" }),
-      entry: ["src/preview-pip-preload.ts"],
-    },
-    {
-      // Sandboxed preloads must be self-contained, without shared runtime chunks.
-      format: "cjs",
-      outDir: "dist-electron",
-      dts: false,
-      sourcemap: true,
-      outExtensions: () => ({ js: ".cjs" }),
-      entry: ["src/mac-permission-preload.ts"],
-    },
-  ],
+      {
+        format: "cjs",
+        outDir: "dist-electron",
+        dts: false,
+        sourcemap: true,
+        outExtensions: () => ({ js: ".cjs" }),
+        entry: ["src/preview-pick-preload.ts"],
+        plugins: [pageWorldFunction()],
+        deps: {
+          alwaysBundle: (id) => id === "@ortres/shared/keybindingMatching",
+        },
+      },
+      {
+        format: "cjs",
+        outDir: "dist-electron",
+        dts: false,
+        sourcemap: true,
+        outExtensions: () => ({ js: ".cjs" }),
+        entry: ["src/preview-pip-preload.ts"],
+      },
+      {
+        // Sandboxed preloads must be self-contained, without shared runtime chunks.
+        format: "cjs",
+        outDir: "dist-electron",
+        dts: false,
+        sourcemap: true,
+        outExtensions: () => ({ js: ".cjs" }),
+        entry: ["src/mac-permission-preload.ts"],
+      },
+    ] satisfies ReadonlyArray<PackUserConfig>
+  ).map(withOneByteSource),
   test: {
     // The Windows lane runs workspace suites concurrently; filesystem-heavy
     // desktop integration tests can exceed Vitest's 5 second default there.
