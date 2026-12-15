@@ -15,12 +15,20 @@ export const SidecarConfig = Config.all({
   secret: Config.Redacted("ORTRES_SIDECAR_SECRET").pipe(Config.option),
 });
 
-/** The stdout line that tells ortresd which public listener to open. */
+/**
+ * The stdout line that tells ortresd which public listener to open, and the
+ * paths its file methods need to answer like this server (home for `~`, and
+ * the state folders whose files reads refuse).
+ */
 export const sidecarListenLine = (listen: {
   readonly host: string | null;
   readonly port: number;
   readonly privateNetworkOnly: boolean;
   readonly mtls: boolean;
+  readonly homeDir: string;
+  readonly stateDir: string;
+  readonly secretsDir: string;
+  readonly mtlsDir: string;
 }): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
 
 /** Marks a request forwarded by ortresd; clients cannot know its value. */

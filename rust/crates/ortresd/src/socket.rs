@@ -87,7 +87,7 @@ pub async fn handle(
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |client| pipe(client, upstream, mode))
+        .on_upgrade(move |client| pipe(client, upstream, mode, state.files.clone()))
 }
 
 fn has_query_param(query: &str, name: &str) -> bool {
@@ -102,7 +102,12 @@ enum Mode {
     Rpc { local: bool, split_frames: bool },
 }
 
-async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode) {
+async fn pipe(
+    mut client: WebSocket,
+    mut upstream: Upstream,
+    mode: Mode,
+    files: Arc<ortres_fs::metadata::MetadataHost>,
+) {
     let mut local = None;
     let mut split_frames = false;
     if let Mode::Rpc {
@@ -118,7 +123,10 @@ async fn pipe(mut client: WebSocket, mut upstream: Upstream, mode: Mode) {
         };
         split_frames = split;
         if answer_locally {
-            local = Some(Session::new(Arc::new(methods::router(scopes)), Vec::new()));
+            local = Some(Session::new(
+                Arc::new(methods::router(scopes, files)),
+                Vec::new(),
+            ));
         }
     }
     // Local replies wait while Node is mid-way through a split frame.

@@ -2,11 +2,16 @@
 
 use crate::list_entries;
 use futures::FutureExt;
+use ortres_fs::metadata::{EntryMetadata, MetadataHost, get_metadata};
 use ortres_protocol::{Failure, RequestId, Router, Session};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
 const LIST_ENTRIES: &str = "projects.listEntries";
+const GET_METADATA: &str = "filesystem.getMetadata";
+/// `FILESYSTEM_PATH_MAX_LENGTH` and `FILESYSTEM_METADATA_BATCH_LIMIT` in packages/contracts/src/filesystem.ts.
+const PATH_MAX_LENGTH: usize = 512;
+const METADATA_BATCH_LIMIT: usize = 64;
 
 /// Whether this client message is handled here. A request is taken only when
 /// its payload is one Rust answers exactly like Node; anything unusual,
@@ -14,9 +19,13 @@ const LIST_ENTRIES: &str = "projects.listEntries";
 pub fn is_local(message: &Value, session: &Session) -> bool {
     match message.get("_tag").and_then(Value::as_str) {
         Some("Request") => {
+            let payload = message.get("payload");
             message.get("isNotification") != Some(&Value::Bool(true))
-                && message.get("tag").and_then(Value::as_str) == Some(LIST_ENTRIES)
-                && message.get("payload").is_some_and(is_ported_list_entries)
+                && match message.get("tag").and_then(Value::as_str) {
+                    Some(LIST_ENTRIES) => payload.is_some_and(is_ported_list_entries),
+                    Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
+                    _ => false,
+                }
         }
         Some("Ack" | "Interrupt") => message
             .get("requestId")
@@ -26,6 +35,13 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
     }
 }
 
+/// A string `TrimmedNonEmptyString` would keep as is. Rust and JavaScript trim
+/// different characters, so any edge whitespace by either rule goes to Node.
+fn is_untrimmed(text: &str) -> bool {
+    let edge = |c: char| c.is_whitespace() || c == '\u{feff}';
+    !text.starts_with(edge) && !text.ends_with(edge)
+}
+
 /// The file-tree form (`directoryPath` given). Without it Node answers from
 /// its fuzzy search index, which is not ported.
 fn is_ported_list_entries(payload: &Value) -> bool {
@@ -33,33 +49,94 @@ fn is_ported_list_entries(payload: &Value) -> bool {
         payload
             .get(key)
             .and_then(Value::as_str)
-            .is_some_and(|text| text.trim() == text && (allow_empty || !text.is_empty()))
+            .is_some_and(|text| is_untrimmed(text) && (allow_empty || !text.is_empty()))
     };
     trimmed("cwd", false) && trimmed("directoryPath", true)
 }
 
-/// Methods for one connection, authorized with that session's scopes.
-pub fn router(scopes: Vec<String>) -> Router {
-    let scopes = Arc::new(scopes);
-    Router::new().unary(LIST_ENTRIES, move |payload, _| {
-        let scopes = scopes.clone();
-        async move {
-            require_scope(&scopes, "filesystem:read")?;
-            let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-            let directory_path = payload["directoryPath"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
-            match tokio::task::spawn_blocking(move || list_entries::list(&cwd, &directory_path))
-                .await
-            {
-                Ok(Ok(value)) => Ok(value),
-                Ok(Err(error)) => Err(Failure::Fail(error)),
-                Err(join) => Err(Failure::Die(json!(join.to_string()))),
+/// `FilesystemGetMetadataInput`; anything it would reject or rewrite goes to Node.
+fn is_valid_get_metadata(payload: &Value) -> bool {
+    payload
+        .get("paths")
+        .and_then(Value::as_array)
+        .is_some_and(|paths| {
+            (1..=METADATA_BATCH_LIMIT).contains(&paths.len())
+                && paths.iter().all(|path| {
+                    path.as_str().is_some_and(|text| {
+                        !text.is_empty()
+                            && is_untrimmed(text)
+                            // JavaScript counts string length in UTF-16 units.
+                            && text.encode_utf16().count() <= PATH_MAX_LENGTH
+                    })
+                })
+        })
+}
+
+fn metadata_json(entry: Option<EntryMetadata>) -> Value {
+    match entry {
+        None => Value::Null,
+        Some(EntryMetadata::Directory) => json!({ "kind": "directory" }),
+        Some(EntryMetadata::Other) => json!({ "kind": "other" }),
+        Some(EntryMetadata::File {
+            byte_length,
+            mime_type,
+        }) => {
+            let mut value = json!({ "kind": "file", "byteLength": byte_length });
+            if let Some(mime_type) = mime_type {
+                value["mimeType"] = json!(mime_type);
             }
+            value
         }
-        .boxed()
-    })
+    }
+}
+
+/// Methods for one connection, authorized with that session's scopes.
+pub fn router(scopes: Vec<String>, files: Arc<MetadataHost>) -> Router {
+    let scopes = Arc::new(scopes);
+    let metadata_scopes = scopes.clone();
+    Router::new()
+        .unary(GET_METADATA, move |payload, _| {
+            let scopes = metadata_scopes.clone();
+            let files = files.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let paths: Vec<String> = payload["paths"]
+                    .as_array()
+                    .map(|paths| {
+                        paths
+                            .iter()
+                            .filter_map(|path| path.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                match tokio::task::spawn_blocking(move || get_metadata(&paths, &files)).await {
+                    Ok(entries) => Ok(json!({
+                        "entries": entries.into_iter().map(metadata_json).collect::<Vec<_>>()
+                    })),
+                    Err(join) => Err(Failure::Die(json!(join.to_string()))),
+                }
+            }
+            .boxed()
+        })
+        .unary(LIST_ENTRIES, move |payload, _| {
+            let scopes = scopes.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+                let directory_path = payload["directoryPath"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                match tokio::task::spawn_blocking(move || list_entries::list(&cwd, &directory_path))
+                    .await
+                {
+                    Ok(Ok(value)) => Ok(value),
+                    Ok(Err(error)) => Err(Failure::Fail(error)),
+                    Err(join) => Err(Failure::Die(json!(join.to_string()))),
+                }
+            }
+            .boxed()
+        })
 }
 
 /// `rpcAuthorizationError` in apps/server/src/auth/RpcAuthorization.ts.
@@ -118,5 +195,54 @@ mod tests {
             &json!({ "_tag": "Ack", "requestId": "1" }),
             &session
         ));
+    }
+
+    #[test]
+    fn takes_only_valid_metadata_batches() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": GET_METADATA, "payload": payload, "headers": [] });
+        let long = "a".repeat(PATH_MAX_LENGTH);
+        let too_long = "\u{00e9}".repeat(PATH_MAX_LENGTH + 1);
+        assert!(is_local(
+            &request(json!({ "paths": ["/a", long] })),
+            &session
+        ));
+        assert!(!is_local(&request(json!({ "paths": [] })), &session));
+        assert!(!is_local(&request(json!({ "paths": [""] })), &session));
+        assert!(!is_local(&request(json!({ "paths": [" /a"] })), &session));
+        assert!(!is_local(
+            &request(json!({ "paths": ["/a\u{feff}"] })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "paths": [too_long] })),
+            &session
+        ));
+        assert!(!is_local(&request(json!({ "paths": [1] })), &session));
+        let batch: Vec<String> = (0..=METADATA_BATCH_LIMIT)
+            .map(|i| format!("/{i}"))
+            .collect();
+        assert!(!is_local(&request(json!({ "paths": batch })), &session));
+    }
+
+    #[test]
+    fn encodes_metadata_like_node() {
+        assert_eq!(
+            metadata_json(Some(EntryMetadata::File {
+                byte_length: 3,
+                mime_type: Some("image/png")
+            }))
+            .to_string(),
+            r#"{"kind":"file","byteLength":3,"mimeType":"image/png"}"#
+        );
+        assert_eq!(
+            metadata_json(Some(EntryMetadata::File {
+                byte_length: 0,
+                mime_type: None
+            }))
+            .to_string(),
+            r#"{"kind":"file","byteLength":0}"#
+        );
+        assert_eq!(metadata_json(None), Value::Null);
     }
 }

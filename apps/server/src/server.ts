@@ -424,6 +424,10 @@ const layerHttpServer = Layer.unwrap(
           port: config.port,
           privateNetworkOnly: config.privateNetworkOnly === true,
           mtls: mtlsResolved !== undefined,
+          homeDir: yield* HostProcess.HomeDirectory,
+          stateDir: config.stateDir,
+          secretsDir: config.secretsDir,
+          mtlsDir: config.mtlsDir,
         }),
       );
     }

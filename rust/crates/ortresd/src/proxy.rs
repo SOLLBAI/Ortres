@@ -18,6 +18,7 @@ pub struct AppState {
     pub upstream_port: u16,
     pub secret: String,
     pub http: reqwest::Client,
+    pub files: Arc<ortres_fs::metadata::MetadataHost>,
 }
 
 pub async fn handle(
