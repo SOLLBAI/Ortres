@@ -976,6 +976,10 @@
     "stream": false
   },
   {
+    "method": "sourceControl.signOut",
+    "stream": false
+  },
+  {
     "method": "sourceControl.star",
     "stream": false
   },

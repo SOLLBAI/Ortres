@@ -855,6 +855,7 @@ export const WS_METHODS = {
   sourceControlSignInStart: "sourceControl.signInStart",
   sourceControlSignInWait: "sourceControl.signInWait",
   sourceControlSignInCancel: "sourceControl.signInCancel",
+  sourceControlSignOut: "sourceControl.signOut",
   sourceControlAppAccess: "sourceControl.appAccess",
   sourceControlAppRepositories: "sourceControl.appRepositories",
   sourceControlStarred: "sourceControl.starred",
@@ -1862,6 +1863,13 @@ const WsSourceControlSignInWaitRpc = Rpc.make(WS_METHODS.sourceControlSignInWait
 
 // Ends the sign-in `signInStart` began, so approving the code afterwards signs nothing in.
 const WsSourceControlSignInCancelRpc = Rpc.make(WS_METHODS.sourceControlSignInCancel, {
+  payload: SourceControlSignInInput,
+  success: Schema.Void,
+  error: Schema.Union([SourceControlSignInError, EnvironmentAuthorizationError]),
+});
+
+// Drops the server's saved sign-in for the host, leaving any saved token untouched.
+const WsSourceControlSignOutRpc = Rpc.make(WS_METHODS.sourceControlSignOut, {
   payload: SourceControlSignInInput,
   success: Schema.Void,
   error: Schema.Union([SourceControlSignInError, EnvironmentAuthorizationError]),
@@ -3080,6 +3088,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSourceControlSignInStartRpc,
   WsSourceControlSignInWaitRpc,
   WsSourceControlSignInCancelRpc,
+  WsSourceControlSignOutRpc,
   WsSourceControlAppAccessRpc,
   WsSourceControlAppRepositoriesRpc,
   WsSourceControlStarredRpc,

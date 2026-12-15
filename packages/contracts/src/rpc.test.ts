@@ -3,6 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
+import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
@@ -68,6 +69,18 @@ describe("WebSocket RPC contracts", () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it("signs out of a source-control host behind the settings-write scope", () => {
+    const signOut = WsRpcGroup.requests.get(WS_METHODS.sourceControlSignOut);
+    if (signOut === undefined) throw new Error("sourceControl.signOut is not registered");
+    const decode = Schema.decodeUnknownExit(signOut.payloadSchema);
+
+    expect(Exit.isSuccess(decode({ provider: "github", host: "github.com" }))).toBe(true);
+    expect(Exit.isFailure(decode({ provider: "github" }))).toBe(true);
+    expect(clientRpcRequiredScopes(WS_METHODS.sourceControlSignOut, undefined)).toEqual([
+      "settings:write",
+    ]);
   });
 
   it("lets the server pick a new worktree's folder", () => {
