@@ -61,6 +61,15 @@ fn leaves_an_unknown_placeholder_as_is() {
 }
 
 #[test]
+fn fills_placeholders_after_an_unclosed_brace() {
+    let empty = Catalog::empty();
+    assert_eq!(
+        translate(&empty, "a { b {name}", None, &[("name", "x")]),
+        "a { b x"
+    );
+}
+
+#[test]
 fn rejects_a_non_object_catalog() -> TestResult {
     let path = std::env::temp_dir().join(format!("ortres-i18n-{}.json", std::process::id()));
     std::fs::write(&path, "[]")?;

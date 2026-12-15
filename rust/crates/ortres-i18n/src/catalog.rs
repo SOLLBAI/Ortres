@@ -6,9 +6,9 @@ use crate::message_key;
 #[derive(Debug, thiserror::Error)]
 pub enum CatalogError {
     #[error("could not read catalog: {0}")]
-    Io(std::io::Error),
+    Io(#[from] std::io::Error),
     #[error("could not parse catalog: {0}")]
-    Json(serde_json::Error),
+    Json(#[from] serde_json::Error),
     #[error("catalog is not a JSON object")]
     NotAnObject,
 }
@@ -20,8 +20,8 @@ pub struct Catalog {
 
 impl Catalog {
     pub fn load(path: &Path) -> Result<Catalog, CatalogError> {
-        let text = std::fs::read_to_string(path).map_err(CatalogError::Io)?;
-        let value: serde_json::Value = serde_json::from_str(&text).map_err(CatalogError::Json)?;
+        let text = std::fs::read_to_string(path)?;
+        let value: serde_json::Value = serde_json::from_str(&text)?;
         let object = value.as_object().ok_or(CatalogError::NotAnObject)?;
         let mut entries = HashMap::new();
         for (key, value) in object {
@@ -92,7 +92,8 @@ fn fill_placeholders(template: &str, vars: &[(&str, &str)]) -> String {
         }
 
         if depth != 0 {
-            break;
+            index += 1;
+            continue;
         }
 
         let closing = cursor - 1;
