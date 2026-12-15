@@ -18,7 +18,7 @@ export type SourceControlSignInState =
   | { readonly status: "waiting"; readonly prompt: SourceControlSignInPrompt }
   | { readonly status: "failed"; readonly message: string };
 
-export function sourceControlSignInFailureMessage(cause: Cause.Cause<unknown>): string {
+function sourceControlSignInFailureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 }
@@ -85,7 +85,7 @@ export function SourceControlDeviceCode({ code }: { readonly code: string }) {
       {Array.from(code, (char, index) =>
         char === "-" ? (
           <span key={index} aria-hidden className="px-0.5 text-muted-foreground">
-            –
+            â€“
           </span>
         ) : (
           <span

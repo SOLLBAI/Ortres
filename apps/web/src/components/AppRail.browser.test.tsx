@@ -107,9 +107,7 @@ describe("Issues rail button", () => {
     await page.viewport(1280, 800);
     await using screen = await render(<AppRail />, { router: "/marketplace" });
 
-    await expect
-      .element(screen.getByRole("button", { name: "Issues" }))
-      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Issues" })).not.toBeInTheDocument();
   });
 
   it("opens the issues page when the environment supports it", async () => {
