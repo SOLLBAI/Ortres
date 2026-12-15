@@ -15,6 +15,9 @@ const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
+const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
+/// `ProjectListIgnoredFilesInput.query` in packages/contracts/src/project.ts.
+const IGNORED_QUERY_MAX_LENGTH: usize = 256;
 /// The defect a local method fails with to hand its request back to Node.
 const DEFER_TAG: &str = "OrtresdDefer";
 /// `FILESYSTEM_PATH_MAX_LENGTH` and `FILESYSTEM_METADATA_BATCH_LIMIT` in packages/contracts/src/filesystem.ts.
@@ -33,6 +36,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(LIST_ENTRIES) => payload.is_some_and(is_ported_list_entries),
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
+                    Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
                     Some(PEER_LINK_NAMES) => payload.is_some_and(Value::is_object),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
@@ -88,6 +92,20 @@ fn is_valid_get_metadata(payload: &Value) -> bool {
         })
 }
 
+/// `ProjectListIgnoredFilesInput`; anything it would reject or rewrite goes to Node.
+fn is_valid_list_ignored_files(payload: &Value) -> bool {
+    let cwd = payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .is_some_and(|cwd| !cwd.is_empty() && is_untrimmed(cwd));
+    let query = payload.get("query").is_none_or(|query| {
+        query.as_str().is_some_and(|query| {
+            is_untrimmed(query) && query.encode_utf16().count() <= IGNORED_QUERY_MAX_LENGTH
+        })
+    });
+    cwd && query
+}
+
 /// `ProjectReadFileInput`; anything it would reject or rewrite goes to Node.
 fn is_valid_read_file(payload: &Value) -> bool {
     let cwd = payload
@@ -130,7 +148,7 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
 pub fn may_hand_back(tag: &str) -> bool {
     matches!(
         tag,
-        READ_FILE | GET_THREAD_INFERENCE_REQUEST | PEER_LINK_NAMES
+        READ_FILE | GET_THREAD_INFERENCE_REQUEST | PEER_LINK_NAMES | LIST_IGNORED_FILES
     )
 }
 
@@ -176,8 +194,15 @@ fn metadata_json(entry: Option<EntryMetadata>) -> Value {
 }
 
 /// Methods for one connection, authorized with that session's scopes.
-pub fn router(scopes: Vec<String>, files: Arc<MetadataHost>, db: Arc<Store>) -> Router {
+pub fn router(
+    scopes: Vec<String>,
+    files: Arc<MetadataHost>,
+    db: Arc<Store>,
+    git: Arc<Option<String>>,
+) -> Router {
     let scopes = Arc::new(scopes);
+    let ignored_scopes = scopes.clone();
+    let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
@@ -185,6 +210,47 @@ pub fn router(scopes: Vec<String>, files: Arc<MetadataHost>, db: Arc<Store>) -> 
     let read_scopes = scopes.clone();
     let read_files = files.clone();
     Router::new()
+        .unary(LIST_IGNORED_FILES, move |payload, _| {
+            let scopes = ignored_scopes.clone();
+            let files = ignored_files.clone();
+            let git = git.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let Some(git) = git.as_deref() else {
+                    return Err(hand_back());
+                };
+                let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+                let query = payload["query"].as_str().unwrap_or_default().to_string();
+                let root = tokio::task::spawn_blocking(move || {
+                    ortres_fs::ignored::workspace_root(&cwd, &files.home)
+                })
+                .await
+                .ok()
+                .flatten()
+                .ok_or_else(hand_back)?;
+                let stdout = match crate::git::run(
+                    git,
+                    ortres_fs::ignored::GIT_ARGS,
+                    &root,
+                    std::time::Duration::from_secs(10),
+                    4 * 1024 * 1024,
+                )
+                .await
+                {
+                    crate::git::GitRun::Output(stdout) => stdout,
+                    crate::git::GitRun::Failed => return Ok(ortres_fs::ignored::empty()),
+                    crate::git::GitRun::Defer => return Err(hand_back()),
+                };
+                tokio::task::spawn_blocking(move || {
+                    ortres_fs::ignored::select(&stdout, &query, &root)
+                })
+                .await
+                .ok()
+                .flatten()
+                .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
         .unary(PEER_LINK_NAMES, move |_, _| {
             let scopes = peer_scopes.clone();
             let db = peer_db.clone();

@@ -64,6 +64,7 @@ import * as IssueTrackerBindings from "./persistence/IssueTrackerBindings.ts";
 import * as IssueTrackerRegistry from "./issue/IssueTrackerRegistry.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { BUILD_MIGRATION_HEAD } from "./persistence/databaseMigrationHead.ts";
+import { resolveSpawnCommand } from "@ortres/shared/shell";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -431,6 +432,9 @@ const layerHttpServer = Layer.unwrap(
           mtlsDir: config.mtlsDir,
           dbPath: config.dbPath,
           migrationHead: BUILD_MIGRATION_HEAD,
+          gitCommand: yield* resolveSpawnCommand("git", []).pipe(
+            Effect.map((git) => (git.shell ? null : git.command)),
+          ),
         }),
       );
     }

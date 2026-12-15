@@ -94,6 +94,7 @@ pub async fn handle(
                 mode,
                 state.files.clone(),
                 state.db.clone(),
+                state.git.clone(),
             )
         })
 }
@@ -116,6 +117,7 @@ async fn pipe(
     mode: Mode,
     files: Arc<ortres_fs::metadata::MetadataHost>,
     db: Arc<crate::db::Store>,
+    git: Arc<Option<String>>,
 ) {
     let mut local = None;
     let mut split_frames = false;
@@ -133,7 +135,7 @@ async fn pipe(
         split_frames = split;
         if answer_locally {
             local = Some(Session::new(
-                Arc::new(methods::router(scopes, files, db)),
+                Arc::new(methods::router(scopes, files, db, git)),
                 Vec::new(),
             ));
         }
