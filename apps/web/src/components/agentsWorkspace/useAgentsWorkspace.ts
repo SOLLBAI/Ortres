@@ -688,7 +688,6 @@ export function useAgentsWorkspace(input: {
       cancelled = true;
     };
   }, []);
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("chat");
   const [connectMode, setConnectMode] = useState(false);
   const [showDependenciesOnly, setShowDependenciesOnly] = useState(false);
   const saveSchedulerRef = useRef<WorkspaceSaveScheduler | null>(null);
@@ -2946,11 +2945,9 @@ export function useAgentsWorkspace(input: {
     selectedIds: selectedAgentIds,
     activeAgent,
     activeAgentId: resolvedActiveAgentId,
-    inspectorTab,
     connectMode,
     showDependenciesOnly,
     active,
-    setInspectorTab,
     setConnectMode,
     setShowDependenciesOnly,
     setState,

@@ -196,10 +196,7 @@ export function LegacyWorkflowDesigner({ scope }: { scope: AgentsWorkspaceState 
           }}
           onDeleteEdge={locked ? () => {} : workspace.removeEdge}
           onMoveAgent={(id, x, y) => workspace.updateAgent(id, { x, y })}
-          onOpenAgent={(id) => {
-            workspace.selectOnly(id);
-            workspace.setInspectorTab("chat");
-          }}
+          onOpenAgent={(id) => workspace.selectOnly(id)}
           onSelect={workspace.toggleSelected}
           onSetViewport={workspace.setViewport}
           onToggleGroup={(id) => {

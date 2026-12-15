@@ -3376,11 +3376,19 @@
   "f1662e2105f1224e": "Sauvegarde",
   "a2157cfd67b31eed": "Votre canevas d'agent est vide",
   "34197903f3a21aa6": "Créez un agent ou partez d'un modèle pour constituer votre équipe.",
-  "90a6ffddd9b606e2": "Fournisseur par défaut",
-  "bb43ac92ca9fb017": "Instructions",
+  "44b4f6851b3df3c2": "Discarder vos modifications de {name} ?",
+  "0573e43ca0659987": "Détails de l'agent",
   "499f37587cce8356": "Changer d'avatar",
   "0e1ce805aac537b7": "Supprimer un agent",
   "0151167a3fc8fcbe": "Travail sur : {task}",
+  "b758cbe2d25d89bc": "Fermer les détails de l'agent",
+  "f11d8c9f4a9ee220": "Avatar",
+  "d342cd6c2cf5c5be": "Vous avez des modifications non enregistrées.",
+  "90a6ffddd9b606e2": "Fournisseur par défaut",
+  "bb43ac92ca9fb017": "Instructions",
+  "088d0c4036ea957d": "Ce que cet agent doit faire et sa spécialité.",
+  "4eaaa9d06edf9008": "Le travail assigné à cet agent et son avancement.",
+  "49f424ea88640249": "Qui il est, quelle IA l'exécute et ce qu'il peut utiliser.",
   "5a5f573907af3e65": "Instructions système",
   "0ccc2d3c0fb9012f": "Spécialisation",
   "f41ea186c275b56e": "À propos",
@@ -3420,9 +3428,6 @@
   "e7e9e1e6b983fed5": "Parent",
   "19447257d6a54a59": "Agent racine",
   "14d59df12a272e5b": "Agent parent",
-  "4fd20e80da5be13c": "Sélectionnez un mandataire",
-  "f163d6727f51c9ac": "Ouvrez un agent pour voir ses tâches et modifier ses instructions et paramètres.",
-  "f11d8c9f4a9ee220": "Avatar",
   "32dd81e11594cb17": "Aucune tâche pour l'instant.",
   "61bd38c1b2c41da9": "Chargement des compétences installées et des serveurs MCP…",
   "080652f8ea7bc1aa": "Créez votre mandataire",
@@ -3495,6 +3500,8 @@
   "2ca561694eb0463f": "Pause",
   "da49b8271b9dffa0": "Supprimer",
   "d3d0e22dd840266f": "Discussion d'équipe",
+  "4e9d4e74262994f1": "Fermer l'aperçu",
+  "f408cbfd558ad52b": "Supprimez d'abord cet agent de son équipe",
   "a4d968405b15969c": "Connecter les agents",
   "b3049650e3d1a825": "Ajuster le flux de travail",
   "419719298a7acaea": "Zoom arrière",
@@ -3880,9 +3887,6 @@
   "8e82e48058134707": "L'équipe travaille. Arrêtez-le avant de supprimer des membres.",
   "2009297b4b03de6f": "Cet agent ne fait pas partie de l'équipe.",
   "27c6c33d6d1cc249": "Supprimer {name} de l'équipe ?\n{name} quitte cette équipe mais n'est pas supprimé ; il devient un agent autonome.\nSes liens de workflow (entrants et sortants) sont supprimés, et chaque branche qui le suit dans le workflow est également supprimée.\nLes agents en aval peuvent se retrouver sans chemin de retour dans le workflow de l'équipe (orphelins).",
-  "377ecb3179ed953b": "Retour à l'aperçu",
-  "4e9d4e74262994f1": "Fermer l'aperçu",
-  "f408cbfd558ad52b": "Supprimez d'abord cet agent de son équipe",
   "4dcf4f5e9c3eaa8f": "Changer l'avatar de l'équipe",
   "08c819446ea44b9c": "Renommer l'équipe",
   "f523f56ec86001f7": "Une équipe coordonnée d'agents.",
@@ -3894,12 +3898,11 @@
   "6e1cf7870eb5af9c": "En pause",
   "5fccf059ae8ad20b": "Créer un gestionnaire",
   "f99d91940c73793e": "Supprimer de l'équipe",
-  "480288ed0df49014": "Détails de l'agent",
   "40f51b1b375c1c1a": "Présentation de l'équipe",
   "6bbb0a97194e6d10": "Détails de l'agent",
   "8e1f7214365fde6f": "Cette équipe a été supprimée. Annulez pour le restaurer.",
   "f15ca1e0edf624e9": "A besoin de votre décision",
-  "9eb0352439991578": "Membres et réglages",
+  "ce4c0cd9b148f900": "Détails et réglages",
   "76dc0a33820e4b20": "Ajouter un agent",
   "c056a98308813c88": "Tâche actuelle",
   "51f5a1cdb8df297e": "Délégation",
@@ -4110,7 +4113,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"],
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4122,7 +4128,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quiconque l’exécute obtient cet accès"],
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ],
       "i": 2,
       "t": "span"
     }

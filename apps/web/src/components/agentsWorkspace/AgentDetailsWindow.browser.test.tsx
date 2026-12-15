@@ -1,14 +1,14 @@
-import { ROLE_COLORS } from "./types";
 import type { MarketplaceItem } from "@ortres/contracts";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { AgentInspector } from "./AgentInspector";
+import { AgentDetailsWindow } from "./AgentDetailsWindow";
+import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { createAgent } from "./workspaceData";
 
-// The panel is 340px; the marketplace contract is large, so fixtures carry only what is read.
 const LONG_MODEL = "tokenrouter/deepseek/deepseek-v4.1-flash-reasoning-experimental";
 const PROVIDER_OPTIONS = [
   {
@@ -55,7 +55,6 @@ const MARKETPLACE_ITEMS: ReadonlyArray<MarketplaceItem> = [
     id: "skill-deep-research",
     name: "Deep Research",
     category: "skill",
-    // `installed` items only count when an installation is on them.
     installation: {
       itemId: "skill-deep-research",
       version: null,
@@ -82,12 +81,39 @@ const MARKETPLACE_ITEMS: ReadonlyArray<MarketplaceItem> = [
   }),
 ];
 
-function inspector(
+function window_(
   overrides: Partial<Parameters<typeof createAgent>[0]> = {},
-  onUpdate = () => {},
+  onUpdate = vi.fn(),
   tab: "context" | "tasks" | "settings" = "settings",
+  onClose = vi.fn(),
   parentOptions?: ReadonlyArray<{ id: string; name: string }>,
 ) {
+  return (
+    <WindowHarness
+      overrides={overrides}
+      onUpdate={onUpdate}
+      tab={tab}
+      onClose={onClose}
+      parentOptions={parentOptions}
+    />
+  );
+}
+
+/** The page owns the active tab, so the harness keeps it across rail clicks. */
+function WindowHarness({
+  overrides,
+  onUpdate,
+  tab,
+  onClose,
+  parentOptions,
+}: {
+  overrides: Partial<Parameters<typeof createAgent>[0]>;
+  onUpdate: (patch: Partial<WorkspaceAgent>) => void;
+  tab: "context" | "tasks" | "settings";
+  onClose: () => void;
+  parentOptions?: ReadonlyArray<{ id: string; name: string }> | undefined;
+}) {
+  const [activeTab, setActiveTab] = useState(tab);
   const agent = createAgent({
     name: "Kilo Code 4",
     role: "Builder",
@@ -97,15 +123,17 @@ function inspector(
     ...overrides,
   });
   return (
-    <AgentInspector
+    <AgentDetailsWindow
+      open
       agent={agent}
-      tab={tab}
+      tab={activeTab}
       providerOptions={[...PROVIDER_OPTIONS]}
       marketplaceItems={[...MARKETPLACE_ITEMS]}
       tasks={[]}
       onDelete={() => {}}
-      onTabChange={() => {}}
+      onTabChange={(next) => setActiveTab(next as typeof activeTab)}
       onUpdate={onUpdate}
+      onClose={onClose}
       parentOptions={parentOptions}
     />
   );
@@ -116,27 +144,92 @@ async function openGroup(title: "Tools and skills" | "Advanced") {
   await userEvent.click(page.getByText(title, { exact: true }));
 }
 
-it("keeps every settings field inside the panel, with a long model id", async () => {
-  await using _screen = await render(inspector());
-  const scroller = document.querySelector('[data-slot="agent-inspector-scroll"]')!;
-  // A template-less grid lets the widest child push the column past the panel.
-  expect(scroller.scrollWidth).toBeLessThanOrEqual(scroller.clientWidth);
+it("opens in the create-style window with the agent's identity in the rail", async () => {
+  await page.viewport(1280, 900);
+  await using _screen = await render(window_());
 
-  // The long model id truncates in the trigger instead of stretching the panel.
+  const dialog = page.getByRole("dialog", { name: "Agent details" });
+  await expect.element(dialog).toBeVisible();
+  // The rail names the agent and its role; the selected tab is the window's current step.
+  await expect.element(dialog.getByText("Kilo Code 4", { exact: true })).toBeVisible();
+  await expect
+    .element(dialog.getByRole("button", { name: "Settings" }))
+    .toHaveAttribute("aria-current", "step");
+  // Settings uses the create form's width, inside the same max-w-2xl content column.
+  await expect.element(dialog.getByRole("textbox", { name: "Name" })).toBeVisible();
+});
+
+it("switches tabs from the rail", async () => {
+  await page.viewport(1280, 900);
+  await using _screen = await render(window_());
+
+  await userEvent.click(page.getByRole("button", { name: "Tasks" }));
+  await expect.element(page.getByText("No tasks yet.")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Instructions" }));
+  await expect.element(page.getByRole("textbox", { name: "System instructions" })).toBeVisible();
+});
+
+it("closes without saving when nothing changed", async () => {
+  const onClose = vi.fn();
+  const onUpdate = vi.fn();
+  await using _screen = await render(window_({}, onUpdate, "settings", onClose));
+
+  await userEvent.click(page.getByRole("button", { name: "Close" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onUpdate).not.toHaveBeenCalled();
+});
+
+it("saves edited instructions from the footer", async () => {
+  const onUpdate = vi.fn();
+  await using _screen = await render(window_({}, onUpdate, "context"));
+
+  const instructions = page.getByRole("textbox", { name: "System instructions" });
+  await userEvent.fill(instructions, "Ship the API.");
+  await userEvent.click(page.getByRole("button", { name: "Save" }));
+
+  expect(onUpdate).toHaveBeenCalledWith({ instructions: "Ship the API." });
+});
+
+it("compares drafts with what was saved when it opened, not the live agent", async () => {
+  const onUpdate = vi.fn();
+  await using screen = await render(window_({ instructions: "Old." }, onUpdate, "context"));
+  await expect.element(page.getByRole("button", { name: "Save" })).not.toBeInTheDocument();
+
+  // The manager rewrites the instructions while the window is open.
+  await screen.rerender(window_({ instructions: "From the manager." }, onUpdate, "context"));
+  await expect.element(page.getByText("You have unsaved changes.")).not.toBeInTheDocument();
+
+  // An avatar pick saves only the avatar, so the manager's instructions are not overwritten.
+  await userEvent.click(page.getByRole("button", { name: "Change avatar" }));
+  await userEvent.click(page.getByRole("button", { name: "Use 🦊 as the avatar" }));
+  await userEvent.click(page.getByRole("button", { name: "Done" }));
+  await userEvent.click(page.getByRole("button", { name: "Save" }));
+  expect(onUpdate).toHaveBeenCalledExactlyOnceWith({ avatar: "🦊" });
+  await expect.element(page.getByRole("button", { name: "Save" })).not.toBeInTheDocument();
+});
+
+it("keeps every settings field inside the window, with a long model id", async () => {
+  await using _screen = await render(window_());
+  const scroller = document.querySelector<HTMLElement>('[data-slot="agent-details-scroll"]');
+  expect(scroller).not.toBeNull();
+  expect(scroller!.scrollWidth).toBeLessThanOrEqual(scroller!.clientWidth);
+
+  // The long model id truncates in the trigger instead of stretching the window.
   const trigger = page.getByRole("combobox", { name: "Model" });
   await expect.element(trigger).toBeVisible();
   expect(trigger.element()!.scrollWidth).toBeLessThanOrEqual(trigger.element()!.clientWidth + 1);
 
-  // Inputs render at the panel's text size, not the primitive's larger default.
+  // Inputs render at the window's text size, not the primitive's larger default.
   const nameInput = page.getByRole("textbox", { name: "Name" }).element()!;
   const nameFontSize = Number.parseFloat(getComputedStyle(nameInput).fontSize);
   expect(nameFontSize).toBeLessThanOrEqual(13);
 });
 
-it("edits what the Edit agent dialog used to hold: color, delegation and parent", async () => {
+it("edits color, delegation and parent from Settings", async () => {
   const onUpdate = vi.fn();
   await using _screen = await render(
-    inspector({}, onUpdate, "settings", [{ id: "lead", name: "Lead" }]),
+    window_({}, onUpdate, "settings", vi.fn(), [{ id: "lead", name: "Lead" }]),
   );
   await openGroup("Advanced");
   await expect.element(page.getByText("Harness")).toBeVisible();
@@ -148,59 +241,71 @@ it("edits what the Edit agent dialog used to hold: color, delegation and parent"
   await userEvent.click(page.getByRole("combobox", { name: "Parent" }));
   await userEvent.click(page.getByRole("option", { name: "Lead" }));
   expect(onUpdate).toHaveBeenCalledWith({ parentId: "lead" });
-  await expect.element(page.getByRole("button", { name: "More settings" })).not.toBeInTheDocument();
 });
 
-it("has no Status row and hides a stale completed badge, but shows a live one", async () => {
-  await using _screen = await render(inspector({ status: "completed" }));
-  await expect.element(page.getByText("Settings")).toBeVisible();
-  await expect.element(page.getByText("Completed")).not.toBeInTheDocument();
-  expect(page.elementLocator(document.body).element()!.textContent).not.toContain("Status");
+it("hides a stale completed badge, but shows a live one", async () => {
+  await page.viewport(1280, 900);
+  await using screen = await render(window_({ status: "completed" }));
+  await expect.element(page.getByRole("button", { name: "Settings" })).toBeVisible();
+  await expect.element(page.getByText("Completed", { exact: true })).not.toBeInTheDocument();
+
+  await screen.rerender(window_({ status: "running" }));
+  await expect.element(page.getByText("Running", { exact: true })).toBeVisible();
 });
 
-it("shows the status badge while the agent is working", async () => {
-  await using _screen = await render(inspector({ status: "running" }));
-  await expect.element(page.getByText("Running")).toBeVisible();
+it("says what a running agent is working on", async () => {
+  await page.viewport(1280, 900);
+  await using screen = await render(
+    window_({ status: "running", currentTask: "Wire the login form" }),
+  );
+  await expect.element(page.getByText("Working on: Wire the login form")).toBeVisible();
+
+  await screen.rerender(window_({ status: "idle", currentTask: "Wire the login form" }));
+  await expect.element(page.getByText("Working on: Wire the login form")).not.toBeInTheDocument();
 });
 
-it("applies the avatar only on Save, and shows it in the header", async () => {
+it("applies the avatar only on Save, and shows it in the rail", async () => {
   const onUpdate = vi.fn();
-  await using screen = await render(inspector({}, onUpdate));
-  await expect.element(page.getByText("KI")).toBeVisible();
+  await using screen = await render(window_({}, onUpdate));
 
-  // Cancel discards the pick.
+  // Cancel puts the pick back.
   await userEvent.click(page.getByRole("button", { name: "Change avatar" }));
   await userEvent.click(page.getByRole("button", { name: "Use 🤖 as the avatar" }));
   await userEvent.click(page.getByRole("button", { name: "Cancel" }));
-  expect(onUpdate).not.toHaveBeenCalledWith({ avatar: "🤖" });
+  expect(page.getByRole("button", { name: "Save" }).query()).toBeNull();
 
-  // Save applies it and the header then shows the chosen avatar.
   await userEvent.click(page.getByRole("button", { name: "Change avatar" }));
   await userEvent.click(page.getByRole("button", { name: "Use 🦊 as the avatar" }));
+  await userEvent.click(page.getByRole("button", { name: "Done" }));
+  // Reopening keeps the unsaved pick, and Cancel returns to it rather than the saved avatar.
+  await userEvent.click(page.getByRole("button", { name: "Change avatar" }));
+  await userEvent.click(page.getByRole("button", { name: "Use 🤖 as the avatar" }));
+  await userEvent.click(page.getByRole("button", { name: "Cancel" }));
   await userEvent.click(page.getByRole("button", { name: "Save" }));
-  expect(onUpdate).toHaveBeenCalledWith({ avatar: "🦊" });
-  expect(onUpdate).not.toHaveBeenCalledWith({ avatar: "🤖" });
+  expect(onUpdate).toHaveBeenCalledExactlyOnceWith({ avatar: "🦊" });
 
-  await screen.rerender(inspector({ avatar: "🦊" }, onUpdate));
+  await screen.rerender(window_({ avatar: "🦊" }, onUpdate));
   await expect.element(page.getByText("🦊")).toBeVisible();
 });
 
 it("saves a chosen skill to the agent, from an installed marketplace skill", async () => {
   const onUpdate = vi.fn();
-  await using screen = await render(inspector({}, onUpdate));
+  await using screen = await render(window_({}, onUpdate));
   await openGroup("Tools and skills");
   await userEvent.click(page.getByRole("combobox", { name: "Skills" }));
   await userEvent.click(page.getByRole("option", { name: "Deep Research" }));
   expect(onUpdate).toHaveBeenCalledWith({ skills: ["Deep Research"] });
 
-  await screen.rerender(inspector({ skills: ["Deep Research"] }, onUpdate));
+  await screen.rerender(window_({ skills: ["Deep Research"] }, onUpdate));
+  // The window starts from the saved fields, so the folded group opens again.
+  await openGroup("Tools and skills");
   // The chip's remove button names the selection; the open popup's option has none.
   await expect.element(page.getByRole("button", { name: "Remove Deep Research" })).toBeVisible();
 });
 
 it("saves a chosen MCP server", async () => {
   const onUpdate = vi.fn();
-  await using _screen = await render(inspector({}, onUpdate));
+  await using _screen = await render(window_({}, onUpdate));
   await openGroup("Tools and skills");
   await userEvent.click(page.getByRole("combobox", { name: "MCP servers" }));
   await userEvent.click(page.getByRole("option", { name: "GitHub" }));
@@ -209,7 +314,7 @@ it("saves a chosen MCP server", async () => {
 
 it("offers only an MCP server's enabled tools as options", async () => {
   const onUpdate = vi.fn();
-  await using _screen = await render(inspector({}, onUpdate));
+  await using _screen = await render(window_({}, onUpdate));
   await openGroup("Tools and skills");
   await userEvent.click(page.getByRole("combobox", { name: "MCP tools" }));
   await expect.element(page.getByRole("option", { name: "read-repository" })).toBeVisible();
@@ -218,7 +323,7 @@ it("offers only an MCP server's enabled tools as options", async () => {
 });
 
 it("offers the harness's tools, so a legacy tool still shows as a chip", async () => {
-  await using _screen = await render(inspector({ tools: ["legacy-tool"] }));
+  await using _screen = await render(window_({ tools: ["legacy-tool"] }));
   await openGroup("Tools and skills");
   await expect.element(page.getByText("legacy-tool")).toBeVisible();
   await userEvent.click(page.getByRole("combobox", { name: "Tools" }));
@@ -230,7 +335,7 @@ it("offers the harness's tools, so a legacy tool still shows as a chip", async (
 it("keeps an assignment whose marketplace item is gone, marked Unavailable and removable", async () => {
   const onUpdate = vi.fn();
   await using _screen = await render(
-    inspector({ skills: ["Removed Skill"], integrations: ["removed-integration"] }, onUpdate),
+    window_({ skills: ["Removed Skill"], integrations: ["removed-integration"] }, onUpdate),
   );
   await openGroup("Tools and skills");
   await expect.element(page.getByText("Unavailable").first()).toBeVisible();
@@ -243,7 +348,8 @@ it("keeps an assignment whose marketplace item is gone, marked Unavailable and r
 it("replaces the capability pickers with a retry when the catalog fails to load", async () => {
   const onRetry = vi.fn();
   await using _screen = await render(
-    <AgentInspector
+    <AgentDetailsWindow
+      open
       agent={createAgent({ name: "Kilo Code 4", role: "Builder" })}
       tab="settings"
       providerOptions={[]}
@@ -254,6 +360,7 @@ it("replaces the capability pickers with a retry when the catalog fails to load"
       onDelete={() => {}}
       onTabChange={() => {}}
       onUpdate={() => {}}
+      onClose={() => {}}
     />,
   );
   await openGroup("Tools and skills");
@@ -265,48 +372,24 @@ it("replaces the capability pickers with a retry when the catalog fails to load"
   expect(onRetry).toHaveBeenCalledOnce();
 });
 
-it("scrolls the settings body inside the details pane", async () => {
-  const container = document.createElement("div");
-  container.style.height = "320px";
-  container.style.width = "340px";
+it("scrolls the settings body inside the window", async () => {
+  await page.viewport(1280, 480);
+  await using _screen = await render(window_({ instructions: "Ship the API." }));
+  await openGroup("Tools and skills");
+  await openGroup("Advanced");
 
-  await using screen = await render(
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1 overflow-hidden">
-        <AgentInspector
-          agent={createAgent({
-            name: "Backend",
-            role: "Specialist",
-            instructions: "Ship the API.",
-          })}
-          tab="settings"
-          providerOptions={[]}
-          marketplaceItems={[]}
-          tasks={[]}
-          onDelete={() => {}}
-          onTabChange={() => {}}
-          onUpdate={vi.fn()}
-        />
-      </div>
-    </div>,
-    { container },
-  );
+  // The window keeps the viewport's height instead of growing with its content, so the
+  // settings body has something to scroll against.
+  const dialog = page.getByRole("dialog", { name: "Agent details" }).element();
+  expect(dialog.getBoundingClientRect().height).toBeLessThanOrEqual(480);
+  const scroller = document.querySelector<HTMLElement>('[data-slot="agent-details-scroll"]')!;
+  expect(scroller.clientHeight).toBeLessThan(scroller.scrollHeight);
 
-  const aside = screen.container.querySelector("aside");
-  expect(aside).not.toBeNull();
-  const scroller = aside!.querySelector<HTMLElement>(".overflow-y-auto");
-  expect(scroller).not.toBeNull();
-
-  // The aside has to take the pane's height instead of growing with its content,
-  // otherwise the settings body has nothing to scroll against.
-  expect(aside!.clientHeight).toBe(320);
-  expect(scroller!.clientHeight).toBeLessThan(scroller!.scrollHeight);
-
-  scroller!.scrollTop = scroller!.scrollHeight;
-  expect(scroller!.scrollTop).toBeGreaterThan(0);
+  scroller.scrollTop = scroller.scrollHeight;
+  expect(scroller.scrollTop).toBeGreaterThan(0);
 });
 
 it("opens on Settings when no tab of its own is chosen", async () => {
-  await using _screen = await render(inspector({}, vi.fn(), "chat" as never));
+  await using _screen = await render(window_({}, vi.fn(), "chat" as never));
   await expect.element(page.getByRole("textbox", { name: "Name" })).toBeVisible();
 });

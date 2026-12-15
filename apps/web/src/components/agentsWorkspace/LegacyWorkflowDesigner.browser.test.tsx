@@ -28,7 +28,6 @@ const { workspace } = vi.hoisted(() => ({
     updateGroup: () => {},
     setConnectMode: () => {},
     setShowDependenciesOnly: () => {},
-    setInspectorTab: () => {},
     setState: () => {},
   },
 }));

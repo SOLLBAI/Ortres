@@ -8,6 +8,8 @@ import type { WorkspaceAgent, WorkspaceGroup } from "./types";
 import { createAgent } from "./workspaceData";
 import { teamWorkflowLockReason } from "./workflowLock";
 
+const onOpenAgent = vi.fn();
+
 const group: WorkspaceGroup = {
   id: "team-1",
   name: "Development Team",
@@ -34,17 +36,13 @@ function overview(
       tasks={[]}
       events={[]}
       providerOptions={[]}
-      marketplaceItems={[]}
-      inspectorTab="chat"
-      inspectorAgent={null}
+      onOpenAgent={onOpenAgent}
       onClose={() => {}}
-      onSetInspectorTab={() => {}}
       onUpdateAgent={() => {}}
       onUpdateGroup={onUpdateGroup}
       onDesignWorkflow={workflow?.onDesignWorkflow}
       workflowLockReason={workflow?.workflowLockReason ?? null}
       onDissolveTeam={onDissolveTeam}
-      onDelete={() => {}}
     />
   );
 }
@@ -133,19 +131,15 @@ describe("edit team", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
-        inspectorTab="chat"
-        inspectorAgent={null}
+        onOpenAgent={onOpenAgent}
         readOnly={readOnly}
         onClose={() => {}}
-        onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={(id, patch) => {
           setCurrent((existing) => ({ ...existing, ...patch }));
           onUpdateGroup(id, patch);
         }}
         onDissolveTeam={() => {}}
-        onDelete={() => {}}
       />
     );
   }
@@ -236,16 +230,12 @@ describe("team manager", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
-        inspectorTab="chat"
-        inspectorAgent={null}
+        onOpenAgent={onOpenAgent}
         onClose={() => {}}
-        onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={onUpdateGroup}
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
-        onDelete={() => {}}
       />,
     );
 
@@ -269,28 +259,25 @@ describe("team manager", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
-        inspectorTab="chat"
-        inspectorAgent={null}
+        onOpenAgent={onOpenAgent}
         onClose={() => {}}
-        onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={() => {}}
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
-        onDelete={() => {}}
       />,
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
+    await expect.element(page.getByRole("menuitem", { name: "Remove from team" })).toBeVisible();
     const labels = page
       .getByRole("menuitem")
       .all()
       .map((item) => item.element().textContent);
     expect(labels.indexOf("Edit agent")).toBeLessThan(labels.indexOf("Remove from team"));
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
-    // It opens the same Agent details as a left-click, not a second settings dialog.
-    await expect.element(page.getByText("Agent details")).toBeVisible();
+    // A member opens Agent details in its own window, on Settings.
+    expect(onOpenAgent).toHaveBeenCalledWith("other", "settings");
   });
 
   it("does not offer the manager its own role again", async () => {
@@ -304,16 +291,12 @@ describe("team manager", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
-        inspectorTab="chat"
-        inspectorAgent={null}
+        onOpenAgent={onOpenAgent}
         onClose={() => {}}
-        onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={() => {}}
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
-        onDelete={() => {}}
       />,
     );
 
@@ -333,25 +316,20 @@ describe("team manager", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
-        inspectorTab="chat"
-        inspectorAgent={null}
+        onOpenAgent={onOpenAgent}
         onClose={() => {}}
-        onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={() => {}}
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
-        onDelete={() => {}}
       />,
     );
 
     await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
 
-    // It opens the same Agent details as a left-click, not a second settings dialog.
-
-    await expect.element(page.getByText("Agent details")).toBeVisible();
+    // A member opens Agent details in its own window, on Settings.
+    expect(onOpenAgent).toHaveBeenCalledWith("other", "settings");
   });
 });
 
@@ -374,16 +352,12 @@ describe("member actions", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
-        inspectorTab="chat"
-        inspectorAgent={null}
+        onOpenAgent={onOpenAgent}
         onClose={() => {}}
-        onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={() => {}}
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
-        onDelete={() => {}}
       />,
     );
 
@@ -395,8 +369,8 @@ describe("member actions", () => {
     await expect.element(items.nth(2)).toHaveTextContent("Remove from team");
 
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
-    // It opens the same Agent details as a left-click, not a second settings dialog.
-    await expect.element(page.getByText("Agent details")).toBeVisible();
+    // A member opens Agent details in its own window, on Settings.
+    expect(onOpenAgent).toHaveBeenCalledWith("other", "settings");
   });
 
   it("keeps Edit agent enabled on the manager even though Remove is blocked", async () => {
@@ -410,16 +384,12 @@ describe("member actions", () => {
         tasks={[]}
         events={[]}
         providerOptions={[]}
-        marketplaceItems={[]}
-        inspectorTab="chat"
-        inspectorAgent={null}
+        onOpenAgent={onOpenAgent}
         onClose={() => {}}
-        onSetInspectorTab={() => {}}
         onUpdateAgent={() => {}}
         onUpdateGroup={() => {}}
         onRemoveFromTeam={() => {}}
         onDissolveTeam={() => {}}
-        onDelete={() => {}}
       />,
     );
 
@@ -427,7 +397,7 @@ describe("member actions", () => {
     await expect.element(page.getByRole("menuitem", { name: "Edit agent" })).toBeEnabled();
     await expect.element(page.getByRole("menuitem", { name: "Remove from team" })).toBeDisabled();
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
-    await expect.element(page.getByText("Agent details")).toBeVisible();
+    expect(onOpenAgent).toHaveBeenCalledWith("manager", "settings");
   });
 });
 

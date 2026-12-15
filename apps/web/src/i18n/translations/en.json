@@ -3376,11 +3376,19 @@
   "f1662e2105f1224e": "Backup",
   "a2157cfd67b31eed": "Your agent canvas is empty",
   "34197903f3a21aa6": "Create an agent or start from a template to build your team.",
-  "90a6ffddd9b606e2": "Default provider",
-  "bb43ac92ca9fb017": "Instructions",
+  "44b4f6851b3df3c2": "Discard your changes to {name}?",
+  "0573e43ca0659987": "Agent details",
   "499f37587cce8356": "Change avatar",
   "0e1ce805aac537b7": "Delete agent",
   "0151167a3fc8fcbe": "Working on: {task}",
+  "b758cbe2d25d89bc": "Close agent details",
+  "f11d8c9f4a9ee220": "Avatar",
+  "d342cd6c2cf5c5be": "You have unsaved changes.",
+  "90a6ffddd9b606e2": "Default provider",
+  "bb43ac92ca9fb017": "Instructions",
+  "088d0c4036ea957d": "What this agent should do and what it specialises in.",
+  "4eaaa9d06edf9008": "Work assigned to this agent and how far it got.",
+  "49f424ea88640249": "Who it is, which AI runs it, and what it may use.",
   "5a5f573907af3e65": "System instructions",
   "0ccc2d3c0fb9012f": "Specialization",
   "f41ea186c275b56e": "About",
@@ -3420,9 +3428,6 @@
   "e7e9e1e6b983fed5": "Parent",
   "19447257d6a54a59": "Root agent",
   "14d59df12a272e5b": "Parent agent",
-  "4fd20e80da5be13c": "Select an agent",
-  "f163d6727f51c9ac": "Open an agent to see its tasks and change its instructions and settings.",
-  "f11d8c9f4a9ee220": "Avatar",
   "32dd81e11594cb17": "No tasks yet.",
   "61bd38c1b2c41da9": "Loading installed skills and MCP servers…",
   "080652f8ea7bc1aa": "Create your agent",
@@ -3495,6 +3500,8 @@
   "2ca561694eb0463f": "Pause",
   "da49b8271b9dffa0": "Delete",
   "d3d0e22dd840266f": "Team Chat",
+  "4e9d4e74262994f1": "Close overview",
+  "f408cbfd558ad52b": "Remove this agent from its team first",
   "a4d968405b15969c": "Connect agents",
   "b3049650e3d1a825": "Fit workflow",
   "419719298a7acaea": "Zoom out",
@@ -3880,9 +3887,6 @@
   "8e82e48058134707": "The team is working. Stop it before removing members.",
   "2009297b4b03de6f": "This agent is not in the team.",
   "27c6c33d6d1cc249": "Remove {name} from the team?\n{name} leaves this team but is not deleted; it becomes a standalone agent.\nIts workflow links (incoming and outgoing) are removed, and every branch after it in the workflow is removed too.\nAgents downstream may be left without a path back into the team workflow (orphaned).",
-  "377ecb3179ed953b": "Back to overview",
-  "4e9d4e74262994f1": "Close overview",
-  "f408cbfd558ad52b": "Remove this agent from its team first",
   "4dcf4f5e9c3eaa8f": "Change team avatar",
   "08c819446ea44b9c": "Rename team",
   "f523f56ec86001f7": "A coordinated team of agents.",
@@ -3894,12 +3898,11 @@
   "6e1cf7870eb5af9c": "Paused",
   "5fccf059ae8ad20b": "Make manager",
   "f99d91940c73793e": "Remove from team",
-  "480288ed0df49014": "Agent details",
   "40f51b1b375c1c1a": "Team Overview",
   "6bbb0a97194e6d10": "Agent Details",
   "8e1f7214365fde6f": "This team was deleted. Undo to restore it.",
   "f15ca1e0edf624e9": "Needs your decision",
-  "9eb0352439991578": "Members and settings",
+  "ce4c0cd9b148f900": "Details and settings",
   "76dc0a33820e4b20": "Add agent",
   "c056a98308813c88": "Current task",
   "51f5a1cdb8df297e": "Delegation",
@@ -4112,7 +4115,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4124,7 +4130,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",

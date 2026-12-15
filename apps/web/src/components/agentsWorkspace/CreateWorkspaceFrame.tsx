@@ -55,6 +55,12 @@ import { visibleWorkspaceState } from "./teamDeletion";
 import { ModelPicker } from "./ModelPicker";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { CreateTeamForm } from "./CreateTeamForm";
+import {
+  WorkspaceRailHeader,
+  WorkspaceRailItem,
+  WorkspaceWindow,
+  WorkspaceWindowFooter,
+} from "./WorkspaceWindow";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { ColorField } from "./ColorField";
 import { draftAgentFromDescription, executionModeOptions, roleTemplates } from "./workspaceData";
@@ -435,99 +441,96 @@ export function CreateWorkspaceFrame({
       // A clearer frame so the window stands out from the dark app behind it.
       className="sm:border-foreground/25 sm:ring-1 sm:ring-foreground/10"
     >
-      <div className="relative flex min-h-0 flex-1">
-        <nav className="hidden w-56 shrink-0 flex-col border-e border-foreground/15 bg-muted/30 p-3 sm:flex">
-          <div className="mb-4 flex items-start gap-2.5 border-b border-border/60 px-1 pb-4">
-            <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-background">
-              {kind === "team" ? (
-                <UsersIcon className="size-4 text-primary" />
-              ) : (
-                <BotIcon className="size-4 text-primary" />
-              )}
-            </span>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold">
-                {editingAgent !== null ? (
+      <WorkspaceWindow
+        rail={
+          <>
+            <WorkspaceRailHeader
+              icon={
+                <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-border bg-background">
+                  {kind === "team" ? (
+                    <UsersIcon className="size-4 text-primary" />
+                  ) : (
+                    <BotIcon className="size-4 text-primary" />
+                  )}
+                </span>
+              }
+              title={
+                editingAgent !== null ? (
                   <T>Edit agent</T>
                 ) : kind === "team" ? (
                   <T>New team</T>
                 ) : (
                   <T>New agent</T>
-                )}
-              </p>
-              <p className="mt-0.5 text-3xs leading-relaxed text-muted-foreground">
-                {editingAgent !== null ? (
+                )
+              }
+              hint={
+                editingAgent !== null ? (
                   <T>Update this specialist's settings.</T>
                 ) : kind === "team" ? (
                   <T>You lead the team; one AI manager coordinates the members.</T>
                 ) : (
                   <T>One specialist, set up step by step.</T>
-                )}
-              </p>
-            </div>
-          </div>
-          {kind === "team" ? (
-            <ul className="mt-4 space-y-2 px-1 text-3xs leading-relaxed text-muted-foreground">
-              <li>
-                <T>Pick agents you already have, or add a harness with just a name.</T>
-              </li>
-              <li>
-                <T>One AI member is your manager: it receives team messages and delegates.</T>
-              </li>
-              <li>
-                <T>Roles, skills and MCP servers can be set later.</T>
-              </li>
-            </ul>
-          ) : (
-            <ol className="mt-4 space-y-0.5">
-              {STEPS.map((entry, index) => {
-                const Icon = STEP_ICONS[entry.id];
-                const active = entry.id === step;
-                const invalid = stepIssues(entry.id).length > 0;
-                const complete = index < stepIndex && !invalid;
-                return (
-                  <li key={entry.id}>
-                    <button
-                      type="button"
-                      aria-current={active ? "step" : undefined}
-                      className={cn(
-                        "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors",
-                        active
-                          ? "bg-accent text-foreground"
-                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                      )}
-                      onClick={() => goToStep(entry.id)}
-                    >
-                      <span
-                        className={cn(
-                          "grid size-5 shrink-0 place-items-center rounded-full border text-4xs",
-                          active
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : invalid
-                              ? "border-destructive/60 text-destructive"
-                              : complete
-                                ? "border-primary/40 text-primary"
-                                : "border-border",
-                        )}
+                )
+              }
+            />
+            {kind === "team" ? (
+              <ul className="mt-4 space-y-2 px-1 text-3xs leading-relaxed text-muted-foreground">
+                <li>
+                  <T>Pick agents you already have, or add a harness with just a name.</T>
+                </li>
+                <li>
+                  <T>One AI member is your manager: it receives team messages and delegates.</T>
+                </li>
+                <li>
+                  <T>Roles, skills and MCP servers can be set later.</T>
+                </li>
+              </ul>
+            ) : (
+              <ol className="mt-4 space-y-0.5">
+                {STEPS.map((entry, index) => {
+                  const Icon = STEP_ICONS[entry.id];
+                  const active = entry.id === step;
+                  const invalid = stepIssues(entry.id).length > 0;
+                  const complete = index < stepIndex && !invalid;
+                  return (
+                    <li key={entry.id}>
+                      <WorkspaceRailItem
+                        active={active}
+                        onClick={() => goToStep(entry.id)}
+                        leading={
+                          <span
+                            className={cn(
+                              "grid size-5 shrink-0 place-items-center rounded-full border text-4xs",
+                              active
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : invalid
+                                  ? "border-destructive/60 text-destructive"
+                                  : complete
+                                    ? "border-primary/40 text-primary"
+                                    : "border-border",
+                            )}
+                          >
+                            {invalid ? (
+                              <AlertTriangleIcon className="size-3" />
+                            ) : complete ? (
+                              <CheckIcon className="size-3" />
+                            ) : (
+                              index + 1
+                            )}
+                          </span>
+                        }
+                        icon={<Icon className="size-3.5 shrink-0" />}
                       >
-                        {invalid ? (
-                          <AlertTriangleIcon className="size-3" />
-                        ) : complete ? (
-                          <CheckIcon className="size-3" />
-                        ) : (
-                          index + 1
-                        )}
-                      </span>
-                      <Icon className="size-3.5 shrink-0" />
-                      <span className="truncate">{entry.label}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </nav>
-
+                        {entry.label}
+                      </WorkspaceRailItem>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </>
+        }
+      >
         {kind === "team" ? (
           <CreateTeamForm
             agents={visibleState.agents}
@@ -1107,7 +1110,7 @@ export function CreateWorkspaceFrame({
               </div>
             ) : null}
 
-            <footer className="flex h-14 shrink-0 items-center gap-2 border-t border-border px-4">
+            <WorkspaceWindowFooter>
               <Button
                 size="sm"
                 variant="ghost-muted"
@@ -1146,10 +1149,10 @@ export function CreateWorkspaceFrame({
                   </Button>
                 </>
               ) : null}
-            </footer>
+            </WorkspaceWindowFooter>
           </div>
         )}
-      </div>
+      </WorkspaceWindow>
     </AppRouteModal>
   );
 }
