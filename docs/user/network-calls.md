@@ -10,6 +10,10 @@ you or your tools explicitly initiate:
   plan is left, and, if you configure a CLIProxyAPI hub, asks the hub. Your Claude organization
   and ChatGPT account IDs go only to Anthropic, OpenAI or your hub. Your devices see only a
   one-way hash of them, used to tell your accounts apart.
+- **GitHub account**: when GitHub is connected (a GitHub CLI login, a token, or a sign-in),
+  each GitHub check asks your GitHub host (github.com or your GitHub Enterprise server) which
+  account is signed in. Your devices then load that account's profile picture from GitHub to
+  show it in the app rail. Nothing is requested while GitHub is not connected.
 - **Explicit update / release lookups**: if you explicitly trigger a provider CLI update check or
   open the update-track dialog, Ortres queries your configured npm registry.
 - **Remote access**: when you link environments with Ortres Connect or open a pairing link, traffic

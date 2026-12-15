@@ -1,5 +1,6 @@
 import { ServerSettings, SourceControlProviderKind } from "@ortres/contracts";
 import * as HostProcess from "@ortres/shared/HostProcess";
+import { SpawnExecutableResolution } from "@ortres/shared/shell";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -207,4 +208,75 @@ it.effect.each([
     );
     assert.include(Option.getOrThrow(item.auth.detail), scenario.detail);
   }),
+);
+
+const ghAuthStatus = JSON.stringify({
+  hosts: {
+    "github.example.test": [
+      {
+        state: "success",
+        active: true,
+        host: "github.example.test",
+        login: "octocat",
+        tokenSource: "keyring",
+        gitProtocol: "https",
+      },
+    ],
+  },
+});
+
+it.effect.each([
+  {
+    name: "an https",
+    avatarUrl: "https://avatars.example.test/u/1?v=4",
+    expected: "https://avatars.example.test/u/1?v=4",
+  },
+  { name: "a javascript:", avatarUrl: "javascript:alert(1)", expected: undefined },
+  { name: "an http", avatarUrl: "http://avatars.example.test/u/1", expected: undefined },
+  {
+    name: "a credentialed",
+    avatarUrl: "https://user:pass@avatars.example.test/u/1",
+    expected: undefined,
+  },
+])("filters $name avatar URL for a GitHub CLI login", (scenario) =>
+  Effect.gen(function* () {
+    const requests: Array<string> = [];
+    const discovery = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(GitHubRest.GitHubRest)({
+            rest: (input) => {
+              requests.push(`${input.host} ${input.path}`);
+              return Effect.succeed({
+                status: 200,
+                headers: {},
+                body: JSON.stringify({ login: "octocat", avatar_url: scenario.avatarUrl }),
+                truncated: false,
+                invalidUtf8: false,
+              });
+            },
+          }),
+          Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
+          FileSystem.layerNoop({}),
+          TestSourceControlHost.layer({
+            process: {
+              run: (input) =>
+                Effect.succeed(
+                  TestSourceControlHost.processOutput(
+                    input.args.includes("auth") ? ghAuthStatus : "gh version 2.80.0",
+                  ),
+                ),
+            },
+          }),
+        ),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+    if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
+    const item = yield* discovery.probe("/repo");
+    assert.deepStrictEqual(requests, ["github.example.test user"]);
+    assert.strictEqual(item.auth.status, "authenticated");
+    assert.deepStrictEqual(item.auth.account, Option.some("octocat"));
+    assert.strictEqual(item.auth.avatarUrl, scenario.expected);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
 );
