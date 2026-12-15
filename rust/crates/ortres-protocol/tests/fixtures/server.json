@@ -1,0 +1,212 @@
+{
+  "echo": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.echo\",\"payload\":{\"text\":\"xin chào 你好\"},\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\",\"value\":{\"text\":\"xin chào 你好\"}}}"
+      ]
+    }
+  ],
+  "void": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.void\",\"payload\":null,\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\",\"value\":null}}"
+      ]
+    }
+  ],
+  "fail": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.fail\",\"payload\":null,\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":{\"_tag\":\"TestError\",\"reason\":\"nope\"}}]}}"
+      ]
+    }
+  ],
+  "die": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.die\",\"payload\":null,\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Die\",\"defect\":{\"name\":\"Error\",\"message\":\"boom\"}}]}}"
+      ]
+    }
+  ],
+  "invalidPayload": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.echo\",\"payload\":{},\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Die\",\"defect\":\"Missing key\\n  at [\\\"text\\\"]\"}]}}"
+      ]
+    }
+  ],
+  "unknownTag": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"no.such.method\",\"payload\":null,\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Die\",\"defect\":\"Unknown request tag: no.such.method\"}]}}"
+      ]
+    }
+  ],
+  "numericId": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":7,\"tag\":\"test.void\",\"payload\":null,\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":7,\"exit\":{\"_tag\":\"Success\",\"value\":null}}"
+      ]
+    }
+  ],
+  "invalidId": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":{\"x\":1},\"tag\":\"test.void\",\"payload\":null,\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Defect\",\"defect\":\"Invalid request id: [object Object]\"}"
+      ]
+    }
+  ],
+  "badJson": [
+    {
+      "send": [
+        "{"
+      ],
+      "receive": [
+        "{\"_tag\":\"Defect\",\"defect\":{\"name\":\"SyntaxError\",\"message\":\"Expected property name or '}' in JSON at position 1 (line 1 column 2)\"}}"
+      ]
+    }
+  ],
+  "unknownMessage": [
+    {
+      "send": [
+        "{\"_tag\":\"Nope\"}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Defect\",\"defect\":\"Unknown request tag: Nope\"}"
+      ]
+    }
+  ],
+  "ping": [
+    {
+      "send": [
+        "{\"_tag\":\"Ping\"}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Pong\"}"
+      ]
+    }
+  ],
+  "batch": [
+    {
+      "send": [
+        "[{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.void\",\"payload\":null,\"headers\":[]},{\"_tag\":\"Request\",\"id\":\"2\",\"tag\":\"test.echo\",\"payload\":{\"text\":\"b\"},\"headers\":[]}]"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\",\"value\":null}}",
+        "{\"_tag\":\"Exit\",\"requestId\":\"2\",\"exit\":{\"_tag\":\"Success\",\"value\":{\"text\":\"b\"}}}"
+      ]
+    }
+  ],
+  "streamWaitsForAck": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.count\",\"payload\":{\"n\":3},\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Chunk\",\"requestId\":\"1\",\"values\":[1,2,3]}"
+      ]
+    },
+    {
+      "send": [
+        "{\"_tag\":\"Ack\",\"requestId\":\"1\"}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\",\"value\":null}}"
+      ]
+    }
+  ],
+  "streamFailure": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.countFail\",\"payload\":null,\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Chunk\",\"requestId\":\"1\",\"values\":[1,2]}"
+      ]
+    },
+    {
+      "send": [
+        "{\"_tag\":\"Ack\",\"requestId\":\"1\"}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Fail\",\"error\":{\"_tag\":\"TestError\",\"reason\":\"stopped\"}}]}}"
+      ]
+    }
+  ],
+  "interrupt": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.slow\",\"payload\":null,\"headers\":[]}"
+      ],
+      "receive": []
+    },
+    {
+      "send": [
+        "{\"_tag\":\"Interrupt\",\"requestId\":\"1\"}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[{\"_tag\":\"Interrupt\",\"fiberId\":28}]}}"
+      ]
+    }
+  ],
+  "interruptUnknown": [
+    {
+      "send": [
+        "{\"_tag\":\"Interrupt\",\"requestId\":\"9\"}"
+      ],
+      "receive": []
+    }
+  ],
+  "notification": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"\",\"tag\":\"test.echo\",\"payload\":{\"text\":\"x\"},\"headers\":[],\"isNotification\":true}"
+      ],
+      "receive": []
+    }
+  ],
+  "discard": [
+    {
+      "send": [
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.slow\",\"payload\":null,\"headers\":[],\"discard\":true}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\",\"value\":null}}"
+      ]
+    }
+  ],
+  "eofThenRequest": [
+    {
+      "send": [
+        "{\"_tag\":\"Eof\"}",
+        "{\"_tag\":\"Request\",\"id\":\"1\",\"tag\":\"test.void\",\"payload\":null,\"headers\":[]}"
+      ],
+      "receive": [
+        "{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\",\"value\":null}}"
+      ]
+    }
+  ]
+}

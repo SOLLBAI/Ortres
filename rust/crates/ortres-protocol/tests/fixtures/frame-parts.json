@@ -1,0 +1,159 @@
+[
+  {
+    "frame": "short",
+    "partBytes": 4,
+    "parts": [
+      "\u001esho",
+      "rt"
+    ]
+  },
+  {
+    "frame": "short",
+    "partBytes": 8,
+    "parts": [
+      "short"
+    ]
+  },
+  {
+    "frame": "short",
+    "partBytes": 12,
+    "parts": [
+      "short"
+    ]
+  },
+  {
+    "frame": "abcdefghijklmnopqrstuvwxyz",
+    "partBytes": 4,
+    "parts": [
+      "\u001eabc",
+      "\u001edef",
+      "\u001eghi",
+      "\u001ejkl",
+      "\u001emno",
+      "\u001epqr",
+      "\u001estu",
+      "\u001evwx",
+      "yz"
+    ]
+  },
+  {
+    "frame": "abcdefghijklmnopqrstuvwxyz",
+    "partBytes": 8,
+    "parts": [
+      "\u001eabcdefg",
+      "\u001ehijklmn",
+      "\u001eopqrstu",
+      "vwxyz"
+    ]
+  },
+  {
+    "frame": "abcdefghijklmnopqrstuvwxyz",
+    "partBytes": 12,
+    "parts": [
+      "\u001eabcdefghijk",
+      "\u001elmnopqrstuv",
+      "wxyz"
+    ]
+  },
+  {
+    "frame": "xin chào thế giới ơi",
+    "partBytes": 4,
+    "parts": [
+      "\u001exin",
+      "\u001e ch",
+      "\u001eào",
+      "\u001e th",
+      "\u001eế",
+      "\u001e gi",
+      "\u001eớ",
+      "\u001ei ",
+      "ơi"
+    ]
+  },
+  {
+    "frame": "xin chào thế giới ơi",
+    "partBytes": 8,
+    "parts": [
+      "\u001exin ch",
+      "\u001eào th",
+      "\u001eế gi",
+      "\u001eới ơ",
+      "i"
+    ]
+  },
+  {
+    "frame": "xin chào thế giới ơi",
+    "partBytes": 12,
+    "parts": [
+      "\u001exin chào t",
+      "\u001ehế giới",
+      " ơi"
+    ]
+  },
+  {
+    "frame": "你好世界你好世界",
+    "partBytes": 4,
+    "parts": [
+      "\u001e你",
+      "\u001e好",
+      "\u001e世",
+      "\u001e界",
+      "\u001e你",
+      "\u001e好",
+      "\u001e世",
+      "界"
+    ]
+  },
+  {
+    "frame": "你好世界你好世界",
+    "partBytes": 8,
+    "parts": [
+      "\u001e你好",
+      "\u001e世界",
+      "\u001e你好",
+      "世界"
+    ]
+  },
+  {
+    "frame": "你好世界你好世界",
+    "partBytes": 12,
+    "parts": [
+      "\u001e你好世",
+      "\u001e界你好",
+      "世界"
+    ]
+  },
+  {
+    "frame": "a😀b😀c😀d😀e",
+    "partBytes": 4,
+    "parts": [
+      "\u001ea",
+      "\u001e😀",
+      "\u001eb",
+      "\u001e😀",
+      "\u001ec",
+      "\u001e😀",
+      "\u001ed",
+      "\u001e😀",
+      "e"
+    ]
+  },
+  {
+    "frame": "a😀b😀c😀d😀e",
+    "partBytes": 8,
+    "parts": [
+      "\u001ea😀b",
+      "\u001e😀c",
+      "\u001e😀d",
+      "😀e"
+    ]
+  },
+  {
+    "frame": "a😀b😀c😀d😀e",
+    "partBytes": 12,
+    "parts": [
+      "\u001ea😀b😀c",
+      "😀d😀e"
+    ]
+  }
+]
