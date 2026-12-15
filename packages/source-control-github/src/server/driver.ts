@@ -53,6 +53,7 @@ const makeSignIn = Effect.gen(function* () {
         Effect.map((account) => ({ account })),
       ),
     cancel: appSignIn.cancel,
+    signOut: appSignIn.signOut,
     access: appAccess.reach,
     repositories: (host) =>
       appAccess.repositories(host).pipe(
