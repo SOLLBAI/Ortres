@@ -66,3 +66,586 @@ pub const METHODS: &[(&str, bool)] = &[
     ("server.updateSettings", false),
     ("server.upsertKeybinding", false),
 ];
+
+/// Reads `value` as the type of `method`'s `part` and writes it back; `None` when
+/// that type is not generated.
+pub fn roundtrip(
+    method: &str,
+    part: crate::Part,
+    value: &::serde_json::Value,
+) -> Option<Result<::serde_json::Value, ::serde_json::Error>> {
+    Some(match (method, part) {
+        ("projects.createFromThread", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsCreateFromThreadPayload>(value)
+        }
+        ("projects.createFromThread", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsCreateFromThreadSuccess>(value)
+        }
+        ("projects.createFromThread", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsCreateFromThreadError>(value)
+        }
+        ("projects.createNew", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsCreateNewPayload>(value)
+        }
+        ("projects.createNew", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsCreateNewSuccess>(value)
+        }
+        ("projects.createNew", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsCreateNewError>(value)
+        }
+        ("projects.ensureScratch", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsEnsureScratchPayload>(value)
+        }
+        ("projects.ensureScratch", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsEnsureScratchSuccess>(value)
+        }
+        ("projects.ensureScratch", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsEnsureScratchError>(value)
+        }
+        ("projects.listEntries", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsListEntriesPayload>(value)
+        }
+        ("projects.listEntries", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsListEntriesSuccess>(value)
+        }
+        ("projects.listEntries", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsListEntriesError>(value)
+        }
+        ("projects.listIgnoredFiles", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsListIgnoredFilesPayload>(value)
+        }
+        ("projects.listIgnoredFiles", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsListIgnoredFilesSuccess>(value)
+        }
+        ("projects.listIgnoredFiles", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsListIgnoredFilesError>(value)
+        }
+        ("projects.mutate", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsMutatePayload>(value)
+        }
+        ("projects.mutate", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsMutateSuccess>(value)
+        }
+        ("projects.mutate", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsMutateError>(value)
+        }
+        ("projects.readFile", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsReadFilePayload>(value)
+        }
+        ("projects.readFile", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsReadFileSuccess>(value)
+        }
+        ("projects.readFile", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsReadFileError>(value)
+        }
+        ("projects.searchContents", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsSearchContentsPayload>(value)
+        }
+        ("projects.searchContents", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsSearchContentsSuccess>(value)
+        }
+        ("projects.searchContents", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsSearchContentsError>(value)
+        }
+        ("projects.searchEntries", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsSearchEntriesPayload>(value)
+        }
+        ("projects.searchEntries", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsSearchEntriesSuccess>(value)
+        }
+        ("projects.searchEntries", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsSearchEntriesError>(value)
+        }
+        ("projects.writeFile", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::projects::ProjectsWriteFilePayload>(value)
+        }
+        ("projects.writeFile", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::projects::ProjectsWriteFileSuccess>(value)
+        }
+        ("projects.writeFile", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::projects::ProjectsWriteFileError>(value)
+        }
+        ("server.acceptAcpRegistryUrlAuth", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerAcceptAcpRegistryUrlAuthPayload>(value)
+        }
+        ("server.acceptAcpRegistryUrlAuth", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerAcceptAcpRegistryUrlAuthSuccess>(value)
+        }
+        ("server.acceptAcpRegistryUrlAuth", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerAcceptAcpRegistryUrlAuthError>(value)
+        }
+        ("server.checkInferenceModelImages", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerCheckInferenceModelImagesPayload>(value)
+        }
+        ("server.checkInferenceModelImages", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerCheckInferenceModelImagesSuccess>(value)
+        }
+        ("server.checkInferenceModelImages", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerCheckInferenceModelImagesError>(value)
+        }
+        ("server.checkSecretSource", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerCheckSecretSourcePayload>(value)
+        }
+        ("server.checkSecretSource", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerCheckSecretSourceSuccess>(value)
+        }
+        ("server.checkSecretSource", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerCheckSecretSourceError>(value)
+        }
+        ("server.commitDesktopUpdate", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerCommitDesktopUpdatePayload>(value)
+        }
+        ("server.commitDesktopUpdate", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerCommitDesktopUpdateSuccess>(value)
+        }
+        ("server.commitDesktopUpdate", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerCommitDesktopUpdateError>(value)
+        }
+        ("server.deleteAcpRegistrySession", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerDeleteAcpRegistrySessionPayload>(value)
+        }
+        ("server.deleteAcpRegistrySession", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerDeleteAcpRegistrySessionSuccess>(value)
+        }
+        ("server.deleteAcpRegistrySession", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerDeleteAcpRegistrySessionError>(value)
+        }
+        ("server.disableAcpRegistryProvider", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerDisableAcpRegistryProviderPayload>(value)
+        }
+        ("server.disableAcpRegistryProvider", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerDisableAcpRegistryProviderSuccess>(value)
+        }
+        ("server.disableAcpRegistryProvider", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerDisableAcpRegistryProviderError>(value)
+        }
+        ("server.discoverHarnesses", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerDiscoverHarnessesPayload>(value)
+        }
+        ("server.discoverHarnesses", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerDiscoverHarnessesSuccess>(value)
+        }
+        ("server.discoverHarnesses", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerDiscoverHarnessesError>(value)
+        }
+        ("server.discoverInferenceServers", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerDiscoverInferenceServersPayload>(value)
+        }
+        ("server.discoverInferenceServers", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerDiscoverInferenceServersSuccess>(value)
+        }
+        ("server.discoverInferenceServers", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerDiscoverInferenceServersError>(value)
+        }
+        ("server.discoverSourceControl", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerDiscoverSourceControlPayload>(value)
+        }
+        ("server.discoverSourceControl", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerDiscoverSourceControlSuccess>(value)
+        }
+        ("server.discoverSourceControl", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerDiscoverSourceControlError>(value)
+        }
+        ("server.getConfig", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetConfigPayload>(value)
+        }
+        ("server.getConfig", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetConfigSuccess>(value)
+        }
+        ("server.getConfig", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetConfigError>(value)
+        }
+        ("server.getDatabaseStorage", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetDatabaseStoragePayload>(value)
+        }
+        ("server.getDatabaseStorage", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetDatabaseStorageSuccess>(value)
+        }
+        ("server.getDatabaseStorage", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetDatabaseStorageError>(value)
+        }
+        ("server.getHostResources", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetHostResourcesPayload>(value)
+        }
+        ("server.getHostResources", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetHostResourcesSuccess>(value)
+        }
+        ("server.getHostResources", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetHostResourcesError>(value)
+        }
+        ("server.getInferenceUsage", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetInferenceUsagePayload>(value)
+        }
+        ("server.getInferenceUsage", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetInferenceUsageSuccess>(value)
+        }
+        ("server.getInferenceUsage", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetInferenceUsageError>(value)
+        }
+        ("server.getNpmRelease", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetNpmReleasePayload>(value)
+        }
+        ("server.getNpmRelease", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetNpmReleaseSuccess>(value)
+        }
+        ("server.getNpmRelease", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetNpmReleaseError>(value)
+        }
+        ("server.getProcessDiagnostics", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetProcessDiagnosticsPayload>(value)
+        }
+        ("server.getProcessDiagnostics", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetProcessDiagnosticsSuccess>(value)
+        }
+        ("server.getProcessDiagnostics", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetProcessDiagnosticsError>(value)
+        }
+        ("server.getProcessResourceHistory", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetProcessResourceHistoryPayload>(value)
+        }
+        ("server.getProcessResourceHistory", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetProcessResourceHistorySuccess>(value)
+        }
+        ("server.getProcessResourceHistory", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetProcessResourceHistoryError>(value)
+        }
+        ("server.getResourceMonitorHistory", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetResourceMonitorHistoryPayload>(value)
+        }
+        ("server.getResourceMonitorHistory", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetResourceMonitorHistorySuccess>(value)
+        }
+        ("server.getResourceMonitorHistory", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetResourceMonitorHistoryError>(value)
+        }
+        ("server.getSettings", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetSettingsPayload>(value)
+        }
+        ("server.getSettings", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetSettingsSuccess>(value)
+        }
+        ("server.getSettings", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetSettingsError>(value)
+        }
+        ("server.getStorageCleanupReport", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetStorageCleanupReportPayload>(value)
+        }
+        ("server.getStorageCleanupReport", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetStorageCleanupReportSuccess>(value)
+        }
+        ("server.getStorageCleanupReport", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetStorageCleanupReportError>(value)
+        }
+        ("server.getThreadInferenceRequest", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetThreadInferenceRequestPayload>(value)
+        }
+        ("server.getThreadInferenceRequest", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetThreadInferenceRequestSuccess>(value)
+        }
+        ("server.getThreadInferenceRequest", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetThreadInferenceRequestError>(value)
+        }
+        ("server.getThreadInferenceStop", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetThreadInferenceStopPayload>(value)
+        }
+        ("server.getThreadInferenceStop", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetThreadInferenceStopSuccess>(value)
+        }
+        ("server.getThreadInferenceStop", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetThreadInferenceStopError>(value)
+        }
+        ("server.getUsageSummary", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerGetUsageSummaryPayload>(value)
+        }
+        ("server.getUsageSummary", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerGetUsageSummarySuccess>(value)
+        }
+        ("server.getUsageSummary", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerGetUsageSummaryError>(value)
+        }
+        ("server.importAcpRegistrySession", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerImportAcpRegistrySessionPayload>(value)
+        }
+        ("server.importAcpRegistrySession", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerImportAcpRegistrySessionSuccess>(value)
+        }
+        ("server.importAcpRegistrySession", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerImportAcpRegistrySessionError>(value)
+        }
+        ("server.installAgentSkill", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerInstallAgentSkillPayload>(value)
+        }
+        ("server.installAgentSkill", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerInstallAgentSkillSuccess>(value)
+        }
+        ("server.installAgentSkill", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerInstallAgentSkillError>(value)
+        }
+        ("server.listAcpRegistryProviders", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerListAcpRegistryProvidersPayload>(value)
+        }
+        ("server.listAcpRegistryProviders", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerListAcpRegistryProvidersSuccess>(value)
+        }
+        ("server.listAcpRegistryProviders", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerListAcpRegistryProvidersError>(value)
+        }
+        ("server.listAcpRegistrySessions", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerListAcpRegistrySessionsPayload>(value)
+        }
+        ("server.listAcpRegistrySessions", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerListAcpRegistrySessionsSuccess>(value)
+        }
+        ("server.listAcpRegistrySessions", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerListAcpRegistrySessionsError>(value)
+        }
+        ("server.listAgentAssets", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerListAgentAssetsPayload>(value)
+        }
+        ("server.listAgentAssets", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerListAgentAssetsSuccess>(value)
+        }
+        ("server.listAgentAssets", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerListAgentAssetsError>(value)
+        }
+        ("server.listTextGeneratorModels", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerListTextGeneratorModelsPayload>(value)
+        }
+        ("server.listTextGeneratorModels", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerListTextGeneratorModelsSuccess>(value)
+        }
+        ("server.listTextGeneratorModels", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerListTextGeneratorModelsError>(value)
+        }
+        ("server.logoutAcpRegistry", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerLogoutAcpRegistryPayload>(value)
+        }
+        ("server.logoutAcpRegistry", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerLogoutAcpRegistrySuccess>(value)
+        }
+        ("server.logoutAcpRegistry", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerLogoutAcpRegistryError>(value)
+        }
+        ("server.prepareAcpRegistryAgent", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerPrepareAcpRegistryAgentPayload>(value)
+        }
+        ("server.prepareAcpRegistryAgent", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerPrepareAcpRegistryAgentSuccess>(value)
+        }
+        ("server.prepareAcpRegistryAgent", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerPrepareAcpRegistryAgentError>(value)
+        }
+        ("server.prepareTriage", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerPrepareTriagePayload>(value)
+        }
+        ("server.prepareTriage", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerPrepareTriageSuccess>(value)
+        }
+        ("server.prepareTriage", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerPrepareTriageError>(value)
+        }
+        ("server.probe", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerProbePayload>(value)
+        }
+        ("server.probe", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerProbeSuccess>(value)
+        }
+        ("server.probe", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerProbeError>(value)
+        }
+        ("server.reclaimDatabaseSpace", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerReclaimDatabaseSpacePayload>(value)
+        }
+        ("server.reclaimDatabaseSpace", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerReclaimDatabaseSpaceSuccess>(value)
+        }
+        ("server.reclaimDatabaseSpace", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerReclaimDatabaseSpaceError>(value)
+        }
+        ("server.refreshInferenceServers", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerRefreshInferenceServersPayload>(value)
+        }
+        ("server.refreshInferenceServers", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerRefreshInferenceServersSuccess>(value)
+        }
+        ("server.refreshInferenceServers", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerRefreshInferenceServersError>(value)
+        }
+        ("server.refreshProviders", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerRefreshProvidersPayload>(value)
+        }
+        ("server.refreshProviders", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerRefreshProvidersSuccess>(value)
+        }
+        ("server.refreshProviders", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerRefreshProvidersError>(value)
+        }
+        ("server.refreshUsageRates", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerRefreshUsageRatesPayload>(value)
+        }
+        ("server.refreshUsageRates", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerRefreshUsageRatesSuccess>(value)
+        }
+        ("server.refreshUsageRates", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerRefreshUsageRatesError>(value)
+        }
+        ("server.removeAgentMcpServer", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerRemoveAgentMcpServerPayload>(value)
+        }
+        ("server.removeAgentMcpServer", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerRemoveAgentMcpServerSuccess>(value)
+        }
+        ("server.removeAgentMcpServer", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerRemoveAgentMcpServerError>(value)
+        }
+        ("server.removeAgentSkill", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerRemoveAgentSkillPayload>(value)
+        }
+        ("server.removeAgentSkill", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerRemoveAgentSkillSuccess>(value)
+        }
+        ("server.removeAgentSkill", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerRemoveAgentSkillError>(value)
+        }
+        ("server.removeKeybinding", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerRemoveKeybindingPayload>(value)
+        }
+        ("server.removeKeybinding", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerRemoveKeybindingSuccess>(value)
+        }
+        ("server.removeKeybinding", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerRemoveKeybindingError>(value)
+        }
+        ("server.reportClientActivity", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerReportClientActivityPayload>(value)
+        }
+        ("server.reportClientActivity", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerReportClientActivitySuccess>(value)
+        }
+        ("server.reportClientActivity", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerReportClientActivityError>(value)
+        }
+        ("server.retryResourceMonitor", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerRetryResourceMonitorPayload>(value)
+        }
+        ("server.retryResourceMonitor", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerRetryResourceMonitorSuccess>(value)
+        }
+        ("server.retryResourceMonitor", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerRetryResourceMonitorError>(value)
+        }
+        ("server.runStorageCleanup", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerRunStorageCleanupPayload>(value)
+        }
+        ("server.runStorageCleanup", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerRunStorageCleanupSuccess>(value)
+        }
+        ("server.runStorageCleanup", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerRunStorageCleanupError>(value)
+        }
+        ("server.searchAcpRegistry", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerSearchAcpRegistryPayload>(value)
+        }
+        ("server.searchAcpRegistry", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerSearchAcpRegistrySuccess>(value)
+        }
+        ("server.searchAcpRegistry", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerSearchAcpRegistryError>(value)
+        }
+        ("server.setAcpRegistryProvider", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerSetAcpRegistryProviderPayload>(value)
+        }
+        ("server.setAcpRegistryProvider", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerSetAcpRegistryProviderSuccess>(value)
+        }
+        ("server.setAcpRegistryProvider", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerSetAcpRegistryProviderError>(value)
+        }
+        ("server.setAgentMcpServerEnabled", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerSetAgentMcpServerEnabledPayload>(value)
+        }
+        ("server.setAgentMcpServerEnabled", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerSetAgentMcpServerEnabledSuccess>(value)
+        }
+        ("server.setAgentMcpServerEnabled", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerSetAgentMcpServerEnabledError>(value)
+        }
+        ("server.signalProcess", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerSignalProcessPayload>(value)
+        }
+        ("server.signalProcess", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerSignalProcessSuccess>(value)
+        }
+        ("server.signalProcess", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerSignalProcessError>(value)
+        }
+        ("server.uninstallAcpRegistryManagedBinary", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerUninstallAcpRegistryManagedBinaryPayload>(
+                value,
+            )
+        }
+        ("server.uninstallAcpRegistryManagedBinary", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerUninstallAcpRegistryManagedBinarySuccess>(
+                value,
+            )
+        }
+        ("server.uninstallAcpRegistryManagedBinary", crate::Part::Error) => crate::roundtrip_as::<
+            crate::server::ServerUninstallAcpRegistryManagedBinaryError,
+        >(value),
+        ("server.updateAgentSkill", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateAgentSkillPayload>(value)
+        }
+        ("server.updateAgentSkill", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateAgentSkillSuccess>(value)
+        }
+        ("server.updateAgentSkill", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateAgentSkillError>(value)
+        }
+        ("server.updateProvider", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateProviderPayload>(value)
+        }
+        ("server.updateProvider", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateProviderSuccess>(value)
+        }
+        ("server.updateProvider", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateProviderError>(value)
+        }
+        ("server.updateServer", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateServerPayload>(value)
+        }
+        ("server.updateServer", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateServerSuccess>(value)
+        }
+        ("server.updateServer", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateServerError>(value)
+        }
+        ("server.updateServerWithProgress", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateServerWithProgressPayload>(value)
+        }
+        ("server.updateServerWithProgress", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateServerWithProgressSuccess>(value)
+        }
+        ("server.updateServerWithProgress", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateServerWithProgressError>(value)
+        }
+        ("server.updateSettings", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateSettingsPayload>(value)
+        }
+        ("server.updateSettings", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateSettingsSuccess>(value)
+        }
+        ("server.updateSettings", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerUpdateSettingsError>(value)
+        }
+        ("server.upsertKeybinding", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::server::ServerUpsertKeybindingPayload>(value)
+        }
+        ("server.upsertKeybinding", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::server::ServerUpsertKeybindingSuccess>(value)
+        }
+        ("server.upsertKeybinding", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::server::ServerUpsertKeybindingError>(value)
+        }
+        _ => return None,
+    })
+}
