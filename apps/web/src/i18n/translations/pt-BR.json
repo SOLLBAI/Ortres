@@ -1723,15 +1723,32 @@
   "0f3a6c8fc59020b7": "Atalhos de teclado",
   "ee3e8bd8b7918aec": "Pesquisar",
   "6d9bf91f0d4b7ba3": "Threads",
+  "8e9626aa27cb188a": "Problemas",
   "da9a6e38757e32f9": "Lista de tarefas",
   "0a75e464d833bca8": "Configurações",
   "481dd7524adb0dbc": "Navegação primária",
   "c1b7649ac731ed07": "Plug-ins",
+  "b53527a02b031077": "A API da área de transferência não está disponível ao copiar o código de login.",
+  "a9a5c6fe0166c0e3": "Falha ao copiar o código de login para a área de transferência.",
+  "fe8ed6127f1d8a28": "Tentar novamente",
+  "e860c536bb9cad2d": "Entrar com o GitHub",
+  "7c1923203049d602": "Copiar código",
   "7ec27b93651bc46a": "Conta do GitHub",
   "2543655df54b5176": "Ativo",
   "0d77317043269532": "Abrir configurações",
   "b844b54d488e58a0": "Verificando o GitHub…",
   "02e4bf54628c1e2b": "Não conectado ao GitHub",
+  "45d35d67df693f2c": "A far higher GitHub API rate limit than a personal token or gh login.",
+  "72d2da60b574031b": "Approve the app on GitHub to finish signing in.",
+  "a9d6996c73500a5c": "Copiar código e abrir o GitHub",
+  "4b4a237faa5c3ded": [
+    "Aguardando aprovação · o código expira às ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "45ca4a0f08683788": [
     "Execute ",
     {
@@ -1759,6 +1776,7 @@
     }
   ],
   "45fe62464661f746": "Contas conectadas",
+  "d15cc7522e8d9637": "Gerenciar no GitHub",
   "86d287aa1993a091": "Fechar",
   "68c3fc91482c027e": "Fechar (Esc)",
   "1e66fd3a60fe2d6f": "Alternar barra lateral principal",
@@ -1962,6 +1980,7 @@
   "a1fcc064a5cece14": "Copiar thread",
   "2eb493c9e7a5fe9a": "Vincular pull request à thread",
   "abbbacfec60327d7": "Mostrar itens vinculados",
+  "de548fe0a3abe599": "Open changes",
   "67f5b13c3c7bcd40": "Compartilhar com convidado",
   "82da5b8b340217ac": "Reiniciar a sessão do agente",
   "963d099509eabcd6": "A sessão do agente será reiniciada",
@@ -4735,7 +4754,6 @@
   "eb6e0584cf4a2a1d": "Linguagem: {language}",
   "d76c606a3c519b78": "Desativar quebra de linha",
   "2b683498cee8c8a7": "Quebrar linhas",
-  "7c1923203049d602": "Copiar código",
   "637817e4ff79c90e": "Ações do bloco de código",
   "ebf3a2b1e314aa5f": "Executar no terminal",
   "122a8512abc51180": "Detalhes",
@@ -5894,7 +5912,6 @@
   "69d4ae8c0ea74441": "Atualizar microfones",
   "9eb2900e080885a9": "Outros modelos",
   "692ab6310c81b85f": "Escolha um modelo",
-  "fe8ed6127f1d8a28": "Tentar novamente",
   "b587aeb10f238d17": "Baixar modelo",
   "c89e52c7e756475e": "Precisa de um administrador para baixar",
   "0ce52f02e2622a13": [
@@ -9850,6 +9867,7 @@
   "97c7de6aaab317a2": "Painel direito: fechar",
   "97b8f50a68ff3e02": "Pull request: copiar número",
   "a608714c5062154d": "Diff: alternar",
+  "430c43b0333e0080": "Issues: Open",
   "c63b12ef6fc2d448": "Pré-visualização: alternar",
   "6ca1f18ba380f986": "Pré-visualização: atualizar",
   "a5b6c1936995ec20": "Pré-visualização: aumentar zoom",
@@ -12454,8 +12472,6 @@
     },
     " está definido no servidor, então substitui a conta escolhida aqui até ser removido."
   ],
-  "b53527a02b031077": "A API da área de transferência não está disponível ao copiar o código de login.",
-  "a9a5c6fe0166c0e3": "Falha ao copiar o código de login para a área de transferência.",
   "f18f93cf2941bfc3": "Conta do GitHub conectada",
   "f7b3ac7ea71b2a41": "Mostrar conta",
   "8de5a4366b58bdba": "Ocultar conta",
@@ -12463,7 +12479,6 @@
   "9e8db85a88bbfa4a": "Conectado",
   "4e4ab7e39d3cb684": "Aprove o app no GitHub para concluir o login.",
   "154b0a0947b7f831": "Um limite de requisições da API do GitHub bem maior que o de um token pessoal ou do gh login.",
-  "e860c536bb9cad2d": "Entrar com o GitHub",
   "c97e21dd6897fa79": [
     "Conectado como",
     {
@@ -12471,18 +12486,8 @@
       "t": "RedactedSensitiveText"
     }
   ],
-  "a9d6996c73500a5c": "Copiar código e abrir o GitHub",
-  "4b4a237faa5c3ded": [
-    "Aguardando aprovação · o código expira às ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "795283fe03fcfac4": "Acessa repositórios das contas e organizações que instalaram o app.",
   "834dced9a4651f60": "Instalar em uma organização",
-  "d15cc7522e8d9637": "Gerenciar no GitHub",
   "7813f10f3f534004": "Status desconhecido",
   "4f3c3b40b25cac07": "Alternar visibilidade da conta de controle de versão",
   "16ffdd2f02752973": "Alternar detalhes de {label}",
@@ -13307,7 +13312,6 @@
   "300a948f90c4d75c": "Voltar",
   "2a50e229df85d553": "Avançar",
   "ae82c69888741405": "Casa de Ortres",
-  "8e9626aa27cb188a": "Problemas",
   "aed763efb0a6d555": "Nova thread",
   "ce9a4284583ec40b": "Novo projeto",
   "20283eb1dd6119f9": "{count, plural, one {{count} anexo} other {{count} anexos}}",

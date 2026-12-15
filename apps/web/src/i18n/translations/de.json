@@ -1722,15 +1722,33 @@
   "0f3a6c8fc59020b7": "Tastaturkürzel",
   "ee3e8bd8b7918aec": "Suchen",
   "6d9bf91f0d4b7ba3": "Threads",
+  "8e9626aa27cb188a": "Probleme",
   "da9a6e38757e32f9": "To-Do-Liste",
   "0a75e464d833bca8": "Einstellungen",
   "481dd7524adb0dbc": "Primäre Navigation",
   "c1b7649ac731ed07": "Plugins",
+  "b53527a02b031077": "Die Zwischenablage-API ist beim Kopieren des Anmeldecodes nicht verfügbar.",
+  "a9a5c6fe0166c0e3": "Der Anmeldecode konnte nicht in die Zwischenablage kopiert werden.",
+  "fe8ed6127f1d8a28": "Erneut versuchen",
+  "e860c536bb9cad2d": "Mit GitHub anmelden",
+  "7c1923203049d602": "Code kopieren",
   "7ec27b93651bc46a": "GitHub-Konto",
   "2543655df54b5176": "Aktiv",
   "0d77317043269532": "Einstellungen öffnen",
   "b844b54d488e58a0": "GitHub wird geprüft…",
   "02e4bf54628c1e2b": "Nicht bei GitHub angemeldet",
+  "45d35d67df693f2c": "A far higher GitHub API rate limit than a personal token or gh login.",
+  "72d2da60b574031b": "Approve the app on GitHub to finish signing in.",
+  "a9d6996c73500a5c": "Code kopieren & GitHub öffnen",
+  "4b4a237faa5c3ded": [
+    "Warte auf Genehmigung · Code läuft um ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ab"
+  ],
   "45ca4a0f08683788": [
     "Führe ",
     {
@@ -1758,6 +1776,7 @@
     }
   ],
   "45fe62464661f746": "Verbundene Konten",
+  "d15cc7522e8d9637": "Auf GitHub verwalten",
   "86d287aa1993a091": "Schließen",
   "68c3fc91482c027e": "Schließen (Esc)",
   "1e66fd3a60fe2d6f": "Hauptseitenleiste umschalten",
@@ -1961,6 +1980,7 @@
   "a1fcc064a5cece14": "Thread kopieren",
   "2eb493c9e7a5fe9a": "Pull Request mit Thread verknüpfen",
   "abbbacfec60327d7": "Verknüpfte Elemente anzeigen",
+  "de548fe0a3abe599": "Open changes",
   "67f5b13c3c7bcd40": "Mit Gast teilen",
   "82da5b8b340217ac": "Agentensitzung neu starten",
   "963d099509eabcd6": "Die Agentensitzung wird neu gestartet",
@@ -4736,7 +4756,6 @@
   "eb6e0584cf4a2a1d": "Sprache: {language}",
   "d76c606a3c519b78": "Zeilenumbruch deaktivieren",
   "2b683498cee8c8a7": "Zeilen umbrechen",
-  "7c1923203049d602": "Code kopieren",
   "637817e4ff79c90e": "Aktionen für Codeblock",
   "ebf3a2b1e314aa5f": "Im Terminal ausführen",
   "122a8512abc51180": "Details",
@@ -5897,7 +5916,6 @@
   "69d4ae8c0ea74441": "Mikrofone aktualisieren",
   "9eb2900e080885a9": "Andere Modelle",
   "692ab6310c81b85f": "Modell wählen",
-  "fe8ed6127f1d8a28": "Erneut versuchen",
   "b587aeb10f238d17": "Modell herunterladen",
   "c89e52c7e756475e": "Download erfordert einen Admin",
   "0ce52f02e2622a13": [
@@ -9851,6 +9869,7 @@
   "97c7de6aaab317a2": "Rechter Bereich: Schließen",
   "97b8f50a68ff3e02": "Pull Request: Nummer kopieren",
   "a608714c5062154d": "Diff: Umschalten",
+  "430c43b0333e0080": "Issues: Open",
   "c63b12ef6fc2d448": "Vorschau: Umschalten",
   "6ca1f18ba380f986": "Vorschau: Aktualisieren",
   "a5b6c1936995ec20": "Vorschau: Vergrößern",
@@ -12455,8 +12474,6 @@
     },
     " ist auf dem Server gesetzt und überschreibt daher das hier gewählte Konto, bis es entfernt wird."
   ],
-  "b53527a02b031077": "Die Zwischenablage-API ist beim Kopieren des Anmeldecodes nicht verfügbar.",
-  "a9a5c6fe0166c0e3": "Der Anmeldecode konnte nicht in die Zwischenablage kopiert werden.",
   "f18f93cf2941bfc3": "Angemeldetes GitHub-Konto",
   "f7b3ac7ea71b2a41": "Konto anzeigen",
   "8de5a4366b58bdba": "Konto ausblenden",
@@ -12464,7 +12481,6 @@
   "9e8db85a88bbfa4a": "Angemeldet",
   "4e4ab7e39d3cb684": "Genehmige die App auf GitHub, um die Anmeldung abzuschließen.",
   "154b0a0947b7f831": "Ein deutlich höheres GitHub-API-Ratenlimit als ein persönliches Token oder gh login.",
-  "e860c536bb9cad2d": "Mit GitHub anmelden",
   "c97e21dd6897fa79": [
     "Angemeldet als",
     {
@@ -12472,19 +12488,8 @@
       "t": "RedactedSensitiveText"
     }
   ],
-  "a9d6996c73500a5c": "Code kopieren & GitHub öffnen",
-  "4b4a237faa5c3ded": [
-    "Warte auf Genehmigung · Code läuft um ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " ab"
-  ],
   "795283fe03fcfac4": "Erreicht Repositorys in Konten und Organisationen, die die App installiert haben.",
   "834dced9a4651f60": "In einer Organisation installieren",
-  "d15cc7522e8d9637": "Auf GitHub verwalten",
   "7813f10f3f534004": "Status unbekannt",
   "4f3c3b40b25cac07": "Sichtbarkeit des Versionskontrollkontos umschalten",
   "16ffdd2f02752973": "Details zu {label} umschalten",
@@ -13309,7 +13314,6 @@
   "300a948f90c4d75c": "Zurück",
   "2a50e229df85d553": "Vorwärts",
   "ae82c69888741405": "Ortres nach Hause",
-  "8e9626aa27cb188a": "Probleme",
   "aed763efb0a6d555": "Neuer Thread",
   "ce9a4284583ec40b": "Neues Projekt",
   "20283eb1dd6119f9": "{count, plural, one {{count} Anhang} other {{count} Anhänge}}",

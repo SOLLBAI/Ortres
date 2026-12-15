@@ -1723,15 +1723,32 @@
   "0f3a6c8fc59020b7": "Kortkommandon",
   "ee3e8bd8b7918aec": "Sök",
   "6d9bf91f0d4b7ba3": "Trådar",
+  "8e9626aa27cb188a": "Ärenden",
   "da9a6e38757e32f9": "Att göra-lista",
   "0a75e464d833bca8": "Inställningar",
   "481dd7524adb0dbc": "Primär navigering",
   "c1b7649ac731ed07": "Plugins",
+  "b53527a02b031077": "Urklipps-API:t är inte tillgängligt vid kopiering av inloggningskoden.",
+  "a9a5c6fe0166c0e3": "Kunde inte kopiera inloggningskoden till urklipp.",
+  "fe8ed6127f1d8a28": "Försök igen",
+  "e860c536bb9cad2d": "Logga in med GitHub",
+  "7c1923203049d602": "Kopiera kod",
   "7ec27b93651bc46a": "GitHub-konto",
   "2543655df54b5176": "Aktiv",
   "0d77317043269532": "Öppna inställningar",
   "b844b54d488e58a0": "Kontrollerar GitHub…",
   "02e4bf54628c1e2b": "Inte inloggad på GitHub",
+  "45d35d67df693f2c": "A far higher GitHub API rate limit than a personal token or gh login.",
+  "72d2da60b574031b": "Approve the app on GitHub to finish signing in.",
+  "a9d6996c73500a5c": "Kopiera koden och öppna GitHub",
+  "4b4a237faa5c3ded": [
+    "Väntar på godkännande · koden går ut ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "45ca4a0f08683788": [
     "Kör ",
     {
@@ -1759,6 +1776,7 @@
     }
   ],
   "45fe62464661f746": "Anslutna konton",
+  "d15cc7522e8d9637": "Hantera på GitHub",
   "86d287aa1993a091": "Stäng",
   "68c3fc91482c027e": "Stäng (Esc)",
   "1e66fd3a60fe2d6f": "Växla huvudsidofält",
@@ -1962,6 +1980,7 @@
   "a1fcc064a5cece14": "Kopiera tråd",
   "2eb493c9e7a5fe9a": "Länka pull request till tråd",
   "abbbacfec60327d7": "Visa länkade objekt",
+  "de548fe0a3abe599": "Open changes",
   "67f5b13c3c7bcd40": "Dela med gäst",
   "82da5b8b340217ac": "Starta om agentsessionen",
   "963d099509eabcd6": "Agentsessionen startas om",
@@ -4735,7 +4754,6 @@
   "eb6e0584cf4a2a1d": "Språk: {language}",
   "d76c606a3c519b78": "Inaktivera radbrytning",
   "2b683498cee8c8a7": "Bryt rader",
-  "7c1923203049d602": "Kopiera kod",
   "637817e4ff79c90e": "Åtgärder för kodblock",
   "ebf3a2b1e314aa5f": "Kör i terminalen",
   "122a8512abc51180": "Detaljer",
@@ -5895,7 +5913,6 @@
   "69d4ae8c0ea74441": "Uppdatera mikrofoner",
   "9eb2900e080885a9": "Andra modeller",
   "692ab6310c81b85f": "Välj en modell",
-  "fe8ed6127f1d8a28": "Försök igen",
   "b587aeb10f238d17": "Ladda ned modell",
   "c89e52c7e756475e": "Kräver en administratör för att laddas ned",
   "0ce52f02e2622a13": [
@@ -9858,6 +9875,7 @@
   "97c7de6aaab317a2": "Högerpanel: stäng",
   "97b8f50a68ff3e02": "Pull request: kopiera nummer",
   "a608714c5062154d": "Diff: växla",
+  "430c43b0333e0080": "Issues: Open",
   "c63b12ef6fc2d448": "Förhandsvisning: växla",
   "6ca1f18ba380f986": "Förhandsvisning: uppdatera",
   "a5b6c1936995ec20": "Förhandsvisning: zooma in",
@@ -12463,8 +12481,6 @@
     },
     " är angiven på servern, så den åsidosätter kontot som valts här tills den tas bort."
   ],
-  "b53527a02b031077": "Urklipps-API:t är inte tillgängligt vid kopiering av inloggningskoden.",
-  "a9a5c6fe0166c0e3": "Kunde inte kopiera inloggningskoden till urklipp.",
   "f18f93cf2941bfc3": "Inloggat GitHub-konto",
   "f7b3ac7ea71b2a41": "Visa konto",
   "8de5a4366b58bdba": "Dölj konto",
@@ -12472,7 +12488,6 @@
   "9e8db85a88bbfa4a": "Inloggad",
   "4e4ab7e39d3cb684": "Godkänn appen på GitHub för att slutföra inloggningen.",
   "154b0a0947b7f831": "En mycket högre gräns för GitHub API än en personlig token eller gh login.",
-  "e860c536bb9cad2d": "Logga in med GitHub",
   "c97e21dd6897fa79": [
     "Inloggad som",
     {
@@ -12480,18 +12495,8 @@
       "t": "RedactedSensitiveText"
     }
   ],
-  "a9d6996c73500a5c": "Kopiera koden och öppna GitHub",
-  "4b4a237faa5c3ded": [
-    "Väntar på godkännande · koden går ut ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "795283fe03fcfac4": "Når repon i konton och organisationer som har installerat appen.",
   "834dced9a4651f60": "Installera i en organisation",
-  "d15cc7522e8d9637": "Hantera på GitHub",
   "7813f10f3f534004": "Status okänd",
   "4f3c3b40b25cac07": "Växla synlighet för versionshanteringskonton",
   "16ffdd2f02752973": "Växla detaljer för {label}",
@@ -13316,7 +13321,6 @@
   "300a948f90c4d75c": "Gå tillbaka",
   "2a50e229df85d553": "Gå framåt",
   "ae82c69888741405": "Ortres hem",
-  "8e9626aa27cb188a": "Ärenden",
   "aed763efb0a6d555": "Ny tråd",
   "ce9a4284583ec40b": "Nytt projekt",
   "20283eb1dd6119f9": "{count, plural, one {{count} bilaga} other {{count} bilagor}}",

@@ -1723,15 +1723,32 @@
   "0f3a6c8fc59020b7": "Raccourcis clavier",
   "ee3e8bd8b7918aec": "Rechercher",
   "6d9bf91f0d4b7ba3": "Conversations",
+  "8e9626aa27cb188a": "Tickets",
   "da9a6e38757e32f9": "Liste de choses à faire",
   "0a75e464d833bca8": "Paramètres",
   "481dd7524adb0dbc": "Navigation principale",
   "c1b7649ac731ed07": "Plugins",
+  "b53527a02b031077": "L’API Presse-papiers n’est pas disponible pour copier le code de connexion.",
+  "a9a5c6fe0166c0e3": "Impossible de copier le code de connexion dans le presse-papiers.",
+  "fe8ed6127f1d8a28": "Réessayer",
+  "e860c536bb9cad2d": "Se connecter avec GitHub",
+  "7c1923203049d602": "Copier le code",
   "7ec27b93651bc46a": "Compte GitHub",
   "2543655df54b5176": "Actif",
   "0d77317043269532": "Ouvrir les réglages",
   "b844b54d488e58a0": "Vérification de GitHub…",
   "02e4bf54628c1e2b": "Non connecté à GitHub",
+  "45d35d67df693f2c": "A far higher GitHub API rate limit than a personal token or gh login.",
+  "72d2da60b574031b": "Approve the app on GitHub to finish signing in.",
+  "a9d6996c73500a5c": "Copier le code et ouvrir GitHub",
+  "4b4a237faa5c3ded": [
+    "En attente d’approbation · le code expire à ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
   "45ca4a0f08683788": [
     "Exécutez ",
     {
@@ -1759,6 +1776,7 @@
     }
   ],
   "45fe62464661f746": "Comptes connectés",
+  "d15cc7522e8d9637": "Gérer sur GitHub",
   "86d287aa1993a091": "Fermer",
   "68c3fc91482c027e": "Fermer (Esc)",
   "1e66fd3a60fe2d6f": "Afficher/masquer la barre latérale principale",
@@ -1962,6 +1980,7 @@
   "a1fcc064a5cece14": "Copier le fil",
   "2eb493c9e7a5fe9a": "Associer une pull request au fil",
   "abbbacfec60327d7": "Afficher les éléments associés",
+  "de548fe0a3abe599": "Open changes",
   "67f5b13c3c7bcd40": "Partager avec un invité",
   "82da5b8b340217ac": "Redémarrer la session de l’agent",
   "963d099509eabcd6": "La session de l’agent va redémarrer",
@@ -4735,7 +4754,6 @@
   "eb6e0584cf4a2a1d": "Langage : {language}",
   "d76c606a3c519b78": "Désactiver le retour à la ligne",
   "2b683498cee8c8a7": "Retour à la ligne",
-  "7c1923203049d602": "Copier le code",
   "637817e4ff79c90e": "Actions du bloc de code",
   "ebf3a2b1e314aa5f": "Exécuter dans le terminal",
   "122a8512abc51180": "Détails",
@@ -5895,7 +5913,6 @@
   "69d4ae8c0ea74441": "Actualiser les microphones",
   "9eb2900e080885a9": "Autres modèles",
   "692ab6310c81b85f": "Choisir un modèle",
-  "fe8ed6127f1d8a28": "Réessayer",
   "b587aeb10f238d17": "Télécharger le modèle",
   "c89e52c7e756475e": "Téléchargement réservé à un administrateur",
   "0ce52f02e2622a13": [
@@ -9851,6 +9868,7 @@
   "97c7de6aaab317a2": "Panneau de droite : fermer",
   "97b8f50a68ff3e02": "Pull request : copier le numéro",
   "a608714c5062154d": "Diff : afficher/masquer",
+  "430c43b0333e0080": "Issues: Open",
   "c63b12ef6fc2d448": "Aperçu : afficher/masquer",
   "6ca1f18ba380f986": "Aperçu : actualiser",
   "a5b6c1936995ec20": "Aperçu : zoom avant",
@@ -12454,8 +12472,6 @@
     },
     " est défini sur le serveur et remplace donc le compte choisi ici jusqu’à ce qu’il soit retiré."
   ],
-  "b53527a02b031077": "L’API Presse-papiers n’est pas disponible pour copier le code de connexion.",
-  "a9a5c6fe0166c0e3": "Impossible de copier le code de connexion dans le presse-papiers.",
   "f18f93cf2941bfc3": "Compte GitHub connecté",
   "f7b3ac7ea71b2a41": "Afficher le compte",
   "8de5a4366b58bdba": "Masquer le compte",
@@ -12463,7 +12479,6 @@
   "9e8db85a88bbfa4a": "Connecté",
   "4e4ab7e39d3cb684": "Approuvez l’app sur GitHub pour terminer la connexion.",
   "154b0a0947b7f831": "Une limite de débit de l’API GitHub bien plus élevée qu’avec un jeton personnel ou gh login.",
-  "e860c536bb9cad2d": "Se connecter avec GitHub",
   "c97e21dd6897fa79": [
     "Connecté en tant que ",
     {
@@ -12471,18 +12486,8 @@
       "t": "RedactedSensitiveText"
     }
   ],
-  "a9d6996c73500a5c": "Copier le code et ouvrir GitHub",
-  "4b4a237faa5c3ded": [
-    "En attente d’approbation · le code expire à ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    }
-  ],
   "795283fe03fcfac4": "Accède aux dépôts des comptes et organisations qui ont installé l’app.",
   "834dced9a4651f60": "Installer sur une organisation",
-  "d15cc7522e8d9637": "Gérer sur GitHub",
   "7813f10f3f534004": "Statut inconnu",
   "4f3c3b40b25cac07": "Afficher ou masquer le compte de gestion de versions",
   "16ffdd2f02752973": "Afficher ou masquer les détails de {label}",
@@ -13307,7 +13312,6 @@
   "300a948f90c4d75c": "Revenir en arrière",
   "2a50e229df85d553": "Avancer",
   "ae82c69888741405": "La maison d'Ortres",
-  "8e9626aa27cb188a": "Tickets",
   "aed763efb0a6d555": "Nouveau fil",
   "ce9a4284583ec40b": "Nouveau projet",
   "20283eb1dd6119f9": "{count, plural, one {{count} pièce jointe} other {{count} pièces jointes}}",
