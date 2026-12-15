@@ -1,6 +1,7 @@
 import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
 
 import { agentHarnessLabel } from "./agentModelLabels";
+import type { ProviderOption } from "./agentForm";
 import { shownAgentStatus } from "./heldRuns";
 import type {
   AgentStatus,
@@ -307,6 +308,10 @@ export interface TeamSession {
   readonly avatar?: string | undefined;
   /** Harness (or provider) and model, e.g. "Codex · gpt-5". */
   readonly runtime: string;
+  /** The friendly model label the row shortens, e.g. "deepseek-v4.1-flash". */
+  readonly model?: string | undefined;
+  /** The provider's brand, so the row shows its logo instead of its name. */
+  readonly provider?: ProviderOption | null | undefined;
   /** The member's role from when it was created, e.g. "Reviewer". */
   readonly role: string;
   /** Manager for the AI deputy, leader for the leader of a team the user does not own. */
@@ -333,6 +338,7 @@ export function teamSessions(
   tasks: ReadonlyArray<WorkspaceTask>,
   modelLabel: (agent: WorkspaceAgent) => string = (agent) => agent.model,
   group?: Pick<WorkspaceGroup, "deputyId" | "leaderId" | "ownerIsUser"> | null,
+  providerOf?: (agent: WorkspaceAgent) => ProviderOption | undefined,
 ): ReadonlyArray<TeamSession> {
   const badgeOf = (agent: WorkspaceAgent): TeamMemberBadge | null => {
     if (group === undefined || group === null) return null;
@@ -355,15 +361,16 @@ export function teamSessions(
               (candidate.status === "running" || candidate.status === "queued"),
           )
           .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null;
+      const label = modelLabel(agent);
       return {
         agentId: agent.id,
         threadId: agent.threadId ?? null,
         name: agent.name,
         color: agent.color,
         avatar: agent.avatar,
-        runtime: [agentHarnessLabel(agent), shortModelLabel(modelLabel(agent))]
-          .filter(Boolean)
-          .join(" · "),
+        runtime: [agentHarnessLabel(agent), shortModelLabel(label)].filter(Boolean).join(" · "),
+        model: label,
+        provider: providerOf?.(agent) ?? null,
         role: agent.role,
         badge: badgeOf(agent),
         status: agent.status,

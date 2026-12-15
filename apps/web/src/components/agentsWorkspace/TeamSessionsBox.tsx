@@ -18,6 +18,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentAvatar } from "./WorkspaceChrome";
 import { MemberRoleBadge } from "./MemberRoleBadge";
+import { ProviderModelLabel } from "./ProviderModelLabel";
 import { cancelLongPress, consumeLongPress, startLongPress } from "./longPressContextMenu";
 import { formatElapsed, type TeamSession } from "./workspaceChat";
 
@@ -112,6 +113,7 @@ function SessionRow({
   const defaultTitle = `${teamName} · ${session.name}`;
   const threadTitle = shell?.title?.trim() ?? "";
   const renamedTitle = threadTitle !== "" && threadTitle !== defaultTitle ? threadTitle : null;
+  const modelLabel = session.model?.trim() || session.runtime;
   const detail =
     activity === "needs-you"
       ? gt("Needs your answer")
@@ -123,7 +125,7 @@ function SessionRow({
             ? (session.taskTitle ?? gt("Working"))
             : session.threadId === null
               ? gt("No session yet")
-              : (renamedTitle ?? (session.runtime || gt("Idle")));
+              : (renamedTitle ?? (modelLabel === "" ? gt("Idle") : null));
   // Only simulated work can be paused here; a real session is stopped from its thread.
   const pausable = session.threadId === null && (activity === "running" || activity === "paused");
   const hasSession = session.threadId !== null;
@@ -232,22 +234,22 @@ function SessionRow({
               {session.badge === null ? null : <MemberRoleBadge badge={session.badge} />}
             </span>
             <span className="mt-0.5 flex min-w-0 items-center gap-1 text-4xs">
-              {session.role === "" ? null : (
-                <>
-                  <span className="max-w-[40%] shrink-0 truncate font-medium text-muted-foreground">
-                    {session.role}
-                  </span>
-                  <span className="shrink-0 text-muted-foreground">·</span>
-                </>
+              {detail === null ? (
+                <ProviderModelLabel
+                  provider={session.provider}
+                  model={modelLabel}
+                  className="text-muted-foreground"
+                />
+              ) : (
+                <span
+                  className={cn(
+                    "min-w-0 truncate",
+                    activity === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {detail}
+                </span>
               )}
-              <span
-                className={cn(
-                  "min-w-0 truncate",
-                  activity === "failed" ? "text-destructive-foreground" : "text-muted-foreground",
-                )}
-              >
-                {detail}
-              </span>
             </span>
           </span>
           {activity === "running" && session.startedAt !== null ? (
