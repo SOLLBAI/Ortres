@@ -242,6 +242,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.resolve.outputs.tag }}
           CHECKOUT_REF: ${{ needs.resolve.outputs.checkout_ref }}
           PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
