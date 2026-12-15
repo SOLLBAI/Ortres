@@ -178,6 +178,10 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/contracts": {
+      // The Rust schema index is exported by running this script from the package.
+      "entry": ["scripts/export-rust-schema.ts"],
+    },
     "packages/effect-acp": {
       "includeEntryExports": true,
       "entry": ["test/fixtures/*.ts"],
