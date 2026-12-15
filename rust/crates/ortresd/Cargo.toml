@@ -5,6 +5,18 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "ws"] }
+futures = "0.3"
+ortres-protocol = { path = "../ortres-protocol" }
+reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "macros", "sync", "time", "process", "io-util", "signal"] }
+tokio-tungstenite = "0.27"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+pretty_assertions = "1"
 
 [lints]
 workspace = true

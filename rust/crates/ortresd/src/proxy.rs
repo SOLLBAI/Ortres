@@ -1,0 +1,63 @@
+//! Forwards every HTTP request to the Node server unchanged, and hands
+//! WebSocket upgrades to `socket`.
+
+use crate::net::{is_hop_by_hop, upstream_headers};
+use crate::socket;
+use axum::body::Body;
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::http::{Request, Response, StatusCode};
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+/// The client's address, as the connection it came on saw it.
+#[derive(Clone, Copy, Debug)]
+pub struct Peer(pub SocketAddr);
+
+pub struct AppState {
+    pub upstream_port: u16,
+    pub secret: String,
+    pub http: reqwest::Client,
+}
+
+pub async fn handle(
+    State(state): State<Arc<AppState>>,
+    ConnectInfo(Peer(peer)): ConnectInfo<Peer>,
+    request: Request<Body>,
+) -> Response<Body> {
+    let (mut parts, body) = request.into_parts();
+    if parts.headers.contains_key("upgrade") {
+        return match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
+            Ok(upgrade) => socket::handle(state, peer, parts, upgrade).await,
+            Err(rejection) => axum::response::IntoResponse::into_response(rejection),
+        };
+    }
+    let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
+    let url = format!("http://127.0.0.1:{}{path}", state.upstream_port);
+    let headers = upstream_headers(&parts.headers, peer.ip(), &state.secret, false);
+    let upstream = state
+        .http
+        .request(parts.method, url)
+        .headers(headers)
+        .body(reqwest::Body::wrap_stream(body.into_data_stream()))
+        .send()
+        .await;
+    let Ok(upstream) = upstream else {
+        return status(StatusCode::BAD_GATEWAY);
+    };
+    let mut response = Response::builder().status(upstream.status());
+    for (name, value) in upstream.headers() {
+        if !is_hop_by_hop(name) {
+            response = response.header(name, value);
+        }
+    }
+    response
+        .body(Body::from_stream(upstream.bytes_stream()))
+        .unwrap_or_else(|_| status(StatusCode::BAD_GATEWAY))
+}
+
+pub fn status(code: StatusCode) -> Response<Body> {
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = code;
+    response
+}

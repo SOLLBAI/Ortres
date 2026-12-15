@@ -25,6 +25,7 @@ import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Console from "effect/Console";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -259,6 +260,7 @@ import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
+import { SidecarConfig, sidecarListenLine } from "./sidecar.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@ortres/shared/Net";
@@ -398,6 +400,12 @@ const layerHttpServer = Layer.unwrap(
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
+    const sidecar = yield* SidecarConfig;
+    // Behind ortresd, which owns the public listener and its network filter.
+    const listen = Option.match(sidecar.port, {
+      onNone: () => ({ host: bindHost, port: config.port }),
+      onSome: (port) => ({ host: "127.0.0.1", port }),
+    });
     const mtlsResolved = isMtlsEnabled(config)
       ? yield* resolveMtlsServerConfig({
           enabled: true,
@@ -408,6 +416,17 @@ const layerHttpServer = Layer.unwrap(
           caPath: config.tlsCaPath,
         })
       : undefined;
+    if (Option.isSome(sidecar.port)) {
+      // ortresd binds the public listener this config resolved to; see sidecar.ts.
+      yield* Console.log(
+        sidecarListenLine({
+          host: bindHost ?? null,
+          port: config.port,
+          privateNetworkOnly: config.privateNetworkOnly === true,
+          mtls: mtlsResolved !== undefined,
+        }),
+      );
+    }
     if (mtlsResolved !== undefined) {
       yield* Effect.logInfo("Starting local TLS 1.3 mTLS server", {
         caFingerprint256: mtlsResolved.caFingerprint256,
@@ -433,14 +452,14 @@ const layerHttpServer = Layer.unwrap(
         const server = rejectRequestsUntilServing(
           keepIdleConnections(guardHttpResponseWriteErrors(rawServer)),
         );
-        if (config.privateNetworkOnly) {
+        if (config.privateNetworkOnly && Option.isNone(sidecar.port)) {
           runSync(closeNonPrivateNetworkConnections(server));
         }
         return server;
       },
       {
-        host: bindHost,
-        port: config.port,
+        host: listen.host,
+        port: listen.port,
         gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
         // Context takeover stays enabled (ws default) so the compression
         // window is shared across frames â€” that also makes small frames cheap

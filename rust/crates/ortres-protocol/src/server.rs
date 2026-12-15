@@ -107,6 +107,151 @@ struct InFlight {
     ack: Arc<Notify>,
 }
 
+/// The requests of one connection. `serve_connection` drives it from a whole
+/// socket; a proxy that answers only some requests itself feeds it those.
+pub struct Session {
+    router: Arc<Router>,
+    upgrade_headers: Vec<(String, String)>,
+    events: mpsc::UnboundedSender<Event>,
+    event_rx: mpsc::UnboundedReceiver<Event>,
+    in_flight: HashMap<RequestId, InFlight>,
+    notification_index: u64,
+}
+
+impl Session {
+    pub fn new(router: Arc<Router>, upgrade_headers: Vec<(String, String)>) -> Self {
+        let (events, event_rx) = mpsc::unbounded_channel();
+        Self {
+            router,
+            upgrade_headers,
+            events,
+            event_rx,
+            in_flight: HashMap::new(),
+            notification_index: 0,
+        }
+    }
+
+    /// Whether a request with this id is running here, so its `Ack` and
+    /// `Interrupt` belong here.
+    pub fn owns(&self, id: &RequestId) -> bool {
+        self.in_flight.contains_key(id)
+    }
+
+    /// Handles one decoded message from a frame and returns the immediate replies.
+    pub fn handle_value(&mut self, message: &Value) -> Vec<FromServer> {
+        match FromClient::decode(message, &mut self.notification_index) {
+            Ok(message) => self.handle(message),
+            Err(DecodeError::Defect(defect)) => vec![FromServer::Defect(Value::String(defect))],
+            Err(DecodeError::InvalidRequest { id, defect }) => vec![FromServer::Exit {
+                request_id: id,
+                exit: Exit::die(defect),
+            }],
+            Err(DecodeError::DroppedNotification) => Vec::new(),
+        }
+    }
+
+    pub fn handle(&mut self, message: FromClient) -> Vec<FromServer> {
+        let mut out = Vec::new();
+        match message {
+            FromClient::Request(request) => self.start_request(request, &mut out),
+            FromClient::Ping => out.push(FromServer::Pong),
+            FromClient::Ack(id) => {
+                if let Some(request) = self.in_flight.get(&id) {
+                    request.ack.notify_one();
+                }
+            }
+            FromClient::Interrupt(id) => {
+                // An unknown id gets no reply, as effect behaves over a socket.
+                if let Some(request) = self.in_flight.remove(&id) {
+                    request.abort.abort();
+                    out.push(FromServer::Exit {
+                        request_id: id,
+                        exit: Exit::interrupt(),
+                    });
+                }
+            }
+            // effect ends the client once its requests finish; over a socket
+            // nothing is sent and later requests are still answered.
+            FromClient::Eof => {}
+        }
+        out
+    }
+
+    /// The next frame a running request produced. Pending while none runs.
+    pub async fn next(&mut self) -> FromServer {
+        loop {
+            let Some(event) = self.event_rx.recv().await else {
+                return std::future::pending().await;
+            };
+            match event {
+                Event::Frame(id, message) => {
+                    if self.in_flight.contains_key(&id) {
+                        if matches!(message, FromServer::Exit { .. }) {
+                            self.in_flight.remove(&id);
+                        }
+                        return message;
+                    }
+                }
+                Event::Done(id) => {
+                    self.in_flight.remove(&id);
+                }
+            }
+        }
+    }
+
+    fn start_request(&mut self, request: Request, out: &mut Vec<FromServer>) {
+        if self.in_flight.contains_key(&request.id) {
+            return;
+        }
+        let Some(handler) = self.router.handlers.get(&request.tag).cloned() else {
+            if !request.is_notification {
+                out.push(FromServer::Exit {
+                    request_id: request.id,
+                    exit: Exit::die(format!("Unknown request tag: {}", request.tag)),
+                });
+            }
+            return;
+        };
+        let mut headers = self.upgrade_headers.clone();
+        headers.extend(request.headers);
+        let context = RequestContext {
+            id: request.id.clone(),
+            tag: request.tag,
+            headers,
+        };
+        let id = request.id;
+        let silent = request.is_notification || request.discard;
+        if request.discard {
+            // effect acknowledges a discarded call once its handler starts.
+            out.push(FromServer::Exit {
+                request_id: id.clone(),
+                exit: Exit::Success(Value::Null),
+            });
+        }
+        let ack = Arc::new(Notify::new());
+        let task = run_request(
+            handler,
+            request.payload,
+            context,
+            silent,
+            ack.clone(),
+            self.events.clone(),
+        );
+        let (abort, registration) = AbortHandle::new_pair();
+        // Silent requests are tracked too, so closing the connection cancels them.
+        self.in_flight.insert(id, InFlight { abort, ack });
+        tokio::spawn(Abortable::new(task, registration));
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        for (_, request) in self.in_flight.drain() {
+            request.abort.abort();
+        }
+    }
+}
+
 /// Serves one connection until the client closes it or the transport fails.
 /// Every running request is cancelled when this returns.
 pub async fn serve_connection<I, O>(
@@ -118,44 +263,31 @@ pub async fn serve_connection<I, O>(
     I: Stream<Item = String> + Unpin,
     O: Sink<String> + Unpin,
 {
-    let (events, mut event_rx) = mpsc::unbounded_channel::<Event>();
-    let mut in_flight: HashMap<RequestId, InFlight> = HashMap::new();
-    let mut notification_index = 0u64;
+    let mut session = Session::new(router, options.upgrade_headers.clone());
     let mut heartbeat = options.heartbeat.map(|every| {
         let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         interval
     });
-
-    let send = |message: FromServer| -> Vec<String> {
-        let text = message.encode().to_string();
-        if options.split_frames {
-            split_frame(&text, FRAME_PART_BYTES)
-        } else {
-            vec![text]
-        }
-    };
-
     'connection: loop {
         let mut out: Vec<FromServer> = Vec::new();
         tokio::select! {
             frame = incoming.next() => {
                 let Some(frame) = frame else { break 'connection };
-                handle_frame(&frame, &router, &options, &events, &mut in_flight, &mut notification_index, &mut out);
-            }
-            Some(event) = event_rx.recv() => match event {
-                Event::Frame(id, message) => {
-                    if in_flight.contains_key(&id) {
-                        if matches!(message, FromServer::Exit { .. }) {
-                            in_flight.remove(&id);
+                match decode_frame(&frame) {
+                    Ok(messages) => {
+                        for message in &messages {
+                            out.extend(session.handle_value(message));
                         }
-                        out.push(message);
                     }
+                    // The text differs from V8's JSON.parse message; clients only show it.
+                    Err(error) => out.push(FromServer::Defect(error_defect(
+                        "SyntaxError",
+                        &error.to_string(),
+                    ))),
                 }
-                Event::Done(id) => {
-                    in_flight.remove(&id);
-                }
-            },
+            }
+            message = session.next() => out.push(message),
             _ = async {
                 match heartbeat.as_mut() {
                     Some(interval) => { interval.tick().await; }
@@ -164,121 +296,23 @@ pub async fn serve_connection<I, O>(
             } => out.push(FromServer::Pong),
         }
         for message in out {
-            for text in send(message) {
+            for text in encode_frames(&message, options.split_frames) {
                 if outgoing.send(text).await.is_err() {
                     break 'connection;
                 }
             }
         }
     }
-    for (_, request) in in_flight.drain() {
-        request.abort.abort();
-    }
 }
 
-fn handle_frame(
-    frame: &str,
-    router: &Router,
-    options: &ServerOptions,
-    events: &mpsc::UnboundedSender<Event>,
-    in_flight: &mut HashMap<RequestId, InFlight>,
-    notification_index: &mut u64,
-    out: &mut Vec<FromServer>,
-) {
-    let messages = match decode_frame(frame) {
-        Ok(messages) => messages,
-        Err(error) => {
-            // The text differs from V8's JSON.parse message; clients only show it.
-            out.push(FromServer::Defect(error_defect(
-                "SyntaxError",
-                &error.to_string(),
-            )));
-            return;
-        }
-    };
-    for message in &messages {
-        match FromClient::decode(message, notification_index) {
-            Ok(FromClient::Request(request)) => {
-                start_request(request, router, options, events, in_flight, out);
-            }
-            Ok(FromClient::Ping) => out.push(FromServer::Pong),
-            Ok(FromClient::Ack(id)) => {
-                if let Some(request) = in_flight.get(&id) {
-                    request.ack.notify_one();
-                }
-            }
-            Ok(FromClient::Interrupt(id)) => {
-                // An unknown id gets no reply, as effect behaves over a socket.
-                if let Some(request) = in_flight.remove(&id) {
-                    request.abort.abort();
-                    out.push(FromServer::Exit {
-                        request_id: id,
-                        exit: Exit::interrupt(),
-                    });
-                }
-            }
-            // effect ends the client once its requests finish; over a socket
-            // nothing is sent and later requests are still answered.
-            Ok(FromClient::Eof) => {}
-            Err(DecodeError::Defect(defect)) => out.push(FromServer::Defect(Value::String(defect))),
-            Err(DecodeError::InvalidRequest { id, defect }) => out.push(FromServer::Exit {
-                request_id: id,
-                exit: Exit::die(defect),
-            }),
-            Err(DecodeError::DroppedNotification) => {}
-        }
+/// The text frames for one message, split into parts when the client asked.
+pub fn encode_frames(message: &FromServer, split: bool) -> Vec<String> {
+    let text = message.encode().to_string();
+    if split {
+        split_frame(&text, FRAME_PART_BYTES)
+    } else {
+        vec![text]
     }
-}
-
-fn start_request(
-    request: Request,
-    router: &Router,
-    options: &ServerOptions,
-    events: &mpsc::UnboundedSender<Event>,
-    in_flight: &mut HashMap<RequestId, InFlight>,
-    out: &mut Vec<FromServer>,
-) {
-    if in_flight.contains_key(&request.id) {
-        return;
-    }
-    let Some(handler) = router.handlers.get(&request.tag).cloned() else {
-        if !request.is_notification {
-            out.push(FromServer::Exit {
-                request_id: request.id,
-                exit: Exit::die(format!("Unknown request tag: {}", request.tag)),
-            });
-        }
-        return;
-    };
-    let mut headers = options.upgrade_headers.clone();
-    headers.extend(request.headers);
-    let context = RequestContext {
-        id: request.id.clone(),
-        tag: request.tag,
-        headers,
-    };
-    let id = request.id;
-    let silent = request.is_notification || request.discard;
-    if request.discard {
-        // effect acknowledges a discarded call once its handler starts.
-        out.push(FromServer::Exit {
-            request_id: id.clone(),
-            exit: Exit::Success(Value::Null),
-        });
-    }
-    let ack = Arc::new(Notify::new());
-    let task = run_request(
-        handler,
-        request.payload,
-        context,
-        silent,
-        ack.clone(),
-        events.clone(),
-    );
-    let (abort, registration) = AbortHandle::new_pair();
-    // Silent requests are tracked too, so closing the connection cancels them.
-    in_flight.insert(id, InFlight { abort, ack });
-    tokio::spawn(Abortable::new(task, registration));
 }
 
 async fn run_request(

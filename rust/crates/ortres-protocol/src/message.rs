@@ -20,7 +20,7 @@ impl RequestId {
         }
     }
 
-    fn from_value(value: &Value) -> Option<Self> {
+    pub fn from_value(value: &Value) -> Option<Self> {
         match value {
             Value::String(id) => Some(Self::String(id.clone())),
             Value::Number(id) => Some(Self::Number(id.clone())),
