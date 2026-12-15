@@ -70,6 +70,14 @@ async fn run(args: Args) -> anyhow::Result<()> {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()?,
+        files: Arc::new(ortres_fs::metadata::MetadataHost {
+            home: listen.home_dir.clone(),
+            server: ortres_fs::metadata::ServerDirs {
+                state_dir: listen.state_dir.clone().into(),
+                secrets_dir: listen.secrets_dir.clone().into(),
+                mtls_dir: listen.mtls_dir.clone().into(),
+            },
+        }),
     });
     let app = Router::new()
         .fallback(proxy::handle)

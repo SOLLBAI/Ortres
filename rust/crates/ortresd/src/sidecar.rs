@@ -16,6 +16,10 @@ pub struct Listen {
     pub port: u16,
     pub private_network_only: bool,
     pub mtls: bool,
+    pub home_dir: String,
+    pub state_dir: String,
+    pub secrets_dir: String,
+    pub mtls_dir: String,
 }
 
 impl Listen {
@@ -26,6 +30,10 @@ impl Listen {
             port: u16::try_from(value.get("port")?.as_u64()?).ok()?,
             private_network_only: value.get("privateNetworkOnly")?.as_bool()?,
             mtls: value.get("mtls")?.as_bool()?,
+            home_dir: value.get("homeDir")?.as_str()?.to_string(),
+            state_dir: value.get("stateDir")?.as_str()?.to_string(),
+            secrets_dir: value.get("secretsDir")?.as_str()?.to_string(),
+            mtls_dir: value.get("mtlsDir")?.as_str()?.to_string(),
         })
     }
 }
@@ -80,14 +88,18 @@ mod tests {
 
     #[test]
     fn parses_the_listen_line() {
-        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"privateNetworkOnly":true,"mtls":false}"#;
+        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"privateNetworkOnly":true,"mtls":false,"homeDir":"/h","stateDir":"/h/u","secretsDir":"/h/u/secrets","mtlsDir":"/h/u/mtls"}"#;
         assert_eq!(
             Listen::parse(line),
             Some(Listen {
                 host: None,
                 port: 3773,
                 private_network_only: true,
-                mtls: false
+                mtls: false,
+                home_dir: "/h".into(),
+                state_dir: "/h/u".into(),
+                secrets_dir: "/h/u/secrets".into(),
+                mtls_dir: "/h/u/mtls".into(),
             })
         );
         assert_eq!(Listen::parse("pairingUrl: http://x"), None);
