@@ -70,6 +70,29 @@ export function repositoryAccessRequired(
       };
 }
 
+/**
+ * The scoped project's own read failure, when it explains an empty list: the host answered for the
+ * project scope but could not read it (auth, rate limit, ...), so the page shows that reason
+ * instead of claiming the filters matched nothing. Repository access keeps its own state above.
+ */
+export function scopedPullRequestListError(
+  errors: ReadonlyArray<EnvironmentPullRequestError>,
+  scopedProjectId: string | undefined,
+  scopedEnvironmentId?: string | null,
+): EnvironmentPullRequestError | null {
+  if (scopedProjectId === undefined) return null;
+  return (
+    errors.find(
+      (candidate) =>
+        candidate.projectId === scopedProjectId &&
+        candidate.reason !== "repository-not-authorized" &&
+        (scopedEnvironmentId === undefined ||
+          scopedEnvironmentId === null ||
+          candidate.environmentId === scopedEnvironmentId),
+    ) ?? null
+  );
+}
+
 export type PullRequestGroupKey = "reviewRequested" | "authored" | "others";
 
 export interface PullRequestGroup<Entry extends PullRequestListEntry = PullRequestListEntry> {

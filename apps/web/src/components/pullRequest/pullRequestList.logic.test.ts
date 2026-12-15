@@ -43,6 +43,7 @@ import {
   mergePullRequestListDelta,
   repositoryAccessRequired,
   sameMergedPullRequestList,
+  scopedPullRequestListError,
 } from "./pullRequestList.logic";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
 import {
@@ -422,7 +423,7 @@ describe("remembered pull request list controls", () => {
     const storage = makeStorage();
     storage.setItem("t3.pullRequests.preferences", "{not json");
     expect(readPullRequestListPreferences(storage)).toEqual({
-      involvement: "reviewing",
+      involvement: "all",
       state: "open",
     });
   });
@@ -437,7 +438,7 @@ describe("remembered pull request list controls", () => {
       },
     };
     expect(readPullRequestListPreferences(denied)).toEqual({
-      involvement: "reviewing",
+      involvement: "all",
       state: "open",
     });
     expect(() =>
@@ -1112,6 +1113,21 @@ describe("repository access", () => {
     expect(repositoryAccessRequired([skipped], "project-2", "env-1")).toBeNull();
     expect(repositoryAccessRequired([skipped], "project-1", "env-2")).toBeNull();
     expect(repositoryAccessRequired([skipped], undefined)).toBeNull();
+  });
+
+  it("surfaces the scoped project's own read failure instead of an empty list", () => {
+    const failed = {
+      environmentId: "env-1",
+      projectId: "project-1",
+      projectTitle: "Nexus",
+      message: "acme/nexus could not be read.",
+    } as unknown as EnvironmentPullRequestError;
+    expect(scopedPullRequestListError([failed], "project-1", "env-1")).toBe(failed);
+    expect(scopedPullRequestListError([failed], "project-2", "env-1")).toBeNull();
+    expect(scopedPullRequestListError([failed], "project-1", "env-2")).toBeNull();
+    expect(scopedPullRequestListError([failed], undefined)).toBeNull();
+    expect(scopedPullRequestListError([skipped], "project-1", "env-1")).toBeNull();
+    expect(scopedPullRequestListError([], "project-1", "env-1")).toBeNull();
   });
 
   it("does not treat a generic project error or a filtered empty list as access-required", () => {
