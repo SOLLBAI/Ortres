@@ -21,6 +21,8 @@
     }
   },
   "scripts": {
+    "rust-schema": "node scripts/export-rust-schema.ts",
+    "rust-schema:check": "node scripts/export-rust-schema.ts --check",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --config ../../vite.config.ts --dir ."
   },
