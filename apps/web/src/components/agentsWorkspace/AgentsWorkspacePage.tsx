@@ -559,6 +559,13 @@ function AgentsWorkspaceLayout({
     navigate({ href: search === undefined ? "/agents/new" : `/agents/new?${search}` });
   };
 
+  /** A team's settings open in their own create-style window. */
+  const openTeamSettings = (groupId: string) => {
+    if (readOnly) return;
+    selectConversation({ kind: "group", id: groupId });
+    navigate({ href: `/agents/teams/${groupId}/settings` });
+  };
+
   const openSession = (agentId: string) => {
     const member = state.agents.find((candidate) => candidate.id === agentId);
     if (member?.threadId === undefined || member.groupId === null) return;
@@ -961,9 +968,7 @@ function AgentsWorkspaceLayout({
                 ? undefined
                 : (row) => {
                     if (row.kind !== "group") return;
-                    selectConversation({ kind: "group", id: row.id });
-                    setOverviewOpen(true);
-                    setOverviewTab("settings");
+                    openTeamSettings(row.id);
                   }
             }
             onDissolveTeam={
@@ -1106,11 +1111,14 @@ function AgentsWorkspaceLayout({
                   size="icon-sm"
                   variant="ghost"
                   onClick={() => {
-                    setOverviewOpen(true);
-                    // A team you lead has its settings to change; another team sets its workflow.
-                    if (isGroup) {
-                      setOverviewTab(activeGroup?.ownerIsUser === true ? "settings" : "workflow");
+                    // A team you lead opens its settings in the create-style window.
+                    if (isGroup && activeGroup?.ownerIsUser === true) {
+                      openTeamSettings(activeGroup.id);
+                      return;
                     }
+                    setOverviewOpen(true);
+                    // Another team sets its workflow in the overview.
+                    if (isGroup) setOverviewTab("workflow");
                   }}
                 >
                   <Settings2Icon className="size-4" />

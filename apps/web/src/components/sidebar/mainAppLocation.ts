@@ -10,7 +10,9 @@ export function isAppModalPage(pathname: string) {
     pathname === "/settings" ||
     pathname.startsWith("/settings/") ||
     pathname === "/usage" ||
-    pathname === "/agents/new"
+    pathname === "/agents/new" ||
+    // A team's settings open over its team view.
+    (pathname.startsWith("/agents/teams/") && pathname.endsWith("/settings"))
   );
 }
 
