@@ -5432,6 +5432,8 @@
   "9c7df6d5e2fd6c5c": "Gerenciar {provider}",
   "a8b3689b7848d529": "Não foi possível salvar as configurações.",
   "dd6fa89752876767": "Indisponível neste servidor: {hint}",
+  "603ec230678e2b5e": "Autenticado como {account} em {host} · {detail}",
+  "7087f9833a23187a": "Autenticado como {account} em {host}",
   "342c0a9b4ac363e1": "Autenticado como {account} · {detail}",
   "9fe255482b5f3af1": "Autenticado como {account}",
   "fe7dcfd7312bfa4e": "Autenticado · {detail}",

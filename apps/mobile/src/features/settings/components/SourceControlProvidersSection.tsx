@@ -58,6 +58,13 @@ export function sourceControlProviderSummary(
   const detail = Option.getOrNull(auth.detail);
   if (auth.status === "authenticated") {
     const account = Option.getOrNull(auth.account);
+    const host = Option.getOrNull(auth.host);
+    if (account && host && detail)
+      return resolve(
+        msg("Authenticated as {account} on {host} · {detail}", { account, host, detail }),
+      );
+    if (account && host)
+      return resolve(msg("Authenticated as {account} on {host}", { account, host }));
     if (account && detail)
       return resolve(msg("Authenticated as {account} · {detail}", { account, detail }));
     if (account) return resolve(msg("Authenticated as {account}", { account }));

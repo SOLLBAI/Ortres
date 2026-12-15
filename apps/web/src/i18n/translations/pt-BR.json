@@ -1727,6 +1727,38 @@
   "0a75e464d833bca8": "Configurações",
   "481dd7524adb0dbc": "Navegação primária",
   "c1b7649ac731ed07": "Plug-ins",
+  "7ec27b93651bc46a": "Conta do GitHub",
+  "2543655df54b5176": "Ativo",
+  "0d77317043269532": "Abrir configurações",
+  "b844b54d488e58a0": "Verificando o GitHub…",
+  "02e4bf54628c1e2b": "Não conectado ao GitHub",
+  "45ca4a0f08683788": [
+    "Execute ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "gh auth login"
+    },
+    " no host do servidor, ou adicione um token em Configurações → Controle de versão e issues."
+  ],
+  "75d1d1550101be9d": "Conectado ao GitHub",
+  "166a500d91121bd0": [
+    "Conectado como ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "696a1a6eca708738": [
+    "Nome do host: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "45fe62464661f746": "Contas conectadas",
   "86d287aa1993a091": "Fechar",
   "68c3fc91482c027e": "Fechar (Esc)",
   "1e66fd3a60fe2d6f": "Alternar barra lateral principal",

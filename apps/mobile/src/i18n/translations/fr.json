@@ -5432,6 +5432,8 @@
   "9c7df6d5e2fd6c5c": "Gérer {provider}",
   "a8b3689b7848d529": "Les paramètres n’ont pas pu être enregistrés.",
   "dd6fa89752876767": "Indisponible sur ce serveur : {hint}",
+  "603ec230678e2b5e": "Authentifié en tant que {account} sur {host} · {detail}",
+  "7087f9833a23187a": "Authentifié en tant que {account} sur {host}",
   "342c0a9b4ac363e1": "Authentifié en tant que {account} · {detail}",
   "9fe255482b5f3af1": "Authentifié en tant que {account}",
   "fe7dcfd7312bfa4e": "Authentifié · {detail}",

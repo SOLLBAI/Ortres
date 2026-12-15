@@ -137,7 +137,7 @@ export function parseGitHubAuth(
         host: chosen.host,
         detail:
           chosen.environmentVariable === null
-            ? undefined
+            ? "Using the GitHub CLI login."
             : `Using ${chosen.environmentVariable} from the server environment; it overrides the account chosen in Settings.`,
       }),
       ...accounts,
@@ -205,8 +205,16 @@ export const discovery = {
 } satisfies SourceControlCliDiscoverySpec;
 
 const decodeViewer = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ login: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({ login: Schema.String, avatar_url: Schema.optional(Schema.String) }),
+  ),
 );
+
+/** Only an https URL reaches an `<img>`; a remote could put anything in the field. */
+function displayableAvatarUrl(value: string | undefined): string | undefined {
+  const url = URL.parse(value?.trim() ?? "");
+  return url?.protocol === "https:" && url.username === "" ? url.toString() : undefined;
+}
 
 function environmentTokenVariable(environment: NodeJS.ProcessEnv): string | null {
   return ["GH_TOKEN", "GITHUB_TOKEN"].find((name) => environment[name]?.trim()) ?? null;
@@ -235,6 +243,17 @@ export const makeDiscovery = Effect.gen(function* () {
         GitHubClient.settings,
         current?.sourceControlHosts[GitHubClient.definition.kind],
       );
+      const avatarUrlFor = (host: string) =>
+        api.rest({ host, operation: "discovery", path: "user" }).pipe(
+          Effect.result,
+          Effect.map((result) =>
+            Result.isSuccess(result)
+              ? displayableAvatarUrl(
+                  Option.getOrUndefined(decodeViewer(result.success.body))?.avatar_url,
+                )
+              : undefined,
+          ),
+        );
       const cli = yield* probeSourceControlProvider({
         cwd,
         process: {
@@ -267,14 +286,23 @@ export const makeDiscovery = Effect.gen(function* () {
           ? `the ${appName} sign-in`
           : variable;
       if (tokenSource === null || settings.hosts["github.com"]?.enabled === false) {
-        return offerAppSignIn(cli);
+        // The GitHub CLI is the credential here, so the account is already known; only its
+        // picture needs a request.
+        const host = Option.getOrUndefined(cli.auth.host);
+        if (cli.auth.status !== "authenticated" || host === undefined) return offerAppSignIn(cli);
+        const avatarUrl = yield* avatarUrlFor(host);
+        return offerAppSignIn(
+          avatarUrl === undefined ? cli : { ...cli, auth: { ...cli.auth, avatarUrl } },
+        );
       }
       const viewer = yield* api
         .rest({ host: "github.com", operation: "discovery", path: "user" })
         .pipe(Effect.result);
-      const login = Result.isSuccess(viewer)
-        ? Option.getOrUndefined(decodeViewer(viewer.success.body))?.login
+      const viewerInfo = Result.isSuccess(viewer)
+        ? Option.getOrUndefined(decodeViewer(viewer.success.body))
         : undefined;
+      const login = viewerInfo?.login;
+      const avatarUrl = displayableAvatarUrl(viewerInfo?.avatar_url);
       const accounts = cli.auth.accounts === undefined ? {} : { accounts: cli.auth.accounts };
       return offerAppSignIn({
         ...cli,
@@ -285,6 +313,7 @@ export const makeDiscovery = Effect.gen(function* () {
                 status: "authenticated",
                 account: login,
                 host: "github.com",
+                ...(avatarUrl === undefined ? {} : { avatarUrl }),
                 detail: savedToken
                   ? "Using the token saved in Settings; it overrides GH_TOKEN and the gh login."
                   : signedIn

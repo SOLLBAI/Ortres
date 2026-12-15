@@ -1726,6 +1726,38 @@
   "0a75e464d833bca8": "Einstellungen",
   "481dd7524adb0dbc": "Primäre Navigation",
   "c1b7649ac731ed07": "Plugins",
+  "7ec27b93651bc46a": "GitHub-Konto",
+  "2543655df54b5176": "Aktiv",
+  "0d77317043269532": "Einstellungen öffnen",
+  "b844b54d488e58a0": "GitHub wird geprüft…",
+  "02e4bf54628c1e2b": "Nicht bei GitHub angemeldet",
+  "45ca4a0f08683788": [
+    "Führe ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "gh auth login"
+    },
+    " auf dem Serverhost aus oder füge ein Token unter Einstellungen → Versionskontrolle & Issues hinzu."
+  ],
+  "75d1d1550101be9d": "Bei GitHub angemeldet",
+  "166a500d91121bd0": [
+    "Angemeldet als ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "696a1a6eca708738": [
+    "Hostname: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "45fe62464661f746": "Verbundene Konten",
   "86d287aa1993a091": "Schließen",
   "68c3fc91482c027e": "Schließen (Esc)",
   "1e66fd3a60fe2d6f": "Hauptseitenleiste umschalten",

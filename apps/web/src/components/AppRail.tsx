@@ -16,6 +16,7 @@ import { isChatPathname } from "../customSchemePages";
 import { usePullRequestsSupported } from "../state/environments";
 import { useVisibleThreadShells } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
+import { AppRailAccountButton } from "./AppRailAccountButton";
 import { resolveLastVisitedChatThread } from "./chatSidebarThread";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
@@ -186,6 +187,7 @@ export function AppRail() {
         >
           <PuzzleIcon className="size-5" />
         </RailButton>
+        <AppRailAccountButton />
         <RailButton
           active={settingsItem.active}
           label={settingsItem.label}

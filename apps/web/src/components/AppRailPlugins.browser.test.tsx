@@ -9,6 +9,8 @@ import { TooltipProvider } from "./ui/tooltip";
 
 vi.mock("../state/environments", () => ({ usePullRequestsSupported: () => false }));
 vi.mock("../state/entities", () => ({ useVisibleThreadShells: () => [] }));
+// The rail's account menu owns its own environment queries; this test is about plugins.
+vi.mock("./AppRailAccountButton", () => ({ AppRailAccountButton: () => null }));
 
 describe("Plugins in the app rail", () => {
   it("opens the plugin manager from the rail and renders no floating pill", async () => {
