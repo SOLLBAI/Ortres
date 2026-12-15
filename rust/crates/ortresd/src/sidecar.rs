@@ -1,0 +1,95 @@
+//! Starts today's Node server behind ortresd (see apps/server/src/sidecar.ts).
+
+use anyhow::{Context, bail};
+use serde_json::Value;
+use std::process::Stdio;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command};
+
+const LISTEN_LINE: &str = "ORTRES_SIDECAR_LISTEN ";
+
+/// The public listener the Node server resolved from its own flags and env.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listen {
+    /// `None` binds every interface, as Node does without a host.
+    pub host: Option<String>,
+    pub port: u16,
+    pub private_network_only: bool,
+    pub mtls: bool,
+}
+
+impl Listen {
+    pub fn parse(line: &str) -> Option<Self> {
+        let value: Value = serde_json::from_str(line.strip_prefix(LISTEN_LINE)?).ok()?;
+        Some(Self {
+            host: value.get("host")?.as_str().map(str::to_string),
+            port: u16::try_from(value.get("port")?.as_u64()?).ok()?,
+            private_network_only: value.get("privateNetworkOnly")?.as_bool()?,
+            mtls: value.get("mtls")?.as_bool()?,
+        })
+    }
+}
+
+pub struct Sidecar {
+    pub child: Child,
+    pub listen: Listen,
+}
+
+/// Spawns `node <entry> <args>` with the sidecar env and waits for its listen
+/// line. Its other stdout lines are passed through; the child dies with us.
+pub async fn start(
+    node: &str,
+    entry: &str,
+    args: &[String],
+    internal_port: u16,
+    secret: &str,
+) -> anyhow::Result<Sidecar> {
+    let mut child = Command::new(node)
+        .arg(entry)
+        .args(args)
+        .env("ORTRES_SIDECAR_PORT", internal_port.to_string())
+        .env("ORTRES_SIDECAR_SECRET", secret)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("could not start {node} {entry}"))?;
+    let stdout = child.stdout.take().context("node stdout is not piped")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let listen = loop {
+        let Some(line) = lines.next_line().await? else {
+            bail!("the Node server exited before it reported its listener");
+        };
+        if let Some(listen) = Listen::parse(&line) {
+            break listen;
+        }
+        println!("{line}");
+    };
+    tokio::spawn(async move {
+        while let Ok(Some(line)) = lines.next_line().await {
+            println!("{line}");
+        }
+    });
+    Ok(Sidecar { child, listen })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_listen_line() {
+        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"privateNetworkOnly":true,"mtls":false}"#;
+        assert_eq!(
+            Listen::parse(line),
+            Some(Listen {
+                host: None,
+                port: 3773,
+                private_network_only: true,
+                mtls: false
+            })
+        );
+        assert_eq!(Listen::parse("pairingUrl: http://x"), None);
+    }
+}

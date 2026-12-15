@@ -206,6 +206,7 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
+import { isSidecarRequest, SidecarConfig, withSidecarSessionFrame } from "./sidecar.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -3842,6 +3843,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const sql = yield* SqlClient.SqlClient;
+    const sidecar = yield* SidecarConfig;
     const e2eeEnvironmentId = yield* Effect.flatMap(
       ServerEnvironment.ServerEnvironment,
       (serverEnvironment) => serverEnvironment.getEnvironmentId,
@@ -3986,8 +3988,12 @@ export const layer = Layer.unwrap(
         const framedRequested = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
         const e2eeActive =
           e2eeRequested && currentSettings.e2eeMode !== "off" && Option.isSome(e2eeIdentity);
+        // Under the E2EE wrap: ortresd reads this frame in plaintext and drops it.
+        const rawUpgrade = isSidecarRequest(request.headers, sidecar.secret)
+          ? Effect.map(request.upgrade, (socket) => withSidecarSessionFrame(socket, session.scopes))
+          : request.upgrade;
         const encryptedUpgrade = e2eeActive
-          ? Effect.flatMap(request.upgrade, (socket) =>
+          ? Effect.flatMap(rawUpgrade, (socket) =>
               Effect.flatMap(Option.getOrThrow(e2eeIdentity).getKeypair, (keypair) =>
                 wrapServerSocketWithE2ee(socket, {
                   environmentId: e2eeEnvironmentId,
@@ -3995,7 +4001,7 @@ export const layer = Layer.unwrap(
                 }),
               ),
             )
-          : request.upgrade;
+          : rawUpgrade;
         const upgradeEffect = framedRequested
           ? Effect.map(encryptedUpgrade, splitLargeSocketFrames)
           : encryptedUpgrade;
