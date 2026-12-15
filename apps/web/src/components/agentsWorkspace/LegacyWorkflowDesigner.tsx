@@ -10,7 +10,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "lucide-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "../ui/button";
@@ -69,6 +69,7 @@ export function LegacyWorkflowDesigner({ scope }: { scope: AgentsWorkspaceState 
     workspace.activeAgent !== null && memberIds.has(workspace.activeAgent.id)
       ? workspace.activeAgent
       : null;
+  const locale = useLocale();
   const lockReason =
     activeGroup === null
       ? null
@@ -76,6 +77,7 @@ export function LegacyWorkflowDesigner({ scope }: { scope: AgentsWorkspaceState 
           members,
           visibleState.tasks.filter((task) => memberIds.has(task.agentId)),
           (visibleState.groupRequests ?? []).filter((request) => memberIds.has(request.agentId)),
+          locale,
         );
   const locked = lockReason !== null;
   const lockText = lockReason === null ? null : messages(lockReason);

@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-manual-memo, t3code/no-unreasoned-state-sync, shadcn/no-restyle -- The orchestration workspace derives conversations from live orchestration state. */
 import { Outlet, useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -367,8 +367,9 @@ function AgentsWorkspaceLayout({
       : null;
   const isGroup = activeGroup !== null;
   // A team that is still working may be viewed, but its workflow graph stays as it is.
+  const locale = useLocale();
   const workflowLockReason =
-    activeGroup === null ? null : teamWorkflowLockReasonForGroup(state, activeGroup.id);
+    activeGroup === null ? null : teamWorkflowLockReasonForGroup(state, activeGroup.id, locale);
 
   // Leave Connect mode as soon as the workflow locks, so the canvas does not stay armed.
   useEffect(() => {

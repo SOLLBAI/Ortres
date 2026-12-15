@@ -3985,6 +3985,7 @@
   "7bed7d3fbf638c3e": "Planning",
   "4dccb48528cb04d2": "Blocked",
   "0e56ea6a22e303ca": "Needs attention",
+  "0f0836572a384fa6": "Your workflow change was undone",
   "961e31db2024de6d": "Stopped before it started.",
   "64af93f58805fd5d": "Stopped. The session did not answer the stop: {reason}",
   "75f3c6ce546a01a1": "Loop with no limit: {who}. Add a cap on one link, e.g. |failure max 3|, or it could repeat forever.",

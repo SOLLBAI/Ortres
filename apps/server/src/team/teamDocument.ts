@@ -801,7 +801,7 @@ const handoffName = (name: string) => name.trim().replace(/^@/, "").trim().toLow
 
 const workHeadline = (task: string) => {
   const first = task.trim().split(/\r?\n/, 1)[0]?.trim() ?? "";
-  return first.length > 80 ? `${first.slice(0, 79).trimEnd()}â€¦` : first;
+  return first.length > 80 ? `${first.slice(0, 79).trimEnd()}…` : first;
 };
 
 /**

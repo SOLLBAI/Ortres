@@ -1,10 +1,13 @@
 import { ProjectId, RuntimeRequestId, ThreadId } from "@ortres/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@ortres/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import * as TeamWorkspace from "./TeamWorkspaceService.ts";
 import {
   changedWorkflowGroupIds,
   liveWorkingMemberIds,
@@ -144,6 +147,24 @@ describe("workflowWriteRefusal", () => {
     }),
   );
 
+  it.effect("reads who works from the stored copy, not the incoming document", () =>
+    Effect.gen(function* () {
+      const stored = {
+        ...base(),
+        agents: base().agents.map((agent) =>
+          agent.id === "w" ? { ...agent, status: "running" as const } : agent,
+        ),
+      };
+      // The client claims everyone is idle while it moves a node.
+      const incoming = {
+        ...base(),
+        agents: base().agents.map((agent) => (agent.id === "w" ? { ...agent, x: 300 } : agent)),
+      };
+      const reason = yield* refusal(stored, incoming, new Set());
+      expect(reason).toContain("Worker is working");
+    }),
+  );
+
   it.effect("allows a save that only changes statuses while a session runs", () =>
     Effect.gen(function* () {
       const before = base();
@@ -181,5 +202,80 @@ describe("liveWorkingMemberIds", () => {
         const ids = yield* liveWorkingMemberIds(doc, "team-1").pipe(Effect.provide(layer));
         expect([...ids]).toEqual(["w"]);
       }),
+  );
+});
+
+describe("TeamWorkspaceService save with the workflow lock", () => {
+  const storeLayer = TeamWorkspace.layer.pipe(
+    Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    Layer.provideMerge(threadsLayer(new Set([WORKER_THREAD]))),
+  );
+  const refuseWorkflowEdit = (stored: string, merged: string) =>
+    workflowWriteRefusal(stored, merged).pipe(
+      Effect.provide(threadsLayer(new Set([WORKER_THREAD]))),
+    );
+
+  it.effect(
+    "refuses a workflow edit, then accepts the next save that carries no workflow diff",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const teams = yield* TeamWorkspace.TeamWorkspaceService;
+        const first = yield* teams.save({ projectId: PROJECT_ID, state: JSON.stringify(base()) });
+
+        const moved = {
+          ...base(),
+          agents: base().agents.map((agent) => (agent.id === "w" ? { ...agent, x: 300 } : agent)),
+        };
+        const refused = yield* teams
+          .save(
+            { projectId: PROJECT_ID, revision: first.revision, state: JSON.stringify(moved) },
+            { refuseWorkflowEdit },
+          )
+          .pipe(Effect.flip);
+        expect(refused.reason).toBe("workflowLocked");
+        expect(refused.message).toContain("Worker is working");
+        const afterRefusal = JSON.parse(
+          (yield* teams.get({ projectId: PROJECT_ID })).state ?? "{}",
+        );
+        expect(afterRefusal).toEqual(base());
+
+        // The client rolled its workflow back; a status and task update now goes through.
+        const statusOnly = {
+          ...base(),
+          agents: base().agents.map((agent) => ({ ...agent, status: "running" as const })),
+          updatedAt: "2026-12-05T00:01:00.000Z",
+        };
+        yield* teams.save(
+          { projectId: PROJECT_ID, revision: first.revision, state: JSON.stringify(statusOnly) },
+          { refuseWorkflowEdit },
+        );
+        const saved = JSON.parse((yield* teams.get({ projectId: PROJECT_ID })).state ?? "{}");
+        expect(saved).toEqual(statusOnly);
+      }).pipe(Effect.provide(storeLayer)),
+  );
+
+  it.effect("checks the revision before the workflow lock", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const teams = yield* TeamWorkspace.TeamWorkspaceService;
+      yield* teams.save({ projectId: PROJECT_ID, state: JSON.stringify(base()) });
+      const moved = {
+        ...base(),
+        agents: base().agents.map((agent) => (agent.id === "w" ? { ...agent, x: 300 } : agent)),
+      };
+      const stale = yield* teams
+        .save(
+          {
+            projectId: PROJECT_ID,
+            revision: "1999-01-01T00:00:00.000Z",
+            state: JSON.stringify(moved),
+          },
+          { refuseWorkflowEdit },
+        )
+        .pipe(Effect.flip);
+      expect(stale.reason).toBeUndefined();
+      expect(stale.message).toContain("revision");
+    }).pipe(Effect.provide(storeLayer)),
   );
 });

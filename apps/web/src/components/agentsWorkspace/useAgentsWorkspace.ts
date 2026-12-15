@@ -164,6 +164,7 @@ import {
   type FirstServerRead,
   managerTurnGroupIds,
   mergeTeamWorkspaceFromServer,
+  rollbackWorkflowToServer,
   resolveWorkspaceOnLoad,
 } from "./teamWorkspaceSync";
 import {
@@ -191,6 +192,7 @@ import {
   addAgentToWorkspace,
   removeAgentsFromWorkspace,
   updateAgentInWorkspace,
+  workflowLockedSave,
   workspaceSaveResult,
   type WorkspaceSaveResult,
 } from "./workspaceState";
@@ -731,9 +733,26 @@ export function useAgentsWorkspace(input: {
     [input.environmentId, input.projectId],
   );
 
+  const readServerWorkspace = useCallback(async () => {
+    const result = await getTeamWorkspaceRef.current({
+      environmentId: input.environmentId as never,
+      input: {
+        projectId: input.projectId as never,
+        messagesPerConversation: INITIAL_MESSAGE_PAGE,
+      },
+    });
+    if (result._tag !== "Success" || result.value.state === null) return null;
+    const remote = parseWorkspaceState(result.value.state, input.projectId);
+    if (remote === null) return null;
+    serverRevision.current = result.value.revision ?? result.value.updatedAt ?? null;
+    return remote;
+  }, [input.environmentId, input.projectId]);
+
   /**
    * Saves with the revision this tab last read. A stale revision means a manager tool or another
-   * tab committed first: read that copy, merge this tab's edits onto it, then retry once.
+   * tab committed first: read that copy, merge this tab's edits onto it, then retry once. A save
+   * refused because a team runs drops this tab's workflow edits for the server's, so the edits
+   * that follow (chat, results, statuses) are not refused with it for the rest of the run.
    */
   const saveWorkspaceWithRevision = useCallback(
     async (stateToSave: AgentsWorkspaceState, scopeGroupIds?: ReadonlySet<string>) => {
@@ -748,31 +767,42 @@ export function useAgentsWorkspace(input: {
               : { revision: serverRevision.current as never }),
           },
         });
-      const first = await attempt(stateToSave);
-      if (first._tag === "Success") {
-        serverRevision.current = first.value.revision;
-        return first;
+      let saving = stateToSave;
+      let result = await attempt(saving);
+      if (result._tag === "Success") {
+        serverRevision.current = result.value.revision;
+        return result;
       }
-      const outcome = workspaceSaveResult(first);
-      if (outcome.ok || !(outcome.message ?? "").includes("revision")) return first;
-      const refreshed = await getTeamWorkspaceRef.current({
-        environmentId: input.environmentId as never,
-        input: {
-          projectId: input.projectId as never,
-          messagesPerConversation: INITIAL_MESSAGE_PAGE,
-        },
+      const failure = workspaceSaveResult(result);
+      if (!failure.ok && (failure.message ?? "").includes("revision")) {
+        const remote = await readServerWorkspace();
+        if (remote === null) return result;
+        saving = mergeTeamWorkspaceFromServer(saving, remote, scopeGroupIds);
+        writeState.current((current) =>
+          mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds),
+        );
+        result = await attempt(saving);
+        if (result._tag === "Success") {
+          serverRevision.current = result.value.revision;
+          return result;
+        }
+      }
+      if (!workflowLockedSave(result)) return result;
+      const refused = workspaceSaveResult(result);
+      const refusal = refused.ok ? null : refused.message;
+      const remote = await readServerWorkspace();
+      if (remote === null) return result;
+      writeState.current((current) => rollbackWorkflowToServer(current, remote));
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Your workflow change was undone")),
+        ...(refusal === null ? {} : { description: refusal }),
       });
-      if (refreshed._tag !== "Success" || refreshed.value.state === null) return first;
-      const remote = parseWorkspaceState(refreshed.value.state, input.projectId);
-      if (remote === null) return first;
-      serverRevision.current = refreshed.value.revision ?? refreshed.value.updatedAt ?? null;
-      const merged = mergeTeamWorkspaceFromServer(stateToSave, remote, scopeGroupIds);
-      writeState.current((current) => mergeTeamWorkspaceFromServer(current, remote, scopeGroupIds));
-      const retry = await attempt(merged);
-      if (retry._tag === "Success") serverRevision.current = retry.value.revision;
-      return retry;
+      result = await attempt(rollbackWorkflowToServer(saving, remote));
+      if (result._tag === "Success") serverRevision.current = result.value.revision;
+      return result;
     },
-    [input.environmentId, input.projectId, saveJson],
+    [input.environmentId, input.projectId, readServerWorkspace, saveJson],
   );
   // The server is the source of truth. A browser with no local copy opens it unchanged; a read
   // that fails or returns a document this client cannot parse never enables saving over it.

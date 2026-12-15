@@ -71,8 +71,21 @@ describe("teamWorkflowLockReason", () => {
       ],
       [],
       [{ agentId: "b", status: "running" }],
+      "en",
     );
     expect(reason).toContain("Alex and Bao are working");
+  });
+
+  it("joins the names in the UI's language", () => {
+    const members = [
+      { id: "a", status: "running" as const, name: "Alex" },
+      { id: "b", status: "running" as const, name: "Bao" },
+      { id: "c", status: "running" as const, name: "Cy" },
+    ];
+    expect(teamWorkflowLockReason(members, [], [], "en")).toContain(
+      "Alex, Bao, and Cy are working",
+    );
+    expect(teamWorkflowLockReason(members, [], [], "de")).toContain("Alex, Bao und Cy");
   });
 
   it("does not lock for a live request that is only waiting for Continue", () => {

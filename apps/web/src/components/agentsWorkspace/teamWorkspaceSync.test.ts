@@ -8,6 +8,7 @@ import {
   managerTurnRunning,
   mergeTeamWorkspaceFromServer,
   resolveWorkspaceOnLoad,
+  rollbackWorkflowToServer,
 } from "./teamWorkspaceSync";
 
 const group: WorkspaceGroup = {
@@ -238,6 +239,32 @@ describe("saving while the team works", () => {
     expect(
       managerTurnRunning(state({ groupRequests: [{ ...request("m"), status: "done" }] })),
     ).toBe(false);
+  });
+});
+
+describe("rollbackWorkflowToServer", () => {
+  it("drops this tab's workflow edits for the server's and keeps everything else", () => {
+    const server = state();
+    const [manager, worker] = server.agents;
+    const stored = { ...server, edges: [edge(manager!.id, worker!.id)] };
+    const local: AgentsWorkspaceState = {
+      ...stored,
+      agents: [{ ...manager!, x: 400, instructions: "Redesigned.", status: "running" }],
+      edges: [],
+      tombstones: { agents: [worker!.id], edges: [stored.edges[0]!.id] },
+      messages: {
+        [manager!.id]: [{ id: "msg-1", role: "user", text: "Hi", at: server.updatedAt }],
+      },
+    };
+
+    const rolled = rollbackWorkflowToServer(local, stored);
+
+    expect(rolled.agents.map((agent) => agent.id)).toEqual([manager!.id, worker!.id]);
+    expect(rolled.agents[0]).toMatchObject({ x: manager!.x, instructions: manager!.instructions });
+    expect(rolled.agents[0]!.status).toBe("running");
+    expect(rolled.edges).toEqual(stored.edges);
+    expect(rolled.tombstones).toBeUndefined();
+    expect(rolled.messages).toBe(local.messages);
   });
 });
 

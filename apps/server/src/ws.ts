@@ -98,8 +98,6 @@ import {
   PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
-  TeamWorkspaceError,
-  type TeamWorkspaceSaveInput,
   ThreadId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
@@ -1989,20 +1987,10 @@ export const layerWsRpc = (
       });
 
       /** Refuses a save that edits a running team's workflow, whichever client sent it. */
-      const saveTeamWorkspace = Effect.fn("ws.teamWorkspace.save")(function* (
-        input: TeamWorkspaceSaveInput,
-      ) {
-        yield* Effect.annotateCurrentSpan({ "team.project_id": input.projectId });
-        const previous = yield* teamWorkspaces
-          .get({ projectId: input.projectId })
-          .pipe(Effect.orElseSucceed(() => null));
-        const refusal =
-          previous === null ? null : yield* workflowWriteRefusal(previous.state, input.state);
-        if (refusal !== null) {
-          return yield* new TeamWorkspaceError({ message: refusal, projectId: input.projectId });
-        }
-        return yield* teamWorkspaces.save(input);
-      });
+      const refuseWorkflowEdit = (stored: string, merged: string) =>
+        workflowWriteRefusal(stored, merged).pipe(
+          Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+        );
 
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
@@ -2493,7 +2481,10 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
             Effect.andThen(teamWorkspaces.get(input)),
           ),
-        [WS_METHODS.teamWorkspaceSave]: (input) => saveTeamWorkspace(input),
+        [WS_METHODS.teamWorkspaceSave]: (input) =>
+          Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
+            Effect.andThen(teamWorkspaces.save(input, { refuseWorkflowEdit })),
+          ),
         [WS_METHODS.teamWorkspaceClaimRequest]: (input) =>
           Effect.annotateCurrentSpan({ "team.project_id": input.projectId }).pipe(
             Effect.andThen(teamWorkspaces.claimRequest(input)),

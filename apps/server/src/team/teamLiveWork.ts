@@ -87,38 +87,38 @@ export function changedWorkflowGroupIds(
 ): ReadonlyArray<string> {
   if (previous === null) return [];
   const knownMembers = new Set(previous.agents.map((agent) => agent.id));
-  return next.groups
-    .map((group) => group.id)
-    .filter((groupId) => {
-      const beforeMembers = previous.agents
-        .filter((agent) => agent.groupId === groupId)
-        .map(memberWorkflowKey);
-      // A member added after the last save is not a workflow edit: its links would be.
-      const nextMembers = next.agents
-        .filter((agent) => agent.groupId === groupId && knownMembers.has(agent.id))
-        .map(memberWorkflowKey);
-      if (sortedKeys(beforeMembers) !== sortedKeys(nextMembers)) return true;
-      return (
-        sortedKeys(edgesWithin(previous, groupId).map(edgeWorkflowKey)) !==
-        sortedKeys(edgesWithin(next, groupId).map(edgeWorkflowKey))
-      );
-    });
+  const groupIds = new Set([...previous.groups, ...next.groups].map((group) => group.id));
+  return [...groupIds].filter((groupId) => {
+    const beforeMembers = previous.agents
+      .filter((agent) => agent.groupId === groupId)
+      .map(memberWorkflowKey);
+    // A member added after the last save is not a workflow edit: its links would be.
+    const nextMembers = next.agents
+      .filter((agent) => agent.groupId === groupId && knownMembers.has(agent.id))
+      .map(memberWorkflowKey);
+    if (sortedKeys(beforeMembers) !== sortedKeys(nextMembers)) return true;
+    return (
+      sortedKeys(edgesWithin(previous, groupId).map(edgeWorkflowKey)) !==
+      sortedKeys(edgesWithin(next, groupId).map(edgeWorkflowKey))
+    );
+  });
 }
 
 /**
  * The refusal a save must return when it edits the workflow of a team that still works, or null
- * when it may be saved. `ThreadManagementService` sees live sessions the document does not.
+ * when it may be saved. Who works is read from the stored copy, never the incoming document, and
+ * `ThreadManagementService` adds live sessions the document does not mark.
  */
 export const workflowWriteRefusal = Effect.fn("team.workflowWriteRefusal")(function* (
-  previousState: string | null,
+  storedState: string,
   nextState: string,
 ) {
-  const previous = parseTeamDocument(previousState);
+  const stored = parseTeamDocument(storedState);
   const next = parseTeamDocument(nextState);
-  if (previous === null || next === null) return null;
-  for (const groupId of changedWorkflowGroupIds(previous, next)) {
-    const live = yield* liveWorkingMemberIds(next, groupId);
-    const reason = teamWorkflowLockReason(next, groupId, live);
+  if (stored === null || next === null) return null;
+  for (const groupId of changedWorkflowGroupIds(stored, next)) {
+    const live = yield* liveWorkingMemberIds(stored, groupId);
+    const reason = teamWorkflowLockReason(stored, groupId, live);
     if (reason !== null) return reason;
   }
   return null;

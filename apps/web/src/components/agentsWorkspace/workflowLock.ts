@@ -21,12 +21,9 @@ const ACTIVE_TASK_STATUSES: ReadonlyArray<WorkspaceTask["status"]> = ["queued", 
 
 type LockMember = Pick<WorkspaceAgent, "id" | "status"> & { readonly name?: string };
 
-const nameList = (names: ReadonlyArray<string>): string => {
-  const unique = [...new Set(names.map((name) => name.trim()).filter((name) => name.length > 0))];
-  if (unique.length <= 1) return unique[0] ?? "";
-  if (unique.length === 2) return `${unique[0]} and ${unique[1]}`;
-  return `${unique.slice(0, -1).join(", ")} and ${unique[unique.length - 1]}`;
-};
+const uniqueNames = (names: ReadonlyArray<string>): ReadonlyArray<string> => [
+  ...new Set(names.map((name) => name.trim()).filter((name) => name.length > 0)),
+];
 
 /** True while any member works, a live session runs, or a team task is queued or running. */
 export function isTeamWorking(
@@ -56,7 +53,8 @@ export function isTeamWorking(
 /**
  * Why a team's workflow cannot be edited right now, or null when it can. The team may be
  * viewed at any time; only its workflow graph and apply actions wait for the work to finish.
- * The message names who is still working, so the editor says what to wait for.
+ * The message names who is still working, so the editor says what to wait for; pass the UI's
+ * `locale` wherever the message is shown so the names are joined in that language.
  */
 export function teamWorkflowLockReason(
   members: ReadonlyArray<LockMember>,
@@ -64,6 +62,7 @@ export function teamWorkflowLockReason(
   groupRequests: ReadonlyArray<
     Pick<WorkspaceGroupRequest, "agentId" | "status" | "interrupted">
   > = [],
+  locale?: string,
 ): string | null {
   if (!isTeamWorking(members, tasks, groupRequests)) return null;
   const byId = new Map(members.map((member) => [member.id, member]));
@@ -82,9 +81,8 @@ export function teamWorkflowLockReason(
       working.add(task.agentId);
     }
   }
-  const names = [...working].map((id) => byId.get(id)?.name ?? "").filter((name) => name !== "");
-  const list = nameList(names);
-  if (list === "") {
+  const names = uniqueNames([...working].map((id) => byId.get(id)?.name ?? ""));
+  if (names.length === 0) {
     return msg(
       "The team is running. The workflow can't be changed until it finishes. Try again after the run.",
     );
@@ -92,11 +90,11 @@ export function teamWorkflowLockReason(
   return names.length === 1
     ? msg(
         "The team is running ({names} is working). The workflow can't be changed until they finish. Try again after the run.",
-        { names: list },
+        { names: names[0]! },
       )
     : msg(
         "The team is running ({names} are working). The workflow can't be changed until they finish. Try again after the run.",
-        { names: list },
+        { names: new Intl.ListFormat(locale, { type: "conjunction" }).format(names) },
       );
 }
 
@@ -104,6 +102,7 @@ export function teamWorkflowLockReason(
 export function teamWorkflowLockReasonForGroup(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
   groupId: string,
+  locale?: string,
 ): string | null {
   const members = state.agents.filter((agent) => agent.groupId === groupId);
   const memberIds = new Set(members.map((member) => member.id));
@@ -111,5 +110,6 @@ export function teamWorkflowLockReasonForGroup(
     members,
     state.tasks.filter((task) => memberIds.has(task.agentId)),
     (state.groupRequests ?? []).filter((request) => memberIds.has(request.agentId)),
+    locale,
   );
 }
