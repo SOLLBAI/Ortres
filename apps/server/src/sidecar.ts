@@ -34,6 +34,7 @@ export const sidecarListenLine = (listen: {
   readonly dbPath: string;
   readonly migrationHead: number;
   readonly gitCommand: string | null;
+  readonly collationLocale: string;
 }): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
 
 /** Marks a request forwarded by ortresd; clients cannot know its value. */

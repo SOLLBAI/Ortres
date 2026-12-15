@@ -1,10 +1,10 @@
 //! RPC methods ortresd answers itself. Everything else goes to the Node server.
 
-use crate::db::Store;
 use crate::inference::latest_for_thread;
 use crate::list_entries;
+use crate::proxy::AppState;
 use futures::FutureExt;
-use ortres_fs::metadata::{EntryMetadata, MetadataHost, get_metadata};
+use ortres_fs::metadata::{EntryMetadata, get_metadata};
 use ortres_fs::read_file::{ReadFile, read_file};
 use ortres_protocol::{CauseReason, Exit, Failure, FromServer, RequestId, Router, Session};
 use serde_json::{Value, json};
@@ -16,6 +16,7 @@ const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
 const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
+const BROWSE: &str = "filesystem.browse";
 /// `ProjectListIgnoredFilesInput.query` in packages/contracts/src/project.ts.
 const IGNORED_QUERY_MAX_LENGTH: usize = 256;
 /// The defect a local method fails with to hand its request back to Node.
@@ -37,6 +38,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
+                    Some(BROWSE) => payload.is_some_and(is_valid_browse),
                     Some(PEER_LINK_NAMES) => payload.is_some_and(Value::is_object),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
@@ -106,6 +108,16 @@ fn is_valid_list_ignored_files(payload: &Value) -> bool {
     cwd && query
 }
 
+/// `FilesystemBrowseInput`; anything it would reject or rewrite goes to Node.
+fn is_valid_browse(payload: &Value) -> bool {
+    let path = |value: &Value| {
+        value.as_str().is_some_and(|text| {
+            !text.is_empty() && is_untrimmed(text) && text.encode_utf16().count() <= PATH_MAX_LENGTH
+        })
+    };
+    payload.get("partialPath").is_some_and(path) && payload.get("cwd").is_none_or(path)
+}
+
 /// `ProjectReadFileInput`; anything it would reject or rewrite goes to Node.
 fn is_valid_read_file(payload: &Value) -> bool {
     let cwd = payload
@@ -148,7 +160,7 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
 pub fn may_hand_back(tag: &str) -> bool {
     matches!(
         tag,
-        READ_FILE | GET_THREAD_INFERENCE_REQUEST | PEER_LINK_NAMES | LIST_IGNORED_FILES
+        READ_FILE | GET_THREAD_INFERENCE_REQUEST | PEER_LINK_NAMES | LIST_IGNORED_FILES | BROWSE
     )
 }
 
@@ -194,12 +206,13 @@ fn metadata_json(entry: Option<EntryMetadata>) -> Value {
 }
 
 /// Methods for one connection, authorized with that session's scopes.
-pub fn router(
-    scopes: Vec<String>,
-    files: Arc<MetadataHost>,
-    db: Arc<Store>,
-    git: Arc<Option<String>>,
-) -> Router {
+pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
+    let files = state.files.clone();
+    let db = state.db.clone();
+    let git = state.git.clone();
+    let english_collation = state.english_collation;
+    let browse_scopes = scopes.clone();
+    let browse_files = files.clone();
     let scopes = Arc::new(scopes);
     let ignored_scopes = scopes.clone();
     let ignored_files = files.clone();
@@ -210,6 +223,28 @@ pub fn router(
     let read_scopes = scopes.clone();
     let read_files = files.clone();
     Router::new()
+        .unary(BROWSE, move |payload, _| {
+            let scopes = browse_scopes.clone();
+            let files = browse_files.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                if !english_collation {
+                    return Err(hand_back());
+                }
+                tokio::task::spawn_blocking(move || {
+                    ortres_fs::browse::browse(
+                        payload["partialPath"].as_str().unwrap_or_default(),
+                        payload["cwd"].as_str(),
+                        &files.home,
+                    )
+                })
+                .await
+                .ok()
+                .flatten()
+                .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
         .unary(LIST_IGNORED_FILES, move |payload, _| {
             let scopes = ignored_scopes.clone();
             let files = ignored_files.clone();
@@ -412,6 +447,23 @@ mod tests {
         assert!(!is_local(
             &json!({ "_tag": "Ack", "requestId": "1" }),
             &session
+        ));
+    }
+
+    #[test]
+    fn takes_only_valid_browse_input() {
+        assert!(is_valid_browse(&json!({ "partialPath": "C:/p/" })));
+        assert!(is_valid_browse(
+            &json!({ "partialPath": "./a", "cwd": "C:/p" })
+        ));
+        assert!(!is_valid_browse(&json!({ "partialPath": "" })));
+        assert!(!is_valid_browse(&json!({ "partialPath": " C:/p" })));
+        assert!(!is_valid_browse(
+            &json!({ "partialPath": "./a", "cwd": "" })
+        ));
+        assert!(!is_valid_browse(&json!({ "partialPath": "./a", "cwd": 1 })));
+        assert!(!is_valid_browse(
+            &json!({ "partialPath": "a".repeat(PATH_MAX_LENGTH + 1) })
         ));
     }
 
