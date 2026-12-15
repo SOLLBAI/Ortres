@@ -5,6 +5,7 @@
 //! Usage: ortresd [--node <exe>] [--node-entry <file>] [Node server args...]
 
 mod db;
+mod git;
 mod inference;
 mod iso;
 mod list_entries;
@@ -86,6 +87,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
             listen.db_path.clone().into(),
             listen.migration_head,
         )),
+        git: Arc::new(listen.git_command.clone()),
     });
     let app = Router::new()
         .fallback(proxy::handle)

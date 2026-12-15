@@ -6,10 +6,10 @@ license.workspace = true
 
 [dependencies]
 ortres-paths = { path = "../ortres-paths" }
+serde_json = { version = "1", features = ["preserve_order"] }
 
 [dev-dependencies]
 pretty_assertions = "1"
-serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
 
