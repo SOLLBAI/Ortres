@@ -25,6 +25,7 @@ mod peer_links;
 mod pr_linked_threads;
 mod proxy;
 mod review_commits;
+mod settings_plain;
 mod sidecar;
 mod socket;
 mod task_detail;
