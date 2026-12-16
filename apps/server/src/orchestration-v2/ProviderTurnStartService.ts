@@ -3,6 +3,7 @@ import { modelSelectionsEqual } from "@ortres/shared/model";
 import { projectComposerContextForProvider } from "@ortres/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@ortres/shared/assistantCitations";
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   latestProviderTurnForAttempt,
@@ -47,6 +48,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as InferenceServerRegistry from "../inference/InferenceServerRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -327,6 +329,7 @@ export const layer: Layer.Layer<
     const inferenceServers = yield* Effect.serviceOption(
       InferenceServerRegistry.InferenceServerRegistry,
     );
+    const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
 
     const linkedServerModelWindow = Effect.fn("ProviderTurnStartService.linkedServerModelWindow")(
       function* (selection: ModelSelection) {
@@ -979,6 +982,114 @@ export const layer: Layer.Layer<
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+
+      let effectiveModelSelection = run.modelSelection;
+      if (Option.isSome(providerRegistry)) {
+        const providers = yield* providerRegistry.value.getProviders;
+        const provider = providers.find(
+          (candidate) => candidate.instanceId === run.modelSelection.instanceId,
+        );
+        const requested = run.modelSelection.model.trim();
+        const isSentinel =
+          requested.length === 0 ||
+          requested === "default" ||
+          requested === "Default" ||
+          requested === "auto" ||
+          requested === ANTIGRAVITY_DEFAULT_MODEL;
+        if (
+          provider !== undefined &&
+          provider.status === "ready" &&
+          provider.models.length > 0 &&
+          !isSentinel
+        ) {
+          const candidateModels = [
+            ...provider.models,
+            ...(provider.workspaceSnapshots?.flatMap((snapshot) => snapshot.models ?? []) ?? []),
+          ];
+          const matched =
+            candidateModels.find((model) => model.slug === requested) ??
+            candidateModels.find((model) => model.aliases?.includes(requested));
+          if (matched !== undefined) {
+            if (matched.unavailableReason !== undefined) {
+              yield* settleRunBeforeStart({
+                run,
+                rootNode,
+                attempt,
+                turnItems: projection.turnItems,
+                signal: "model-unavailable",
+                status: "failed",
+                now: yield* DateTime.now,
+                providerInstanceId: run.providerInstanceId,
+                itemProviderThreadId: providerThread.id,
+                item: {
+                  type: "error",
+                  title: "Model is no longer available",
+                  failure: makeProviderFailure({
+                    class: "validation_error",
+                    message: matched.unavailableReason,
+                  }),
+                },
+              });
+              return;
+            }
+            if (matched.slug !== requested) {
+              effectiveModelSelection = { ...run.modelSelection, model: matched.slug };
+            }
+          } else {
+            const updateRequired = provider.updateRequiredModels?.find(
+              (model) => model.slug === requested,
+            );
+            if (updateRequired !== undefined) {
+              yield* settleRunBeforeStart({
+                run,
+                rootNode,
+                attempt,
+                turnItems: projection.turnItems,
+                signal: "model-unavailable",
+                status: "failed",
+                now: yield* DateTime.now,
+                providerInstanceId: run.providerInstanceId,
+                itemProviderThreadId: providerThread.id,
+                item: {
+                  type: "error",
+                  title: "Model requires a provider update",
+                  failure: makeProviderFailure({
+                    class: "validation_error",
+                    message: `Model "${requested}" requires ${provider.displayName ?? provider.instanceId} ${updateRequired.minVersion} or newer. Update the provider in Provider settings or choose another model.`,
+                  }),
+                },
+              });
+              return;
+            }
+            const replacementExamples = provider.models
+              .filter((model) => model.unavailableReason === undefined)
+              .slice(0, 3)
+              .map((model) => (model.name !== model.slug ? `${model.name} (${model.slug})` : model.slug));
+            const examplesSuffix =
+              replacementExamples.length > 0 ? ` (e.g. ${replacementExamples.join(", ")})` : "";
+            yield* settleRunBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "model-unavailable",
+              status: "failed",
+              now: yield* DateTime.now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: providerThread.id,
+              item: {
+                type: "error",
+                title: "Model is no longer available",
+                failure: makeProviderFailure({
+                  class: "validation_error",
+                  message: `Model "${requested}" is no longer available for ${provider.displayName ?? provider.instanceId}. Choose a replacement model in the model picker${examplesSuffix} and retry.`,
+                }),
+              },
+            });
+            return;
+          }
+        }
+      }
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );
@@ -1078,7 +1189,7 @@ export const layer: Layer.Layer<
         providerSessions.open({
           threadId: projection.thread.id,
           providerSessionId,
-          modelSelection: run.modelSelection,
+          modelSelection: effectiveModelSelection,
           runtimePolicy: resolvedRuntimePolicy,
           onWaitingForCapacity: markWaitingForCapacity,
           ...(existingSessionProjection === undefined
@@ -1542,7 +1653,7 @@ export const layer: Layer.Layer<
                     turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId),
                 ),
                 targetThreadId: projection.thread.id,
-                modelSelection: run.modelSelection,
+                modelSelection: effectiveModelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
                 ...(sourceProviderTurn === undefined
                   ? {}
@@ -1601,7 +1712,7 @@ export const layer: Layer.Layer<
             session.ensureThread({
               threadId: projection.thread.id,
               title: projection.thread.title,
-              modelSelection: run.modelSelection,
+              modelSelection: effectiveModelSelection,
               runtimePolicy: resolvedRuntimePolicy,
               providerSessionId,
               existingProviderThread: nativeForkFailed
@@ -1690,7 +1801,7 @@ export const layer: Layer.Layer<
             session.ensureThread({
               threadId: projection.thread.id,
               title: projection.thread.title,
-              modelSelection: run.modelSelection,
+              modelSelection: effectiveModelSelection,
               runtimePolicy: resolvedRuntimePolicy,
               providerSessionId,
               existingProviderThread: providerThread,
@@ -1803,7 +1914,7 @@ export const layer: Layer.Layer<
             : session.resumeThread({
                 providerThread,
                 threadId: projection.thread.id,
-                modelSelection: run.modelSelection,
+                modelSelection: effectiveModelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
                 importedNativeSession,
               }),
@@ -1873,7 +1984,7 @@ export const layer: Layer.Layer<
           session.ensureThread({
             threadId: projection.thread.id,
             title: projection.thread.title,
-            modelSelection: run.modelSelection,
+            modelSelection: effectiveModelSelection,
             runtimePolicy: resolvedRuntimePolicy,
             providerSessionId,
             // Clear the native ref to force a fresh session while preserving row identity.
@@ -1896,7 +2007,7 @@ export const layer: Layer.Layer<
             providerSessionId: session.providerSessionId,
             threadId: projection.thread.id,
             providerThread: replacement,
-            modelSelection: run.modelSelection,
+            modelSelection: effectiveModelSelection,
             runtimePolicy: resolvedRuntimePolicy,
           });
           yield* settleStartFailure({

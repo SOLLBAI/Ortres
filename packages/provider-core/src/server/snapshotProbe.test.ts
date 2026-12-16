@@ -97,6 +97,72 @@ describe("providerModelsFromSettings", () => {
     expect(models.map((model) => model.slug)).toEqual(["claude-opus-4-8", "opus"]);
     expect(models[1]?.isCustom).toBe(true);
   });
+
+  it("remaps custom models pointing at a replaced model's alias without duplicating", () => {
+    const capabilities = createModelCapabilities({ optionDescriptors: [] });
+    const models = providerModelsFromSettings(
+      [
+        {
+          slug: "gpt-5.6",
+          name: "GPT-5.6",
+          shortName: "5.6",
+          aliases: ["gpt-5.5"],
+          isCustom: false,
+          capabilities,
+        },
+      ],
+      [{ slug: "gpt-5.5", name: "Team GPT" }, "custom-only"],
+      capabilities,
+    );
+
+    expect(models).toEqual([
+      {
+        slug: "gpt-5.6",
+        name: "Team GPT",
+        aliases: ["gpt-5.5"],
+        isCustom: false,
+        capabilities,
+      },
+      {
+        slug: "custom-only",
+        name: "custom-only",
+        isCustom: true,
+        capabilities,
+      },
+    ]);
+  });
+
+  it("marks unavailable custom models with an actionable unavailableReason", () => {
+    const capabilities = createModelCapabilities({ optionDescriptors: [] });
+    const models = providerModelsFromSettings(
+      [
+        {
+          slug: "gpt-5.6",
+          name: "GPT-5.6",
+          isCustom: false,
+          capabilities,
+        },
+      ],
+      ["retired-model", "unrelated-custom"],
+      capabilities,
+      { unavailableSlugs: new Set(["retired-model"]) },
+    );
+
+    expect(models[1]).toEqual({
+      slug: "retired-model",
+      name: "retired-model",
+      isCustom: true,
+      unavailableReason:
+        'Model "retired-model" is no longer offered by this provider. Choose a current model or update your custom models in Provider settings.',
+      capabilities,
+    });
+    expect(models[2]).toEqual({
+      slug: "unrelated-custom",
+      name: "unrelated-custom",
+      isCustom: true,
+      capabilities,
+    });
+  });
 });
 
 describe("parseGenericCliVersion", () => {

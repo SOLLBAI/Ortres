@@ -52,7 +52,8 @@ import {
 import { ModelEsque, getDisplayModelName } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
-import { primaryServerKeybindingsAtom } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   modelPickerJumpCommandForIndex,
   modelPickerJumpIndexFromCommand,
@@ -96,6 +97,7 @@ type ModelPickerItem = {
   continuationGroupKey?: string | undefined;
   isLegacy?: boolean | undefined;
   isUnavailable?: boolean | undefined;
+  unavailableReason?: string | undefined;
 };
 
 export function resolveModelPickerSelectedModel(input: {
@@ -210,14 +212,20 @@ function modelJumpLabelsByKey(
 
 function ModelPickerProviderNotices({
   setupEntries,
+  staleCatalogNotices,
   updateRequiredNotices,
   emptyLabel,
   offerLocalSetup,
   environmentId,
   onRequestClose,
   onOpenProviderSetup,
+  onRefreshProvider,
 }: {
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
+  staleCatalogNotices: ReadonlyArray<{
+    instanceId: ProviderInstanceId;
+    displayName: string;
+  }>;
   emptyLabel: string;
   offerLocalSetup: boolean;
   /** Setup runs on the environment this picker chooses for, not the settings default. */
@@ -229,6 +237,7 @@ function ModelPickerProviderNotices({
   }>;
   onRequestClose: (() => void) | undefined;
   onOpenProviderSetup: ((instanceId: ProviderInstanceId) => void) | undefined;
+  onRefreshProvider: ((instanceId: ProviderInstanceId) => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -278,6 +287,24 @@ function ModelPickerProviderNotices({
           </InlineButton>
         </p>
       ) : null}
+      {staleCatalogNotices.map(({ instanceId, displayName }) => (
+        <p
+          key={`stale-${instanceId}`}
+          className="shrink-0 border-t border-border/70 px-3 py-2 text-xs leading-snug text-muted-foreground"
+        >
+          {gt("Could not refresh models for {provider}. Shown models may be stale.", {
+            provider: displayName,
+          })}
+          {onRefreshProvider ? (
+            <>
+              {" "}
+              <InlineButton onClick={() => onRefreshProvider(instanceId)}>
+                <T>Refresh</T>
+              </InlineButton>
+            </>
+          ) : null}
+        </p>
+      ))}
       {updateRequiredNotices.map(({ instanceId, notice, canUpdateInSettings }) => (
         <p
           key={instanceId}
@@ -650,6 +677,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
           ...(model.badge ? { badge: model.badge } : {}),
           ...(model.isLegacy ? { isLegacy: true } : {}),
           ...(model.isUnavailable ? { isUnavailable: true } : {}),
+          ...(model.unavailableReason ? { unavailableReason: model.unavailableReason } : {}),
           instanceId,
           driverKind: entry.driverKind,
           instanceDisplayName: entry.displayName,
@@ -884,6 +912,26 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               : filteredModels.length === 0),
         )
       : [];
+
+  const staleCatalogNotices = instanceEntries.flatMap((entry) => {
+    const shown = isSearching
+      ? matchesLockedProvider(entry)
+      : entry.instanceId === selectedEntry?.instanceId;
+    return shown && entry.snapshot.modelsRetained === true
+      ? [{ instanceId: entry.instanceId, displayName: entry.displayName }]
+      : [];
+  });
+
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders);
+  const handleRefreshProvider =
+    props.environmentId === null
+      ? undefined
+      : (instanceId: ProviderInstanceId) => {
+          void refreshProviders({
+            environmentId: props.environmentId!,
+            input: { instanceId, refreshModels: true },
+          });
+        };
 
   const updateRequiredNotices = instanceEntries.flatMap((entry) => {
     const shown = isSearching
@@ -1342,7 +1390,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   return null;
                 }
                 const disabledReason =
-                  getModelDisabledReason?.(model.instanceId, model.slug) ?? null;
+                  getModelDisabledReason?.(model.instanceId, model.slug) ??
+                  model.unavailableReason ??
+                  null;
                 return (
                   <ModelListRow
                     key={modelKey}
@@ -1365,7 +1415,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     favoriteStarOnHover={selectedInstanceId === "favorites" && !isSearching}
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
                     showNewBadge={model.badge === "new"}
-                    unavailable={model.isUnavailable === true}
+                    unavailable={model.isUnavailable === true || model.unavailableReason !== undefined}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
                     onToggleFavorite={toggleFavorite}
@@ -1375,6 +1425,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             />
             <ModelPickerProviderNotices
               setupEntries={providerSetupEntries}
+              staleCatalogNotices={staleCatalogNotices}
               offerLocalSetup={
                 !props.instanceEntries.some((entry) => entry.snapshot.inference === "local")
               }
@@ -1389,6 +1440,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               }
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
+              onRefreshProvider={handleRefreshProvider}
             />
             {props.listFooter}
           </div>

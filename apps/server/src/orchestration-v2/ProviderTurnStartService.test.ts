@@ -30,6 +30,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@ortres/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -46,6 +47,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AgentProfiles from "../agentProfiles/AgentProfileService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
@@ -472,6 +474,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly providers?: ReadonlyArray<ServerProvider>;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1438,6 +1441,13 @@ function makeLocalCommandHarness(input: {
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({
           resolve: resolveRuntimePolicy,
         }),
+        ...(input.providers === undefined
+          ? []
+          : [
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed(input.providers),
+              }),
+            ]),
       ),
     ),
   );
@@ -3611,4 +3621,148 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     ]);
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
+);
+
+effectIt.effect(
+  "fails with an actionable error before opening a session when the saved model is no longer in a ready catalog",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+        providers: [
+          {
+            instanceId: ProviderInstanceId.make("codex-personal"),
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex Personal",
+            enabled: true,
+            installed: true,
+            version: "2.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-10-30T00:00:00.000Z",
+            models: [
+              {
+                slug: "gpt-5.6",
+                name: "GPT-5.6",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      yield* harness.start;
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.startTurn).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+      expect(harness.projection().turnItems).toMatchObject([
+        {
+          type: "error",
+          title: "Model is no longer available",
+          failure: {
+            class: "validation_error",
+            message: expect.stringContaining('Model "gpt-5.4" is no longer available'),
+          },
+        },
+      ]);
+      expect(harness.projection().turnItems[0]).toMatchObject({
+        failure: {
+          message: expect.stringContaining("GPT-5.6 (gpt-5.6)"),
+        },
+      });
+    }),
+);
+
+effectIt.effect(
+  "remaps a saved model matching a successor alias before opening the provider session",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+        providers: [
+          {
+            instanceId: ProviderInstanceId.make("codex-personal"),
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex Personal",
+            enabled: true,
+            installed: true,
+            version: "2.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-10-30T00:00:00.000Z",
+            models: [
+              {
+                slug: "gpt-5.6",
+                name: "GPT-5.6",
+                aliases: ["gpt-5.4"],
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      yield* harness.start;
+      expect(harness.open).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex-personal"),
+            model: "gpt-5.6",
+          },
+        }),
+      );
+    }),
+);
+
+effectIt.effect(
+  "fails with the model's unavailableReason when a reconciled custom model is no longer offered",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+        providers: [
+          {
+            instanceId: ProviderInstanceId.make("codex-personal"),
+            driver: ProviderDriverKind.make("codex"),
+            displayName: "Codex Personal",
+            enabled: true,
+            installed: true,
+            version: "2.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-10-30T00:00:00.000Z",
+            models: [
+              {
+                slug: "gpt-5.4",
+                name: "gpt-5.4",
+                isCustom: true,
+                unavailableReason: 'Model "gpt-5.4" is no longer offered by this provider.',
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      yield* harness.start;
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+      expect(harness.projection().turnItems).toMatchObject([
+        {
+          type: "error",
+          failure: {
+            class: "validation_error",
+            message: 'Model "gpt-5.4" is no longer offered by this provider.',
+          },
+        },
+      ]);
+    }),
 );

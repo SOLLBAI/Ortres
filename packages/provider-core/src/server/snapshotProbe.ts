@@ -206,13 +206,36 @@ export function providerModelsFromSettings(
   builtInModels: ReadonlyArray<ServerProviderModel>,
   customModels: ReadonlyArray<CustomModelSetting>,
   customModelCapabilities: ModelCapabilities | null,
+  options?: {
+    readonly unavailableSlugs?: ReadonlySet<string>;
+  },
 ): ReadonlyArray<ServerProviderModel> {
   const entries = readCustomModelEntries(customModels);
   if (entries.length === 0) return builtInModels;
 
-  const nameOverrides = new Map(
-    entries.filter((entry) => entry.name !== entry.slug).map((entry) => [entry.slug, entry.name]),
-  );
+  const builtInSlugs = new Set(builtInModels.map((model) => model.slug));
+  const aliasToSlug = new Map<string, string>();
+  for (const model of builtInModels) {
+    for (const alias of model.aliases ?? []) {
+      if (!builtInSlugs.has(alias) && !aliasToSlug.has(alias)) {
+        aliasToSlug.set(alias, model.slug);
+      }
+    }
+  }
+
+  const nameOverrides = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.name === entry.slug) continue;
+    if (builtInSlugs.has(entry.slug)) {
+      nameOverrides.set(entry.slug, entry.name);
+      continue;
+    }
+    const successorSlug = aliasToSlug.get(entry.slug);
+    if (successorSlug !== undefined && !nameOverrides.has(successorSlug)) {
+      nameOverrides.set(successorSlug, entry.name);
+    }
+  }
+
   const resolvedBuiltInModels = builtInModels.map((model) => {
     const name = nameOverrides.get(model.slug);
     if (!name) return model;
@@ -223,7 +246,7 @@ export function providerModelsFromSettings(
   const customEntries: ServerProviderModel[] = [];
 
   for (const entry of entries) {
-    if (seen.has(entry.slug)) {
+    if (seen.has(entry.slug) || aliasToSlug.has(entry.slug)) {
       continue;
     }
     seen.add(entry.slug);
@@ -231,6 +254,11 @@ export function providerModelsFromSettings(
       slug: entry.slug,
       name: entry.name,
       isCustom: true,
+      ...(options?.unavailableSlugs?.has(entry.slug)
+        ? {
+            unavailableReason: `Model "${entry.slug}" is no longer offered by this provider. Choose a current model or update your custom models in Provider settings.`,
+          }
+        : {}),
       capabilities: entry.capabilities ?? customModelCapabilities,
     });
   }

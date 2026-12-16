@@ -272,8 +272,10 @@ const mergeProviderModels = (
   provider: ServerProvider,
   previousModels: ReadonlyArray<ServerProvider["models"][number]>,
   nextModels: ReadonlyArray<ServerProvider["models"][number]>,
+  options?: { readonly replaceCatalog?: boolean | undefined },
 ): ReadonlyArray<ServerProvider["models"][number]> => {
-  const shouldRetainMissingModels = shouldRetainMissingProviderModels(provider);
+  const shouldRetainMissingModels =
+    options?.replaceCatalog === true ? false : shouldRetainMissingProviderModels(provider);
   const updateRequiredSlugs = new Set(provider.updateRequiredModels?.map((model) => model.slug));
   const unavailableSubProviders = new Set(
     provider.subProviders?.flatMap((subProvider) =>
@@ -302,10 +304,56 @@ const mergeProviderModels = (
       capabilities: previousModel.capabilities,
     };
   });
+  const reconciledModels =
+    !shouldRetainMissingModels &&
+    provider.status === "ready" &&
+    nextModels.some((model) => !model.isCustom)
+      ? (() => {
+          const nextBuiltInSlugs = new Set(
+            nextModels.filter((model) => !model.isCustom).map((model) => model.slug),
+          );
+          const nextBuiltInAliases = new Set(
+            nextModels
+              .filter((model) => !model.isCustom)
+              .flatMap((model) => model.aliases ?? []),
+          );
+          const removedBuiltInSlugs = new Set(
+            previousModels
+              .filter(
+                (model) =>
+                  !model.isCustom &&
+                  !nextBuiltInSlugs.has(model.slug) &&
+                  !nextBuiltInAliases.has(model.slug),
+              )
+              .map((model) => model.slug),
+          );
+          return mergedModels.flatMap((model) => {
+            if (!model.isCustom) return [model];
+            if (nextBuiltInAliases.has(model.slug)) return [];
+            if (removedBuiltInSlugs.has(model.slug)) {
+              return [
+                {
+                  ...model,
+                  unavailableReason:
+                    model.unavailableReason ??
+                    `Model "${model.slug}" is no longer offered by this provider. Choose a current model or update your custom models in Provider settings.`,
+                },
+              ];
+            }
+            const previousUnavailableReason = previousBySlug.get(model.slug)?.unavailableReason;
+            return previousUnavailableReason !== undefined && model.unavailableReason === undefined
+              ? [{ ...model, unavailableReason: previousUnavailableReason }]
+              : [model];
+          });
+        })()
+      : mergedModels;
   const nextSlugs = new Set(nextModels.map((model) => model.slug));
   return shouldRetainMissingModels
-    ? [...mergedModels, ...retainablePreviousModels.filter((model) => !nextSlugs.has(model.slug))]
-    : mergedModels;
+    ? [
+        ...reconciledModels,
+        ...retainablePreviousModels.filter((model) => !nextSlugs.has(model.slug)),
+      ]
+    : reconciledModels;
 };
 
 /** Antigravity health checks only initialize; preserve previously verified Google auth across restarts. */
@@ -351,13 +399,26 @@ const retainsReadyCatalog = (
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
+  options?: { readonly replaceCatalog?: boolean | undefined },
 ): ServerProvider => {
   if (!previousProvider) {
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  const versionChanged =
+    typeof previousProvider.version === "string" &&
+    previousProvider.version.length > 0 &&
+    typeof nextProvider.version === "string" &&
+    nextProvider.version.length > 0 &&
+    previousProvider.version !== nextProvider.version;
+  const authoritativeReplace =
+    (options?.replaceCatalog === true || versionChanged) &&
+    nextProvider.status === "ready" &&
+    nextProvider.models.length > 0;
+  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models, {
+    replaceCatalog: authoritativeReplace,
+  });
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots
@@ -606,6 +667,7 @@ export const layer = Layer.effect(
         readonly publish?: boolean;
         readonly persist?: boolean;
         readonly replace?: boolean;
+        readonly replaceCatalog?: boolean;
       },
     ) {
       const manifest = yield* manifestService.current;
@@ -631,7 +693,9 @@ export const layer = Layer.effect(
               key,
               options?.replace === true
                 ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+                : mergeProviderSnapshot(mergedProviders.get(key), provider, {
+                    replaceCatalog: options?.replaceCatalog,
+                  }),
             );
           }
 
@@ -678,6 +742,7 @@ export const layer = Layer.effect(
       provider: ServerProvider,
       options?: {
         readonly publish?: boolean;
+        readonly replaceCatalog?: boolean;
       },
     ) {
       // Latest-version status cannot resolve a failed recommended-version install.
@@ -737,7 +802,10 @@ export const layer = Layer.effect(
         .getInstance(instance.instanceId)
         .pipe(Effect.map((current) => current === instance));
 
-    const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
+    const refreshOneSource = Effect.fn("refreshOneSource")(function* (
+      instance: ProviderInstance,
+      options?: { readonly replaceCatalog?: boolean },
+    ) {
       const providerSource = buildSnapshotSource(instance);
       // Enrichment can publish a newer snapshot before refresh returns its pre-enrichment probe.
       const probe = yield* providerSource.refresh.pipe(
@@ -750,7 +818,7 @@ export const layer = Layer.effect(
       }
       const nextProvider = yield* probe;
       return yield* correlateSnapshotWithSource(providerSource, nextProvider).pipe(
-        Effect.flatMap(syncProvider),
+        Effect.flatMap((provider) => syncProvider(provider, options)),
       );
     });
 
@@ -933,7 +1001,17 @@ export const layer = Layer.effect(
         return yield* updateProviders((providers) =>
           providers.map((candidate) =>
             candidate.instanceId === instanceId
-              ? { ...candidate, status: "error", message: "Provider refresh failed after update." }
+              ? {
+                  ...candidate,
+                  status: "error",
+                  ...(candidate.enabled &&
+                  candidate.installed &&
+                  candidate.auth.status !== "unauthenticated" &&
+                  candidate.models.length > 0
+                    ? { modelsRetained: true }
+                    : {}),
+                  message: "Provider refresh failed after update. Shown models may be stale.",
+                }
               : candidate,
           ),
         );
@@ -972,9 +1050,20 @@ export const layer = Layer.effect(
         { concurrency: "unbounded", discard: true },
       );
       yield* Effect.forEach(
+        instances.filter(
+          (instance) =>
+            !failedInstances.has(instance.instanceId) && instance.refreshModels !== undefined,
+        ),
+        (instance) =>
+          (instance.refreshModels?.() ?? Effect.void).pipe(
+            Effect.catchCause((cause) => recoverInstanceFailure(instance.instanceId, cause)),
+          ),
+        { concurrency: "unbounded", discard: true },
+      );
+      yield* Effect.forEach(
         instances.filter((instance) => !failedInstances.has(instance.instanceId)),
         (instance) =>
-          refreshOneSource(instance).pipe(
+          refreshOneSource(instance, { replaceCatalog: true }).pipe(
             Effect.catchCause((cause) => recoverInstanceFailure(instance.instanceId, cause)),
           ),
         { concurrency: "unbounded", discard: true },

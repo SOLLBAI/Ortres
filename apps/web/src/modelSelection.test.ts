@@ -1555,4 +1555,65 @@ describe("composer fallback to another instance of the same driver", () => {
     expect(selectedInstanceId).toBe(ProviderInstanceId.make("codex"));
     expect(state.modelOptions?.[selectedInstanceId]).toBeUndefined();
   });
+
+  it("deduplicates custom models matching a successor alias and surfaces server unavailableReason", () => {
+    const codexId = ProviderInstanceId.make("codex");
+    const settings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: {
+            customModels: ["gpt-5.5", "retired-custom", "active-custom"],
+          },
+        },
+      },
+    };
+    const codexProvider: ServerProvider = {
+      ...provider({ instanceId: "codex", models: [] }),
+      models: [
+        {
+          slug: "gpt-5.6",
+          name: "GPT-5.6",
+          aliases: ["gpt-5.5"],
+          isCustom: false,
+          capabilities: {},
+        },
+        {
+          slug: "retired-custom",
+          name: "retired-custom",
+          isCustom: true,
+          unavailableReason:
+            'Model "retired-custom" is no longer offered by this provider. Choose a current model or update your custom models in Provider settings.',
+          capabilities: {},
+        },
+        {
+          slug: "active-custom",
+          name: "active-custom",
+          isCustom: true,
+          capabilities: {},
+        },
+      ],
+    };
+    const [entry] = deriveProviderInstanceEntries([codexProvider]);
+    const options = getAppModelOptionsForInstance(settings, entry!);
+
+    expect(options.map((option) => option.slug)).toEqual([
+      "gpt-5.6",
+      "retired-custom",
+      "active-custom",
+    ]);
+    expect(options[1]).toMatchObject({
+      slug: "retired-custom",
+      isCustom: true,
+      isUnavailable: true,
+      unavailableReason: expect.stringContaining("no longer offered"),
+    });
+    expect(options[2]).toMatchObject({
+      slug: "active-custom",
+      isCustom: true,
+    });
+    expect(options[2]?.unavailableReason).toBeUndefined();
+  });
 });
