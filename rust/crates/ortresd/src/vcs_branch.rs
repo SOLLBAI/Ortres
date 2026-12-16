@@ -79,6 +79,8 @@ pub struct VcsState {
     english_collation: OnceLock<bool>,
     /// Node's local status caches, for the reads Node asks of ortresd.
     status_caches: crate::vcs_status::caches::Caches,
+    /// What ortresd asks of Node.
+    node: Arc<crate::node_calls::NodeCalls>,
     inner: Mutex<Inner>,
     /// The latest branch revision.
     changed: watch::Sender<u64>,
@@ -90,6 +92,7 @@ impl Default for VcsState {
             git: OnceLock::new(),
             english_collation: OnceLock::new(),
             status_caches: Default::default(),
+            node: Arc::default(),
             inner: Mutex::default(),
             changed: watch::Sender::new(0),
         }
@@ -107,6 +110,10 @@ impl VcsState {
 
     pub fn status_caches(&self) -> &crate::vcs_status::caches::Caches {
         &self.status_caches
+    }
+
+    pub fn node(&self) -> &Arc<crate::node_calls::NodeCalls> {
+        &self.node
     }
 
     /// The git Node runs, if it runs one.
