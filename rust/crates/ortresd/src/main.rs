@@ -30,6 +30,9 @@ mod task_folder;
 mod team_workspace;
 mod thread_titles;
 mod turn_item;
+// Read by the status stream once it is wired; until then only its tests call it.
+#[allow(dead_code)]
+mod vcs_status;
 mod webhook_deliveries;
 mod workspace;
 

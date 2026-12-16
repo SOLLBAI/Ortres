@@ -119,7 +119,21 @@ pub async fn capture(
     timeout: Duration,
     max_output: usize,
 ) -> Option<GitOutput> {
-    let mut child = spawn(git, args, cwd, env, false)?;
+    capture_input(git, args, cwd, env, None, timeout, max_output).await
+}
+
+/// `capture` with `stdin` written to git first.
+pub async fn capture_input(
+    git: &str,
+    args: &[&str],
+    cwd: &str,
+    env: &[(&str, &str)],
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+    max_output: usize,
+) -> Option<GitOutput> {
+    let mut child = spawn(git, args, cwd, env, stdin.is_some())?;
+    let input = child.stdin.take();
     let stdout = child.stdout.take()?;
     let stderr = child.stderr.take()?;
     let limit = u64::try_from(max_output)
@@ -130,8 +144,18 @@ pub async fn capture(
         let mut err = Vec::new();
         let mut stdout = stdout.take(limit);
         let mut stderr = stderr.take(limit);
-        let (read_out, read_err) =
-            tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err),);
+        let write = async {
+            if let (Some(mut pipe), Some(bytes)) = (input, stdin) {
+                use tokio::io::AsyncWriteExt;
+                // git may exit before reading its input; Node ignores that too.
+                let _ = pipe.write_all(&bytes).await;
+            }
+        };
+        let (_, read_out, read_err) = tokio::join!(
+            write,
+            stdout.read_to_end(&mut out),
+            stderr.read_to_end(&mut err),
+        );
         if read_out.is_err()
             || read_err.is_err()
             || out.len() > max_output
@@ -297,11 +321,12 @@ fn spawn(
         .kill_on_drop(true)
         .env("LANGUAGE", "C")
         .env("GIT_CONFIG_COUNT", SERVER_GIT_CONFIG.len().to_string());
-    for (key, value) in env {
-        command.env(key, value);
-    }
+    // Removed before the command's own env, which may set them, as Node spreads it.
     for name in REPOSITORY_SELECTORS {
         command.env_remove(name);
+    }
+    for (key, value) in env {
+        command.env(key, value);
     }
     for (index, (key, value)) in SERVER_GIT_CONFIG.iter().enumerate() {
         command
