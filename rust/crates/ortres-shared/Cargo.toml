@@ -1,0 +1,13 @@
+[package]
+name = "ortres-shared"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+pretty_assertions = "1"
+
+[lints]
+workspace = true
