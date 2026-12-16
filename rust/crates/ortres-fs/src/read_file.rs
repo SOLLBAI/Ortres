@@ -80,7 +80,7 @@ enum Target {
 }
 
 /// `fs.promises.realpath`: Windows gets a resolved `\\?\` path, so a trailing dot is not trimmed.
-fn node_realpath(path: &str) -> io::Result<String> {
+pub(crate) fn node_realpath(path: &str) -> io::Result<String> {
     let real = fs::canonicalize(namespaced_path(path))?;
     Ok(strip_verbatim(&real.to_string_lossy()))
 }

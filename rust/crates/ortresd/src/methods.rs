@@ -19,6 +19,7 @@ const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
 const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
+const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
 const THREAD_IDS_LIMIT: usize = 1000;
 /// `ProjectListIgnoredFilesInput.query` in packages/contracts/src/project.ts.
@@ -44,6 +45,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
                     Some(BROWSE) => payload.is_some_and(is_valid_browse),
                     Some(PEER_LINK_NAMES) => payload.is_some_and(Value::is_object),
+                    Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
                         payload.is_some_and(is_valid_thread_ids)
                     }
@@ -130,6 +132,17 @@ fn is_valid_thread_ids(payload: &Value) -> bool {
         })
 }
 
+/// `OrchestrationV2GetWorkflowScriptInput`: a `ThreadId` and a trimmed `scriptPath`.
+fn is_valid_workflow_script(payload: &Value) -> bool {
+    let trimmed = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty() && is_untrimmed(text))
+    };
+    trimmed("threadId") && trimmed("scriptPath")
+}
+
 fn is_valid_browse(payload: &Value) -> bool {
     let path = |value: &Value| {
         value.as_str().is_some_and(|text| {
@@ -188,6 +201,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | BROWSE
             | GET_THREAD_TITLES
             | GET_THREAD_LINK_METADATA
+            | GET_WORKFLOW_SCRIPT
     )
 }
 
@@ -241,7 +255,7 @@ fn thread_ids(payload: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Runs a database read off the async runtime; `None` hands the request to Node.
+/// Runs a blocking read off the async runtime; `None` hands the request to Node.
 async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Result<Value, Failure> {
     match tokio::task::spawn_blocking(read).await {
         Ok(Some(value)) => Ok(value),
@@ -268,6 +282,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let titles_db = db.clone();
     let link_scopes = scopes.clone();
     let link_db = db.clone();
+    let script_scopes = scopes.clone();
+    let script_files = files.clone();
     let metadata_scopes = scopes.clone();
     let read_scopes = scopes.clone();
     let read_files = files.clone();
@@ -332,6 +348,22 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 .ok()
                 .flatten()
                 .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
+        .unary(GET_WORKFLOW_SCRIPT, move |payload, _| {
+            let scopes = script_scopes.clone();
+            let files = script_files.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let script_path = payload["scriptPath"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                read_db(move || {
+                    ortres_fs::workflow_script::read_workflow_script(&script_path, &files.home)
+                })
+                .await
             }
             .boxed()
         })
@@ -524,6 +556,20 @@ mod tests {
         assert!(!is_local(
             &json!({ "_tag": "Ack", "requestId": "1" }),
             &session
+        ));
+    }
+
+    #[test]
+    fn takes_only_valid_workflow_script_input() {
+        assert!(is_valid_workflow_script(
+            &json!({ "threadId": "t", "scriptPath": "/h/.claude/projects/a.js" })
+        ));
+        assert!(!is_valid_workflow_script(&json!({ "scriptPath": "/a.js" })));
+        assert!(!is_valid_workflow_script(
+            &json!({ "threadId": "t", "scriptPath": " /a.js" })
+        ));
+        assert!(!is_valid_workflow_script(
+            &json!({ "threadId": "", "scriptPath": "/a.js" })
         ));
     }
 
