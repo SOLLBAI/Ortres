@@ -64,6 +64,16 @@ pub fn upstream_headers(
     headers
 }
 
+/// Constant time, so a secret cannot be guessed one byte at a time.
+pub fn secret_matches(presented: &[u8], expected: &[u8]) -> bool {
+    presented.len() == expected.len()
+        && presented
+            .iter()
+            .zip(expected)
+            .fold(0u8, |difference, (a, b)| difference | (a ^ b))
+            == 0
+}
+
 /// `::ffff:1.2.3.4` as `1.2.3.4`, the form Node compares.
 pub fn canonical(ip: IpAddr) -> IpAddr {
     match ip {

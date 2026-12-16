@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -34,6 +35,7 @@ import * as KeyedLock from "@ortres/shared/KeyedLock";
 import { resolveProjectSettings } from "@ortres/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1336,3 +1338,27 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(VcsStatusBroadcaster, make);
+
+/**
+ * Behind ortresd, which is to own git status: each method moves there in turn.
+ * Until one does, it runs here, so this layer behaves like `layer`.
+ */
+export const layerOrtresdProxy = Layer.effect(
+  VcsStatusBroadcaster,
+  Effect.gen(function* () {
+    yield* OrtresdInternal.OrtresdInternal;
+    const local = yield* make;
+    return VcsStatusBroadcaster.of({ ...local });
+  }),
+);
+
+/** `layerOrtresdProxy` when ortresd started this server, `layer` otherwise. */
+export const layerFromEnvironment = Layer.unwrap(
+  Effect.map(
+    OrtresdInternal.OrtresdInternalConfig,
+    Option.match({
+      onNone: () => layer,
+      onSome: (config) => layerOrtresdProxy.pipe(Layer.provide(OrtresdInternal.layer(config))),
+    }),
+  ),
+);

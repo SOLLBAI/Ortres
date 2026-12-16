@@ -1,0 +1,72 @@
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Config from "effect/Config";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
+
+/**
+ * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
+ * alone. They are not part of the client contract in `@ortres/contracts`.
+ */
+export class OrtresdInternalRpcs extends RpcGroup.make(
+  Rpc.make("internal.ping", { success: Schema.Literal("pong") }),
+  Rpc.make("internal.ticks", {
+    payload: { count: Schema.Int },
+    success: Schema.Int,
+    stream: true,
+  }),
+) {}
+
+/**
+ * Set by ortresd when it starts this server. Without it, as when this server
+ * runs alone, everything ortresd could own stays here.
+ */
+export const OrtresdInternalConfig = Config.all({
+  url: Config.String("ORTRES_ORTRESD_URL"),
+  secret: Config.Redacted("ORTRES_SIDECAR_SECRET"),
+}).pipe(Config.option);
+
+const makeClient = RpcClient.make(OrtresdInternalRpcs);
+
+export class OrtresdInternal extends Context.Service<
+  OrtresdInternal,
+  Effect.Success<typeof makeClient>
+>()("ortres/ortresd/OrtresdInternal") {}
+
+/** Same header as ortresd's forwarded requests (see `isSidecarRequest`). */
+const SIDECAR_HEADER = "x-ortres-sidecar";
+
+/** One socket for the whole process; it reconnects by itself if ortresd drops it. */
+export const layer = (options: {
+  readonly url: string;
+  readonly secret: Redacted.Redacted<string>;
+}) =>
+  Layer.effect(
+    OrtresdInternal,
+    Effect.gen(function* () {
+      const client = yield* makeClient;
+      yield* client["internal.ping"]().pipe(
+        Effect.timeout("10 seconds"),
+        Effect.matchCauseEffect({
+          onSuccess: () => Effect.logInfo("Connected to ortresd", { url: options.url }),
+          onFailure: (cause) =>
+            Effect.logWarning("Could not reach ortresd", { url: options.url, cause }),
+        }),
+        Effect.forkScoped,
+      );
+      return client;
+    }),
+  ).pipe(
+    Layer.provide(Layer.effect(RpcClient.Protocol, RpcClient.makeProtocolSocket())),
+    Layer.provide(
+      Layer.mergeAll(
+        NodeSocket.layerWebSocket(options.url, {
+          headers: { [SIDECAR_HEADER]: Redacted.value(options.secret) },
+        }),
+        RpcSerialization.layerJson,
+      ),
+    ),
+  );
