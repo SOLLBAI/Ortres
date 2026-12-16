@@ -58,7 +58,10 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
             let payload = message.get("payload");
             message.get("isNotification") != Some(&Value::Bool(true))
                 && match message.get("tag").and_then(Value::as_str) {
-                    Some(LIST_ENTRIES) => payload.is_some_and(is_ported_list_entries),
+                    Some(LIST_ENTRIES) => payload.is_some_and(|payload| {
+                        is_ported_list_entries(payload)
+                            || crate::file_search::is_valid_list_input(payload)
+                    }),
                     Some(SEARCH_ENTRIES) => payload.is_some_and(crate::file_search::is_valid_input),
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
@@ -133,8 +136,8 @@ pub fn is_untrimmed(text: &str) -> bool {
     !text.starts_with(edge) && !text.ends_with(edge)
 }
 
-/// The file-tree form (`directoryPath` given). Without it Node answers from
-/// its fuzzy search index, which is not ported.
+/// The file-tree form (`directoryPath` given). Without it the listing comes from
+/// the search index (`file_search::list`).
 fn is_ported_list_entries(payload: &Value) -> bool {
     let trimmed = |key: &str, allow_empty: bool| {
         payload
@@ -348,6 +351,7 @@ pub fn may_hand_back(tag: &str) -> bool {
     matches!(
         tag,
         READ_FILE
+            | LIST_ENTRIES
             | SEARCH_ENTRIES
             | GET_THREAD_INFERENCE_REQUEST
             | GET_INFERENCE_USAGE
@@ -494,6 +498,9 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let search_files = files.clone();
     let search_git = git.clone();
     let search_indexes = state.search_indexes.clone();
+    let list_files = files.clone();
+    let list_git = git.clone();
+    let list_indexes = state.search_indexes.clone();
     let scan_scopes = scopes.clone();
     let scan_settings = state.settings.clone();
     Router::new()
@@ -988,8 +995,24 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
         })
         .unary(LIST_ENTRIES, move |payload, _| {
             let scopes = scopes.clone();
+            let files = list_files.clone();
+            let git = list_git.clone();
+            let indexes = list_indexes.clone();
             async move {
                 require_scope(&scopes, "filesystem:read")?;
+                if !payload["directoryPath"].is_string() {
+                    // `localeCompare` orders the listing; other locales go to Node.
+                    let (Some(git), Some(cwd), true) =
+                        (git.as_deref(), payload["cwd"].as_str(), english_collation)
+                    else {
+                        return Err(hand_back());
+                    };
+                    return crate::file_search::list(&indexes, git, &files.home, cwd)
+                        .await
+                        .as_ref()
+                        .and_then(crate::file_search::to_json)
+                        .ok_or_else(hand_back);
+                }
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let directory_path = payload["directoryPath"]
                     .as_str()
@@ -1097,14 +1120,22 @@ mod tests {
     }
 
     #[test]
-    fn takes_only_the_file_tree_form() {
+    fn takes_list_entries_forms_node_decodes() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": LIST_ENTRIES, "payload": payload, "headers": [] });
         assert!(is_local(
             &request(json!({ "cwd": "C:/p", "directoryPath": "" })),
             &session
         ));
-        assert!(!is_local(&request(json!({ "cwd": "C:/p" })), &session));
+        assert!(is_local(&request(json!({ "cwd": " C:/p" })), &session));
+        assert!(is_local(
+            &request(json!({ "cwd": "C:/p", "directoryPath": null })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "cwd": "C:/p", "directoryPath": 1 })),
+            &session
+        ));
         assert!(!is_local(
             &request(json!({ "cwd": " C:/p", "directoryPath": "" })),
             &session
@@ -1113,6 +1144,7 @@ mod tests {
             &request(json!({ "cwd": "", "directoryPath": "" })),
             &session
         ));
+        assert!(may_hand_back(LIST_ENTRIES));
         assert!(!is_local(&json!({ "_tag": "Ping" }), &session));
         assert!(!is_local(
             &json!({ "_tag": "Ack", "requestId": "1" }),
