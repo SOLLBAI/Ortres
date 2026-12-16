@@ -50,6 +50,9 @@ const layerProxy = (
               Effect.sync(() => calls.push(`ortresd ${JSON.stringify(input)}`)).pipe(
                 Effect.andThen(readRemoteDetails()),
               ),
+            "internal.vcs.readRemoteStatus": () => Effect.die(deferral),
+            "internal.vcs.nodeRequests": () => Stream.never,
+            "internal.vcs.answer": () => Effect.succeed(null),
           }),
         ),
       ),

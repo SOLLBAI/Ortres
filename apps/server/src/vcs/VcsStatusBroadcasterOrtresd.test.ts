@@ -47,6 +47,9 @@ const layerOrtresd = (handlers: BranchHandlers) =>
         "internal.vcs.readLocalStatus": (input) =>
           handlers.readLocalStatus?.(input) ?? Effect.die(deferral),
         "internal.vcs.readRemoteDetails": () => Effect.die(deferral),
+        "internal.vcs.readRemoteStatus": () => Effect.die(deferral),
+        "internal.vcs.nodeRequests": () => Stream.never,
+        "internal.vcs.answer": () => Effect.succeed(null),
       }),
     ),
   );
