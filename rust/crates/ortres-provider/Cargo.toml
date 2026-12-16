@@ -9,6 +9,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 [dev-dependencies]
 pretty_assertions = "1"
+tempfile = "3"
 
 [lints]
 workspace = true
