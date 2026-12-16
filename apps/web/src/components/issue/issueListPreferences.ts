@@ -28,7 +28,7 @@ export interface IssueListPreferences {
 }
 
 const DEFAULT_ISSUE_LIST_PREFERENCES = {
-  who: "assigned",
+  who: "all",
   status: "open",
 } as const satisfies IssueListPreferences;
 

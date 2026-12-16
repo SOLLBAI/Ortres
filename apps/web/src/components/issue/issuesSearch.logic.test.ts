@@ -31,6 +31,12 @@ describe("issuesSearchFromUrl", () => {
   it("cuts a long search before an emoji the limit would split", () => {
     expect(issuesSearchFromUrl({ q: `${"a".repeat(199)}😀 rest` }).q).toBe("a".repeat(199));
   });
+
+  it("opens on every issue, and still accepts a chosen involvement", () => {
+    expect(issuesSearchFromUrl({}).who).toBe("all");
+    expect(issuesSearchFromUrl({ who: "bogus" }).who).toBe("all");
+    expect(issuesSearchFromUrl({ who: "assigned" }).who).toBe("assigned");
+  });
 });
 
 describe("issueListTargets", () => {
@@ -60,6 +66,46 @@ describe("issueListTargets", () => {
       { environmentId: laptop, input },
       { environmentId: vps, input },
     ]);
+  });
+
+  it("sends the chosen project with the request and reads only its environment", () => {
+    const laptop = EnvironmentId.make("laptop");
+    const vps = EnvironmentId.make("vps");
+    const projects = [
+      { environmentId: laptop, id: ProjectId.make("web") },
+      { environmentId: laptop, id: ProjectId.make("api") },
+      { environmentId: vps, id: ProjectId.make("docs") },
+    ];
+    const input = { state: "open" } as const;
+    expect(
+      issueListTargets([laptop, vps], projects, undefined, input, {
+        environmentId: laptop,
+        projectId: ProjectId.make("api"),
+      }),
+    ).toEqual([{ environmentId: laptop, input: { state: "open", projectId: "api" } }]);
+
+    // A different repository is a different atom key, so its cursors and rows cannot carry over.
+    const web = issueListTargets([laptop, vps], projects, undefined, input, {
+      environmentId: laptop,
+      projectId: ProjectId.make("web"),
+    });
+    const api = issueListTargets([laptop, vps], projects, undefined, input, {
+      environmentId: laptop,
+      projectId: ProjectId.make("api"),
+    });
+    expect(JSON.stringify(web)).not.toBe(JSON.stringify(api));
+  });
+
+  it("ignores a scope whose project is gone instead of reading nothing", () => {
+    const laptop = EnvironmentId.make("laptop");
+    const projects = [{ environmentId: laptop, id: ProjectId.make("web") }];
+    const input = { state: "open" } as const;
+    expect(
+      issueListTargets([laptop], projects, undefined, input, {
+        environmentId: laptop,
+        projectId: ProjectId.make("deleted"),
+      }),
+    ).toEqual([{ environmentId: laptop, input }]);
   });
 });
 
