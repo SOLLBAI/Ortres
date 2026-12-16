@@ -1377,7 +1377,7 @@ export const layerOrtresdProxy = Layer.effect(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
-              : noteFallBack({ cwd }, cause).pipe(Effect.as(Option.none())),
+              : noteFallBack({ cwd }, cause).pipe(Effect.as(Option.none<VcsStatusLocalResult>())),
           ),
           Effect.flatMap(
             Option.match({

@@ -7157,7 +7157,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     statusDetails,
     statusDetailsLocal,
     statusDetailsRemote,
-    readStatusRemoteHead: (cwd, options) => readStatusRemoteHead(cwd, options.refreshUpstream),
+    readStatusRemoteHead: Effect.fn("GitVcsDriver.readStatusRemoteHead")((cwd, options) =>
+      readStatusRemoteHead(cwd, options.refreshUpstream),
+    ),
     readLocalStatusRefSnapshot,
     readRefSnapshot,
     prepareCommitContext,
