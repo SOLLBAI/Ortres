@@ -19,6 +19,7 @@ const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
   "internal.vcs.streamBranchStatus": () => Stream.make({ refName: "main", isRepo: true }),
   "internal.vcs.refreshBranchStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
   "internal.vcs.streamBranchChanges": () => Stream.make({ cwd: "/repo", refName: "main" }),
+  "internal.vcs.readLocalStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
 });
 
 /** Stands in for ortresd's internal listener, secret check included. */

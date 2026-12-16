@@ -23,6 +23,10 @@ interface BranchHandlers {
     readonly cwd: string;
     readonly refName: string | null;
   }>;
+  readonly readLocalStatus?: (input: {
+    readonly cwd: string;
+    readonly includeBranchChanges: boolean;
+  }) => Effect.Effect<VcsStatusLocalResult>;
 }
 
 /** This server's client, connected in memory to a stand-in for ortresd. */
@@ -38,6 +42,8 @@ const layerOrtresd = (handlers: BranchHandlers) =>
         "internal.vcs.streamBranchStatus": () => handlers.streamBranchStatus,
         "internal.vcs.refreshBranchStatus": () => handlers.refreshBranchStatus,
         "internal.vcs.streamBranchChanges": () => handlers.streamBranchChanges ?? Stream.never,
+        "internal.vcs.readLocalStatus": (input) =>
+          handlers.readLocalStatus?.(input) ?? Effect.die(deferral),
       }),
     ),
   );
@@ -56,7 +62,11 @@ const localStatus = (refName: string): VcsStatusLocalResult => ({
   workingTree: { files: [], insertions: 0, deletions: 0 },
 });
 
-const layerProxy = (handlers: BranchHandlers, checkout = { branch: "local" }) =>
+const layerProxy = (
+  handlers: BranchHandlers,
+  checkout = { branch: "local" },
+  nodeReads = { count: 0 },
+) =>
   VcsStatusBroadcaster.layerOrtresdProxy.pipe(
     Layer.provide(layerOrtresd(handlers)),
     Layer.provide(FileSystem.layerNoop({ realPath: (path) => Effect.succeed(path) })),
@@ -65,7 +75,11 @@ const layerProxy = (handlers: BranchHandlers, checkout = { branch: "local" }) =>
     Layer.provide(
       Layer.mock(GitWorkflowService.GitWorkflowService)({
         currentBranch: () => Effect.sync(() => checkout.branch),
-        localStatus: () => Effect.sync(() => localStatus(checkout.branch)),
+        localStatus: () =>
+          Effect.sync(() => {
+            nodeReads.count += 1;
+            return localStatus(checkout.branch);
+          }),
         repositoryRoot: (cwd) => Effect.succeed(cwd),
         headPath: () => Effect.succeed(null),
         invalidateLocalStatus: () => Effect.void,
@@ -161,6 +175,68 @@ it.effect("refreshes ortresd's branch and this server's detailed status", () => 
           }),
         },
         checkout,
+      ),
+    ),
+  );
+});
+
+it.effect("reads local status through ortresd and publishes it from here", () => {
+  const checkout = { branch: "main" };
+  const nodeReads = { count: 0 };
+  const reads: Array<{ readonly cwd: string; readonly includeBranchChanges: boolean }> = [];
+  return Effect.gen(function* () {
+    const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    const details = yield* Stream.toPull(
+      broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+    );
+    assert.deepStrictEqual(yield* details, [
+      { _tag: "snapshot", local: localStatus("ortresd-main"), remote: null },
+    ]);
+
+    checkout.branch = "next";
+    assert.deepStrictEqual(
+      yield* broadcaster.refreshLocalStatus("/repo"),
+      localStatus("ortresd-next"),
+    );
+    assert.deepStrictEqual(yield* details, [
+      { _tag: "localUpdated", local: localStatus("ortresd-next") },
+    ]);
+    assert.deepStrictEqual(reads, [
+      { cwd: "/repo", includeBranchChanges: false },
+      { cwd: "/repo", includeBranchChanges: false },
+    ]);
+    assert.strictEqual(nodeReads.count, 0);
+  }).pipe(
+    Effect.provide(
+      layerProxy(
+        {
+          streamBranchStatus: Stream.never,
+          refreshBranchStatus: Effect.die(deferral),
+          readLocalStatus: (input) =>
+            Effect.sync(() => {
+              reads.push(input);
+              return localStatus(`ortresd-${checkout.branch}`);
+            }),
+        },
+        checkout,
+        nodeReads,
+      ),
+    ),
+  );
+});
+
+it.effect("reads local status here when ortresd hands it back", () => {
+  const nodeReads = { count: 0 };
+  return Effect.gen(function* () {
+    const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    assert.deepStrictEqual(yield* broadcaster.refreshLocalStatus("/repo"), localStatus("local"));
+    assert.strictEqual(nodeReads.count, 1);
+  }).pipe(
+    Effect.provide(
+      layerProxy(
+        { streamBranchStatus: Stream.never, refreshBranchStatus: Effect.die(deferral) },
+        undefined,
+        nodeReads,
       ),
     ),
   );

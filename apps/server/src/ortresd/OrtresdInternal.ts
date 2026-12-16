@@ -8,7 +8,7 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
-import { VcsBranchStatus, VcsStatusInput } from "@ortres/contracts";
+import { VcsBranchStatus, VcsStatusInput, VcsStatusLocalResult } from "@ortres/contracts";
 
 /**
  * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
@@ -33,6 +33,10 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   Rpc.make("internal.vcs.streamBranchChanges", {
     success: Schema.Struct({ cwd: Schema.String, refName: Schema.NullOr(Schema.String) }),
     stream: true,
+  }),
+  Rpc.make("internal.vcs.readLocalStatus", {
+    payload: { cwd: Schema.String, includeBranchChanges: Schema.Boolean },
+    success: VcsStatusLocalResult,
   }),
 ) {}
 

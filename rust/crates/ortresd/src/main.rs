@@ -32,8 +32,6 @@ mod team_workspace;
 mod thread_titles;
 mod turn_item;
 mod vcs_branch;
-// Read by the status stream once it is wired; until then only its tests call it.
-#[allow(dead_code)]
 mod vcs_status;
 mod webhook_deliveries;
 mod workspace;
@@ -108,6 +106,9 @@ async fn run(args: Args) -> anyhow::Result<()> {
         bail!("ortresd cannot serve local mTLS yet; run the Node server directly");
     }
     vcs.set_git(listen.git_command.clone());
+    let english_collation =
+        listen.collation_locale == "en" || listen.collation_locale.starts_with("en-");
+    vcs.set_english_collation(english_collation);
     let state = Arc::new(AppState {
         upstream_port: internal_port,
         secret,
@@ -128,8 +129,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
             listen.migration_head,
         )),
         git: Arc::new(listen.git_command.clone()),
-        english_collation: listen.collation_locale == "en"
-            || listen.collation_locale.starts_with("en-"),
+        english_collation,
         settings: Arc::new(agent_sessions::SettingsSource {
             path: std::path::Path::new(&listen.state_dir).join("settings.json"),
             managed_policy: listen.managed_policy,

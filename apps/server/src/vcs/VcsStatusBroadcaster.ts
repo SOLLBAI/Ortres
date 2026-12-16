@@ -258,8 +258,15 @@ const normalizeCwd = (cwd: string) =>
     Effect.orElseSucceed(() => cwd),
   );
 
-/** @public */
-export const make = Effect.gen(function* () {
+/** Runs git for one local status read; the default asks this server's GitManager. */
+type LocalStatusReader = (
+  cwd: string,
+  options: { readonly includeBranchChanges: boolean },
+) => Effect.Effect<VcsStatusLocalResult, GitManagerServiceError>;
+
+const makeWith = Effect.fnUntraced(function* (options?: {
+  readonly readLocalStatus?: LocalStatusReader;
+}) {
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   const autoPullPolicy = yield* VcsAutoPullPolicy;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
@@ -401,15 +408,17 @@ export const make = Effect.gen(function* () {
         }),
     );
 
+  const readLocal: LocalStatusReader =
+    options?.readLocalStatus ?? ((cwd, readOptions) => workflow.localStatus({ cwd }, readOptions));
   const readLocalStatus = Effect.fn("VcsStatusBroadcaster.readLocalStatus")(function* (
     cwd: string,
   ) {
     const includeBranchChanges = wantsBranchChanges(cwd);
-    const local = yield* workflow.localStatus({ cwd }, { includeBranchChanges });
+    const local = yield* readLocal(cwd, { includeBranchChanges });
     // A subscriber that shows totals arrived during the read and must not receive it without them.
     if (!includeBranchChanges && wantsBranchChanges(cwd)) {
       return {
-        local: yield* workflow.localStatus({ cwd }, { includeBranchChanges: true }),
+        local: yield* readLocal(cwd, { includeBranchChanges: true }),
         includesBranchChanges: true,
       };
     }
@@ -1337,26 +1346,42 @@ export const make = Effect.gen(function* () {
   });
 });
 
+/** @public */
+export const make = makeWith();
+
 export const layer = Layer.effect(VcsStatusBroadcaster, make);
 
 /**
  * Behind ortresd, which owns branch status: this server's branch reads go there,
  * so the HEAD watches clients start in ortresd also feed WorktreeBranchSync.
- * Detailed status still runs here; each method moves to ortresd in turn.
+ * Detailed status stays here because its streams also carry the remote status
+ * read here, but ortresd runs the git of each local read.
  */
 export const layerOrtresdProxy = Layer.effect(
   VcsStatusBroadcaster,
   Effect.gen(function* () {
     const ortresd = yield* OrtresdInternal.OrtresdInternal;
-    const local = yield* make;
+    const workflow = yield* GitWorkflowService.GitWorkflowService;
     // ortresd defers what it cannot answer exactly like this server, and only before its first value.
     const noteFallBack = (input: VcsStatusInput, cause: Cause.Cause<unknown>) =>
       OrtresdInternal.isDeferral(cause)
         ? Effect.void
-        : Effect.logWarning("ortresd could not read the branch", {
+        : Effect.logWarning("ortresd could not read git status", {
             cwdLength: input.cwd.length,
             ...remoteRefreshFailureDiagnostics(cause),
           });
+    const local = yield* makeWith({
+      readLocalStatus: (cwd, options) =>
+        ortresd["internal.vcs.readLocalStatus"]({ cwd, ...options }).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : noteFallBack({ cwd }, cause).pipe(
+                  Effect.andThen(workflow.localStatus({ cwd }, options)),
+                ),
+          ),
+        ),
+    });
     return VcsStatusBroadcaster.of({
       ...local,
       streamBranchStatus: (input) =>

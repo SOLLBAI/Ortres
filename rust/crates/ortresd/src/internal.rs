@@ -24,6 +24,7 @@ const TICKS: &str = "internal.ticks";
 const STREAM_BRANCH_STATUS: &str = "internal.vcs.streamBranchStatus";
 const REFRESH_BRANCH_STATUS: &str = "internal.vcs.refreshBranchStatus";
 const STREAM_BRANCH_CHANGES: &str = "internal.vcs.streamBranchChanges";
+const READ_LOCAL_STATUS: &str = "internal.vcs.readLocalStatus";
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
 
 pub fn url(address: SocketAddr) -> String {
@@ -94,11 +95,12 @@ fn cwd(payload: &Value) -> Result<String, Failure> {
         .ok_or_else(|| Failure::Die(json!("Expected string\n  at [\"cwd\"]")))
 }
 
-/// What Node's `VcsStatusBroadcaster` asks of ortresd. A branch read that
-/// fails with `OrtresdDefer` (only ever before its first value) is Node's to run.
+/// What Node's `VcsStatusBroadcaster` asks of ortresd. A read that fails with
+/// `OrtresdDefer` (a stream's only ever before its first value) is Node's to run.
 fn router(vcs: Arc<VcsState>) -> Router {
     let status_vcs = vcs.clone();
     let refresh_vcs = vcs.clone();
+    let local_vcs = vcs.clone();
     Router::new()
         .stream(STREAM_BRANCH_STATUS, move |payload, _| {
             match cwd(&payload) {
@@ -116,6 +118,10 @@ fn router(vcs: Arc<VcsState>) -> Router {
         })
         .stream(STREAM_BRANCH_CHANGES, move |_, _| {
             vcs_branch::stream_branch_changes(vcs.clone())
+        })
+        .unary(READ_LOCAL_STATUS, move |payload, _| {
+            let vcs = local_vcs.clone();
+            async move { crate::vcs_status::read_local(&vcs, &payload).await }.boxed()
         })
         .unary(PING, |_, _| async { Ok(json!("pong")) }.boxed())
         .stream(TICKS, |payload, _| {
@@ -226,6 +232,31 @@ mod tests {
         );
         let mut branches = client.subscribe(STREAM_BRANCH_STATUS, json!({ "cwd": cwd }));
         assert_eq!(branches.next().await, Some(Ok(none)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reads_local_status_for_node_or_hands_it_back() -> Result<(), String> {
+        let vcs = Arc::new(VcsState::default());
+        vcs.set_git(Some("git".into()));
+        let url = listen_with(vcs.clone()).await.map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let cwd = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy())
+            .map_err(|e| e.to_string())?;
+        let read = json!({ "cwd": cwd, "includeBranchChanges": true });
+        let deferred = Err(CallError::Die(json!({ "_tag": "OrtresdDefer" })));
+        // Paths sort by Node's localeCompare, which only an English collation matches.
+        assert_eq!(client.call(READ_LOCAL_STATUS, read.clone()).await, deferred);
+        vcs.set_english_collation(true);
+        assert_eq!(
+            client.call(READ_LOCAL_STATUS, read).await,
+            Ok(crate::vcs_status::local::non_repository())
+        );
+        assert_eq!(
+            client.call(READ_LOCAL_STATUS, json!({ "cwd": cwd })).await,
+            deferred
+        );
         Ok(())
     }
 
