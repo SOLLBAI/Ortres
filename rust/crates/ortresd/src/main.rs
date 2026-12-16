@@ -9,6 +9,7 @@ mod git;
 mod inference;
 mod iso;
 mod list_entries;
+mod list_refs;
 mod methods;
 mod net;
 mod peer_links;

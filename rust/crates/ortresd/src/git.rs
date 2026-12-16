@@ -100,3 +100,79 @@ pub async fn run(
     .await;
     finished.unwrap_or(GitRun::Failed)
 }
+
+/// What a finished git run printed, for callers that read failures too.
+pub struct GitOutput {
+    pub success: bool,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Like `run`, but keeps the exit status and stderr. `None` means Node answers:
+/// git could not start, timed out, printed too much or printed non-UTF-8 text.
+pub async fn capture(
+    git: &str,
+    args: &[&str],
+    cwd: &str,
+    env: &[(&str, &str)],
+    timeout: Duration,
+    max_output: usize,
+) -> Option<GitOutput> {
+    if std::env::vars_os().any(|(key, _)| {
+        key.to_str()
+            .is_some_and(|key| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
+    }) {
+        return None;
+    }
+    let mut command = Command::new(git);
+    command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .env("LANGUAGE", "C")
+        .env("GIT_CONFIG_COUNT", SERVER_GIT_CONFIG.len().to_string());
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    for name in REPOSITORY_SELECTORS {
+        command.env_remove(name);
+    }
+    for (index, (key, value)) in SERVER_GIT_CONFIG.iter().enumerate() {
+        command
+            .env(format!("GIT_CONFIG_KEY_{index}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    let stderr = child.stderr.take()?;
+    let limit = u64::try_from(max_output)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let finished = tokio::time::timeout(timeout, async move {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut stdout = stdout.take(limit);
+        let mut stderr = stderr.take(limit);
+        let (read_out, read_err) =
+            tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err),);
+        if read_out.is_err() || read_err.is_err() || out.len() > max_output {
+            return None;
+        }
+        let status = child.wait().await.ok()?;
+        Some(GitOutput {
+            success: status.success(),
+            stdout: String::from_utf8(out).ok()?,
+            stderr: String::from_utf8_lossy(&err).into_owned(),
+        })
+    })
+    .await;
+    finished.ok().flatten()
+}
