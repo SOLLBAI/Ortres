@@ -1,9 +1,10 @@
-//! `projects.searchEntries`, ported from `WorkspaceEntries.search` and the "paths"
-//! variant of `WorkspaceSearchIndex` (apps/server/src/workspace/). The index is
+//! `projects.searchEntries`, and `projects.listEntries` without `directoryPath`,
+//! ported from `WorkspaceEntries.search`/`list` and the "paths" variant of
+//! `WorkspaceSearchIndex` (apps/server/src/workspace/). The index is
 //! fff-search 0.11.0, the core Node loads as `fff_c.dll` through
 //! `@ff-labs/fff-node`, created and queried with the parameters fff-c passes.
 //!
-//! ortresd owns the per-workspace index while it answers these searches, so Node
+//! ortresd owns the per-workspace index while it answers these requests, so Node
 //! never builds one and its `refresh` calls find nothing to refresh. fff's own
 //! watcher keeps the file list current, as it does in Node; the watcher's events
 //! also reload git's extra ignore rules and invalidate the symlink scan, which
@@ -261,6 +262,60 @@ pub async fn search(
     let truncated = result.truncated || entries.len() > input.limit;
     entries.truncate(input.limit);
     Some(Found { entries, truncated })
+}
+
+/// `ProjectListEntriesInput` without `directoryPath`, which Node answers from the index.
+pub fn is_valid_list_input(payload: &Value) -> bool {
+    payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .is_some_and(|cwd| !js_trim(cwd).is_empty())
+        && payload.get("directoryPath").is_none_or(Value::is_null)
+}
+
+/// `WorkspaceEntries.list` without `directoryPath`.
+pub async fn list(indexes: &Arc<Indexes>, git: &str, home: &str, cwd: &str) -> Option<Found> {
+    let cwd_input = js_trim(cwd).to_string();
+    let home = home.to_string();
+    let cwd =
+        tokio::task::spawn_blocking(move || ortres_fs::ignored::workspace_root(&cwd_input, &home))
+            .await
+            .ok()??;
+    indexes.get(git, &cwd).await?.list().await
+}
+
+/// `withDirectoryAncestors`: a `Map` keyed by path, so a repeated path keeps its
+/// first position and its last entry.
+fn with_directory_ancestors(entries: Vec<Entry>) -> Vec<Entry> {
+    let mut positions: HashMap<String, usize> = HashMap::with_capacity(entries.len());
+    let mut result: Vec<Entry> = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        match positions.get(&entry.path) {
+            Some(&position) => {
+                if let Some(slot) = result.get_mut(position) {
+                    *slot = entry.clone();
+                }
+            }
+            None => {
+                positions.insert(entry.path.clone(), result.len());
+                result.push(entry.clone());
+            }
+        }
+    }
+    for entry in &entries {
+        let mut parent = parent_of(&entry.path);
+        while let Some(path) = parent.filter(|path| !path.is_empty()) {
+            if !positions.contains_key(path) {
+                positions.insert(path.to_string(), result.len());
+                result.push(Entry {
+                    path: path.to_string(),
+                    kind: Kind::Directory,
+                });
+            }
+            parent = parent_of(path);
+        }
+    }
+    result
 }
 
 /// `normalizeSearchQuery(query, { trimLeadingPattern: /^[@./]+/ })`.
@@ -847,6 +902,30 @@ impl Index {
         }
         found.truncated = incomplete || found.truncated;
         Some(found)
+    }
+
+    /// `WorkspaceSearchIndex.list`: the whole index with folder ancestors, sorted by
+    /// `localeCompare`. A stable sort, like JavaScript's, so paths ICU ranks equal keep
+    /// fff's order.
+    async fn list(self: &Arc<Self>) -> Option<Found> {
+        let collator = ortres_fs::browse::COLLATOR.as_ref()?;
+        let incomplete = self.initial_scan_timed_out && self.is_scanning().await;
+        let page = self.search_visible(Mode::Mixed, "", PAGE_SIZE).await?;
+        let mapped = map_mixed_result(&page, MAX_ENTRIES);
+        let (symlinks, link_paths) = self.list_symlink_entries().await?;
+        // fff's watcher can index a link the scan rejected; only accepted links are listed.
+        let mut entries = with_directory_ancestors(
+            mapped
+                .entries
+                .into_iter()
+                .filter(|entry| !link_paths.contains(&entry.path))
+                .chain(symlinks)
+                .collect(),
+        );
+        entries.sort_by(|left, right| collator.compare(&left.path, &right.path));
+        let truncated = incomplete || mapped.truncated || entries.len() > MAX_ENTRIES;
+        entries.truncate(MAX_ENTRIES);
+        Some(Found { entries, truncated })
     }
 
     async fn search_names(
@@ -1671,6 +1750,75 @@ mod tests {
         assert_eq!(found, [("src/components".to_string(), Kind::Directory)]);
         let found = search("", None, true).await;
         assert_eq!(found, [("src/logo.png".to_string(), Kind::File)]);
+    }
+
+    #[test]
+    fn validates_list_input_like_the_schema() {
+        assert!(is_valid_list_input(&json!({ "cwd": " C:/p " })));
+        assert!(is_valid_list_input(
+            &json!({ "cwd": "C:/p", "directoryPath": null })
+        ));
+        for bad in [
+            json!({ "cwd": " " }),
+            json!({ "cwd": 1 }),
+            json!({}),
+            json!({ "cwd": "C:/p", "directoryPath": "" }),
+            json!({ "cwd": "C:/p", "directoryPath": 1 }),
+        ] {
+            assert!(!is_valid_list_input(&bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn adds_directory_ancestors_like_a_map() {
+        let entry = |path: &str, kind| Entry {
+            path: path.to_string(),
+            kind,
+        };
+        let listed = with_directory_ancestors(vec![
+            entry("a/b/c.txt", Kind::File),
+            entry("x", Kind::File),
+            entry("a/b", Kind::File),
+            entry("x", Kind::Directory),
+        ]);
+        assert_eq!(
+            listed,
+            [
+                entry("a/b/c.txt", Kind::File),
+                entry("x", Kind::Directory),
+                entry("a/b", Kind::File),
+                entry("a", Kind::Directory),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_a_workspace() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src/components")).expect("mkdir");
+        std::fs::write(root.join("src/components/Button.tsx"), "x").expect("write");
+        std::fs::write(root.join("README.md"), "x").expect("write");
+        std::fs::write(root.join("_b.md"), "x").expect("write");
+        let indexes = Arc::new(Indexes::default());
+        let cwd = root.to_string_lossy().into_owned();
+        let listed = list(&indexes, "git", "", &cwd).await.expect("answered");
+        let paths: Vec<(&str, Kind)> = listed
+            .entries
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry.kind))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("_b.md", Kind::File),
+                ("README.md", Kind::File),
+                ("src", Kind::Directory),
+                ("src/components", Kind::Directory),
+                ("src/components/Button.tsx", Kind::File),
+            ]
+        );
+        assert!(!listed.truncated);
     }
 
     #[tokio::test]
