@@ -920,5 +920,33 @@ describe("synchronized mobile model visibility", () => {
         detail: "Example Corp's policy does not allow the Claude provider. Choose another model.",
       });
     });
+
+    it("propagates unavailableReason from reconciled server models to ModelOption", () => {
+      const customConfig = {
+        ...config,
+        managedPolicy: undefined,
+        providers: [
+          {
+            ...config.providers[0]!,
+            models: [
+              { slug: "gpt-5.6", name: "GPT-5.6", isCustom: false, capabilities: null },
+              {
+                slug: "retired-custom",
+                name: "retired-custom",
+                isCustom: true,
+                unavailableReason: 'Model "retired-custom" is no longer offered by this provider.',
+                capabilities: null,
+              },
+            ],
+          },
+        ],
+      } as unknown as ServerConfig;
+
+      const options = buildModelOptions(customConfig, null, undefined, null);
+      expect(options.find((option) => option.selection.model === "retired-custom")).toMatchObject({
+        isUnavailable: true,
+        unavailableReason: 'Model "retired-custom" is no longer offered by this provider.',
+      });
+    });
   });
 });

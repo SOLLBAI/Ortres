@@ -1173,9 +1173,38 @@ function ThreadSettingsMainContent(props: {
       return option ? [option] : [];
     });
   })();
+  const environmentConfigs = useAtomValue(environmentServerConfigsAtom);
+  const staleCatalogGroups = (() => {
+    const environmentConfig = session.environmentId
+      ? environmentConfigs.get(session.environmentId)
+      : undefined;
+    if (!environmentConfig) return [];
+    const retainedIds = new Set(
+      environmentConfig.providers
+        .filter((provider) => provider.modelsRetained === true)
+        .map((provider) => provider.instanceId),
+    );
+    return session.providerGroups.filter((group) =>
+      retainedIds.has(group.providerKey as ProviderInstanceId),
+    );
+  })();
   const frequentModelsHeader =
-    frequentModelOptions.length === 0 ? null : (
+    frequentModelOptions.length === 0 && staleCatalogGroups.length === 0 ? null : (
       <View className="pb-1">
+        {staleCatalogGroups.map((group) => (
+          <View
+            key={`stale-${group.providerKey}`}
+            className="mx-4 mb-2 mt-2 rounded-xl bg-grouped-card px-3.5 py-2.5"
+          >
+            <Text className="text-xs text-foreground-muted">
+              {gt("Could not refresh models for {provider}. Shown models may be stale.", {
+                provider: group.providerLabel,
+              })}
+            </Text>
+          </View>
+        ))}
+        {frequentModelOptions.length > 0 ? (
+          <>
         <View className="mx-4 flex-row items-center justify-between pb-1 pt-2">
           <Text className="text-sm font-t3-medium text-foreground-muted">
             {gt("Frequently used")}
@@ -1194,6 +1223,8 @@ function ThreadSettingsMainContent(props: {
             />
           ))}
         </View>
+          </>
+        ) : null}
       </View>
     );
   const hasActiveCatalogFilter =

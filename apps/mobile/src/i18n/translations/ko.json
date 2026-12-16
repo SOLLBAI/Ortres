@@ -4882,6 +4882,7 @@
   "a83559c38e1cd470": "카탈로그",
   "16839051320ad525": "숨긴 모델 관리",
   "254dc4b4151094ef": "모델을 새로 고칠 수 없습니다",
+  "0b7ff2f837c18e27": "Could not refresh models for {provider}. Shown models may be stale.",
   "53440d190696b962": "자주 사용됨",
   "abaacba7b0f79fe8": "재설정",
   "e9ba76e298af82f2": "즐겨찾는 모델 없음",

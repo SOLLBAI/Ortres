@@ -4897,6 +4897,7 @@
   "a83559c38e1cd470": "Catalogue",
   "16839051320ad525": "Gérer les modèles masqués",
   "254dc4b4151094ef": "Impossible d’actualiser les modèles",
+  "0b7ff2f837c18e27": "Could not refresh models for {provider}. Shown models may be stale.",
   "53440d190696b962": "Fréquemment utilisé",
   "abaacba7b0f79fe8": "Réinitialiser",
   "e9ba76e298af82f2": "Aucun modèle favori",

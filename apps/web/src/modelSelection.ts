@@ -19,9 +19,7 @@ import {
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { type ClientSettings, UnifiedSettings } from "@ortres/contracts/settings";
 import { resolveModelPreferences } from "@ortres/shared/serverSettings";
-import * as Arr from "effect/Array";
 import * as Equal from "effect/Equal";
-import * as Result from "effect/Result";
 import {
   getDefaultServerModel,
   getProviderModels,
@@ -72,6 +70,7 @@ export interface AppModelOption {
   isDefault?: boolean;
   isLegacy?: boolean;
   isUnavailable?: boolean;
+  unavailableReason?: string;
 }
 
 function appendUnavailableDynamicModelSelection(
@@ -109,6 +108,10 @@ function toAppModelOption(
   if (model.badge) option.badge = model.badge;
   if (model.isDefault) option.isDefault = true;
   if (model.isLegacy) option.isLegacy = true;
+  if (model.unavailableReason) {
+    option.isUnavailable = true;
+    option.unavailableReason = model.unavailableReason;
+  }
   return option;
 }
 
@@ -174,9 +177,10 @@ function getAppModelOptions(
     .map((model) => toAppModelOption(model, provider));
   const seen = new Set(options.map((option) => option.slug));
   const builtInModelSlugs = new Set(
-    Arr.filterMap(getProviderModels(providers, provider), (model) =>
-      model.isCustom ? Result.failVoid : Result.succeed(model.slug),
-    ),
+    rawModels.flatMap((model) => (model.isCustom ? [] : [model.slug, ...(model.aliases ?? [])])),
+  );
+  const serverCustomBySlug = new Map(
+    rawModels.filter((model) => model.isCustom).map((model) => [model.slug, model] as const),
   );
 
   const defaultInstanceId = defaultInstanceIdForDriver(provider);
@@ -188,11 +192,15 @@ function getAppModelOptions(
 
     seen.add(entry.slug);
     const shortName = resolveModelShortName(entry, provider);
+    const serverCustom = serverCustomBySlug.get(entry.slug);
     options.push({
       slug: entry.slug,
       name: entry.name,
       isCustom: true,
       ...(shortName ? { shortName } : {}),
+      ...(serverCustom?.unavailableReason
+        ? { isUnavailable: true, unavailableReason: serverCustom.unavailableReason }
+        : {}),
     });
   }
 
@@ -216,9 +224,10 @@ export function getAppModelOptionsForInstance(
     .map((model) => toAppModelOption(model, entry.driverKind));
   const seen = new Set(options.map((option) => option.slug));
   const builtInModelSlugs = new Set(
-    Arr.filterMap(entry.models, (model) =>
-      model.isCustom ? Result.failVoid : Result.succeed(model.slug),
-    ),
+    entry.models.flatMap((model) => (model.isCustom ? [] : [model.slug, ...(model.aliases ?? [])])),
+  );
+  const serverCustomBySlug = new Map(
+    entry.models.filter((model) => model.isCustom).map((model) => [model.slug, model] as const),
   );
 
   const customModels = readInstanceCustomModels(settings, entry.instanceId, entry.driverKind);
@@ -229,11 +238,15 @@ export function getAppModelOptionsForInstance(
 
     seen.add(custom.slug);
     const shortName = resolveModelShortName(custom, entry.driverKind);
+    const serverCustom = serverCustomBySlug.get(custom.slug);
     options.push({
       slug: custom.slug,
       name: custom.name,
       isCustom: true,
       ...(shortName ? { shortName } : {}),
+      ...(serverCustom?.unavailableReason
+        ? { isUnavailable: true, unavailableReason: serverCustom.unavailableReason }
+        : {}),
     });
   }
 
