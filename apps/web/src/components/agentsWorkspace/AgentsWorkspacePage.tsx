@@ -987,6 +987,9 @@ function AgentsWorkspaceLayout({
                   }
             }
             onRemoveFromTeam={readOnly ? undefined : (id) => workspace.removeAgentFromTeam(id)}
+            projectChoices={projectChoices}
+            selectedProjectKey={selectedProjectKey}
+            onSelectProject={(key) => onSelectProject(key)}
             readOnly={readOnly}
           />
         </div>

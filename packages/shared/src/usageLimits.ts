@@ -774,6 +774,15 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   return pools.sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind]);
 }
 
+/** Whether the Limits view has any pool, quota source or external usage link to show. */
+export function hasUsageLimitsToShow(presentations: LimitPresentations, now: number): boolean {
+  return (
+    collectLimitPools(collectLimitAccounts(presentations), now).length > 0 ||
+    collectHttpQuotaSources(presentations).length > 0 ||
+    collectExternalUsageLinks(presentations).length > 0
+  );
+}
+
 function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   if (limits.unavailable?.reason === "unsupported") {
     return limits.unavailable.message ?? "This account has no subscription limits.";

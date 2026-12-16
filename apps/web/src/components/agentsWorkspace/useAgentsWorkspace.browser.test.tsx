@@ -364,7 +364,7 @@ async function memberTurnFor(input: {
   return { screen, turn: turn.input };
 }
 
-it("a member alone in a team that shares the project folder works there, off other branches", async () => {
+it("gives a member a worktree for a code task handed off with worktree unset, even in a sharing team", async () => {
   resetTeamMocks();
   const { screen, turn } = await memberTurnFor({
     projectId: "project-shared",
@@ -372,10 +372,10 @@ it("a member alone in a team that shares the project folder works there, off oth
     task: {},
   });
   await using _screen = screen;
-  expect(turn.bootstrap?.prepareWorktree).toBeUndefined();
+  expect(turn.bootstrap?.prepareWorktree?.requireWorktree).toBe(true);
   expect(turn.bootstrap?.createThread?.worktreePath).toBeNull();
-  expect(turn.message.text).toContain("You work in the project folder");
-  expect(turn.message.text).toContain("Never switch branches, check out a pull request");
+  expect(turn.message.text).toContain("You work in your own git worktree");
+  expect(turn.message.text).not.toContain("You work in the project folder");
 });
 
 it("a review the manager placed in the project folder gets no worktree, even when members get one", async () => {
@@ -401,7 +401,7 @@ it("a member whose kept worktree was cleaned up moves to the project folder for 
   const { screen, turn } = await memberTurnFor({
     projectId: "project-moved",
     memberWorktrees: false,
-    task: { agentId: "member" },
+    task: { agentId: "member", worktree: false },
     member: {
       threadId: "member-thread",
       keptWorktree: { path: "/worktrees/kept", finished: true },
@@ -629,6 +629,19 @@ it("one member's Stop ends its run as stopped and tells the manager, with no Con
   expect(replies).toHaveLength(1);
   expect(replies[0]?.text).toContain("The user stopped this run before it finished");
   expect(replies[0]?.text).toContain("member half done");
+});
+
+it("Stop pressed again ends a member whose first Stop never ended its run", async () => {
+  mock.claimTeamWorkspaceRequest.mockResolvedValue({ _tag: "Success", value: { claimed: true } });
+  mock.setTag.mockResolvedValue({ _tag: "Success", value: undefined });
+  const team = await withRunningTeam("project-stop-again");
+  await using _screen = team.screen;
+  await team.api().stopGroupRequest("req-member");
+  expect(team.requestOf("member")?.status).toBe("running");
+  // The run ended while the app was closed, so no outcome arrives for it.
+  await team.api().stopGroupRequest("req-member");
+  await vi.waitFor(() => expect(team.requestOf("member")?.status).not.toBe("running"));
+  expect(mock.interruptTurn).toHaveBeenCalledTimes(2);
 });
 
 it("Stop all holds runs for Continue, and the user's next message clears them", async () => {

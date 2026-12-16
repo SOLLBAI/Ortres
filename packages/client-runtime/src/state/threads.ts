@@ -229,6 +229,17 @@ function matchesThreadSnapshot(
   );
 }
 
+// A thread that ended before this client subscribed sends no snapshot or event, so its run
+// details must come from the projection it starts with, or a team watcher never settles.
+function seededRunDetails(
+  data: Option.Option<OrchestrationV2ThreadProjection>,
+  details: EnvironmentThreadState["runDetails"] = EMPTY_THREAD_RUN_DETAILS,
+): EnvironmentThreadState["runDetails"] {
+  return details.runs.length > 0 || Option.isNone(data)
+    ? details
+    : threadRunDetailsFromProjection(data.value);
+}
+
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
   return {
     ...value,
@@ -238,7 +249,7 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
         : statusWithoutLiveData(value.data),
     error: Option.none(),
     history: { ...value.history, loading: false, error: null },
-    runDetails: EMPTY_THREAD_RUN_DETAILS,
+    runDetails: seededRunDetails(value.data, value.runDetails),
   };
 }
 
@@ -319,7 +330,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           onSome: historyMetaFromCachedSnapshot,
         }),
         sequence: initialSequence,
-        runDetails: EMPTY_THREAD_RUN_DETAILS,
+        runDetails: seededRunDetails(cachedThread),
       };
   const state = yield* SubscriptionRef.make(initialState);
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);

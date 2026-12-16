@@ -25,8 +25,13 @@ export function readUsagePagePreferences(): UsagePagePreferences | null {
 export function resolveUsagePagePreferences(
   saved: UsagePagePreferences | null,
   hasEnabledInferenceServer: boolean,
+  hasLimits = true,
 ): UsagePagePreferences {
-  return saved ?? { metric: hasEnabledInferenceServer ? "tokens" : "limits", windowDays: 30 };
+  if (saved !== null) return saved;
+  return {
+    metric: hasEnabledInferenceServer ? "tokens" : hasLimits ? "limits" : "cost",
+    windowDays: 30,
+  };
 }
 
 export function saveUsagePagePreferences(preferences: UsagePagePreferences): void {

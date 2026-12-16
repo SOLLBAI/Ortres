@@ -10,7 +10,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const TaskWorktree = Schema.Boolean.annotate({
   description:
-    "Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, the team's setting decides.",
+    "Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, a member gets a worktree of its own so code changes never run in the project folder; the manager follows the team's setting.",
 });
 
 // The team chat runs in the web app, which reads these calls from the caller's thread when its

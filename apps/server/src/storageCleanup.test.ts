@@ -4110,7 +4110,7 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.live("removes an idle team member's unchanged worktree without waiting for it to settle", () =>
+  it.live("keeps a team member's unchanged worktree for a day, then removes it unsettled", () =>
     runCleanupTest(
       Effect.gen(function* () {
         // Like the defaults most people keep: no unchanged rule, so only the team rule applies.
@@ -4140,6 +4140,16 @@ describe("storage cleanup reports and local file policies", () => {
         setThreads([{ ...member, tags: [] }]);
         const userThread = yield* service.runNow;
         expect(userThread.entries[0]).toMatchObject({ outcome: "kept" });
+        expect(yield* fs.exists(worktree)).toBe(true);
+
+        // Between hand-offs the member keeps it for its next task, even with its work merged.
+        const now = yield* DateTime.now;
+        setThreads([{ ...member, latestRunCompletedAt: DateTime.subtract(now, { hours: 1 }) }]);
+        const betweenTasks = yield* service.runNow;
+        expect(betweenTasks.entries[0]).toMatchObject({
+          outcome: "kept",
+          reason: "Team member may take its next task here",
+        });
         expect(yield* fs.exists(worktree)).toBe(true);
 
         setThreads([member]);

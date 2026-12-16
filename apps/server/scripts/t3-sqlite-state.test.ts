@@ -88,6 +88,17 @@ it.layer(NodeServices.layer)("t3-sqlite-state", (it) => {
           { sharedHome: baseDir },
         ).pipe(Effect.flip);
         assert.equal(aliasError._tag, "SqliteStateSharedHomeMutationError");
+
+        const otherHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-state-other-" });
+        const legacyError = yield* runSqliteState(
+          {
+            operation: "exec",
+            baseDir,
+            sql: "DELETE FROM fixtures",
+          },
+          { sharedHome: otherHome, legacySharedHome: baseDir },
+        ).pipe(Effect.flip);
+        assert.equal(legacyError._tag, "SqliteStateSharedHomeMutationError");
       }),
   );
 });

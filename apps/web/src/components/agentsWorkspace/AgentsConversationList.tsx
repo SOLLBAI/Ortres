@@ -20,6 +20,7 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { AgentAvatar, StatusDot } from "./WorkspaceChrome";
+import { ProjectPickerMenu, type ProjectChoice } from "./ProjectPickerMenu";
 import { TeamSessionsBox } from "./TeamSessionsBox";
 import { partitionPinnedRows } from "./conversationRows";
 import { cancelLongPress, consumeLongPress, startLongPress } from "./longPressContextMenu";
@@ -87,6 +88,9 @@ export function AgentsConversationList({
   onEditTeam,
   onDissolveTeam,
   onRemoveFromTeam,
+  projectChoices,
+  selectedProjectKey,
+  onSelectProject,
   readOnly = false,
 }: {
   rows: ReadonlyArray<ConversationRow>;
@@ -108,6 +112,10 @@ export function AgentsConversationList({
   onEditTeam?: ((row: ConversationRow) => void) | undefined;
   onDissolveTeam?: ((row: ConversationRow) => void) | undefined;
   onRemoveFromTeam?: ((agentId: string) => void) | undefined;
+  /** The projects whose agents the list can show; shown in the header when there is more than one. */
+  projectChoices?: ReadonlyArray<ProjectChoice> | undefined;
+  selectedProjectKey?: string | undefined;
+  onSelectProject?: ((key: string) => void) | undefined;
   readOnly?: boolean;
 }) {
   const gt = useGT();
@@ -278,7 +286,7 @@ export function AgentsConversationList({
     <aside className="flex w-full shrink-0 flex-col border-e border-border bg-background md:w-[300px]">
       <div className="space-y-2.5 border-b border-border p-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h1 className="truncate text-sm font-semibold">
               <T>My Agents</T>
             </h1>
@@ -286,6 +294,12 @@ export function AgentsConversationList({
               <T>Teams and specialists in this workspace</T>
             </p>
           </div>
+          <ProjectPickerMenu
+            choices={projectChoices}
+            selectedKey={selectedProjectKey}
+            side="bottom"
+            onSelect={onSelectProject}
+          />
         </div>
         <div className="flex items-center gap-1">
           <InputGroup className="min-w-0 flex-1">

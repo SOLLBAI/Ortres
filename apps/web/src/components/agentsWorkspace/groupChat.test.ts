@@ -1908,6 +1908,7 @@ describe("where team members work", () => {
     const shared = memberTurn({ sharedFolder: "C:/repo" });
     expect(shared).toContain("You work in the project folder");
     expect(shared).toContain("Never switch branches, check out a pull request");
+    expect(shared).toContain("do not run `git checkout` or `git switch`");
     const own = memberTurn({ worktreeOf: "C:/repo" });
     expect(own).toContain("You work in your own git worktree");
     expect(own).not.toContain("You work in the project folder");

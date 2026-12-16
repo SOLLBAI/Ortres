@@ -1,5 +1,5 @@
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
-import { usesChatGptSharing } from "@ortres/shared/usageLimits";
+import { hasUsageLimitsToShow, usesChatGptSharing } from "@ortres/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -56,6 +56,7 @@ import {
   formatPercent,
   formatTokens,
   formatUsd,
+  formatUsageCost,
   makeWindow,
 } from "@ortres/shared/usageFormat";
 import { formatUsageContractMismatch, usageSourceMessages } from "@ortres/shared/usageFormatCopy";
@@ -225,7 +226,29 @@ export function UsagePage() {
   );
   const hasEnabledInferenceServer = useAtomValue(hasEnabledInferenceServerAtom(selectedIdsJson));
   const localModels = useAtomValue(localUsageModelsAtom(selectedIdsJson));
-  const preferences = resolveUsagePagePreferences(savedPreferences, hasEnabledInferenceServer);
+  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const presentationsWithProviders = useAtomValue(
+    environmentPresentations.presentationsWithProvidersAtom,
+  );
+  const selectedEnvIds = new Set(
+    selectedEnvironments.map((environment) => environment.environmentId),
+  );
+  const selectedPresentations = new Map(
+    [...presentationsWithProviders].filter(([id]) => selectedEnvIds.has(id)),
+  );
+  // Until every selected environment has reported its providers, keep the existing default so the
+  // page does not open on Cost and then switch to Limits a moment later.
+  const limitsKnown =
+    selectedEnvironments.length > 0 &&
+    selectedEnvironments.every(
+      (environment) => selectedPresentations.get(environment.environmentId)?.serverConfig != null,
+    );
+  const hasLimits = !limitsKnown || hasUsageLimitsToShow(selectedPresentations, limitsNow);
+  const preferences = resolveUsagePagePreferences(
+    savedPreferences,
+    hasEnabledInferenceServer,
+    hasLimits,
+  );
   const metric = preferences.metric;
   const showingLimits = metric === "limits";
   const merged = shown?.merged ?? answeredUsage;
@@ -233,10 +256,6 @@ export function UsagePage() {
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const presentationsWithProviders = useAtomValue(
-    environmentPresentations.presentationsWithProvidersAtom,
-  );
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -710,7 +729,7 @@ function UsageOverview({
               )}
             >
               {metric === "cost"
-                ? formatUsd(merged.costUsd, locale)
+                ? formatUsageCost(merged.costUsd, merged.estimatedCostUsd, locale)
                 : formatTokens(merged.totalTokens)}
             </p>
             <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
@@ -796,7 +815,7 @@ function UsageOverview({
                     {awaitingData
                       ? "-"
                       : metric === "cost"
-                        ? formatUsd(totals?.costUsd ?? 0, locale)
+                        ? formatUsageCost(totals?.costUsd ?? 0, totals?.estimatedCostUsd, locale)
                         : formatTokens(totals?.totalTokens ?? 0)}
                   </dd>
                 </dl>
@@ -814,7 +833,11 @@ function UsageOverview({
                       })
                     : gt("{share} of tokens · {cost}", {
                         share: formatPercent(share),
-                        cost: formatUsd(totals?.costUsd ?? 0, locale),
+                        cost: formatUsageCost(
+                          totals?.costUsd ?? 0,
+                          totals?.estimatedCostUsd,
+                          locale,
+                        ),
                       })}
                 </p>
               </div>
@@ -1096,7 +1119,11 @@ function UsageOverview({
                             figureClass(loadingProviders.has(provider)),
                           )}
                         >
-                          {formatUsd(period.byProvider.get(provider)?.costUsd ?? 0, locale)}
+                          {formatUsageCost(
+                            period.byProvider.get(provider)?.costUsd ?? 0,
+                            period.byProvider.get(provider)?.estimatedCostUsd,
+                            locale,
+                          )}
                         </td>
                       ))}
                       <td
@@ -1105,7 +1132,7 @@ function UsageOverview({
                           figureClass(loadingPartial),
                         )}
                       >
-                        {formatUsd(period.costUsd, locale)}
+                        {formatUsageCost(period.costUsd, period.estimatedCostUsd, locale)}
                       </td>
                       <td
                         className={cn(
@@ -1139,6 +1166,7 @@ function ProviderMark({
     <ProviderInstanceIcon
       driverKind={presentation.driverKind}
       displayName={presentation.label}
+      acpRegistryAgentId={presentation.acpRegistryAgentId}
       iconClassName={className}
     />
   );

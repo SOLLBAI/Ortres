@@ -192,7 +192,7 @@ export interface WorkspaceTask {
   readonly expectedOutput?: string;
   /**
    * The manager's choice: true runs the task in a git worktree of its own, false in the project
-   * folder. Left out, the team's setting decides (needsOwnWorktree).
+   * folder. Left out, the member gets a worktree of its own (needsOwnWorktree).
    */
   readonly worktree?: boolean;
   /** The project to-do/backlog item this team task belongs to. */

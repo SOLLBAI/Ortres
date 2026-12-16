@@ -56,7 +56,7 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
     ...actual,
     useHandleNewThread: () => ({
       ...actual.useHandleNewThread(),
-      activeThread: entities.activeThread,
+      activeThread: entities.activeThread ?? null,
       handleNewThread: entities.handleNewThread,
     }),
   };
@@ -543,5 +543,62 @@ describe("CommandPalette open intents", () => {
     await vi.waitFor(() =>
       expect(page.getByRole("option", { name: /^Reviewer \d/ }).all()).toHaveLength(6),
     );
+  });
+
+  it("shows a team's attention status and failed count, like the Agents header", async () => {
+    const project = makeProject("Acme");
+    setup({ projects: [project] });
+    const failed = {
+      ...createAgent({ name: "Kilo Code 1", role: "Manager", groupId: "dev" }),
+      status: "failed" as const,
+    };
+    const idle = createAgent({ name: "Kilo Code 2", role: "Engineer", groupId: "dev" });
+    const group: WorkspaceGroup = {
+      id: "dev",
+      name: "Development Team",
+      description: "Builds the product",
+      color: "#5b8cff",
+      collapsed: false,
+      leaderId: failed.id,
+      deputyId: failed.id,
+    };
+    const workspace: AgentsWorkspaceState = {
+      version: 1,
+      projectId: project.id,
+      agents: [failed, idle],
+      edges: [],
+      groups: [group],
+      tasks: [],
+      messages: {
+        dev: [{ id: "m1", role: "agent", text: "Ready", at: "2026-01-02T10:00:00.000Z" }],
+      },
+      events: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+      updatedAt: "2026-01-02T10:00:00.000Z",
+    };
+    await workspaceLocalStore.save(workspace);
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({});
+    const teamRow = page.getByRole("option", { name: /^Development Team/ });
+    await expect.element(teamRow).toBeVisible();
+    await expect.element(teamRow).toMatchTextContent(/2 members · Needs attention · 1 failed/);
+  });
+
+  it("offers the Agents create actions and opens their forms", async () => {
+    const project = makeProject("Acme");
+    setup({ projects: [project] });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "create" });
+    for (const title of ["Create agent", "Create a team", "Browse templates"]) {
+      await expect
+        .element(page.getByRole("option", { name: new RegExp(`^${title}`) }))
+        .toBeVisible();
+    }
+
+    await page.getByRole("option", { name: /^Create agent/ }).click();
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/agents/new"));
+    expect(screen.router?.state.location.href).toContain("type=agent");
   });
 });

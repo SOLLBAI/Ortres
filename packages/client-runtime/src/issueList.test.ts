@@ -373,3 +373,115 @@ describe("sameIssueListAnswers", () => {
     expect(afterIdle.get(environmentId)?.entries.map((row) => row.key)).toEqual(["1", "2"]);
   });
 });
+
+describe("issue list completeness", () => {
+  const github = {
+    tracker: "github" as IssueTrackerKind,
+    host: "github.com",
+    projectCount: 1,
+    capabilities: { labels: true, assignees: true },
+    configured: true,
+    detail: null,
+  } as IssueTrackerSummary;
+  const linear = {
+    tracker: "linear" as IssueTrackerKind,
+    host: "linear.app",
+    projectCount: 1,
+    capabilities: { labels: true, assignees: true },
+    configured: true,
+    detail: null,
+  } as IssueTrackerSummary;
+  const linearRow = (key: string) =>
+    entry({
+      key,
+      tracker: "linear" as IssueTrackerKind,
+      host: "linear.app",
+      scope: "ENG",
+      url: `https://linear.app/acme/issue/${key}`,
+    });
+  const moreFor = (page: ReturnType<typeof hold>) =>
+    groupIssues(new Map([[environmentId, page]]), "", []).map((group) => [
+      group.tracker.host,
+      group.more.length,
+    ]);
+
+  it("loads one scope's pages until its cursor is gone, then reports no more", () => {
+    const first = hold(
+      answer({
+        trackers: [github],
+        entries: [entry({ key: "1" })],
+        nextCursors: { "github.com acme/api": "c1" },
+      }),
+    );
+    const second = continueIssuePage(
+      first,
+      answer({
+        trackers: [github],
+        entries: [entry({ key: "2" })],
+        nextCursors: { "github.com acme/api": "c2" },
+      }),
+      { "github.com acme/api": "c1" },
+    );
+    expect(second.entries.map((row) => row.key)).toEqual(["1", "2"]);
+    expect(moreFor(second)).toEqual([["github.com", 1]]);
+
+    const third = continueIssuePage(
+      second,
+      answer({ trackers: [github], entries: [entry({ key: "3" })], nextCursors: {} }),
+      { "github.com acme/api": "c2" },
+    );
+    expect(third.entries.map((row) => row.key)).toEqual(["1", "2", "3"]);
+    expect(third.nextCursors).toEqual({});
+    expect(moreFor(third)).toEqual([["github.com", 0]]);
+  });
+
+  it("pages one scope without dropping the other scope's cursor", () => {
+    const first = hold(
+      answer({
+        trackers: [github, linear],
+        entries: [entry({ key: "1" }), linearRow("ENG-1")],
+        nextCursors: { "github.com acme/api": "c1", "linear.app ENG": "l1" },
+      }),
+    );
+    expect(moreFor(first)).toEqual([
+      ["github.com", 1],
+      ["linear.app", 1],
+    ]);
+    const githubDone = continueIssuePage(
+      first,
+      answer({ trackers: [github, linear], entries: [entry({ key: "2" })], nextCursors: {} }),
+      { "github.com acme/api": "c1" },
+    );
+    expect(githubDone.entries.map((row) => row.key)).toEqual(["1", "ENG-1", "2"]);
+    expect(githubDone.nextCursors).toEqual({ "linear.app ENG": "l1" });
+    expect(moreFor(githubDone)).toEqual([
+      ["github.com", 0],
+      ["linear.app", 1],
+    ]);
+  });
+
+  it("drops the previous repository's loaded pages and cursors on a new first page", () => {
+    const loaded = continueIssuePage(
+      hold(
+        answer({
+          trackers: [github],
+          entries: [entry({ key: "1" })],
+          nextCursors: { "github.com acme/api": "c1" },
+        }),
+      ),
+      answer({ trackers: [github], entries: [entry({ key: "2" })] }),
+      { "github.com acme/api": "c1" },
+    );
+    const otherProject = answer({
+      trackers: [github],
+      entries: [entry({ key: "9", projectId: "web" as ProjectId })],
+      nextCursors: { "github.com acme/web": "w1" },
+    });
+    const switched = holdIssuePages(
+      [[environmentId, otherProject]],
+      new Map([[environmentId, loaded]]),
+    ).get(environmentId)!;
+    expect(switched.entries.map((row) => row.key)).toEqual(["9"]);
+    expect(switched.nextCursors).toEqual({ "github.com acme/web": "w1" });
+  });
+});

@@ -570,3 +570,33 @@ it("marks a team whose member waits on the user, and filters to it", async () =>
     waitingShells.ids = [];
   }
 });
+
+it("lets the My Agents header switch to another project's agents and teams", async () => {
+  const onSelectProject = vi.fn();
+  await using screen = await render(
+    <AgentsConversationList
+      rows={[groupRow({ key: "group:dev", id: "dev", name: "Dev Team" })]}
+      selectedKey={null}
+      onSelect={() => {}}
+      onNewAgent={() => {}}
+      onNewTeam={() => {}}
+      onOpenSession={() => {}}
+      onPauseSession={() => {}}
+      onResumeSession={() => {}}
+      projectChoices={[
+        { key: "environment-1:one", title: "One", subtitle: "/workspace/one" },
+        { key: "environment-1:two", title: "Two", subtitle: "/workspace/two" },
+      ]}
+      selectedProjectKey="environment-1:one"
+      onSelectProject={onSelectProject}
+    />,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Change project" });
+  await expect.element(trigger).toHaveTextContent("One");
+  await userEvent.click(trigger);
+  await userEvent.click(page.getByRole("menuitem", { name: /Two/ }));
+
+  expect(onSelectProject).toHaveBeenCalledTimes(1);
+  expect(onSelectProject).toHaveBeenCalledWith("environment-1:two");
+});

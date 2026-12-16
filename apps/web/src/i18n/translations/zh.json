@@ -3795,7 +3795,7 @@
   "58058320796d28f6": "代码",
   "26242c66186a86c3": "成员如何共享项目文件。",
   "7321fc48510756ca": "每个成员都在自己的 git 工作树中工作",
-  "a81040ab3ee1ea31": "关闭时：成员共用项目文件夹，只有两名成员同时修改文件或经理要求时才会获得工作树。仅限 Git 项目。",
+  "db5451f273e20f24": "Off: the manager and deputy share the project folder; members still get a worktree unless the manager marks a task worktree: false for a review, question or research. Git projects only.",
   "319f7d8b7483b26c": "每个分发的任务的新会话",
   "0bff94e8e1d31b2f": "成员的上下文不会跨任务堆积。",
   "651cb409bda342a8": "删除 {model}",
@@ -3989,7 +3989,7 @@
   "bd1da42eb022e6d4": "当前会话",
   "84401b54ca58760e": "早些时候的会议",
   "c57e25e864646c3f": "正在加载会话...",
-  "aba7e8025f1ab49b": "正在停止…",
+  "b9a547b1936fb658": "强制停止",
   "0be6b2546df12f66": "停止",
   "97ead8fcd0b6e8ba": "团队聊天",
   "cd9bb3224ae1f62f": "需要您的答复",
@@ -5139,7 +5139,6 @@
   "a9586d74868273b7": "正在停止",
   "aae1e87a3919b642": "它可能内存不足。强制停止会结束它的进程。",
   "e9d48e7c2bae2f68": "正在强制停止…",
-  "b9a547b1936fb658": "强制停止",
   "7100c70090280026": [
     "等待中 · ",
     {
@@ -8057,6 +8056,7 @@
   "df6dce0b31c89f02": "排序",
   "78ed532fd774df56": "加载更多 PR",
   "406cdde8249ecb16": "缩小搜索范围以找到更多 pull request。",
+  "7c06c61435aa3d59": "所有 PR 已加载",
   "ff1f73cd2455d0f6": "此仓库没有可用的合并方式。",
   "59b38d59700e0a5f": "关闭",
   "25aa6faba20377ca": "关闭 #{number}",

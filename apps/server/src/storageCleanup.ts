@@ -1710,8 +1710,8 @@ const make = Effect.gen(function* () {
           settledFor !== null &&
           settings.worktreeSettledAfterDays !== null &&
           settledFor >= settings.worktreeSettledAfterDays * DAY_MS;
-        // A team member's session takes its next task without settling, and the app makes or
-        // restores its worktree for that task, so an idle one with nothing new can go.
+        // A team member's session takes its next task without settling, so once it has been idle
+        // for a day a worktree with nothing new can go; its next task gets a fresh one.
         const teamSession =
           !deleted &&
           group.length > 0 &&
@@ -1748,6 +1748,10 @@ const make = Effect.gen(function* () {
               ? notDueReason
               : "no rules apply",
           );
+        // A member starts its next task in the worktree it kept, so one that worked recently stays
+        // even when its branch has shipped; removing it costs the next hand-off a fresh checkout.
+        if (teamSession && !eligible && activityAt > now - DAY_MS)
+          return keep("team member may take its next task here");
         // Only Git-based rules can make a not-yet-due worktree eligible, so skip Git otherwise.
         if (!eligible && !unchangedApplies && !settings.worktreeOnMerge) return keep(notDueReason);
         // Re-read this path's threads and sessions so new activity cancels removal; full per-worktree snapshots take seconds.

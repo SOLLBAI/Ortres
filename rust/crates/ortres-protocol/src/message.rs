@@ -259,7 +259,7 @@ impl Exit {
         }
     }
 
-    fn decode(value: &Value) -> Option<Self> {
+    pub fn decode(value: &Value) -> Option<Self> {
         match value.get("_tag")?.as_str()? {
             "Success" => Some(Self::Success(
                 value.get("value").cloned().unwrap_or(Value::Null),

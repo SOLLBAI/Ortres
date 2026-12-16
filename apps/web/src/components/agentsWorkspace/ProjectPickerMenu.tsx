@@ -19,6 +19,7 @@ export function ProjectPickerMenu({
   selectedKey,
   onSelect,
   onAddProject,
+  side = "top",
   disabled = false,
 }: {
   choices?: ReadonlyArray<ProjectChoice> | undefined;
@@ -26,6 +27,8 @@ export function ProjectPickerMenu({
   onSelect?: ((key: string) => void) | undefined;
   /** Adds a folder that is not a project yet; a team picks it and moves there. */
   onAddProject?: (() => void) | undefined;
+  /** Where the menu opens: above the composer, below the list header. */
+  side?: "top" | "bottom" | undefined;
   disabled?: boolean;
 }) {
   const gt = useGT();
@@ -50,7 +53,7 @@ export function ProjectPickerMenu({
           <ChevronDownIcon className="size-3 shrink-0 opacity-60" />
         </span>
       </MenuTrigger>
-      <MenuPopup align="start" side="top" className="w-64">
+      <MenuPopup align="start" side={side} className="w-64">
         {choices.map((choice) => (
           <MenuItem key={choice.key} onClick={() => onSelect(choice.key)}>
             <FolderIcon className="size-3.5" />

@@ -2,13 +2,51 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
-import { VcsBranchStatus, VcsStatusInput } from "@ortres/contracts";
+import {
+  VcsBranchStatus,
+  VcsStatusInput,
+  VcsStatusLocalResult,
+  VcsStatusRemoteResult,
+} from "@ortres/contracts";
+
+/** `GitRemoteStatusDetails` (apps/server/src/vcs/GitVcsDriver.ts), in its key order. */
+export const GitRemoteStatusDetails = Schema.Struct({
+  isRepo: Schema.Boolean,
+  hasPrimaryRemote: Schema.Boolean,
+  defaultBranch: Schema.NullOr(Schema.String),
+  isDefaultBranch: Schema.Boolean,
+  branch: Schema.NullOr(Schema.String),
+  upstreamRef: Schema.NullOr(Schema.String),
+  hasUpstream: Schema.Boolean,
+  aheadCount: Schema.Number,
+  behindCount: Schema.Number,
+  aheadOfDefaultCount: Schema.Number,
+});
+
+/** A call ortresd makes into this server (rust/crates/ortresd/src/node_calls.rs). */
+export const NodeRequest = Schema.Struct({
+  id: Schema.Number,
+  tag: Schema.String,
+  payload: Schema.Unknown,
+});
+export type NodeRequest = typeof NodeRequest.Type;
+
+/** How a `NodeRequest` ended, encoded as ortresd reads an RPC `Exit`. */
+export const NodeAnswerExit = Schema.Union([
+  Schema.TaggedStruct("Success", { value: Schema.Unknown }),
+  Schema.TaggedStruct("Failure", {
+    cause: Schema.Array(Schema.TaggedStruct("Die", { defect: Schema.String })),
+  }),
+]);
+export type NodeAnswerExit = typeof NodeAnswerExit.Type;
 
 /**
  * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
@@ -34,7 +72,53 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: Schema.Struct({ cwd: Schema.String, refName: Schema.NullOr(Schema.String) }),
     stream: true,
   }),
+  Rpc.make("internal.vcs.readLocalStatus", {
+    payload: { cwd: Schema.String, includeBranchChanges: Schema.Boolean },
+    success: VcsStatusLocalResult,
+  }),
+  Rpc.make("internal.vcs.readRemoteDetails", {
+    // What the branch lookup and fetch Node ran first read, so ortresd need not repeat them.
+    payload: {
+      cwd: Schema.String,
+      includeAheadOfDefault: Schema.Boolean,
+      branchRef: Schema.optionalKey(Schema.String),
+      upstreamRemoteName: Schema.optionalKey(Schema.String),
+    },
+    success: GitRemoteStatusDetails,
+  }),
+  Rpc.make("internal.vcs.readRemoteStatus", {
+    // Remote details read by ortresd, completed by this server's `pullRequestStatus`.
+    payload: { cwd: Schema.String },
+    success: Schema.NullOr(VcsStatusRemoteResult),
+  }),
+  Rpc.make("internal.vcs.nodeRequests", { success: NodeRequest, stream: true }),
+  Rpc.make("internal.vcs.answer", {
+    payload: { id: Schema.Number, exit: NodeAnswerExit },
+    success: Schema.Null,
+  }),
 ) {}
+
+/** Node's 30 s git timeout plus a margin: ortresd answers by then or never will. */
+const READ_TIMEOUT = Duration.seconds(35);
+
+/**
+ * Bounds a read through ortresd, so a stalled socket cannot hang status: `None`
+ * after `READ_TIMEOUT`, for the caller to read here instead. Warns the first time.
+ */
+export const makeBoundedRead = Effect.sync(() => {
+  let warned = false;
+  return <A, E, R>(read: Effect.Effect<A, E, R>) =>
+    read.pipe(
+      Effect.timeoutOption(READ_TIMEOUT),
+      Effect.tap((answer) => {
+        if (Option.isSome(answer) || warned) return Effect.void;
+        warned = true;
+        return Effect.logWarning("ortresd did not answer a git status read in time", {
+          timeout: Duration.format(READ_TIMEOUT),
+        });
+      }),
+    );
+});
 
 /** The defect ortresd fails a request with when this server has to answer it. */
 export const isDeferral = (cause: Cause.Cause<unknown>) =>
@@ -92,3 +176,17 @@ export const layer = (options: {
       ),
     ),
   );
+
+/**
+ * `layer` with `OrtresdInternalConfig`, for layers that only build behind
+ * ortresd. A single value, so every user shares one socket.
+ */
+export const layerFromConfig = Layer.unwrap(
+  Effect.map(
+    OrtresdInternalConfig,
+    Option.match({
+      onNone: () => Layer.effect(OrtresdInternal, Effect.die("ortresd did not start this server")),
+      onSome: layer,
+    }),
+  ),
+);

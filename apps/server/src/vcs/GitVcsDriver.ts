@@ -1,6 +1,7 @@
 import * as NodeBuffer from "node:buffer";
 
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -45,9 +46,11 @@ import * as HostProcess from "@ortres/shared/HostProcess";
 import { quoteGitPatchPath } from "@ortres/shared/gitPatchPath";
 import {
   makeGitVcsDriverCore,
+  NON_REPOSITORY_REMOTE_STATUS_DETAILS,
   PATCH_RENDER_PREFIX_ARGS,
   splitNullSeparatedGitStdoutPaths,
 } from "./GitVcsDriverCore.ts";
+import * as OrtresdInternal from "../ortresd/OrtresdInternal.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointUntrackedBlobs from "./checkpointUntrackedBlobs.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -338,6 +341,14 @@ export interface GitSetBranchUpstreamInput {
   remoteBranch: string;
 }
 
+/** How a remote status read starts: the branch lookup, then the optional fetch. */
+export interface GitStatusRemoteHead {
+  /** What the branch name comes from: the full ref, or `HEAD` while detached. */
+  readonly branchRef: string;
+  /** The upstream's remote as the fetch read it; `""` means no upstream. */
+  readonly upstreamRemoteName: string | undefined;
+}
+
 export interface GitRemoteStatusOptions {
   readonly refreshUpstream?: boolean;
   /** False skips the base-branch lookup and reports `aheadOfDefaultCount` as 0. */
@@ -372,6 +383,11 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       options?: GitRemoteStatusOptions,
     ) => Effect.Effect<GitRemoteStatusDetails, GitCommandError>;
+    /** The start of `statusDetailsRemote`; null outside a repository. */
+    readonly readStatusRemoteHead: (
+      cwd: string,
+      options: { readonly refreshUpstream: boolean },
+    ) => Effect.Effect<GitStatusRemoteHead | null, GitCommandError>;
     /** Refs, HEAD and shallow boundaries. Null on read failure. */
     readonly readLocalStatusRefSnapshot: (cwd: string) => Effect.Effect<string | null>;
     /** Includes worktree paths. Accepts an existing local status ref snapshot to avoid re-reading refs. */
@@ -2679,3 +2695,64 @@ export const make = Effect.gen(function* () {
 
 export const layerVcs = Layer.effect(VcsDriver.VcsDriver, makeVcsDriver);
 export const layer = Layer.effect(GitVcsDriver, make).pipe(Layer.provide(CheckoutCloner.layer));
+
+/**
+ * Behind ortresd, which reads remote status details but never fetches: the
+ * branch lookup and the fetch run here, and ortresd continues from what they
+ * read. What ortresd defers, fails or does not answer in time runs here.
+ */
+export const layerOrtresdProxy = Layer.effect(
+  GitVcsDriver,
+  Effect.gen(function* () {
+    const git = yield* GitVcsDriver;
+    const ortresd = yield* OrtresdInternal.OrtresdInternal;
+    const bounded = yield* OrtresdInternal.makeBoundedRead;
+    const statusDetailsRemote: GitVcsDriver["Service"]["statusDetailsRemote"] = Effect.fn(
+      "GitVcsDriver.statusDetailsRemote.ortresd",
+    )(function* (cwd, options) {
+      const head = yield* git.readStatusRemoteHead(cwd, {
+        refreshUpstream: options?.refreshUpstream !== false,
+      });
+      if (head === null) return NON_REPOSITORY_REMOTE_STATUS_DETAILS;
+      const exit = yield* Effect.exit(
+        bounded(
+          ortresd["internal.vcs.readRemoteDetails"]({
+            cwd,
+            includeAheadOfDefault: options?.includeAheadOfDefault !== false,
+            branchRef: head.branchRef,
+            ...(head.upstreamRemoteName === undefined
+              ? {}
+              : { upstreamRemoteName: head.upstreamRemoteName }),
+          }),
+        ),
+      );
+      if (Exit.isSuccess(exit) && Option.isSome(exit.value)) return exit.value.value;
+      if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
+        return yield* Effect.interrupt;
+      }
+      if (Exit.isFailure(exit) && !OrtresdInternal.isDeferral(exit.cause)) {
+        yield* Effect.logWarning("ortresd could not read remote git status", {
+          cwdLength: cwd.length,
+          cause: Cause.pretty(exit.cause),
+        });
+      }
+      return yield* git.statusDetailsRemote(cwd, { ...options, refreshUpstream: false });
+    });
+    return GitVcsDriver.of({ ...git, statusDetailsRemote });
+  }),
+);
+
+/** `layerOrtresdProxy` over `layer` when ortresd started this server, `layer` otherwise. */
+export const layerFromEnvironment = Layer.unwrap(
+  Effect.map(
+    OrtresdInternal.OrtresdInternalConfig,
+    Option.match({
+      onNone: () => layer,
+      onSome: () =>
+        layerOrtresdProxy.pipe(
+          Layer.provide(layer),
+          Layer.provide(OrtresdInternal.layerFromConfig),
+        ),
+    }),
+  ),
+);
