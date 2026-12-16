@@ -13,6 +13,7 @@ mod ignore_patterns;
 mod inference;
 mod internal;
 mod iso;
+mod lenient_json;
 mod linked_threads;
 mod list_entries;
 mod list_folders;
