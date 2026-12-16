@@ -15,7 +15,7 @@ const thread = (
   id: string,
   tags?: ReadonlyArray<string>,
   projectId = "project",
-  archivedAt: unknown = null,
+  archivedAt: string | null = null,
 ) => ({
   id: id as never,
   environmentId: "env" as never,
