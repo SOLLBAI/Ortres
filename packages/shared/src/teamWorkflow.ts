@@ -323,9 +323,13 @@ export function extractMermaidBlock(text: string): string | null {
   return match === null ? null : match[1]!.trim();
 }
 
+/** Most cards in one visual column before a fan-out wraps into the next column. */
+export const WORKFLOW_MAX_ROWS_PER_COLUMN = 4;
+
 /**
- * Left-to-right layered positions, like Mermaid draws a flowchart: each node sits one column
- * after the furthest node that links into it. Cycles are broken by visiting order.
+ * Left-to-right layered positions, like Mermaid: each node sits after the furthest node linking
+ * into it (cycles broken by visiting order). Levels wider than `WORKFLOW_MAX_ROWS_PER_COLUMN`
+ * wrap into extra visual columns, so fit-to-view stays readable for wide fan-outs.
  */
 export function layoutWorkflowNodes(
   nodeIds: ReadonlyArray<string>,
@@ -346,13 +350,30 @@ export function layoutWorkflowNodes(
     }
     if (!changed) break;
   }
+  const perLevel = new Map<number, number>();
+  for (const id of nodeIds) {
+    const column = level.get(id) ?? 0;
+    perLevel.set(column, (perLevel.get(column) ?? 0) + 1);
+  }
+  // Visual column where each level starts: every wrapped column of earlier levels counts.
+  const levelStart = new Map<number, number>();
+  let nextColumn = 0;
+  for (const column of [...perLevel.keys()].sort((left, right) => left - right)) {
+    levelStart.set(column, nextColumn);
+    nextColumn += Math.ceil(perLevel.get(column)! / WORKFLOW_MAX_ROWS_PER_COLUMN);
+  }
   const rows = new Map<number, number>();
   const positions = new Map<string, { x: number; y: number }>();
   for (const id of nodeIds) {
     const column = level.get(id) ?? 0;
-    const row = rows.get(column) ?? 0;
-    rows.set(column, row + 1);
-    positions.set(id, { x: origin.x + column * 300, y: origin.y + row * 170 });
+    const index = rows.get(column) ?? 0;
+    rows.set(column, index + 1);
+    const visualColumn =
+      (levelStart.get(column) ?? column) + Math.floor(index / WORKFLOW_MAX_ROWS_PER_COLUMN);
+    positions.set(id, {
+      x: origin.x + visualColumn * 300,
+      y: origin.y + (index % WORKFLOW_MAX_ROWS_PER_COLUMN) * 170,
+    });
   }
   return positions;
 }
