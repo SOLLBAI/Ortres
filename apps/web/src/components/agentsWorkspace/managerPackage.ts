@@ -35,8 +35,9 @@ export interface ManagerSettings {
   /** Which replies to queued tasks wake the manager. */
   readonly managerInvolvement: ManagerInvolvement;
   /**
-   * Every member task runs in its own git worktree. Off, members share the project folder and get
-   * one only when needed (needsOwnWorktree). Git projects only.
+   * The manager and deputy get their own git worktree. Off, they share the project folder; members
+   * get a worktree for every task unless the manager marks it `worktree: false` (needsOwnWorktree).
+   * Git projects only.
    */
   readonly memberWorktrees: boolean;
   /** Each task handed to a member runs in a new session of its own. */
@@ -59,7 +60,8 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   handoffLimit: 6,
   takeOverStopped: true,
   managerInvolvement: "balanced",
-  // A worktree per task fills the disk; members share the project folder until one is needed.
+  // Off keeps the manager and deputy in the project folder; members still get a worktree unless a
+  // task opts out with worktree: false.
   memberWorktrees: false,
   // A member keeps one session across tasks; a session grown too long is compacted, then restarted.
   newSessionPerTask: false,

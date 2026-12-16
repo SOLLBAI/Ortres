@@ -33,13 +33,11 @@ export function removableMemberWorktreePath(
 }
 
 /**
- * Whether a team agent's task runs in a git worktree of its own. The manager follows the team's
- * setting. For a member the manager's choice for the task wins; otherwise the setting decides,
- * and with it off a member shares the project folder unless someone else may be changing files
- * there at the same time.
+ * Whether a task runs in a git worktree; left out for a member means its own so code never runs
+ * in the shared project folder.
  */
 export function needsOwnWorktree(
-  state: Pick<AgentsWorkspaceState, "groups" | "groupRequests" | "tasks">,
+  _state: Pick<AgentsWorkspaceState, "groups" | "groupRequests" | "tasks">,
   group: WorkspaceGroup,
   agentId: string,
   task: Pick<WorkspaceTask, "worktree"> | undefined,
@@ -47,30 +45,7 @@ export function needsOwnWorktree(
   const ownSetting = managerSettings(group).memberWorktrees;
   if (agentId === group.leaderId || agentId === group.deputyId) return ownSetting;
   if (task?.worktree !== undefined) return task.worktree;
-  if (ownSetting) return true;
-  return (state.groupRequests ?? []).some(
-    (request) =>
-      request.status === "running" &&
-      request.agentId !== agentId &&
-      mayChangeProjectFolder(state, request),
-  );
-}
-
-/**
- * A running request that may be changing files in the project folder: a member's (managers hand
- * work out instead of doing it in the same turn) whose task the manager did not place itself, in
- * a team whose members share the project folder.
- */
-function mayChangeProjectFolder(
-  state: Pick<AgentsWorkspaceState, "groups" | "tasks">,
-  request: Pick<WorkspaceGroupRequest, "groupId" | "agentId" | "handoffTaskId">,
-): boolean {
-  const group = state.groups.find((candidate) => candidate.id === request.groupId);
-  if (group === undefined) return false;
-  if (request.agentId === group.leaderId || request.agentId === group.deputyId) return false;
-  const task = state.tasks.find((candidate) => candidate.id === request.handoffTaskId);
-  if (task?.worktree !== undefined) return false;
-  return !managerSettings(group).memberWorktrees;
+  return true;
 }
 
 export function releasableMemberWorktree(

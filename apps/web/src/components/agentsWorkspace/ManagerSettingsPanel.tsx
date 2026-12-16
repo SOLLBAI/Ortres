@@ -361,7 +361,7 @@ export function ManagerSettingsPanel({
           <ToggleRow
             title={gt("Each member works in its own git worktree")}
             hint={gt(
-              "Off: members share the project folder and get a worktree only when two of them change files at once or the manager asks for one. Git projects only.",
+              "Off: the manager and deputy share the project folder; members still get a worktree unless the manager marks a task worktree: false for a review, question or research. Git projects only.",
             )}
             checked={value.memberWorktrees}
             onChange={(memberWorktrees) => onChange({ memberWorktrees })}

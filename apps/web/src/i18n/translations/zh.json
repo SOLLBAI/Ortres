@@ -3794,7 +3794,7 @@
   "58058320796d28f6": "代码",
   "26242c66186a86c3": "成员如何共享项目文件。",
   "7321fc48510756ca": "每个成员都在自己的 git 工作树中工作",
-  "a81040ab3ee1ea31": "关闭时：成员共用项目文件夹，只有两名成员同时修改文件或经理要求时才会获得工作树。仅限 Git 项目。",
+  "db5451f273e20f24": "Off: the manager and deputy share the project folder; members still get a worktree unless the manager marks a task worktree: false for a review, question or research. Git projects only.",
   "319f7d8b7483b26c": "每个分发的任务的新会话",
   "0bff94e8e1d31b2f": "成员的上下文不会跨任务堆积。",
   "651cb409bda342a8": "删除 {model}",

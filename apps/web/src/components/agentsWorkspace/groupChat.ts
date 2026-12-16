@@ -2805,6 +2805,7 @@ function sharedFolderRules(): string {
   return [
     "Your workspace:",
     "- You work in the project folder, which the user and other members use too. Never switch branches, check out a pull request, stash, reset or clean there; read other branches with `git diff`, `git show <branch>:<file>` or `gh pr diff`.",
+    "- If the task names another branch, do not run `git checkout` or `git switch`: work on the folder's current branch, or tell the manager you need a worktree first.",
     "- Commit only files you changed. If the task needs a branch of its own, say so in your reply instead of switching.",
   ].join("\n");
 }

@@ -10,7 +10,7 @@ import {
   withWorktreeRemoved,
   worktreeToReuse,
 } from "./memberWorktrees";
-import type { WorkspaceGroupRequest, WorkspaceTask } from "./types";
+import type { WorkspaceTask } from "./types";
 import { seedWorkspace } from "./workspaceData";
 
 describe("member worktrees", () => {
@@ -133,56 +133,26 @@ describe("which tasks get a worktree of their own", () => {
     result: "",
     ...(worktree === undefined ? {} : { worktree }),
   });
-  const running = (agentId: string, handoffTaskId?: string): WorkspaceGroupRequest => ({
-    id: `request-${agentId}`,
-    groupId: shared.id,
-    agentId,
-    messageId: `message-${agentId}`,
-    text: "work",
-    status: "running",
-    createdAt: "2026-12-14T00:00:00.000Z",
-    ...(handoffTaskId === undefined ? {} : { handoffTaskId }),
-  });
-  const state = (
-    group: typeof shared,
-    groupRequests: ReadonlyArray<WorkspaceGroupRequest> = [],
-    tasks: ReadonlyArray<WorkspaceTask> = [],
-  ) => ({ groups: [group], groupRequests, tasks });
+  const state = (group: typeof shared) => ({ groups: [group], groupRequests: [], tasks: [] });
 
   it("runs a review the manager placed in the project folder there, whatever the team setting", () => {
     expect(needsOwnWorktree(state(own), own, "dev", task("review", false))).toBe(false);
+    expect(needsOwnWorktree(state(sharing), sharing, "dev", task("review", false))).toBe(false);
+  });
+
+  it("runs a code task handed off with worktree unset in a worktree", () => {
+    expect(needsOwnWorktree(state(sharing), sharing, "dev", task("fix"))).toBe(true);
+    expect(needsOwnWorktree(state(own), own, "dev", task("fix"))).toBe(true);
+    expect(needsOwnWorktree(state(sharing), sharing, "dev", undefined)).toBe(true);
+  });
+
+  it("runs a task the manager marked for a worktree in one, whatever the team setting", () => {
+    expect(needsOwnWorktree(state(own), own, "dev", task("pr", true))).toBe(true);
     expect(needsOwnWorktree(state(sharing), sharing, "dev", task("pr", true))).toBe(true);
   });
 
-  it("gives every unplaced member task a worktree when the team setting is on", () => {
-    expect(needsOwnWorktree(state(own), own, "dev", undefined)).toBe(true);
-  });
-
-  it("keeps a member working alone in the shared project folder", () => {
-    expect(needsOwnWorktree(state(sharing), sharing, "dev", task("fix"))).toBe(false);
-    // The manager hands work out, so its running turn changes nothing in the folder.
-    expect(needsOwnWorktree(state(sharing, [running("manager")]), sharing, "dev", undefined)).toBe(
-      false,
-    );
-  });
-
-  it("gives a member a worktree while another member may be changing the shared folder", () => {
-    const busy = state(sharing, [running("qa", "fix-qa")], [task("fix-qa")]);
-    expect(needsOwnWorktree(busy, sharing, "dev", task("fix"))).toBe(true);
-  });
-
-  it("does not count members that change no files or work in a worktree of their own", () => {
-    const busy = state(
-      sharing,
-      [running("qa", "review"), running("ops", "pr")],
-      [task("review", false), task("pr", true)],
-    );
-    expect(needsOwnWorktree(busy, sharing, "dev", task("fix"))).toBe(false);
-  });
-
-  it("leaves the manager on the team setting", () => {
-    const busy = state(sharing, [running("qa", "fix-qa")], [task("fix-qa")]);
-    expect(needsOwnWorktree(busy, sharing, "manager", task("fix", true))).toBe(false);
+  it("leaves the manager and deputy on the team setting", () => {
+    expect(needsOwnWorktree(state(sharing), sharing, "manager", task("fix", true))).toBe(false);
     expect(needsOwnWorktree(state(own), own, "lead", task("review", false))).toBe(true);
   });
 });
