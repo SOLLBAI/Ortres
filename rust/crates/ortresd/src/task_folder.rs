@@ -385,3 +385,193 @@ fn hex_sha256(text: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn connection() -> Connection {
+        let connection = Connection::open_in_memory().expect("db");
+        connection
+            .execute_batch(
+                "CREATE TABLE task_folders (
+                   root TEXT PRIMARY KEY, real_root TEXT NOT NULL, project_id TEXT NOT NULL,
+                   project_root TEXT NOT NULL, anchor TEXT NOT NULL, project_path TEXT NOT NULL,
+                   project_is_worktree INTEGER NOT NULL,
+                   repositories_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL);
+                 CREATE TABLE layout_command_approvals (
+                   project_id TEXT NOT NULL, kind TEXT NOT NULL, command_hash TEXT NOT NULL,
+                   approved_at TEXT NOT NULL, PRIMARY KEY (project_id, kind));
+                 CREATE TABLE projection_projects (
+                   project_id TEXT PRIMARY KEY, title TEXT NOT NULL, has_custom_title INTEGER,
+                   workspace_root TEXT NOT NULL, default_model_selection_json TEXT,
+                   default_thread_env_mode TEXT, auto_pull INTEGER, favicon_path TEXT,
+                   project_icon_json TEXT, scripts_json TEXT, tracked_folders_json TEXT,
+                   pinned_at TEXT, archived_at TEXT, created_at TEXT, updated_at TEXT,
+                   deleted_at TEXT);",
+            )
+            .expect("tables");
+        connection
+    }
+
+    fn add_folder(db: &Connection, root: &str, real_root: &str, repositories: &str) {
+        db.execute(
+            "INSERT INTO task_folders VALUES (?1, ?2, 'p-1', 'C:\\p', 'C:\\p', ?1, 1, ?3, 'x')",
+            rusqlite::params![root, real_root, repositories],
+        )
+        .expect("row");
+    }
+
+    fn real_dir() -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().expect("dir");
+        let root = node_realpath(&dir.path().to_string_lossy()).expect("root");
+        (dir, root)
+    }
+
+    #[test]
+    fn finds_the_task_folder_containing_a_path() {
+        let (_dir, base) = real_dir();
+        let sep = separator();
+        let root = format!("{base}{sep}t");
+        std::fs::create_dir_all(format!("{root}{sep}sub")).expect("dir");
+        let db = connection();
+        let repos = r#"[{"name":"a","worktreePath":"C:\\t\\a","repositoryPath":"C:\\a","x":1}]"#;
+        add_folder(&db, &root, &root, repos);
+        let find = |path: &str| task_folder_answer(&db, &candidates(path).expect("candidates"));
+        let found = find(&format!("{root}{sep}sub{sep}missing{sep}deeper")).expect("answer");
+        assert_eq!(found["taskFolder"]["root"], json!(root));
+        assert_eq!(
+            found["taskFolder"]["repositories"].to_string(),
+            r#"[{"repositoryPath":"C:\\a","worktreePath":"C:\\t\\a","name":"a"}]"#
+        );
+        assert_eq!(found["taskFolder"]["projectIsWorktree"], json!(true));
+        assert_eq!(find(&base), Some(json!({ "taskFolder": null })));
+        if cfg!(windows) {
+            let upper = root.to_uppercase();
+            assert_eq!(
+                find(&upper),
+                Some(found.clone()),
+                "matched by its real path"
+            );
+            assert_eq!(find(&root.replace('\\', "/")), Some(found));
+        }
+        assert_eq!(candidates("relative"), None);
+    }
+
+    #[test]
+    fn hands_back_rows_it_cannot_be_sure_of() {
+        let (_dir, base) = real_dir();
+        let db = connection();
+        add_folder(
+            &db,
+            &base,
+            &base,
+            r#"[{"name":" a","worktreePath":"w","repositoryPath":"r"}]"#,
+        );
+        let all = candidates(&base).expect("candidates");
+        assert_eq!(task_folder_answer(&db, &all), None);
+        db.execute(
+            "UPDATE task_folders SET repositories_json = '[]', project_is_worktree = 2",
+            [],
+        )
+        .expect("update");
+        assert_eq!(task_folder_answer(&db, &all), None);
+        db.execute("UPDATE task_folders SET project_is_worktree = 0", [])
+            .expect("update");
+        assert!(task_folder_answer(&db, &all).is_some());
+        // Two matches of one length: Node's pick depends on scan order.
+        let twin: String = base.chars().rev().collect();
+        add_folder(&db, &twin, &base, "[]");
+        assert_eq!(task_folder_answer(&db, &all), None);
+    }
+
+    fn add_project(db: &Connection, root: &str) {
+        db.execute(
+            "INSERT INTO projection_projects VALUES ('p-1', 'P', 0, ?1, NULL, NULL, 0, NULL,
+               NULL, '[]', '[]', NULL, NULL, '2026-01-01', '2026-01-01', NULL)",
+            [root],
+        )
+        .expect("project");
+    }
+
+    #[test]
+    fn answers_layout_commands_with_their_approval() {
+        let (_dir, root) = real_dir();
+        let db = connection();
+        add_project(&db, &root);
+        assert_eq!(
+            layout_commands_answer(&db, "p-1"),
+            Some(json!({ "commands": [] }))
+        );
+        assert_eq!(layout_commands_answer(&db, "p-2"), None);
+        let file = std::path::Path::new(&root).join("t3.json");
+        std::fs::write(
+            &file,
+            r#"{"scripts":[{"name":"b","command":"x","icon":"build"}],"other":1,
+               "worktreeLayout":{"remove":"rm -rf x","create":"make layout"}}"#,
+        )
+        .expect("write");
+        db.execute(
+            "INSERT INTO layout_command_approvals VALUES ('p-1', 'create', ?1, 'x')",
+            [hex_sha256("make layout")],
+        )
+        .expect("approval");
+        db.execute(
+            "INSERT INTO layout_command_approvals VALUES ('p-1', 'remove', 'stale', 'x')",
+            [],
+        )
+        .expect("approval");
+        assert_eq!(
+            layout_commands_answer(&db, "p-1").map(|v| v.to_string()),
+            Some(
+                r#"{"commands":[{"kind":"create","command":"make layout","approved":true},{"kind":"remove","command":"rm -rf x","approved":false}]}"#
+                    .to_string()
+            )
+        );
+        for unsure in [
+            r#"{"worktreeLayout":{"create":" make"}}"#,
+            r#"{"worktreeLayout":{"remove":"x"}}"#,
+            r#"{"scripts":[{"name":"b","command":"x","icon":"rocket"}]}"#,
+            "{\"worktreeLayout\":{\"create\":\"x\",}}",
+            "// comment\n{}",
+            "\u{feff}{}",
+        ] {
+            std::fs::write(&file, unsure).expect("write");
+            assert_eq!(layout_commands_answer(&db, "p-1"), None, "{unsure}");
+        }
+        std::fs::write(&file, "{}").expect("write");
+        db.execute("UPDATE projection_projects SET scripts_json = '[{}]'", [])
+            .expect("update");
+        assert_eq!(layout_commands_answer(&db, "p-1"), None);
+    }
+
+    #[test]
+    fn takes_only_inputs_node_keeps_as_is() {
+        assert!(is_valid_input(
+            &json!({ "worktreePath": "C:/w" }),
+            "worktreePath"
+        ));
+        assert!(!is_valid_input(
+            &json!({ "worktreePath": " C:/w" }),
+            "worktreePath"
+        ));
+        assert!(!is_valid_input(
+            &json!({ "worktreePath": "" }),
+            "worktreePath"
+        ));
+        assert!(!is_valid_input(
+            &json!({ "worktreePath": 1 }),
+            "worktreePath"
+        ));
+        assert!(!is_valid_input(&json!({}), "projectId"));
+    }
+
+    #[test]
+    fn hashes_like_node() {
+        assert_eq!(
+            hex_sha256("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}
