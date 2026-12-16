@@ -4877,6 +4877,7 @@
   "a83559c38e1cd470": "カタログ",
   "16839051320ad525": "非表示のモデルを管理",
   "254dc4b4151094ef": "モデルを更新できませんでした",
+  "0b7ff2f837c18e27": "Could not refresh models for {provider}. Shown models may be stale.",
   "53440d190696b962": "よく使用される",
   "abaacba7b0f79fe8": "リセット",
   "e9ba76e298af82f2": "お気に入りのモデルはありません",

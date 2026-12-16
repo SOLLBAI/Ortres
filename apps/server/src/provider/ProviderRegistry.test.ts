@@ -1569,6 +1569,58 @@ it.layer(
       },
     );
 
+    it.each(["kiro", "claudeAgent"] as const)(
+      "replaces %s catalog on version change or replaceCatalog and reconciles custom models",
+      (driver) => {
+        const previousProvider = {
+          instanceId: ProviderInstanceId.make(driver),
+          driver: ProviderDriverKind.make(driver),
+          status: "ready",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          checkedAt: "2026-10-30T00:00:00.000Z",
+          version: "1.0.0",
+          models: [
+            { slug: "old-built-in", name: "Old", isCustom: false, capabilities: null },
+            { slug: "removed-model", name: "Removed", isCustom: false, capabilities: null },
+            { slug: "old-built-in", name: "old-built-in", isCustom: true, capabilities: null },
+            { slug: "removed-model", name: "removed-model", isCustom: true, capabilities: null },
+          ],
+          slashCommands: [],
+          skills: [],
+        } as const satisfies ServerProvider;
+        const upgradedProvider = {
+          ...previousProvider,
+          checkedAt: "2026-10-30T00:01:00.000Z",
+          version: "2.0.0",
+          models: [
+            {
+              slug: "new-built-in",
+              name: "New",
+              aliases: ["old-built-in"],
+              isCustom: false,
+              capabilities: null,
+            },
+            { slug: "removed-model", name: "removed-model", isCustom: true, capabilities: null },
+          ],
+        } satisfies ServerProvider;
+
+        const merged = ProviderRegistry.mergeProviderSnapshot(previousProvider, upgradedProvider);
+        assert.deepStrictEqual(
+          merged.models.map((model) => ({
+            slug: model.slug,
+            isCustom: model.isCustom,
+            hasUnavailableReason: model.unavailableReason !== undefined,
+          })),
+          [
+            { slug: "new-built-in", isCustom: false, hasUnavailableReason: false },
+            { slug: "removed-model", isCustom: true, hasUnavailableReason: true },
+          ],
+        );
+      },
+    );
+
     it("retains stale OpenCode models when a refresh fails or lists none", () => {
       const previousProvider = {
         instanceId: ProviderInstanceId.make("opencode"),
@@ -2664,6 +2716,125 @@ it.layer(
           ),
         );
       }),
+    );
+
+    it.effect(
+      "refreshAfterUpdate invokes refreshModels when present and marks failed refresh as stale",
+      () =>
+        Effect.gen(function* () {
+          const driver = ProviderDriverKind.make("antigravity");
+          const instanceId = ProviderInstanceId.make("antigravity");
+          const refreshModelsCalls = yield* Ref.make(0);
+          const failRefresh = yield* Ref.make(false);
+          const snapshotRef = yield* Ref.make<ServerProvider>({
+            instanceId,
+            driver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-10-30T00:00:00.000Z",
+            version: "1.0.0",
+            models: [{ slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          });
+          const changes = yield* PubSub.unbounded<ServerProvider>();
+          const instanceChanges = yield* PubSub.unbounded<void>();
+          const instance: ProviderInstance = {
+            instanceId,
+            driverKind: driver,
+            continuationIdentity: {
+              driverKind: driver,
+              continuationKey: `antigravity:instance:${instanceId}`,
+            },
+            displayName: undefined,
+            enabled: true,
+            refreshModels: () => Ref.update(refreshModelsCalls, (count) => count + 1),
+            snapshot: {
+              getSnapshot: Ref.get(snapshotRef),
+              refresh: Effect.gen(function* () {
+                if (yield* Ref.get(failRefresh)) {
+                  return yield* Effect.die(new Error("probe failed"));
+                }
+                const next: ServerProvider = {
+                  ...(yield* Ref.get(snapshotRef)),
+                  checkedAt: "2026-10-30T00:01:00.000Z",
+                  models: [
+                    { slug: "gemini-3.1-pro", name: "Gemini 3.1 Pro", isCustom: false, capabilities: null },
+                  ],
+                };
+                yield* Ref.set(snapshotRef, next);
+                return next;
+              }),
+              streamChanges: Stream.fromPubSub(changes),
+              resolveMaintenance: () =>
+                Effect.succeed(
+                  makeManualOnlyProviderMaintenanceCapabilities({
+                    provider: driver,
+                    packageName: null,
+                  }),
+                ),
+              applyUsageLimits: () => Effect.void,
+            },
+            orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+            textGeneration: {} as ProviderInstance["textGeneration"],
+          };
+          const instanceRegistryLayer = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (requestedId) =>
+                Effect.succeed(requestedId === instanceId ? instance : undefined),
+              listInstances: Effect.succeed([instance]),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: PubSub.subscribe(instanceChanges),
+            },
+          );
+          const registry = yield* ProviderRegistry.ProviderRegistry.pipe(
+            Effect.provide(
+              ProviderRegistry.layer.pipe(
+                Layer.provideMerge(instanceRegistryLayer),
+                Layer.provideMerge(ModelManifest.layerTest),
+                Layer.provideMerge(
+                  Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
+                    cached: () => Effect.succeed(null),
+                    invalidate: () => Effect.void,
+                    invalidateAll: Effect.void,
+                  }),
+                ),
+                Layer.provide(layerUnusedMutator),
+                Layer.provideMerge(
+                  ServerConfig.layerTest(process.cwd(), {
+                    prefix: "t3-provider-registry-refresh-after-update-",
+                  }),
+                ),
+                Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              ),
+            ),
+          );
+
+          const updated = yield* registry.refreshAfterUpdate(driver, instanceId);
+          assert.strictEqual(yield* Ref.get(refreshModelsCalls), 1);
+          assert.deepStrictEqual(
+            updated[0]?.models.map((model) => model.slug),
+            ["gemini-3.1-pro"],
+          );
+
+          yield* Ref.set(failRefresh, true);
+          const afterFailure = yield* registry.refreshAfterUpdate(driver, instanceId);
+          assert.strictEqual(afterFailure.length, 0);
+          const current = (yield* registry.getProviders).find(
+            (candidate) => candidate.instanceId === instanceId,
+          );
+          assert.strictEqual(current?.status, "error");
+          assert.strictEqual(current?.modelsRetained, true);
+          assert.include(current?.message ?? "", "Shown models may be stale");
+          assert.deepStrictEqual(
+            current?.models.map((model) => model.slug),
+            ["gemini-3.1-pro"],
+          );
+        }),
     );
 
     it.effect(
