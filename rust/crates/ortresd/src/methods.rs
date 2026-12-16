@@ -348,6 +348,7 @@ pub fn may_hand_back(tag: &str) -> bool {
     matches!(
         tag,
         READ_FILE
+            | LIST_ENTRIES
             | SEARCH_ENTRIES
             | GET_THREAD_INFERENCE_REQUEST
             | GET_INFERENCE_USAGE
@@ -1112,6 +1113,7 @@ mod tests {
             &request(json!({ "cwd": "", "directoryPath": "" })),
             &session
         ));
+        assert!(may_hand_back(LIST_ENTRIES));
         assert!(!is_local(&json!({ "_tag": "Ping" }), &session));
         assert!(!is_local(
             &json!({ "_tag": "Ack", "requestId": "1" }),
