@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,6 +16,9 @@ const SECRET = "sidecar-secret";
 const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
   "internal.ping": () => Effect.succeed("pong" as const),
   "internal.ticks": ({ count }) => Stream.range(0, count - 1),
+  "internal.vcs.streamBranchStatus": () => Stream.make({ refName: "main", isRepo: true }),
+  "internal.vcs.refreshBranchStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
+  "internal.vcs.streamBranchChanges": () => Stream.make({ cwd: "/repo", refName: "main" }),
 });
 
 /** Stands in for ortresd's internal listener, secret check included. */
@@ -52,6 +56,21 @@ it.live("calls ortresd's internal methods over one socket", () =>
     assert.strictEqual(yield* client["internal.ping"](), "pong");
     const ticks = yield* Stream.runCollect(client["internal.ticks"]({ count: 3 }));
     assert.deepStrictEqual(Array.from(ticks), [0, 1, 2]);
+  }).pipe(Effect.scoped),
+);
+
+it.live("tells a deferral from other failures", () =>
+  Effect.gen(function* () {
+    const client = yield* connect(yield* listen, SECRET);
+    const branches = yield* Stream.runCollect(
+      client["internal.vcs.streamBranchStatus"]({ cwd: "/repo" }),
+    );
+    assert.deepStrictEqual(Array.from(branches), [{ refName: "main", isRepo: true }]);
+    const refreshed = yield* client["internal.vcs.refreshBranchStatus"]({ cwd: "/repo" }).pipe(
+      Effect.exit,
+    );
+    assert.isTrue(refreshed._tag === "Failure" && OrtresdInternal.isDeferral(refreshed.cause));
+    assert.isFalse(OrtresdInternal.isDeferral(Cause.die("other")));
   }).pipe(Effect.scoped),
 );
 

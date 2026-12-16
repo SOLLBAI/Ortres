@@ -3,7 +3,7 @@
 use crate::inference::latest_for_thread;
 use crate::list_entries;
 use crate::proxy::AppState;
-use futures::FutureExt;
+use futures::{FutureExt, StreamExt};
 use ortres_fs::metadata::{EntryMetadata, get_metadata};
 use ortres_fs::read_file::{ReadFile, read_file};
 use ortres_protocol::{CauseReason, Exit, Failure, FromServer, RequestId, Router, Session};
@@ -37,6 +37,7 @@ const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
+const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -80,6 +81,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(is_valid_thread_ids)
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
+                    Some(SUBSCRIBE_VCS_BRANCH) => payload.is_some_and(is_valid_vcs_status_input),
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
@@ -166,7 +168,14 @@ fn is_valid_get_metadata(payload: &Value) -> bool {
         })
 }
 
-/// `ProjectListIgnoredFilesInput`; anything it would reject or rewrite goes to Node.
+/// `VcsStatusInput`; anything it would reject or rewrite goes to Node.
+pub fn is_valid_vcs_status_input(payload: &Value) -> bool {
+    payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .is_some_and(|cwd| !cwd.is_empty() && is_untrimmed(cwd))
+}
+
 /// `VcsListRefsInput`; anything it would reject or rewrite goes to Node.
 fn is_valid_list_refs(payload: &Value) -> bool {
     let text = |key: &str, max: usize| {
@@ -376,6 +385,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_LIST_FOLDERS
             | MARKETPLACE_LIST
             | AGENT_SESSIONS_SCAN
+            | SUBSCRIBE_VCS_BRANCH
     )
 }
 
@@ -503,7 +513,16 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let list_indexes = state.search_indexes.clone();
     let scan_scopes = scopes.clone();
     let scan_settings = state.settings.clone();
+    let branch_scopes = scopes.clone();
+    let branch_vcs = state.vcs.clone();
     Router::new()
+        .stream(SUBSCRIBE_VCS_BRANCH, move |payload, _| {
+            if let Err(failure) = require_scope(&branch_scopes, "orchestration:read") {
+                return futures::stream::once(async { Err(failure) }).boxed();
+            }
+            let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+            crate::vcs_branch::stream_branch_status(branch_vcs.clone(), cwd)
+        })
         .unary(SEARCH_ENTRIES, move |payload, _| {
             let scopes = search_scopes.clone();
             let files = search_files.clone();
@@ -1064,6 +1083,35 @@ fn legacy_parent(scope: &str) -> &str {
 #[allow(clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takes_only_a_valid_vcs_status_input_for_branches() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        // Node answers it: its refresh also invalidates the detailed status it still owns.
+        const REFRESH_VCS_BRANCH: &str = "vcs.refreshBranch";
+        let refresh = json!({ "_tag": "Request", "id": "1", "tag": REFRESH_VCS_BRANCH, "payload": { "cwd": "C:/r" }, "headers": [] });
+        assert!(!is_local(&refresh, &session));
+        assert!(!may_hand_back(REFRESH_VCS_BRANCH));
+        {
+            let tag = SUBSCRIBE_VCS_BRANCH;
+            let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
+            assert!(is_local(&request(json!({ "cwd": "C:/r" })), &session));
+            assert!(is_local(
+                &request(json!({ "cwd": "C:/r", "extra": 1 })),
+                &session
+            ));
+            for payload in [
+                json!({}),
+                json!({ "cwd": "" }),
+                json!({ "cwd": " C:/r" }),
+                json!({ "cwd": 1 }),
+                json!(null),
+            ] {
+                assert!(!is_local(&request(payload.clone()), &session), "{payload}");
+            }
+            assert!(may_hand_back(tag));
+        }
+    }
 
     #[test]
     fn takes_only_valid_diff_file_contents_input() {

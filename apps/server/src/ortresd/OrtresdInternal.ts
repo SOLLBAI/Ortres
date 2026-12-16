@@ -1,11 +1,14 @@
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
+import { VcsBranchStatus, VcsStatusInput } from "@ortres/contracts";
 
 /**
  * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
@@ -18,7 +21,26 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     success: Schema.Int,
     stream: true,
   }),
+  Rpc.make("internal.vcs.streamBranchStatus", {
+    payload: VcsStatusInput,
+    success: VcsBranchStatus,
+    stream: true,
+  }),
+  Rpc.make("internal.vcs.refreshBranchStatus", {
+    payload: VcsStatusInput,
+    success: VcsBranchStatus,
+  }),
+  Rpc.make("internal.vcs.streamBranchChanges", {
+    success: Schema.Struct({ cwd: Schema.String, refName: Schema.NullOr(Schema.String) }),
+    stream: true,
+  }),
 ) {}
+
+/** The defect ortresd fails a request with when this server has to answer it. */
+export const isDeferral = (cause: Cause.Cause<unknown>) =>
+  cause.reasons.some(
+    (reason) => Cause.isDieReason(reason) && Predicate.isTagged(reason.defect, "OrtresdDefer"),
+  );
 
 /**
  * Set by ortresd when it starts this server. Without it, as when this server

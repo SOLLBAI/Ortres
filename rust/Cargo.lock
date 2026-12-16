@@ -1599,6 +1599,7 @@ dependencies = [
  "axum",
  "fff-search",
  "futures",
+ "notify",
  "ortres-db",
  "ortres-fs",
  "ortres-paths",

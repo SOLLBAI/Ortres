@@ -108,3 +108,66 @@ it.effect.each([false, true])(
     );
   },
 );
+
+it.effect("takes a repeated branch change, as ortresd and detailed status both report it", () => {
+  const reconciled = Deferred.makeUnsafe<void>();
+  const commands: OrchestrationV2ServerCommand[] = [];
+  const threads = [
+    { id: ThreadId.make("a"), branch: "old", worktreePath: "/worktree" },
+    { id: ThreadId.make("b"), branch: "old", worktreePath: "/worktree" },
+  ] as Array<OrchestrationV2ThreadShell>;
+  return Effect.gen(function* () {
+    yield* Layer.build(WorktreeBranchSync.layer);
+    yield* Deferred.await(reconciled);
+    assert.deepEqual(
+      commands.map((command) =>
+        command.type === "thread.metadata.update" ? [command.threadId, command.branch] : [],
+      ),
+      [
+        ["a", "new"],
+        ["b", "new"],
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        FileSystem.layerNoop({ realPath: (path) => Effect.succeed(path) }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadWorktreePaths: () =>
+            Effect.succeed(
+              threads.map((thread) => ({ threadId: thread.id, worktreePath: "/worktree" })),
+            ),
+        }),
+        Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
+          streamBranchChanges: Stream.fromIterable(["new", "new", "new"]).pipe(
+            Stream.map((refName) => ({ cwd: "/worktree", refName })),
+            Stream.ensuring(Deferred.succeed(reconciled, undefined)),
+          ),
+        }),
+        Layer.mock(GitWorkflowService.GitWorkflowService)({
+          currentBranch: () => Effect.succeed("new"),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getShellSnapshot: () =>
+            Effect.succeed({
+              schemaVersion: 2,
+              snapshotSequence: commands.length,
+              threads: threads.map((thread) => ({ ...thread })),
+              archivedThreads: [],
+            }),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              commands.push(command);
+              if (command.type === "thread.metadata.update") {
+                const thread = threads.find((candidate) => candidate.id === command.threadId);
+                if (thread && command.branch !== undefined) {
+                  threads[threads.indexOf(thread)] = { ...thread, branch: command.branch };
+                }
+              }
+              return { sequence: commands.length, storedEvents: [] };
+            }),
+        }),
+      ),
+    ),
+  );
+});

@@ -11,6 +11,8 @@ futures = "0.3"
 # The core of @ff-labs/fff-node@0.11.0, which Node loads as fff_c.dll. Its release builds
 # use `zlob`, which needs a Zig toolchain; `ripgrep` is the walker fff-c ships by default.
 fff-search = { version = "=0.11.0", default-features = false, features = ["ripgrep"] }
+# Already in the lockfile through fff-search; the HEAD watch of `vcs_branch`.
+notify = "=9.0.0-rc.4"
 ortres-db = { path = "../ortres-db" }
 ortres-fs = { path = "../ortres-fs" }
 ortres-paths = { path = "../ortres-paths" }
