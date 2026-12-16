@@ -29,10 +29,12 @@ import {
   layerSettingsWatcher,
   providerHostLayer,
   seedDevReplayInstance,
+  refreshMissingLocalAgentPaths,
   seedLocalAgentInstances,
 } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
+import * as HarnessDiscovery from "./HarnessDiscovery.ts";
 
 const projectId = ProjectId.make("project-a");
 const instanceId = ProviderInstanceId.make("codex_work");
@@ -161,6 +163,86 @@ describe("seedLocalAgentInstances", () => {
             [ProviderInstanceId.make("pi")]: {
               driver: ProviderDriverKind.make("pi"),
               enabled: false,
+            },
+          },
+        }).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
+  );
+});
+
+// SOLLBAI/Ortres#1042: the editor updated Kilo's extension and deleted the folder the path named.
+describe("refreshMissingLocalAgentPaths", () => {
+  const acp = ProviderDriverKind.make("acpRegistry");
+  const kilo = ProviderInstanceId.make("kilo-code");
+  const custom = ProviderInstanceId.make("my-kilo");
+  const gone = `${process.cwd()}/missing-folder/kilo-code-7.8.40/bin/kilo`;
+  const moved = `${process.cwd()}/kilo-code-7.9.0/bin/kilo`;
+
+  effectIt.effect("saves where a scan now finds a harness whose saved path is gone", () =>
+    Effect.gen(function* () {
+      let scans = 0;
+      yield* refreshMissingLocalAgentPaths().pipe(
+        Effect.provideService(HarnessDiscovery.HarnessDiscovery, {
+          discover: () =>
+            Effect.sync(() => {
+              scans += 1;
+              return {
+                harnesses: [
+                  {
+                    id: "kilo-code",
+                    name: "Kilo Code",
+                    acp: { command: moved, args: ["acp"] },
+                    installs: [],
+                  },
+                ],
+                scannedAt: "2026-12-16T00:00:00.000Z",
+                scannedRoots: [],
+              };
+            }),
+        } as unknown as HarnessDiscovery.HarnessDiscovery["Service"]),
+      );
+      const instances = (yield* (yield* ServerSettingsService).getSettings).providerInstances;
+      expect(scans).toBe(1);
+      expect(instances[kilo]?.config).toEqual({
+        source: "local",
+        commandPath: moved,
+        commandArgs: ["acp", "--verbose"],
+      });
+      // Not named after a harness, so a scan result is not assumed to be the same agent.
+      expect(instances[custom]?.config).toEqual({ source: "local", commandPath: gone });
+    }).pipe(
+      Effect.provide(
+        ServerSettingsService.layerTest({
+          providerInstances: {
+            [kilo]: {
+              driver: acp,
+              enabled: true,
+              config: { source: "local", commandPath: gone, commandArgs: ["acp", "--verbose"] },
+            },
+            [custom]: {
+              driver: acp,
+              enabled: true,
+              config: { source: "local", commandPath: gone },
+            },
+          },
+        }).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
+  );
+
+  effectIt.effect("does not scan while every saved path exists", () =>
+    refreshMissingLocalAgentPaths().pipe(
+      Effect.provideService(HarnessDiscovery.HarnessDiscovery, {
+        discover: () => Effect.die("scanned"),
+      } as unknown as HarnessDiscovery.HarnessDiscovery["Service"]),
+      Effect.provide(
+        ServerSettingsService.layerTest({
+          providerInstances: {
+            [kilo]: {
+              driver: acp,
+              enabled: true,
+              config: { source: "local", commandPath: process.execPath },
             },
           },
         }).pipe(Layer.provideMerge(NodeServices.layer)),
