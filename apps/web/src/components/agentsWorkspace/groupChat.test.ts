@@ -4,6 +4,7 @@ import { msg } from "gt-react";
 
 import {
   dispatchEarlyHandoffs,
+  failedRequestForAgent,
   finalizeGroupRequests,
   handoffCalls,
   inboxTurn,
@@ -1937,3 +1938,35 @@ describe("where team members work", () => {
 function startedStateWith(agents: ReadonlyArray<WorkspaceAgent>): AgentsWorkspaceState {
   return { ...startedState(), agents: [...agents] };
 }
+
+describe("failedRequestForAgent", () => {
+  const request = (
+    id: string,
+    status: "failed" | "running" | "done",
+  ): NonNullable<AgentsWorkspaceState["groupRequests"]>[number] => ({
+    id,
+    groupId: "team",
+    agentId: "backend",
+    messageId: id,
+    text: "Fix the retry",
+    status,
+    createdAt: AT,
+    handoffTaskId: "task-1",
+  });
+
+  it("returns the failed request that Retry can run again", () => {
+    const failed = request("req-failed", "failed");
+    const current = { ...state(), groupRequests: [request("req-old", "done"), failed] };
+    expect(failedRequestForAgent(current, "backend")).toBe(failed);
+  });
+
+  it("returns null once a newer request is running or done", () => {
+    const current = {
+      ...state(),
+      groupRequests: [request("req-failed", "failed"), request("req-new", "running")],
+    };
+    expect(failedRequestForAgent(current, "backend")).toBeNull();
+    expect(failedRequestForAgent({ ...current, groupRequests: [] }, "backend")).toBeNull();
+    expect(failedRequestForAgent(current, "other-agent")).toBeNull();
+  });
+});

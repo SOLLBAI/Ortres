@@ -34,8 +34,10 @@ export function canChangeAgentModel(
   groupRequests?: AgentsWorkspaceState["groupRequests"],
 ): boolean {
   // A member stopped by the user only waits for Continue: nothing runs, so its model can change
-  // and Continue goes on with the new one (#779).
+  // and Continue goes on with the new one.
   if (waitsForContinueOnly(groupRequests, agent.id)) return !agentHasActiveTask(tasks, agent.id);
+  // A failed run has stopped. A task row left behind must not lock out the retry on another model.
+  if (agent.status === "failed") return true;
   if (WORKING_STATUSES.has(agent.status)) return false;
   return !agentHasActiveTask(tasks, agent.id);
 }

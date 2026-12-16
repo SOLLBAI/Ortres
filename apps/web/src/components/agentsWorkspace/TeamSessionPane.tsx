@@ -17,6 +17,7 @@ import {
   EyeIcon,
   HistoryIcon,
   MessagesSquareIcon,
+  RotateCcwIcon,
   SquareIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -89,6 +90,7 @@ export function TeamSessionPane({
   providers,
   modelLocked,
   onModelChange,
+  onRetry,
   backup,
   access,
   effort,
@@ -119,6 +121,8 @@ export function TeamSessionPane({
   /** Set while the member works or has a queued/running task, so its model cannot change. */
   modelLocked: boolean;
   onModelChange: (model: string) => AgentModelChange;
+  /** Runs the failed request again; shown beside the Failed badge when there is one. */
+  onRetry?: (() => void) | undefined;
   /** The backup model it runs on now, and its own model to return to after this request. */
   backup?: { readonly model: string; readonly original: string } | undefined;
   /** The member's access level, changed here like in its settings; applies from its next turn. */
@@ -223,6 +227,36 @@ export function TeamSessionPane({
     <div data-team-session-status-column className="flex min-w-0 flex-col items-start gap-1">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <StatusPill status={agent.status} />
+        {agent.status !== "failed" || past !== null ? null : (
+          <>
+            {onRetry === undefined ? null : (
+              <Button size="xs" variant="outline" onClick={onRetry}>
+                <RotateCcwIcon className="size-3.5" />
+                <T>Retry</T>
+              </Button>
+            )}
+            {activeEntry === null ? null : (
+              <ProviderModelPicker
+                environmentId={environmentId as EnvironmentId}
+                activeInstanceId={activeInstanceId}
+                model={agent.model}
+                lockedProvider={activeEntry.driverKind ?? null}
+                instanceEntries={instanceEntries}
+                modelOptionsByInstance={modelOptionsByInstance}
+                size="sm"
+                isComposerOwned
+                disabled={modelLocked}
+                triggerClassName="max-w-48 min-w-0"
+                triggerLabel={gt("Change model")}
+                triggerAriaLabel={gt("Change model")}
+                onInstanceModelChange={(instanceId, model) => {
+                  if (instanceId !== activeInstanceId) return;
+                  changeModel(model);
+                }}
+              />
+            )}
+          </>
+        )}
         {backup === undefined ? null : (
           <span
             aria-label={gt(

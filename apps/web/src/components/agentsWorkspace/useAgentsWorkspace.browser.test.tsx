@@ -672,6 +672,87 @@ it("Stop all holds runs for Continue, and the user's next message clears them", 
   expect(text).not.toContain("waits for the user to press Continue or Dismiss");
 });
 
+it("retries a failed member's request in the same session and puts its task back to running", async () => {
+  resetTeamMocks();
+  const base = workspace("Fix the failed turn", AT);
+  const failedRequest = {
+    id: "req-failed",
+    groupId: "team",
+    agentId: "member",
+    messageId: "req-failed",
+    text: "Fix the failed turn",
+    status: "failed" as const,
+    createdAt: AT,
+    threadId: "thread-member",
+    turnMessageId: "turn-failed",
+    handoffTaskId: "handoff-1",
+  };
+  mock.getTeamWorkspace.mockResolvedValue({
+    _tag: "Success",
+    value: {
+      state: JSON.stringify({
+        ...base,
+        groups: [{ ...group, memberWorktrees: false }],
+        agents: [manager, { ...member, threadId: "thread-member", status: "failed" }],
+        tasks: [
+          {
+            ...base.tasks[0]!,
+            id: "handoff-1",
+            agentId: "member",
+            title: "Fix the failed turn",
+            status: "failed",
+            assignedBy: "manager",
+            depth: 1,
+            queue: undefined,
+          },
+        ],
+        groupRequests: [failedRequest],
+      }),
+      olderMessages: [],
+    },
+  });
+  const probe: { api: ReturnType<typeof useAgentsWorkspace> | null } = { api: null };
+  function Probe({ onApi }: { onApi: (api: ReturnType<typeof useAgentsWorkspace>) => void }) {
+    const api = useAgentsWorkspace({
+      environmentId: "env",
+      projectId: "project-retry-failed",
+      workspaceRoot: "/repo",
+      isGitRepo: true,
+      gitStatusResolved: true,
+    });
+    useEffect(() => onApi(api));
+    return null;
+  }
+  await using _screen = await render(
+    <Probe
+      onApi={(api) => {
+        probe.api = api;
+      }}
+    />,
+  );
+  await vi.waitFor(() => expect(probe.api?.state.groupRequests?.length).toBe(1));
+
+  await expect(probe.api!.retryFailedRequest("req-failed")).resolves.toBe(true);
+
+  await vi.waitFor(() => expect(mock.startTurn).toHaveBeenCalledTimes(1));
+  const turn = mock.startTurn.mock.calls[0]?.[0] as {
+    input: { threadId: string; message: { text: string } };
+  };
+  expect(turn.input.threadId).toBe("thread-member");
+  expect(turn.input.message.text).toContain("Fix the failed turn");
+  await vi.waitFor(() =>
+    expect(probe.api!.state.groupRequests?.some((request) => request.status === "running")).toBe(
+      true,
+    ),
+  );
+  const running = (probe.api!.state.groupRequests ?? []).find(
+    (request) => request.status === "running",
+  );
+  expect(running?.text).toBe("Fix the failed turn");
+  expect(probe.api!.state.tasks.find((task) => task.id === "handoff-1")?.status).toBe("running");
+  expect(probe.api!.state.agents.find((agent) => agent.id === "member")?.status).toBe("running");
+});
+
 it("a stale save refetches, merges both writers and retries with the newer revision", async () => {
   window.localStorage.removeItem("nexus.agents-workspace.v1:project-revisions");
   mock.claimTeamWorkspaceRequest.mockResolvedValue({

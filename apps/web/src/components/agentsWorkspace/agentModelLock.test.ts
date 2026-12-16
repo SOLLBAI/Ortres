@@ -49,6 +49,12 @@ describe("canChangeAgentModel", () => {
     expect(canChangeAgentModel(agent, [task(agent.id, "running")])).toBe(false);
   });
 
+  it("lets a failed agent change model even if a task row was left queued or running", () => {
+    const agent = createAgent({ name: "Failed", status: "failed" });
+    expect(canChangeAgentModel(agent, [task(agent.id, "queued")])).toBe(true);
+    expect(canChangeAgentModel(agent, [task(agent.id, "running")])).toBe(true);
+  });
+
   it("ignores other agents' tasks", () => {
     const agent = createAgent({ name: "Idle" });
     const other = createAgent({ name: "Busy" });

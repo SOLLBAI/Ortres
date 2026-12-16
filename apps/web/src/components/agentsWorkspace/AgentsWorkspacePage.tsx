@@ -15,6 +15,7 @@ import {
   PauseIcon,
   Pin as PinIcon,
   PlayIcon,
+  RotateCcwIcon,
   Trash2Icon,
   Undo2Icon,
   UsersIcon,
@@ -71,7 +72,12 @@ import {
   type WorkflowSnapshot,
 } from "./workflowDraft";
 import { groupBatchDeadline, replyDelaySeconds } from "./replyBatching";
-import { interruptedMembers, stoppedTaskIds, workingMembers } from "./groupChat";
+import {
+  failedRequestForAgent,
+  interruptedMembers,
+  stoppedTaskIds,
+  workingMembers,
+} from "./groupChat";
 import { TeamChat } from "./TeamChat";
 import { AgentAccessMenu, AgentModelControls } from "./AgentRunControls";
 import { TeamOverview, type OverviewTab } from "./TeamOverview";
@@ -602,6 +608,14 @@ function AgentsWorkspaceLayout({
             locked: !canChangeAgentModel(viewedSession, state.tasks, state.groupRequests),
           },
     [providerOptions, state.groupRequests, state.tasks, viewedSession],
+  );
+
+  const viewedFailedRequest =
+    viewedSession === null ? null : failedRequestForAgent(state, viewedSession.id);
+  const retryableAgentIds = new Set(
+    state.agents
+      .filter((candidate) => failedRequestForAgent(state, candidate.id) !== null)
+      .map((candidate) => candidate.id),
   );
 
   const openDesigner = () => {
@@ -1235,6 +1249,17 @@ function AgentsWorkspaceLayout({
                             <MenuItemLabel>{gt("Duplicate")}</MenuItemLabel>
                           </MenuItem>
                         ) : null}
+                        {viewedSession !== null && viewedFailedRequest !== null ? (
+                          <MenuItem
+                            disabled={readOnly}
+                            onClick={() => {
+                              void workspace.retryFailedRequest(viewedFailedRequest.id);
+                            }}
+                          >
+                            <RotateCcwIcon className="size-3.5" />
+                            <MenuItemLabel>{gt("Retry")}</MenuItemLabel>
+                          </MenuItem>
+                        ) : null}
                         <MenuSeparator />
                         <MenuItem
                           disabled={readOnly}
@@ -1285,6 +1310,11 @@ function AgentsWorkspaceLayout({
                     readOnly
                       ? { changed: false, reason: "busy" }
                       : workspace.updateAgentModel(viewedSession.id, model)
+                  }
+                  onRetry={
+                    readOnly || viewedFailedRequest === null
+                      ? undefined
+                      : () => void workspace.retryFailedRequest(viewedFailedRequest.id)
                   }
                   onBack={() => {
                     sessionOpening.clear();
@@ -1560,6 +1590,18 @@ function AgentsWorkspaceLayout({
                 onRemoveFromTeam={
                   isGroup && !readOnly ? (id) => workspace.removeAgentFromTeam(id) : undefined
                 }
+                onRetryAgent={
+                  readOnly
+                    ? undefined
+                    : (id) => {
+                        const failed = failedRequestForAgent(state, id);
+                        if (failed !== null) void workspace.retryFailedRequest(failed.id);
+                      }
+                }
+                onChangeModel={
+                  readOnly ? undefined : (id, model) => workspace.updateAgentModel(id, model)
+                }
+                retryableAgentIds={retryableAgentIds}
               />
             </div>
           </>
