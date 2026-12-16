@@ -1,7 +1,7 @@
 import { MANAGER_DEFAULTS, type ManagerSettings } from "./managerPackage";
 import { msg } from "gt-react";
 
-import { layoutWorkflowNodes } from "@ortres/shared/teamWorkflow";
+import { layoutWorkflowNodes, WORKFLOW_MAX_ROWS_PER_COLUMN } from "@ortres/shared/teamWorkflow";
 
 import { m } from "~/i18n/messages";
 import {
@@ -378,8 +378,9 @@ const WORKFLOW_ROW = 170;
 
 /**
  * Puts members added to an existing team in the column after the one they report to, below the
- * cards already there. Without this every new member sat at the canvas origin, stacked on one
- * another, so the team's workflow looked unchanged after adding them.
+ * cards already there, wrapping into the next column once that one holds
+ * `WORKFLOW_MAX_ROWS_PER_COLUMN` cards. Without this every new member sat at the canvas origin,
+ * stacked on one another, and a wide fan-out grew one tall column fit-to-view could not read.
  */
 function placeBelowTeam(
   existingAgents: ReadonlyArray<WorkspaceAgent>,
@@ -387,16 +388,23 @@ function placeBelowTeam(
 ): (agent: WorkspaceAgent) => WorkspaceAgent {
   const parent = existingAgents.find((agent) => agent.id === parentId);
   if (parent === undefined) return (agent) => agent;
-  const column = parent.x + WORKFLOW_COLUMN;
-  const team = existingAgents.filter(
-    (agent) => agent.groupId !== null && agent.groupId === parent.groupId && agent.id !== parent.id,
-  );
-  const inColumn = team.filter((agent) => Math.abs(agent.x - column) < WORKFLOW_COLUMN / 2);
-  let nextY =
-    inColumn.length === 0 ? parent.y : Math.max(...inColumn.map((agent) => agent.y)) + WORKFLOW_ROW;
+  const placed = existingAgents
+    .filter(
+      (agent) =>
+        agent.groupId !== null && agent.groupId === parent.groupId && agent.id !== parent.id,
+    )
+    .map((agent) => ({ x: agent.x, y: agent.y }));
   return (agent) => {
-    const placed = { ...agent, x: column, y: nextY };
-    nextY += WORKFLOW_ROW;
-    return placed;
+    for (let step = 1; ; step += 1) {
+      const column = parent.x + WORKFLOW_COLUMN * step;
+      const inColumn = placed.filter((card) => Math.abs(card.x - column) < WORKFLOW_COLUMN / 2);
+      if (inColumn.length >= WORKFLOW_MAX_ROWS_PER_COLUMN) continue;
+      const y =
+        inColumn.length === 0
+          ? parent.y
+          : Math.max(...inColumn.map((card) => card.y)) + WORKFLOW_ROW;
+      placed.push({ x: column, y });
+      return { ...agent, x: column, y };
+    }
   };
 }

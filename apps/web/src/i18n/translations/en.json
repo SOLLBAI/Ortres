@@ -1724,7 +1724,6 @@
   "ee3e8bd8b7918aec": "Search",
   "6d9bf91f0d4b7ba3": "Threads",
   "8e9626aa27cb188a": "Issues",
-  "da9a6e38757e32f9": "To-do list",
   "0a75e464d833bca8": "Settings",
   "481dd7524adb0dbc": "Primary navigation",
   "c1b7649ac731ed07": "Plugins",
@@ -2916,6 +2915,8 @@
   "e3ed00af71363d39": "No threads in these projects yet",
   "981053bcf95b3d3f": "No threads in {project} yet",
   "e6bae2c967cf4414": "Recent",
+  "df584c9db7d5c005": "Only team sessions here. They live under the team in Agents.",
+  "53dcc39fb2733d29": "Open its team in Agents",
   "151767f20fa67c48": "Pinned",
   "db8f17154d4f0cfa": "Active",
   "9578dc3e84f82081": "Working",
@@ -3544,6 +3545,7 @@
   "d08b49614893b6ec": "Back to agents",
   "0560983c4aa7b8ac": "{count, plural, one {{count} member} other {{count} members}} • follows a workflow",
   "0ef2e1d1bbea3a9d": "{count, plural, one {{count} member} other {{count} members}}",
+  "845548a17a391095": "Show failed members",
   "d7a9431a011cdd51": "Team members",
   "d54cd153f6e13f09": "More actions",
   "c0559d32d12aa018": "Deletion window expired",
@@ -3946,9 +3948,11 @@
   "7d52036bb0b1d0d3": "Specialist agent",
   "52fb4595b8e8e3c6": "{count} members",
   "0031b0757899c9de": "Members",
+  "ed87fe9ec7790e87": "{count, plural, one {{count} failed member} other {{count} failed members}}",
   "f874fc72e70f3229": "No active task",
   "bb032c4f73d1b305": "complete",
   "6e1cf7870eb5af9c": "Paused",
+  "3347bb5b29712549": "Change model",
   "5fccf059ae8ad20b": "Make manager",
   "f99d91940c73793e": "Remove from team",
   "40f51b1b375c1c1a": "Team Overview",
@@ -3957,6 +3961,8 @@
   "f15ca1e0edf624e9": "Needs your decision",
   "ce4c0cd9b148f900": "Details and settings",
   "76dc0a33820e4b20": "Add agent",
+  "3a30298143a4edee": "Show all members",
+  "6e8f588c7337c267": "No failed members.",
   "c056a98308813c88": "Current task",
   "51f5a1cdb8df297e": "Delegation",
   "b134f0b607456aad": "Recent activity",
@@ -3970,6 +3976,7 @@
   "436a196bb32057c0": "Link changes",
   "f1e5c1be1ac92361": "Approve",
   "b8cdfff5c128f754": "Reject",
+  "07008cf8449ab4ac": "Change model",
   "c4212e634e0ebfb5": "Back to team chat",
   "c151759706a524a4": "{name}'s session",
   "f84a151dbbc8328b": "Sessions of {name}",
@@ -4171,7 +4178,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4183,7 +4193,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",

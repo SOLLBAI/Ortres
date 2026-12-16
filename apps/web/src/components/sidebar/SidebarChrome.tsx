@@ -414,7 +414,7 @@ export function MobileNavigationMenu() {
       : []),
     {
       id: "todo",
-      label: gt("To-do list"),
+      label: gt("Tasks"),
       icon: ListTodoIcon,
       active: pathname === "/tasks",
       onClick: () => navigateTo("/tasks"),

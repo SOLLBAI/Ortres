@@ -1723,7 +1723,6 @@
   "ee3e8bd8b7918aec": "Suchen",
   "6d9bf91f0d4b7ba3": "Threads",
   "8e9626aa27cb188a": "Probleme",
-  "da9a6e38757e32f9": "To-Do-Liste",
   "0a75e464d833bca8": "Einstellungen",
   "481dd7524adb0dbc": "Primäre Navigation",
   "c1b7649ac731ed07": "Plugins",
@@ -2917,6 +2916,8 @@
   "e3ed00af71363d39": "Noch keine Threads in diesen Projekten",
   "981053bcf95b3d3f": "Noch keine Threads in {project}",
   "e6bae2c967cf4414": "Jüngste",
+  "df584c9db7d5c005": "Only team sessions here. They live under the team in Agents.",
+  "53dcc39fb2733d29": "Open its team in Agents",
   "151767f20fa67c48": "Angeheftet",
   "db8f17154d4f0cfa": "Aktiv",
   "9578dc3e84f82081": "In Arbeit",
@@ -3546,6 +3547,7 @@
   "d08b49614893b6ec": "Zurück zu den Agenten",
   "0560983c4aa7b8ac": "{count, plural, one {{count} Mitglied} other {{count} Mitglieder}} • folgt einem Workflow",
   "0ef2e1d1bbea3a9d": "{count, plural, one {{count} Mitglied} other {{count} Mitglieder}}",
+  "845548a17a391095": "Show failed members",
   "d7a9431a011cdd51": "Teammitglieder",
   "d54cd153f6e13f09": "Weitere Aktionen",
   "c0559d32d12aa018": "Das Löschfenster ist abgelaufen",
@@ -3948,9 +3950,11 @@
   "7d52036bb0b1d0d3": "Spezialagent",
   "52fb4595b8e8e3c6": "{count} Mitglieder",
   "0031b0757899c9de": "Mitglieder",
+  "ed87fe9ec7790e87": "{count, plural, one {{count} failed member} other {{count} failed members}}",
   "f874fc72e70f3229": "Keine aktive Aufgabe",
   "bb032c4f73d1b305": "abgeschlossen",
   "6e1cf7870eb5af9c": "Angehalten",
+  "3347bb5b29712549": "Modell wechseln",
   "5fccf059ae8ad20b": "Zum Manager machen",
   "f99d91940c73793e": "Aus dem Team entfernen",
   "40f51b1b375c1c1a": "Teamübersicht",
@@ -3959,6 +3963,8 @@
   "f15ca1e0edf624e9": "Braucht deine Entscheidung",
   "ce4c0cd9b148f900": "Details und Einstellungen",
   "76dc0a33820e4b20": "Agent hinzufügen",
+  "3a30298143a4edee": "Show all members",
+  "6e8f588c7337c267": "No failed members.",
   "c056a98308813c88": "Aktuelle Aufgabe",
   "51f5a1cdb8df297e": "Delegation",
   "b134f0b607456aad": "Letzte Aktivität",
@@ -3972,6 +3978,7 @@
   "436a196bb32057c0": "Linkänderungen",
   "f1e5c1be1ac92361": "Genehmigen",
   "b8cdfff5c128f754": "Ablehnen",
+  "07008cf8449ab4ac": "Modell wechseln",
   "c4212e634e0ebfb5": "Zurück zum Teamchat",
   "c151759706a524a4": "{name}s Sitzung",
   "f84a151dbbc8328b": "Sitzungen von {name}",
@@ -4171,7 +4178,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4183,7 +4193,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ],
       "i": 2,
       "t": "span"
     }

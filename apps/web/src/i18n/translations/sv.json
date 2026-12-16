@@ -1724,7 +1724,6 @@
   "ee3e8bd8b7918aec": "Sök",
   "6d9bf91f0d4b7ba3": "Trådar",
   "8e9626aa27cb188a": "Ärenden",
-  "da9a6e38757e32f9": "Att göra-lista",
   "0a75e464d833bca8": "Inställningar",
   "481dd7524adb0dbc": "Primär navigering",
   "c1b7649ac731ed07": "Plugins",
@@ -2916,6 +2915,8 @@
   "e3ed00af71363d39": "Inga trådar i de här projekten än",
   "981053bcf95b3d3f": "Inga trådar i {project} än",
   "e6bae2c967cf4414": "Ny",
+  "df584c9db7d5c005": "Only team sessions here. They live under the team in Agents.",
+  "53dcc39fb2733d29": "Open its team in Agents",
   "151767f20fa67c48": "Fästa",
   "db8f17154d4f0cfa": "Aktiva",
   "9578dc3e84f82081": "Arbetar",
@@ -3544,6 +3545,7 @@
   "d08b49614893b6ec": "Tillbaka till agenter",
   "0560983c4aa7b8ac": "{count, plural, one {{count} medlem} other {{count} medlemmar}} • följer ett arbetsflöde",
   "0ef2e1d1bbea3a9d": "{count, plural, one {{count} medlem} other {{count} medlemmar}}",
+  "845548a17a391095": "Show failed members",
   "d7a9431a011cdd51": "Teammedlemmar",
   "d54cd153f6e13f09": "Fler åtgärder",
   "c0559d32d12aa018": "Raderingsfönstret har löpt ut",
@@ -3946,9 +3948,11 @@
   "7d52036bb0b1d0d3": "Specialistagent",
   "52fb4595b8e8e3c6": "{count} medlemmar",
   "0031b0757899c9de": "Medlemmar",
+  "ed87fe9ec7790e87": "{count, plural, one {{count} failed member} other {{count} failed members}}",
   "f874fc72e70f3229": "Ingen aktiv uppgift",
   "bb032c4f73d1b305": "klar",
   "6e1cf7870eb5af9c": "Pausad",
+  "3347bb5b29712549": "Byt modell",
   "5fccf059ae8ad20b": "Gör chef",
   "f99d91940c73793e": "Ta bort från laget",
   "40f51b1b375c1c1a": "Lagöversikt",
@@ -3957,6 +3961,8 @@
   "f15ca1e0edf624e9": "Behöver ditt beslut",
   "ce4c0cd9b148f900": "Information och inställningar",
   "76dc0a33820e4b20": "Lägg till agent",
+  "3a30298143a4edee": "Show all members",
+  "6e8f588c7337c267": "No failed members.",
   "c056a98308813c88": "Aktuell uppgift",
   "51f5a1cdb8df297e": "Delegation",
   "b134f0b607456aad": "Senaste aktivitet",
@@ -3970,6 +3976,7 @@
   "436a196bb32057c0": "Länkändringar",
   "f1e5c1be1ac92361": "Godkänn",
   "b8cdfff5c128f754": "Avvisa",
+  "07008cf8449ab4ac": "Byt modell",
   "c4212e634e0ebfb5": "Tillbaka till teamchatt",
   "c151759706a524a4": "{name}s session",
   "f84a151dbbc8328b": "Sessioner av {name}",
@@ -4169,7 +4176,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "på datorn som öppnade den här sidan"],
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4181,7 +4191,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· den som kör den får den här åtkomsten"],
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ],
       "i": 2,
       "t": "span"
     }

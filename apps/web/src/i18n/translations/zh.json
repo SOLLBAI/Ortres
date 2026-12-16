@@ -1724,7 +1724,6 @@
   "ee3e8bd8b7918aec": "搜索",
   "6d9bf91f0d4b7ba3": "会话",
   "8e9626aa27cb188a": "issue",
-  "da9a6e38757e32f9": "待办事项清单",
   "0a75e464d833bca8": "设置",
   "481dd7524adb0dbc": "主要导航",
   "c1b7649ac731ed07": "Plugins",
@@ -2921,6 +2920,8 @@
   "e3ed00af71363d39": "这些项目中暂无会话",
   "981053bcf95b3d3f": "{project} 中暂无会话",
   "e6bae2c967cf4414": "最近的",
+  "df584c9db7d5c005": "Only team sessions here. They live under the team in Agents.",
+  "53dcc39fb2733d29": "Open its team in Agents",
   "151767f20fa67c48": "已置顶",
   "db8f17154d4f0cfa": "活跃",
   "9578dc3e84f82081": "运行中",
@@ -3549,6 +3550,7 @@
   "d08b49614893b6ec": "返回代理商",
   "0560983c4aa7b8ac": "{count, plural, other {{count} 名成员}} • 遵循工作流",
   "0ef2e1d1bbea3a9d": "{count, plural, other {{count} 名成员}}",
+  "845548a17a391095": "Show failed members",
   "d7a9431a011cdd51": "团队成员",
   "d54cd153f6e13f09": "更多操作",
   "c0559d32d12aa018": "删除窗口已过",
@@ -3951,9 +3953,11 @@
   "7d52036bb0b1d0d3": "专家代理",
   "52fb4595b8e8e3c6": "{count} 成员",
   "0031b0757899c9de": "成员",
+  "ed87fe9ec7790e87": "{count, plural, one {{count} failed member} other {{count} failed members}}",
   "f874fc72e70f3229": "没有活动任务",
   "bb032c4f73d1b305": "完成",
   "6e1cf7870eb5af9c": "已暂停",
+  "3347bb5b29712549": "更换模型",
   "5fccf059ae8ad20b": "设为经理",
   "f99d91940c73793e": "从团队中删除",
   "40f51b1b375c1c1a": "团队概览",
@@ -3962,6 +3966,8 @@
   "f15ca1e0edf624e9": "需要你的决定",
   "ce4c0cd9b148f900": "详情和设置",
   "76dc0a33820e4b20": "添加代理",
+  "3a30298143a4edee": "Show all members",
+  "6e8f588c7337c267": "No failed members.",
   "c056a98308813c88": "当前任务",
   "51f5a1cdb8df297e": "代表团",
   "b134f0b607456aad": "近期活动",
@@ -3975,6 +3981,7 @@
   "436a196bb32057c0": "链接更改",
   "f1e5c1be1ac92361": "批准",
   "b8cdfff5c128f754": "拒绝",
+  "07008cf8449ab4ac": "更换模型",
   "c4212e634e0ebfb5": "返回团队聊天",
   "c151759706a524a4": "{name} 的会话",
   "f84a151dbbc8328b": "{name} 的会议",
@@ -4174,7 +4181,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "位于打开此页面的计算机上"],
+      "c": [
+        " ",
+        "位于打开此页面的计算机上"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4186,7 +4196,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· 运行它的任何人都会获得此访问权限"],
+      "c": [
+        " ",
+        "· 运行它的任何人都会获得此访问权限"
+      ],
       "i": 2,
       "t": "span"
     }

@@ -1724,7 +1724,6 @@
   "ee3e8bd8b7918aec": "Rechercher",
   "6d9bf91f0d4b7ba3": "Conversations",
   "8e9626aa27cb188a": "Tickets",
-  "da9a6e38757e32f9": "Liste de choses à faire",
   "0a75e464d833bca8": "Paramètres",
   "481dd7524adb0dbc": "Navigation principale",
   "c1b7649ac731ed07": "Plugins",
@@ -2916,6 +2915,8 @@
   "e3ed00af71363d39": "Pas encore de fil dans ces projets",
   "981053bcf95b3d3f": "Pas encore de fil dans {project}",
   "e6bae2c967cf4414": "Récent",
+  "df584c9db7d5c005": "Only team sessions here. They live under the team in Agents.",
+  "53dcc39fb2733d29": "Open its team in Agents",
   "151767f20fa67c48": "Épinglés",
   "db8f17154d4f0cfa": "Actifs",
   "9578dc3e84f82081": "En cours",
@@ -3544,6 +3545,7 @@
   "d08b49614893b6ec": "Retour aux agents",
   "0560983c4aa7b8ac": "{count, plural, one {{count} membre} other {{count} membres}} • suit un workflow",
   "0ef2e1d1bbea3a9d": "{count, plural, one {{count} membre} other {{count} membres}}",
+  "845548a17a391095": "Show failed members",
   "d7a9431a011cdd51": "Membres de l'équipe",
   "d54cd153f6e13f09": "Plus d’actions",
   "c0559d32d12aa018": "La fenêtre de suppression a expiré",
@@ -3946,9 +3948,11 @@
   "7d52036bb0b1d0d3": "Agent spécialisé",
   "52fb4595b8e8e3c6": "{count} membres",
   "0031b0757899c9de": "Membres",
+  "ed87fe9ec7790e87": "{count, plural, one {{count} failed member} other {{count} failed members}}",
   "f874fc72e70f3229": "Aucune tâche active",
   "bb032c4f73d1b305": "terminé",
   "6e1cf7870eb5af9c": "En pause",
+  "3347bb5b29712549": "Changer de modèle",
   "5fccf059ae8ad20b": "Créer un gestionnaire",
   "f99d91940c73793e": "Supprimer de l'équipe",
   "40f51b1b375c1c1a": "Présentation de l'équipe",
@@ -3957,6 +3961,8 @@
   "f15ca1e0edf624e9": "A besoin de votre décision",
   "ce4c0cd9b148f900": "Détails et réglages",
   "76dc0a33820e4b20": "Ajouter un agent",
+  "3a30298143a4edee": "Show all members",
+  "6e8f588c7337c267": "No failed members.",
   "c056a98308813c88": "Tâche actuelle",
   "51f5a1cdb8df297e": "Délégation",
   "b134f0b607456aad": "Activité récente",
@@ -3970,6 +3976,7 @@
   "436a196bb32057c0": "Modifications du lien",
   "f1e5c1be1ac92361": "Approuver",
   "b8cdfff5c128f754": "Rejeter",
+  "07008cf8449ab4ac": "Changer de modèle",
   "c4212e634e0ebfb5": "Retour au chat d'équipe",
   "c151759706a524a4": "La séance de {name}",
   "f84a151dbbc8328b": "Séances de {name}",
@@ -4169,7 +4176,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"],
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4181,7 +4191,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· quiconque l’exécute obtient cet accès"],
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ],
       "i": 2,
       "t": "span"
     }

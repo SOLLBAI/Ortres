@@ -235,11 +235,21 @@ it("counts a held stopped run as Stopped, not Active", async () => {
   );
 
   // Only the two live runs count as Active; the held ones show under Stopped.
+  await expect.element(page.getByRole("tab", { name: /All 5/ })).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: /Queue 0/ })).toBeVisible();
   await expect.element(page.getByRole("tab", { name: /Active 2/ })).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: /Stopped 2/ })).toBeVisible();
+  await expect.element(page.getByRole("tab", { name: /Finished 1/ })).toBeVisible();
   await expect.element(page.getByRole("region", { name: "Stopped" })).toBeVisible();
   await expect.element(page.getByText("Held one")).toBeVisible();
   await expect.element(page.getByText("Held two")).toBeVisible();
   await expect.element(page.getByText("Live one")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("tab", { name: /Stopped/ }));
+  await expect.element(page.getByText("Held one")).toBeVisible();
+  await expect.element(page.getByText("Held two")).toBeVisible();
+  await expect.element(page.getByText("Live one")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Done one")).not.toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
   await expect.element(page.getByText("Live one")).toBeVisible();
@@ -322,7 +332,11 @@ it("counts only running tasks as Active, not a run stopped for Continue", async 
   );
 
   await expect.element(screen.getByRole("tab", { name: "Active 1" })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: "Stopped 1" })).toBeVisible();
   await expect.element(screen.getByRole("region", { name: "Stopped" })).toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: /Stopped/ }));
+  await expect.element(screen.getByText("Stopped work waiting for Continue")).toBeVisible();
+  await expect.element(screen.getByText("Still running work")).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("tab", { name: /Active/ }));
   await expect.element(screen.getByText("Still running work")).toBeVisible();
   await expect
@@ -385,7 +399,14 @@ it("shows the Finished tab in full and lists ended work newest first", async () 
   expect(titles("Done")).toEqual(["Done newer", "Done older"]);
   expect(titles("Failed")).toEqual(["Failed newer", "Failed older"]);
 
-  // Stopped work is not part of the Finished filter; it still reads newest first under All.
+  // Stopped work has its own tab and is not part of the Finished filter.
+  await expect.element(page.getByRole("tab", { name: /Stopped 2/ })).toBeVisible();
+  await userEvent.click(screen.getByRole("tab", { name: /Stopped/ }));
+  expect(titles("Stopped")).toEqual(["Stopped newer", "Stopped older"]);
+  expect(titles("Done")).toEqual([]);
+  expect(titles("Failed")).toEqual([]);
+
+  // It still reads newest first under All.
   await userEvent.click(screen.getByRole("tab", { name: /All/ }));
   expect(titles("Stopped")).toEqual(["Stopped newer", "Stopped older"]);
 });

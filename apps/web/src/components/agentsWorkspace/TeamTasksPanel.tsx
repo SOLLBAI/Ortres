@@ -23,7 +23,7 @@ import { isWaitingInQueue, orderWaiting, type QueueOp } from "./taskQueue";
 import type { WorkspaceAgent, WorkspaceTask } from "./types";
 
 type Status = WorkspaceTask["status"];
-type Filter = "all" | "queue" | "active" | "finished";
+type Filter = "all" | "queue" | "active" | "stopped" | "finished";
 
 /** Sections top to bottom: what is moving first, finished work last. */
 const STATUS_ORDER: ReadonlyArray<Status> = ["running", "queued", "stopped", "failed", "completed"];
@@ -129,8 +129,8 @@ function formatTime(value: string | null): string {
 
 /**
  * A team's tasks: the work its deputy handed to members. Progress and filters on top, then the
- * tasks grouped by where they stand (in progress, waiting, failed, done), each with who has it
- * and, once finished, what they answered.
+ * tasks grouped by where they stand (in progress, waiting, stopped, failed, done), each with who
+ * has it and, once finished, what they answered.
  */
 export function TeamTasksPanel({
   teamId = null,
@@ -227,6 +227,9 @@ export function TeamTasksPanel({
   const done = assigned.filter((task) => task.status === "completed").length;
   const active = assigned.filter((task) => isActiveTask(task, stoppedTaskIds)).length;
   const waiting = assigned.filter(isWaiting).length;
+  const stopped = assigned.filter(
+    (task) => displayStatus(task, stoppedTaskIds) === "stopped",
+  ).length;
   const finished = assigned.filter(isFinished).length;
   const filtered = assigned.filter(
     (task) =>
@@ -234,6 +237,7 @@ export function TeamTasksPanel({
       (filter === "all" ||
         (filter === "queue" && isWaiting(task)) ||
         (filter === "active" && isActiveTask(task, stoppedTaskIds)) ||
+        (filter === "stopped" && displayStatus(task, stoppedTaskIds) === "stopped") ||
         (filter === "finished" && isFinished(task))),
   );
   // The Queue tab lists tasks in the order they will be given out; the Tasks tab keeps its
@@ -278,6 +282,7 @@ export function TeamTasksPanel({
               { id: "all", label: gt("All"), badge: assigned.length },
               { id: "queue", label: gt("Queue"), badge: waiting },
               { id: "active", label: gt("Active"), badge: active },
+              { id: "stopped", label: gt("Stopped"), badge: stopped },
               { id: "finished", label: gt("Finished"), badge: finished },
             ]}
           />

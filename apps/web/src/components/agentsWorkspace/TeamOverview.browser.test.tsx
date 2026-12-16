@@ -81,6 +81,45 @@ describe("team overview", () => {
   });
 });
 
+describe("failed members filter (#956)", () => {
+  function FailedFilterHarness() {
+    const [failedOnly, setFailedOnly] = useState(true);
+    return (
+      <TeamOverview
+        group={group}
+        agent={null}
+        members={[
+          createAgent({ name: "Broken Member", status: "failed", groupId: "team-1" }),
+          createAgent({ name: "Healthy Member", status: "idle", groupId: "team-1" }),
+        ]}
+        leader={null}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[]}
+        onOpenAgent={onOpenAgent}
+        onClose={() => {}}
+        onUpdateAgent={() => {}}
+        failedOnly={failedOnly}
+        onFailedOnlyChange={setFailedOnly}
+      />
+    );
+  }
+
+  it("shows only failed members while filtered and clears back to all", async () => {
+    await using screen = await render(<FailedFilterHarness />);
+
+    expect(screen.getByText("Broken Member").query()).not.toBeNull();
+    expect(screen.getByText("Healthy Member").query()).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all members" }));
+
+    expect(screen.getByText("Broken Member").query()).not.toBeNull();
+    expect(screen.getByText("Healthy Member").query()).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Show all members" }).query()).toBeNull();
+  });
+});
+
 describe("team avatar", () => {
   it("shows a custom team avatar", async () => {
     await using screen = await render(overview(() => {}, vi.fn(), { ...group, avatar: "🎨" }));
@@ -371,6 +410,56 @@ describe("member actions", () => {
     await userEvent.click(page.getByRole("menuitem", { name: "Edit agent" }));
     // A member opens Agent details in its own window, on Settings.
     expect(onOpenAgent).toHaveBeenCalledWith("other", "settings");
+  });
+
+  it("offers Retry and Change model on a failed member's actions menu", async () => {
+    const failedMember: WorkspaceAgent = {
+      ...other,
+      status: "failed",
+      providerInstanceId: "p1",
+      model: "model-a",
+    };
+    const onRetryAgent = vi.fn();
+    const onChangeModel = vi.fn();
+    await using screen = await render(
+      <TeamOverview
+        group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
+        agent={null}
+        members={[manager, failedMember]}
+        leader={manager}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[
+          {
+            id: "p1",
+            label: "Provider",
+            models: [
+              { slug: "model-a", name: "Model A" },
+              { slug: "model-b", name: "Model B" },
+            ],
+          },
+        ]}
+        onOpenAgent={onOpenAgent}
+        onClose={() => {}}
+        onUpdateAgent={() => {}}
+        onUpdateGroup={() => {}}
+        onRemoveFromTeam={() => {}}
+        onDissolveTeam={() => {}}
+        onRetryAgent={onRetryAgent}
+        onChangeModel={onChangeModel}
+        retryableAgentIds={new Set([failedMember.id])}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Retry" }));
+    expect(onRetryAgent).toHaveBeenCalledWith(failedMember.id);
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Change model" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Model B" }));
+    expect(onChangeModel).toHaveBeenCalledWith(failedMember.id, "model-b");
   });
 
   it("keeps Edit agent enabled on the manager even though Remove is blocked", async () => {

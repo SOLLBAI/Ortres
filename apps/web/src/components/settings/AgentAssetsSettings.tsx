@@ -3,6 +3,7 @@ import type {
   AgentAssetSkill,
   AgentAssetsResult,
   EnvironmentId,
+  MarketplaceItem,
 } from "@ortres/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand, squashAtomCommandFailure } from "@ortres/client-runtime/state/runtime";
@@ -11,7 +12,6 @@ import { msg, T, useGT } from "gt-react";
 import { FolderPlusIcon, PuzzleIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 
 import { m } from "../../i18n/messages";
-import { readLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
 import { useProjects } from "../../state/entities";
 import { Badge } from "../ui/badge";
@@ -21,7 +21,12 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { MARKETPLACE_UPDATED_EVENT } from "../marketplace/marketplace.logic";
+import {
+  MARKETPLACE_UPDATED_EVENT,
+  notifyMarketplaceUpdated,
+  skillUpdateItem,
+} from "../marketplace/marketplace.logic";
+import { useMarketplaceCatalog } from "../marketplace/useMarketplaceCatalog";
 
 const RESTART_REQUIRED_MESSAGE = msg(
   "Restart this environment to load Skills & MCP from its disk.",
@@ -247,7 +252,7 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
   );
   const [busySkill, setBusySkill] = useState<string | null>(null);
   const [busyMcpServer, setBusyMcpServer] = useState<string | null>(null);
-  const api = readLocalApi();
+  const marketplace = useMarketplaceCatalog(environmentId);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the scan reads the app library from the environment disk
   useEffect(() => {
@@ -320,20 +325,18 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
     });
   };
 
-  const updateSkill = async (skill: AgentAssetSkill) => {
-    if (environmentId === null || api === undefined) return;
-    const directory = await api.dialogs.pickFolder({ targetEnvironmentId: environmentId });
-    if (directory === null) return;
+  const updateSkill = async (skill: AgentAssetSkill, item: MarketplaceItem) => {
+    if (environmentId === null) return;
     setBusySkill(skill.directory);
     const response = await runAtomCommand(
       registry,
-      serverEnvironment.updateAgentSkill,
-      { environmentId, input: { slug: skill.slug, directory, projectRoots } },
-      { label: "update agent skill", reportFailure: false, reportDefect: true },
+      serverEnvironment.updateMarketplaceItem,
+      { environmentId, input: { itemId: item.id } },
+      { label: "update marketplace item", reportFailure: false, reportDefect: true },
     );
     setBusySkill(null);
     if (response._tag === "Success") {
-      setScan({ status: "done", result: response.value });
+      notifyMarketplaceUpdated();
       toastManager.add({
         type: "success",
         title: gt("Updated {name}", { name: skill.name }),
@@ -447,36 +450,41 @@ export function AgentAssetsLibrary({ environmentId }: { environmentId: Environme
             path={result.libraryPath}
           />
         ) : (
-          result.skills.map((skill) => (
-            <SkillRow
-              key={`${skill.directory}:${skill.slug}`}
-              skill={skill}
-              busy={busySkill === skill.directory}
-              canChange={canInstall}
-              canUpdate={api !== undefined}
-              onUpdate={(selected) => void updateSkill(selected)}
-              onRemove={(selected) => void removeSkill(selected)}
-              action={
-                canInstall &&
-                (skill.origin === "project" || skill.origin === "harness") &&
-                !alreadyInLibrary(skill) ? (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={importingDirectory !== null}
-                    onClick={() => void importSkill(skill.directory)}
-                  >
-                    {importingDirectory === skill.directory ? (
-                      <Spinner className="mx-1 size-3.5" />
-                    ) : (
-                      <FolderPlusIcon className="mx-1 size-3.5" />
-                    )}
-                    <T>Add to library</T>
-                  </Button>
-                ) : undefined
-              }
-            />
-          ))
+          result.skills.map((skill) => {
+            const updateItem = skillUpdateItem(marketplace.items, skill);
+            return (
+              <SkillRow
+                key={`${skill.directory}:${skill.slug}`}
+                skill={skill}
+                busy={busySkill === skill.directory}
+                canChange={canInstall}
+                canUpdate={updateItem !== null}
+                onUpdate={(selected) => {
+                  if (updateItem !== null) void updateSkill(selected, updateItem);
+                }}
+                onRemove={(selected) => void removeSkill(selected)}
+                action={
+                  canInstall &&
+                  (skill.origin === "project" || skill.origin === "harness") &&
+                  !alreadyInLibrary(skill) ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={importingDirectory !== null}
+                      onClick={() => void importSkill(skill.directory)}
+                    >
+                      {importingDirectory === skill.directory ? (
+                        <Spinner className="mx-1 size-3.5" />
+                      ) : (
+                        <FolderPlusIcon className="mx-1 size-3.5" />
+                      )}
+                      <T>Add to library</T>
+                    </Button>
+                  ) : undefined
+                }
+              />
+            );
+          })
         )}
       </SettingsSection>
 

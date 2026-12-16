@@ -13,6 +13,11 @@ export type MarketplaceCategory = typeof MarketplaceCategory.Type;
 export const MarketplaceInstallScope = Schema.Literals(["global", "project", "agent"]);
 export type MarketplaceInstallScope = typeof MarketplaceInstallScope.Type;
 
+/** The library folder a catalog item installs under: the id after its category, sanitized. */
+export function marketplaceItemSlug(itemId: string): string {
+  return itemId.slice(itemId.indexOf(":") + 1).replace(/[^a-zA-Z0-9._-]+/g, "-");
+}
+
 /**
  * Only MCP servers read their install scope. Skills and agent templates are shared by every
  * session, and integrations run once per machine, so a narrower scope cannot be honoured.
