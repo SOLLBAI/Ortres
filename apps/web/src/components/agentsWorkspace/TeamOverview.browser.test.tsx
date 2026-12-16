@@ -373,6 +373,56 @@ describe("member actions", () => {
     expect(onOpenAgent).toHaveBeenCalledWith("other", "settings");
   });
 
+  it("offers Retry and Change model on a failed member's actions menu", async () => {
+    const failedMember: WorkspaceAgent = {
+      ...other,
+      status: "failed",
+      providerInstanceId: "p1",
+      model: "model-a",
+    };
+    const onRetryAgent = vi.fn();
+    const onChangeModel = vi.fn();
+    await using screen = await render(
+      <TeamOverview
+        group={{ ...group, ownerIsUser: true, leaderId: manager.id, deputyId: manager.id }}
+        agent={null}
+        members={[manager, failedMember]}
+        leader={manager}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[
+          {
+            id: "p1",
+            label: "Provider",
+            models: [
+              { slug: "model-a", name: "Model A" },
+              { slug: "model-b", name: "Model B" },
+            ],
+          },
+        ]}
+        onOpenAgent={onOpenAgent}
+        onClose={() => {}}
+        onUpdateAgent={() => {}}
+        onUpdateGroup={() => {}}
+        onRemoveFromTeam={() => {}}
+        onDissolveTeam={() => {}}
+        onRetryAgent={onRetryAgent}
+        onChangeModel={onChangeModel}
+        retryableAgentIds={new Set([failedMember.id])}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Retry" }));
+    expect(onRetryAgent).toHaveBeenCalledWith(failedMember.id);
+
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Olga" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Change model" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Model B" }));
+    expect(onChangeModel).toHaveBeenCalledWith(failedMember.id, "model-b");
+  });
+
   it("keeps Edit agent enabled on the manager even though Remove is blocked", async () => {
     await using screen = await render(
       <TeamOverview

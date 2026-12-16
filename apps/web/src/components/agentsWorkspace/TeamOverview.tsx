@@ -1,12 +1,14 @@
 import type { EnvironmentId } from "@ortres/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
+  CheckIcon,
   ChevronRightIcon,
   CircleHelpIcon,
   CrownIcon,
   ImageUpIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  RotateCcwIcon,
   ShieldIcon,
   Undo2Icon,
   UngroupIcon,
@@ -19,14 +21,23 @@ import { useId, useState } from "react";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuItemLabel,
+  MenuPopup,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "../ui/menu";
 import { MemberRoleBadge } from "./MemberRoleBadge";
 import { EditTeamDialog } from "./EditTeamDialog";
 import { AgentAvatar, SegmentedTabs, StatusPill } from "./WorkspaceChrome";
 import { ProviderModelLabel } from "./ProviderModelLabel";
 import type { ProviderOption } from "./agentForm";
 import type { InspectorTab } from "./useAgentsWorkspace";
-import { agentHarnessLabel, modelLabelForSlug } from "./agentModelLabels";
+import { agentHarnessLabel, modelLabelForSlug, modelOptionLabel } from "./agentModelLabels";
 import { AGENT_STATUS_TONES } from "./types";
 import type {
   WorkspaceAgent,
@@ -66,6 +77,8 @@ function MemberRow({
   isDeputy = false,
   onOpen,
   onEdit,
+  onRetry,
+  onChangeModel,
   onRemove,
   onMakeManager,
   removalBlock,
@@ -81,6 +94,10 @@ function MemberRow({
   onOpen: () => void;
   /** Opens the agent editor; omitted in read-only mode. */
   onEdit?: (() => void) | undefined;
+  /** Runs the member's failed request again; omitted unless it has one. */
+  onRetry?: (() => void) | undefined;
+  /** Switches the member's model, shown on a failed member next to Retry. */
+  onChangeModel?: ((model: string) => void) | undefined;
   /** Opens the kick confirmation; omitted outside a team. */
   onRemove?: (() => void) | undefined;
   /** Makes this member the team's manager; omitted for the manager itself. */
@@ -89,6 +106,8 @@ function MemberRow({
   disabled?: boolean;
 }) {
   const gt = useGT();
+  const models = provider?.models ?? [];
+  const failed = member.status === "failed";
   return (
     <div className="flex items-center gap-1 rounded-lg pe-1 transition-colors hover:bg-accent/60">
       <button
@@ -118,7 +137,11 @@ function MemberRow({
         </span>
         <StatusPill status={member.status} />
       </button>
-      {onEdit === undefined && onRemove === undefined && onMakeManager === undefined ? null : (
+      {onEdit === undefined &&
+      onRetry === undefined &&
+      onChangeModel === undefined &&
+      onRemove === undefined &&
+      onMakeManager === undefined ? null : (
         <Menu>
           <MenuTrigger
             aria-label={gt("Actions for {name}", { name: member.name })}
@@ -132,6 +155,34 @@ function MemberRow({
                 <PencilIcon className="size-3.5" />
                 <T>Edit agent</T>
               </MenuItem>
+            )}
+            {!failed || onRetry === undefined ? null : (
+              <MenuItem onClick={onRetry}>
+                <RotateCcwIcon className="size-3.5" />
+                <T>Retry</T>
+              </MenuItem>
+            )}
+            {!failed || onChangeModel === undefined || models.length === 0 ? null : (
+              <MenuSub>
+                <MenuSubTrigger>
+                  <PencilIcon className="size-3.5" />
+                  <MenuItemLabel>
+                    <T>Change model</T>
+                  </MenuItemLabel>
+                </MenuSubTrigger>
+                <MenuSubPopup>
+                  {models.map((option) => (
+                    <MenuItem key={option.slug} onClick={() => onChangeModel(option.slug)}>
+                      {option.slug === member.model ? (
+                        <CheckIcon className="size-3.5" />
+                      ) : (
+                        <span className="size-3.5" aria-hidden="true" />
+                      )}
+                      {modelOptionLabel(option)}
+                    </MenuItem>
+                  ))}
+                </MenuSubPopup>
+              </MenuSub>
             )}
             {onMakeManager === undefined ? null : (
               <MenuItem onClick={onMakeManager}>
@@ -175,6 +226,9 @@ export function TeamOverview({
   workflowLockReason = null,
   onDissolveTeam,
   onRemoveFromTeam,
+  onRetryAgent,
+  onChangeModel,
+  retryableAgentIds,
   readOnly = false,
   onUndoDelete,
   tab: controlledTab,
@@ -210,6 +264,12 @@ export function TeamOverview({
   onDissolveTeam?: (() => void) | undefined;
   /** Kicks one member out of the team; the agent itself stays as a standalone agent. */
   onRemoveFromTeam?: ((id: string) => void) | undefined;
+  /** Runs a failed member's last request again. */
+  onRetryAgent?: ((id: string) => void) | undefined;
+  /** Switches a failed member's model from its actions menu. */
+  onChangeModel?: ((id: string, model: string) => void) | undefined;
+  /** Members whose latest request failed and can be retried. */
+  retryableAgentIds?: ReadonlySet<string> | undefined;
   /** A soft-deleted team's snapshot is strictly read-only until it is restored. */
   readOnly?: boolean;
   onUndoDelete?: (() => void) | undefined;
@@ -451,6 +511,18 @@ export function TeamOverview({
                           : () => {
                               onOpenAgent(member.id, "settings");
                             }
+                      }
+                      onRetry={
+                        readOnly ||
+                        onRetryAgent === undefined ||
+                        retryableAgentIds?.has(member.id) !== true
+                          ? undefined
+                          : () => onRetryAgent(member.id)
+                      }
+                      onChangeModel={
+                        readOnly || onChangeModel === undefined
+                          ? undefined
+                          : (model) => onChangeModel(member.id, model)
                       }
                       onMakeManager={
                         readOnly ||

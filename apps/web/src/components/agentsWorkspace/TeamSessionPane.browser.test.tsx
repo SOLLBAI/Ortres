@@ -187,6 +187,30 @@ it("keeps the previous model when the agent starts working mid-pick", async () =
     .toBeVisible();
 });
 
+it("offers Retry and Change model beside a failed member's Failed badge", async () => {
+  const onRetry = vi.fn();
+  const onModelChange = vi.fn((): AgentModelChange => ({ changed: true }));
+  await using _screen = await render(
+    <TeamSessionPane
+      agent={{ ...agent, status: "failed" }}
+      environmentId="env"
+      cwd={undefined}
+      onBack={() => {}}
+      providers={providers}
+      modelLocked={false}
+      onModelChange={onModelChange}
+      onRetry={onRetry}
+    />,
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Retry" }));
+  expect(onRetry).toHaveBeenCalledOnce();
+
+  await userEvent.click(page.getByRole("button", { name: "Change model" }));
+  await userEvent.click(page.getByRole("option", { name: /sonnet\/haiku/ }));
+  expect(onModelChange).toHaveBeenCalledWith("sonnet/haiku");
+});
+
 it("puts the model picker under the Team chat button, not in the header", async () => {
   await using _screen = await render(
     <TeamSessionPane

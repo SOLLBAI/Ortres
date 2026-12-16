@@ -320,6 +320,20 @@ export function resumableTask(
   return finishedElsewhere ? null : latest;
 }
 
+/**
+ * A member's most recent request when it failed, so the user can run it again. A newer running
+ * or answered request means the failure is no longer what the member is waiting on.
+ */
+export function failedRequestForAgent(
+  state: Pick<AgentsWorkspaceState, "groupRequests">,
+  agentId: string,
+): WorkspaceGroupRequest | null {
+  const latest = (state.groupRequests ?? [])
+    .filter((request) => request.agentId === agentId)
+    .at(-1);
+  return latest?.status === "failed" ? latest : null;
+}
+
 /** A turn held back because its agent was busy, sent once that agent's run ends. */
 export interface DeferredTurn {
   readonly groupId: string;

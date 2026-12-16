@@ -81,6 +81,7 @@ import {
   providerSwitchSummary,
   repliesTurnText,
   inboxTurn,
+  failedRequestForAgent,
   interruptedMembers,
   isAgentBusy,
   mergeDeferredTurns,
@@ -1674,6 +1675,8 @@ export function useAgentsWorkspace(input: {
       statusWake?: boolean;
       /** The failed task this request takes over, so its completion counts for the original. */
       supersedesTaskId?: string;
+      /** A failed request to run again with the same words and task. */
+      retriesRequestId?: string;
       /** Tasks whose results this turn reports, so a final summary is not repeated. */
       reportsTaskIds?: ReadonlyArray<string> | undefined;
     }): Promise<boolean> => {
@@ -1687,18 +1690,35 @@ export function useAgentsWorkspace(input: {
       }
       const at = nowIso();
       const current = stateRef.current;
+      const retried =
+        input.retriesRequestId === undefined
+          ? undefined
+          : (current.groupRequests ?? []).find(
+              (request) =>
+                request.id === input.retriesRequestId &&
+                request.agentId === input.agentId &&
+                request.groupId === input.groupId &&
+                request.status === "failed",
+            );
+      if (input.retriesRequestId !== undefined && retried === undefined) return false;
       // The user writing to a member whose hand-off failed puts it back on that task.
       const automated =
         input.hidden === true ||
         input.handoff !== undefined ||
         input.continuesTaskId !== undefined ||
-        input.supersedesTaskId !== undefined;
+        input.supersedesTaskId !== undefined ||
+        retried !== undefined;
       const resumes = automated ? null : resumableTask(current, input.agentId);
-      if (resumes?.assignedBy !== undefined) {
+      const resumesTaskId = retried?.handoffTaskId ?? resumes?.id;
+      const resumesTask =
+        resumesTaskId === undefined
+          ? undefined
+          : current.tasks.find((task) => task.id === resumesTaskId);
+      if (resumesTask?.assignedBy !== undefined) {
         // A take-over still held for the assigner would give the same work to someone else.
-        const key = batchKey(input.groupId, resumes.assignedBy);
+        const key = batchKey(input.groupId, resumesTask.assignedBy);
         const held = (deferredTurns.current.get(key) ?? []).filter(
-          (turn) => turn.supersedesTaskId !== resumes.id,
+          (turn) => turn.supersedesTaskId !== resumesTask.id,
         );
         if (held.length === 0) deferredTurns.current.delete(key);
         else deferredTurns.current.set(key, held);
@@ -1728,7 +1748,7 @@ export function useAgentsWorkspace(input: {
         : undefined;
       const next = startGroupRequest(current, {
         ...input,
-        ...(resumes === null ? {} : { resumesTaskId: resumes.id }),
+        ...(resumesTaskId === undefined ? {} : { resumesTaskId }),
         ...(newTaskSession ? { newSession: true } : {}),
         requestId,
         at,
@@ -1803,6 +1823,26 @@ export function useAgentsWorkspace(input: {
   const sendAgentMessage = useCallback(
     async (input: { agentId: string; text: string }) => {
       await sendGroupRequest({ groupId: input.agentId, agentId: input.agentId, text: input.text });
+    },
+    [sendGroupRequest],
+  );
+
+  /** Runs a failed member's last request again in its session, with the same words and task. */
+  const retryFailedRequest = useCallback(
+    async (requestId: string): Promise<boolean> => {
+      const current = stateRef.current;
+      const failed = (current.groupRequests ?? []).find(
+        (request) => request.id === requestId && request.status === "failed",
+      );
+      if (failed === undefined) return false;
+      if (failedRequestForAgent(current, failed.agentId)?.id !== failed.id) return false;
+      return sendGroupRequest({
+        groupId: failed.groupId,
+        agentId: failed.agentId,
+        text: failed.text,
+        hidden: true,
+        retriesRequestId: failed.id,
+      });
     },
     [sendGroupRequest],
   );
@@ -3006,6 +3046,7 @@ export function useAgentsWorkspace(input: {
     sendGroupRequest,
     claimGroupRequest,
     sendAgentMessage,
+    retryFailedRequest,
     queueGroupMessage,
     editTaskQueue,
     flushGroupBatches,

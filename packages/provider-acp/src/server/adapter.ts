@@ -1292,7 +1292,8 @@ export function acpUnfinishedStopMessage(
 ): string | undefined {
   switch (stopReason) {
     case "refusal":
-      return "The agent refused this request. The agent's next turn won't include this message or its reply.";
+      // `refusal` is also how ACP reports a provider content filter, not only an agent choosing no.
+      return "The provider blocked or refused this reply. Try again or switch the model.";
     case "max_tokens":
       return "The agent stopped because its reply reached the output token limit.";
     case "max_turn_requests":
