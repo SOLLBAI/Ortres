@@ -446,6 +446,13 @@ async fn watch_head(state: Arc<VcsState>, cwd: String, ready: Ready) {
                 return;
             };
             note(&state, &cwd, event, &directory, &mut pending, &mut watcher);
+            // Node takes what one OS notification delivered as one chunk, and its
+            // sliding buffer keeps only the last: a burst is one refresh there too.
+            while watcher.is_some()
+                && let Ok(event) = received.try_recv()
+            {
+                note(&state, &cwd, event, &directory, &mut pending, &mut watcher);
+            }
             continue;
         }
         pending = false;
