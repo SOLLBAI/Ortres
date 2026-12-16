@@ -21,6 +21,7 @@ import {
   missingAgentTemplateDependencies,
   missingRequiredCredentials,
   setInstallDialogBusy,
+  skillUpdateItem,
   toggleClearedCredentialKey,
   withItemBusy,
 } from "./marketplace.logic";
@@ -451,5 +452,35 @@ describe("marketplace reach", () => {
     });
 
     expect(marketplaceReach(skill)).toEqual({ count: 1, label: "Claude Code" });
+  });
+});
+
+describe("skillUpdateItem", () => {
+  it("finds the catalog skill that has an update for a library skill", () => {
+    const updating = item("skill:testing-debugging", {
+      installation: installation({ itemId: "skill:testing-debugging", updateAvailable: true }),
+    });
+    expect(skillUpdateItem([updating], { slug: "testing-debugging" })).toBe(updating);
+  });
+
+  it("returns nothing when the catalog skill has no newer version", () => {
+    const current = item("skill:testing-debugging", {
+      installation: installation({ itemId: "skill:testing-debugging", updateAvailable: false }),
+    });
+    expect(skillUpdateItem([current], { slug: "testing-debugging" })).toBeNull();
+    expect(
+      skillUpdateItem([item("skill:testing-debugging")], { slug: "testing-debugging" }),
+    ).toBeNull();
+  });
+
+  it("does not match a skill to another category or another slug", () => {
+    const mcp = item("mcp:testing-debugging", {
+      category: "mcp",
+      installation: installation({ itemId: "mcp:testing-debugging", updateAvailable: true }),
+    });
+    const other = item("skill:code-review", {
+      installation: installation({ itemId: "skill:code-review", updateAvailable: true }),
+    });
+    expect(skillUpdateItem([mcp, other], { slug: "testing-debugging" })).toBeNull();
   });
 });
