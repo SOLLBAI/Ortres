@@ -974,6 +974,73 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  describe("run details of a quiet cached thread", () => {
+    // A team watcher settles from run details; a thread that ended before the client
+    // subscribed sends no snapshot or event to fill them in.
+    const cancelled: OrchestrationV2ThreadProjection = {
+      ...BASE_PROJECTION,
+      runs: [
+        {
+          id: RunId.make("run-cancelled"),
+          threadId: THREAD_ID,
+          ordinal: 1,
+          providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+          modelSelection: BASE_PROJECTION.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("message-cancelled"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "cancelled",
+          requestedAt: v2Now,
+          startedAt: v2Now,
+          completedAt: v2Now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      ],
+    };
+    const runStatuses = (value: {
+      readonly runDetails: { readonly runs: ReadonlyArray<{ readonly status: string }> };
+    }) => value.runDetails.runs.map((run) => run.status);
+
+    it.effect("come from the saved cache", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ cached: cancelled });
+        const seeded = yield* awaitThreadState(harness.observed, (value) =>
+          Option.isSome(value.data),
+        );
+        expect(runStatuses(seeded)).toEqual(["cancelled"]);
+      }),
+    );
+
+    it.effect("survive a resume in the same session", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          cached: cancelled,
+          resumeCache: {
+            snapshot: {
+              state: {
+                data: Option.some(cancelled),
+                status: "live",
+                error: Option.none(),
+                history: EMPTY_THREAD_HISTORY_META,
+                sequence: CACHED_SNAPSHOT_SEQUENCE,
+                runDetails: EMPTY_THREAD_RUN_DETAILS,
+              },
+              sequence: CACHED_SNAPSHOT_SEQUENCE,
+              persisted: true,
+            },
+            owner: undefined,
+          },
+        });
+        const seeded = yield* awaitThreadState(harness.observed, (value) =>
+          Option.isSome(value.data),
+        );
+        expect(runStatuses(seeded)).toEqual(["cancelled"]);
+      }),
+    );
+  });
+
   describe("cached work (#18188)", () => {
     const at = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
     const parentThreadId = ThreadId.make("thread:parent");
