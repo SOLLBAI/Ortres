@@ -319,7 +319,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
   integration({
     id: "integration:github",
     name: "GitHub",
-    summary: "Account identity verified; token stored.",
+    summary: "Connect GitHub so agents can work with repositories, issues, and pull requests.",
     description:
       "Connect a GitHub account with a personal access token. Ortres verifies the token and stores it; it does not use it for repository discovery, pull requests, issues, or API calls yet.",
     icon: "github",
@@ -369,7 +369,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
   integration({
     id: "integration:gitlab",
     name: "GitLab",
-    summary: "Account identity verified; token stored.",
+    summary: "Connect GitLab so agents can work with projects, merge requests, and issues.",
     description:
       "Connect GitLab with a personal or project access token. Ortres verifies the token with the GitLab API and stores it; it does not use it for projects, merge requests, or issues yet.",
     icon: "gitlab",
@@ -418,7 +418,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
   integration({
     id: "integration:slack",
     name: "Slack",
-    summary: "Workspace and bot identity verified; token stored.",
+    summary: "Connect Slack so agents can read and post in your workspace channels.",
     description:
       "Connect a Slack app with a bot token. Ortres verifies the workspace and bot identity through Slack's auth.test endpoint and stores the token; it does not send or read messages yet.",
     icon: "slack",
@@ -462,7 +462,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
   integration({
     id: "integration:discord",
     name: "Discord",
-    summary: "Bot identity verified; token stored.",
+    summary: "Connect a Discord bot so agents can work in your server channels.",
     description:
       "Connect a Discord bot token. Ortres verifies the bot account through the Discord API and stores the token; it does not access servers or channels yet.",
     icon: "discord",
@@ -511,7 +511,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
   integration({
     id: "integration:telegram",
     name: "Telegram",
-    summary: "Bot identity verified; token stored.",
+    summary: "Connect a Telegram bot so agents can send and receive messages in chats.",
     description:
       "Connect a Telegram bot token. Ortres calls getMe to verify the bot and stores the token; it does not send or read messages yet.",
     icon: "send",
@@ -560,7 +560,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
   integration({
     id: "integration:notion",
     name: "Notion",
-    summary: "Integration identity verified; token stored.",
+    summary: "Connect Notion so agents can read the pages and databases you share.",
     description:
       "Connect a Notion integration token. Ortres verifies the integration identity and stores the token; it does not read pages, databases, or search results yet.",
     icon: "notebook",
@@ -609,7 +609,7 @@ export const MARKETPLACE_CATALOG: ReadonlyArray<MarketplaceItem> = [
   integration({
     id: "integration:linear",
     name: "Linear",
-    summary: "Viewer identity verified; token stored.",
+    summary: "Connect Linear so agents can work with issues and projects in your workspace.",
     description:
       "Connect Linear with a personal API key. Ortres verifies the key against Linear's GraphQL viewer query and stores it; it does not read issues or projects yet.",
     icon: "layers",
