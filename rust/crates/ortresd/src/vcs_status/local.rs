@@ -2,12 +2,11 @@
 //! in apps/server/src/vcs/GitVcsDriverCore.ts (with `includeDivergence: false`, as
 //! GitManager always asks) and `readLocalStatus` in apps/server/src/git/GitManager.ts.
 //!
-//! Every call reads git afresh. Node keeps caches this port does not, so within their
-//! lifetimes Node can answer differently: GitManager's 1 s result cache; the primary
-//! remote's existence (5 min, kept only when true) and its default branch (5 min) per
-//! common dir; the base branch (5 min, dropped when config or ref names change); and
-//! failure backoffs (60 s and up) for branch totals. `None` hands the call back to Node.
+//! Node's caches on this path live in [`Caches`] (see caches.rs); GitManager's 1 s
+//! result cache is not kept, since the broadcaster drops it before most reads.
+//! `None` hands the call back to Node.
 
+use super::caches::{Base, Caches};
 use crate::git::{GitOutput, capture_input};
 use crate::list_refs::{default_branch_from_head_ref, has_project_vcs_config, probe, remote_names};
 use crate::list_refs::{same_path, sep, trim_ascii};
@@ -51,6 +50,7 @@ pub fn non_repository() -> Value {
 /// The `VcsStatusLocalResult` Node sends for `cwd`. Callers must also hold Node's
 /// English collation (file paths sort by `localeCompare`).
 pub async fn read_local_status(
+    caches: &Caches,
     git: &str,
     cwd: &str,
     include_branch_changes: bool,
@@ -63,10 +63,14 @@ pub async fn read_local_status(
     if !same_path(&node_realpath(&cwd).ok()?, &cwd) {
         return None;
     }
-    let Some(_) = probe(git, &cwd).await? else {
-        return Some(non_repository());
-    };
-    read(git, &cwd, include_branch_changes).await.ok()
+    if !caches.is_detected(&cwd) {
+        let Some(layout) = probe(git, &cwd).await? else {
+            return Some(non_repository());
+        };
+        caches.remember_detection(&cwd, &layout.toplevel, &layout.common_dir_output);
+    }
+    let runner = Runner { git, caches };
+    read(&runner, &cwd, include_branch_changes).await.ok()
 }
 
 /// Environment GitVcsDriverCore's `executeRaw` adds to every git it runs.
@@ -85,6 +89,7 @@ fn driver_env() -> Vec<(&'static str, &'static str)> {
 
 struct Runner<'a> {
     git: &'a str,
+    caches: &'a Caches,
 }
 
 impl Runner<'_> {
@@ -185,12 +190,15 @@ fn is_absolute(path: &str) -> bool {
     is_plain_root(path) || (cfg!(windows) && path.starts_with(['/', '\\']))
 }
 
-fn native(path: &str) -> String {
-    resolve_absolute(&path.replace('/', &sep()))
+pub(super) fn native(path: &str) -> String {
+    resolve_absolute(&native_relative(path))
 }
 
-async fn read(git: &str, cwd: &str, include_branch_changes: bool) -> Read<Value> {
-    let runner = Runner { git };
+pub(super) fn native_relative(path: &str) -> String {
+    path.replace('/', &sep())
+}
+
+async fn read(runner: &Runner<'_>, cwd: &str, include_branch_changes: bool) -> Read<Value> {
     let (config, paths) = tokio::join!(
         runner.config(cwd, "status.showUntrackedFiles"),
         runner.run(
@@ -237,8 +245,8 @@ async fn read(git: &str, cwd: &str, include_branch_changes: bool) -> Read<Value>
 
     let (status, numstat, primary) = tokio::join!(
         runner.exec(cwd, &status_args, &[], None, BIG, TIMEOUT),
-        read_numstat(&runner, cwd),
-        primary_remote(&runner, &common_dir),
+        read_numstat(runner, cwd),
+        primary_remote(runner, &common_dir),
     );
     let status = status?;
     if !status.success {
@@ -261,11 +269,12 @@ async fn read(git: &str, cwd: &str, include_branch_changes: bool) -> Read<Value>
 
     let branch_changes = if include_branch_changes {
         match branch_change_totals(
-            &runner,
+            runner,
             &worktree_root,
+            &common_dir,
             ref_name.as_deref(),
             has_primary_remote,
-            &parsed.untracked_roots,
+            &parsed,
             index,
         )
         .await
@@ -310,7 +319,7 @@ async fn read(git: &str, cwd: &str, include_branch_changes: bool) -> Read<Value>
         .collect();
 
     let provider = if has_primary_remote {
-        hosting_provider(&runner, cwd, ref_name.as_deref()).await?
+        hosting_provider(runner, cwd, ref_name.as_deref()).await?
     } else {
         None
     };
@@ -370,15 +379,24 @@ async fn read_numstat(runner: &Runner<'_>, cwd: &str) -> Read<Vec<NumstatEntry>>
 async fn primary_remote(runner: &Runner<'_>, common_dir: &str) -> Read<(bool, Option<String>)> {
     let fetch_cwd = crate::list_refs::parent_if_dot_git(common_dir);
     let git_dir = ["--git-dir", common_dir];
-    let remotes = runner
-        .run(&fetch_cwd, &[&git_dir[..], &["remote"]].concat())
-        .await?;
-    let exists = remotes.success && !remotes.stdout.trim().is_empty();
-    if !exists {
-        return Ok((false, None));
+    let caches = runner.caches;
+    if !caches.has_primary_remote(common_dir) {
+        let remotes = runner
+            .run(&fetch_cwd, &[&git_dir[..], &["remote"]].concat())
+            .await?;
+        if !remotes.success || remotes.stdout.trim().is_empty() {
+            return Ok((false, None));
+        }
+        caches.remember_primary_remote(common_dir);
+    }
+    if let Some(default_branch) = caches.default_branch(common_dir) {
+        return Ok((true, default_branch));
     }
     let default_branch = match primary_default_branch(runner, &fetch_cwd, &git_dir).await {
-        Ok(branch) => branch,
+        Ok(branch) => {
+            caches.remember_default_branch(common_dir, branch.clone());
+            branch
+        }
         Err(Stop::Failed) => None,
         Err(Stop::HandBack) => return Err(Stop::HandBack),
     };
@@ -559,11 +577,6 @@ fn parse_numstat(stdout: &str) -> Option<Vec<NumstatEntry>> {
     Some(files)
 }
 
-struct Base {
-    base_ref: String,
-    comparison_ref: String,
-}
-
 /// `resolveComparisonBaseRef`.
 async fn comparison_base(runner: &Runner<'_>, cwd: &str, base_ref: &str) -> Read<Option<Base>> {
     let comparison_ref =
@@ -624,6 +637,7 @@ async fn base_for_no_upstream(
     cwd: &str,
     ref_name: &str,
     has_remote: bool,
+    degraded: &mut bool,
 ) -> Read<Option<Base>> {
     let configured_ref = runner
         .config(cwd, &format!("branch.{ref_name}.t3-merge-base-ref"))
@@ -680,7 +694,10 @@ async fn base_for_no_upstream(
 
     let primary = match primary_remote_name(runner, cwd, has_remote).await {
         Ok(primary) => primary,
-        Err(Stop::Failed) => None,
+        Err(Stop::Failed) => {
+            *degraded = true;
+            None
+        }
         Err(Stop::HandBack) => return Err(Stop::HandBack),
     };
     let remote_prefix = primary
@@ -747,15 +764,47 @@ async fn base_for_no_upstream(
     Ok(None)
 }
 
+/// `resolveBaseBranchForNoUpstream`'s cache: kept while `readBaseBranchInputsStamp`
+/// reads the same config and ref names, and never for a degraded or unstamped read.
+async fn cached_base(
+    runner: &Runner<'_>,
+    cwd: &str,
+    common_dir: &str,
+    branch: &str,
+    has_remote: bool,
+) -> Read<Option<Base>> {
+    let caches = runner.caches;
+    let config = runner
+        .run(cwd, &["config", "--list", "-z"])
+        .await
+        .ok()
+        .filter(|output| output.success);
+    let stamp = config.map(|config| caches.base_inputs_stamp(&config.stdout, common_dir));
+    if let Some(stamp) = &stamp
+        && let Some(base) = caches.base_branch(cwd, branch, stamp)
+    {
+        return Ok(base);
+    }
+    let mut degraded = false;
+    let base = base_for_no_upstream(runner, cwd, branch, has_remote, &mut degraded).await?;
+    if let Some(stamp) = stamp
+        && !degraded
+    {
+        caches.remember_base_branch(cwd, branch, stamp, base.clone());
+    }
+    Ok(base)
+}
+
 /// `resolveReviewMergeBase` without an explicit base: `(baseRef, mergeBase)`.
 async fn review_merge_base(
     runner: &Runner<'_>,
     cwd: &str,
+    common_dir: &str,
     branch: Option<&str>,
     has_remote: bool,
 ) -> Read<(Option<String>, String)> {
     let base = match branch {
-        Some(branch) => match base_for_no_upstream(runner, cwd, branch, has_remote).await {
+        Some(branch) => match cached_base(runner, cwd, common_dir, branch, has_remote).await {
             Ok(base) => base,
             Err(Stop::Failed) => None,
             Err(Stop::HandBack) => return Err(Stop::HandBack),
@@ -792,16 +841,33 @@ async fn review_merge_base(
 async fn branch_change_totals(
     runner: &Runner<'_>,
     cwd: &str,
+    common_dir: &str,
     branch: Option<&str>,
     has_remote: bool,
-    roots: &[String],
+    parsed: &ParsedStatus,
     index_path: &str,
 ) -> Read<(Option<String>, u64, u64)> {
-    let resolved = review_merge_base(runner, cwd, branch, has_remote).await?;
+    let caches = runner.caches;
+    let roots = &parsed.untracked_roots;
+    let resolved = review_merge_base(runner, cwd, common_dir, branch, has_remote).await?;
     let (base_ref, merge_base) = match branch {
         Some(branch) if !runner.branch_exists(cwd, branch).await? => (None, "HEAD".to_string()),
         _ => resolved,
     };
+    // A moved HEAD or merge base skips the backoff and diffs again.
+    let diff_key = parsed
+        .head_oid
+        .as_deref()
+        .filter(|oid| !oid.is_empty())
+        .map(|oid| format!("{oid}\0{merge_base}"));
+    if caches.diff_backing_off(cwd, diff_key.as_deref()) {
+        return Err(Stop::Failed);
+    }
+    // Changed untracked roots skip the backoff and scan again.
+    let roots_key = roots.join("\0");
+    if caches.untracked_backing_off(cwd, &roots_key) {
+        return Err(Stop::Failed);
+    }
     let pathspec_length: usize = roots
         .iter()
         .map(|root| root.encode_utf16().count() + 16)
@@ -817,13 +883,29 @@ async fn branch_change_totals(
     let index = if roots.is_empty() {
         None
     } else {
-        untracked_index(runner, cwd, &pathspecs, index_path).await?
+        match untracked_index(runner, cwd, &pathspecs, index_path).await? {
+            Untracked::Index(index) => index,
+            Untracked::Unavailable => {
+                caches.untracked_failed(cwd, &roots_key);
+                return Err(Stop::Failed);
+            }
+        }
     };
+    caches.untracked_succeeded(cwd);
     let env: Vec<(&str, &str)> = index
         .as_ref()
         .map(|index| vec![("GIT_INDEX_FILE", index.path.as_str())])
         .unwrap_or_default();
-    let mut result = runner.numstat(cwd, &merge_base, &env).await?;
+    let mut result = match runner.numstat(cwd, &merge_base, &env).await {
+        Ok(result) => result,
+        Err(_) => {
+            if let Some(key) = &diff_key {
+                caches.diff_failed(cwd, key);
+            }
+            return Err(Stop::Failed);
+        }
+    };
+    caches.diff_succeeded(cwd);
     if !result.success && merge_base == "HEAD" && is_unborn_head_stderr(&result.stderr) {
         let tree = runner.empty_tree(cwd).await?;
         result = runner.numstat(cwd, &tree, &env).await?;
@@ -836,6 +918,12 @@ async fn branch_change_totals(
     let insertions = entries.iter().map(|entry| entry.additions).sum();
     let deletions = entries.iter().map(|entry| entry.deletions).sum();
     Ok((base_ref, insertions, deletions))
+}
+
+/// The untracked files as an index to diff, or `unavailable` (Node then backs off).
+enum Untracked {
+    Index(Option<TempIndex>),
+    Unavailable,
 }
 
 /// A disposable index file, removed when dropped.
@@ -856,12 +944,14 @@ async fn untracked_index(
     cwd: &str,
     pathspecs: &[String],
     index_path: &str,
-) -> Read<Option<TempIndex>> {
+) -> Read<Untracked> {
     let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
     args.extend(pathspecs.iter().map(String::as_str));
-    let listed = runner.exec(cwd, &args, &[], None, BIG, TIMEOUT).await?;
+    let Ok(listed) = runner.exec(cwd, &args, &[], None, BIG, TIMEOUT).await else {
+        return Ok(Untracked::Unavailable);
+    };
     if !listed.success {
-        return Err(Stop::Failed);
+        return Ok(Untracked::Unavailable);
     }
     let paths: Vec<&str> = listed
         .stdout
@@ -869,10 +959,10 @@ async fn untracked_index(
         .filter(|p| !p.is_empty())
         .collect();
     if paths.is_empty() {
-        return Ok(None);
+        return Ok(Untracked::Index(None));
     }
     if paths.len() > UNTRACKED_MAX_FILES {
-        return Err(Stop::Failed);
+        return Ok(Untracked::Unavailable);
     }
     let deletions = runner
         .exec(
@@ -937,10 +1027,10 @@ async fn untracked_index(
         to_add.push(path);
     }
     if to_add.len() < candidates.len() {
-        return Err(Stop::Failed);
+        return Ok(Untracked::Unavailable);
     }
     if to_add.is_empty() {
-        return Ok(None);
+        return Ok(Untracked::Index(None));
     }
 
     let temp = std::env::temp_dir().join(format!(
@@ -1029,7 +1119,7 @@ async fn untracked_index(
     {
         return Err(Stop::Failed);
     }
-    Ok(Some(index))
+    Ok(Untracked::Index(Some(index)))
 }
 
 /// `resolveHostingProvider` for hosts every definition recognizes without asking
@@ -1382,7 +1472,7 @@ mod tests {
         let git = std::env::var("ORTRES_GIT").unwrap_or_else(|_| "git".into());
         let text = std::fs::read_to_string(list).unwrap_or_default();
         for cwd in text.lines().filter(|line| !line.is_empty()) {
-            let value = read_local_status(&git, cwd, include).await;
+            let value = read_local_status(&Caches::default(), &git, cwd, include).await;
             let json = value.map_or_else(|| "null".to_string(), |value| value.to_string());
             println!("VCSLOCAL\t{cwd}\t{json}");
         }
