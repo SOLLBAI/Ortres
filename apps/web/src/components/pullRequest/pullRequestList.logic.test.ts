@@ -17,6 +17,8 @@ import {
   findScopedProject,
   mergePullRequestLists,
   pullRequestEntryKey,
+  appendPullRequestListPage,
+  pullRequestListCarryScope,
   pullRequestListAnsweredEmpty,
   pullRequestListAwaitingAnswer,
   groupPullRequestsByInvolvement,
@@ -1139,5 +1141,45 @@ describe("repository access", () => {
     } as unknown as EnvironmentPullRequestError;
     expect(repositoryAccessRequired([generic], "project-1", "env-1")).toBeNull();
     expect(repositoryAccessRequired([], "project-1", "env-1")).toBeNull();
+  });
+});
+describe("pull request paging", () => {
+  it("keeps every row reachable across continuation pages", () => {
+    const day = (number: number) => `2026-07-${String(number).padStart(2, "0")}T00:00:00Z`;
+    const firstPage = [6, 5, 4].map((number) => entry({ number, updatedAt: day(number) }));
+    const secondPage = [3, 2, 1, 4].map((number) => entry({ number, updatedAt: day(number) }));
+
+    const held = appendPullRequestListPage(firstPage, secondPage);
+
+    expect(held.map((row) => row.number)).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(new Set(held.map((row) => pullRequestEntryKey(row))).size).toBe(held.length);
+  });
+
+  it("returns the held rows unchanged when a page repeats them", () => {
+    const held = [2, 1].map((number) => entry({ number }));
+    expect(
+      appendPullRequestListPage(
+        held,
+        [2, 1].map((number) => entry({ number })),
+      ),
+    ).toBe(held);
+  });
+});
+
+describe("pull request list carry scope", () => {
+  const scope = { environmentKey: "env-1", projectId: "project-1", host: "github.com" };
+
+  it("keeps the rows for a filter change in the same repository", () => {
+    expect(pullRequestListCarryScope({ ...scope, host: "GitHub.com" })).toBe(
+      pullRequestListCarryScope(scope),
+    );
+  });
+
+  it("treats another project, host or server as a different list", () => {
+    const base = pullRequestListCarryScope(scope);
+    expect(pullRequestListCarryScope({ ...scope, projectId: "project-2" })).not.toBe(base);
+    expect(pullRequestListCarryScope({ ...scope, projectId: undefined })).not.toBe(base);
+    expect(pullRequestListCarryScope({ ...scope, host: "ghe.acme.test" })).not.toBe(base);
+    expect(pullRequestListCarryScope({ ...scope, environmentKey: "env-2" })).not.toBe(base);
   });
 });
