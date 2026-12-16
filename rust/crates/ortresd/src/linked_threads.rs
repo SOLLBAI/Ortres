@@ -53,7 +53,7 @@ pub fn is_valid_input(payload: &Value) -> bool {
         && text("key").is_some()
 }
 
-fn text(value: &Sql) -> Option<&str> {
+pub(crate) fn text(value: &Sql) -> Option<&str> {
     match value {
         Sql::Text(text) => Some(text),
         _ => None,
@@ -116,19 +116,31 @@ pub fn answer(connection: &Connection, payload: &Value) -> Option<Value> {
         if row_tracker != tracker || row_host != host || row_scope != scope || row_key != key {
             continue;
         }
-        let archived_at = match archived_at {
-            Sql::Null => Value::Null,
-            other => json!(text(other)?),
-        };
-        threads.push(json!({
-            "id": entity_id(id)?,
-            "projectId": entity_id(project_id)?,
-            "title": text(title)?,
-            "archivedAt": archived_at,
-            "settled": matches!(settled, Sql::Integer(1)),
-        }));
+        threads.push(thread_json(id, project_id, title, archived_at, settled)?);
     }
     Some(json!({ "threads": threads }))
+}
+
+/// One linked thread as the result schema decodes it, or `None` for a row
+/// Node would fail to decode.
+pub(crate) fn thread_json(
+    id: &Sql,
+    project_id: &Sql,
+    title: &Sql,
+    archived_at: &Sql,
+    settled: &Sql,
+) -> Option<Value> {
+    let archived_at = match archived_at {
+        Sql::Null => Value::Null,
+        other => json!(text(other)?),
+    };
+    Some(json!({
+        "id": entity_id(id)?,
+        "projectId": entity_id(project_id)?,
+        "title": text(title)?,
+        "archivedAt": archived_at,
+        "settled": matches!(settled, Sql::Integer(1)),
+    }))
 }
 
 #[cfg(test)]

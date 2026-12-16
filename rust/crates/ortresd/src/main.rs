@@ -15,6 +15,7 @@ mod list_refs;
 mod methods;
 mod net;
 mod peer_links;
+mod pr_linked_threads;
 mod proxy;
 mod review_commits;
 mod sidecar;
