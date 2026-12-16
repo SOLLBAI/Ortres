@@ -34,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
+import { extensionLocation, updatedExtensionBinaryCandidates } from "./extensionBinary.ts";
 import {
   currentResourcesPath,
   M3_AGENT_HOST_PATH_ENV,
@@ -688,6 +689,24 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     environment: NodeJS.ProcessEnv,
   ) {
     return yield* Effect.promise(async () => executableResolver(command, platform, environment));
+  });
+  // A local agent saved from an editor extension keeps working after the editor updates it.
+  const followUpdatedExtension = Effect.fn("AcpRegistryCatalog.followUpdatedExtension")(function* (
+    command: string,
+  ) {
+    if (!path.isAbsolute(command)) return command;
+    if (yield* fileSystem.exists(command).pipe(Effect.orElseSucceed(() => true))) return command;
+    const location = extensionLocation(command);
+    if (location === undefined) return command;
+    const folders = yield* fileSystem
+      .readDirectory(location.extensionsDirectory)
+      .pipe(Effect.orElseSucceed((): Array<string> => []));
+    for (const candidate of updatedExtensionBinaryCandidates(command, () => folders)) {
+      if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+        return candidate;
+      }
+    }
+    return command;
   });
   const platformTarget = resolveAcpRegistryPlatformTarget(platform, architecture);
   const registryUrl = input.registryUrl ?? ACP_REGISTRY_URL;
@@ -1877,7 +1896,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
             } as const);
       }
       if (settings.source === "local") {
-        const command = settings.commandPath.trim();
+        const command = yield* followUpdatedExtension(settings.commandPath.trim());
         if (!command) return { status: "unconfigured" } as const;
         const executable = yield* resolveExecutable(command, environment ?? hostEnvironment);
         if (executable !== undefined) yield* validateLocalExecutable(executable);
@@ -1887,7 +1906,12 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
               version: null,
               distribution: "local",
             } as const)
-          : ({ status: "ready", agentId: command, version: null, distribution: "local" } as const);
+          : ({
+              status: "ready",
+              agentId: settings.commandPath.trim(),
+              version: null,
+              distribution: "local",
+            } as const);
       }
       const agentId = settings.agentId.trim();
       if (agentId.length === 0) return { status: "unconfigured" } as const;
@@ -2104,7 +2128,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         } satisfies ResolvedAcpRegistryAgent;
       }
       if (settings.source === "local") {
-        const executable = settings.commandPath.trim();
+        const executable = yield* followUpdatedExtension(settings.commandPath.trim());
         if (!executable) {
           return yield* new AcpRegistryError({
             reason: "agent_not_configured",

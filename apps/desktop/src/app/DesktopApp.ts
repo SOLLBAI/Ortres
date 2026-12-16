@@ -24,6 +24,7 @@ import * as PreviewPasskeys from "../preview/Passkeys.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
+import * as DesktopWindowsBackendRecovery from "../backend/DesktopWindowsBackendRecovery.ts";
 import * as DesktopLocalEnvironmentAuth from "../backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLegacyLocalStorage from "./DesktopLegacyLocalStorage.ts";
@@ -84,6 +85,34 @@ export class DesktopDevelopmentBackendPortRequiredError extends Schema.TaggedErr
 
 const { logInfo: logBootstrapInfo, logWarning: logBootstrapWarning } =
   DesktopObservability.makeComponentLogger("desktop-bootstrap");
+
+// Windows does not stop a backend when its desktop dies, so one left by a crash or a killed app
+// keeps the home locked (SOLLBAI/Ortres#1043). Stop it when it is ours, then wait for the lock.
+const recoverWindowsOrphanedBackend = Effect.fn("DesktopApp.recoverWindowsOrphanedBackend")(
+  function* (
+    environment: Pick<
+      DesktopEnvironment.DesktopEnvironment["Service"],
+      "platform" | "backendEntryPath"
+    >,
+  ) {
+    if (environment.platform !== "win32") return false;
+    const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
+    if (Option.isNone(owner) || owner.value.serviceManaged === true) return false;
+    const stopped = yield* DesktopWindowsBackendRecovery.stopOrphanedDesktopBackend(
+      owner.value.pid,
+      { executablePath: process.execPath, backendEntryPath: environment.backendEntryPath },
+    ).pipe(
+      Effect.catch((error) =>
+        logBootstrapWarning("could not check the server owning the home", {
+          error: String(error),
+        }).pipe(Effect.as(false)),
+      ),
+    );
+    if (!stopped) return false;
+    yield* logBootstrapInfo("stopped a backend left by an earlier run", { pid: owner.value.pid });
+    return yield* DesktopHomeOwner.awaitHomeOwnershipRelease();
+  },
+);
 
 const { logInfo: logStartupInfo, logError: logStartupError } =
   DesktopObservability.makeComponentLogger("desktop-startup");
@@ -239,14 +268,15 @@ const startLocalBackend = Effect.gen(function* () {
   // A backend started while another server holds this home's lock can only exit with code 78.
   if (
     !(settings.wslOnly && settings.wslBackendEnabled) &&
-    !(yield* DesktopHomeOwner.awaitHomeOwnershipRelease())
+    !(yield* DesktopHomeOwner.awaitHomeOwnershipRelease()) &&
+    !(yield* recoverWindowsOrphanedBackend(environment))
   ) {
     const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
-    yield* logBootstrapWarning("bootstrap found another server owning the T3 home", {
+    yield* logBootstrapWarning("bootstrap found another server owning the Ortres home", {
       owner: Option.getOrNull(owner),
     });
     yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
-      m(msg("This T3 home is unavailable")),
+      m(msg("This Ortres home is unavailable")),
       DesktopHomeOwner.homeOwnedMessage(owner),
     );
     yield* (yield* ElectronApp.ElectronApp).quit;

@@ -81,7 +81,7 @@ fn metadata_for_path(requested: &str, host: &MetadataHost) -> Option<EntryMetada
 /// Node's `fs` calls go through `path.toNamespacedPath`: on Windows a resolved `\\\\?\\` path,
 /// so Win32 does not strip trailing dots and spaces (`notes.txt.` is not `notes.txt`).
 #[cfg(windows)]
-pub(crate) fn namespaced_path(absolute: &str) -> PathBuf {
+pub fn namespaced_path(absolute: &str) -> PathBuf {
     let mut resolved = ortres_paths::normalize_win32_path(absolute);
     if resolved.starts_with('\\') && !resolved.starts_with("\\\\") {
         // A rooted path without a drive takes the current one, as `path.resolve` does.
@@ -99,7 +99,7 @@ pub(crate) fn namespaced_path(absolute: &str) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn namespaced_path(absolute: &str) -> PathBuf {
+pub fn namespaced_path(absolute: &str) -> PathBuf {
     PathBuf::from(absolute)
 }
 

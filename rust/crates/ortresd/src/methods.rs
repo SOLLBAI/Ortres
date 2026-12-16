@@ -33,6 +33,7 @@ const GET_WEBHOOK_DELIVERY: &str = "scheduledTasks.getWebhookDelivery";
 const TEAM_WORKSPACE_GET: &str = "teamWorkspace.get";
 const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
+const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -90,9 +91,10 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(WORKSPACE_TASK_FOLDER) => payload.is_some_and(|payload| {
                         crate::task_folder::is_valid_input(payload, "worktreePath")
                     }),
-                    Some(WORKSPACE_LAYOUT_COMMANDS) => payload.is_some_and(|payload| {
-                        crate::task_folder::is_valid_input(payload, "projectId")
-                    }),
+                    Some(WORKSPACE_LAYOUT_COMMANDS | WORKSPACE_LIST_FOLDERS) => payload
+                        .is_some_and(|payload| {
+                            crate::task_folder::is_valid_input(payload, "projectId")
+                        }),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -352,6 +354,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | TEAM_WORKSPACE_GET
             | WORKSPACE_TASK_FOLDER
             | WORKSPACE_LAYOUT_COMMANDS
+            | WORKSPACE_LIST_FOLDERS
     )
 }
 
@@ -459,6 +462,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let task_folder_db = db.clone();
     let layout_scopes = scopes.clone();
     let layout_db = db.clone();
+    let folders_scopes = scopes.clone();
+    let folders_db = db.clone();
     let script_scopes = scopes.clone();
     let script_files = files.clone();
     let metadata_scopes = scopes.clone();
@@ -753,6 +758,25 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     db.read(|connection| {
                         crate::task_folder::layout_commands_answer(connection, &project_id)
                     })
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(WORKSPACE_LIST_FOLDERS, move |payload, _| {
+            let scopes = folders_scopes.clone();
+            let db = folders_db.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let project_id = payload["projectId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                read_db(move || {
+                    let project = db.read(|connection| {
+                        crate::list_folders::read_project(connection, &project_id)
+                    })?;
+                    crate::list_folders::answer(&project)
                 })
                 .await
             }

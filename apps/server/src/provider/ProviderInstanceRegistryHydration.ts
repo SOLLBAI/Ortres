@@ -31,6 +31,8 @@ import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMuta
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
 import * as AcpRegistrySupport from "@ortres/provider-acp-registry/server/AcpRegistrySupport";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
+import * as HarnessDiscovery from "./HarnessDiscovery.ts";
+import * as Option from "effect/Option";
 import type * as ProviderHost from "@ortres/provider-core/server/ProviderHost";
 import type * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
@@ -187,6 +189,50 @@ export const seedLocalAgentInstances = Effect.fn(
   }
 });
 
+const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
+
+/**
+ * A local agent added from a scan keeps the path the scan found. When that file is gone (an editor
+ * updated the extension it came from, or the CLI moved), scan again and save where the same harness
+ * is now (SOLLBAI/Ortres#1042). Only instances named after a harness, as a scan names them, change.
+ */
+export const refreshMissingLocalAgentPaths = Effect.fn(
+  "ProviderInstanceRegistryHydration.refreshMissingLocalAgentPaths",
+)(function* () {
+  const discovery = yield* Effect.serviceOption(HarnessDiscovery.HarnessDiscovery);
+  if (Option.isNone(discovery)) return;
+  const serverSettings = yield* Settings.ServerSettingsService;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const missing: Array<{
+    readonly instanceId: ProviderInstanceId;
+    readonly instance: ProviderInstanceConfig;
+    readonly config: Record<string, unknown>;
+  }> = [];
+  for (const [id, instance] of Object.entries(
+    (yield* serverSettings.getSettings).providerInstances,
+  )) {
+    const config = instance.config as Record<string, unknown> | undefined;
+    if (instance.driver !== ACP_REGISTRY_DRIVER || config?.source !== "local") continue;
+    const command = typeof config.commandPath === "string" ? config.commandPath.trim() : "";
+    if (!path.isAbsolute(command)) continue;
+    if (yield* fileSystem.exists(command).pipe(Effect.orElseSucceed(() => true))) continue;
+    missing.push({ instanceId: ProviderInstanceId.make(id), instance, config });
+  }
+  if (missing.length === 0) return;
+  const { harnesses } = yield* discovery.value.discover({ fresh: true });
+  for (const { instanceId, instance, config } of missing) {
+    const found = harnesses.find((harness) => harness.id === instanceId)?.acp?.command;
+    if (found === undefined || found === config.commandPath) continue;
+    yield* serverSettings.updateProviderInstance({
+      operation: "upsert",
+      instanceId,
+      instance: { ...instance, config: { ...config, commandPath: found } },
+    });
+    yield* Effect.logInfo("Local agent moved; saved its new path", { instanceId, path: found });
+  }
+});
+
 // A label is display-only, so only kind and config can change what a vault returns.
 const vaultConfigs = (settings: ServerSettings) =>
   Object.entries(settings.secretProviders).map(([id, { kind, config }]) => [id, kind, config]);
@@ -244,6 +290,9 @@ export const layer: Layer.Layer<
     );
     yield* seedLocalAgentInstances().pipe(
       Effect.catchCause((cause) => Effect.logWarning("Local agent discovery failed", cause)),
+    );
+    yield* refreshMissingLocalAgentPaths().pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Local agent path refresh failed", cause)),
     );
     // Subscribe before the seed read so saves during registry construction are queued.
     const settingsChanges = yield* serverSettings.subscribeChanges;
