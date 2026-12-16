@@ -639,8 +639,7 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 })
                 .await
                 {
-                    Ok(Some(Ok(value))) => Ok(value),
-                    Ok(Some(Err(error))) => Err(Failure::Fail(error)),
+                    Ok(Some(value)) => Ok(value),
                     Ok(None) => Err(hand_back()),
                     Err(join) => Err(Failure::Die(json!(join.to_string()))),
                 }

@@ -73,24 +73,22 @@ pub fn list(connection: &Connection, task_id: &str, accept_any: bool) -> Option<
     Some(json!({ "deliveries": deliveries }))
 }
 
-/// The `getWebhookDelivery` result, `Err` with Node's `ScheduledTaskError` when
-/// there is no such delivery, or `None` for Node to answer.
+/// The `getWebhookDelivery` result, or `None` for Node to answer, as it does
+/// every missing delivery with its own `ScheduledTaskError`.
 pub fn get(
     connection: &Connection,
     task_id: &str,
     delivery_id: &str,
     accept_any: bool,
-) -> Option<Result<Value, Value>> {
+) -> Option<Value> {
     let sql = format!(
         "SELECT {COLUMNS} FROM scheduled_task_webhook_deliveries d
          WHERE task_id = ?1 AND delivery_id = ?2"
     );
     let rows = query(connection, &sql, &[task_id, delivery_id])?;
-    let Some(row) = rows.first() else {
-        return Some(Err(not_found(task_id)));
-    };
+    let row = rows.first()?;
     if !accept_any && !LEGACY_OUTCOMES.contains(&outcome(row)?) {
-        return Some(Err(not_found(task_id)));
+        return None;
     }
     let mut delivery = summary(row)?;
     delivery.insert("query".into(), Value::String(text(row.get(4)?)?.into()));
@@ -98,15 +96,7 @@ pub fn get(
     delivery.insert("body".into(), Value::String(text(row.get(6)?)?.into()));
     delivery.insert("bodyTruncated".into(), Value::Bool(flag(row.get(8)?)?));
     delivery.insert("renderedPrompt".into(), nullable_text(row.get(12)?)?);
-    Some(Ok(json!({ "delivery": delivery })))
-}
-
-fn not_found(task_id: &str) -> Value {
-    json!({
-        "_tag": "ScheduledTaskError",
-        "message": "Webhook delivery not found.",
-        "taskId": task_id,
-    })
+    Some(json!({ "delivery": delivery }))
 }
 
 fn query(connection: &Connection, sql: &str, params: &[&str]) -> Option<Vec<Vec<Sql>>> {
@@ -329,32 +319,21 @@ mod tests {
             "coalesced",
             "{}",
         );
-        let detail = get(&connection, "task-1", "d-1", false)
-            .expect("answer")
-            .expect("found");
+        let detail = get(&connection, "task-1", "d-1", false).expect("answer");
         assert_eq!(
             serde_json::to_string(&detail).expect("encode"),
             r#"{"delivery":{"id":"d-1","taskId":"task-1","receivedAt":"2026-01-01T00:00:00.000Z","method":"POST","contentType":null,"bodyBytes":7,"outcome":"accepted","signatureVerified":true,"pendingWindow":false,"missingFields":["x"],"error":null,"query":"a=1","headers":{"b":"2","a":"1"},"body":"{\"x\":1}","bodyTruncated":false,"renderedPrompt":"prompt"}}"#
         );
-        let missing = json!({ "_tag": "ScheduledTaskError", "message": "Webhook delivery not found.", "taskId": "task-1" });
-        assert_eq!(
-            get(&connection, "task-1", "nope", false),
-            Some(Err(missing.clone()))
-        );
-        assert_eq!(get(&connection, "task-1", "d-2", false), Some(Err(missing)));
-        assert!(matches!(
-            get(&connection, "task-1", "d-2", true),
-            Some(Ok(_))
-        ));
+        assert_eq!(get(&connection, "task-1", "nope", false), None);
+        assert_eq!(get(&connection, "task-1", "d-2", false), None);
+        assert!(get(&connection, "task-1", "d-2", true).is_some());
     }
 
     #[test]
     fn unreadable_headers_and_fields_fall_back_or_hand_back() {
         let connection = connection();
         insert(&connection, "d-1", "t", "accepted", r#"{"a":1}"#);
-        let detail = get(&connection, "task-1", "d-1", false)
-            .expect("answer")
-            .expect("found");
+        let detail = get(&connection, "task-1", "d-1", false).expect("answer");
         assert_eq!(detail["delivery"]["headers"], json!({}));
         for headers in [r#"{"1":"x"}"#, r#"{"__proto__":"x"}"#, "[]", "nope"] {
             connection
@@ -371,9 +350,7 @@ mod tests {
                 [],
             )
             .expect("update");
-        let detail = get(&connection, "task-1", "d-1", false)
-            .expect("answer")
-            .expect("found");
+        let detail = get(&connection, "task-1", "d-1", false).expect("answer");
         assert_eq!(detail["delivery"]["missingFields"], json!([]));
         for update in [
             "method = ' POST'",
