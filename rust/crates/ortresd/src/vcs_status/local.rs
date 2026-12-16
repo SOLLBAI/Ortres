@@ -15,6 +15,8 @@ use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+/// `gitProcesses` in GitVcsDriverCore.ts: the git status reads run at once.
+static GIT_PROCESSES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
 /// `DEFAULT_TIMEOUT_MS` in GitVcsDriverCore.ts.
 const TIMEOUT: Duration = Duration::from_secs(30);
 const BRANCH_EXISTS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -29,12 +31,12 @@ const UNTRACKED_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// Why a read stopped: Node would answer something this port cannot match, or a
 /// git command failed the way Node turns into an error its caller may absorb.
 #[derive(Debug, PartialEq)]
-enum Stop {
+pub(super) enum Stop {
     HandBack,
     Failed,
 }
 
-type Read<T> = Result<T, Stop>;
+pub(super) type Read<T> = Result<T, Stop>;
 
 pub fn non_repository() -> Value {
     json!({
@@ -87,13 +89,13 @@ fn driver_env() -> Vec<(&'static str, &'static str)> {
     env
 }
 
-struct Runner<'a> {
-    git: &'a str,
-    caches: &'a Caches,
+pub(super) struct Runner<'a> {
+    pub(super) git: &'a str,
+    pub(super) caches: &'a Caches,
 }
 
 impl Runner<'_> {
-    async fn exec(
+    pub(super) async fn exec(
         &self,
         cwd: &str,
         args: &[&str],
@@ -104,18 +106,19 @@ impl Runner<'_> {
     ) -> Read<GitOutput> {
         let mut env = driver_env();
         env.extend_from_slice(extra_env);
+        let _permit = GIT_PROCESSES.acquire().await.map_err(|_| Stop::HandBack)?;
         capture_input(self.git, args, cwd, &env, stdin, timeout, max)
             .await
             .ok_or(Stop::HandBack)
     }
 
     /// `executeGit` with `allowNonZeroExit`.
-    async fn run(&self, cwd: &str, args: &[&str]) -> Read<GitOutput> {
+    pub(super) async fn run(&self, cwd: &str, args: &[&str]) -> Read<GitOutput> {
         self.exec(cwd, args, &[], None, DEFAULT_MAX, TIMEOUT).await
     }
 
     /// `runGitStdout`: a non-zero exit fails.
-    async fn stdout(&self, cwd: &str, args: &[&str]) -> Read<String> {
+    pub(super) async fn stdout(&self, cwd: &str, args: &[&str]) -> Read<String> {
         let output = self.run(cwd, args).await?;
         if output.success {
             Ok(output.stdout)
@@ -167,13 +170,13 @@ impl Runner<'_> {
     }
 }
 
-fn is_non_repository_stderr(stderr: &str) -> bool {
+pub(super) fn is_non_repository_stderr(stderr: &str) -> bool {
     let lower = stderr.to_lowercase();
     lower.contains("not a git repository")
         || lower.contains("gitfile does not point to a valid repository")
 }
 
-fn is_unborn_head_stderr(stderr: &str) -> bool {
+pub(super) fn is_unborn_head_stderr(stderr: &str) -> bool {
     let lower = stderr.to_lowercase();
     lower.contains("bad revision 'head'")
         || (lower.contains("unknown revision") && lower.contains("path not in the working tree"))
@@ -186,7 +189,7 @@ fn untracked_files_hidden(value: Option<&str>) -> bool {
 }
 
 /// `path.isAbsolute` on the host.
-fn is_absolute(path: &str) -> bool {
+pub(super) fn is_absolute(path: &str) -> bool {
     is_plain_root(path) || (cfg!(windows) && path.starts_with(['/', '\\']))
 }
 
@@ -377,18 +380,12 @@ async fn read_numstat(runner: &Runner<'_>, cwd: &str) -> Read<Vec<NumstatEntry>>
 
 /// `primaryRemoteExistsCache` and, when a remote exists, `defaultBranchCache`.
 async fn primary_remote(runner: &Runner<'_>, common_dir: &str) -> Read<(bool, Option<String>)> {
+    if !primary_remote_exists(runner, common_dir).await? {
+        return Ok((false, None));
+    }
     let fetch_cwd = crate::list_refs::parent_if_dot_git(common_dir);
     let git_dir = ["--git-dir", common_dir];
     let caches = runner.caches;
-    if !caches.has_primary_remote(common_dir) {
-        let remotes = runner
-            .run(&fetch_cwd, &[&git_dir[..], &["remote"]].concat())
-            .await?;
-        if !remotes.success || remotes.stdout.trim().is_empty() {
-            return Ok((false, None));
-        }
-        caches.remember_primary_remote(common_dir);
-    }
     if let Some(default_branch) = caches.default_branch(common_dir) {
         return Ok((true, default_branch));
     }
@@ -401,6 +398,22 @@ async fn primary_remote(runner: &Runner<'_>, common_dir: &str) -> Read<(bool, Op
         Err(Stop::HandBack) => return Err(Stop::HandBack),
     };
     Ok((true, default_branch))
+}
+
+/// `primaryRemoteExistsCache`.
+pub(super) async fn primary_remote_exists(runner: &Runner<'_>, common_dir: &str) -> Read<bool> {
+    if runner.caches.has_primary_remote(common_dir) {
+        return Ok(true);
+    }
+    let fetch_cwd = crate::list_refs::parent_if_dot_git(common_dir);
+    let remotes = runner
+        .run(&fetch_cwd, &["--git-dir", common_dir, "remote"])
+        .await?;
+    if !remotes.success || remotes.stdout.trim().is_empty() {
+        return Ok(false);
+    }
+    runner.caches.remember_primary_remote(common_dir);
+    Ok(true)
 }
 
 /// `resolveDefaultBranchName`.
@@ -431,7 +444,7 @@ async fn default_branch_of(
 }
 
 /// `resolvePrimaryDefaultBranchName`.
-async fn primary_default_branch(
+pub(super) async fn primary_default_branch(
     runner: &Runner<'_>,
     cwd: &str,
     git_dir: &[&str],
@@ -631,13 +644,21 @@ async fn primary_remote_name(
     Ok(names.into_iter().next())
 }
 
-/// `findBaseBranchForNoUpstream` with `allowRemoteOfCurrent`, as the review merge base reads it.
+/// What a base lookup tells its cache (`trace` in Node).
+#[derive(Default)]
+struct Trace {
+    depends_on_remote_of_current: bool,
+    degraded: bool,
+}
+
+/// `findBaseBranchForNoUpstream`; the review merge base allows the remote of the branch itself.
 async fn base_for_no_upstream(
     runner: &Runner<'_>,
     cwd: &str,
     ref_name: &str,
     has_remote: bool,
-    degraded: &mut bool,
+    allow_remote_of_current: bool,
+    trace: &mut Trace,
 ) -> Read<Option<Base>> {
     let configured_ref = runner
         .config(cwd, &format!("branch.{ref_name}.t3-merge-base-ref"))
@@ -695,7 +716,7 @@ async fn base_for_no_upstream(
     let primary = match primary_remote_name(runner, cwd, has_remote).await {
         Ok(primary) => primary,
         Err(Stop::Failed) => {
-            *degraded = true;
+            trace.degraded = true;
             None
         }
         Err(Stop::HandBack) => return Err(Stop::HandBack),
@@ -735,14 +756,20 @@ async fn base_for_no_upstream(
             comparison_ref: format!("refs/remotes/{primary}/{normalized}"),
         };
         if normalized == ref_name {
+            trace.depends_on_remote_of_current = true;
+            if !allow_remote_of_current {
+                continue;
+            }
             if let Some(base) = tracked_remote_base(runner, cwd, ref_name).await? {
                 return Ok(Some(base));
             }
+            trace.depends_on_remote_of_current = false;
             if let Some(primary) = &primary
                 && runner
                     .remote_branch_exists(cwd, primary, normalized)
                     .await?
             {
+                trace.depends_on_remote_of_current = true;
                 return Ok(Some(remote_base(primary)));
             }
             continue;
@@ -766,12 +793,13 @@ async fn base_for_no_upstream(
 
 /// `resolveBaseBranchForNoUpstream`'s cache: kept while `readBaseBranchInputsStamp`
 /// reads the same config and ref names, and never for a degraded or unstamped read.
-async fn cached_base(
+pub(super) async fn cached_base(
     runner: &Runner<'_>,
     cwd: &str,
     common_dir: &str,
     branch: &str,
     has_remote: bool,
+    allow_remote_of_current: bool,
 ) -> Read<Option<Base>> {
     let caches = runner.caches;
     let config = runner
@@ -781,16 +809,26 @@ async fn cached_base(
         .filter(|output| output.success);
     let stamp = config.map(|config| caches.base_inputs_stamp(&config.stdout, common_dir));
     if let Some(stamp) = &stamp
-        && let Some(base) = caches.base_branch(cwd, branch, stamp)
+        && let Some(base) = caches.base_branch(cwd, branch, allow_remote_of_current, stamp)
     {
         return Ok(base);
     }
-    let mut degraded = false;
-    let base = base_for_no_upstream(runner, cwd, branch, has_remote, &mut degraded).await?;
+    let mut trace = Trace::default();
+    let base = base_for_no_upstream(
+        runner,
+        cwd,
+        branch,
+        has_remote,
+        allow_remote_of_current,
+        &mut trace,
+    )
+    .await?;
     if let Some(stamp) = stamp
-        && !degraded
+        && !trace.degraded
     {
-        caches.remember_base_branch(cwd, branch, stamp, base.clone());
+        let key = (cwd, branch, allow_remote_of_current);
+        let shared = !trace.depends_on_remote_of_current;
+        caches.remember_base_branch(key, shared, stamp, base.clone());
     }
     Ok(base)
 }
@@ -804,11 +842,13 @@ async fn review_merge_base(
     has_remote: bool,
 ) -> Read<(Option<String>, String)> {
     let base = match branch {
-        Some(branch) => match cached_base(runner, cwd, common_dir, branch, has_remote).await {
-            Ok(base) => base,
-            Err(Stop::Failed) => None,
-            Err(Stop::HandBack) => return Err(Stop::HandBack),
-        },
+        Some(branch) => {
+            match cached_base(runner, cwd, common_dir, branch, has_remote, true).await {
+                Ok(base) => base,
+                Err(Stop::Failed) => None,
+                Err(Stop::HandBack) => return Err(Stop::HandBack),
+            }
+        }
         None => None,
     };
     let Some(Base {

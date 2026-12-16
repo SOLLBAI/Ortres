@@ -1362,6 +1362,7 @@ export const layerOrtresdProxy = Layer.effect(
   Effect.gen(function* () {
     const ortresd = yield* OrtresdInternal.OrtresdInternal;
     const workflow = yield* GitWorkflowService.GitWorkflowService;
+    const bounded = yield* OrtresdInternal.makeBoundedRead;
     // ortresd defers what it cannot answer exactly like this server, and only before its first value.
     const noteFallBack = (input: VcsStatusInput, cause: Cause.Cause<unknown>) =>
       OrtresdInternal.isDeferral(cause)
@@ -1372,13 +1373,17 @@ export const layerOrtresdProxy = Layer.effect(
           });
     const local = yield* makeWith({
       readLocalStatus: (cwd, options) =>
-        ortresd["internal.vcs.readLocalStatus"]({ cwd, ...options }).pipe(
+        bounded(ortresd["internal.vcs.readLocalStatus"]({ cwd, ...options })).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause)
               ? Effect.interrupt
-              : noteFallBack({ cwd }, cause).pipe(
-                  Effect.andThen(workflow.localStatus({ cwd }, options)),
-                ),
+              : noteFallBack({ cwd }, cause).pipe(Effect.as(Option.none<VcsStatusLocalResult>())),
+          ),
+          Effect.flatMap(
+            Option.match({
+              onSome: Effect.succeed,
+              onNone: () => workflow.localStatus({ cwd }, options),
+            }),
           ),
         ),
     });
@@ -1422,7 +1427,7 @@ export const layerFromEnvironment = Layer.unwrap(
     OrtresdInternal.OrtresdInternalConfig,
     Option.match({
       onNone: () => layer,
-      onSome: (config) => layerOrtresdProxy.pipe(Layer.provide(OrtresdInternal.layer(config))),
+      onSome: () => layerOrtresdProxy.pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
     }),
   ),
 );

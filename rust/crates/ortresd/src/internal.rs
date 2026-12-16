@@ -25,6 +25,7 @@ const STREAM_BRANCH_STATUS: &str = "internal.vcs.streamBranchStatus";
 const REFRESH_BRANCH_STATUS: &str = "internal.vcs.refreshBranchStatus";
 const STREAM_BRANCH_CHANGES: &str = "internal.vcs.streamBranchChanges";
 const READ_LOCAL_STATUS: &str = "internal.vcs.readLocalStatus";
+const READ_REMOTE_DETAILS: &str = "internal.vcs.readRemoteDetails";
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
 
 pub fn url(address: SocketAddr) -> String {
@@ -101,6 +102,7 @@ fn router(vcs: Arc<VcsState>) -> Router {
     let status_vcs = vcs.clone();
     let refresh_vcs = vcs.clone();
     let local_vcs = vcs.clone();
+    let remote_vcs = vcs.clone();
     Router::new()
         .stream(STREAM_BRANCH_STATUS, move |payload, _| {
             match cwd(&payload) {
@@ -122,6 +124,10 @@ fn router(vcs: Arc<VcsState>) -> Router {
         .unary(READ_LOCAL_STATUS, move |payload, _| {
             let vcs = local_vcs.clone();
             async move { crate::vcs_status::read_local(&vcs, &payload).await }.boxed()
+        })
+        .unary(READ_REMOTE_DETAILS, move |payload, _| {
+            let vcs = remote_vcs.clone();
+            async move { crate::vcs_status::read_remote(&vcs, &payload).await }.boxed()
         })
         .unary(PING, |_, _| async { Ok(json!("pong")) }.boxed())
         .stream(TICKS, |payload, _| {
@@ -255,6 +261,35 @@ mod tests {
         );
         assert_eq!(
             client.call(READ_LOCAL_STATUS, json!({ "cwd": cwd })).await,
+            deferred
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reads_remote_details_for_node_without_its_collation() -> Result<(), String> {
+        let vcs = Arc::new(VcsState::default());
+        let url = listen_with(vcs.clone()).await.map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let cwd = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy())
+            .map_err(|e| e.to_string())?;
+        let read = json!({ "cwd": cwd, "includeAheadOfDefault": true });
+        let deferred = Err(CallError::Die(json!({ "_tag": "OrtresdDefer" })));
+        // Without the git Node runs there is nothing to read with.
+        assert_eq!(
+            client.call(READ_REMOTE_DETAILS, read.clone()).await,
+            deferred
+        );
+        vcs.set_git(Some("git".into()));
+        assert_eq!(
+            client.call(READ_REMOTE_DETAILS, read).await,
+            Ok(crate::vcs_status::remote::non_repository())
+        );
+        assert_eq!(
+            client
+                .call(READ_REMOTE_DETAILS, json!({ "cwd": cwd }))
+                .await,
             deferred
         );
         Ok(())
