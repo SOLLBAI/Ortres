@@ -9,6 +9,7 @@ mod db;
 mod diff_contents;
 mod file_search;
 mod git;
+mod git_pull;
 mod ignore_patterns;
 mod inference;
 mod internal;
