@@ -618,6 +618,24 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
     }),
   );
 
+  it.effect("refuses to drop from the legacy ~/.t3 database too", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const newHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-new-" });
+      const legacyHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-legacy-" });
+      const fixture = yield* createFixtureSource(legacyHome);
+      const live = path.join(legacyHome, "userdata", "statev2.sqlite");
+      yield* fs.makeDirectory(path.dirname(live), { recursive: true });
+      yield* fs.rename(fixture, live);
+
+      const refused = yield* Effect.flip(
+        dropResumableFamilies(live, { sharedHome: newHome, legacySharedHome: legacyHome }),
+      );
+      assert.equal(refused._tag, "MigrateDevDbSharedHomeError");
+    }),
+  );
+
   it.effect("refuses a source that resolves to a destination path", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -648,6 +666,48 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         { sharedHome: sourceDir },
       ).pipe(Effect.flip);
       assert.equal(error._tag, "MigrateDevDbSharedHomeError");
+    }),
+  );
+
+  it.effect("refuses to rebuild the legacy ~/.t3 home", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const newHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-new-" });
+      const legacyHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-legacy-" });
+      const source = yield* createFixtureSource(legacyHome);
+
+      const error = yield* runMigrateDevDb(
+        { baseDir: legacyHome, source, projects: 5, threadsPerProject: 10 },
+        { sharedHome: newHome, legacySharedHome: legacyHome },
+      ).pipe(Effect.flip);
+      assert.equal(error._tag, "MigrateDevDbSharedHomeError");
+    }),
+  );
+
+  it.effect("defaults the source to ~/.ortres and falls back to the legacy ~/.t3", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const newHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-new-" });
+      const legacyHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-legacy-" });
+      const destNew = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-dest-new-" });
+      const destLegacy = yield* fs.makeTempDirectoryScoped({
+        prefix: "migrate-dev-db-dest-legacy-",
+      });
+      yield* createFixtureSource(newHome);
+      yield* createFixtureSource(legacyHome);
+
+      const fromNew = yield* runMigrateDevDb(
+        { baseDir: destNew, projects: 5, threadsPerProject: 10 },
+        { sharedHome: newHome, legacySharedHome: legacyHome },
+      );
+      assert.equal(yield* fs.exists(fromNew.databasePath), true);
+
+      const emptyHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-empty-" });
+      const fromLegacy = yield* runMigrateDevDb(
+        { baseDir: destLegacy, projects: 5, threadsPerProject: 10 },
+        { sharedHome: emptyHome, legacySharedHome: legacyHome },
+      );
+      assert.equal(yield* fs.exists(fromLegacy.databasePath), true);
     }),
   );
 });

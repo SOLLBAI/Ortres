@@ -67,8 +67,10 @@ function sharedBackendTargetHost(host: string | undefined): string {
   return "127.0.0.1";
 }
 
+const LIVE_HOME_FOLDERS = [".ortres", ".t3"] as const;
+
 export const DEFAULT_T3_HOME = Effect.map(Effect.service(Path.Path), (path) =>
-  path.join(NodeOS.homedir(), ".t3"),
+  path.join(NodeOS.homedir(), ".ortres"),
 );
 
 const MODE_ARGS = {
@@ -330,9 +332,13 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   };
 
   const path = yield* Path.Path;
-  // The server stores an explicit home's state in userdata, which for ~/.t3 is the live
-  // install. Left implicit, dev state goes to ~/.t3/dev.
-  const isLiveHome = resolvedBaseDir === path.join(yield* HostProcess.HomeDirectory, ".t3");
+  // The server stores an explicit home's state in userdata, which for ~/.ortres (or the
+  // legacy ~/.t3 on an unmigrated machine) is the live install. Left implicit, dev state
+  // goes to <home>/dev.
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const isLiveHome = LIVE_HOME_FOLDERS.some(
+    (folder) => path.resolve(resolvedBaseDir) === path.resolve(path.join(homeDirectory, folder)),
+  );
   if (configuredBaseDir !== undefined && !isLiveHome) {
     output.ORTRES_HOME = resolvedBaseDir;
   } else {
@@ -639,27 +645,37 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
         );
       }
     }
-    const source = path.join(yield* HostProcess.HomeDirectory, ".t3", "userdata", "statev2.sqlite");
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    let source: string | undefined;
+    for (const folder of LIVE_HOME_FOLDERS) {
+      const candidate = path.join(homeDirectory, folder, "userdata", "statev2.sqlite");
+      if (yield* exists(candidate)) {
+        source = candidate;
+        break;
+      }
+    }
     // A V1 state.sqlite counts as data too: the server imports it only while
     // statev2.sqlite is missing, so seeding would hide it.
     if (
       input.seed &&
+      source !== undefined &&
       !(yield* exists(path.join(stateDir, "statev2.sqlite"))) &&
       !(yield* exists(path.join(stateDir, "state.sqlite")))
     ) {
-      const info = yield* fs.stat(source).pipe(Effect.option);
+      const sourceFile = source;
+      const info = yield* fs.stat(sourceFile).pipe(Effect.option);
       if (Option.isSome(info)) {
         if (Number(info.value.size) > LARGE_DEV_DATABASE_BYTES) {
           yield* Effect.logWarning(
-            `[dev-runner] ${source} exceeds 500 MiB; skipping automatic database seeding and starting with an empty database. Run \`vp run migrate-dev-db\` manually with dev stopped if needed; it may use substantial disk space before pruning.`,
+            `[dev-runner] ${sourceFile} exceeds 500 MiB; skipping automatic database seeding and starting with an empty database. Run \`vp run migrate-dev-db\` manually with dev stopped if needed; it may use substantial disk space before pruning.`,
           );
         } else {
           yield* Effect.logInfo(
-            `[dev-runner] seeding ${input.worktreeHome} from ${source} (read-only). --no-seed or ORTRES_DEV_SEED=0 skips this.`,
+            `[dev-runner] seeding ${input.worktreeHome} from ${sourceFile} (read-only). --no-seed or ORTRES_DEV_SEED=0 skips this.`,
           );
           yield* runRepoScript(
             "apps/server/scripts/migrate-dev-db.ts",
-            ["--base-dir", input.worktreeHome, "--source", source],
+            ["--base-dir", input.worktreeHome, "--source", sourceFile],
             input.env,
           );
         }
@@ -1023,7 +1039,7 @@ const devRunnerCli = Command.make("dev-runner", {
   ),
   seed: Flag.Boolean("seed").pipe(
     Flag.withDescription(
-      "Seed an empty worktree database from ~/.t3 on first start (read-only, via migrate-dev-db) if the source is at most 500 MiB. On by default; --no-seed or ORTRES_DEV_SEED=0 skips it.",
+      "Seed an empty worktree database from ~/.ortres on first start (read-only, via migrate-dev-db; falls back to the legacy ~/.t3 when the home has not migrated) if the source is at most 500 MiB. On by default; --no-seed or ORTRES_DEV_SEED=0 skips it.",
     ),
     Flag.withFallbackConfig(optionalBooleanConfig("ORTRES_DEV_SEED")),
   ),

@@ -19,7 +19,7 @@ const USAGE = `Usage: node scripts/skills.ts <command> [options]
   sync                        Link every library skill into each chosen harness
 
 Options:
-  --base-dir <path>           Ortres data directory (default: ORTRES_HOME or ~/.t3)
+  --base-dir <path>           Ortres data directory (default: ORTRES_HOME or ~/.ortres)
   --to <path>                 Harness skills directory to link into (default: Claude Code)
   --name <name>               Library name for import (default: frontmatter name or folder)
   --force                     Replace an existing library skill on import
@@ -39,7 +39,7 @@ function baseDirectory(args: ReadonlyArray<string>): string {
   return (
     flag(args, "--base-dir") ??
     process.env.ORTRES_HOME?.trim() ??
-    NodePath.join(NodeOS.homedir(), ".t3")
+    NodePath.join(NodeOS.homedir(), ".ortres")
   );
 }
 

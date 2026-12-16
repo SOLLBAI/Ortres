@@ -62,7 +62,7 @@ export class SqliteStateSharedHomeMutationError extends Schema.TaggedError<Sqlit
   {},
 ) {
   override get message(): string {
-    return "Refusing to mutate the shared ~/.t3 database. Use an isolated --base-dir.";
+    return "Refusing to mutate the shared Ortres database (~/.ortres, or the legacy ~/.t3). Use an isolated --base-dir.";
   }
 }
 
@@ -125,7 +125,16 @@ export interface RunSqliteStateInput {
 
 export interface RunSqliteStateOptions {
   readonly sharedHome?: string | undefined;
+  /** Test override for the pre-migration home, which is still a live database. */
+  readonly legacySharedHome?: string | undefined;
 }
+
+/** The live homes: ~/.ortres, plus ~/.t3 for a machine whose home has not migrated yet. */
+const sharedHomes = (path: Path.Path, options: RunSqliteStateOptions): ReadonlyArray<string> => {
+  const newHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), ".ortres"));
+  const legacyHome = path.resolve(options.legacySharedHome ?? path.join(NodeOS.homedir(), ".t3"));
+  return newHome === legacyHome ? [newHome] : [newHome, legacyHome];
+};
 
 const resolveSqlSource = Effect.fn("resolveSqliteStateSqlSource")(function* (
   sql: string | undefined,
@@ -181,7 +190,7 @@ export const runSqliteState = Effect.fn("runSqliteState")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const baseDir = path.resolve(input.baseDir);
-  const sharedHome = path.resolve(options.sharedHome ?? path.join(NodeOS.homedir(), ".t3"));
+  const sharedHomePaths = sharedHomes(path, options);
   const databasePath = path.join(baseDir, "userdata", "statev2.sqlite");
   const source = yield* resolveSqlSource(input.sql, input.file);
 
@@ -189,12 +198,14 @@ export const runSqliteState = Effect.fn("runSqliteState")(function* (
     return yield* new SqliteStateDatabaseMissingError({ databasePath });
   }
   if (input.operation === "exec") {
-    const [canonicalBaseDir, canonicalSharedHome] = yield* Effect.all([
-      fs.realPath(baseDir),
-      fs.realPath(sharedHome).pipe(Effect.orElseSucceed(() => sharedHome)),
-    ]);
-    if (canonicalBaseDir === canonicalSharedHome) {
-      return yield* new SqliteStateSharedHomeMutationError();
+    const canonicalBaseDir = yield* fs.realPath(baseDir);
+    for (const sharedHome of sharedHomePaths) {
+      const canonicalSharedHome = yield* fs
+        .realPath(sharedHome)
+        .pipe(Effect.orElseSucceed(() => sharedHome));
+      if (canonicalBaseDir === canonicalSharedHome) {
+        return yield* new SqliteStateSharedHomeMutationError();
+      }
     }
   }
 

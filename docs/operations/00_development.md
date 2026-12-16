@@ -28,7 +28,7 @@ Open the pairing URL printed by the dev runner (the bare origin does not authent
 
 - `vp run dev` (server + web), `vp run dev:desktop` (Electron), `vp run dev:server`, `vp run dev:web`. See [apps/mobile/README.md](../../apps/mobile/README.md) for mobile.
 - Pass flags directly after the task name (e.g. `vp run dev --home-dir /tmp/t3code-dev`, `--browser`).
-- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `ORTRES_HOME`) and seed on first start from a read-only snapshot of `~/.t3/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `ORTRES_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.t3/dev`. Never point a dev server at `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`ORTRES_PORT_OFFSET` / `ORTRES_DEV_INSTANCE` override).
+- **State and ports:** Linked worktrees default to `<worktree>/.t3/userdata` (outranking `ORTRES_HOME`) and seed on first start from a read-only snapshot of `~/.ortres/userdata/statev2.sqlite` (falling back to the legacy `~/.t3/userdata/statev2.sqlite` when the home has not migrated yet) when it is at most 500 MiB (`--no-seed` or `ORTRES_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.ortres/dev`. Never point a dev server at `~/.ortres/userdata` or the legacy `~/.t3/userdata`. Read actual ports from `[dev-runner]` output (`ORTRES_PORT_OFFSET` / `ORTRES_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
@@ -50,7 +50,7 @@ vp run start:desktop   # runs Electron on the build, with no Vite and no DevTool
 ```
 
 - Run `vp run build:desktop` again after you pull or change code. Nothing rebuilds on its own in this mode.
-- The built app counts as production, so it uses the same profile as an installed Ortres (`~/.t3/userdata`). Quit the installed app first. To keep a separate profile, set `ORTRES_HOME=<dir>` and the app uses `<dir>/userdata`.
+- The built app counts as production, so it uses the same profile as an installed Ortres (`~/.ortres/userdata`). Quit the installed app first. To keep a separate profile, set `ORTRES_HOME=<dir>` and the app uses `<dir>/userdata`.
 - If Electron does not start after an install that skipped scripts, run `vp run --filter @ortres/desktop ensure:electron`.
 - To get an installer instead, see [Desktop artifacts](#desktop-artifacts).
 
