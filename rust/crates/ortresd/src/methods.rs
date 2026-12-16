@@ -22,6 +22,8 @@ const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
 const LIST_REFS: &str = "vcs.listRefs";
+const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
+const GET_DIFF_FILE_CONTENTS: &str = "review.getDiffFileContents";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -49,6 +51,10 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
                     Some(BROWSE) => payload.is_some_and(is_valid_browse),
                     Some(LIST_REFS) => payload.is_some_and(is_valid_list_refs),
+                    Some(REVIEW_BRANCH_COMMITS) => payload.is_some_and(is_valid_branch_commits),
+                    Some(GET_DIFF_FILE_CONTENTS) => {
+                        payload.is_some_and(is_valid_diff_file_contents)
+                    }
                     Some(PEER_LINK_NAMES) => payload.is_some_and(Value::is_object),
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
@@ -137,6 +143,51 @@ fn is_valid_list_refs(payload: &Value) -> bool {
             kind.as_str()
                 .is_some_and(|kind| matches!(kind, "all" | "local" | "remote"))
         })
+}
+
+/// `ReviewBranchCommitsInput`; anything it would reject or rewrite goes to Node.
+/// `GitRefName` trims only ASCII whitespace, so other edge whitespace is kept.
+fn is_valid_branch_commits(payload: &Value) -> bool {
+    let cwd = payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .is_some_and(|cwd| !cwd.is_empty() && is_untrimmed(cwd));
+    let base_ref = payload.get("baseRef").is_none_or(|base_ref| {
+        base_ref.as_str().is_some_and(|base_ref| {
+            !base_ref.is_empty() && crate::list_refs::trim_ascii(base_ref) == base_ref
+        })
+    });
+    cwd && base_ref
+}
+
+/// `ReviewDiffFileContentsInput`; anything it would reject or rewrite goes to Node.
+fn is_valid_diff_file_contents(payload: &Value) -> bool {
+    let text = |value: &Value, trimmed: bool| {
+        value
+            .as_str()
+            .is_some_and(|text| !text.is_empty() && (!trimmed || is_untrimmed(text)))
+    };
+    let git_ref = |key: &str| {
+        payload
+            .get(key)
+            .is_some_and(|value| value.is_null() || text(value, true))
+    };
+    let one_of = |key: &str, allowed: &[&str]| {
+        payload
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|value| allowed.contains(&value))
+    };
+    payload.get("cwd").is_some_and(|cwd| text(cwd, true))
+        && one_of("sourceKind", &["working-tree", "branch-range", "commit"])
+        && one_of(
+            "changeType",
+            &["change", "rename-pure", "rename-changed", "new", "deleted"],
+        )
+        && git_ref("baseRef")
+        && git_ref("headRef")
+        && payload.get("oldPath").is_some_and(|path| text(path, false))
+        && payload.get("newPath").is_some_and(|path| text(path, false))
 }
 
 fn is_valid_list_ignored_files(payload: &Value) -> bool {
@@ -250,6 +301,8 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_TURN_ITEM
             | GET_WORKFLOW_SCRIPT
             | LIST_REFS
+            | REVIEW_BRANCH_COMMITS
+            | GET_DIFF_FILE_CONTENTS
     )
 }
 
@@ -324,6 +377,13 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let ignored_scopes = scopes.clone();
     let refs_scopes = scopes.clone();
     let refs_git = git.clone();
+    let commits_scopes = scopes.clone();
+    let commits_git = git.clone();
+    let commits_db = db.clone();
+    let contents_scopes = scopes.clone();
+    let contents_git = git.clone();
+    let contents_db = db.clone();
+    let contents_files = files.clone();
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
     let peer_scopes = scopes.clone();
@@ -371,6 +431,57 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     return Err(hand_back());
                 };
                 crate::list_refs::answer(git, &payload)
+                    .await
+                    .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
+        .unary(REVIEW_BRANCH_COMMITS, move |payload, _| {
+            let scopes = commits_scopes.clone();
+            let git = commits_git.clone();
+            let db = commits_db.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let Some(git) = git.as_deref() else {
+                    return Err(hand_back());
+                };
+                let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+                let workspace_cwd = cwd.clone();
+                let in_project = tokio::task::spawn_blocking(move || {
+                    db.read(|connection| {
+                        crate::workspace::is_in_project(connection, &workspace_cwd)
+                    })
+                })
+                .await
+                .ok()
+                .flatten();
+                if in_project != Some(true) {
+                    return Err(hand_back());
+                }
+                crate::review_commits::answer(git, &cwd, payload["baseRef"].as_str())
+                    .await
+                    .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
+        .unary(GET_DIFF_FILE_CONTENTS, move |payload, _| {
+            let scopes = contents_scopes.clone();
+            let git = contents_git.clone();
+            let db = contents_db.clone();
+            let files = contents_files.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let Some(git) = git.as_deref() else {
+                    return Err(hand_back());
+                };
+                let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+                read_db(move || {
+                    db.read(|connection| crate::workspace::is_in_project(connection, &cwd))
+                        .filter(|in_project| *in_project)
+                        .map(Value::Bool)
+                })
+                .await?;
+                crate::diff_contents::answer(git, &payload, &files.server)
                     .await
                     .ok_or_else(hand_back)
             }
@@ -616,6 +727,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn takes_only_valid_diff_file_contents_input() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": GET_DIFF_FILE_CONTENTS, "payload": payload, "headers": [] });
+        let valid = json!({
+            "cwd": "C:/r", "sourceKind": "working-tree", "changeType": "change",
+            "baseRef": null, "headRef": null, "oldPath": " a", "newPath": "a "
+        });
+        assert!(is_local(&request(valid.clone()), &session));
+        let with = |key: &str, value: Value| {
+            let mut payload = valid.clone();
+            payload[key] = value;
+            request(payload)
+        };
+        assert!(is_local(&with("baseRef", json!("main")), &session));
+        assert!(is_local(&with("sourceKind", json!("commit")), &session));
+        assert!(is_local(
+            &with("changeType", json!("rename-pure")),
+            &session
+        ));
+        for (key, value) in [
+            ("cwd", json!(" C:/r")),
+            ("cwd", json!("")),
+            ("sourceKind", json!("staged")),
+            ("changeType", json!("modified")),
+            ("baseRef", json!(" main")),
+            ("baseRef", json!("")),
+            ("headRef", json!(1)),
+            ("oldPath", json!("")),
+            ("newPath", json!(null)),
+        ] {
+            assert!(
+                !is_local(&with(key, value.clone()), &session),
+                "{key} {value}"
+            );
+        }
+        let mut missing = valid.clone();
+        missing
+            .as_object_mut()
+            .map(|payload| payload.remove("headRef"));
+        assert!(!is_local(&request(missing), &session));
+        assert!(may_hand_back(GET_DIFF_FILE_CONTENTS));
+    }
+
+    #[test]
     fn takes_only_the_file_tree_form() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
         let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": LIST_ENTRIES, "payload": payload, "headers": [] });
@@ -656,6 +811,37 @@ mod tests {
             &json!({ "cwd": "C:/r", "refKind": "tags" })
         ));
         assert!(!is_valid_list_refs(&json!({ "cwd": "C:/r", "refresh": 1 })));
+    }
+
+    #[test]
+    fn takes_only_valid_branch_commits_input() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": REVIEW_BRANCH_COMMITS, "payload": payload, "headers": [] });
+        assert!(is_local(&request(json!({ "cwd": "C:/r" })), &session));
+        assert!(is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": "origin/main" })),
+            &session
+        ));
+        assert!(is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": "main\u{a0}" })),
+            &session
+        ));
+        assert!(!is_local(&request(json!({})), &session));
+        assert!(!is_local(&request(json!({ "cwd": "" })), &session));
+        assert!(!is_local(&request(json!({ "cwd": "C:/r " })), &session));
+        assert!(!is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": "" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": " main" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": null })),
+            &session
+        ));
+        assert!(may_hand_back(REVIEW_BRANCH_COMMITS));
     }
 
     #[test]

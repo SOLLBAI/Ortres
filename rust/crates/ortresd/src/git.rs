@@ -104,6 +104,7 @@ pub async fn run(
 /// What a finished git run printed, for callers that read failures too.
 pub struct GitOutput {
     pub success: bool,
+    pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
 }
@@ -118,6 +119,99 @@ pub async fn capture(
     timeout: Duration,
     max_output: usize,
 ) -> Option<GitOutput> {
+    let mut child = spawn(git, args, cwd, env)?;
+    let stdout = child.stdout.take()?;
+    let stderr = child.stderr.take()?;
+    let limit = u64::try_from(max_output)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let finished = tokio::time::timeout(timeout, async move {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut stdout = stdout.take(limit);
+        let mut stderr = stderr.take(limit);
+        let (read_out, read_err) =
+            tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err),);
+        if read_out.is_err()
+            || read_err.is_err()
+            || out.len() > max_output
+            || err.len() > max_output
+        {
+            return None;
+        }
+        let status = child.wait().await.ok()?;
+        Some(GitOutput {
+            success: status.success(),
+            code: status.code(),
+            stdout: String::from_utf8(out).ok()?,
+            stderr: String::from_utf8_lossy(&err).into_owned(),
+        })
+    })
+    .await;
+    finished.ok().flatten()
+}
+
+/// What a run with `appendTruncationMarker` kept: the first `max_output` bytes of stdout.
+pub struct TruncatedOutput {
+    pub success: bool,
+    pub stdout: Vec<u8>,
+    pub truncated: bool,
+}
+
+/// Like `capture`, but as Node's `appendTruncationMarker` reads: it keeps the
+/// first `max_output` bytes of stdout and drains the rest, so git still exits
+/// normally. Stdout is raw bytes for the caller to decode.
+pub async fn capture_truncating(
+    git: &str,
+    args: &[&str],
+    cwd: &str,
+    timeout: Duration,
+    max_output: usize,
+) -> Option<TruncatedOutput> {
+    let mut child = spawn(git, args, cwd, &[])?;
+    let mut stdout = child.stdout.take()?;
+    let stderr = child.stderr.take()?;
+    let finished = tokio::time::timeout(timeout, async move {
+        let mut kept = Vec::new();
+        let mut truncated = false;
+        let mut buffer = vec![0u8; 64 * 1024];
+        let read_out = async {
+            loop {
+                let read = stdout.read(&mut buffer).await?;
+                if read == 0 {
+                    return Ok::<(), std::io::Error>(());
+                }
+                let room = max_output.saturating_sub(kept.len());
+                let chunk = buffer.get(..read).unwrap_or_default();
+                if chunk.len() > room {
+                    truncated = true;
+                }
+                kept.extend_from_slice(chunk.get(..room.min(chunk.len())).unwrap_or_default());
+            }
+        };
+        let mut sink = tokio::io::sink();
+        let mut stderr = stderr;
+        let (read_out, read_err) = tokio::join!(read_out, tokio::io::copy(&mut stderr, &mut sink));
+        if read_out.is_err() || read_err.is_err() {
+            return None;
+        }
+        let status = child.wait().await.ok()?;
+        Some(TruncatedOutput {
+            success: status.success(),
+            stdout: kept,
+            truncated,
+        })
+    })
+    .await;
+    finished.ok().flatten()
+}
+
+fn spawn(
+    git: &str,
+    args: &[&str],
+    cwd: &str,
+    env: &[(&str, &str)],
+) -> Option<tokio::process::Child> {
     if std::env::vars_os().any(|(key, _)| {
         key.to_str()
             .is_some_and(|key| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
@@ -150,29 +244,5 @@ pub async fn capture(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = command.spawn().ok()?;
-    let stdout = child.stdout.take()?;
-    let stderr = child.stderr.take()?;
-    let limit = u64::try_from(max_output)
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    let finished = tokio::time::timeout(timeout, async move {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let mut stdout = stdout.take(limit);
-        let mut stderr = stderr.take(limit);
-        let (read_out, read_err) =
-            tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err),);
-        if read_out.is_err() || read_err.is_err() || out.len() > max_output {
-            return None;
-        }
-        let status = child.wait().await.ok()?;
-        Some(GitOutput {
-            success: status.success(),
-            stdout: String::from_utf8(out).ok()?,
-            stderr: String::from_utf8_lossy(&err).into_owned(),
-        })
-    })
-    .await;
-    finished.ok().flatten()
+    command.spawn().ok()
 }

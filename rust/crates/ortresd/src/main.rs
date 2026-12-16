@@ -5,6 +5,7 @@
 //! Usage: ortresd [--node <exe>] [--node-entry <file>] [Node server args...]
 
 mod db;
+mod diff_contents;
 mod git;
 mod inference;
 mod iso;
@@ -14,10 +15,12 @@ mod methods;
 mod net;
 mod peer_links;
 mod proxy;
+mod review_commits;
 mod sidecar;
 mod socket;
 mod thread_titles;
 mod turn_item;
+mod workspace;
 
 use anyhow::{Context, bail};
 use axum::Router;
