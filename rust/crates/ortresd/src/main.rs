@@ -6,7 +6,9 @@
 
 mod db;
 mod diff_contents;
+mod file_search;
 mod git;
+mod ignore_patterns;
 mod inference;
 mod iso;
 mod linked_threads;
@@ -105,6 +107,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         english_collation: listen.collation_locale == "en"
             || listen.collation_locale.starts_with("en-"),
         marketplace: Arc::new(listen.marketplace.clone()),
+        search_indexes: Arc::default(),
     });
     let app = Router::new()
         .fallback(proxy::handle)

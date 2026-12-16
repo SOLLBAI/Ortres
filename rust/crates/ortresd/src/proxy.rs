@@ -24,6 +24,8 @@ pub struct AppState {
     /// Node's `localeCompare` sorts like English, which is all `filesystem.browse` ports.
     pub english_collation: bool,
     pub marketplace: Arc<crate::marketplace::Marketplace>,
+    /// Workspace search indexes for `projects.searchEntries`.
+    pub search_indexes: Arc<crate::file_search::Indexes>,
 }
 
 pub async fn handle(
