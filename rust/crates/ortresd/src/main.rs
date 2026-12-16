@@ -20,6 +20,7 @@ mod review_commits;
 mod sidecar;
 mod socket;
 mod task_detail;
+mod task_folder;
 mod thread_titles;
 mod turn_item;
 mod webhook_deliveries;
