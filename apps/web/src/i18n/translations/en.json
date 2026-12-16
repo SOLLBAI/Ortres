@@ -1724,7 +1724,6 @@
   "ee3e8bd8b7918aec": "Search",
   "6d9bf91f0d4b7ba3": "Threads",
   "8e9626aa27cb188a": "Issues",
-  "da9a6e38757e32f9": "To-do list",
   "0a75e464d833bca8": "Settings",
   "481dd7524adb0dbc": "Primary navigation",
   "c1b7649ac731ed07": "Plugins",
@@ -2916,6 +2915,8 @@
   "e3ed00af71363d39": "No threads in these projects yet",
   "981053bcf95b3d3f": "No threads in {project} yet",
   "e6bae2c967cf4414": "Recent",
+  "df584c9db7d5c005": "Only team sessions here. They live under the team in Agents.",
+  "53dcc39fb2733d29": "Open its team in Agents",
   "151767f20fa67c48": "Pinned",
   "db8f17154d4f0cfa": "Active",
   "9578dc3e84f82081": "Working",
@@ -4171,7 +4172,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4183,7 +4187,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",

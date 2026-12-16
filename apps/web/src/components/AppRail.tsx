@@ -155,7 +155,7 @@ export function AppRail() {
       : []),
     {
       id: "todo",
-      label: gt("To-do list"),
+      label: gt("Tasks"),
       icon: ListTodoIcon,
       active: pathname === "/tasks",
       onClick: () => void navigate({ to: "/tasks" }),

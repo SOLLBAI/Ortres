@@ -1724,7 +1724,6 @@
   "ee3e8bd8b7918aec": "Sök",
   "6d9bf91f0d4b7ba3": "Trådar",
   "8e9626aa27cb188a": "Ärenden",
-  "da9a6e38757e32f9": "Att göra-lista",
   "0a75e464d833bca8": "Inställningar",
   "481dd7524adb0dbc": "Primär navigering",
   "c1b7649ac731ed07": "Plugins",
@@ -2916,6 +2915,8 @@
   "e3ed00af71363d39": "Inga trådar i de här projekten än",
   "981053bcf95b3d3f": "Inga trådar i {project} än",
   "e6bae2c967cf4414": "Ny",
+  "df584c9db7d5c005": "Only team sessions here. They live under the team in Agents.",
+  "53dcc39fb2733d29": "Open its team in Agents",
   "151767f20fa67c48": "Fästa",
   "db8f17154d4f0cfa": "Aktiva",
   "9578dc3e84f82081": "Arbetar",
@@ -4169,7 +4170,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "på datorn som öppnade den här sidan"],
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4181,7 +4185,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· den som kör den får den här åtkomsten"],
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ],
       "i": 2,
       "t": "span"
     }

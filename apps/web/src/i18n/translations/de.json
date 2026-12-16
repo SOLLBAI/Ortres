@@ -1723,7 +1723,6 @@
   "ee3e8bd8b7918aec": "Suchen",
   "6d9bf91f0d4b7ba3": "Threads",
   "8e9626aa27cb188a": "Probleme",
-  "da9a6e38757e32f9": "To-Do-Liste",
   "0a75e464d833bca8": "Einstellungen",
   "481dd7524adb0dbc": "Primäre Navigation",
   "c1b7649ac731ed07": "Plugins",
@@ -2917,6 +2916,8 @@
   "e3ed00af71363d39": "Noch keine Threads in diesen Projekten",
   "981053bcf95b3d3f": "Noch keine Threads in {project}",
   "e6bae2c967cf4414": "Jüngste",
+  "df584c9db7d5c005": "Only team sessions here. They live under the team in Agents.",
+  "53dcc39fb2733d29": "Open its team in Agents",
   "151767f20fa67c48": "Angeheftet",
   "db8f17154d4f0cfa": "Aktiv",
   "9578dc3e84f82081": "In Arbeit",
@@ -4171,7 +4172,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4183,7 +4187,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ],
       "i": 2,
       "t": "span"
     }
