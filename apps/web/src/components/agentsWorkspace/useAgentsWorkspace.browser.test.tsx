@@ -631,6 +631,19 @@ it("one member's Stop ends its run as stopped and tells the manager, with no Con
   expect(replies[0]?.text).toContain("member half done");
 });
 
+it("Stop pressed again ends a member whose first Stop never ended its run", async () => {
+  mock.claimTeamWorkspaceRequest.mockResolvedValue({ _tag: "Success", value: { claimed: true } });
+  mock.setTag.mockResolvedValue({ _tag: "Success", value: undefined });
+  const team = await withRunningTeam("project-stop-again");
+  await using _screen = team.screen;
+  await team.api().stopGroupRequest("req-member");
+  expect(team.requestOf("member")?.status).toBe("running");
+  // The run ended while the app was closed, so no outcome arrives for it.
+  await team.api().stopGroupRequest("req-member");
+  await vi.waitFor(() => expect(team.requestOf("member")?.status).not.toBe("running"));
+  expect(mock.interruptTurn).toHaveBeenCalledTimes(2);
+});
+
 it("Stop all holds runs for Continue, and the user's next message clears them", async () => {
   const team = await withRunningTeam("project-stop-all");
   await using _screen = team.screen;

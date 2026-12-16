@@ -3983,7 +3983,7 @@
   "bd1da42eb022e6d4": "Sessão atual",
   "84401b54ca58760e": "Sessão anterior",
   "c57e25e864646c3f": "Carregando a sessão…",
-  "aba7e8025f1ab49b": "Parando…",
+  "b9a547b1936fb658": "Forçar parada",
   "0be6b2546df12f66": "Parar",
   "97ead8fcd0b6e8ba": "Bate-papo em equipe",
   "cd9bb3224ae1f62f": "Precisa da sua resposta",
@@ -5126,7 +5126,6 @@
   "a9586d74868273b7": "Parando",
   "aae1e87a3919b642": "Talvez esteja com pouca memória. Forçar parada encerra os processos dele.",
   "e9d48e7c2bae2f68": "Forçando a parada...",
-  "b9a547b1936fb658": "Forçar parada",
   "7100c70090280026": [
     "Aguardando · ",
     {

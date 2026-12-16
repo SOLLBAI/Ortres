@@ -112,7 +112,7 @@ export function TeamSessionPane({
   /** True while the session is being opened. */
   opening?: boolean | undefined;
   onBack: () => void;
-  /** Set while the member is working; `stopping` once Stop was pressed. */
+  /** Set while the member is working; `stopping` once Stop was pressed, when Stop forces it. */
   running?: { readonly stopping: boolean; readonly onStop: () => void } | undefined;
   /** Provider instances and their models, for the shared chat picker. */
   providers: ReadonlyArray<ServerProvider>;
@@ -402,12 +402,11 @@ export function TeamSessionPane({
                         <Button
                           size="xs"
                           variant="destructive"
-                          disabled={running.stopping}
                           aria-label={gt("Stop {name}", { name: agent.name })}
                           onClick={running.onStop}
                         >
                           <SquareIcon className="size-3 fill-current" />
-                          {running.stopping ? <T>Stopping…</T> : <T>Stop</T>}
+                          {running.stopping ? <T>Force stop</T> : <T>Stop</T>}
                         </Button>
                       )}
                       <Button size="xs" variant="outline" onClick={onBack}>
