@@ -91,6 +91,7 @@ pub struct SearchInput {
 /// The per-workspace indexes, keyed by normalized root, like `WorkspaceSearchIndexMap`.
 pub struct Indexes {
     slots: Mutex<HashMap<String, Arc<Slot>>>,
+    idle_ttl: Duration,
 }
 
 struct Slot {
@@ -102,6 +103,7 @@ impl Default for Indexes {
     fn default() -> Self {
         Indexes {
             slots: Mutex::new(HashMap::new()),
+            idle_ttl: IDLE_TTL,
         }
     }
 }
@@ -132,6 +134,7 @@ impl Indexes {
                         Arc::downgrade(self),
                         cwd.to_string(),
                         slot.clone(),
+                        self.idle_ttl,
                     ));
                 }
                 index
@@ -155,15 +158,15 @@ impl Indexes {
     }
 }
 
-async fn release_when_idle(indexes: Weak<Indexes>, cwd: String, slot: Arc<Slot>) {
+async fn release_when_idle(indexes: Weak<Indexes>, cwd: String, slot: Arc<Slot>, ttl: Duration) {
     loop {
         let Some(last) = slot.last_searched.lock().ok().map(|last| *last) else {
             return;
         };
-        if Instant::now() >= last + IDLE_TTL {
+        if Instant::now() >= last + ttl {
             break;
         }
-        tokio::time::sleep_until(last + IDLE_TTL).await;
+        tokio::time::sleep_until(last + ttl).await;
     }
     if let Some(indexes) = indexes.upgrade() {
         indexes.remove(&cwd, &slot);
@@ -1668,5 +1671,31 @@ mod tests {
         assert_eq!(found, [("src/components".to_string(), Kind::Directory)]);
         let found = search("", None, true).await;
         assert_eq!(found, [("src/logo.png".to_string(), Kind::File)]);
+    }
+
+    #[tokio::test]
+    async fn releases_an_idle_index() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("a.txt"), "x").expect("write");
+        let indexes = Arc::new(Indexes {
+            slots: Mutex::new(HashMap::new()),
+            idle_ttl: Duration::from_millis(300),
+        });
+        let input = SearchInput {
+            cwd: dir.path().to_string_lossy().into_owned(),
+            query: "a".to_string(),
+            limit: 5,
+            kind: None,
+            image_only: false,
+        };
+        let held = |indexes: &Indexes| indexes.slots.lock().map(|slots| slots.len()).unwrap_or(0);
+        search(&indexes, "git", "", &input).await.expect("answered");
+        assert_eq!(held(&indexes), 1);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        search(&indexes, "git", "", &input).await.expect("answered");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(held(&indexes), 1, "a search restarts the idle timer");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(held(&indexes), 0);
     }
 }
