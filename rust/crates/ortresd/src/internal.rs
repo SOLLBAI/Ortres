@@ -26,6 +26,9 @@ const REFRESH_BRANCH_STATUS: &str = "internal.vcs.refreshBranchStatus";
 const STREAM_BRANCH_CHANGES: &str = "internal.vcs.streamBranchChanges";
 const READ_LOCAL_STATUS: &str = "internal.vcs.readLocalStatus";
 const READ_REMOTE_DETAILS: &str = "internal.vcs.readRemoteDetails";
+const READ_REMOTE_STATUS: &str = "internal.vcs.readRemoteStatus";
+const NODE_REQUESTS: &str = "internal.vcs.nodeRequests";
+const ANSWER: &str = "internal.vcs.answer";
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
 
 pub fn url(address: SocketAddr) -> String {
@@ -103,6 +106,9 @@ fn router(vcs: Arc<VcsState>) -> Router {
     let refresh_vcs = vcs.clone();
     let local_vcs = vcs.clone();
     let remote_vcs = vcs.clone();
+    let remote_status_vcs = vcs.clone();
+    let node = vcs.node().clone();
+    let answers = vcs.node().clone();
     Router::new()
         .stream(STREAM_BRANCH_STATUS, move |payload, _| {
             match cwd(&payload) {
@@ -128,6 +134,29 @@ fn router(vcs: Arc<VcsState>) -> Router {
         .unary(READ_REMOTE_DETAILS, move |payload, _| {
             let vcs = remote_vcs.clone();
             async move { crate::vcs_status::read_remote(&vcs, &payload).await }.boxed()
+        })
+        .unary(READ_REMOTE_STATUS, move |payload, _| {
+            let vcs = remote_status_vcs.clone();
+            async move {
+                let cwd = cwd(&payload)?;
+                crate::vcs_status::remote_status(&vcs, &cwd)
+                    .await
+                    .ok_or_else(crate::methods::hand_back)
+            }
+            .boxed()
+        })
+        .stream(NODE_REQUESTS, move |_, _| node.subscribe())
+        .unary(ANSWER, move |payload, _| {
+            let id = payload.get("id").and_then(Value::as_u64);
+            let exit = payload.get("exit").and_then(ortres_protocol::Exit::decode);
+            let answered = match (id, exit) {
+                (Some(id), Some(exit)) => {
+                    answers.answer(id, exit);
+                    Ok(Value::Null)
+                }
+                _ => Err(Failure::Die(json!("Expected an id and an exit"))),
+            };
+            future::ready(answered).boxed()
         })
         .unary(PING, |_, _| async { Ok(json!("pong")) }.boxed())
         .stream(TICKS, |payload, _| {
@@ -292,6 +321,113 @@ mod tests {
                 .await,
             deferred
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn asks_node_for_the_pull_request_of_remote_status() -> Result<(), String> {
+        let vcs = Arc::new(VcsState::default());
+        vcs.set_git(Some("git".into()));
+        let url = listen_with(vcs.clone()).await.map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy())
+            .map_err(|e| e.to_string())?;
+        let deferred = Err(CallError::Die(json!({ "_tag": "OrtresdDefer" })));
+        // Outside a repository there is no pull request to ask Node about.
+        let outside = json!({ "cwd": root });
+        assert_eq!(
+            client.call(READ_REMOTE_STATUS, outside).await,
+            Ok(Value::Null)
+        );
+        let repo = std::path::Path::new(&root).join("repo");
+        std::fs::create_dir(&repo).map_err(|e| e.to_string())?;
+        for args in [
+            &["init", "-q"][..],
+            &["commit", "-q", "--allow-empty", "-m", "one"],
+        ] {
+            let output = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "init.defaultBranch=main",
+                ])
+                .args(args)
+                .current_dir(&repo)
+                .output()
+                .map_err(|e| e.to_string())?;
+            assert!(output.status.success());
+        }
+        let cwd = repo.to_string_lossy().into_owned();
+        let read = json!({ "cwd": cwd });
+        // No Node subscribed: hand back at once.
+        assert_eq!(
+            client.call(READ_REMOTE_STATUS, read.clone()).await,
+            deferred
+        );
+
+        let node = connect(&url, Some("secret")).await?;
+        let mut requests = node.subscribe(NODE_REQUESTS, Value::Null);
+        // The subscription is in place once a call reaches it.
+        let answered = json!({
+            "hasUpstream": false, "aheadCount": 0, "behindCount": 0,
+            "aheadOfDefaultCount": 0, "pr": null,
+        });
+        let fake_node = async {
+            let Some(Ok(request)) = requests.next().await else {
+                return Err("no request".to_string());
+            };
+            assert_eq!(request.get("tag"), Some(&json!("pullRequestStatus")));
+            let payload = request.get("payload").cloned().unwrap_or_default();
+            assert_eq!(payload.get("cwd"), Some(&json!(cwd)));
+            assert_eq!(payload.pointer("/details/isRepo"), Some(&Value::Bool(true)));
+            let id = request.get("id").cloned().unwrap_or_default();
+            let exit = json!({ "_tag": "Success", "value": answered });
+            node.call(ANSWER, json!({ "id": id, "exit": exit }))
+                .await
+                .map_err(|e| format!("{e:?}"))?;
+            // Node failing a callback hands the read back.
+            let Some(Ok(request)) = requests.next().await else {
+                return Err("no second request".to_string());
+            };
+            let id = request.get("id").cloned().unwrap_or_default();
+            let exit = json!({ "_tag": "Failure", "cause": [{ "_tag": "Die", "defect": "x" }] });
+            node.call(ANSWER, json!({ "id": id, "exit": exit }))
+                .await
+                .map_err(|e| format!("{e:?}"))?;
+            Ok(requests)
+        };
+        let reads = async {
+            // Retry until the subscription registered.
+            let first = loop {
+                match client.call(READ_REMOTE_STATUS, read.clone()).await {
+                    answer if answer == deferred => tokio::task::yield_now().await,
+                    answer => break answer,
+                }
+            };
+            (first, client.call(READ_REMOTE_STATUS, read.clone()).await)
+        };
+        let (requests, (first, second)) = tokio::join!(fake_node, reads);
+        assert_eq!(first, Ok(answered.clone()));
+        assert_eq!(second, deferred);
+        assert_eq!(
+            node.call(ANSWER, json!({ "id": 1 })).await,
+            Err(CallError::Die(json!("Expected an id and an exit")))
+        );
+
+        // Once Node's subscription goes, reads hand back again.
+        drop(requests?);
+        let mut handed_back = false;
+        for _ in 0..1000 {
+            if client.call(READ_REMOTE_STATUS, read.clone()).await == deferred {
+                handed_back = true;
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(handed_back);
         Ok(())
     }
 

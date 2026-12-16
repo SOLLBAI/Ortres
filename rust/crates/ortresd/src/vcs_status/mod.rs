@@ -8,7 +8,8 @@ pub mod remote;
 
 use crate::vcs_branch::VcsState;
 use ortres_protocol::Failure;
-use serde_json::Value;
+use serde_json::{Value, json};
+use std::time::Duration;
 
 /// `internal.vcs.readLocalStatus`: a fresh `VcsStatusLocalResult` for a cwd Node
 /// already resolved, or a hand-back when Node must read it itself.
@@ -46,4 +47,30 @@ pub async fn read_remote(state: &VcsState, payload: &Value) -> Result<Value, Fai
     remote::read_remote_details(caches, &git, cwd, include_ahead_of_default, &head)
         .await
         .ok_or_else(crate::methods::hand_back)
+}
+
+/// The Node callback that adds `pr` to remote details: `{cwd, details}` to
+/// `VcsStatusRemoteResult | null` (apps/server/src/ortresd/OrtresdNodeRequests.ts).
+pub const PULL_REQUEST_STATUS: &str = "pullRequestStatus";
+/// Node's forge lookups have their own timeouts; this only bounds a stalled Node.
+const PULL_REQUEST_STATUS_TIMEOUT: Duration = Duration::from_secs(35);
+
+/// Node's `GitManager.remoteStatus(cwd, { refreshUpstream: false })`: the remote
+/// details read here, then Node's pull request lookup and the adjustment for a
+/// merged one, which keep using Node's caches. `None` when either side cannot
+/// answer, for the caller to hand back.
+pub async fn remote_status(state: &VcsState, cwd: &str) -> Option<Value> {
+    let git = state.git()?;
+    let caches = state.status_caches();
+    let details =
+        remote::read_remote_details(caches, &git, cwd, true, &remote::Head::default()).await?;
+    if details.get("isRepo") != Some(&Value::Bool(true)) {
+        return Some(Value::Null);
+    }
+    let payload = json!({ "cwd": cwd, "details": details });
+    state
+        .node()
+        .call(PULL_REQUEST_STATUS, payload, PULL_REQUEST_STATUS_TIMEOUT)
+        .await
+        .ok()
 }

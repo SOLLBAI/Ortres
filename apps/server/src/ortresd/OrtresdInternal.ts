@@ -10,10 +10,15 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
-import { VcsBranchStatus, VcsStatusInput, VcsStatusLocalResult } from "@ortres/contracts";
+import {
+  VcsBranchStatus,
+  VcsStatusInput,
+  VcsStatusLocalResult,
+  VcsStatusRemoteResult,
+} from "@ortres/contracts";
 
 /** `GitRemoteStatusDetails` (apps/server/src/vcs/GitVcsDriver.ts), in its key order. */
-const GitRemoteStatusDetails = Schema.Struct({
+export const GitRemoteStatusDetails = Schema.Struct({
   isRepo: Schema.Boolean,
   hasPrimaryRemote: Schema.Boolean,
   defaultBranch: Schema.NullOr(Schema.String),
@@ -25,6 +30,23 @@ const GitRemoteStatusDetails = Schema.Struct({
   behindCount: Schema.Number,
   aheadOfDefaultCount: Schema.Number,
 });
+
+/** A call ortresd makes into this server (rust/crates/ortresd/src/node_calls.rs). */
+export const NodeRequest = Schema.Struct({
+  id: Schema.Number,
+  tag: Schema.String,
+  payload: Schema.Unknown,
+});
+export type NodeRequest = typeof NodeRequest.Type;
+
+/** How a `NodeRequest` ended, encoded as ortresd reads an RPC `Exit`. */
+export const NodeAnswerExit = Schema.Union([
+  Schema.TaggedStruct("Success", { value: Schema.Unknown }),
+  Schema.TaggedStruct("Failure", {
+    cause: Schema.Array(Schema.TaggedStruct("Die", { defect: Schema.String })),
+  }),
+]);
+export type NodeAnswerExit = typeof NodeAnswerExit.Type;
 
 /**
  * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
@@ -63,6 +85,16 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
       upstreamRemoteName: Schema.optionalKey(Schema.String),
     },
     success: GitRemoteStatusDetails,
+  }),
+  Rpc.make("internal.vcs.readRemoteStatus", {
+    // Remote details read by ortresd, completed by this server's `pullRequestStatus`.
+    payload: { cwd: Schema.String },
+    success: Schema.NullOr(VcsStatusRemoteResult),
+  }),
+  Rpc.make("internal.vcs.nodeRequests", { success: NodeRequest, stream: true }),
+  Rpc.make("internal.vcs.answer", {
+    payload: { id: Schema.Number, exit: NodeAnswerExit },
+    success: Schema.Null,
   }),
 ) {}
 
