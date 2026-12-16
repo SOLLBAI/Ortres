@@ -1,5 +1,6 @@
 import { WS_METHODS, type EnvironmentId } from "@ortres/contracts";
-import { Atom } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import {
   createAtomCommandScheduler,
@@ -25,14 +26,22 @@ export function createSourceControlEnvironmentAtoms<R, E>(
   } = {},
 ) {
   const commandScheduler = createAtomCommandScheduler();
+  const discovery = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:source-control-discovery",
+    tag: WS_METHODS.serverDiscoverSourceControl,
+    // Discovery runs every hosting CLI, so it re-reads on mount only once this old; sign-in and
+    // sign-out refresh it explicitly below instead of waiting for a Settings visit.
+    staleTimeMs: 10_000,
+    ...(options.discoveryRefreshTrigger === undefined
+      ? {}
+      : { refreshTrigger: options.discoveryRefreshTrigger }),
+  });
+  // Every mounted reader (rail button, settings, palette) shares this atom, so one refresh
+  // after the credential changes reaches them all without a remount.
+  const refreshDiscovery = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
+    Effect.sync(() => registry.refresh(discovery({ environmentId, input: {} })));
   return {
-    discovery: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:source-control-discovery",
-      tag: WS_METHODS.serverDiscoverSourceControl,
-      ...(options.discoveryRefreshTrigger === undefined
-        ? {}
-        : { refreshTrigger: options.discoveryRefreshTrigger }),
-    }),
+    discovery,
     appAccess: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:app-access",
       tag: WS_METHODS.sourceControlAppAccess,
@@ -97,6 +106,7 @@ export function createSourceControlEnvironmentAtoms<R, E>(
     waitForSignIn: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:source-control:sign-in-wait",
       tag: WS_METHODS.sourceControlSignInWait,
+      onSuccess: ({ environmentId }, registry) => refreshDiscovery(registry, environmentId),
     }),
     cancelSignIn: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:source-control:sign-in-cancel",
@@ -105,6 +115,7 @@ export function createSourceControlEnvironmentAtoms<R, E>(
     signOut: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:source-control:sign-out",
       tag: WS_METHODS.sourceControlSignOut,
+      onSuccess: ({ environmentId }, registry) => refreshDiscovery(registry, environmentId),
     }),
     projectClones: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:source-control:project-clones",
