@@ -24,6 +24,7 @@ const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
 const LIST_REFS: &str = "vcs.listRefs";
 const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
 const GET_DIFF_FILE_CONTENTS: &str = "review.getDiffFileContents";
+const TASKS_GET_DETAIL: &str = "tasks.getDetail";
 const LIST_WEBHOOK_DELIVERIES: &str = "scheduledTasks.listWebhookDeliveries";
 const GET_WEBHOOK_DELIVERY: &str = "scheduledTasks.getWebhookDelivery";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
@@ -63,6 +64,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(is_valid_thread_ids)
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
+                    Some(TASKS_GET_DETAIL) => payload.is_some_and(is_valid_task_detail),
                     Some(LIST_WEBHOOK_DELIVERIES) => {
                         payload.is_some_and(crate::webhook_deliveries::is_valid_list)
                     }
@@ -236,6 +238,14 @@ fn is_valid_get_turn_item(payload: &Value) -> bool {
     id("threadId") && id("itemId") && payload.get("revision").is_none_or(Value::is_string)
 }
 
+/// `TaskDetailInput`: one `TaskId`.
+fn is_valid_task_detail(payload: &Value) -> bool {
+    payload
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty() && is_untrimmed(id))
+}
+
 /// `OrchestrationV2GetWorkflowScriptInput`: a `ThreadId` and a trimmed `scriptPath`.
 fn is_valid_workflow_script(payload: &Value) -> bool {
     let trimmed = |key: &str| {
@@ -311,6 +321,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | LIST_REFS
             | REVIEW_BRANCH_COMMITS
             | GET_DIFF_FILE_CONTENTS
+            | TASKS_GET_DETAIL
             | LIST_WEBHOOK_DELIVERIES
             | GET_WEBHOOK_DELIVERY
     )
@@ -404,6 +415,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
     let turn_item_db = db.clone();
+    let task_scopes = scopes.clone();
+    let task_db = db.clone();
     let webhook_scopes = scopes.clone();
     let webhook_db = db.clone();
     let delivery_scopes = scopes.clone();
@@ -643,6 +656,17 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     Ok(None) => Err(hand_back()),
                     Err(join) => Err(Failure::Die(json!(join.to_string()))),
                 }
+            }
+            .boxed()
+        })
+        .unary(TASKS_GET_DETAIL, move |payload, _| {
+            let scopes = task_scopes.clone();
+            let db = task_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let id = payload["id"].as_str().unwrap_or_default().to_string();
+                read_db(move || db.read(|connection| crate::task_detail::answer(connection, &id)))
+                    .await
             }
             .boxed()
         })
