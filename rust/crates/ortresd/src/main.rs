@@ -18,6 +18,7 @@ mod sidecar;
 mod socket;
 mod thread_titles;
 mod turn_item;
+mod workspace;
 
 use anyhow::{Context, bail};
 use axum::Router;

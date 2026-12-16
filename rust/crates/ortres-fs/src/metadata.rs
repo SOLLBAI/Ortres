@@ -222,7 +222,7 @@ pub(crate) fn strip_verbatim(path: &str) -> String {
 }
 
 /// `isWithinRoot`: Node's `path.relative` compares Windows paths case-insensitively.
-pub(crate) fn is_within_root(candidate: &str, root: &str) -> bool {
+pub fn is_within_root(candidate: &str, root: &str) -> bool {
     let fold = |value: &str| {
         let trimmed = value.trim_end_matches(is_sep);
         let value = if trimmed.is_empty() { value } else { trimmed };
