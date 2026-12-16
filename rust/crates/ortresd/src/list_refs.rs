@@ -199,7 +199,7 @@ pub(crate) fn parent_if_dot_git(git_common_dir: &str) -> String {
 }
 
 /// `path.relative(a, b) === ""`: Windows compares case-insensitively.
-fn same_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.to_lowercase() == b.to_lowercase()
     } else {

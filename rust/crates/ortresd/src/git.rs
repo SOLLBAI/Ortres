@@ -132,7 +132,11 @@ pub async fn capture(
         let mut stderr = stderr.take(limit);
         let (read_out, read_err) =
             tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err),);
-        if read_out.is_err() || read_err.is_err() || out.len() > max_output {
+        if read_out.is_err()
+            || read_err.is_err()
+            || out.len() > max_output
+            || err.len() > max_output
+        {
             return None;
         }
         let status = child.wait().await.ok()?;

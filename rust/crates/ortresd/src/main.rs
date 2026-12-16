@@ -5,6 +5,7 @@
 //! Usage: ortresd [--node <exe>] [--node-entry <file>] [Node server args...]
 
 mod db;
+mod diff_contents;
 mod git;
 mod inference;
 mod iso;
