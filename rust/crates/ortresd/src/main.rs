@@ -10,6 +10,7 @@ mod file_search;
 mod git;
 mod ignore_patterns;
 mod inference;
+mod internal;
 mod iso;
 mod linked_threads;
 mod list_entries;
@@ -78,8 +79,19 @@ async fn run(args: Args) -> anyhow::Result<()> {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     );
-    let mut sidecar =
-        sidecar::start(&args.node, &args.entry, &args.rest, internal_port, &secret).await?;
+    let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
+    let ortresd_url = internal::url(ortresd_listener.local_addr()?);
+    let mut servers = tokio::task::JoinSet::new();
+    servers.spawn(internal::serve(ortresd_listener, secret.clone()));
+    let mut sidecar = sidecar::start(
+        &args.node,
+        &args.entry,
+        &args.rest,
+        internal_port,
+        &secret,
+        &ortresd_url,
+    )
+    .await?;
     let listen = sidecar.listen.clone();
     if listen.mtls {
         bail!("ortresd cannot serve local mTLS yet; run the Node server directly");
@@ -114,7 +126,6 @@ async fn run(args: Args) -> anyhow::Result<()> {
         .with_state(state)
         .into_make_service_with_connect_info::<proxy::Peer>();
 
-    let mut servers = tokio::task::JoinSet::new();
     for listener in bind(listen.host.as_deref(), listen.port).await? {
         let listener = Filtered {
             inner: listener,

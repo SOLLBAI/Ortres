@@ -371,7 +371,7 @@ pub fn may_hand_back(tag: &str) -> bool {
     )
 }
 
-fn hand_back() -> Failure {
+pub fn hand_back() -> Failure {
     Failure::Die(json!({ "_tag": DEFER_TAG }))
 }
 

@@ -73,12 +73,14 @@ pub async fn start(
     args: &[String],
     internal_port: u16,
     secret: &str,
+    ortresd_url: &str,
 ) -> anyhow::Result<Sidecar> {
     let mut child = Command::new(node)
         .arg(entry)
         .args(args)
         .env("ORTRES_SIDECAR_PORT", internal_port.to_string())
         .env("ORTRES_SIDECAR_SECRET", secret)
+        .env(crate::internal::URL_ENV, ortresd_url)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
