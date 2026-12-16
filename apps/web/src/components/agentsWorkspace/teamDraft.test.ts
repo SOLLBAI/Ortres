@@ -290,6 +290,34 @@ describe("members added to an existing team", () => {
     expect(new Set(added.map((agent) => agent.parentId))).toEqual(new Set([manager.id]));
   });
 
+  it("wraps into the next column once the manager's column holds four members (#958)", () => {
+    const manager = { ...createAgent({ name: "Lead" }), x: 80, y: 60, groupId: "team" };
+    const existing = [60, 230, 400, 570].map((y, index) => ({
+      ...createAgent({ name: `Member ${index}` }),
+      x: 380,
+      y,
+      groupId: "team",
+      parentId: manager.id,
+    }));
+    const added = buildMembersForTeam(
+      [1, 2].map((index) => ({
+        key: `new-${index}`,
+        kind: "harness" as const,
+        name: `New ${index}`,
+        providerInstanceId: "kilo",
+        providerLabel: "Kilo Code",
+        model: "model",
+        color: "#000000",
+      })),
+      [manager, ...existing],
+      manager.id,
+    );
+    expect(added.map((agent) => [agent.x, agent.y])).toEqual([
+      [680, 60],
+      [680, 230],
+    ]);
+  });
+
   it("start next to a manager that has no members yet, never at the canvas origin", () => {
     const manager = { ...createAgent({ name: "Lead" }), x: 80, y: 500, groupId: "team" };
     const added = buildMembersForTeam(
