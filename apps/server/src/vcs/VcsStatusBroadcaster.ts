@@ -1340,15 +1340,51 @@ export const make = Effect.gen(function* () {
 export const layer = Layer.effect(VcsStatusBroadcaster, make);
 
 /**
- * Behind ortresd, which is to own git status: each method moves there in turn.
- * Until one does, it runs here, so this layer behaves like `layer`.
+ * Behind ortresd, which owns branch status: this server's branch reads go there,
+ * so the HEAD watches clients start in ortresd also feed WorktreeBranchSync.
+ * Detailed status still runs here; each method moves to ortresd in turn.
  */
 export const layerOrtresdProxy = Layer.effect(
   VcsStatusBroadcaster,
   Effect.gen(function* () {
-    yield* OrtresdInternal.OrtresdInternal;
+    const ortresd = yield* OrtresdInternal.OrtresdInternal;
     const local = yield* make;
-    return VcsStatusBroadcaster.of({ ...local });
+    // ortresd defers what it cannot answer exactly like this server, and only before its first value.
+    const noteFallBack = (input: VcsStatusInput, cause: Cause.Cause<unknown>) =>
+      OrtresdInternal.isDeferral(cause)
+        ? Effect.void
+        : Effect.logWarning("ortresd could not read the branch", {
+            cwdLength: input.cwd.length,
+            ...remoteRefreshFailureDiagnostics(cause),
+          });
+    return VcsStatusBroadcaster.of({
+      ...local,
+      streamBranchStatus: (input) =>
+        ortresd["internal.vcs.streamBranchStatus"](input).pipe(
+          Stream.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Stream.failCause(cause).pipe(Stream.orDie)
+              : Stream.unwrap(
+                  noteFallBack(input, cause).pipe(Effect.as(local.streamBranchStatus(input))),
+                ),
+          ),
+        ),
+      refreshBranchStatus: Effect.fn("VcsStatusBroadcaster.refreshBranchStatus")(function* (input) {
+        const exit = yield* Effect.exit(ortresd["internal.vcs.refreshBranchStatus"](input));
+        if (Exit.isSuccess(exit)) return exit.value;
+        if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
+        yield* noteFallBack(input, exit.cause);
+        return yield* local.refreshBranchStatus(input);
+      }),
+      // Detailed status still publishes branches here; WorktreeBranchSync takes repeats.
+      streamBranchChanges: Stream.merge(
+        local.streamBranchChanges,
+        ortresd["internal.vcs.streamBranchChanges"]().pipe(
+          Stream.retry(Schedule.spaced(Duration.seconds(1))),
+          Stream.orDie,
+        ),
+      ),
+    });
   }),
 );
 
