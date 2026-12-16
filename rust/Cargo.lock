@@ -1566,6 +1566,10 @@ version = "0.1.0"
 [[package]]
 name = "ortres-store"
 version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde_json",
+]
 
 [[package]]
 name = "ortres-typegen"
