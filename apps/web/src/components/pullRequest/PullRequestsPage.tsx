@@ -35,8 +35,10 @@ import {
   mergePullRequestDiffStats,
   pullRequestDiffStatKey,
   pullRequestEntryKey,
+  appendPullRequestListPage,
   pullRequestListAnsweredEmpty,
   pullRequestListAwaitingAnswer,
+  pullRequestListCarryScope,
   rankPullRequestMatches,
   pullRequestStatsRefreshBatches,
   pullRequestStatsRequestBatches,
@@ -52,7 +54,6 @@ import {
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
   settlePullRequestOverrides,
-  comparePullRequestsByRecency,
   largestPullRequestReadCount,
   repositoryAccessRequired,
   sameMergedPullRequestList,
@@ -406,6 +407,11 @@ export function PullRequestsPage() {
     .map(([environmentId, revision]) => `${environmentId}:${revision}`)
     .join("|");
   const scopeKey = `${environmentKey}:${assignmentKey}:${search.state}:${search.involvement}:${scopedProjectId ?? ""}:${search.host ?? ""}:${search.draft ?? ""}:${search.review ?? ""}:${search.checks ?? ""}:${search.author ?? ""}:${search.labels?.join("\u0000") ?? ""}`;
+  const carryScopeKey = pullRequestListCarryScope({
+    environmentKey,
+    projectId: scopedProjectId,
+    host: search.host,
+  });
   const filterKey = `${scopeKey}:${sentQuery}`;
   const statsScope: PullRequestStatsScope = { key: filterKey, policy: statsPolicy };
   const [page, setPage] = useState<{
@@ -547,6 +553,11 @@ export function PullRequestsPage() {
   const [loaded, setLoaded] = useState<{
     environmentKey: string;
     scope: string;
+    /**
+     * The repository the rows answer for. A filter change may keep showing the previous rows while
+     * the new read travels, but a different project or host is a different list.
+     */
+    carryScope: string;
     query: string;
     /** The answer this was built from, so a re-render with the same answer leaves it alone. */
     source: MergedPullRequestList | null;
@@ -613,6 +624,7 @@ export function PullRequestsPage() {
           : {
               environmentKey,
               scope: scopeKey,
+              carryScope: carryScopeKey,
               query: "",
               source: null,
               data: restored,
@@ -656,6 +668,7 @@ export function PullRequestsPage() {
     setLoaded({
       environmentKey,
       scope: scopeKey,
+      carryScope: carryScopeKey,
       query: sentQuery,
       source: settledList,
       data: { ...settledList, entries: loadedEntries },
@@ -666,6 +679,9 @@ export function PullRequestsPage() {
     if (loaded === null || loaded.environmentKey !== environmentKey || loaded.scope === scopeKey) {
       return null;
     }
+    // A different project, host or server is a different list; reusing its rows is the stale
+    // partial list the view used to show after switching conversations.
+    if (loaded.carryScope !== carryScopeKey) return null;
     const entries = narrowPullRequestsToFilters(loaded.data.entries, {
       state: search.state,
       projectId: scopedProjectId,
@@ -736,17 +752,14 @@ export function PullRequestsPage() {
         entries: rankPullRequestMatches(stableList.visible, sentParsed.text),
       });
     } else if (sentCursors !== null) {
-      const held = new Set(ordered.entries.map(pullRequestEntryKey));
-      const arrived = stableList.visible.filter((entry) => !held.has(pullRequestEntryKey(entry)));
-      const appended = rankPullRequestMatches(
-        arrived.toSorted(comparePullRequestsByRecency),
-        sentParsed.text,
-      );
       setOrdered({
         key: filterKey,
         source: coalescedAnswered,
         revision: stableList.revision,
-        entries: [...ordered.entries, ...appended],
+        entries: rankPullRequestMatches(
+          appendPullRequestListPage(ordered.entries, stableList.visible),
+          sentParsed.text,
+        ),
       });
     } else {
       setOrdered({
@@ -1543,6 +1556,16 @@ export function PullRequestsPage() {
               <T>Narrow your search to find more pull requests.</T>
             </span>
           )}
+        </div>
+      ) : null}
+      {listData !== null &&
+      !listData.truncated &&
+      !showingCarried &&
+      entries.length >= PAGE_SIZE ? (
+        <div className="flex justify-center py-3 text-xs text-muted-foreground">
+          <span>
+            <T>All pull requests loaded</T>
+          </span>
         </div>
       ) : null}
     </>

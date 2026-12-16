@@ -359,6 +359,35 @@ export function pullRequestEntryKey(entry: ScopedEntry): string {
   return `${scope}${entry.host}:${entry.repository}#${entry.number}`;
 }
 
+/**
+ * Which list a held page answers for. Filter changes keep this key, so the rows already shown can
+ * paint while the new read travels; another project, host or server is a different list and its
+ * rows must never stand in for these.
+ */
+export function pullRequestListCarryScope(scope: {
+  readonly environmentKey: string;
+  readonly projectId: string | undefined;
+  readonly host: string | undefined;
+}): string {
+  return JSON.stringify([
+    scope.environmentKey,
+    scope.projectId ?? null,
+    scope.host?.toLowerCase() ?? null,
+  ]);
+}
+
+/** A continuation page can repeat rows already shown; keep what is held and append the rest. */
+export function appendPullRequestListPage<Entry extends ScopedEntry>(
+  held: ReadonlyArray<Entry>,
+  page: ReadonlyArray<Entry>,
+): ReadonlyArray<Entry> {
+  if (page.length === 0) return held;
+  const seen = new Set(held.map((entry) => pullRequestEntryKey(entry)));
+  const arrived = page.filter((entry) => !seen.has(pullRequestEntryKey(entry)));
+  if (arrived.length === 0) return held;
+  return [...held, ...arrived.toSorted(comparePullRequestsByRecency)];
+}
+
 export interface PullRequestStatsTarget {
   readonly environmentId: EnvironmentId;
   readonly input: {
