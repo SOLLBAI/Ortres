@@ -3546,6 +3546,7 @@
   "d08b49614893b6ec": "Zurück zu den Agenten",
   "0560983c4aa7b8ac": "{count, plural, one {{count} Mitglied} other {{count} Mitglieder}} • folgt einem Workflow",
   "0ef2e1d1bbea3a9d": "{count, plural, one {{count} Mitglied} other {{count} Mitglieder}}",
+  "845548a17a391095": "Show failed members",
   "d7a9431a011cdd51": "Teammitglieder",
   "d54cd153f6e13f09": "Weitere Aktionen",
   "c0559d32d12aa018": "Das Löschfenster ist abgelaufen",
@@ -3948,6 +3949,7 @@
   "7d52036bb0b1d0d3": "Spezialagent",
   "52fb4595b8e8e3c6": "{count} Mitglieder",
   "0031b0757899c9de": "Mitglieder",
+  "ed87fe9ec7790e87": "{count, plural, one {{count} failed member} other {{count} failed members}}",
   "f874fc72e70f3229": "Keine aktive Aufgabe",
   "bb032c4f73d1b305": "abgeschlossen",
   "6e1cf7870eb5af9c": "Angehalten",
@@ -3959,6 +3961,8 @@
   "f15ca1e0edf624e9": "Braucht deine Entscheidung",
   "ce4c0cd9b148f900": "Details und Einstellungen",
   "76dc0a33820e4b20": "Agent hinzufügen",
+  "3a30298143a4edee": "Show all members",
+  "6e8f588c7337c267": "No failed members.",
   "c056a98308813c88": "Aktuelle Aufgabe",
   "51f5a1cdb8df297e": "Delegation",
   "b134f0b607456aad": "Letzte Aktivität",
@@ -4171,7 +4175,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"],
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ],
       "i": 2,
       "t": "span"
     }
@@ -4183,7 +4190,10 @@
       "v": "v"
     },
     {
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"],
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ],
       "i": 2,
       "t": "span"
     }

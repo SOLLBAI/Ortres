@@ -68,26 +68,22 @@ export function StatusPill({
   status,
   failedCount = 0,
   className,
+  onClick,
+  ariaLabel,
 }: {
   status: AgentStatus;
   /** Teams only: how many members failed, shown with the attention status. */
   failedCount?: number;
   className?: string;
+  /** When given, the pill is a button (e.g. the team chip taking you to its failed members). */
+  onClick?: () => void;
+  ariaLabel?: string;
 }) {
   const messages = useMessages();
   const gt = useGT();
   const tone = AGENT_STATUS_TONES[status];
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-3xs font-medium",
-        className,
-      )}
-      style={{
-        color: tone,
-        backgroundColor: `color-mix(in srgb, ${tone} 14%, transparent)`,
-      }}
-    >
+  const content = (
+    <>
       <span className="size-1.5 rounded-full" style={{ backgroundColor: tone }} />
       {messages(AGENT_STATUS_LABELS[status])}
       {status === "attention" && failedCount > 0 ? (
@@ -100,7 +96,32 @@ export function StatusPill({
           </span>
         </>
       ) : null}
+    </>
+  );
+  const pillClassName = cn(
+    "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-3xs font-medium",
+    onClick !== undefined &&
+      "cursor-pointer transition-shadow hover:shadow-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-hidden",
+    className,
+  );
+  const pillStyle = {
+    color: tone,
+    backgroundColor: `color-mix(in srgb, ${tone} 14%, transparent)`,
+  };
+  return onClick === undefined ? (
+    <span className={pillClassName} style={pillStyle}>
+      {content}
     </span>
+  ) : (
+    <button
+      type="button"
+      className={pillClassName}
+      style={pillStyle}
+      onClick={onClick}
+      aria-label={ariaLabel}
+    >
+      {content}
+    </button>
   );
 }
 

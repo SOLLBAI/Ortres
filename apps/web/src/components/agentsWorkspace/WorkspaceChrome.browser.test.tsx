@@ -1,5 +1,5 @@
-import { expect, it } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -12,6 +12,28 @@ it("shows a separator between the attention label and the failed count (#866)", 
   // The sidebar and Team Overview render the pill without a count: label only, no separator.
   await using withoutCount = await render(<StatusPill status="attention" />);
   expect(withoutCount.container.textContent).toBe("Needs attention");
+});
+
+it("is a button when given onClick so the team chip can take you to the failed members (#956)", async () => {
+  const onClick = vi.fn();
+  await using screen = await render(
+    <StatusPill
+      status="attention"
+      failedCount={3}
+      onClick={onClick}
+      ariaLabel="Show failed members"
+    />,
+  );
+
+  const button = screen.getByRole("button", { name: "Show failed members" });
+  expect(button.element().textContent).toBe("Needs attention · 3 failed");
+  await userEvent.click(button);
+  expect(onClick).toHaveBeenCalledTimes(1);
+});
+
+it("stays a plain label without onClick", async () => {
+  await using screen = await render(<StatusPill status="attention" failedCount={3} />);
+  expect(screen.getByRole("button").query()).toBeNull();
 });
 
 it("shows full tab labels before badges when the tab group is squeezed", async () => {
