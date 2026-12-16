@@ -43,6 +43,8 @@ const SYMLINK_DIRECTORY_PAGE_SIZE: usize = 1_000;
 const SYMLINK_SCAN_THREADS: usize = 8;
 const GIT_TIMEOUT: Duration = Duration::from_secs(10);
 const GIT_MAX_OUTPUT: usize = 16 * 1024 * 1024;
+/// The least time between reloads of git's ignored paths while files keep changing.
+const IGNORED_RELOAD_PAUSE: Duration = Duration::from_secs(1);
 const WORKTREE_LIST_TIMEOUT: Duration = Duration::from_secs(5);
 /// `PROJECT_FAVICON_EXTENSIONS` in packages/shared/src/projectFavicon.ts.
 const IMAGE_EXTENSIONS: &[&str] = &[
@@ -168,34 +170,37 @@ async fn release_when_idle(indexes: Weak<Indexes>, cwd: String, slot: Arc<Slot>)
     }
 }
 
-/// `ProjectSearchEntriesInput` exactly as its schema would accept it unchanged.
+/// `ProjectSearchEntriesInput` as its schema decodes it. Its strings are trimmed
+/// with JavaScript's `trim`, and the codec reads a `null` optional key as absent.
 pub fn is_valid_input(payload: &Value) -> bool {
     let cwd = payload
         .get("cwd")
         .and_then(Value::as_str)
-        .is_some_and(|cwd| !cwd.is_empty() && crate::methods::is_untrimmed(cwd));
+        .is_some_and(|cwd| !js_trim(cwd).is_empty());
     let query = payload
         .get("query")
         .and_then(Value::as_str)
-        .is_some_and(|query| {
-            crate::methods::is_untrimmed(query) && query.encode_utf16().count() <= 256
-        });
+        .is_some_and(|query| js_trim(query).encode_utf16().count() <= 256);
     let limit = payload
         .get("limit")
         .and_then(Value::as_u64)
         .is_some_and(|limit| (1..=200).contains(&limit));
     let kind = payload.get("kind").is_none_or(|kind| {
-        kind.as_str()
-            .is_some_and(|kind| matches!(kind, "file" | "directory"))
+        kind.is_null()
+            || kind
+                .as_str()
+                .is_some_and(|kind| matches!(kind, "file" | "directory"))
     });
-    let image_only = payload.get("imageOnly").is_none_or(Value::is_boolean);
+    let image_only = payload
+        .get("imageOnly")
+        .is_none_or(|value| value.is_null() || value.is_boolean());
     cwd && query && limit && kind && image_only
 }
 
 pub fn parse_input(payload: &Value) -> Option<SearchInput> {
     Some(SearchInput {
-        cwd: payload.get("cwd")?.as_str()?.to_string(),
-        query: payload.get("query")?.as_str()?.to_string(),
+        cwd: js_trim(payload.get("cwd")?.as_str()?).to_string(),
+        query: js_trim(payload.get("query")?.as_str()?).to_string(),
         limit: usize::try_from(payload.get("limit")?.as_u64()?).ok()?,
         kind: match payload.get("kind").and_then(Value::as_str) {
             Some("file") => Some(Kind::File),
@@ -1116,6 +1121,9 @@ async fn reload_ignored_on_change(index: Weak<Index>) {
         if let Ok(mut slot) = current.ignored.write() {
             *slot = Arc::new(ignored);
         }
+        drop(current);
+        // Changes during the reload leave a permit, so they are picked up after this pause.
+        tokio::time::sleep(IGNORED_RELOAD_PAUSE).await;
     }
 }
 
@@ -1597,16 +1605,26 @@ mod tests {
         assert!(is_valid_input(
             &json!({ "cwd": "C:/p", "query": "a", "limit": 200, "kind": "file", "imageOnly": true })
         ));
+        assert!(is_valid_input(
+            &json!({ "cwd": " C:/p ", "query": " a\u{3000}", "limit": 1, "kind": null, "imageOnly": null })
+        ));
+        assert!(is_valid_input(
+            &json!({ "cwd": "C:/p", "query": format!(" {}", "a".repeat(256)), "limit": 1 })
+        ));
+        let parsed = parse_input(&json!({ "cwd": " C:/p", "query": "\u{feff}a ", "limit": 3 }))
+            .expect("parsed");
+        assert_eq!((parsed.cwd.as_str(), parsed.query.as_str()), ("C:/p", "a"));
         for bad in [
-            json!({ "cwd": "C:/p", "query": " a", "limit": 1 }),
+            json!({ "cwd": " ", "query": "a", "limit": 1 }),
             json!({ "cwd": "", "query": "a", "limit": 1 }),
             json!({ "cwd": "C:/p", "query": "a", "limit": 0 }),
             json!({ "cwd": "C:/p", "query": "a", "limit": 201 }),
             json!({ "cwd": "C:/p", "query": "a", "limit": 1.5 }),
-            json!({ "cwd": "C:/p", "query": "a", "limit": 1, "kind": null }),
+            json!({ "cwd": "C:/p", "query": "a", "limit": "1" }),
             json!({ "cwd": "C:/p", "query": "a", "limit": 1, "kind": "dir" }),
             json!({ "cwd": "C:/p", "query": "a", "limit": 1, "imageOnly": "yes" }),
             json!({ "cwd": "C:/p", "query": "a".repeat(257), "limit": 1 }),
+            json!({ "cwd": "C:/p", "limit": 1 }),
         ] {
             assert!(!is_valid_input(&bad), "{bad}");
         }
