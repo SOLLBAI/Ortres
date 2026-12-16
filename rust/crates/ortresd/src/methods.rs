@@ -38,7 +38,6 @@ const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
-const REFRESH_VCS_BRANCH: &str = "vcs.refreshBranch";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -82,9 +81,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         payload.is_some_and(is_valid_thread_ids)
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
-                    Some(SUBSCRIBE_VCS_BRANCH | REFRESH_VCS_BRANCH) => {
-                        payload.is_some_and(is_valid_vcs_status_input)
-                    }
+                    Some(SUBSCRIBE_VCS_BRANCH) => payload.is_some_and(is_valid_vcs_status_input),
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
@@ -389,7 +386,6 @@ pub fn may_hand_back(tag: &str) -> bool {
             | MARKETPLACE_LIST
             | AGENT_SESSIONS_SCAN
             | SUBSCRIBE_VCS_BRANCH
-            | REFRESH_VCS_BRANCH
     )
 }
 
@@ -519,8 +515,6 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let scan_settings = state.settings.clone();
     let branch_scopes = scopes.clone();
     let branch_vcs = state.vcs.clone();
-    let refresh_branch_scopes = scopes.clone();
-    let refresh_branch_vcs = state.vcs.clone();
     Router::new()
         .stream(SUBSCRIBE_VCS_BRANCH, move |payload, _| {
             if let Err(failure) = require_scope(&branch_scopes, "orchestration:read") {
@@ -528,17 +522,6 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
             crate::vcs_branch::stream_branch_status(branch_vcs.clone(), cwd)
-        })
-        .unary(REFRESH_VCS_BRANCH, move |payload, _| {
-            let scopes = refresh_branch_scopes.clone();
-            let vcs = refresh_branch_vcs.clone();
-            async move {
-                require_scope(&scopes, "orchestration:read")?;
-                let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
-                crate::vcs_branch::refresh_branch(vcs, cwd).await?;
-                Ok(Value::Null)
-            }
-            .boxed()
         })
         .unary(SEARCH_ENTRIES, move |payload, _| {
             let scopes = search_scopes.clone();
@@ -1104,7 +1087,13 @@ mod tests {
     #[test]
     fn takes_only_a_valid_vcs_status_input_for_branches() {
         let session = Session::new(Arc::new(Router::new()), Vec::new());
-        for tag in [SUBSCRIBE_VCS_BRANCH, REFRESH_VCS_BRANCH] {
+        // Node answers it: its refresh also invalidates the detailed status it still owns.
+        const REFRESH_VCS_BRANCH: &str = "vcs.refreshBranch";
+        let refresh = json!({ "_tag": "Request", "id": "1", "tag": REFRESH_VCS_BRANCH, "payload": { "cwd": "C:/r" }, "headers": [] });
+        assert!(!is_local(&refresh, &session));
+        assert!(!may_hand_back(REFRESH_VCS_BRANCH));
+        {
+            let tag = SUBSCRIBE_VCS_BRANCH;
             let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] });
             assert!(is_local(&request(json!({ "cwd": "C:/r" })), &session));
             assert!(is_local(

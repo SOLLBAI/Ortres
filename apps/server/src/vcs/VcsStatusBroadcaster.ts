@@ -1369,11 +1369,14 @@ export const layerOrtresdProxy = Layer.effect(
                 ),
           ),
         ),
+      // ortresd's refresh moves its subscribers; the local one also invalidates and republishes
+      // the detailed status this server still owns.
       refreshBranchStatus: Effect.fn("VcsStatusBroadcaster.refreshBranchStatus")(function* (input) {
         const exit = yield* Effect.exit(ortresd["internal.vcs.refreshBranchStatus"](input));
-        if (Exit.isSuccess(exit)) return exit.value;
-        if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
-        yield* noteFallBack(input, exit.cause);
+        if (Exit.isFailure(exit)) {
+          if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
+          yield* noteFallBack(input, exit.cause);
+        }
         return yield* local.refreshBranchStatus(input);
       }),
       // Detailed status still publishes branches here; WorktreeBranchSync takes repeats.
