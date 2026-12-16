@@ -3789,7 +3789,7 @@
   "58058320796d28f6": "Código",
   "26242c66186a86c3": "Como os membros compartilham os arquivos do projeto.",
   "7321fc48510756ca": "Cada membro trabalha em sua própria árvore de trabalho git",
-  "a81040ab3ee1ea31": "Desligado: os membros compartilham a pasta do projeto e só recebem uma árvore de trabalho quando dois deles alteram arquivos ao mesmo tempo ou o gerente pede uma. Somente projetos Git.",
+  "db5451f273e20f24": "Off: the manager and deputy share the project folder; members still get a worktree unless the manager marks a task worktree: false for a review, question or research. Git projects only.",
   "319f7d8b7483b26c": "Nova sessão para cada tarefa distribuída",
   "0bff94e8e1d31b2f": "O contexto de um membro não se acumula nas tarefas.",
   "651cb409bda342a8": "Remover {model}",

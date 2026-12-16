@@ -3787,7 +3787,7 @@
   "58058320796d28f6": "コード",
   "26242c66186a86c3": "メンバーがプロジェクトのファイルを共有する方法。",
   "7321fc48510756ca": "各メンバーは独自の git ワークツリーで作業します",
-  "a81040ab3ee1ea31": "オフ: メンバーはプロジェクトフォルダーを共有し、2 人が同時にファイルを変更するときか、マネージャーが求めたときだけワークツリーを使います。Git プロジェクトのみ。",
+  "db5451f273e20f24": "Off: the manager and deputy share the project folder; members still get a worktree unless the manager marks a task worktree: false for a review, question or research. Git projects only.",
   "319f7d8b7483b26c": "配布されたタスクごとに新しいセッション",
   "0bff94e8e1d31b2f": "メンバーのコンテキストはタスク間で蓄積されません。",
   "651cb409bda342a8": "{model}を削除",

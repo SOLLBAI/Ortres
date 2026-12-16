@@ -3791,7 +3791,7 @@
   "58058320796d28f6": "Code",
   "26242c66186a86c3": "Wie Mitglieder die Dateien des Projekts teilen.",
   "7321fc48510756ca": "Jedes Mitglied arbeitet in seinem eigenen Git-Arbeitsbaum",
-  "a81040ab3ee1ea31": "Aus: Mitglieder teilen sich den Projektordner und bekommen nur dann einen Git-Arbeitsbaum, wenn zwei von ihnen gleichzeitig Dateien ändern oder der Manager einen anfordert. Nur Git-Projekte.",
+  "db5451f273e20f24": "Off: the manager and deputy share the project folder; members still get a worktree unless the manager marks a task worktree: false for a review, question or research. Git projects only.",
   "319f7d8b7483b26c": "Neue Sitzung für jede ausgegebene Aufgabe",
   "0bff94e8e1d31b2f": "Der Kontext eines Mitglieds häuft sich nicht aufgabenübergreifend.",
   "651cb409bda342a8": "Entfernen Sie {model}",
