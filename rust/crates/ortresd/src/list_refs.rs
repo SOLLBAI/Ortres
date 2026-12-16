@@ -109,7 +109,7 @@ pub async fn answer(git: &str, payload: &Value) -> Option<Value> {
 }
 
 /// `VcsProjectConfig.findConfigPath`: a `.t3code/vcs.json` may pick another VCS.
-fn has_project_vcs_config(cwd: &str) -> bool {
+pub(crate) fn has_project_vcs_config(cwd: &str) -> bool {
     let mut current = std::path::Path::new(cwd);
     loop {
         if current.join(".t3code").join("vcs.json").exists() {
@@ -126,13 +126,13 @@ fn sep() -> String {
     ortres_fs::read_file::separator().to_string()
 }
 
-struct Layout {
-    toplevel: String,
-    common_dir_output: String,
+pub(crate) struct Layout {
+    pub(crate) toplevel: String,
+    pub(crate) common_dir_output: String,
 }
 
 /// `detectRepository`'s probe. `Some(None)` is no work tree; `None` hands back.
-async fn probe(git: &str, cwd: &str) -> Option<Option<Layout>> {
+pub(crate) async fn probe(git: &str, cwd: &str) -> Option<Option<Layout>> {
     if !std::path::Path::new(cwd).is_dir() {
         return None;
     }
@@ -199,7 +199,7 @@ fn parent_if_dot_git(git_common_dir: &str) -> String {
 }
 
 /// `path.relative(a, b) === ""`: Windows compares case-insensitively.
-fn same_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.to_lowercase() == b.to_lowercase()
     } else {

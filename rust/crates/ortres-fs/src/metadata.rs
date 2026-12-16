@@ -245,7 +245,7 @@ pub fn is_within_root(candidate: &str, root: &str) -> bool {
     candidate.starts_with(&prefix)
 }
 
-pub(crate) fn is_server_internal_path(path: &Path, dirs: &ServerDirs) -> bool {
+pub fn is_server_internal_path(path: &Path, dirs: &ServerDirs) -> bool {
     let file = real_path(path);
     let state_dir = real_path(&dirs.state_dir);
     let parent_and_name = file
