@@ -81,6 +81,25 @@ function list(rows: ReadonlyArray<ConversationRow>, onOpenSession = vi.fn(), rea
   );
 }
 
+it("lets a long team name win over the status pill, which shrinks to a dot (#962)", async () => {
+  await using screen = await render(
+    <div style={{ width: 220 }}>
+      {list([
+        groupRow({
+          key: "group:github-issue-team",
+          id: "github-issue-team",
+          name: "Github Issue Team",
+          status: "attention",
+        }),
+      ])}
+    </div>,
+  );
+
+  const name = screen.getByText("Github Issue Team").element();
+  expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth + 1);
+  expect(screen.getByText("Needs attention").query()).toBeNull();
+});
+
 it("keeps recently deleted teams folded at the bottom, with a countdown and undo", async () => {
   const onUndoDelete = vi.fn();
   await using screen = await render(

@@ -19,7 +19,7 @@ import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { AgentAvatar, StatusDot, StatusPill } from "./WorkspaceChrome";
+import { AgentAvatar, StatusDot } from "./WorkspaceChrome";
 import { ProjectPickerMenu, type ProjectChoice } from "./ProjectPickerMenu";
 import { TeamSessionsBox } from "./TeamSessionsBox";
 import { partitionPinnedRows } from "./conversationRows";
@@ -494,13 +494,7 @@ export function AgentsConversationList({
                         {row.subtitle}
                       </span>
                     </span>
-                    {needsYou(row) ? (
-                      <NeedsYouPill />
-                    ) : row.kind === "group" ? (
-                      <StatusPill status={row.status} />
-                    ) : (
-                      <StatusDot status={row.status} />
-                    )}
+                    {needsYou(row) ? <NeedsYouPill /> : <StatusDot status={row.status} />}
                   </button>
                   {row.sessions !== undefined && row.sessions.length > 0 ? (
                     <div className="absolute end-1.5 top-3.5">
