@@ -9,6 +9,7 @@ mod diff_contents;
 mod git;
 mod inference;
 mod iso;
+mod linked_threads;
 mod list_entries;
 mod list_refs;
 mod methods;
@@ -18,8 +19,10 @@ mod proxy;
 mod review_commits;
 mod sidecar;
 mod socket;
+mod task_detail;
 mod thread_titles;
 mod turn_item;
+mod webhook_deliveries;
 mod workspace;
 
 use anyhow::{Context, bail};
