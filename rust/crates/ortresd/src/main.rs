@@ -15,6 +15,7 @@ mod peer_links;
 mod proxy;
 mod sidecar;
 mod socket;
+mod thread_titles;
 
 use anyhow::{Context, bail};
 use axum::Router;
