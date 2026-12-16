@@ -46,6 +46,7 @@ import * as HostProcess from "@ortres/shared/HostProcess";
 import { quoteGitPatchPath } from "@ortres/shared/gitPatchPath";
 import {
   makeGitVcsDriverCore,
+  NON_REPOSITORY_REMOTE_STATUS_DETAILS,
   PATCH_RENDER_PREFIX_ARGS,
   splitNullSeparatedGitStdoutPaths,
 } from "./GitVcsDriverCore.ts";
@@ -340,6 +341,14 @@ export interface GitSetBranchUpstreamInput {
   remoteBranch: string;
 }
 
+/** How a remote status read starts: the branch lookup, then the optional fetch. */
+export interface GitStatusRemoteHead {
+  /** What the branch name comes from: the full ref, or `HEAD` while detached. */
+  readonly branchRef: string;
+  /** The upstream's remote as the fetch read it; `""` means no upstream. */
+  readonly upstreamRemoteName: string | undefined;
+}
+
 export interface GitRemoteStatusOptions {
   readonly refreshUpstream?: boolean;
   /** False skips the base-branch lookup and reports `aheadOfDefaultCount` as 0. */
@@ -374,8 +383,11 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       options?: GitRemoteStatusOptions,
     ) => Effect.Effect<GitRemoteStatusDetails, GitCommandError>;
-    /** The fetch `statusDetailsRemote` runs first unless told not to; failures are logged. */
-    readonly refreshStatusUpstream: (cwd: string) => Effect.Effect<void>;
+    /** The start of `statusDetailsRemote`; null outside a repository. */
+    readonly readStatusRemoteHead: (
+      cwd: string,
+      options: { readonly refreshUpstream: boolean },
+    ) => Effect.Effect<GitStatusRemoteHead | null, GitCommandError>;
     /** Refs, HEAD and shallow boundaries. Null on read failure. */
     readonly readLocalStatusRefSnapshot: (cwd: string) => Effect.Effect<string | null>;
     /** Includes worktree paths. Accepts an existing local status ref snapshot to avoid re-reading refs. */
@@ -2685,28 +2697,40 @@ export const layerVcs = Layer.effect(VcsDriver.VcsDriver, makeVcsDriver);
 export const layer = Layer.effect(GitVcsDriver, make).pipe(Layer.provide(CheckoutCloner.layer));
 
 /**
- * Behind ortresd, which reads remote status details but never fetches: a read
- * that wants fresh upstream refs fetches here first, then asks ortresd. What
- * ortresd defers or cannot read runs here.
+ * Behind ortresd, which reads remote status details but never fetches: the
+ * branch lookup and the fetch run here, and ortresd continues from what they
+ * read. What ortresd defers, fails or does not answer in time runs here.
  */
 export const layerOrtresdProxy = Layer.effect(
   GitVcsDriver,
   Effect.gen(function* () {
     const git = yield* GitVcsDriver;
     const ortresd = yield* OrtresdInternal.OrtresdInternal;
+    const bounded = yield* OrtresdInternal.makeBoundedRead;
     const statusDetailsRemote: GitVcsDriver["Service"]["statusDetailsRemote"] = Effect.fn(
       "GitVcsDriver.statusDetailsRemote.ortresd",
     )(function* (cwd, options) {
-      if (options?.refreshUpstream !== false) yield* git.refreshStatusUpstream(cwd);
+      const head = yield* git.readStatusRemoteHead(cwd, {
+        refreshUpstream: options?.refreshUpstream !== false,
+      });
+      if (head === null) return NON_REPOSITORY_REMOTE_STATUS_DETAILS;
       const exit = yield* Effect.exit(
-        ortresd["internal.vcs.readRemoteDetails"]({
-          cwd,
-          includeAheadOfDefault: options?.includeAheadOfDefault !== false,
-        }),
+        bounded(
+          ortresd["internal.vcs.readRemoteDetails"]({
+            cwd,
+            includeAheadOfDefault: options?.includeAheadOfDefault !== false,
+            branchRef: head.branchRef,
+            ...(head.upstreamRemoteName === undefined
+              ? {}
+              : { upstreamRemoteName: head.upstreamRemoteName }),
+          }),
+        ),
       );
-      if (Exit.isSuccess(exit)) return exit.value;
-      if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
-      if (!OrtresdInternal.isDeferral(exit.cause)) {
+      if (Exit.isSuccess(exit) && Option.isSome(exit.value)) return exit.value.value;
+      if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) {
+        return yield* Effect.interrupt;
+      }
+      if (Exit.isFailure(exit) && !OrtresdInternal.isDeferral(exit.cause)) {
         yield* Effect.logWarning("ortresd could not read remote git status", {
           cwdLength: cwd.length,
           cause: Cause.pretty(exit.cause),

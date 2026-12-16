@@ -157,18 +157,19 @@ const NON_REPOSITORY_STATUS_DETAILS = Object.freeze<GitVcsDriver.GitStatusDetail
   behindCount: 0,
   aheadOfDefaultCount: 0,
 });
-const NON_REPOSITORY_REMOTE_STATUS_DETAILS = Object.freeze<GitVcsDriver.GitRemoteStatusDetails>({
-  isRepo: false,
-  hasPrimaryRemote: false,
-  defaultBranch: null,
-  isDefaultBranch: false,
-  branch: null,
-  upstreamRef: null,
-  hasUpstream: false,
-  aheadCount: 0,
-  behindCount: 0,
-  aheadOfDefaultCount: 0,
-});
+export const NON_REPOSITORY_REMOTE_STATUS_DETAILS =
+  Object.freeze<GitVcsDriver.GitRemoteStatusDetails>({
+    isRepo: false,
+    hasPrimaryRemote: false,
+    defaultBranch: null,
+    isDefaultBranch: false,
+    branch: null,
+    upstreamRef: null,
+    hasUpstream: false,
+    aheadCount: 0,
+    behindCount: 0,
+    aheadOfDefaultCount: 0,
+  });
 
 type TraceTailState = {
   processedChars: number;
@@ -2630,10 +2631,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
   });
 
-  const readStatusDetailsRemote = Effect.fn("readStatusDetailsRemote")(function* (
+  // The branch lookup and the fetch that start a remote read; null outside a repository.
+  const readStatusRemoteHead = Effect.fn("readStatusRemoteHead")(function* (
     cwd: string,
     refreshUpstream: boolean,
-    includeAheadOfDefault = true,
   ) {
     const branchResult = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.statusDetailsRemote.branch",
@@ -2648,13 +2649,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
     if (branchResult === null) {
-      return NON_REPOSITORY_REMOTE_STATUS_DETAILS;
+      return null;
     }
-    let branch: string | null;
+    // What the branch name comes from: the full ref, `HEAD` when detached.
+    let branchRef: string;
     let headRef: string;
     if (branchResult.exitCode !== 0) {
       if (isNonRepositoryGitStderr(branchResult.stderr)) {
-        return NON_REPOSITORY_REMOTE_STATUS_DETAILS;
+        return null;
       }
       if (!isUnbornHeadStderr(branchResult.stderr)) {
         return yield* new GitCommandError({
@@ -2670,16 +2672,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
 
-      const branchValue = yield* runGitStdout(
-        "GitVcsDriver.statusDetailsRemote.unbornBranch",
-        cwd,
-        ["symbolic-ref", "--quiet", "HEAD"],
-      );
-      branch = branchNameFromHeadRef(branchValue);
+      branchRef = yield* runGitStdout("GitVcsDriver.statusDetailsRemote.unbornBranch", cwd, [
+        "symbolic-ref",
+        "--quiet",
+        "HEAD",
+      ]);
       // An unborn branch has no ref, so for-each-ref below cannot report its upstream.
       headRef = "";
     } else {
-      branch = branchNameFromHeadRef(branchResult.stdout);
+      branchRef = branchResult.stdout;
       headRef = trimAsciiWhitespace(branchResult.stdout);
     }
     let upstreamRemoteName: string | undefined;
@@ -2696,6 +2697,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ignoreCause({ log: true }),
       );
     }
+    return { branchRef, upstreamRemoteName } satisfies GitVcsDriver.GitStatusRemoteHead;
+  });
+
+  const readStatusDetailsRemote = Effect.fn("readStatusDetailsRemote")(function* (
+    cwd: string,
+    refreshUpstream: boolean,
+    includeAheadOfDefault = true,
+  ) {
+    const head = yield* readStatusRemoteHead(cwd, refreshUpstream);
+    if (head === null) {
+      return NON_REPOSITORY_REMOTE_STATUS_DETAILS;
+    }
+    const branch = branchNameFromHeadRef(head.branchRef);
+    const upstreamRemoteName = head.upstreamRemoteName;
     // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
     const currentUpstreamRef =
       upstreamRemoteName === "" ? null : yield* readCurrentUpstreamRef(cwd);
@@ -7142,7 +7157,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     statusDetails,
     statusDetailsLocal,
     statusDetailsRemote,
-    refreshStatusUpstream,
+    readStatusRemoteHead: (cwd, options) => readStatusRemoteHead(cwd, options.refreshUpstream),
     readLocalStatusRefSnapshot,
     readRefSnapshot,
     prepareCommitContext,

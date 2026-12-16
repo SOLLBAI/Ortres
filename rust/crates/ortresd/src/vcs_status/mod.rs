@@ -37,7 +37,13 @@ pub async fn read_remote(state: &VcsState, payload: &Value) -> Result<Value, Fai
     else {
         return Err(crate::methods::hand_back());
     };
-    remote::read_remote_details(state.status_caches(), &git, cwd, include_ahead_of_default)
+    let hint = |key| payload.get(key).and_then(Value::as_str).map(str::to_string);
+    let head = remote::Head {
+        branch_ref: hint("branchRef"),
+        upstream_remote_name: hint("upstreamRemoteName"),
+    };
+    let caches = state.status_caches();
+    remote::read_remote_details(caches, &git, cwd, include_ahead_of_default, &head)
         .await
         .ok_or_else(crate::methods::hand_back)
 }

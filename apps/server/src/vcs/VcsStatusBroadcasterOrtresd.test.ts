@@ -2,12 +2,14 @@ import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { SourceControlProviderKind } from "@ortres/contracts";
 import type { VcsBranchStatus, VcsStatusLocalResult } from "@ortres/contracts";
 import { RpcTest } from "effect/rpc";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
@@ -236,6 +238,31 @@ it.effect("reads local status here when ortresd hands it back", () => {
     Effect.provide(
       layerProxy(
         { streamBranchStatus: Stream.never, refreshBranchStatus: Effect.die(deferral) },
+        undefined,
+        nodeReads,
+      ),
+    ),
+  );
+});
+
+it.effect("reads local status here when ortresd never answers", () => {
+  const nodeReads = { count: 0 };
+  return Effect.gen(function* () {
+    const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    const read = yield* broadcaster.refreshLocalStatus("/repo").pipe(Effect.forkChild);
+    yield* TestClock.adjust("34 seconds");
+    assert.isUndefined(read.pollUnsafe());
+    yield* TestClock.adjust("1 second");
+    assert.deepStrictEqual(yield* Fiber.join(read), localStatus("local"));
+    assert.strictEqual(nodeReads.count, 1);
+  }).pipe(
+    Effect.provide(
+      layerProxy(
+        {
+          streamBranchStatus: Stream.never,
+          refreshBranchStatus: Effect.die(deferral),
+          readLocalStatus: () => Effect.never,
+        },
         undefined,
         nodeReads,
       ),

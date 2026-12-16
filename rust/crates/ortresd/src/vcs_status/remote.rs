@@ -3,6 +3,10 @@
 //! fetches; Node fetches first when its caller asks for fresh upstream refs.
 //!
 //! Node fails where this hands back (`None`), so its caller sees Node's error.
+//!
+//! Node runs the start of the read itself (`readStatusRemoteHead`: the branch
+//! lookup and the fetch) and passes on what it read as [`Head`], so a read
+//! through ortresd spawns no more git than Node's own.
 
 use super::caches::Caches;
 use super::local::{self, Read, Runner, Stop};
@@ -18,6 +22,15 @@ const MAX_OUTPUT: usize = 1_000_000;
 
 pub fn non_repository() -> Value {
     details(&Details::default())
+}
+
+/// What Node's `readStatusRemoteHead` read; each field this reads itself when absent.
+#[derive(Default)]
+pub struct Head {
+    /// The output the branch name comes from (`refs/heads/<name>`, or `HEAD` while detached).
+    pub branch_ref: Option<String>,
+    /// The upstream's remote as Node's fetch read it; empty means no upstream.
+    pub upstream_remote_name: Option<String>,
 }
 
 #[derive(Default)]
@@ -56,6 +69,7 @@ pub async fn read_remote_details(
     git: &str,
     cwd: &str,
     include_ahead_of_default: bool,
+    head: &Head,
 ) -> Option<Value> {
     if !is_plain_root(cwd) {
         return None;
@@ -71,28 +85,30 @@ pub async fn read_remote_details(
         return None;
     }
     let runner = Runner { git, caches };
-    read(&runner, &cwd, include_ahead_of_default).await.ok()
+    read(&runner, &cwd, include_ahead_of_default, head)
+        .await
+        .ok()
 }
 
-async fn read(runner: &Runner<'_>, cwd: &str, include_ahead_of_default: bool) -> Read<Value> {
-    let head = runner
-        .run(cwd, &["rev-parse", "--symbolic-full-name", "HEAD"])
-        .await?;
-    let branch = if head.success {
-        branch_name_from_head_ref(&head.stdout)
-    } else if local::is_non_repository_stderr(&head.stderr) {
-        return Ok(non_repository());
-    } else if local::is_unborn_head_stderr(&head.stderr) {
-        let head_ref = runner
-            .stdout(cwd, &["symbolic-ref", "--quiet", "HEAD"])
-            .await
-            .map_err(|_| Stop::HandBack)?;
-        branch_name_from_head_ref(&head_ref)
-    } else {
-        return Err(Stop::HandBack);
+async fn read(
+    runner: &Runner<'_>,
+    cwd: &str,
+    include_ahead_of_default: bool,
+    known: &Head,
+) -> Read<Value> {
+    let branch = match &known.branch_ref {
+        Some(branch_ref) => branch_name_from_head_ref(branch_ref),
+        None => match read_branch(runner, cwd).await? {
+            Some(branch) => branch,
+            None => return Ok(non_repository()),
+        },
     };
-
-    let upstream_ref = current_upstream_ref(runner, cwd).await?;
+    // `%(upstream:remotename)` is empty exactly when `@{upstream}` does not resolve.
+    let upstream_ref = if known.upstream_remote_name.as_deref() == Some("") {
+        None
+    } else {
+        current_upstream_ref(runner, cwd).await?
+    };
     // Node re-resolves such a ref against the remote names; not ported.
     if upstream_ref.as_deref().is_some_and(|r| r.starts_with('/')) {
         return Err(Stop::HandBack);
@@ -153,6 +169,26 @@ async fn read(runner: &Runner<'_>, cwd: &str, include_ahead_of_default: bool) ->
         behind_count,
         ahead_of_default_count,
     }))
+}
+
+/// The branch lookup of `readStatusRemoteHead`: `None` outside a repository.
+async fn read_branch(runner: &Runner<'_>, cwd: &str) -> Read<Option<Option<String>>> {
+    let head = runner
+        .run(cwd, &["rev-parse", "--symbolic-full-name", "HEAD"])
+        .await?;
+    if head.success {
+        Ok(Some(branch_name_from_head_ref(&head.stdout)))
+    } else if local::is_non_repository_stderr(&head.stderr) {
+        Ok(None)
+    } else if local::is_unborn_head_stderr(&head.stderr) {
+        let head_ref = runner
+            .stdout(cwd, &["symbolic-ref", "--quiet", "HEAD"])
+            .await
+            .map_err(|_| Stop::HandBack)?;
+        Ok(Some(branch_name_from_head_ref(&head_ref)))
+    } else {
+        Err(Stop::HandBack)
+    }
 }
 
 /// `readCurrentUpstreamRef`.
@@ -293,7 +329,8 @@ mod tests {
         git(&clone, &["fetch", "-q"])?;
         let caches = Caches::default();
         let cwd = clone.to_string_lossy();
-        let read = |include| read_remote_details(&caches, "git", &cwd, include);
+        let unknown = Head::default();
+        let read = |include| read_remote_details(&caches, "git", &cwd, include, &unknown);
         let expected = |branch: &str, upstream: Option<&str>, counts: [u64; 3]| {
             details(&Details {
                 is_repo: true,
@@ -334,8 +371,47 @@ mod tests {
         );
         let missing = root.join("missing");
         assert_eq!(
-            read_remote_details(&caches, "git", &missing.to_string_lossy(), true).await,
+            read_remote_details(&caches, "git", &missing.to_string_lossy(), true, &unknown).await,
             Some(non_repository())
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn continues_from_what_node_read_first() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy())
+            .map_err(|e| e.to_string())?;
+        let root = Path::new(&root);
+        let origin = root.join("origin");
+        std::fs::create_dir(&origin).map_err(|e| e.to_string())?;
+        git(&origin, &["init", "-q", "-b", "main"])?;
+        git(&origin, &["commit", "-q", "--allow-empty", "-m", "one"])?;
+        git(root, &["clone", "-q", "origin", "clone"])?;
+        let cwd = root.join("clone").to_string_lossy().into_owned();
+        let (cwd, caches) = (cwd.as_str(), &Caches::default());
+        let read = |head| async move {
+            let value = read_remote_details(caches, "git", cwd, true, &head).await;
+            value.map(|value| (value["branch"].clone(), value["upstreamRef"].clone()))
+        };
+        let upstream = Some((json!("main"), json!("origin/main")));
+        assert_eq!(read(Head::default()).await, upstream);
+        let known = |branch: &str, remote: Option<&str>| Head {
+            branch_ref: Some(branch.into()),
+            upstream_remote_name: remote.map(str::to_string),
+        };
+        // The branch comes from Node's lookup, and an empty remote name means no upstream.
+        assert_eq!(
+            read(known("refs/heads/main", Some("origin"))).await,
+            upstream
+        );
+        assert_eq!(
+            read(known("HEAD", None)).await.map(|r| r.0),
+            Some(Value::Null)
+        );
+        assert_eq!(
+            read(known("refs/heads/main", Some(""))).await,
+            Some((json!("main"), Value::Null))
         );
         Ok(())
     }
@@ -361,7 +437,7 @@ mod tests {
         };
         for cwd in text.lines().filter(|line| !line.is_empty()) {
             mark(format!("{cwd}-start"));
-            let value = read_remote_details(&caches, &git, cwd, include).await;
+            let value = read_remote_details(&caches, &git, cwd, include, &Head::default()).await;
             mark(format!("{cwd}-end"));
             let json = value.map_or_else(|| "null".to_string(), |value| value.to_string());
             println!("VCSREMOTE\t{cwd}\t{json}");
