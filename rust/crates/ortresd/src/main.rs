@@ -22,6 +22,7 @@ mod sidecar;
 mod socket;
 mod task_detail;
 mod task_folder;
+mod team_workspace;
 mod thread_titles;
 mod turn_item;
 mod webhook_deliveries;

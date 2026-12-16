@@ -29,6 +29,7 @@ const PULL_REQUESTS_LINKED_THREADS: &str = "pullRequests.linkedThreads";
 const TASKS_GET_DETAIL: &str = "tasks.getDetail";
 const LIST_WEBHOOK_DELIVERIES: &str = "scheduledTasks.listWebhookDeliveries";
 const GET_WEBHOOK_DELIVERY: &str = "scheduledTasks.getWebhookDelivery";
+const TEAM_WORKSPACE_GET: &str = "teamWorkspace.get";
 const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
@@ -80,6 +81,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }
                     Some(GET_WEBHOOK_DELIVERY) => {
                         payload.is_some_and(crate::webhook_deliveries::is_valid_get)
+                    }
+                    Some(TEAM_WORKSPACE_GET) => {
+                        payload.is_some_and(crate::team_workspace::is_valid_input)
                     }
                     Some(WORKSPACE_TASK_FOLDER) => payload.is_some_and(|payload| {
                         crate::task_folder::is_valid_input(payload, "worktreePath")
@@ -342,6 +346,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | TASKS_GET_DETAIL
             | LIST_WEBHOOK_DELIVERIES
             | GET_WEBHOOK_DELIVERY
+            | TEAM_WORKSPACE_GET
             | WORKSPACE_TASK_FOLDER
             | WORKSPACE_LAYOUT_COMMANDS
     )
@@ -445,6 +450,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let webhook_db = db.clone();
     let delivery_scopes = scopes.clone();
     let delivery_db = db.clone();
+    let team_scopes = scopes.clone();
+    let team_db = db.clone();
     let task_folder_scopes = scopes.clone();
     let task_folder_db = db.clone();
     let layout_scopes = scopes.clone();
@@ -732,6 +739,18 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 let id = payload["id"].as_str().unwrap_or_default().to_string();
                 read_db(move || db.read(|connection| crate::task_detail::answer(connection, &id)))
                     .await
+            }
+            .boxed()
+        })
+        .unary(TEAM_WORKSPACE_GET, move |payload, _| {
+            let scopes = team_scopes.clone();
+            let db = team_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                read_db(move || {
+                    db.read(|connection| crate::team_workspace::answer(connection, &payload))
+                })
+                .await
             }
             .boxed()
         })
