@@ -16,7 +16,7 @@ import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 import { browserCommand } from "./browser.ts";
 
 const USERNS_RESTRICTION = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-const BROWSER_ROOT = "/home/me/.t3/tools/chrome-headless-shell";
+const BROWSER_ROOT = "/home/me/.ortres/tools/chrome-headless-shell";
 const BROWSER = `${BROWSER_ROOT}/linux64/154/chrome-headless-shell`;
 
 const notFound = (method: string, path: string) =>
@@ -28,7 +28,10 @@ const notFound = (method: string, path: string) =>
   });
 
 /** An Ubuntu host with the userns restriction on, the browser installed, and a system font. */
-const runSetupAsRoot = (input: { readonly profile: string | undefined }) => {
+const runSetupAsRoot = (input: {
+  readonly profile: string | undefined;
+  readonly baseDir: string | undefined;
+}) => {
   const files = new Map([
     [USERNS_RESTRICTION, "1\n"],
     [BROWSER, ""],
@@ -65,7 +68,13 @@ const runSetupAsRoot = (input: { readonly profile: string | undefined }) => {
       };
       commands.push([name, ...args].join(" "));
       const output =
-        name === "fc-match" ? "/usr/share/fonts/sans.ttf" : name === BROWSER ? "Chrome 154\n" : "";
+        name === "fc-match"
+          ? "/usr/share/fonts/sans.ttf"
+          : name === "getent"
+            ? "me:x:1000:1000::/home/me:/bin/bash\n"
+            : name === BROWSER
+              ? "Chrome 154\n"
+              : "";
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
@@ -84,8 +93,7 @@ const runSetupAsRoot = (input: { readonly profile: string | undefined }) => {
   return Effect.gen(function* () {
     yield* Command.runWith(browserCommand, { version: packageJson.version })([
       "setup",
-      "--base-dir",
-      "/home/me/.t3",
+      ...(input.baseDir === undefined ? [] : ["--base-dir", input.baseDir]),
     ]);
     return {
       output: (yield* TestConsole.logLines).join("\n"),
@@ -130,10 +138,21 @@ it.effect.each([
   },
 ])("t3 browser setup as root $label", (input) =>
   Effect.gen(function* () {
-    const result = yield* runSetupAsRoot({ profile: input.profile });
+    const result = yield* runSetupAsRoot({ profile: input.profile, baseDir: "/home/me/.ortres" });
     expect(result.loads).toEqual([LOAD]);
     expect(result.profile).toBe(input.written);
     expect(result.output).toContain(input.said);
+    expect(result.output).toContain("This host is ready for T3's browser.");
+  }),
+);
+
+it.effect("t3 browser setup under sudo looks in the invoking user's ~/.ortres", () =>
+  Effect.gen(function* () {
+    const result = yield* runSetupAsRoot({
+      profile: PreviewBrowserHost.APPARMOR_PROFILE,
+      baseDir: undefined,
+    });
+    expect(result.loads).toEqual([LOAD]);
     expect(result.output).toContain("This host is ready for T3's browser.");
   }),
 );
