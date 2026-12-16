@@ -14,6 +14,7 @@ const LIST_ENTRIES: &str = "projects.listEntries";
 const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
+const GET_INFERENCE_USAGE: &str = "server.getInferenceUsage";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
 const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
@@ -90,6 +91,12 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }),
                     Some(WORKSPACE_LAYOUT_COMMANDS) => payload.is_some_and(|payload| {
                         crate::task_folder::is_valid_input(payload, "projectId")
+                    }),
+                    Some(GET_INFERENCE_USAGE) => payload.is_some_and(|payload| {
+                        matches!(
+                            payload.get("window").and_then(Value::as_str),
+                            Some("24h" | "7d")
+                        )
                     }),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
@@ -331,6 +338,7 @@ pub fn may_hand_back(tag: &str) -> bool {
         tag,
         READ_FILE
             | GET_THREAD_INFERENCE_REQUEST
+            | GET_INFERENCE_USAGE
             | PEER_LINK_NAMES
             | LIST_IGNORED_FILES
             | BROWSE
@@ -432,6 +440,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let contents_files = files.clone();
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
+    let usage_scopes = scopes.clone();
+    let usage_db = db.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
     let titles_scopes = scopes.clone();
@@ -796,6 +806,27 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     Ok(None) => Err(hand_back()),
                     Err(join) => Err(Failure::Die(json!(join.to_string()))),
                 }
+            }
+            .boxed()
+        })
+        .unary(GET_INFERENCE_USAGE, move |payload, _| {
+            let scopes = usage_scopes.clone();
+            let db = usage_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                // `localeCompare` orders the rows; only its English order is ported.
+                if !english_collation {
+                    return Err(hand_back());
+                }
+                let window = payload["window"].as_str().unwrap_or_default().to_string();
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|since| i64::try_from(since.as_millis()).ok());
+                read_db(move || {
+                    db.read(|connection| crate::inference::usage(connection, &window, now?))
+                })
+                .await
             }
             .boxed()
         })
