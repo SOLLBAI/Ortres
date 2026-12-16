@@ -12,9 +12,13 @@ import * as Schema from "effect/Schema";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import {
   VcsBranchStatus,
+  VcsRefreshStatusResult,
   VcsStatusInput,
   VcsStatusLocalResult,
   VcsStatusRemoteResult,
+  VcsStatusResult,
+  VcsStatusStreamEvent,
+  VcsStatusSubscriptionInput,
 } from "@ortres/contracts";
 
 /** `GitRemoteStatusDetails` (apps/server/src/vcs/GitVcsDriver.ts), in its key order. */
@@ -91,6 +95,26 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
     payload: { cwd: Schema.String },
     success: Schema.NullOr(VcsStatusRemoteResult),
   }),
+  // Detailed status, which ortresd owns: VcsStatusBroadcaster's methods.
+  Rpc.make("internal.vcs.streamStatus", {
+    payload: VcsStatusSubscriptionInput,
+    success: VcsStatusStreamEvent,
+    stream: true,
+  }),
+  Rpc.make("internal.vcs.getStatus", { payload: VcsStatusInput, success: VcsStatusResult }),
+  Rpc.make("internal.vcs.refreshStatus", {
+    payload: { ...VcsStatusInput.fields, localOnly: Schema.optionalKey(Schema.Boolean) },
+    success: VcsRefreshStatusResult,
+  }),
+  Rpc.make("internal.vcs.refreshLocalStatus", {
+    payload: VcsStatusInput,
+    success: VcsStatusLocalResult,
+  }),
+  Rpc.make("internal.vcs.refreshPullRequestStatus", {
+    payload: VcsStatusInput,
+    success: Schema.NullOr(VcsStatusRemoteResult),
+  }),
+  Rpc.make("internal.vcs.refreshAfterCheckout", { payload: VcsStatusInput, success: Schema.Null }),
   Rpc.make("internal.vcs.nodeRequests", { success: NodeRequest, stream: true }),
   Rpc.make("internal.vcs.answer", {
     payload: { id: Schema.Number, exit: NodeAnswerExit },

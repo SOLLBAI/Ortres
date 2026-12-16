@@ -1,9 +1,10 @@
-//! Git status served by ortresd. Node's `VcsStatusBroadcaster` still owns the
-//! cache, the HEAD watches, the fetches and the events; it asks here for each
-//! local and remote read instead of running git.
+//! Git status served by ortresd. [`owner`] owns detailed status: the cache, the
+//! client streams and the pollers. Node keeps the fetch, the pull request lookup
+//! and the automatic pull, which ortresd asks of it (crate::node_calls).
 
 pub mod caches;
 pub mod local;
+pub mod owner;
 pub mod remote;
 
 use crate::vcs_branch::VcsState;
@@ -64,10 +65,24 @@ pub async fn remote_status(state: &VcsState, cwd: &str) -> Option<Value> {
     let caches = state.status_caches();
     let details =
         remote::read_remote_details(caches, &git, cwd, true, &remote::Head::default()).await?;
+    pull_request_status(state, cwd, details, false).await
+}
+
+/// Node's `readRemoteStatus` from `details` on: null outside a repository, else
+/// the pull request lookup Node runs (`pullRequestStatus`).
+pub async fn pull_request_status(
+    state: &VcsState,
+    cwd: &str,
+    details: Value,
+    refresh_missing_pull_request: bool,
+) -> Option<Value> {
     if details.get("isRepo") != Some(&Value::Bool(true)) {
         return Some(Value::Null);
     }
-    let payload = json!({ "cwd": cwd, "details": details });
+    let mut payload = json!({ "cwd": cwd, "details": details });
+    if refresh_missing_pull_request {
+        payload["refreshMissingPullRequest"] = Value::Bool(true);
+    }
     state
         .node()
         .call(PULL_REQUEST_STATUS, payload, PULL_REQUEST_STATUS_TIMEOUT)

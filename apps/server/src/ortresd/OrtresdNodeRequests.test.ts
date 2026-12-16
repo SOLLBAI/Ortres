@@ -8,7 +8,15 @@ import * as Stream from "effect/Stream";
 import { RpcTest } from "effect/rpc";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Duration from "effect/Duration";
+import { GitCommandError } from "@ortres/contracts";
+
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
+import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 import * as OrtresdNodeRequests from "./OrtresdNodeRequests.ts";
 
@@ -36,6 +44,12 @@ const makeFakeOrtresd = Effect.gen(function* () {
         "internal.vcs.readLocalStatus": () => Effect.die(deferral),
         "internal.vcs.readRemoteDetails": () => Effect.die(deferral),
         "internal.vcs.readRemoteStatus": () => Effect.die(deferral),
+        "internal.vcs.streamStatus": () => Stream.die(deferral),
+        "internal.vcs.getStatus": () => Effect.die(deferral),
+        "internal.vcs.refreshStatus": () => Effect.die(deferral),
+        "internal.vcs.refreshLocalStatus": () => Effect.die(deferral),
+        "internal.vcs.refreshPullRequestStatus": () => Effect.die(deferral),
+        "internal.vcs.refreshAfterCheckout": () => Effect.die(deferral),
         "internal.vcs.nodeRequests": () =>
           Stream.unwrap(
             Effect.gen(function* () {
@@ -155,18 +169,20 @@ it.effect("pullRequestStatus completes ortresd's details through GitManager", ()
     const calls: Array<unknown> = [];
     const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
       Effect.provide(
-        Layer.mock(GitManager)({
-          remoteStatus: (input, options) =>
-            Effect.sync(() => {
-              calls.push({ input, options });
-              return {
-                hasUpstream: true,
-                aheadCount: 2,
-                behindCount: 1,
-                aheadOfDefaultCount: 0,
-                pr: null,
-              };
-            }),
+        layerHandlerServices({
+          git: {
+            remoteStatus: (input, options) =>
+              Effect.sync(() => {
+                calls.push({ input, options });
+                return {
+                  hasUpstream: true,
+                  aheadCount: 2,
+                  behindCount: 1,
+                  aheadOfDefaultCount: 0,
+                  pr: null,
+                };
+              }),
+          },
         }),
       ),
     );
@@ -183,5 +199,134 @@ it.effect("pullRequestStatus completes ortresd's details through GitManager", ()
     ]);
     const invalid = yield* Effect.exit(handlers.pullRequestStatus({ cwd: "/repo" }));
     assert.strictEqual(invalid._tag, "Failure");
+    yield* handlers.pullRequestStatus({ cwd: "/repo", details, refreshMissingPullRequest: true });
+    assert.deepStrictEqual(calls[1], {
+      input: { cwd: "/repo" },
+      options: { refreshUpstream: false, statusDetails: details, refreshMissingPullRequest: true },
+    });
   }),
+);
+
+const localStatus = {
+  isRepo: true,
+  hasPrimaryRemote: true,
+  isDefaultRef: true,
+  refName: "main",
+  hasWorkingTreeChanges: false,
+  workingTree: { files: [], insertions: 0, deletions: 0 },
+};
+
+/** What the handlers use, each a stub unless the test overrides it. */
+const layerHandlerServices = (options: {
+  readonly git?: Partial<GitManager["Service"]>;
+  readonly driver?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
+  readonly workflow?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
+  readonly autoPull?: (cwd: string) => boolean;
+  readonly shouldRun?: (cwd: string) => boolean;
+  readonly fetchInterval?: Duration.Duration;
+}) =>
+  Layer.mergeAll(
+    Layer.mock(GitManager)({ invalidateStatus: () => Effect.void, ...options.git }),
+    Layer.mock(GitVcsDriver.GitVcsDriver)({ ...options.driver }),
+    Layer.mock(GitWorkflowService.GitWorkflowService)({ ...options.workflow }),
+    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+      shouldRunScopeWork: (scope) =>
+        Effect.succeed(scope.type === "vcs-status" && (options.shouldRun?.(scope.cwd) ?? false)),
+    }),
+    Layer.succeed(VcsAutoPullPolicy, {
+      isEnabled: (cwd) => Effect.succeed(options.autoPull?.(cwd) ?? false),
+    }),
+    Layer.succeed(
+      VcsAutomaticFetchInterval,
+      Effect.succeed(options.fetchInterval ?? Duration.seconds(30)),
+    ),
+  );
+
+it.effect("statusPolicy and fetchForStatus answer from this server's settings and fetch", () =>
+  Effect.gen(function* () {
+    const fetched: Array<unknown> = [];
+    const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
+      Effect.provide(
+        layerHandlerServices({
+          fetchInterval: Duration.seconds(5),
+          shouldRun: (cwd) => cwd === "/active",
+          driver: {
+            readStatusRemoteHead: (cwd, options) =>
+              Effect.sync(() => {
+                fetched.push({ cwd, options });
+                return cwd === "/repo"
+                  ? { branchRef: "refs/heads/main\n", upstreamRemoteName: "origin" }
+                  : null;
+              }),
+          },
+        }),
+      ),
+    );
+    assert.deepStrictEqual(yield* handlers.statusPolicy({ demandCwds: [] }), {
+      fetchIntervalMs: 5_000,
+      shouldRun: false,
+    });
+    assert.deepStrictEqual(yield* handlers.statusPolicy({ demandCwds: ["/idle", "/active"] }), {
+      fetchIntervalMs: 5_000,
+      shouldRun: true,
+    });
+    assert.deepStrictEqual(yield* handlers.fetchForStatus({ cwd: "/repo" }), {
+      branchRef: "refs/heads/main\n",
+      upstreamRemoteName: "origin",
+    });
+    assert.strictEqual(yield* handlers.fetchForStatus({ cwd: "/gone" }), null);
+    assert.deepStrictEqual(fetched[0], { cwd: "/repo", options: { refreshUpstream: true } });
+  }),
+);
+
+it.effect(
+  "autoPull pulls only under the policy, on the default branch, and reports a failed pull",
+  () =>
+    Effect.gen(function* () {
+      const pulls: Array<string> = [];
+      let failPull = false;
+      let invalidated = 0;
+      const handlers = yield* OrtresdNodeRequests.makeHandlers.pipe(
+        Effect.provide(
+          layerHandlerServices({
+            autoPull: (cwd) => cwd === "/enabled",
+            workflow: {
+              invalidateLocalStatus: () => Effect.void,
+              invalidateStatus: () => Effect.sync(() => void invalidated++),
+              localStatus: () => Effect.succeed(localStatus),
+              pullCurrentBranch: (cwd) =>
+                failPull
+                  ? Effect.fail(
+                      new GitCommandError({
+                        operation: "pull",
+                        command: "git pull",
+                        cwd,
+                        detail: "refused",
+                      }),
+                    )
+                  : Effect.sync(() => {
+                      pulls.push(cwd);
+                      return {
+                        status: "pulled" as const,
+                        refName: "main",
+                        upstreamRef: "origin/main",
+                      };
+                    }),
+            },
+          }),
+        ),
+      );
+      const pull = (policyCwds: ReadonlyArray<string>, branch: string | null = "main") =>
+        handlers.autoPull({ cwd: "/repo", branch, policyCwds });
+      assert.deepStrictEqual(yield* pull(["/disabled"]), { attempted: false, pulled: false });
+      assert.deepStrictEqual(yield* pull(["/disabled", "/enabled"], "other"), {
+        attempted: false,
+        pulled: false,
+      });
+      assert.deepStrictEqual(yield* pull(["/enabled"]), { attempted: true, pulled: true });
+      assert.deepStrictEqual(pulls, ["/repo"]);
+      assert.strictEqual(invalidated, 1);
+      failPull = true;
+      assert.deepStrictEqual(yield* pull(["/enabled"]), { attempted: true, pulled: false });
+    }),
 );

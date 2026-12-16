@@ -9,7 +9,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { VcsStatusRemoteResult } from "@ortres/contracts";
 
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import { GitManager } from "../git/GitManager.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { VcsAutomaticFetchInterval } from "../vcs/VcsAutomaticFetchInterval.ts";
+import { VcsAutoPullPolicy } from "../vcs/VcsStatusBroadcaster.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
 /** What this server runs when ortresd asks, by request tag. On a failure ortresd hands the work back. */
@@ -20,6 +25,8 @@ export type NodeRequestHandlers = Readonly<
 const CONCURRENCY = 8;
 /** Past ortresd's own 35 s wait, so a stuck request cannot hold a slot for good. */
 const HANDLER_TIMEOUT = Duration.seconds(40);
+/** A pull has no deadline: killing git mid-checkout would strand a half-updated tree. */
+const UNBOUNDED_TAGS: ReadonlySet<string> = new Set(["autoPull"]);
 const RETRY_BASE = Duration.seconds(1);
 const RETRY_MAX = Duration.seconds(30);
 /** A subscription that lasted this long was healthy, so the next retry starts over. */
@@ -50,12 +57,14 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
     const run =
       handler === undefined
         ? Effect.die(`Unknown request from ortresd: ${request.tag}`)
-        : Effect.suspend(() => handler(request.payload)).pipe(
-            Effect.timeoutOrElse({
-              duration: HANDLER_TIMEOUT,
-              orElse: () => Effect.die(`${request.tag} did not finish in time`),
-            }),
-          );
+        : UNBOUNDED_TAGS.has(request.tag)
+          ? Effect.suspend(() => handler(request.payload))
+          : Effect.suspend(() => handler(request.payload)).pipe(
+              Effect.timeoutOrElse({
+                duration: HANDLER_TIMEOUT,
+                orElse: () => Effect.die(`${request.tag} did not finish in time`),
+              }),
+            );
     return Effect.exit(run).pipe(
       Effect.flatMap((exit) =>
         ortresd["internal.vcs.answer"]({ id: request.id, exit: answerOf(exit) }),
@@ -85,25 +94,114 @@ export const serve = Effect.fn("OrtresdNodeRequests.serve")(function* (
 const PullRequestStatusInput = Schema.Struct({
   cwd: Schema.String,
   details: OrtresdInternal.GitRemoteStatusDetails,
+  refreshMissingPullRequest: Schema.optionalKey(Schema.Boolean),
 });
 const decodePullRequestStatus = Schema.decodeUnknownEffect(PullRequestStatusInput);
 const encodeRemoteStatus = Schema.encodeEffect(Schema.NullOr(VcsStatusRemoteResult));
+const decodeCwd = Schema.decodeUnknownEffect(Schema.Struct({ cwd: Schema.String }));
+const decodeStatusPolicy = Schema.decodeUnknownEffect(
+  Schema.Struct({ demandCwds: Schema.Array(Schema.String) }),
+);
+const decodeAutoPull = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    cwd: Schema.String,
+    branch: Schema.NullOr(Schema.String),
+    policyCwds: Schema.Array(Schema.String),
+  }),
+);
 
 /**
- * `pullRequestStatus`: ortresd read the remote details; this adds the pull
- * request and the merged-PR adjustment the way `GitManager.remoteStatus` does,
- * with the same lookup cache and backoff this server's own reads use.
+ * What ortresd, which owns detailed git status, asks of this server: the pull
+ * request lookup, the fetch, the fetch and background policies, cache
+ * invalidation, and the automatic pull (`VcsStatusBroadcaster.maybeAutoPull`).
  */
 export const makeHandlers = Effect.gen(function* () {
   const git = yield* GitManager;
+  const driver = yield* GitVcsDriver.GitVcsDriver;
+  const workflow = yield* GitWorkflowService.GitWorkflowService;
+  const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
+  const autoPullPolicy = yield* VcsAutoPullPolicy;
   return {
     pullRequestStatus: (payload) =>
       decodePullRequestStatus(payload).pipe(
-        Effect.flatMap(({ cwd, details }) =>
-          git.remoteStatus({ cwd }, { refreshUpstream: false, statusDetails: details }),
+        Effect.flatMap(({ cwd, details, refreshMissingPullRequest }) =>
+          git.remoteStatus(
+            { cwd },
+            {
+              refreshUpstream: false,
+              statusDetails: details,
+              ...(refreshMissingPullRequest ? { refreshMissingPullRequest } : {}),
+            },
+          ),
         ),
         Effect.flatMap(encodeRemoteStatus),
         Effect.orDie,
+      ),
+    fetchForStatus: (payload) =>
+      decodeCwd(payload).pipe(
+        Effect.flatMap(({ cwd }) => driver.readStatusRemoteHead(cwd, { refreshUpstream: true })),
+        Effect.map((head) =>
+          head === null
+            ? null
+            : {
+                branchRef: head.branchRef,
+                ...(head.upstreamRemoteName === undefined
+                  ? {}
+                  : { upstreamRemoteName: head.upstreamRemoteName }),
+              },
+        ),
+        Effect.orDie,
+      ),
+    statusPolicy: Effect.fn("OrtresdNodeRequests.statusPolicy")(function* (payload: unknown) {
+      const { demandCwds } = yield* decodeStatusPolicy(payload).pipe(Effect.orDie);
+      const interval = yield* automaticFetchInterval;
+      const shouldRun = (yield* Effect.forEach(
+        demandCwds,
+        (cwd) => backgroundPolicy.shouldRunScopeWork({ type: "vcs-status", cwd }),
+        { concurrency: "unbounded" },
+      )).some(Boolean);
+      return { fetchIntervalMs: Duration.toMillis(interval), shouldRun };
+    }),
+    invalidateStatus: (payload) =>
+      decodeCwd(payload).pipe(
+        Effect.flatMap(({ cwd }) => git.invalidateStatus(cwd)),
+        Effect.as(null),
+        Effect.orDie,
+      ),
+    autoPull: (payload) =>
+      decodeAutoPull(payload).pipe(
+        Effect.orDie,
+        Effect.flatMap(({ cwd, branch, policyCwds }) => {
+          let attempted = false;
+          return Effect.gen(function* () {
+            const enabled = (yield* Effect.forEach(policyCwds, autoPullPolicy.isEnabled, {
+              concurrency: "unbounded",
+            })).some(Boolean);
+            if (!enabled) return { attempted, pulled: false };
+            yield* workflow.invalidateLocalStatus(cwd);
+            const local = yield* workflow.localStatus({ cwd });
+            if (
+              !local.isRepo ||
+              !local.isDefaultRef ||
+              local.hasWorkingTreeChanges ||
+              local.refName !== branch
+            ) {
+              return { attempted, pulled: false };
+            }
+            attempted = true;
+            yield* workflow.pullCurrentBranch(cwd);
+            yield* workflow.invalidateStatus(cwd);
+            return { attempted, pulled: true };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Automatic project pull failed", {
+                cwdLength: cwd.length,
+                errorTag: error._tag,
+              }).pipe(Effect.as({ attempted, pulled: false })),
+            ),
+          );
+        }),
       ),
   } satisfies NodeRequestHandlers;
 });

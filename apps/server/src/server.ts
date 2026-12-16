@@ -602,7 +602,14 @@ const layerVcs = Layer.empty.pipe(
   ),
   Layer.provideMerge(layerProjectCloneTracker),
   // Answers what ortresd asks of this server, when ortresd started it.
-  Layer.provideMerge(OrtresdNodeRequests.layerFromEnvironment.pipe(Layer.provide(layerGit))),
+  Layer.provideMerge(
+    OrtresdNodeRequests.layerFromEnvironment.pipe(
+      Layer.provide(layerGitWorkflow),
+      Layer.provide(
+        VcsStatusBroadcaster.layerAutoPullPolicy.pipe(Layer.provide(ProjectStore.layer)),
+      ),
+    ),
+  ),
   Layer.provideMerge(
     VcsStatusBroadcaster.layerFromEnvironment.pipe(
       Layer.provide(layerGitWorkflow),

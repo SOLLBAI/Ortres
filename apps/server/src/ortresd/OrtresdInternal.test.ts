@@ -22,6 +22,12 @@ const handlers = OrtresdInternal.OrtresdInternalRpcs.toLayer({
   "internal.vcs.readLocalStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
   "internal.vcs.readRemoteDetails": () => Effect.die({ _tag: "OrtresdDefer" }),
   "internal.vcs.readRemoteStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
+  "internal.vcs.streamStatus": () => Stream.die({ _tag: "OrtresdDefer" }),
+  "internal.vcs.getStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
+  "internal.vcs.refreshStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
+  "internal.vcs.refreshLocalStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
+  "internal.vcs.refreshPullRequestStatus": () => Effect.die({ _tag: "OrtresdDefer" }),
+  "internal.vcs.refreshAfterCheckout": () => Effect.die({ _tag: "OrtresdDefer" }),
   "internal.vcs.nodeRequests": () => Stream.never,
   "internal.vcs.answer": () => Effect.succeed(null),
 });

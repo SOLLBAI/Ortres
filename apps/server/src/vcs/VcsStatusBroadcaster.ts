@@ -1352,10 +1352,9 @@ export const make = makeWith();
 export const layer = Layer.effect(VcsStatusBroadcaster, make);
 
 /**
- * Behind ortresd, which owns branch status: this server's branch reads go there,
- * so the HEAD watches clients start in ortresd also feed WorktreeBranchSync.
- * Detailed status stays here because its streams also carry the remote status
- * read here, but ortresd runs the git of each local read.
+ * Behind ortresd, which owns git status (rust/crates/ortresd/src/vcs_status/owner.rs):
+ * every method delegates there, so nothing here watches or polls twice. What
+ * ortresd defers, fails or does not answer in time runs on a local broadcaster.
  */
 export const layerOrtresdProxy = Layer.effect(
   VcsStatusBroadcaster,
@@ -1387,34 +1386,97 @@ export const layerOrtresdProxy = Layer.effect(
           ),
         ),
     });
-    return VcsStatusBroadcaster.of({
-      ...local,
-      streamBranchStatus: (input) =>
-        ortresd["internal.vcs.streamBranchStatus"](input).pipe(
-          Stream.catchCause((cause) =>
-            Cause.hasInterruptsOnly(cause)
-              ? Stream.failCause(cause).pipe(Stream.orDie)
-              : Stream.unwrap(
-                  noteFallBack(input, cause).pipe(Effect.as(local.streamBranchStatus(input))),
-                ),
-          ),
+    /** Asks ortresd, bounded; runs `here` when it defers, fails or stalls. */
+    const delegate = <A, E1, E, R>(
+      cwd: string,
+      remote: Effect.Effect<A, E1>,
+      here: Effect.Effect<A, E, R>,
+    ): Effect.Effect<A, E, R> =>
+      bounded(remote).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : noteFallBack({ cwd }, cause).pipe(Effect.as(Option.none<A>())),
         ),
-      // ortresd's refresh moves its subscribers; the local one also invalidates and republishes
-      // the detailed status this server still owns.
-      refreshBranchStatus: Effect.fn("VcsStatusBroadcaster.refreshBranchStatus")(function* (input) {
-        const exit = yield* Effect.exit(ortresd["internal.vcs.refreshBranchStatus"](input));
-        if (Exit.isFailure(exit)) {
-          if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.interrupt;
-          yield* noteFallBack(input, exit.cause);
-        }
-        return yield* local.refreshBranchStatus(input);
-      }),
-      // Detailed status still publishes branches here; WorktreeBranchSync takes repeats.
+        Effect.flatMap(
+          Option.match({
+            onSome: (value) => Effect.succeed(value),
+            onNone: () => here,
+          }),
+        ),
+      );
+    const delegateStream = <A, E1, E, R>(
+      cwd: string,
+      remote: Stream.Stream<A, E1>,
+      here: Stream.Stream<A, E, R>,
+    ): Stream.Stream<A, E, R> =>
+      remote.pipe(
+        Stream.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Stream.failCause(cause).pipe(Stream.orDie)
+            : Stream.unwrap(noteFallBack({ cwd }, cause).pipe(Effect.as(here))),
+        ),
+      );
+    return VcsStatusBroadcaster.of({
+      streamBranchStatus: (input) =>
+        delegateStream(
+          input.cwd,
+          ortresd["internal.vcs.streamBranchStatus"](input),
+          local.streamBranchStatus(input),
+        ),
+      refreshBranchStatus: Effect.fn("VcsStatusBroadcaster.refreshBranchStatus")((input) =>
+        delegate(
+          input.cwd,
+          ortresd["internal.vcs.refreshBranchStatus"](input),
+          local.refreshBranchStatus(input),
+        ),
+      ),
+      // A checkout ortresd handed back publishes here; WorktreeBranchSync takes repeats.
       streamBranchChanges: Stream.merge(
         local.streamBranchChanges,
         ortresd["internal.vcs.streamBranchChanges"]().pipe(
           Stream.retry(Schedule.spaced(Duration.seconds(1))),
           Stream.orDie,
+        ),
+      ),
+      streamStatus: (input) =>
+        delegateStream(
+          input.cwd,
+          ortresd["internal.vcs.streamStatus"](input),
+          local.streamStatus(input),
+        ),
+      getStatus: Effect.fn("VcsStatusBroadcaster.getStatus")((input) =>
+        delegate(input.cwd, ortresd["internal.vcs.getStatus"](input), local.getStatus(input)),
+      ),
+      refreshStatus: Effect.fn("VcsStatusBroadcaster.refreshStatus")((cwd, options) =>
+        delegate(
+          cwd,
+          ortresd["internal.vcs.refreshStatus"]({
+            cwd,
+            ...(options?.localOnly === undefined ? {} : { localOnly: options.localOnly }),
+          }),
+          local.refreshStatus(cwd, options),
+        ),
+      ),
+      refreshLocalStatus: Effect.fn("VcsStatusBroadcaster.refreshLocalStatus")((cwd) =>
+        delegate(
+          cwd,
+          ortresd["internal.vcs.refreshLocalStatus"]({ cwd }),
+          local.refreshLocalStatus(cwd),
+        ),
+      ),
+      refreshPullRequestStatus: Effect.fn("VcsStatusBroadcaster.refreshPullRequestStatus")((cwd) =>
+        delegate(
+          cwd,
+          ortresd["internal.vcs.refreshPullRequestStatus"]({ cwd }),
+          local.refreshPullRequestStatus(cwd),
+        ),
+      ),
+      refreshAfterCheckout: Effect.fn("VcsStatusBroadcaster.refreshAfterCheckout")((cwd) =>
+        delegate(
+          cwd,
+          ortresd["internal.vcs.refreshAfterCheckout"]({ cwd }).pipe(Effect.asVoid),
+          local.refreshAfterCheckout(cwd),
         ),
       ),
     });

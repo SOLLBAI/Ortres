@@ -1,8 +1,8 @@
 //! Which branch each checkout is on, as `VcsStatusBroadcaster` in
 //! apps/server/src/vcs/VcsStatusBroadcaster.ts tracks it: `subscribeVcsBranch`,
 //! `vcs.refreshBranch`, and the branch changes Node's WorktreeBranchSync follows.
-//! Node still owns detailed status; when ortresd runs, its broadcaster asks here
-//! for branches (apps/server/src/ortresd/OrtresdInternal.ts).
+//! Detailed status (crate::vcs_status::owner) shares these HEAD watches and
+//! publishes the branch each of its local reads sees.
 //!
 //! One `VcsState` serves every connection. Subscribers share one HEAD watch per
 //! checkout, which stops when the last of them leaves. Changes fan out through
@@ -47,8 +47,15 @@ impl Branch {
 }
 
 /// Git gave an answer this port does not read exactly like Node; Node answers.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Unanswered;
+
+#[cfg(test)]
+impl From<Unanswered> for String {
+    fn from(_: Unanswered) -> Self {
+        "unanswered".into()
+    }
+}
 
 struct Published {
     branch: Branch,
@@ -58,6 +65,8 @@ struct Published {
 }
 
 struct HeadWatch {
+    /// Names this watch for `branchConfirmedUnder`.
+    id: u64,
     subscribers: usize,
     ready: watch::Receiver<bool>,
     task: tokio::task::JoinHandle<()>,
@@ -69,6 +78,11 @@ struct Inner {
     revision: u64,
     observation: u64,
     watches: HashMap<String, HeadWatch>,
+    watch_ids: u64,
+    /// `branchConfirmedUnder`: a branch read while this watch was ready stays current for its lifetime.
+    confirmed: HashMap<String, u64>,
+    /// `headGenerations`: bumped on every HEAD event, so a read a checkout overtook cannot confirm.
+    generations: HashMap<String, u64>,
     locks: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
 }
 
@@ -81,6 +95,8 @@ pub struct VcsState {
     status_caches: crate::vcs_status::caches::Caches,
     /// What ortresd asks of Node.
     node: Arc<crate::node_calls::NodeCalls>,
+    /// Detailed status: its cache, subscribers and pollers.
+    owner: crate::vcs_status::owner::Owner,
     inner: Mutex<Inner>,
     /// The latest branch revision.
     changed: watch::Sender<u64>,
@@ -93,6 +109,7 @@ impl Default for VcsState {
             english_collation: OnceLock::new(),
             status_caches: Default::default(),
             node: Arc::default(),
+            owner: Default::default(),
             inner: Mutex::default(),
             changed: watch::Sender::new(0),
         }
@@ -116,6 +133,10 @@ impl VcsState {
         &self.node
     }
 
+    pub(crate) fn owner(&self) -> &crate::vcs_status::owner::Owner {
+        &self.owner
+    }
+
     /// The git Node runs, if it runs one.
     pub fn git(&self) -> Option<String> {
         self.git.get().cloned().flatten()
@@ -134,13 +155,13 @@ impl VcsState {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn next_observation(&self) -> u64 {
+    pub(crate) fn next_observation(&self) -> u64 {
         let mut inner = self.inner();
         inner.observation += 1;
         inner.observation
     }
 
-    fn current(&self, cwd: &str) -> Option<(Branch, u64)> {
+    pub(crate) fn current(&self, cwd: &str) -> Option<(Branch, u64)> {
         self.inner()
             .branches
             .get(cwd)
@@ -148,7 +169,7 @@ impl VcsState {
     }
 
     /// `publishBranch`: a new revision only when the branch moved.
-    fn publish(&self, cwd: &str, branch: Branch, observation: u64) {
+    pub(crate) fn publish(&self, cwd: &str, branch: Branch, observation: u64) {
         let mut inner = self.inner();
         if let Some(previous) = inner.branches.get_mut(cwd) {
             if previous.observation > observation {
@@ -192,7 +213,7 @@ impl VcsState {
     }
 
     /// Reads of one checkout run one at a time, as Node's `localRefreshLocks`.
-    async fn lock(self: &Arc<Self>, cwd: &str) -> CwdLock {
+    pub(crate) async fn lock(self: &Arc<Self>, cwd: &str) -> CwdLock {
         let lock = self
             .inner()
             .locks
@@ -206,22 +227,68 @@ impl VcsState {
         }
     }
 
-    async fn read_head_branch(&self, cwd: &str) -> Result<(u64, Branch), Unanswered> {
+    /// `readHeadBranch`.
+    pub(crate) async fn read_head_branch(&self, cwd: &str) -> Result<(u64, Branch), Unanswered> {
         let observation = self.next_observation();
         let git = self.git.get().cloned().flatten().ok_or(Unanswered)?;
-        Ok((observation, current_branch(&git, cwd).await?))
+        Ok((observation, current_branch(self, &git, cwd).await?))
     }
 
-    /// `refreshBranchStatusCore` without detailed subscribers, which stay in Node.
-    async fn refresh_core(self: &Arc<Self>, cwd: &str) -> Result<(Branch, u64), Unanswered> {
+    /// `refreshBranchStatusCore`: kept serialized with detailed reads and refreshes.
+    pub(crate) async fn refresh_core(
+        self: &Arc<Self>,
+        cwd: &str,
+    ) -> Result<(Branch, u64), Unanswered> {
+        use crate::vcs_status::owner;
         let _lock = self.lock(cwd).await;
+        if self.owner.has_detailed_subscribers(cwd) {
+            let local = owner::get_or_load_local_unlocked(self, cwd).await?;
+            return Ok(self.current(cwd).unwrap_or((owner::branch_of(&local), 0)));
+        }
         let (observation, branch) = self.read_head_branch(cwd).await?;
+        // HEAD cannot certify working-tree totals, even when it has not moved.
+        self.owner.forget_local(cwd);
+        if self.owner.has_detailed_subscribers(cwd) {
+            let local = owner::load_local(self, cwd, true).await?;
+            return Ok(self.current(cwd).unwrap_or((owner::branch_of(&local), 0)));
+        }
         self.publish(cwd, branch.clone(), observation);
         Ok(self.current(cwd).unwrap_or((branch, 0)))
     }
 
+    /// `readyHeadWatch`: the watch of `cwd` while it runs and is ready.
+    pub(crate) fn ready_watch(&self, cwd: &str) -> Option<u64> {
+        let inner = self.inner();
+        let running = inner.watches.get(cwd)?;
+        (!running.task.is_finished() && *running.ready.borrow()).then_some(running.id)
+    }
+
+    pub(crate) fn head_generation(&self, cwd: &str) -> Option<u64> {
+        self.inner().generations.get(cwd).copied()
+    }
+
+    pub(crate) fn confirmed_under(&self, cwd: &str) -> Option<u64> {
+        self.inner().confirmed.get(cwd).copied()
+    }
+
+    /// Confirms the branch just read, unless a HEAD event since `generation` overtook it.
+    pub(crate) fn confirm(&self, cwd: &str, watch: Option<u64>, generation: Option<u64>) {
+        let mut inner = self.inner();
+        if let Some(watch) = watch
+            && inner.generations.get(cwd).copied() == generation
+        {
+            inner.confirmed.insert(cwd.to_string(), watch);
+        }
+    }
+
+    fn head_moved(&self, cwd: &str) {
+        let mut inner = self.inner();
+        inner.confirmed.remove(cwd);
+        *inner.generations.entry(cwd.to_string()).or_default() += 1;
+    }
+
     /// Starts or joins the HEAD watch of `cwd`.
-    fn retain_watch(self: &Arc<Self>, cwd: &str) -> WatchLease {
+    pub(crate) fn retain_watch(self: &Arc<Self>, cwd: &str) -> WatchLease {
         let mut inner = self.inner();
         let subscribers = match inner.watches.get_mut(cwd) {
             Some(running) if !running.task.is_finished() => {
@@ -238,9 +305,12 @@ impl VcsState {
         };
         let (ready_tx, ready) = watch::channel(false);
         let task = tokio::spawn(watch_head(self.clone(), cwd.to_string(), Ready(ready_tx)));
+        inner.watch_ids += 1;
+        let id = inner.watch_ids;
         inner.watches.insert(
             cwd.to_string(),
             HeadWatch {
+                id,
                 subscribers,
                 ready: ready.clone(),
                 task,
@@ -264,6 +334,11 @@ impl VcsState {
         }
         if let Some(ended) = inner.watches.remove(cwd) {
             ended.task.abort();
+            // Here, so a watch that registers next for cwd cannot lose its generation.
+            if inner.confirmed.get(cwd) == Some(&ended.id) {
+                inner.confirmed.remove(cwd);
+            }
+            inner.generations.remove(cwd);
         }
     }
 
@@ -276,7 +351,7 @@ impl VcsState {
     }
 }
 
-struct CwdLock {
+pub(crate) struct CwdLock {
     state: Arc<VcsState>,
     cwd: String,
     guard: Option<OwnedMutexGuard<()>>,
@@ -298,7 +373,7 @@ impl Drop for CwdLock {
 }
 
 /// A subscriber's hold on a HEAD watch.
-struct WatchLease {
+pub(crate) struct WatchLease {
     state: Arc<VcsState>,
     cwd: String,
     ready: watch::Receiver<bool>,
@@ -306,7 +381,7 @@ struct WatchLease {
 
 impl WatchLease {
     /// Subscribers wait for the watch, so a checkout after their read still arrives.
-    async fn ready(&mut self) {
+    pub(crate) async fn ready(&mut self) {
         let _ = self.ready.wait_for(|ready| *ready).await;
     }
 }
@@ -326,7 +401,8 @@ impl Drop for Ready {
     }
 }
 
-/// `watchHead`: refreshes the branch when HEAD or the index beside it changes.
+/// `watchHead`: refreshes the branch when HEAD or the index beside it changes,
+/// then detailed status behind it.
 async fn watch_head(state: Arc<VcsState>, cwd: String, ready: Ready) {
     let Some(git) = state.git.get().cloned().flatten() else {
         return;
@@ -352,6 +428,13 @@ async fn watch_head(state: Arc<VcsState>, cwd: String, ready: Ready) {
     }
     let mut watcher = Some(watcher);
     drop(ready);
+    // Detailed status waits behind its own reads; the branch keeps up on the stage here.
+    let reconcile = Arc::new(tokio::sync::Notify::new());
+    let _reconciler = Aborted(tokio::spawn(reconcile_on_notice(
+        state.clone(),
+        cwd.clone(),
+        reconcile.clone(),
+    )));
     // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
     let mut pending = false;
     loop {
@@ -362,19 +445,51 @@ async fn watch_head(state: Arc<VcsState>, cwd: String, ready: Ready) {
             let Some(event) = received.recv().await else {
                 return;
             };
-            note(event, &directory, &mut pending, &mut watcher);
+            note(&state, &cwd, event, &directory, &mut pending, &mut watcher);
+            // Node takes what one OS notification delivered as one chunk, and its
+            // sliding buffer keeps only the last: a burst is one refresh there too.
+            while watcher.is_some()
+                && let Ok(event) = received.try_recv()
+            {
+                note(&state, &cwd, event, &directory, &mut pending, &mut watcher);
+            }
             continue;
         }
         pending = false;
-        let refresh = refresh_until_answered(&state, &cwd);
+        let refresh = publish_checked_out_ref(&state, &cwd);
         tokio::pin!(refresh);
         loop {
             tokio::select! {
                 () = &mut refresh => break,
                 Some(event) = received.recv(), if watcher.is_some() => {
-                    note(event, &directory, &mut pending, &mut watcher);
+                    note(&state, &cwd, event, &directory, &mut pending, &mut watcher);
                 }
             }
+        }
+        reconcile.notify_one();
+    }
+}
+
+/// Aborts a task when its owner goes, as a watch that stops does.
+struct Aborted(tokio::task::JoinHandle<()>);
+
+impl Drop for Aborted {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// The second stage of `watchHead`: one reconcile for whatever the first stage finished meanwhile.
+async fn reconcile_on_notice(state: Arc<VcsState>, cwd: String, notice: Arc<tokio::sync::Notify>) {
+    loop {
+        notice.notified().await;
+        let mut delay = RETRY_FIRST_DELAY;
+        while crate::vcs_status::owner::reconcile_checked_out_ref(&state, &cwd)
+            .await
+            .is_err()
+        {
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(RETRY_MAX_DELAY);
         }
     }
 }
@@ -383,33 +498,52 @@ async fn watch_head(state: Arc<VcsState>, cwd: String, ready: Ready) {
 /// reports it ~150k times a second, so a removal that took the directory stops
 /// the watch, after one last read that sees the checkout gone.
 fn note(
+    state: &VcsState,
+    cwd: &str,
     event: notify::Result<notify::Event>,
     directory: &Path,
     pending: &mut bool,
     watcher: &mut Option<notify::RecommendedWatcher>,
 ) {
-    let Ok(event) = event else {
-        *pending |= !directory.exists();
-        *watcher = None;
-        return;
+    let moved = match event {
+        Err(_) => {
+            *watcher = None;
+            !directory.exists()
+        }
+        Ok(event) if matches!(event.kind, EventKind::Remove(_)) && !directory.exists() => {
+            *watcher = None;
+            true
+        }
+        // A terminal commit moves the branch ref but not HEAD; it always rewrites the index beside it.
+        Ok(event) => event.paths.iter().any(|path| {
+            matches!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("HEAD" | "index")
+            )
+        }),
     };
-    if matches!(event.kind, EventKind::Remove(_)) && !directory.exists() {
+    if moved {
+        // On arrival: the cache keeps the old branch until the reads behind land.
+        state.head_moved(cwd);
         *pending = true;
-        *watcher = None;
-        return;
     }
-    // A terminal commit moves the branch ref but not HEAD; it always rewrites the index beside it.
-    *pending |= event.paths.iter().any(|path| {
-        matches!(
-            path.file_name().and_then(|name| name.to_str()),
-            Some("HEAD" | "index")
-        )
-    });
 }
 
-async fn refresh_until_answered(state: &Arc<VcsState>, cwd: &str) {
+/// `publishCheckedOutRef`, retried as `CHECKOUT_REFRESH_RETRY`.
+async fn publish_checked_out_ref(state: &Arc<VcsState>, cwd: &str) {
     let mut delay = RETRY_FIRST_DELAY;
-    while state.refresh_core(cwd).await.is_err() {
+    loop {
+        let published = if state.owner.has_detailed_subscribers(cwd) {
+            state
+                .read_head_branch(cwd)
+                .await
+                .map(|(observation, branch)| state.publish(cwd, branch, observation))
+        } else {
+            state.refresh_core(cwd).await.map(drop)
+        };
+        if published.is_ok() {
+            return;
+        }
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(RETRY_MAX_DELAY);
     }
@@ -445,10 +579,18 @@ fn has_project_vcs_config(cwd: &str) -> bool {
         .any(|folder| folder.join(".t3code").join("vcs.json").exists())
 }
 
-/// `detectRepository` through `probeWorkTree`: whether `cwd` is in a work tree.
-async fn is_repository(git: &str, cwd: &str) -> Result<bool, Unanswered> {
+/// `detectRepository` through `probeWorkTree`: whether `cwd` is in a work tree,
+/// with Node's detection cache.
+pub(crate) async fn is_repository(
+    state: &VcsState,
+    git: &str,
+    cwd: &str,
+) -> Result<bool, Unanswered> {
     if has_project_vcs_config(cwd) {
         return Err(Unanswered);
+    }
+    if state.status_caches.is_detected(cwd) {
+        return Ok(true);
     }
     let output = git_in(
         git,
@@ -471,10 +613,14 @@ async fn is_repository(git: &str, cwd: &str) -> Result<bool, Unanswered> {
             return Ok(false);
         }
         // A newline inside a path breaks the line framing; Node then asks again per path.
-        return if lines.len() == 3 {
-            Ok(true)
-        } else {
-            Err(Unanswered)
+        return match lines.as_slice() {
+            [_, root, common_dir] => {
+                state
+                    .status_caches
+                    .remember_detection(cwd, root, common_dir);
+                Ok(true)
+            }
+            _ => Err(Unanswered),
         };
     }
     let names_no_repository = output.stderr.split('\n').any(|line| {
@@ -488,8 +634,12 @@ async fn is_repository(git: &str, cwd: &str) -> Result<bool, Unanswered> {
 }
 
 /// `currentBranch`, and `isRepo` as `readHeadBranch` derives it.
-async fn current_branch(git: &str, cwd: &str) -> Result<Branch, Unanswered> {
-    if !is_repository(git, cwd).await? {
+pub(crate) async fn current_branch(
+    state: &VcsState,
+    git: &str,
+    cwd: &str,
+) -> Result<Branch, Unanswered> {
+    if !is_repository(state, git, cwd).await? {
         return Ok(Branch {
             ref_name: None,
             is_repo: false,
@@ -581,14 +731,27 @@ pub fn stream_branch_status(state: Arc<VcsState>, cwd: String) -> ChunkStream {
     .boxed()
 }
 
-/// `refreshBranchStatus` without detailed subscribers, which stay in Node.
+/// `refreshBranchStatus`.
 pub async fn refresh_branch(state: Arc<VcsState>, cwd: String) -> Result<Branch, Failure> {
     let cwd = normalize_cwd(cwd).await;
-    state
-        .refresh_core(&cwd)
+    if !state.owner.has_detailed_subscribers(&cwd) {
+        return state
+            .refresh_core(&cwd)
+            .await
+            .map(|(branch, _)| branch)
+            .map_err(|Unanswered| crate::methods::hand_back());
+    }
+    let (observation, branch) = state
+        .read_head_branch(&cwd)
         .await
-        .map(|(branch, _)| branch)
-        .map_err(|Unanswered| crate::methods::hand_back())
+        .map_err(|Unanswered| crate::methods::hand_back())?;
+    state.publish(&cwd, branch.clone(), observation);
+    tokio::spawn(async move {
+        if state.refresh_core(&cwd).await.is_err() {
+            eprintln!("ortresd: VCS branch refresh failed");
+        }
+    });
+    Ok(branch)
 }
 
 /// `streamBranchChanges`: `{ cwd, refName }` for every published branch move
