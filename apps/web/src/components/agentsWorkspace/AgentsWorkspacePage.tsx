@@ -361,6 +361,7 @@ function AgentsWorkspaceLayout({
   const [middleTab, setMiddleTab] = useState<MiddleTab>("chat");
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [overviewTab, setOverviewTab] = useState<OverviewTab>("members");
+  const [failedMembersOnly, setFailedMembersOnly] = useState(false);
 
   const agent =
     conversation?.kind === "agent"
@@ -1104,7 +1105,20 @@ function AgentsWorkspaceLayout({
                       : [agent?.role, agent?.providerLabel].filter(Boolean).join(" • ")}
                   </p>
                 </div>
-                <StatusPill status={status} failedCount={teamFailed} />
+                <StatusPill
+                  status={status}
+                  failedCount={teamFailed}
+                  ariaLabel={gt("Show failed members")}
+                  onClick={
+                    isGroup && teamFailed > 0
+                      ? () => {
+                          setFailedMembersOnly(true);
+                          setOverviewOpen(true);
+                          setOverviewTab("members");
+                        }
+                      : undefined
+                  }
+                />
                 <Button
                   aria-label={gt("Team members")}
                   aria-pressed={overviewOpen}
@@ -1112,6 +1126,7 @@ function AgentsWorkspaceLayout({
                   variant="ghost"
                   onClick={() => {
                     setOverviewOpen(!overviewOpen);
+                    setFailedMembersOnly(false);
                     if (isGroup) setOverviewTab("members");
                   }}
                 >
@@ -1518,6 +1533,8 @@ function AgentsWorkspaceLayout({
                 providerOptions={providerOptions}
                 tab={overviewTab}
                 onTabChange={setOverviewTab}
+                failedOnly={failedMembersOnly}
+                onFailedOnlyChange={setFailedMembersOnly}
                 readOnly={readOnly}
                 onUndoDelete={
                   isDeleted && activeGroup !== null && !deletedExpired

@@ -179,6 +179,8 @@ export function TeamOverview({
   onUndoDelete,
   tab: controlledTab,
   onTabChange,
+  failedOnly: controlledFailedOnly,
+  onFailedOnlyChange,
 }: {
   group: WorkspaceGroup | null;
   agent: WorkspaceAgent | null;
@@ -194,6 +196,9 @@ export function TeamOverview({
   /** Which team section is open; the page controls it so the header can open Settings. */
   tab?: OverviewTab | undefined;
   onTabChange?: ((tab: OverviewTab) => void) | undefined;
+  /** Show only failed members; the header chip sets it, the members list can clear it. */
+  failedOnly?: boolean | undefined;
+  onFailedOnlyChange?: ((failedOnly: boolean) => void) | undefined;
   onClose: () => void;
   /** Opens Agent details over the overview on one agent, on its Settings tab unless told otherwise. */
   onOpenAgent: (agentId: string, tab?: InspectorTab) => void;
@@ -233,6 +238,12 @@ export function TeamOverview({
   const [localTab, setLocalTab] = useState<OverviewTab>("members");
   const tab = controlledTab ?? localTab;
   const setTab = onTabChange ?? setLocalTab;
+  const [localFailedOnly, setLocalFailedOnly] = useState(false);
+  const failedOnly = controlledFailedOnly ?? localFailedOnly;
+  const setFailedOnly = onFailedOnlyChange ?? setLocalFailedOnly;
+  const visibleMembers = failedOnly
+    ? members.filter((member) => member.status === "failed")
+    : members;
   const [teamDialog, setTeamDialog] = useState<{ readonly selectName: boolean } | null>(null);
   const [teamEditSession, setTeamEditSession] = useState(0);
   const openTeamDialog = (selectName: boolean) => {
@@ -397,7 +408,27 @@ export function TeamOverview({
                     <T>Add agent</T>
                   </Button>
                 )}
-                {group?.ownerIsUser === true ? (
+                {failedOnly ? (
+                  <div className="mb-1.5 flex items-center gap-2 rounded-lg bg-muted/60 px-2 py-1.5">
+                    <span className="min-w-0 flex-1 truncate text-3xs text-muted-foreground">
+                      {gt(
+                        "{count, plural, one {{count} failed member} other {{count} failed members}}",
+                        {
+                          count: visibleMembers.length,
+                        },
+                      )}
+                    </span>
+                    <Button size="sm" variant="outline" onClick={() => setFailedOnly(false)}>
+                      <T>Show all members</T>
+                    </Button>
+                  </div>
+                ) : null}
+                {visibleMembers.length === 0 && failedOnly ? (
+                  <p className="px-2 py-2 text-3xs text-muted-foreground">
+                    <T>No failed members.</T>
+                  </p>
+                ) : null}
+                {!failedOnly && group?.ownerIsUser === true ? (
                   // The user leads this team; the AI deputy coordinates the members.
                   <div className="flex items-center gap-2 rounded-lg px-2 py-2">
                     <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
@@ -416,7 +447,7 @@ export function TeamOverview({
                     </span>
                   </div>
                 ) : null}
-                {members.map((member) => {
+                {visibleMembers.map((member) => {
                   const removalBlock =
                     group === null
                       ? null

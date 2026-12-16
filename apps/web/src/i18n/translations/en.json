@@ -3545,6 +3545,7 @@
   "d08b49614893b6ec": "Back to agents",
   "0560983c4aa7b8ac": "{count, plural, one {{count} member} other {{count} members}} • follows a workflow",
   "0ef2e1d1bbea3a9d": "{count, plural, one {{count} member} other {{count} members}}",
+  "845548a17a391095": "Show failed members",
   "d7a9431a011cdd51": "Team members",
   "d54cd153f6e13f09": "More actions",
   "c0559d32d12aa018": "Deletion window expired",
@@ -3947,6 +3948,7 @@
   "7d52036bb0b1d0d3": "Specialist agent",
   "52fb4595b8e8e3c6": "{count} members",
   "0031b0757899c9de": "Members",
+  "ed87fe9ec7790e87": "{count, plural, one {{count} failed member} other {{count} failed members}}",
   "f874fc72e70f3229": "No active task",
   "bb032c4f73d1b305": "complete",
   "6e1cf7870eb5af9c": "Paused",
@@ -3958,6 +3960,8 @@
   "f15ca1e0edf624e9": "Needs your decision",
   "ce4c0cd9b148f900": "Details and settings",
   "76dc0a33820e4b20": "Add agent",
+  "3a30298143a4edee": "Show all members",
+  "6e8f588c7337c267": "No failed members.",
   "c056a98308813c88": "Current task",
   "51f5a1cdb8df297e": "Delegation",
   "b134f0b607456aad": "Recent activity",
@@ -4172,7 +4176,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4184,7 +4191,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",

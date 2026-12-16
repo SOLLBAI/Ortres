@@ -81,6 +81,45 @@ describe("team overview", () => {
   });
 });
 
+describe("failed members filter (#956)", () => {
+  function FailedFilterHarness() {
+    const [failedOnly, setFailedOnly] = useState(true);
+    return (
+      <TeamOverview
+        group={group}
+        agent={null}
+        members={[
+          createAgent({ name: "Broken Member", status: "failed", groupId: "team-1" }),
+          createAgent({ name: "Healthy Member", status: "idle", groupId: "team-1" }),
+        ]}
+        leader={null}
+        edges={[]}
+        tasks={[]}
+        events={[]}
+        providerOptions={[]}
+        onOpenAgent={onOpenAgent}
+        onClose={() => {}}
+        onUpdateAgent={() => {}}
+        failedOnly={failedOnly}
+        onFailedOnlyChange={setFailedOnly}
+      />
+    );
+  }
+
+  it("shows only failed members while filtered and clears back to all", async () => {
+    await using screen = await render(<FailedFilterHarness />);
+
+    expect(screen.getByText("Broken Member").query()).not.toBeNull();
+    expect(screen.getByText("Healthy Member").query()).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all members" }));
+
+    expect(screen.getByText("Broken Member").query()).not.toBeNull();
+    expect(screen.getByText("Healthy Member").query()).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Show all members" }).query()).toBeNull();
+  });
+});
+
 describe("team avatar", () => {
   it("shows a custom team avatar", async () => {
     await using screen = await render(overview(() => {}, vi.fn(), { ...group, avatar: "🎨" }));
