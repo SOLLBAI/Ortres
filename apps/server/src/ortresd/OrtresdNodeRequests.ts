@@ -12,7 +12,7 @@ import { VcsStatusRemoteResult } from "@ortres/contracts";
 import { GitManager } from "../git/GitManager.ts";
 import * as OrtresdInternal from "./OrtresdInternal.ts";
 
-/** What this server runs when ortresd asks, by request tag. Failures are defects ortresd only logs. */
+/** What this server runs when ortresd asks, by request tag. On a failure ortresd hands the work back. */
 export type NodeRequestHandlers = Readonly<
   Record<string, (payload: unknown) => Effect.Effect<unknown>>
 >;
