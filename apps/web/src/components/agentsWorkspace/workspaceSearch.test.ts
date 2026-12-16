@@ -173,3 +173,34 @@ describe("searchWorkspace", () => {
     expect(result).toEqual({ teams: [], agents: [] });
   });
 });
+
+describe("team status in search results", () => {
+  it("reports attention and the failed count the Agents header shows", () => {
+    const dev = team("dev", "Development Team");
+    const failed = {
+      ...createAgent({ name: "Broken", role: "Engineer", groupId: dev.id }),
+      status: "failed" as const,
+    };
+    const idle = createAgent({ name: "Waiting", role: "Engineer", groupId: dev.id });
+    const [result] = recentWorkspaceItems([
+      { project, state: state({ groups: [dev], agents: [failed, idle] }) },
+    ]).teams;
+
+    expect(result?.status).toBe("attention");
+    expect(result?.failedCount).toBe(1);
+  });
+
+  it("reports running while a member is running", () => {
+    const dev = team("dev", "Development Team");
+    const running = {
+      ...createAgent({ name: "Busy", role: "Engineer", groupId: dev.id }),
+      status: "running" as const,
+    };
+    const [result] = recentWorkspaceItems([
+      { project, state: state({ groups: [dev], agents: [running] }) },
+    ]).teams;
+
+    expect(result?.status).toBe("running");
+    expect(result?.failedCount).toBe(0);
+  });
+});

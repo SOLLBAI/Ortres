@@ -127,6 +127,7 @@ import { useOpenProjectFolder } from "../hooks/useOpenProjectFolder";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { writeLocalStorageValue } from "../hooks/useLocalStorage";
 import { AgentAvatar } from "./agentsWorkspace/WorkspaceChrome";
+import { AGENT_STATUS_LABELS } from "./agentsWorkspace/types";
 import {
   AGENTS_WORKSPACE_PROJECT_STORAGE_KEY,
   agentsWorkspaceProjectKey,
@@ -1103,20 +1104,29 @@ function OpenCommandPaletteDialog(props: {
       search: conversation.kind === "team" ? { team: conversation.id } : { agent: conversation.id },
     });
   };
-  const teamPaletteItem = (team: WorkspaceTeamResult<Project>): CommandPaletteActionItem => ({
-    kind: "action",
-    value: `workspace-team:${team.project.environmentId}:${team.project.id}:${team.group.id}`,
-    searchTerms: [team.group.name, team.group.description ?? ""],
-    title: team.group.name,
-    description: gt("{count} members · {status}", {
-      count: team.memberCount,
-      status: team.running ? gt("Running") : gt("Idle"),
-    }),
-    icon: <UsersIcon className={ITEM_ICON_CLASS} />,
-    run: async () => {
-      await openWorkspaceConversation(team.project, { kind: "team", id: team.group.id });
-    },
-  });
+  const teamPaletteItem = (team: WorkspaceTeamResult<Project>): CommandPaletteActionItem => {
+    const status = messages(AGENT_STATUS_LABELS[team.status]);
+    const failed =
+      team.status === "attention" && team.failedCount > 0
+        ? ` · ${gt("{count, plural, one {{count} failed} other {{count} failed}}", {
+            count: team.failedCount,
+          })}`
+        : "";
+    return {
+      kind: "action",
+      value: `workspace-team:${team.project.environmentId}:${team.project.id}:${team.group.id}`,
+      searchTerms: [team.group.name, team.group.description ?? ""],
+      title: team.group.name,
+      description: gt("{count} members · {status}", {
+        count: team.memberCount,
+        status: `${status}${failed}`,
+      }),
+      icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await openWorkspaceConversation(team.project, { kind: "team", id: team.group.id });
+      },
+    };
+  };
   const agentPaletteItem = (agent: WorkspaceAgentResult<Project>): CommandPaletteActionItem => {
     const teamName = agent.team?.name ?? null;
     return {
@@ -1615,6 +1625,39 @@ function OpenCommandPaletteDialog(props: {
       icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
       addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: NEW_THREAD_IN_GROUP, label: gt("Projects"), items: newThreadProjectItems }],
+    });
+
+    actionItems.push({
+      kind: "action",
+      value: "action:create-agent",
+      searchTerms: ["create", "agent", "new agent", "specialist"],
+      title: gt("Create agent"),
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ href: "/agents/new?type=agent" });
+      },
+    });
+
+    actionItems.push({
+      kind: "action",
+      value: "action:create-team",
+      searchTerms: ["create", "team", "new team", "agents"],
+      title: gt("Create a team"),
+      icon: <UsersIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ href: "/agents/new?type=team" });
+      },
+    });
+
+    actionItems.push({
+      kind: "action",
+      value: "action:browse-agent-templates",
+      searchTerms: ["create", "browse", "templates", "template", "team"],
+      title: gt("Browse templates"),
+      icon: <StoreIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ href: "/agents/new?type=team&template=software-dev" });
+      },
     });
 
     if (activeProjectTitle && contextualProjectRef !== null && agentProfiles.length > 0) {
