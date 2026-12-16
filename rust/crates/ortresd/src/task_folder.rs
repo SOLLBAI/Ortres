@@ -180,9 +180,22 @@ pub fn task_folder_answer(connection: &Connection, candidates: &[String]) -> Opt
     }))
 }
 
-/// The project's folder when its row decodes as `ProjectDbRow` without doubt: a
-/// strict subset, the shape projects without scripts, icons or models are stored in.
+/// A project row that decodes as `ProjectDbRow` without doubt: its stored folder and
+/// tracked folders.
+pub(crate) struct ProjectRow {
+    pub workspace_root: String,
+    pub tracked_folders: Vec<Value>,
+}
+
+/// The project's folder when its row decodes as `ProjectDbRow` without doubt.
 fn project_root(connection: &Connection, project_id: &str) -> Option<String> {
+    let root = project_row(connection, project_id)?.workspace_root;
+    is_plain_root(&root).then(|| resolve_absolute(&root))
+}
+
+/// A project row Node decodes as `ProjectDbRow` without doubt: a strict subset, the shape
+/// projects without scripts, icons or models are stored in.
+pub(crate) fn project_row(connection: &Connection, project_id: &str) -> Option<ProjectRow> {
     let mut statement = connection
         .prepare(
             "SELECT project_id, title, has_custom_title, workspace_root,
@@ -219,9 +232,19 @@ fn project_root(connection: &Connection, project_id: &str) -> Option<String> {
         && optional_text(&row[12])
         && text(&row[13]).is_some()
         && text(&row[14]).is_some()
-        && optional_text(&row[15]);
-    let root = text(&row[3])?;
-    (valid && is_plain_root(root)).then(|| resolve_absolute(root))
+        && optional_text(&row[15])
+        && text(&row[3]).is_some_and(is_untrimmed);
+    if !valid {
+        return None;
+    }
+    let tracked_folders = serde_json::from_str::<Value>(text(&row[10])?)
+        .ok()?
+        .as_array()?
+        .clone();
+    Some(ProjectRow {
+        workspace_root: text(&row[3])?.to_string(),
+        tracked_folders,
+    })
 }
 
 /// `ProjectTrackedFolders`, only for entries no decoder could read differently.
@@ -266,9 +289,9 @@ fn one_of(value: &Value, allowed: &[&str]) -> bool {
     value.as_str().is_some_and(|text| allowed.contains(&text))
 }
 
-/// `worktreeLayout` from a `t3.json` that decodes as `T3ProjectFile`; `None` when unsure.
-/// Only strict JSON is taken: Node's comment and trailing-comma stripping leaves it unchanged.
-fn worktree_layout(contents: &[u8]) -> Option<Vec<(&'static str, String)>> {
+/// A `t3.json` that decodes as `T3ProjectFile`; `None` when unsure. Only strict JSON is
+/// taken: Node's comment and trailing-comma stripping leaves it unchanged.
+pub(crate) fn project_file(contents: &[u8]) -> Option<Map<String, Value>> {
     if contents.starts_with(b"\xEF\xBB\xBF") {
         return None;
     }
@@ -328,10 +351,24 @@ fn worktree_layout(contents: &[u8]) -> Option<Vec<(&'static str, String)>> {
     if !valid {
         return None;
     }
-    let Some(layout) = file.get("worktreeLayout") else {
-        return Some(Vec::new());
-    };
-    let layout = layout.as_object()?;
+    if file.contains_key("worktreeLayout") {
+        worktree_layout(file)?;
+    }
+    Some(file.clone())
+}
+
+/// `worktreeLayout` from a `t3.json` that decodes as `T3ProjectFile`; `None` when unsure.
+fn layout_commands(contents: &[u8]) -> Option<Vec<(&'static str, String)>> {
+    let file = project_file(contents)?;
+    if file.contains_key("worktreeLayout") {
+        worktree_layout(&file)
+    } else {
+        Some(Vec::new())
+    }
+}
+
+fn worktree_layout(file: &Map<String, Value>) -> Option<Vec<(&'static str, String)>> {
+    let layout = file.get("worktreeLayout")?.as_object()?;
     let mut commands = vec![(
         "create",
         file_text(layout.get("create")?, COMMAND_MAX_LENGTH)?.to_string(),
@@ -351,7 +388,7 @@ pub fn layout_commands_answer(connection: &Connection, project_id: &str) -> Opti
         format!("{root}{}t3.json", separator())
     };
     let declared = match std::fs::read(&file) {
-        Ok(contents) => worktree_layout(&contents)?,
+        Ok(contents) => layout_commands(&contents)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
         Err(_) => return None,
     };

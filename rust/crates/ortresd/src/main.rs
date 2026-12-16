@@ -11,6 +11,7 @@ mod inference;
 mod iso;
 mod linked_threads;
 mod list_entries;
+mod list_folders;
 mod list_refs;
 mod methods;
 mod net;
