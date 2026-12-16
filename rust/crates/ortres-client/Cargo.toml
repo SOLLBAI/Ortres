@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ortres-paths = { path = "../ortres-paths" }
 
 [lints]
 workspace = true
