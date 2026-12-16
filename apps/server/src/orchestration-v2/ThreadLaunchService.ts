@@ -47,6 +47,7 @@ import {
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
+  sanitizeBranchFragment,
 } from "@ortres/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -647,13 +648,14 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
+          const naming = {
+            mode: settings.branchNamingMode,
+            prefix: settings.branchNamePrefix,
+            instructions: settings.branchNameInstructions,
+          };
           return yield* textGeneration
             .generateBranchName({
-              naming: {
-                mode: settings.branchNamingMode,
-                prefix: settings.branchNamePrefix,
-                instructions: settings.branchNameInstructions,
-              },
+              naming,
               cwd,
               message: message.text,
               attachments: message.attachments,
@@ -676,6 +678,21 @@ const make = Effect.gen(function* () {
                 branch: result.branch,
                 exactName: settings.branchNamingMode === "custom",
               })),
+              // A failed or timed-out writer must not leave the branch with its temporary hex.
+              Effect.catchTags({
+                TextGenerationError: () =>
+                  Effect.logWarning(
+                    "Branch name generation failed; naming the branch from the task text",
+                  ).pipe(
+                    Effect.as({
+                      branch: formatGeneratedBranchName(
+                        sanitizeBranchFragment(message.text),
+                        naming,
+                      ),
+                      exactName: false,
+                    }),
+                  ),
+              }),
             );
         },
       );
