@@ -4,6 +4,7 @@
 
 use crate::net::{SIDECAR_HEADER, secret_matches};
 use crate::proxy::status;
+use crate::vcs_branch::{self, VcsState};
 use axum::body::Body;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -20,36 +21,49 @@ pub const URL_ENV: &str = "ORTRES_ORTRESD_URL";
 const PATH: &str = "/internal";
 const PING: &str = "internal.ping";
 const TICKS: &str = "internal.ticks";
+const STREAM_BRANCH_STATUS: &str = "internal.vcs.streamBranchStatus";
+const REFRESH_BRANCH_STATUS: &str = "internal.vcs.refreshBranchStatus";
+const STREAM_BRANCH_CHANGES: &str = "internal.vcs.streamBranchChanges";
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
 
 pub fn url(address: SocketAddr) -> String {
     format!("ws://{address}{PATH}")
 }
 
-pub async fn serve(listener: TcpListener, secret: String) -> std::io::Result<()> {
+struct Internal {
+    secret: String,
+    vcs: Arc<VcsState>,
+}
+
+pub async fn serve(
+    listener: TcpListener,
+    secret: String,
+    vcs: Arc<VcsState>,
+) -> std::io::Result<()> {
     let app = axum::Router::new()
         .route(PATH, axum::routing::get(upgrade))
-        .with_state(Arc::new(secret));
+        .with_state(Arc::new(Internal { secret, vcs }));
     axum::serve(listener, app).await
 }
 
 async fn upgrade(
-    State(secret): State<Arc<String>>,
+    State(internal): State<Arc<Internal>>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response<Body> {
     let authorized = headers
         .get(SIDECAR_HEADER)
-        .is_some_and(|presented| secret_matches(presented.as_bytes(), secret.as_bytes()));
+        .is_some_and(|presented| secret_matches(presented.as_bytes(), internal.secret.as_bytes()));
     if !authorized {
         return status(StatusCode::UNAUTHORIZED);
     }
+    let vcs = internal.vcs.clone();
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(serve_socket)
+        .on_upgrade(move |socket| serve_socket(socket, vcs))
 }
 
-async fn serve_socket(socket: WebSocket) {
+async fn serve_socket(socket: WebSocket, vcs: Arc<VcsState>) {
     let (outgoing, incoming) = socket.split();
     let incoming = incoming
         .take_while(|message| future::ready(message.is_ok()))
@@ -65,14 +79,44 @@ async fn serve_socket(socket: WebSocket) {
     serve_connection(
         incoming,
         Box::pin(outgoing),
-        Arc::new(router()),
+        Arc::new(router(vcs)),
         ServerOptions::default(),
     )
     .await;
 }
 
-fn router() -> Router {
+/// The `cwd` of a `VcsStatusInput` Node already decoded.
+fn cwd(payload: &Value) -> Result<String, Failure> {
+    payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| Failure::Die(json!("Expected string\n  at [\"cwd\"]")))
+}
+
+/// What Node's `VcsStatusBroadcaster` asks of ortresd. A branch read that
+/// fails with `OrtresdDefer` (only ever before its first value) is Node's to run.
+fn router(vcs: Arc<VcsState>) -> Router {
+    let status_vcs = vcs.clone();
+    let refresh_vcs = vcs.clone();
     Router::new()
+        .stream(STREAM_BRANCH_STATUS, move |payload, _| {
+            match cwd(&payload) {
+                Ok(cwd) => vcs_branch::stream_branch_status(status_vcs.clone(), cwd),
+                Err(failure) => stream::once(async { Err(failure) }).boxed(),
+            }
+        })
+        .unary(REFRESH_BRANCH_STATUS, move |payload, _| {
+            let vcs = refresh_vcs.clone();
+            async move {
+                let branch = vcs_branch::refresh_branch(vcs, cwd(&payload)?).await?;
+                Ok(branch.to_json())
+            }
+            .boxed()
+        })
+        .stream(STREAM_BRANCH_CHANGES, move |_, _| {
+            vcs_branch::stream_branch_changes(vcs.clone())
+        })
         .unary(PING, |_, _| async { Ok(json!("pong")) }.boxed())
         .stream(TICKS, |payload, _| {
             let Some(count) = payload.get("count").and_then(Value::as_u64) else {
@@ -98,9 +142,13 @@ mod tests {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
     async fn listen() -> std::io::Result<String> {
+        listen_with(Arc::default()).await
+    }
+
+    async fn listen_with(vcs: Arc<VcsState>) -> std::io::Result<String> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
-        tokio::spawn(serve(listener, "secret".into()));
+        tokio::spawn(serve(listener, "secret".into(), vcs));
         Ok(url(address))
     }
 
@@ -152,6 +200,32 @@ mod tests {
                 "Expected a non-negative integer\n  at [\"count\"]"
             )))]
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn serves_branches_and_their_changes_to_node() -> Result<(), String> {
+        let vcs = Arc::new(VcsState::default());
+        vcs.set_git(Some("git".into()));
+        let url = listen_with(vcs).await.map_err(|e| e.to_string())?;
+        let client = connect(&url, Some("secret")).await?;
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let cwd = ortres_fs::read_file::node_realpath(&dir.path().to_string_lossy())
+            .map_err(|e| e.to_string())?;
+        let mut changes = client.subscribe(STREAM_BRANCH_CHANGES, json!({}));
+        let none = json!({ "refName": null, "isRepo": false });
+        assert_eq!(
+            client
+                .call(REFRESH_BRANCH_STATUS, json!({ "cwd": cwd }))
+                .await,
+            Ok(none.clone())
+        );
+        assert_eq!(
+            changes.next().await,
+            Some(Ok(json!({ "cwd": cwd, "refName": null })))
+        );
+        let mut branches = client.subscribe(STREAM_BRANCH_STATUS, json!({ "cwd": cwd }));
+        assert_eq!(branches.next().await, Some(Ok(none)));
         Ok(())
     }
 

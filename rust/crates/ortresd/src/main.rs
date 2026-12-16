@@ -31,6 +31,7 @@ mod task_folder;
 mod team_workspace;
 mod thread_titles;
 mod turn_item;
+mod vcs_branch;
 mod webhook_deliveries;
 mod workspace;
 
@@ -82,8 +83,14 @@ async fn run(args: Args) -> anyhow::Result<()> {
     );
     let ortresd_listener = TcpListener::bind("127.0.0.1:0").await?;
     let ortresd_url = internal::url(ortresd_listener.local_addr()?);
+    // Node's broadcaster and the clients ortresd answers share one view of git.
+    let vcs = Arc::new(vcs_branch::VcsState::default());
     let mut servers = tokio::task::JoinSet::new();
-    servers.spawn(internal::serve(ortresd_listener, secret.clone()));
+    servers.spawn(internal::serve(
+        ortresd_listener,
+        secret.clone(),
+        vcs.clone(),
+    ));
     let mut sidecar = sidecar::start(
         &args.node,
         &args.entry,
@@ -97,6 +104,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
     if listen.mtls {
         bail!("ortresd cannot serve local mTLS yet; run the Node server directly");
     }
+    vcs.set_git(listen.git_command.clone());
     let state = Arc::new(AppState {
         upstream_port: internal_port,
         secret,
@@ -125,6 +133,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         }),
         marketplace: Arc::new(listen.marketplace.clone()),
         search_indexes: Arc::default(),
+        vcs,
     });
     let app = Router::new()
         .fallback(proxy::handle)

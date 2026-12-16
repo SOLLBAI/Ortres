@@ -28,6 +28,7 @@ pub struct AppState {
     pub marketplace: Arc<crate::marketplace::Marketplace>,
     /// Workspace search indexes for `projects.searchEntries`.
     pub search_indexes: Arc<crate::file_search::Indexes>,
+    pub vcs: Arc<crate::vcs_branch::VcsState>,
 }
 
 pub async fn handle(
