@@ -1422,7 +1422,7 @@ export const layerFromEnvironment = Layer.unwrap(
     OrtresdInternal.OrtresdInternalConfig,
     Option.match({
       onNone: () => layer,
-      onSome: (config) => layerOrtresdProxy.pipe(Layer.provide(OrtresdInternal.layer(config))),
+      onSome: () => layerOrtresdProxy.pipe(Layer.provide(OrtresdInternal.layerFromConfig)),
     }),
   ),
 );

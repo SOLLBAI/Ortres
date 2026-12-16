@@ -44,6 +44,7 @@ const layerOrtresd = (handlers: BranchHandlers) =>
         "internal.vcs.streamBranchChanges": () => handlers.streamBranchChanges ?? Stream.never,
         "internal.vcs.readLocalStatus": (input) =>
           handlers.readLocalStatus?.(input) ?? Effect.die(deferral),
+        "internal.vcs.readRemoteDetails": () => Effect.die(deferral),
       }),
     ),
   );

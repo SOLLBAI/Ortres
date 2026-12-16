@@ -4,11 +4,26 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { VcsBranchStatus, VcsStatusInput, VcsStatusLocalResult } from "@ortres/contracts";
+
+/** `GitRemoteStatusDetails` (apps/server/src/vcs/GitVcsDriver.ts), in its key order. */
+const GitRemoteStatusDetails = Schema.Struct({
+  isRepo: Schema.Boolean,
+  hasPrimaryRemote: Schema.Boolean,
+  defaultBranch: Schema.NullOr(Schema.String),
+  isDefaultBranch: Schema.Boolean,
+  branch: Schema.NullOr(Schema.String),
+  upstreamRef: Schema.NullOr(Schema.String),
+  hasUpstream: Schema.Boolean,
+  aheadCount: Schema.Number,
+  behindCount: Schema.Number,
+  aheadOfDefaultCount: Schema.Number,
+});
 
 /**
  * Methods ortresd (rust/crates/ortresd/src/internal.rs) serves to this server
@@ -37,6 +52,10 @@ export class OrtresdInternalRpcs extends RpcGroup.make(
   Rpc.make("internal.vcs.readLocalStatus", {
     payload: { cwd: Schema.String, includeBranchChanges: Schema.Boolean },
     success: VcsStatusLocalResult,
+  }),
+  Rpc.make("internal.vcs.readRemoteDetails", {
+    payload: { cwd: Schema.String, includeAheadOfDefault: Schema.Boolean },
+    success: GitRemoteStatusDetails,
   }),
 ) {}
 
@@ -96,3 +115,17 @@ export const layer = (options: {
       ),
     ),
   );
+
+/**
+ * `layer` with `OrtresdInternalConfig`, for layers that only build behind
+ * ortresd. A single value, so every user shares one socket.
+ */
+export const layerFromConfig = Layer.unwrap(
+  Effect.map(
+    OrtresdInternalConfig,
+    Option.match({
+      onNone: () => Layer.effect(OrtresdInternal, Effect.die("ortresd did not start this server")),
+      onSome: layer,
+    }),
+  ),
+);

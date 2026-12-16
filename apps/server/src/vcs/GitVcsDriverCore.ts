@@ -7142,6 +7142,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     statusDetails,
     statusDetailsLocal,
     statusDetailsRemote,
+    refreshStatusUpstream,
     readLocalStatusRefSnapshot,
     readRefSnapshot,
     prepareCommitContext,
