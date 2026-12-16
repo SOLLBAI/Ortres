@@ -154,37 +154,52 @@ const commandOnPath = (command: string) =>
     Effect.orElseSucceed(() => false),
   );
 
-/** Agents that run local models, and how to tell one is on this machine. */
+/** CLI agents that start off until their command is found on this machine. */
 const LOCAL_AGENT_DETECTORS: ReadonlyArray<LocalAgentDetector> = [
   { driver: ProviderDriverKind.make("pi"), found: commandOnPath("pi") },
   { driver: ProviderDriverKind.make("omp"), found: commandOnPath("omp") },
   { driver: ProviderDriverKind.make("opencode"), found: commandOnPath("opencode") },
   { driver: ProviderDriverKind.make("noname"), found: noNameServerAnswers() },
+  { driver: ProviderDriverKind.make("codex"), found: commandOnPath("codex") },
+  { driver: ProviderDriverKind.make("claudeAgent"), found: commandOnPath("claude") },
 ];
 
 /**
- * Local agents start off like other optional drivers, so settings-only fallbacks never pick one
- * that is missing. One found on this machine is switched on, unless its instance was configured
- * here before: turning it off is a configuration and is kept.
+ * CLI agents start off like other optional drivers, so settings-only fallbacks never pick one
+ * that is missing. One found on this machine is switched on, unless its instance was explicitly
+ * enabled or disabled here: a configured instance without an explicit flag follows detection and
+ * keeps its settings when it is switched on.
  */
 export const seedLocalAgentInstances = Effect.fn(
   "ProviderInstanceRegistryHydration.seedLocalAgentInstances",
 )(function* (detectors: ReadonlyArray<LocalAgentDetector> = LOCAL_AGENT_DETECTORS) {
   const serverSettings = yield* Settings.ServerSettingsService;
   const configured = (yield* serverSettings.getSettings).providerInstances;
-  const candidates = detectors.filter(
-    ({ driver }) =>
-      !(defaultInstanceIdForDriver(driver) in configured) &&
-      ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver) === undefined,
-  );
+  const candidates = detectors.filter(({ driver }) => {
+    const instanceId = defaultInstanceIdForDriver(driver);
+    if (
+      ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver) !== undefined
+    ) {
+      return false;
+    }
+    const existing = configured[instanceId];
+    if (existing === undefined) return true;
+    return (
+      existing.enabled === undefined &&
+      providerInstanceConfigEnabledFlag(existing.config) === undefined
+    );
+  });
   const found = yield* Effect.filter(candidates, (detector) => detector.found, {
     concurrency: "unbounded",
   });
   for (const { driver } of found) {
+    const instanceId = defaultInstanceIdForDriver(driver);
+    const existing = configured[instanceId];
     yield* serverSettings.updateProviderInstance({
       operation: "upsert",
-      instanceId: defaultInstanceIdForDriver(driver),
-      instance: { driver, enabled: true },
+      instanceId,
+      instance:
+        existing === undefined ? { driver, enabled: true } : { ...existing, driver, enabled: true },
     });
   }
 });

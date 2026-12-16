@@ -863,6 +863,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             enabled: false,
             config: {},
           },
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+          },
         },
       });
 
@@ -884,6 +888,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         },
         [claude]: {
           driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
           config: { customModels: ["z-ai/glm-5.3-flash"] },
         },
       };
@@ -2852,6 +2857,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               [cursorId]: { driver: cursor, enabled: true },
               // A default instance id is no proof of its driver.
               codex: { driver: cursor, enabled: true },
+              claudeAgent: { driver: "claudeAgent", enabled: true },
             },
             textGenerationFallback: "any",
             textGenerationModelSelection: { instanceId: cursorId, model: "auto" },
