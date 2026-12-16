@@ -25,6 +25,7 @@ const LIST_REFS: &str = "vcs.listRefs";
 const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
 const GET_DIFF_FILE_CONTENTS: &str = "review.getDiffFileContents";
 const ISSUES_LINKED_THREADS: &str = "issues.linkedThreads";
+const PULL_REQUESTS_LINKED_THREADS: &str = "pullRequests.linkedThreads";
 const TASKS_GET_DETAIL: &str = "tasks.getDetail";
 const LIST_WEBHOOK_DELIVERIES: &str = "scheduledTasks.listWebhookDeliveries";
 const GET_WEBHOOK_DELIVERY: &str = "scheduledTasks.getWebhookDelivery";
@@ -69,6 +70,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
+                    }
+                    Some(PULL_REQUESTS_LINKED_THREADS) => {
+                        payload.is_some_and(crate::pr_linked_threads::is_valid_input)
                     }
                     Some(TASKS_GET_DETAIL) => payload.is_some_and(is_valid_task_detail),
                     Some(LIST_WEBHOOK_DELIVERIES) => {
@@ -334,6 +338,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | REVIEW_BRANCH_COMMITS
             | GET_DIFF_FILE_CONTENTS
             | ISSUES_LINKED_THREADS
+            | PULL_REQUESTS_LINKED_THREADS
             | TASKS_GET_DETAIL
             | LIST_WEBHOOK_DELIVERIES
             | GET_WEBHOOK_DELIVERY
@@ -432,6 +437,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let turn_item_db = db.clone();
     let issue_scopes = scopes.clone();
     let issue_db = db.clone();
+    let pr_link_scopes = scopes.clone();
+    let pr_link_db = db.clone();
     let task_scopes = scopes.clone();
     let task_db = db.clone();
     let webhook_scopes = scopes.clone();
@@ -735,6 +742,18 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 require_scope(&scopes, "orchestration:read")?;
                 read_db(move || {
                     db.read(|connection| crate::linked_threads::answer(connection, &payload))
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(PULL_REQUESTS_LINKED_THREADS, move |payload, _| {
+            let scopes = pr_link_scopes.clone();
+            let db = pr_link_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                read_db(move || {
+                    db.read(|connection| crate::pr_linked_threads::answer(connection, &payload))
                 })
                 .await
             }
