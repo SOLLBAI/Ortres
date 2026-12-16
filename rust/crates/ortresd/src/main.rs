@@ -35,6 +35,7 @@ mod turn_item;
 mod vcs_branch;
 mod vcs_status;
 mod webhook_deliveries;
+mod workflow_run;
 mod workspace;
 
 use anyhow::{Context, bail};
