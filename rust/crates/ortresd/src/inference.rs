@@ -31,26 +31,14 @@ const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 /// The `{ last }` result for `thread_id`.
 pub fn latest_for_thread(connection: &Connection, thread_id: &str) -> Option<Value> {
-    let mut statement = connection
-        .prepare_cached(
-            "SELECT * FROM inference_requests
-             WHERE thread_id = ?1 AND status = 'completed'
-             ORDER BY received_at DESC
-             LIMIT 2",
-        )
-        .ok()?;
-    let names: Vec<String> = statement.column_names().map(str::to_string).collect();
-    let mut rows = statement.query([thread_id]).ok()?;
-    let mut records = Vec::new();
-    while let Some(row) = rows.next().ok()? {
-        let column = |name: &str| {
-            names
-                .iter()
-                .position(|column| column == name)
-                .and_then(|index| row.get_ref(index).ok())
-        };
-        records.push(Record::read(&column)?);
-    }
+    let records = read_records(
+        connection,
+        "SELECT * FROM inference_requests
+         WHERE thread_id = ?1 AND status = 'completed'
+         ORDER BY received_at DESC
+         LIMIT 2",
+        thread_id,
+    )?;
     let mut records = records.into_iter();
     let Some(latest) = records.next() else {
         return Some(single("last", Value::Null));
@@ -62,6 +50,187 @@ pub fn latest_for_thread(connection: &Connection, thread_id: &str) -> Option<Val
     ))
 }
 
+/// The rows `sql` selects, when Node's `Row` schema decodes every one unchanged.
+fn read_records(
+    connection: &Connection,
+    sql: &str,
+    parameter: impl rusqlite::ToSql,
+) -> Option<Vec<Record>> {
+    let mut statement = connection.prepare_cached(sql).ok()?;
+    let names: Vec<String> = statement.column_names().map(str::to_string).collect();
+    let mut rows = statement.query([parameter]).ok()?;
+    let mut records = Vec::new();
+    while let Some(row) = rows.next().ok()? {
+        let column = |name: &str| {
+            names
+                .iter()
+                .position(|column| column == name)
+                .and_then(|index| row.get_ref(index).ok())
+        };
+        records.push(Record::read(&column)?);
+    }
+    Some(records)
+}
+
+/// `server.getInferenceUsage`, ported from `summarize`, at `now` in milliseconds.
+/// Node turns a row its schema rejects into an empty summary; that goes to Node too.
+pub fn usage(connection: &Connection, window: &str, now: i64) -> Option<Value> {
+    let window_ms: i64 = match window {
+        "24h" => 24 * 60 * 60 * 1_000,
+        "7d" => 7 * 24 * 60 * 60 * 1_000,
+        _ => return None,
+    };
+    let records = read_records(
+        connection,
+        "SELECT * FROM inference_requests WHERE received_at >= ?1",
+        now - window_ms,
+    )?;
+    let mut groups: Vec<Vec<Record>> = Vec::new();
+    for record in records {
+        let same = |group: &&mut Vec<Record>| {
+            group.first().is_some_and(|first| {
+                first.server_id == record.server_id
+                    && first.model == record.model
+                    && first.purpose == record.purpose
+            })
+        };
+        match groups.iter_mut().find(same) {
+            Some(group) => group.push(record),
+            None => groups.push(vec![record]),
+        }
+    }
+    // `localeCompare` on server, model and purpose; a tie would leave the order to SQLite's.
+    let collator = ortres_fs::browse::COLLATOR.as_ref()?;
+    let order = |a: &Record, b: &Record| {
+        collator
+            .compare(&a.server_id, &b.server_id)
+            .then_with(|| collator.compare(&a.model, &b.model))
+            .then_with(|| collator.compare(&a.purpose, &b.purpose))
+    };
+    let mut firsts: Vec<(&Record, usize)> = groups
+        .iter()
+        .enumerate()
+        .filter_map(|(index, group)| group.first().map(|first| (first, index)))
+        .collect();
+    firsts.sort_by(|(a, _), (b, _)| order(a, b));
+    if firsts
+        .windows(2)
+        .any(|pair| order(pair[0].0, pair[1].0) != std::cmp::Ordering::Less)
+    {
+        return None;
+    }
+    let rows = firsts
+        .iter()
+        .map(|(_, index)| usage_row(groups.get(*index)?))
+        .collect::<Option<Vec<_>>>()?;
+    let mut summary = Map::new();
+    summary.insert("window".into(), Value::String(window.to_string()));
+    summary.insert(
+        "generatedAt".into(),
+        Value::String(crate::iso::format(now as f64)?),
+    );
+    summary.insert("rows".into(), Value::Array(rows));
+    Some(Value::Object(summary))
+}
+
+/// One `InferenceUsageRow`, keys in its schema's order.
+fn usage_row(group: &[Record]) -> Option<Value> {
+    let first = group.first()?;
+    let failures: Vec<&Record> = group.iter().filter(|record| record.is_failure()).collect();
+    let mut row = Map::new();
+    row.insert("serverId".into(), Value::String(first.server_id.clone()));
+    row.insert("model".into(), Value::String(first.model.clone()));
+    row.insert("purpose".into(), Value::String(first.purpose.clone()));
+    row.insert("requests".into(), Value::from(group.len()));
+    row.insert("failed".into(), Value::from(failures.len()));
+    row.insert(
+        "promptTokens".into(),
+        total(group.iter().map(|record| record.prompt_tokens))?,
+    );
+    row.insert(
+        "cachedPromptTokens".into(),
+        total(group.iter().map(|record| record.cached_prompt_tokens))?,
+    );
+    row.insert(
+        "promptTokensWithCacheData".into(),
+        total(
+            group
+                .iter()
+                .filter(|record| record.cached_prompt_tokens.is_some())
+                .map(|record| record.prompt_tokens),
+        )?,
+    );
+    row.insert(
+        "completionTokens".into(),
+        total(group.iter().map(|record| record.completion_tokens))?,
+    );
+    if let Some(latest) = failures
+        .iter()
+        .map(|record| record.received_at)
+        .reduce(f64::max)
+    {
+        // Node keeps the first of equally recent failures in SQLite's row order.
+        let mut tied = failures
+            .iter()
+            .filter(|record| record.received_at == latest)
+            .map(|record| record.last_failure());
+        let last_failure = tied.next()??;
+        for other in tied {
+            if other? != last_failure {
+                return None;
+            }
+        }
+        row.insert("lastFailure".into(), Value::Object(last_failure));
+    }
+    row.insert(
+        "queueWaitMs".into(),
+        distribution(group.iter().map(|record| record.queue_wait_ms))?,
+    );
+    row.insert(
+        "ttftMs".into(),
+        distribution(group.iter().map(|record| record.ttft_ms))?,
+    );
+    row.insert(
+        "decodeTokensPerSecond".into(),
+        distribution(group.iter().map(Record::decode_speed))?,
+    );
+    Some(Value::Object(row))
+}
+
+/// `sum` for a `NonNegativeInt` field: whole, non-negative and exact, or Node's
+/// encoding may fail or its float order matter.
+fn total(values: impl Iterator<Item = Option<f64>>) -> Option<Value> {
+    let mut sum = 0.0;
+    for value in values.flatten() {
+        if value < 0.0 || value.fract() != 0.0 {
+            return None;
+        }
+        sum += value;
+        if sum > MAX_SAFE_INTEGER {
+            return None;
+        }
+    }
+    js_number(sum)
+}
+
+/// `distribution`: nearest-rank p50 and p95 over the measured values.
+fn distribution(values: impl Iterator<Item = Option<f64>>) -> Option<Value> {
+    let mut known: Vec<f64> = values.flatten().collect();
+    known.sort_by(f64::total_cmp);
+    let at = |quantile: f64| {
+        let rank = (quantile * known.len() as f64).ceil() as usize;
+        match known.get(rank.max(1) - 1) {
+            Some(value) => js_number(*value),
+            None => Some(Value::Null),
+        }
+    };
+    let mut object = Map::new();
+    object.insert("n".into(), Value::from(known.len()));
+    object.insert("p50".into(), at(0.5)?);
+    object.insert("p95".into(), at(0.95)?);
+    Some(Value::Object(object))
+}
+
 fn single(key: &str, value: Value) -> Value {
     let mut object = Map::new();
     object.insert(key.to_string(), value);
@@ -71,6 +240,10 @@ fn single(key: &str, value: Value) -> Value {
 struct Record {
     server_id: String,
     model: String,
+    purpose: String,
+    status: String,
+    failure_cause: Option<String>,
+    upstream_http_status: Option<f64>,
     fallback_from: Option<String>,
     static_prefix_hash: Option<String>,
     received_at: f64,
@@ -118,24 +291,27 @@ impl Record {
                 return None;
             }
         }
-        if !one_of(&text("purpose")?, PURPOSES) || !one_of(&text("status")?, STATUSES) {
-            return None;
-        }
+        let purpose = text("purpose").filter(|purpose| one_of(purpose, PURPOSES))?;
+        let status = text("status").filter(|status| one_of(status, STATUSES))?;
         let fallback_from = nullable("fallback_from")?;
         if !fallback_from.as_deref().is_none_or(is_server_id) {
             return None;
         }
-        if !nullable("failure_cause")?
+        let failure_cause = nullable("failure_cause")?;
+        if !failure_cause
             .as_deref()
             .is_none_or(|cause| one_of(cause, FAILURE_CAUSES))
         {
             return None;
         }
-        nullable_number("upstream_http_status")?;
         nullable_number("reasoning_tokens")?;
         Some(Self {
             server_id,
             model,
+            purpose,
+            status,
+            failure_cause,
+            upstream_http_status: nullable_number("upstream_http_status")?,
             fallback_from,
             static_prefix_hash: nullable("static_prefix_hash")?,
             received_at: number(column("received_at")?)?,
@@ -149,6 +325,48 @@ impl Record {
         })
     }
 
+    fn is_failure(&self) -> bool {
+        self.status == "failed" || self.status == "rejected"
+    }
+
+    /// `decodeSpeed`: tokens per second, or `None` for a burst or a missing measure.
+    fn decode_speed(&self) -> Option<f64> {
+        match (self.completion_tokens, self.decode_ms) {
+            (Some(tokens), Some(decode_ms)) if decode_ms >= MIN_DECODE_WINDOW_MS => {
+                Some(tokens / (decode_ms / 1_000.0))
+            }
+            _ => None,
+        }
+    }
+
+    /// `lastFailure`, keys in its schema's order.
+    fn last_failure(&self) -> Option<Map<String, Value>> {
+        let status = if self.status == "rejected" {
+            "rejected"
+        } else {
+            "failed"
+        };
+        let mut failure = Map::new();
+        failure.insert("status".into(), Value::String(status.into()));
+        failure.insert(
+            "at".into(),
+            Value::String(crate::iso::format(self.received_at)?),
+        );
+        if let Some(cause) = &self.failure_cause {
+            failure.insert("cause".into(), Value::String(cause.clone()));
+        }
+        if let Some(http_status) = self.upstream_http_status {
+            if http_status < 0.0 || http_status.fract() != 0.0 {
+                return None;
+            }
+            failure.insert("httpStatus".into(), js_number(http_status)?);
+        }
+        if let Some(cause) = &self.failure_cause {
+            failure.insert("advice".into(), Value::String(advice(cause)?.into()));
+        }
+        Some(failure)
+    }
+
     /// `InferenceThreadLastRequest`, keys in its schema's order, which Node's encoding writes.
     fn last_request(self, previous: Option<&Record>) -> Option<Map<String, Value>> {
         let count = |value: Option<f64>| match value {
@@ -157,11 +375,9 @@ impl Record {
             Some(value) if value >= 0.0 && value.fract() == 0.0 => js_number(value),
             Some(_) => None,
         };
-        let decode_speed = match (self.completion_tokens, self.decode_ms) {
-            (Some(tokens), Some(decode_ms)) if decode_ms >= MIN_DECODE_WINDOW_MS => {
-                js_number(tokens / (decode_ms / 1_000.0))?
-            }
-            _ => Value::Null,
+        let decode_speed = match self.decode_speed() {
+            Some(speed) => js_number(speed)?,
+            None => Value::Null,
         };
         let mut last = Map::new();
         last.insert("serverId".into(), Value::String(self.server_id.clone()));
@@ -197,6 +413,30 @@ impl Record {
         }
         Some(last)
     }
+}
+
+/// `inferenceFailureAdvice` in apps/server/src/inference/InferenceDiagnostics.ts.
+fn advice(cause: &str) -> Option<&'static str> {
+    Some(match cause {
+        "transport" => "Check that the model server is running and reachable.",
+        "cancelled" => "The request was stopped before it completed.",
+        "upstream-http" => "The model server answered with an error; check its status and logs.",
+        "context-overflow" => "Compact the conversation or reduce its prompt and output budget.",
+        "unsupported-field" => "Check the model server's supported request fields and protocol.",
+        "tool-format" => "Check the server's tool-call format and schema compatibility.",
+        "empty-completed" => {
+            "The server completed without content; check its response protocol and model profile."
+        }
+        "watchdog-loop" => "The model repeated itself; try a different model or reasoning profile.",
+        "watchdog-reasoning-limit" => {
+            "The model reasoned without answering; lower reasoning or choose another model."
+        }
+        "watchdog-idle" => {
+            "The server stopped producing output; check its health and loaded model."
+        }
+        "unknown" => "Inspect the model server's error logs for the request failure.",
+        _ => return None,
+    })
 }
 
 /// `TrimmedNonEmptyString` that decodes to itself.
@@ -316,5 +556,155 @@ mod tests {
         let connection = database();
         insert(&connection, "a", "1bad", 1_000, None);
         assert_eq!(latest_for_thread(&connection, "t"), None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_usage(
+        connection: &Connection,
+        id: &str,
+        server: &str,
+        model: &str,
+        status: &str,
+        received_at: i64,
+        cause: Option<&str>,
+        http_status: Option<i64>,
+    ) {
+        connection
+            .execute(
+                "INSERT INTO inference_requests (request_id, server_id, model, purpose, status,
+                 received_at, queue_wait_ms, ttft_ms, decode_ms, prompt_tokens,
+                 cached_prompt_tokens, completion_tokens, failure_cause, upstream_http_status)
+                 VALUES (?1, ?2, ?3, 'interactive', ?4, ?5, 7, 30, 300, 1000, 200, 100, ?6, ?7)",
+                rusqlite::params![id, server, model, status, received_at, cause, http_status],
+            )
+            .expect("insert");
+    }
+
+    const DAY: i64 = 86_400_000;
+
+    #[test]
+    fn summarizes_the_window_like_node() {
+        let connection = database();
+        let now = 10 * DAY;
+        insert_usage(
+            &connection,
+            "old",
+            "b",
+            "m",
+            "completed",
+            now - 2 * DAY,
+            None,
+            None,
+        );
+        insert_usage(
+            &connection,
+            "x",
+            "b",
+            "m",
+            "completed",
+            now - 1_000,
+            None,
+            None,
+        );
+        insert_usage(
+            &connection,
+            "y",
+            "b",
+            "m",
+            "failed",
+            now - 5_000,
+            Some("upstream-http"),
+            Some(503),
+        );
+        insert_usage(
+            &connection,
+            "z",
+            "a",
+            "m",
+            "rejected",
+            now - 9_000,
+            None,
+            None,
+        );
+        assert_eq!(
+            usage(&connection, "24h", now).map(|v| v.to_string()),
+            Some(
+                concat!(
+                    r#"{"window":"24h","generatedAt":"1970-01-11T00:00:00.000Z","rows":["#,
+                    r#"{"serverId":"a","model":"m","purpose":"interactive","requests":1,"failed":1,"promptTokens":1000,"cachedPromptTokens":200,"promptTokensWithCacheData":1000,"completionTokens":100,"lastFailure":{"status":"rejected","at":"1970-01-10T23:59:51.000Z"},"queueWaitMs":{"n":1,"p50":7,"p95":7},"ttftMs":{"n":1,"p50":30,"p95":30},"decodeTokensPerSecond":{"n":1,"p50":333.33333333333337,"p95":333.33333333333337}},"#,
+                    r#"{"serverId":"b","model":"m","purpose":"interactive","requests":2,"failed":1,"promptTokens":2000,"cachedPromptTokens":400,"promptTokensWithCacheData":2000,"completionTokens":200,"lastFailure":{"status":"failed","at":"1970-01-10T23:59:55.000Z","cause":"upstream-http","httpStatus":503,"advice":"The model server answered with an error; check its status and logs."},"queueWaitMs":{"n":2,"p50":7,"p95":7},"ttftMs":{"n":2,"p50":30,"p95":30},"decodeTokensPerSecond":{"n":2,"p50":333.33333333333337,"p95":333.33333333333337}}"#,
+                    "]}"
+                )
+                .to_string()
+            )
+        );
+        assert_eq!(
+            usage(&connection, "7d", now).and_then(|v| v["rows"][1]["requests"].as_u64()),
+            Some(3)
+        );
+        assert_eq!(usage(&connection, "1h", now), None);
+    }
+
+    #[test]
+    fn summarizes_nothing() {
+        let connection = database();
+        assert_eq!(
+            usage(&connection, "7d", DAY),
+            Some(json!({ "window": "7d", "generatedAt": "1970-01-02T00:00:00.000Z", "rows": [] }))
+        );
+    }
+
+    #[test]
+    fn hands_back_what_node_could_order_or_read_differently() {
+        let connection = database();
+        insert_usage(
+            &connection,
+            "a",
+            "s",
+            "m",
+            "failed",
+            DAY,
+            Some("transport"),
+            None,
+        );
+        insert_usage(
+            &connection,
+            "b",
+            "s",
+            "m",
+            "failed",
+            DAY,
+            Some("unknown"),
+            None,
+        );
+        assert_eq!(usage(&connection, "24h", DAY), None);
+
+        let connection = database();
+        insert_usage(&connection, "a", "s", "m", "failed", DAY, None, None);
+        insert_usage(&connection, "b", "s", "m", "failed", DAY, None, None);
+        assert!(usage(&connection, "24h", DAY).is_some());
+        insert_usage(&connection, "c", "s", "m", "weird", DAY, None, None);
+        assert_eq!(usage(&connection, "24h", DAY), None);
+    }
+
+    #[test]
+    fn sorts_like_locale_compare() {
+        let connection = database();
+        for (id, model) in [
+            ("1", "b"),
+            ("2", "B"),
+            ("3", "a-2"),
+            ("4", "a10"),
+            ("5", "a2"),
+        ] {
+            insert_usage(&connection, id, "s", model, "completed", DAY, None, None);
+        }
+        let models: Vec<String> = usage(&connection, "24h", DAY).expect("usage")["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .map(|row| row["model"].as_str().unwrap_or_default().to_string())
+            .collect();
+        assert_eq!(models, ["a-2", "a10", "a2", "b", "B"]);
     }
 }

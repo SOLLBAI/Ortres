@@ -23,6 +23,7 @@ export const SidecarConfig = Config.all({
  * this server runs, or null when it runs git through a shell or finds none.
  * `managedPolicy` says an administrator's policy applies, whose settings
  * defaults and locks ortresd does not read.
+ * The marketplace catalog is code, so ortresd takes it from here rather than keep a copy.
  */
 export const sidecarListenLine = (listen: {
   readonly host: string | null;
@@ -38,6 +39,8 @@ export const sidecarListenLine = (listen: {
   readonly gitCommand: string | null;
   readonly collationLocale: string;
   readonly managedPolicy: boolean;
+  readonly marketplaceLibraryDir: string;
+  readonly marketplaceCatalog: ReadonlyArray<unknown> | null;
 }): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
 
 /** Marks a request forwarded by ortresd; clients cannot know its value. */

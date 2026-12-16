@@ -112,6 +112,35 @@ const make = Effect.gen(function* () {
   );
   const urlAuthActionPermit = yield* Semaphore.make(1);
   const sessionMutationPermit = yield* Semaphore.make(1);
+  const startedAgentIds = new Set<string>();
+  const firstStartupPermits = new Map<string, Semaphore.Semaphore>();
+
+  // Agents such as Kilo migrate their own database on startup, and two processes
+  // migrating at once crash (SOLLBAI/Ortres#1042), so a team's members start one at a
+  // time until one start has succeeded; after that they start in parallel.
+  const withFirstStartupAlone = <A, E, R>(
+    agentId: string,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Effect.suspend(() => {
+      if (startedAgentIds.has(agentId)) return effect;
+      const permit = firstStartupPermits.get(agentId) ?? Semaphore.makeUnsafe(1);
+      firstStartupPermits.set(agentId, permit);
+      return permit
+        .withPermits(1)(
+          Effect.suspend(() =>
+            startedAgentIds.has(agentId)
+              ? Effect.succeed(Option.none<A>())
+              : effect.pipe(
+                  Effect.tap(() => Effect.sync(() => startedAgentIds.add(agentId))),
+                  Effect.asSome,
+                ),
+          ),
+        )
+        .pipe(
+          Effect.flatMap((first) => (Option.isSome(first) ? Effect.succeed(first.value) : effect)),
+        );
+    });
 
   const withForegroundStartup: AcpRegistryRuntimeCoordinator["Service"]["withForegroundStartup"] = (
     agentId,
@@ -123,7 +152,7 @@ const make = Effect.gen(function* () {
         next.set(agentId, (next.get(agentId) ?? 0) + 1);
         return next;
       }).pipe(Effect.andThen(PubSub.publish(foregroundStarts, agentId))),
-      () => effect,
+      () => withFirstStartupAlone(agentId, effect),
       () =>
         Ref.update(activeForegroundCounts, (current) => {
           const next = new Map(current);

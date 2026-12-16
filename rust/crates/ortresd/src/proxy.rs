@@ -25,6 +25,9 @@ pub struct AppState {
     pub english_collation: bool,
     /// The server's `settings.json`, and whether a managed policy lays over it.
     pub settings: Arc<crate::agent_sessions::SettingsSource>,
+    pub marketplace: Arc<crate::marketplace::Marketplace>,
+    /// Workspace search indexes for `projects.searchEntries`.
+    pub search_indexes: Arc<crate::file_search::Indexes>,
 }
 
 pub async fn handle(

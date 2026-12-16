@@ -419,6 +419,10 @@ const layerHttpServer = Layer.unwrap(
         })
       : undefined;
     if (Option.isSome(sidecar.port)) {
+      const marketplace = MarketplaceManager.sidecarMarketplace({
+        dataDirectory: config.baseDir,
+        libraryDirectory: config.libraryDir,
+      });
       // ortresd binds the public listener this config resolved to; see sidecar.ts.
       yield* Console.log(
         sidecarListenLine({
@@ -437,6 +441,8 @@ const layerHttpServer = Layer.unwrap(
           ),
           collationLocale: new Intl.Collator().resolvedOptions().locale,
           managedPolicy: policy.summary !== undefined,
+          marketplaceLibraryDir: marketplace.libraryDir,
+          marketplaceCatalog: marketplace.catalog,
         }),
       );
     }

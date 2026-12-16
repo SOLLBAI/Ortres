@@ -7,13 +7,16 @@
 mod agent_sessions;
 mod db;
 mod diff_contents;
+mod file_search;
 mod git;
+mod ignore_patterns;
 mod inference;
 mod iso;
 mod linked_threads;
 mod list_entries;
 mod list_folders;
 mod list_refs;
+mod marketplace;
 mod methods;
 mod net;
 mod peer_links;
@@ -108,6 +111,8 @@ async fn run(args: Args) -> anyhow::Result<()> {
             path: std::path::Path::new(&listen.state_dir).join("settings.json"),
             managed_policy: listen.managed_policy,
         }),
+        marketplace: Arc::new(listen.marketplace.clone()),
+        search_indexes: Arc::default(),
     });
     let app = Router::new()
         .fallback(proxy::handle)

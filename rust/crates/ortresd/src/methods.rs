@@ -11,9 +11,11 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 const LIST_ENTRIES: &str = "projects.listEntries";
+const SEARCH_ENTRIES: &str = "projects.searchEntries";
 const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
+const GET_INFERENCE_USAGE: &str = "server.getInferenceUsage";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
 const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
@@ -33,6 +35,7 @@ const TEAM_WORKSPACE_GET: &str = "teamWorkspace.get";
 const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
+const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
@@ -56,6 +59,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
             message.get("isNotification") != Some(&Value::Bool(true))
                 && match message.get("tag").and_then(Value::as_str) {
                     Some(LIST_ENTRIES) => payload.is_some_and(is_ported_list_entries),
+                    Some(SEARCH_ENTRIES) => payload.is_some_and(crate::file_search::is_valid_input),
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
@@ -96,6 +100,15 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| {
                             crate::task_folder::is_valid_input(payload, "projectId")
                         }),
+                    Some(MARKETPLACE_LIST) => {
+                        payload.is_some_and(crate::marketplace::is_valid_input)
+                    }
+                    Some(GET_INFERENCE_USAGE) => payload.is_some_and(|payload| {
+                        matches!(
+                            payload.get("window").and_then(Value::as_str),
+                            Some("24h" | "7d")
+                        )
+                    }),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -335,7 +348,9 @@ pub fn may_hand_back(tag: &str) -> bool {
     matches!(
         tag,
         READ_FILE
+            | SEARCH_ENTRIES
             | GET_THREAD_INFERENCE_REQUEST
+            | GET_INFERENCE_USAGE
             | PEER_LINK_NAMES
             | LIST_IGNORED_FILES
             | BROWSE
@@ -355,6 +370,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_TASK_FOLDER
             | WORKSPACE_LAYOUT_COMMANDS
             | WORKSPACE_LIST_FOLDERS
+            | MARKETPLACE_LIST
             | AGENT_SESSIONS_SCAN
     )
 }
@@ -439,6 +455,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let contents_files = files.clone();
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
+    let usage_scopes = scopes.clone();
+    let usage_db = db.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
     let titles_scopes = scopes.clone();
@@ -465,14 +483,54 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let layout_db = db.clone();
     let folders_scopes = scopes.clone();
     let folders_db = db.clone();
+    let marketplace_scopes = scopes.clone();
+    let marketplace = state.marketplace.clone();
     let script_scopes = scopes.clone();
     let script_files = files.clone();
     let metadata_scopes = scopes.clone();
     let read_scopes = scopes.clone();
     let read_files = files.clone();
+    let search_scopes = scopes.clone();
+    let search_files = files.clone();
+    let search_git = git.clone();
+    let search_indexes = state.search_indexes.clone();
     let scan_scopes = scopes.clone();
     let scan_settings = state.settings.clone();
     Router::new()
+        .unary(SEARCH_ENTRIES, move |payload, _| {
+            let scopes = search_scopes.clone();
+            let files = search_files.clone();
+            let git = search_git.clone();
+            let indexes = search_indexes.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let (Some(git), Some(input)) =
+                    (git.as_deref(), crate::file_search::parse_input(&payload))
+                else {
+                    return Err(hand_back());
+                };
+                crate::file_search::search(&indexes, git, &files.home, &input)
+                    .await
+                    .as_ref()
+                    .and_then(crate::file_search::to_json)
+                    .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
+        .unary(MARKETPLACE_LIST, move |_, _| {
+            let scopes = marketplace_scopes.clone();
+            let marketplace = marketplace.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                // `checkedAt` is the clock, which may differ from Node's by the time between them.
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| hand_back())?
+                    .as_millis() as f64;
+                read_db(move || crate::marketplace::answer(&marketplace, now)).await
+            }
+            .boxed()
+        })
         .unary(BROWSE, move |payload, _| {
             let scopes = browse_scopes.clone();
             let files = browse_files.clone();
@@ -841,6 +899,27 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     Ok(None) => Err(hand_back()),
                     Err(join) => Err(Failure::Die(json!(join.to_string()))),
                 }
+            }
+            .boxed()
+        })
+        .unary(GET_INFERENCE_USAGE, move |payload, _| {
+            let scopes = usage_scopes.clone();
+            let db = usage_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                // `localeCompare` orders the rows; only its English order is ported.
+                if !english_collation {
+                    return Err(hand_back());
+                }
+                let window = payload["window"].as_str().unwrap_or_default().to_string();
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|since| i64::try_from(since.as_millis()).ok());
+                read_db(move || {
+                    db.read(|connection| crate::inference::usage(connection, &window, now?))
+                })
+                .await
             }
             .boxed()
         })
