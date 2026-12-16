@@ -640,6 +640,25 @@ mod tests {
     }
 
     #[test]
+    fn takes_only_valid_list_refs_input() {
+        assert!(is_valid_list_refs(&json!({ "cwd": "C:/r" })));
+        assert!(is_valid_list_refs(&json!({
+            "cwd": "C:/r", "query": "ma", "cursor": 0, "limit": 200,
+            "includeMatchingRemoteRefs": true, "refKind": "local", "refresh": false
+        })));
+        assert!(!is_valid_list_refs(&json!({})));
+        assert!(!is_valid_list_refs(&json!({ "cwd": " C:/r" })));
+        assert!(!is_valid_list_refs(&json!({ "cwd": "C:/r", "query": "" })));
+        assert!(!is_valid_list_refs(&json!({ "cwd": "C:/r", "limit": 0 })));
+        assert!(!is_valid_list_refs(&json!({ "cwd": "C:/r", "limit": 201 })));
+        assert!(!is_valid_list_refs(&json!({ "cwd": "C:/r", "cursor": -1 })));
+        assert!(!is_valid_list_refs(
+            &json!({ "cwd": "C:/r", "refKind": "tags" })
+        ));
+        assert!(!is_valid_list_refs(&json!({ "cwd": "C:/r", "refresh": 1 })));
+    }
+
+    #[test]
     fn takes_only_valid_workflow_script_input() {
         assert!(is_valid_workflow_script(
             &json!({ "threadId": "t", "scriptPath": "/h/.claude/projects/a.js" })
