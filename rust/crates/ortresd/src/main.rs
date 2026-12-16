@@ -14,6 +14,7 @@ mod methods;
 mod net;
 mod peer_links;
 mod proxy;
+mod review_commits;
 mod sidecar;
 mod socket;
 mod thread_titles;

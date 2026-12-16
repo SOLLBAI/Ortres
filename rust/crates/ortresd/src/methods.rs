@@ -22,6 +22,7 @@ const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
 const LIST_REFS: &str = "vcs.listRefs";
+const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -49,6 +50,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
                     Some(BROWSE) => payload.is_some_and(is_valid_browse),
                     Some(LIST_REFS) => payload.is_some_and(is_valid_list_refs),
+                    Some(REVIEW_BRANCH_COMMITS) => payload.is_some_and(is_valid_branch_commits),
                     Some(PEER_LINK_NAMES) => payload.is_some_and(Value::is_object),
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
@@ -137,6 +139,21 @@ fn is_valid_list_refs(payload: &Value) -> bool {
             kind.as_str()
                 .is_some_and(|kind| matches!(kind, "all" | "local" | "remote"))
         })
+}
+
+/// `ReviewBranchCommitsInput`; anything it would reject or rewrite goes to Node.
+/// `GitRefName` trims only ASCII whitespace, so other edge whitespace is kept.
+fn is_valid_branch_commits(payload: &Value) -> bool {
+    let cwd = payload
+        .get("cwd")
+        .and_then(Value::as_str)
+        .is_some_and(|cwd| !cwd.is_empty() && is_untrimmed(cwd));
+    let base_ref = payload.get("baseRef").is_none_or(|base_ref| {
+        base_ref.as_str().is_some_and(|base_ref| {
+            !base_ref.is_empty() && crate::list_refs::trim_ascii(base_ref) == base_ref
+        })
+    });
+    cwd && base_ref
 }
 
 fn is_valid_list_ignored_files(payload: &Value) -> bool {
@@ -250,6 +267,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_TURN_ITEM
             | GET_WORKFLOW_SCRIPT
             | LIST_REFS
+            | REVIEW_BRANCH_COMMITS
     )
 }
 
@@ -324,6 +342,9 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let ignored_scopes = scopes.clone();
     let refs_scopes = scopes.clone();
     let refs_git = git.clone();
+    let commits_scopes = scopes.clone();
+    let commits_git = git.clone();
+    let commits_db = db.clone();
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
     let peer_scopes = scopes.clone();
@@ -371,6 +392,34 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     return Err(hand_back());
                 };
                 crate::list_refs::answer(git, &payload)
+                    .await
+                    .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
+        .unary(REVIEW_BRANCH_COMMITS, move |payload, _| {
+            let scopes = commits_scopes.clone();
+            let git = commits_git.clone();
+            let db = commits_db.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let Some(git) = git.as_deref() else {
+                    return Err(hand_back());
+                };
+                let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+                let workspace_cwd = cwd.clone();
+                let in_project = tokio::task::spawn_blocking(move || {
+                    db.read(|connection| {
+                        crate::workspace::is_in_project(connection, &workspace_cwd)
+                    })
+                })
+                .await
+                .ok()
+                .flatten();
+                if in_project != Some(true) {
+                    return Err(hand_back());
+                }
+                crate::review_commits::answer(git, &cwd, payload["baseRef"].as_str())
                     .await
                     .ok_or_else(hand_back)
             }
@@ -656,6 +705,37 @@ mod tests {
             &json!({ "cwd": "C:/r", "refKind": "tags" })
         ));
         assert!(!is_valid_list_refs(&json!({ "cwd": "C:/r", "refresh": 1 })));
+    }
+
+    #[test]
+    fn takes_only_valid_branch_commits_input() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": REVIEW_BRANCH_COMMITS, "payload": payload, "headers": [] });
+        assert!(is_local(&request(json!({ "cwd": "C:/r" })), &session));
+        assert!(is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": "origin/main" })),
+            &session
+        ));
+        assert!(is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": "main\u{a0}" })),
+            &session
+        ));
+        assert!(!is_local(&request(json!({})), &session));
+        assert!(!is_local(&request(json!({ "cwd": "" })), &session));
+        assert!(!is_local(&request(json!({ "cwd": "C:/r " })), &session));
+        assert!(!is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": "" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": " main" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "cwd": "C:/r", "baseRef": null })),
+            &session
+        ));
+        assert!(may_hand_back(REVIEW_BRANCH_COMMITS));
     }
 
     #[test]

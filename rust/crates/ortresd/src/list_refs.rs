@@ -109,7 +109,7 @@ pub async fn answer(git: &str, payload: &Value) -> Option<Value> {
 }
 
 /// `VcsProjectConfig.findConfigPath`: a `.t3code/vcs.json` may pick another VCS.
-fn has_project_vcs_config(cwd: &str) -> bool {
+pub(crate) fn has_project_vcs_config(cwd: &str) -> bool {
     let mut current = std::path::Path::new(cwd);
     loop {
         if current.join(".t3code").join("vcs.json").exists() {
@@ -122,17 +122,17 @@ fn has_project_vcs_config(cwd: &str) -> bool {
     }
 }
 
-fn sep() -> String {
+pub(crate) fn sep() -> String {
     ortres_fs::read_file::separator().to_string()
 }
 
-struct Layout {
-    toplevel: String,
-    common_dir_output: String,
+pub(crate) struct Layout {
+    pub(crate) toplevel: String,
+    pub(crate) common_dir_output: String,
 }
 
 /// `detectRepository`'s probe. `Some(None)` is no work tree; `None` hands back.
-async fn probe(git: &str, cwd: &str) -> Option<Option<Layout>> {
+pub(crate) async fn probe(git: &str, cwd: &str) -> Option<Option<Layout>> {
     if !std::path::Path::new(cwd).is_dir() {
         return None;
     }
@@ -173,7 +173,7 @@ async fn probe(git: &str, cwd: &str) -> Option<Option<Layout>> {
 }
 
 /// `resolveGitCommonDirOutput`.
-fn common_dir(cwd: &str, output: &str) -> String {
+pub(crate) fn common_dir(cwd: &str, output: &str) -> String {
     let physical_cwd = node_realpath(cwd).unwrap_or_else(|_| cwd.to_string());
     let native = output.replace('/', &sep());
     let resolved = if is_plain_root(&native) || native.starts_with(['\\', '/']) {
@@ -184,7 +184,7 @@ fn common_dir(cwd: &str, output: &str) -> String {
     node_realpath(&resolved).unwrap_or(resolved)
 }
 
-fn parent_if_dot_git(git_common_dir: &str) -> String {
+pub(crate) fn parent_if_dot_git(git_common_dir: &str) -> String {
     let sep = sep();
     match git_common_dir.rsplit_once(sep.as_str()) {
         Some((parent, ".git")) => {
@@ -386,7 +386,7 @@ pub fn parse_worktree_branch_paths(stdout: &str) -> Vec<(String, String)> {
 }
 
 /// `trimAsciiWhitespace`: JavaScript's ASCII whitespace, which `str::trim_ascii` matches.
-fn trim_ascii(text: &str) -> &str {
+pub(crate) fn trim_ascii(text: &str) -> &str {
     text.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c'))
 }
 
