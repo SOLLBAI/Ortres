@@ -1,6 +1,30 @@
-#![allow(dead_code)]
+//! `orchestration.getThreadTitles` and `orchestration.getThreadLinkMetadata`, ported
+//! from `getThreadTitles` and `getThreadLinkMetadata` in
+//! `apps/server/src/orchestration-v2/ProjectionStore.ts`.
 
 use rusqlite::{Connection, params_from_iter};
+use serde_json::{Map, Value, json};
+
+/// The `getThreadTitles` result: `{ threadId: title }` in row order, as Node's
+/// `Object.fromEntries` builds it.
+pub fn titles_answer(connection: &Connection, thread_ids: &[String]) -> Option<Value> {
+    let rows = titles(connection, thread_ids)?;
+    Some(Value::Object(
+        rows.into_iter()
+            .map(|(id, title)| (id, Value::String(title)))
+            .collect::<Map<String, Value>>(),
+    ))
+}
+
+/// The `getThreadLinkMetadata` result: `{ threadId: { title, projectId } }` in row order.
+pub fn link_metadata_answer(connection: &Connection, thread_ids: &[String]) -> Option<Value> {
+    let rows = link_metadata(connection, thread_ids)?;
+    Some(Value::Object(
+        rows.into_iter()
+            .map(|(id, title, project_id)| (id, json!({ "title": title, "projectId": project_id })))
+            .collect::<Map<String, Value>>(),
+    ))
+}
 
 /// `(thread_id, title)` for each requested thread that exists and is not deleted, in SQLite's row order.
 /// `None` when the query fails.
@@ -166,6 +190,26 @@ mod tests {
                 ("t-d".to_owned(), "Archived".to_owned(), "p1".to_owned()),
             ])
         );
+    }
+
+    #[test]
+    fn answers_keep_row_order() {
+        let connection = connection();
+        insert(&connection, "t-b", "Beta", "p1", None, None);
+        insert(&connection, "t-a", "Alpha", "p2", None, None);
+        let ids = ["t-b".to_owned(), "t-a".to_owned()];
+        assert_eq!(
+            titles_answer(&connection, &ids).map(|value| value.to_string()),
+            Some(r#"{"t-a":"Alpha","t-b":"Beta"}"#.to_owned())
+        );
+        assert_eq!(
+            link_metadata_answer(&connection, &ids).map(|value| value.to_string()),
+            Some(
+                r#"{"t-a":{"title":"Alpha","projectId":"p2"},"t-b":{"title":"Beta","projectId":"p1"}}"#
+                    .to_owned()
+            )
+        );
+        assert_eq!(titles_answer(&connection, &[]), Some(json!({})));
     }
 
     #[test]

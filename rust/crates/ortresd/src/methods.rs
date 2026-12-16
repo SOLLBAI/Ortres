@@ -17,6 +17,10 @@ const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
 const PEER_LINK_NAMES: &str = "peerLinks.names";
 const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
+const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
+const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
+/// More ids than this go to Node rather than near SQLite's bound-parameter limit.
+const THREAD_IDS_LIMIT: usize = 1000;
 /// `ProjectListIgnoredFilesInput.query` in packages/contracts/src/project.ts.
 const IGNORED_QUERY_MAX_LENGTH: usize = 256;
 /// The defect a local method fails with to hand its request back to Node.
@@ -40,6 +44,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
                     Some(BROWSE) => payload.is_some_and(is_valid_browse),
                     Some(PEER_LINK_NAMES) => payload.is_some_and(Value::is_object),
+                    Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
+                        payload.is_some_and(is_valid_thread_ids)
+                    }
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -109,6 +116,20 @@ fn is_valid_list_ignored_files(payload: &Value) -> bool {
 }
 
 /// `FilesystemBrowseInput`; anything it would reject or rewrite goes to Node.
+/// `OrchestrationV2GetThreadTitlesInput`: `threadIds`, each a `ThreadId`.
+fn is_valid_thread_ids(payload: &Value) -> bool {
+    payload
+        .get("threadIds")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| {
+            ids.len() <= THREAD_IDS_LIMIT
+                && ids.iter().all(|id| {
+                    id.as_str()
+                        .is_some_and(|id| !id.is_empty() && is_untrimmed(id))
+                })
+        })
+}
+
 fn is_valid_browse(payload: &Value) -> bool {
     let path = |value: &Value| {
         value.as_str().is_some_and(|text| {
@@ -160,7 +181,13 @@ fn read_file_json(answer: ReadFile) -> Result<Value, Failure> {
 pub fn may_hand_back(tag: &str) -> bool {
     matches!(
         tag,
-        READ_FILE | GET_THREAD_INFERENCE_REQUEST | PEER_LINK_NAMES | LIST_IGNORED_FILES | BROWSE
+        READ_FILE
+            | GET_THREAD_INFERENCE_REQUEST
+            | PEER_LINK_NAMES
+            | LIST_IGNORED_FILES
+            | BROWSE
+            | GET_THREAD_TITLES
+            | GET_THREAD_LINK_METADATA
     )
 }
 
@@ -205,6 +232,24 @@ fn metadata_json(entry: Option<EntryMetadata>) -> Value {
     }
 }
 
+fn thread_ids(payload: &Value) -> Vec<String> {
+    payload["threadIds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_string))
+        .collect()
+}
+
+/// Runs a database read off the async runtime; `None` hands the request to Node.
+async fn read_db(read: impl FnOnce() -> Option<Value> + Send + 'static) -> Result<Value, Failure> {
+    match tokio::task::spawn_blocking(read).await {
+        Ok(Some(value)) => Ok(value),
+        Ok(None) => Err(hand_back()),
+        Err(join) => Err(Failure::Die(json!(join.to_string()))),
+    }
+}
+
 /// Methods for one connection, authorized with that session's scopes.
 pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let files = state.files.clone();
@@ -219,6 +264,10 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let inference_scopes = scopes.clone();
     let peer_scopes = scopes.clone();
     let peer_db = db.clone();
+    let titles_scopes = scopes.clone();
+    let titles_db = db.clone();
+    let link_scopes = scopes.clone();
+    let link_db = db.clone();
     let metadata_scopes = scopes.clone();
     let read_scopes = scopes.clone();
     let read_files = files.clone();
@@ -283,6 +332,34 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 .ok()
                 .flatten()
                 .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
+        .unary(GET_THREAD_TITLES, move |payload, _| {
+            let scopes = titles_scopes.clone();
+            let db = titles_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let ids = thread_ids(&payload);
+                read_db(move || {
+                    db.read(|connection| crate::thread_titles::titles_answer(connection, &ids))
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(GET_THREAD_LINK_METADATA, move |payload, _| {
+            let scopes = link_scopes.clone();
+            let db = link_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let ids = thread_ids(&payload);
+                read_db(move || {
+                    db.read(|connection| {
+                        crate::thread_titles::link_metadata_answer(connection, &ids)
+                    })
+                })
+                .await
             }
             .boxed()
         })
@@ -447,6 +524,19 @@ mod tests {
         assert!(!is_local(
             &json!({ "_tag": "Ack", "requestId": "1" }),
             &session
+        ));
+    }
+
+    #[test]
+    fn takes_only_valid_thread_ids() {
+        assert!(is_valid_thread_ids(&json!({ "threadIds": [] })));
+        assert!(is_valid_thread_ids(&json!({ "threadIds": ["t-1", "t-2"] })));
+        assert!(!is_valid_thread_ids(&json!({})));
+        assert!(!is_valid_thread_ids(&json!({ "threadIds": [""] })));
+        assert!(!is_valid_thread_ids(&json!({ "threadIds": [" t-1"] })));
+        assert!(!is_valid_thread_ids(&json!({ "threadIds": [1] })));
+        assert!(!is_valid_thread_ids(
+            &json!({ "threadIds": vec!["t"; THREAD_IDS_LIMIT + 1] })
         ));
     }
 
