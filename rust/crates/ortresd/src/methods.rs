@@ -38,6 +38,8 @@ const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const MARKETPLACE_LIST: &str = "marketplace.list";
 const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 const SUBSCRIBE_VCS_BRANCH: &str = "subscribeVcsBranch";
+const SUBSCRIBE_VCS_STATUS: &str = "subscribeVcsStatus";
+const VCS_REFRESH_STATUS: &str = "vcs.refreshStatus";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -82,6 +84,13 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }
                     Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
                     Some(SUBSCRIBE_VCS_BRANCH) => payload.is_some_and(is_valid_vcs_status_input),
+                    Some(SUBSCRIBE_VCS_STATUS) => payload.is_some_and(|payload| {
+                        is_valid_vcs_status_input(payload)
+                            && is_optional_bool(payload, "includeRemote")
+                    }),
+                    Some(VCS_REFRESH_STATUS) => payload.is_some_and(|payload| {
+                        is_valid_vcs_status_input(payload) && is_optional_bool(payload, "localOnly")
+                    }),
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
@@ -174,6 +183,11 @@ pub fn is_valid_vcs_status_input(payload: &Value) -> bool {
         .get("cwd")
         .and_then(Value::as_str)
         .is_some_and(|cwd| !cwd.is_empty() && is_untrimmed(cwd))
+}
+
+/// `Schema.optional(Schema.Boolean)`: absent, or a boolean.
+fn is_optional_bool(payload: &Value, key: &str) -> bool {
+    payload.get(key).is_none_or(Value::is_boolean)
 }
 
 /// `VcsListRefsInput`; anything it would reject or rewrite goes to Node.
@@ -386,6 +400,8 @@ pub fn may_hand_back(tag: &str) -> bool {
             | MARKETPLACE_LIST
             | AGENT_SESSIONS_SCAN
             | SUBSCRIBE_VCS_BRANCH
+            | SUBSCRIBE_VCS_STATUS
+            | VCS_REFRESH_STATUS
     )
 }
 
@@ -515,7 +531,32 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let scan_settings = state.settings.clone();
     let branch_scopes = scopes.clone();
     let branch_vcs = state.vcs.clone();
+    let status_scopes = scopes.clone();
+    let status_vcs = state.vcs.clone();
+    let refresh_status_scopes = scopes.clone();
+    let refresh_status_vcs = state.vcs.clone();
     Router::new()
+        .stream(SUBSCRIBE_VCS_STATUS, move |payload, _| {
+            if let Err(failure) = require_scope(&status_scopes, "orchestration:read") {
+                return futures::stream::once(async { Err(failure) }).boxed();
+            }
+            let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+            let include_remote = payload.get("includeRemote") != Some(&Value::Bool(false));
+            crate::vcs_status::owner::stream_status(status_vcs.clone(), cwd, include_remote)
+        })
+        .unary(VCS_REFRESH_STATUS, move |payload, _| {
+            let scopes = refresh_status_scopes.clone();
+            let vcs = refresh_status_vcs.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
+                let local_only = payload.get("localOnly") == Some(&Value::Bool(true));
+                crate::vcs_status::owner::refresh_status(&vcs, cwd, local_only)
+                    .await
+                    .map_err(|_| hand_back())
+            }
+            .boxed()
+        })
         .stream(SUBSCRIBE_VCS_BRANCH, move |payload, _| {
             if let Err(failure) = require_scope(&branch_scopes, "orchestration:read") {
                 return futures::stream::once(async { Err(failure) }).boxed();

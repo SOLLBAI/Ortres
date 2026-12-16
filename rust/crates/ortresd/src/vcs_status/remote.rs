@@ -205,7 +205,7 @@ async fn current_upstream_ref(runner: &Runner<'_>, cwd: &str) -> Read<Option<Str
 }
 
 /// The `gitCommonDir` of `resolveRepositoryPaths`, kept as Node keeps it.
-async fn common_dir(runner: &Runner<'_>, cwd: &str) -> Read<String> {
+pub(super) async fn common_dir(runner: &Runner<'_>, cwd: &str) -> Read<String> {
     if let Some(common_dir) = runner.caches.common_dir(cwd) {
         return Ok(common_dir);
     }

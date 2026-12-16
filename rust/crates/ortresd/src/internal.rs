@@ -27,6 +27,12 @@ const STREAM_BRANCH_CHANGES: &str = "internal.vcs.streamBranchChanges";
 const READ_LOCAL_STATUS: &str = "internal.vcs.readLocalStatus";
 const READ_REMOTE_DETAILS: &str = "internal.vcs.readRemoteDetails";
 const READ_REMOTE_STATUS: &str = "internal.vcs.readRemoteStatus";
+const STREAM_STATUS: &str = "internal.vcs.streamStatus";
+const GET_STATUS: &str = "internal.vcs.getStatus";
+const REFRESH_STATUS: &str = "internal.vcs.refreshStatus";
+const REFRESH_LOCAL_STATUS: &str = "internal.vcs.refreshLocalStatus";
+const REFRESH_PULL_REQUEST_STATUS: &str = "internal.vcs.refreshPullRequestStatus";
+const REFRESH_AFTER_CHECKOUT: &str = "internal.vcs.refreshAfterCheckout";
 const NODE_REQUESTS: &str = "internal.vcs.nodeRequests";
 const ANSWER: &str = "internal.vcs.answer";
 const MAX_MESSAGE_BYTES: usize = 64 << 20;
@@ -99,9 +105,28 @@ fn cwd(payload: &Value) -> Result<String, Failure> {
         .ok_or_else(|| Failure::Die(json!("Expected string\n  at [\"cwd\"]")))
 }
 
+/// A detailed status call of Node's broadcaster proxy: `None` hands it back.
+fn status_call<F, Fut>(
+    vcs: &Arc<VcsState>,
+    run: F,
+) -> impl Fn(Value, ortres_protocol::RequestContext) -> ortres_protocol::server::UnaryResult + use<F, Fut>
+where
+    F: Fn(Arc<VcsState>, Value) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Option<Value>> + Send + 'static,
+{
+    let vcs = vcs.clone();
+    move |payload, _| {
+        let answer = run(vcs.clone(), payload);
+        async move { answer.await.ok_or_else(crate::methods::hand_back) }.boxed()
+    }
+}
+
 /// What Node's `VcsStatusBroadcaster` asks of ortresd. A read that fails with
 /// `OrtresdDefer` (a stream's only ever before its first value) is Node's to run.
 fn router(vcs: Arc<VcsState>) -> Router {
+    use crate::vcs_status::owner;
+    let detailed_vcs = vcs.clone();
+    let changes_vcs = vcs.clone();
     let status_vcs = vcs.clone();
     let refresh_vcs = vcs.clone();
     let local_vcs = vcs.clone();
@@ -125,7 +150,7 @@ fn router(vcs: Arc<VcsState>) -> Router {
             .boxed()
         })
         .stream(STREAM_BRANCH_CHANGES, move |_, _| {
-            vcs_branch::stream_branch_changes(vcs.clone())
+            vcs_branch::stream_branch_changes(changes_vcs.clone())
         })
         .unary(READ_LOCAL_STATUS, move |payload, _| {
             let vcs = local_vcs.clone();
@@ -145,6 +170,53 @@ fn router(vcs: Arc<VcsState>) -> Router {
             }
             .boxed()
         })
+        .stream(STREAM_STATUS, move |payload, _| {
+            let include_remote = payload.get("includeRemote") != Some(&Value::Bool(false));
+            match cwd(&payload) {
+                Ok(cwd) => owner::stream_status(detailed_vcs.clone(), cwd, include_remote),
+                Err(failure) => stream::once(async { Err(failure) }).boxed(),
+            }
+        })
+        .unary(
+            GET_STATUS,
+            status_call(&vcs, |vcs, payload| async move {
+                owner::get_status(&vcs, cwd(&payload).ok()?).await.ok()
+            }),
+        )
+        .unary(
+            REFRESH_STATUS,
+            status_call(&vcs, |vcs, payload| async move {
+                let local_only = owner::flag(&payload, "localOnly")?;
+                owner::refresh_status(&vcs, cwd(&payload).ok()?, local_only)
+                    .await
+                    .ok()
+            }),
+        )
+        .unary(
+            REFRESH_LOCAL_STATUS,
+            status_call(&vcs, |vcs, payload| async move {
+                owner::refresh_local_status(&vcs, cwd(&payload).ok()?)
+                    .await
+                    .ok()
+            }),
+        )
+        .unary(
+            REFRESH_PULL_REQUEST_STATUS,
+            status_call(&vcs, |vcs, payload| async move {
+                owner::refresh_pull_request_status(&vcs, cwd(&payload).ok()?)
+                    .await
+                    .ok()
+            }),
+        )
+        .unary(
+            REFRESH_AFTER_CHECKOUT,
+            status_call(&vcs, |vcs, payload| async move {
+                owner::refresh_after_checkout(&vcs, cwd(&payload).ok()?)
+                    .await
+                    .ok()
+                    .map(|()| Value::Null)
+            }),
+        )
         .stream(NODE_REQUESTS, move |_, _| node.subscribe())
         .unary(ANSWER, move |payload, _| {
             let id = payload.get("id").and_then(Value::as_u64);

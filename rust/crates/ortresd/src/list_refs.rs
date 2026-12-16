@@ -321,7 +321,7 @@ async fn snapshot(git: &str, fetch_cwd: &str, git_common_dir: &str) -> Option<Sn
 type WorktreePaths = Vec<(String, String)>;
 
 /// `readWorktreeBranchPaths`; `Some(None)` when git cannot list worktrees.
-async fn worktree_paths(
+pub(crate) async fn worktree_paths(
     git: &str,
     fetch_cwd: &str,
     git_common_dir: &str,
