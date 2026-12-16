@@ -251,8 +251,8 @@ export function MarketplacePage() {
   const filtered = filterMarketplaceItems(items, {
     category: section === "discover" ? null : category,
     query,
-    tag,
-    sort,
+    tag: section === "installed" ? null : tag,
+    sort: section === "installed" ? "recommended" : sort,
     installedOnly: section === "installed",
     updatesOnly: section === "updates",
   });
@@ -780,44 +780,46 @@ export function MarketplacePage() {
                 </Empty>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Select value={sort} onValueChange={(value) => setSort(value as typeof sort)}>
-                      <SelectTrigger className="w-40">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="recommended">{gt("Recommended")}</SelectItem>
-                        <SelectItem value="recent">{gt("Recently updated")}</SelectItem>
-                        <SelectItem value="name">{gt("Name")}</SelectItem>
-                        <SelectItem value="publisher">{gt("Publisher")}</SelectItem>
-                      </SelectPopup>
-                    </Select>
-                    {tags.slice(0, 12).map((entry) => (
-                      <button
-                        key={entry}
-                        type="button"
-                        onClick={() => setTag(tag === entry ? null : entry)}
-                        className={cn(
-                          "rounded-full border px-2.5 py-1 text-xs transition-colors",
-                          tag === entry
-                            ? "border-primary/40 bg-primary/10 text-primary"
-                            : "border-border/70 text-muted-foreground hover:border-border hover:text-foreground",
-                        )}
-                      >
-                        {entry}
-                      </button>
-                    ))}
-                    {tag !== null ? (
-                      <button
-                        type="button"
-                        onClick={() => setTag(null)}
-                        className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs text-primary"
-                      >
-                        <XIcon className="size-3" />
-                        {gt("Clear")}
-                      </button>
-                    ) : null}
-                  </div>
+                  {section === "installed" ? null : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Select value={sort} onValueChange={(value) => setSort(value as typeof sort)}>
+                        <SelectTrigger className="w-40">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectPopup>
+                          <SelectItem value="recommended">{gt("Recommended")}</SelectItem>
+                          <SelectItem value="recent">{gt("Recently updated")}</SelectItem>
+                          <SelectItem value="name">{gt("Name")}</SelectItem>
+                          <SelectItem value="publisher">{gt("Publisher")}</SelectItem>
+                        </SelectPopup>
+                      </Select>
+                      {tags.slice(0, 12).map((entry) => (
+                        <button
+                          key={entry}
+                          type="button"
+                          onClick={() => setTag(tag === entry ? null : entry)}
+                          className={cn(
+                            "rounded-full border px-2.5 py-1 text-xs transition-colors",
+                            tag === entry
+                              ? "border-primary/40 bg-primary/10 text-primary"
+                              : "border-border/70 text-muted-foreground hover:border-border hover:text-foreground",
+                          )}
+                        >
+                          {entry}
+                        </button>
+                      ))}
+                      {tag !== null ? (
+                        <button
+                          type="button"
+                          onClick={() => setTag(null)}
+                          className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs text-primary"
+                        >
+                          <XIcon className="size-3" />
+                          {gt("Clear")}
+                        </button>
+                      ) : null}
+                    </div>
+                  )}
                   {filtered.length === 0 ? (
                     <Empty className="min-h-72">
                       <EmptyHeader>

@@ -1,11 +1,13 @@
 import {
   effectiveMarketplaceScope,
+  type AgentAssetSkill,
   type EnvironmentId,
   type MarketplaceCategory,
   type MarketplaceCredentialField,
   type MarketplaceInstallScope,
   type MarketplaceInstallation,
   type MarketplaceItem,
+  marketplaceItemSlug,
 } from "@ortres/contracts";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -259,6 +261,22 @@ export function notifyMarketplaceUpdated(): void {
 
 export function updateItems(items: ReadonlyArray<MarketplaceItem>): ReadonlyArray<MarketplaceItem> {
   return items.filter((item) => item.installation?.updateAvailable === true);
+}
+
+/** The catalog skill that owns a library folder, when it has a newer version to apply. */
+export function skillUpdateItem(
+  items: ReadonlyArray<MarketplaceItem>,
+  skill: Pick<AgentAssetSkill, "slug">,
+): MarketplaceItem | null {
+  const slug = skill.slug.toLowerCase();
+  return (
+    items.find(
+      (item) =>
+        item.category === "skill" &&
+        item.installation?.updateAvailable === true &&
+        marketplaceItemSlug(item.id).toLowerCase() === slug,
+    ) ?? null
+  );
 }
 
 export function allTags(items: ReadonlyArray<MarketplaceItem>): ReadonlyArray<string> {
