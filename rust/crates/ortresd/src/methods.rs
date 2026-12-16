@@ -19,6 +19,7 @@ const LIST_IGNORED_FILES: &str = "projects.listIgnoredFiles";
 const BROWSE: &str = "filesystem.browse";
 const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
+const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
 const THREAD_IDS_LIMIT: usize = 1000;
@@ -49,6 +50,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
                         payload.is_some_and(is_valid_thread_ids)
                     }
+                    Some(GET_TURN_ITEM) => payload.is_some_and(is_valid_get_turn_item),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -132,6 +134,17 @@ fn is_valid_thread_ids(payload: &Value) -> bool {
         })
 }
 
+/// `OrchestrationV2GetTurnItemInput`; anything it would reject or rewrite goes to Node.
+fn is_valid_get_turn_item(payload: &Value) -> bool {
+    let id = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty() && is_untrimmed(id))
+    };
+    id("threadId") && id("itemId") && payload.get("revision").is_none_or(Value::is_string)
+}
+
 /// `OrchestrationV2GetWorkflowScriptInput`: a `ThreadId` and a trimmed `scriptPath`.
 fn is_valid_workflow_script(payload: &Value) -> bool {
     let trimmed = |key: &str| {
@@ -201,6 +214,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | BROWSE
             | GET_THREAD_TITLES
             | GET_THREAD_LINK_METADATA
+            | GET_TURN_ITEM
             | GET_WORKFLOW_SCRIPT
     )
 }
@@ -282,6 +296,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let titles_db = db.clone();
     let link_scopes = scopes.clone();
     let link_db = db.clone();
+    let turn_item_scopes = scopes.clone();
+    let turn_item_db = db.clone();
     let script_scopes = scopes.clone();
     let script_files = files.clone();
     let metadata_scopes = scopes.clone();
@@ -390,6 +406,20 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                     db.read(|connection| {
                         crate::thread_titles::link_metadata_answer(connection, &ids)
                     })
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(GET_TURN_ITEM, move |payload, _| {
+            let scopes = turn_item_scopes.clone();
+            let db = turn_item_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
+                let item_id = payload["itemId"].as_str().unwrap_or_default().to_string();
+                read_db(move || {
+                    db.read(|connection| crate::turn_item::answer(connection, &thread_id, &item_id))
                 })
                 .await
             }
@@ -584,6 +614,38 @@ mod tests {
         assert!(!is_valid_thread_ids(
             &json!({ "threadIds": vec!["t"; THREAD_IDS_LIMIT + 1] })
         ));
+    }
+
+    #[test]
+    fn takes_only_valid_turn_item_input() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": GET_TURN_ITEM, "payload": payload, "headers": [] });
+        assert!(is_local(
+            &request(json!({ "threadId": "t-1", "itemId": "i-1" })),
+            &session
+        ));
+        assert!(is_local(
+            &request(json!({ "threadId": "t-1", "itemId": "i-1", "revision": "r" })),
+            &session
+        ));
+        assert!(!is_local(&request(json!({ "threadId": "t-1" })), &session));
+        assert!(!is_local(
+            &request(json!({ "threadId": "", "itemId": "i-1" })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "threadId": "t-1", "itemId": "i-1 " })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "threadId": "t-1", "itemId": 1 })),
+            &session
+        ));
+        assert!(!is_local(
+            &request(json!({ "threadId": "t-1", "itemId": "i-1", "revision": null })),
+            &session
+        ));
+        assert!(may_hand_back(GET_TURN_ITEM));
     }
 
     #[test]
