@@ -31,6 +31,7 @@ import {
   type ServerProvider,
   ThreadId,
   TextGenerationError,
+  GitManagerError,
   ServerSettingsError,
   VcsProcessExitError,
 } from "@ortres/contracts";
@@ -1203,48 +1204,74 @@ const preparationSettled = (threadId: ThreadId) =>
   });
 
 it.effect.each([
-  { prefix: "my-prefix", collision: null, expected: /^my-prefix\/[0-9a-f]{8}$/ },
-  { prefix: "my-prefix", collision: "my-prefix", expected: /^my-prefix-[0-9a-f]{8}$/ },
-  { prefix: "team/topic", collision: "team", expected: /^team-topic-[0-9a-f]{8}$/ },
-])("keeps prefix '$prefix' with collision '$collision' when naming fails", (scenario) =>
-  Effect.gen(function* () {
-    const namingAttempted = yield* Deferred.make<void>();
-    const harness = makeHarness({
-      serverSettings: {
-        branchNamePrefix: "global-prefix",
-        projectSettingsOverrides: {
-          [projectId]: { branchNamingMode: "static", branchNamePrefix: scenario.prefix },
+  {
+    prefix: "my-prefix",
+    collision: null,
+    temp: /^my-prefix\/[0-9a-f]{8}$/,
+    expected: "my-prefix/fix-the-parser",
+  },
+  {
+    prefix: "my-prefix",
+    collision: "my-prefix",
+    temp: /^my-prefix-[0-9a-f]{8}$/,
+    expected: "my-prefix/fix-the-parser",
+  },
+  {
+    prefix: "team/topic",
+    collision: "team",
+    temp: /^team-topic-[0-9a-f]{8}$/,
+    expected: "team/topic/fix-the-parser",
+  },
+])(
+  "names the branch from the task text under prefix '$prefix' with collision '$collision' when naming fails",
+  (scenario) =>
+    Effect.gen(function* () {
+      const namingAttempted = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        serverSettings: {
+          branchNamePrefix: "global-prefix",
+          projectSettingsOverrides: {
+            [projectId]: { branchNamingMode: "static", branchNamePrefix: scenario.prefix },
+          },
         },
-      },
-      hasCommit: ({ refName }) => Effect.succeed(refName === `refs/heads/${scenario.collision}`),
-      generateBranchName: () =>
-        Deferred.succeed(namingAttempted, undefined).pipe(
-          Effect.andThen(
-            Effect.fail(
-              new TextGenerationError({ operation: "generateBranchName", detail: "Unavailable" }),
+        hasCommit: ({ refName }) => Effect.succeed(refName === `refs/heads/${scenario.collision}`),
+        generateBranchName: () =>
+          Deferred.succeed(namingAttempted, undefined).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new TextGenerationError({
+                  operation: "generateBranchName",
+                  detail: "Unavailable",
+                }),
+              ),
             ),
           ),
-        ),
-    });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const launched = yield* launches.launch(
-        launchInput({
-          command: "prefix-launch",
-          thread: "prefix-thread",
-          message: "Fix the parser",
-          workspace: { type: "worktree", baseRef: "main" },
-        }),
-      );
-      const projection = yield* preparationSettled(launched.threadId);
-      assert.match(projection.thread.branch!, scenario.expected);
-      yield* Deferred.await(namingAttempted);
-      assert.equal(projection.runs[0]?.status, "starting");
-      assert.equal(harness.createWorktree.mock.calls[0]?.[0]?.newRefName, projection.thread.branch);
-      assert.equal(harness.renameBranch.mock.calls.length, 0);
-      assert.isFalse(projection.turnItems.some((item) => item.type === "error"));
-    }).pipe(Effect.provide(harness.layer));
-  }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "prefix-launch",
+            thread: "prefix-thread",
+            message: "Fix the parser",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const projection = yield* preparationSettled(launched.threadId);
+        assert.equal(projection.thread.branch, scenario.expected);
+        yield* Deferred.await(namingAttempted);
+        assert.equal(projection.runs[0]?.status, "starting");
+        assert.match(harness.createWorktree.mock.calls[0]?.[0]?.newRefName ?? "", scenario.temp);
+        assert.equal(harness.renameBranch.mock.calls.length, 1);
+        assert.equal(
+          harness.renameBranch.mock.calls[0]?.[0]?.oldBranch,
+          harness.createWorktree.mock.calls[0]?.[0]?.newRefName,
+        );
+        assert.equal(harness.renameBranch.mock.calls[0]?.[0]?.newBranch, scenario.expected);
+        assert.isFalse(projection.turnItems.some((item) => item.type === "error"));
+        assert.isFalse(projection.turnItems.some((item) => item.type === "system_notice"));
+      }).pipe(Effect.provide(harness.layer));
+    }),
 );
 
 it.effect(
@@ -1267,7 +1294,7 @@ it.effect(
       );
       const projection = yield* preparationSettled(launched.threadId);
       assert.equal(projection.runs[0]?.status, "starting");
-      assert.match(projection.thread.branch!, /^t3\/[0-9a-f]{8}$/);
+      assert.match(projection.thread.branch!, /^ortres\/[0-9a-f]{8}$/);
       assert.equal(harness.createWorktree.mock.calls[0]?.[0]?.newRefName, projection.thread.branch);
       assert.equal(harness.runSetup.mock.calls.length, 1);
       assert.equal(harness.renameBranch.mock.calls.length, 0);
@@ -3733,7 +3760,7 @@ it.effect("names a new worktree thread's branch while its worktree is being crea
   }),
 );
 
-it.effect("tells the thread when its worktree branch could not be renamed", () =>
+it.effect("names a worktree branch from the task text when text generation fails", () =>
   Effect.gen(function* () {
     const harness = makeHarness({
       generateBranchName: () =>
@@ -3741,6 +3768,50 @@ it.effect("tells the thread when its worktree branch could not be renamed", () =
           new TextGenerationError({
             operation: "generateBranchName",
             detail: "Failed to spawn Codex CLI process",
+          }),
+        ),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:rename-fallback",
+          thread: "thread:rename-fallback",
+          message: "Fix the flaky parser",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter((snapshot) => snapshot?.phase === "done"),
+        Stream.runHead,
+      );
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      assert.equal(projection.thread.branch, "ortres/fix-the-flaky-parser");
+      assert.equal(harness.renameBranch.mock.calls.length, 1);
+      assert.match(
+        harness.renameBranch.mock.calls[0]?.[0]?.oldBranch ?? "",
+        /^ortres\/[0-9a-f]{8}$/,
+      );
+      assert.equal(
+        harness.renameBranch.mock.calls[0]?.[0]?.newBranch,
+        "ortres/fix-the-flaky-parser",
+      );
+      assert.isFalse(projection.turnItems.some((item) => item.type === "system_notice"));
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("tells the thread when its worktree branch could not be renamed", () =>
+  Effect.gen(function* () {
+    const harness = makeHarness({
+      renameBranch: () =>
+        Effect.fail(
+          new GitManagerError({
+            operation: "renameBranch",
+            cwd: "/repo-worktrees/feature",
+            detail: "Rename refused",
           }),
         ),
     });
@@ -3765,13 +3836,14 @@ it.effect("tells the thread when its worktree branch could not be renamed", () =
       assert.equal(notice?.type === "system_notice" ? notice.runId : null, projection.runs[0]?.id);
       assert.include(
         notice?.type === "system_notice" ? notice.message : "",
-        `stays ${projection.thread.branch}. Text generation failed in generateBranchName: Failed to spawn Codex CLI process`,
+        `stays ${projection.thread.branch}. Git manager failed in renameBranch: Rename refused`,
       );
+      assert.match(projection.thread.branch ?? "", /^ortres\/[0-9a-f]{8}$/);
     }).pipe(Effect.provide(harness.layer));
   }),
 );
 
-it.effect("starts the agent on the temporary branch when branch naming hangs", () =>
+it.effect("names the branch from the task text when branch naming hangs", () =>
   Effect.gen(function* () {
     const branchNameStarted = yield* Deferred.make<void>();
     const harness = makeHarness({
@@ -3797,13 +3869,11 @@ it.effect("starts the agent on the temporary branch when branch naming hangs", (
         Stream.filter((snapshot) => snapshot?.phase === "done"),
         Stream.runHead,
       );
-      assert.equal(harness.renameBranch.mock.calls.length, 0);
       const projection = yield* threads.getThreadProjection(launched.threadId);
-      const notice = projection.turnItems.find((item) => item.type === "system_notice");
-      assert.include(
-        notice?.type === "system_notice" ? notice.message : "",
-        `stays ${projection.thread.branch}. Text generation failed in generateBranchName: Timed out after 20 seconds.`,
-      );
+      assert.equal(projection.thread.branch, "ortres/start");
+      assert.equal(harness.renameBranch.mock.calls.length, 1);
+      assert.equal(harness.renameBranch.mock.calls[0]?.[0]?.newBranch, "ortres/start");
+      assert.isFalse(projection.turnItems.some((item) => item.type === "system_notice"));
     }).pipe(Effect.provide(harness.layer));
   }),
 );
