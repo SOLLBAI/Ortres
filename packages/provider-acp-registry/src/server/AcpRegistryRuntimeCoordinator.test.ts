@@ -9,6 +9,70 @@ import type { AcpRegistryAvailableCommands } from "./probe.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 
 describe("AcpRegistryRuntimeCoordinator", () => {
+  // SOLLBAI/Ortres#1042: Kilo processes that start together race on their database migration.
+  it.effect("starts an agent's processes one at a time until one start succeeds", () =>
+    Effect.gen(function* () {
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const started: Array<string> = [];
+      const firstStarted = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      const first = yield* coordinator
+        .withForegroundStartup(
+          "kilo",
+          Effect.sync(() => started.push("first")).pipe(
+            Effect.andThen(Deferred.succeed(firstStarted, undefined)),
+            Effect.andThen(Deferred.await(releaseFirst)),
+            Effect.andThen(Effect.fail("migration race" as const)),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(firstStarted);
+      const secondStarted = yield* Deferred.make<void>();
+      const releaseSecond = yield* Deferred.make<void>();
+      const second = yield* coordinator
+        .withForegroundStartup(
+          "kilo",
+          Effect.sync(() => started.push("second")).pipe(
+            Effect.andThen(Deferred.succeed(secondStarted, undefined)),
+            Effect.andThen(Deferred.await(releaseSecond)),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      const other = yield* coordinator.withForegroundStartup(
+        "cline",
+        Effect.sync(() => started.push("other agent")),
+      );
+      expect(other).toBe(2);
+      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+      expect(started).toEqual(["first", "other agent"]);
+
+      yield* Deferred.succeed(releaseFirst, undefined);
+      expect(yield* Effect.flip(Fiber.join(first))).toBe("migration race");
+      yield* Deferred.await(secondStarted);
+      expect(started).toEqual(["first", "other agent", "second"]);
+
+      // Once one start has succeeded, the agent's later starts run alongside each other.
+      yield* Deferred.succeed(releaseSecond, undefined);
+      yield* Fiber.join(second);
+      const thirdStarted = yield* Deferred.make<void>();
+      const releaseThird = yield* Deferred.make<void>();
+      const third = yield* coordinator
+        .withForegroundStartup(
+          "kilo",
+          Deferred.succeed(thirdStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseThird)),
+          ),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(thirdStarted);
+      expect(yield* coordinator.withForegroundStartup("kilo", Effect.succeed("fourth"))).toBe(
+        "fourth",
+      );
+      yield* Deferred.succeed(releaseThird, undefined);
+      yield* Fiber.join(third);
+    }).pipe(Effect.provide(AcpRegistryRuntimeCoordinator.layer)),
+  );
+
   it.effect("suppresses a background probe while foreground startup is active", () =>
     Effect.gen(function* () {
       const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
