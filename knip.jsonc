@@ -76,6 +76,7 @@
         "src/claude-history-worker.ts!",
         "src/process-launcher.ts!",
         "scripts/cli.ts",
+        "scripts/export-rust-mcp-tools.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
