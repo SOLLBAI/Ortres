@@ -215,7 +215,7 @@ fn is_server_id(id: &str) -> bool {
 
 /// A number as `JSON.stringify` writes it, where Rust's text is known to agree:
 /// safe integers, and fractions in plain decimal notation.
-fn js_number(value: f64) -> Option<Value> {
+pub(crate) fn js_number(value: f64) -> Option<Value> {
     if value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER {
         // Truncation is exact here, and -0 writes as 0 in both.
         return Some(Value::from(value as i64));

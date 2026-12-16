@@ -28,6 +28,7 @@ const ISSUES_LINKED_THREADS: &str = "issues.linkedThreads";
 const TASKS_GET_DETAIL: &str = "tasks.getDetail";
 const LIST_WEBHOOK_DELIVERIES: &str = "scheduledTasks.listWebhookDeliveries";
 const GET_WEBHOOK_DELIVERY: &str = "scheduledTasks.getWebhookDelivery";
+const TEAM_WORKSPACE_GET: &str = "teamWorkspace.get";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -74,6 +75,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     }
                     Some(GET_WEBHOOK_DELIVERY) => {
                         payload.is_some_and(crate::webhook_deliveries::is_valid_get)
+                    }
+                    Some(TEAM_WORKSPACE_GET) => {
+                        payload.is_some_and(crate::team_workspace::is_valid_input)
                     }
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
@@ -329,6 +333,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | TASKS_GET_DETAIL
             | LIST_WEBHOOK_DELIVERIES
             | GET_WEBHOOK_DELIVERY
+            | TEAM_WORKSPACE_GET
     )
 }
 
@@ -428,6 +433,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let webhook_db = db.clone();
     let delivery_scopes = scopes.clone();
     let delivery_db = db.clone();
+    let team_scopes = scopes.clone();
+    let team_db = db.clone();
     let script_scopes = scopes.clone();
     let script_files = files.clone();
     let metadata_scopes = scopes.clone();
@@ -674,6 +681,18 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 let id = payload["id"].as_str().unwrap_or_default().to_string();
                 read_db(move || db.read(|connection| crate::task_detail::answer(connection, &id)))
                     .await
+            }
+            .boxed()
+        })
+        .unary(TEAM_WORKSPACE_GET, move |payload, _| {
+            let scopes = team_scopes.clone();
+            let db = team_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                read_db(move || {
+                    db.read(|connection| crate::team_workspace::answer(connection, &payload))
+                })
+                .await
             }
             .boxed()
         })
