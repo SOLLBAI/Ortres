@@ -21,6 +21,8 @@ export const SidecarConfig = Config.all({
  * the state folders whose files reads refuse), the database it may read
  * once it records this build's migrations (SOLLBAI/Ortres#1021), and the git
  * this server runs, or null when it runs git through a shell or finds none.
+ * `managedPolicy` says an administrator's policy applies, whose settings
+ * defaults and locks ortresd does not read.
  */
 export const sidecarListenLine = (listen: {
   readonly host: string | null;
@@ -35,6 +37,7 @@ export const sidecarListenLine = (listen: {
   readonly migrationHead: number;
   readonly gitCommand: string | null;
   readonly collationLocale: string;
+  readonly managedPolicy: boolean;
 }): string => `ORTRES_SIDECAR_LISTEN ${JSON.stringify(listen)}`;
 
 /** Marks a request forwarded by ortresd; clients cannot know its value. */

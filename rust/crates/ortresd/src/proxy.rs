@@ -23,6 +23,8 @@ pub struct AppState {
     pub git: Arc<Option<String>>,
     /// Node's `localeCompare` sorts like English, which is all `filesystem.browse` ports.
     pub english_collation: bool,
+    /// The server's `settings.json`, and whether a managed policy lays over it.
+    pub settings: Arc<crate::agent_sessions::SettingsSource>,
 }
 
 pub async fn handle(

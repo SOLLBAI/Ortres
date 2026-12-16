@@ -436,6 +436,7 @@ const layerHttpServer = Layer.unwrap(
             Effect.map((git) => (git.shell ? null : git.command)),
           ),
           collationLocale: new Intl.Collator().resolvedOptions().locale,
+          managedPolicy: policy.summary !== undefined,
         }),
       );
     }
