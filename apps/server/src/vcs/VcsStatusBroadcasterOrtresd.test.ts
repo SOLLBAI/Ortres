@@ -7,7 +7,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { SourceControlProviderKind } from "@ortres/contracts";
-import type { VcsBranchStatus, VcsStatusLocalResult } from "@ortres/contracts";
+import type {
+  VcsBranchStatus,
+  VcsRefreshStatusResult,
+  VcsStatusLocalResult,
+  VcsStatusStreamEvent,
+} from "@ortres/contracts";
 import { RpcTest } from "effect/rpc";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -29,6 +34,14 @@ interface BranchHandlers {
     readonly cwd: string;
     readonly includeBranchChanges: boolean;
   }) => Effect.Effect<VcsStatusLocalResult>;
+  /** Detailed status ortresd owns; each defers when absent. */
+  readonly streamStatus?: Stream.Stream<VcsStatusStreamEvent>;
+  readonly refreshStatus?: (input: {
+    readonly cwd: string;
+    readonly localOnly?: boolean;
+  }) => Effect.Effect<VcsRefreshStatusResult>;
+  readonly refreshLocalStatus?: Effect.Effect<VcsStatusLocalResult>;
+  readonly refreshAfterCheckout?: Effect.Effect<null>;
 }
 
 /** This server's client, connected in memory to a stand-in for ortresd. */
@@ -48,6 +61,15 @@ const layerOrtresd = (handlers: BranchHandlers) =>
           handlers.readLocalStatus?.(input) ?? Effect.die(deferral),
         "internal.vcs.readRemoteDetails": () => Effect.die(deferral),
         "internal.vcs.readRemoteStatus": () => Effect.die(deferral),
+        "internal.vcs.streamStatus": () => handlers.streamStatus ?? Stream.die(deferral),
+        "internal.vcs.getStatus": () => Effect.die(deferral),
+        "internal.vcs.refreshStatus": (input) =>
+          handlers.refreshStatus?.(input) ?? Effect.die(deferral),
+        "internal.vcs.refreshLocalStatus": () =>
+          handlers.refreshLocalStatus ?? Effect.die(deferral),
+        "internal.vcs.refreshPullRequestStatus": () => Effect.die(deferral),
+        "internal.vcs.refreshAfterCheckout": () =>
+          handlers.refreshAfterCheckout ?? Effect.die(deferral),
         "internal.vcs.nodeRequests": () => Stream.never,
         "internal.vcs.answer": () => Effect.succeed(null),
       }),
@@ -72,6 +94,7 @@ const layerProxy = (
   handlers: BranchHandlers,
   checkout = { branch: "local" },
   nodeReads = { count: 0 },
+  workflow: Partial<GitWorkflowService.GitWorkflowService["Service"]> = {},
 ) =>
   VcsStatusBroadcaster.layerOrtresdProxy.pipe(
     Layer.provide(layerOrtresd(handlers)),
@@ -89,6 +112,7 @@ const layerProxy = (
         repositoryRoot: (cwd) => Effect.succeed(cwd),
         headPath: () => Effect.succeed(null),
         invalidateLocalStatus: () => Effect.void,
+        ...workflow,
       }),
     ),
   );
@@ -148,43 +172,77 @@ it.effect("answers here what ortresd defers or cannot read", () =>
   ),
 );
 
-it.effect("refreshes ortresd's branch and this server's detailed status", () => {
-  const checkout = { branch: "main" };
-  let ortresdRefreshes = 0;
+it.effect("delegates detailed status to ortresd and runs no git, watch or poll here", () => {
+  const nodeReads = { count: 0 };
+  const refreshes: Array<{ readonly cwd: string; readonly localOnly?: boolean }> = [];
+  let checkouts = 0;
+  const events: Array<VcsStatusStreamEvent> = [
+    { _tag: "snapshot", local: localStatus("main"), remote: null },
+    { _tag: "localUpdated", local: localStatus("next") },
+  ];
   return Effect.gen(function* () {
     const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-    const details = yield* Stream.toPull(
-      broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+    const streamed = yield* Stream.runCollect(
+      broadcaster.streamStatus({ cwd: "/repo" }).pipe(Stream.take(2)),
     );
-    const [snapshot] = yield* details;
-    assert.deepStrictEqual(snapshot, {
-      _tag: "snapshot",
-      local: localStatus("main"),
-      remote: null,
-    });
-
-    checkout.branch = "next";
-    assert.deepStrictEqual(yield* broadcaster.refreshBranchStatus({ cwd: "/repo" }), {
-      refName: "next",
-      isRepo: true,
-    });
-    assert.strictEqual(ortresdRefreshes, 1);
-    assert.deepStrictEqual(yield* details, [{ _tag: "localUpdated", local: localStatus("next") }]);
+    assert.deepStrictEqual(Array.from(streamed), events);
+    const refreshed = yield* broadcaster.refreshStatus("/repo", { localOnly: true });
+    assert.strictEqual(refreshed.refsDigest, "digest");
+    yield* broadcaster.refreshStatus("/repo");
+    assert.deepStrictEqual(refreshes, [{ cwd: "/repo", localOnly: true }, { cwd: "/repo" }]);
+    assert.deepStrictEqual(yield* broadcaster.refreshLocalStatus("/repo"), localStatus("ortresd"));
+    yield* broadcaster.refreshAfterCheckout("/repo");
+    assert.strictEqual(checkouts, 1);
+    assert.strictEqual(nodeReads.count, 0);
   }).pipe(
     Effect.provide(
       layerProxy(
         {
           streamBranchStatus: Stream.never,
-          refreshBranchStatus: Effect.sync(() => {
-            ortresdRefreshes += 1;
-            return { refName: "next", isRepo: true };
+          refreshBranchStatus: Effect.die(deferral),
+          streamStatus: Stream.fromIterable(events),
+          refreshStatus: (input) =>
+            Effect.sync(() => {
+              refreshes.push(input);
+              return {
+                ...localStatus("main"),
+                hasUpstream: false,
+                aheadCount: 0,
+                behindCount: 0,
+                pr: null,
+                refsDigest: "digest",
+              };
+            }),
+          refreshLocalStatus: Effect.succeed(localStatus("ortresd")),
+          refreshAfterCheckout: Effect.sync(() => {
+            checkouts += 1;
+            return null;
           }),
         },
-        checkout,
+        undefined,
+        nodeReads,
+        // A HEAD watch or poll here would ask for these.
+        { headPath: () => Effect.die("watched here"), currentBranch: () => Effect.die("read") },
       ),
     ),
   );
 });
+
+it.effect("serves detailed status here when ortresd hands it back", () =>
+  Effect.gen(function* () {
+    const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    const details = yield* Stream.toPull(
+      broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+    );
+    assert.deepStrictEqual(yield* details, [
+      { _tag: "snapshot", local: localStatus("local"), remote: null },
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerProxy({ streamBranchStatus: Stream.never, refreshBranchStatus: Effect.die(deferral) }),
+    ),
+  ),
+);
 
 it.effect("reads local status through ortresd and publishes it from here", () => {
   const checkout = { branch: "main" };
