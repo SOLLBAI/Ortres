@@ -260,6 +260,14 @@ export function IssuesPage() {
         filterProjects,
         search.hideProjects,
         listInput,
+        search.projectId === undefined
+          ? undefined
+          : {
+              ...(search.environmentId === undefined
+                ? {}
+                : { environmentId: search.environmentId }),
+              projectId: search.projectId,
+            },
       );
   const list = useIssueList(targets);
   const pollIntervalMs =

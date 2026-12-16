@@ -39,9 +39,9 @@ const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
 // route's unvalidated search, where a key left out would keep its raw value.
 export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch => ({
   who:
-    raw.who === "assigned" || raw.who === "authored" || raw.who === "mentioned"
+    raw.who === "all" || raw.who === "assigned" || raw.who === "authored" || raw.who === "mentioned"
       ? raw.who
-      : "assigned",
+      : "all",
   status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",
   ...(bounded(raw.environmentId)
     ? { environmentId: bounded(raw.environmentId) as EnvironmentId }
@@ -82,18 +82,44 @@ export const issueProjectKeys = (pairs: IssuesSearch["hideProjects"]): ReadonlyS
   new Set((pairs ?? []).map((pair) => JSON.stringify(pair)));
 
 /**
+ * The listing scope chosen in the top bar. It reaches both the request and its atom key, so a
+ * different project reads (and keeps cursors) as a different list rather than reusing the last one.
+ */
+export interface IssueListScope {
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly projectId?: ProjectId | undefined;
+}
+
+/**
  * Each environment leaves out its hidden projects, named from the saved pairs so a listing sent
  * before the project list loads still leaves them out. One with every project hidden is not read.
- * Rows past the request limit are hidden on the client.
+ * Rows past the request limit are hidden on the client. A resolved project scope narrows the read
+ * to that project on that environment only.
  */
 export function issueListTargets(
   environmentIds: ReadonlyArray<EnvironmentId>,
   projects: ReadonlyArray<{ readonly id: ProjectId; readonly environmentId: EnvironmentId }>,
   hidden: IssuesSearch["hideProjects"],
   input: IssueListInput,
+  scope?: IssueListScope,
 ): ReadonlyArray<IssueListTarget> {
+  const scopedProjectId =
+    scope?.projectId !== undefined &&
+    projects.some(
+      (project) =>
+        project.id === scope.projectId &&
+        (scope.environmentId === undefined || project.environmentId === scope.environmentId),
+    )
+      ? scope.projectId
+      : undefined;
+  const scopedEnvironmentIds =
+    scopedProjectId !== undefined && scope?.environmentId !== undefined
+      ? environmentIds.filter((environmentId) => environmentId === scope.environmentId)
+      : environmentIds;
+  const scopedInput =
+    scopedProjectId === undefined ? input : { ...input, projectId: scopedProjectId };
   const keys = issueProjectKeys(hidden);
-  return environmentIds.flatMap((environmentId) => {
+  return scopedEnvironmentIds.flatMap((environmentId) => {
     const own = projects.filter((project) => project.environmentId === environmentId);
     if (own.length > 0 && own.every((project) => keys.has(projectKey(project)))) return [];
     const excludeProjectIds = (
@@ -106,7 +132,7 @@ export function issueListTargets(
     return [
       {
         environmentId,
-        input: excludeProjectIds.length ? { ...input, excludeProjectIds } : input,
+        input: excludeProjectIds.length ? { ...scopedInput, excludeProjectIds } : scopedInput,
       },
     ];
   });
