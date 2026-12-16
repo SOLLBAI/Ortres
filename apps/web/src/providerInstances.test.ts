@@ -250,12 +250,17 @@ describe("applyProviderInstanceSettings", () => {
     expect(entry?.enabled).toBe(false);
   });
 
-  it("uses the driver default for an unconfigured built-in default instance", () => {
+  it("turns unconfigured default instances off even when their snapshot says enabled", () => {
     const entries = deriveProviderInstanceEntries([
       provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex", enabled: false }),
       provider({ provider: ProviderDriverKind.make("grok"), instanceId: "grok", enabled: true }),
+      provider({
+        provider: ProviderDriverKind.make("acpRegistry"),
+        instanceId: "acpRegistry",
+        enabled: true,
+      }),
     ]);
-    const [codex, grok] = applyProviderInstanceSettings(
+    const [codex, grok, acp] = applyProviderInstanceSettings(
       entries,
       {
         providerInstances: {},
@@ -264,8 +269,9 @@ describe("applyProviderInstanceSettings", () => {
       null,
     );
 
-    expect(codex?.enabled).toBe(true);
+    expect(codex?.enabled).toBe(false);
     expect(grok?.enabled).toBe(false);
+    expect(acp?.enabled).toBe(false);
   });
 });
 

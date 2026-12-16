@@ -502,6 +502,12 @@ const HISTORY_RESTORED_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
   ["cursor", "grok", "opencode"].map((driver) => ProviderDriverKind.make(driver)),
 );
 
+// Codex and Claude were on by default before they became optional CLI agents; a legacy
+// `enabled` flag for either is a real user choice and must survive the migration.
+const LEGACY_DEFAULT_ENABLED_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
+  ["codex", "claudeAgent"].map((driver) => ProviderDriverKind.make(driver)),
+);
+
 function migrateLegacyProviderSettings(
   settings: ServerSettings,
   legacyProviders: Readonly<Record<string, unknown>>,
@@ -546,7 +552,11 @@ function migrateLegacyProviderSettings(
       explicitEnabled ??
       (HISTORY_RESTORED_DRIVERS.has(driver) && usedProviders.has(driver) ? true : undefined);
     const driverDefault = resolveProviderInstanceEnabled({ driver, config: {} });
-    if (Object.keys(config).length === 0 && (enabled === undefined || enabled === driverDefault)) {
+    if (
+      Object.keys(config).length === 0 &&
+      (enabled === undefined ||
+        (enabled === driverDefault && !LEGACY_DEFAULT_ENABLED_DRIVERS.has(driver)))
+    ) {
       continue;
     }
     providerInstances[instanceId] = {

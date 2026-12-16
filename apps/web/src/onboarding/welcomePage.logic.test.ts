@@ -69,6 +69,10 @@ describe("groupWelcomeAgents", () => {
       providerInstances: {
         [ProviderInstanceId.make("pi")]: { driver: ProviderDriverKind.make("pi") },
         [ProviderInstanceId.make("registry")]: { driver: acpRegistry },
+        [ProviderInstanceId.make("codex")]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+        },
       },
       projectSettingsOverrides: {
         [ProjectId.make("project-a")]: {

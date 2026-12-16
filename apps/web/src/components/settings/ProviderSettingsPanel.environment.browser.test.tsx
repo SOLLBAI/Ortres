@@ -175,6 +175,7 @@ import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
 const codexId = ProviderInstanceId.make("codex");
+const claudeId = ProviderInstanceId.make("claudeAgent");
 const customId = ProviderInstanceId.make("codex_work");
 
 function provider(): ServerProvider {
@@ -469,8 +470,23 @@ describe("EnvironmentProviderSettings routing", () => {
 });
 
 describe("EnvironmentProviderSettings provider list", () => {
+  it("hides unconfigured Codex and Claude until they are found", async () => {
+    await setup();
+    await setProviders([provider()]);
+    await using _screen = await render(panel());
+    expect(page.getByRole("button", { name: "Select Codex" }).query()).toBeNull();
+    expect(page.getByRole("button", { name: "Select Claude" }).query()).toBeNull();
+  });
+
   it("selects a provider when its row is clicked near the edge", async () => {
     await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        [claudeId]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true },
+      },
+    };
     await setProviders([provider()]);
     await using _screen = await render(panel());
     const select = page.getByRole("button", { name: "Select Claude" });
@@ -486,6 +502,12 @@ describe("EnvironmentProviderSettings provider list", () => {
 describe("EnvironmentProviderSettings account email", () => {
   it("keeps the real email until the hide blur finishes", async () => {
     await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+    };
     const email = "developer@example.com";
     await setProviders([{ ...provider(), auth: { status: "authenticated", email } }]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));

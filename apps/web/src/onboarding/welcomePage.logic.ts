@@ -21,6 +21,7 @@ type FoundState = keyof typeof FOUND_ORDER;
 const isFoundState = (state: string): state is FoundState => state in FOUND_ORDER;
 
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
+const INSTALLABLE_CLI_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
 
 /**
  * An agent's state for new threads on this computer. The server also lists agents that only some
@@ -32,7 +33,18 @@ export function welcomeAgentState(
   settings: ComputerSettings | null | undefined,
 ) {
   if (!isProviderAvailable(provider)) return "attention";
-  if (settings && !resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId)) {
+  const enabled =
+    settings == null || resolveProjectProviderInstanceEnabled(settings, null, provider.instanceId);
+  if (!enabled || provider.status === "disabled") {
+    const configuredHere =
+      settings != null && Object.hasOwn(settings.providerInstances, provider.instanceId);
+    // A fresh machine can install Codex or Claude from onboarding before the CLI exists; an
+    // explicit instance still keeps the user's choice to leave it off.
+    if (!configuredHere && !provider.installed && INSTALLABLE_CLI_DRIVERS.has(provider.driver)) {
+      return provider.status === "warning" && provider.auth.status === "unknown"
+        ? "checking"
+        : "install";
+    }
     return "disabled";
   }
   const state = getOnboardingProviderState(provider);

@@ -169,6 +169,78 @@ describe("seedLocalAgentInstances", () => {
       ),
     ),
   );
+
+  effectIt.effect("switches found Codex and Claude on and keeps their settings", () =>
+    Effect.gen(function* () {
+      const codex = ProviderDriverKind.make("codex");
+      const claude = ProviderDriverKind.make("claudeAgent");
+      yield* seedLocalAgentInstances([
+        { driver: codex, found: Effect.succeed(true) },
+        { driver: claude, found: Effect.succeed(true) },
+        { driver: ProviderDriverKind.make("omp"), found: Effect.succeed(true) },
+      ]);
+      const instances = (yield* (yield* ServerSettingsService).getSettings).providerInstances;
+      expect(instances[ProviderInstanceId.make("codex")]).toEqual({
+        driver: codex,
+        enabled: true,
+        config: { launchArgs: "--profile work" },
+      });
+      expect(instances[ProviderInstanceId.make("claudeAgent")]).toEqual({
+        driver: claude,
+        enabled: true,
+      });
+      expect(instances[ProviderInstanceId.make("omp")]).toEqual({
+        driver: ProviderDriverKind.make("omp"),
+        enabled: true,
+      });
+    }).pipe(
+      Effect.provide(
+        ServerSettingsService.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { launchArgs: "--profile work" },
+            },
+          },
+        }).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
+  );
+
+  effectIt.effect("keeps an explicitly disabled or enabled instance as is", () =>
+    Effect.gen(function* () {
+      const codex = ProviderDriverKind.make("codex");
+      const claude = ProviderDriverKind.make("claudeAgent");
+      yield* seedLocalAgentInstances([
+        { driver: codex, found: Effect.succeed(true) },
+        { driver: claude, found: Effect.succeed(false) },
+      ]);
+      const instances = (yield* (yield* ServerSettingsService).getSettings).providerInstances;
+      expect(instances[ProviderInstanceId.make("codex")]).toEqual({
+        driver: codex,
+        enabled: false,
+      });
+      expect(instances[ProviderInstanceId.make("claudeAgent")]).toEqual({
+        driver: claude,
+        enabled: true,
+      });
+    }).pipe(
+      Effect.provide(
+        ServerSettingsService.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: false,
+            },
+            [ProviderInstanceId.make("claudeAgent")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+            },
+          },
+        }).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
+  );
 });
 
 // SOLLBAI/Ortres#1042: the editor updated Kilo's extension and deleted the folder the path named.
