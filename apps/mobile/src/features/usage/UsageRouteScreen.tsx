@@ -25,6 +25,7 @@ import {
   formatCount,
   formatPercent,
   formatTokens,
+  formatUsageCost,
   formatUsd,
   makeWindow,
 } from "@ortres/shared/usageFormat";
@@ -168,6 +169,7 @@ function UsageScreen(props: {
     ? merged.hourly.map((hour) => ({
         day: hour.hourStart,
         costUsd: hour.costUsd,
+        estimatedCostUsd: hour.estimatedCostUsd,
         totalTokens: hour.totalTokens,
         byProvider: hour.byProvider,
       }))
@@ -566,7 +568,9 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
         {metric === "cost" ? gt("Raw token cost") : gt("Processed tokens")}
       </Text>
       <Text className="text-4xl font-t3-bold tabular-nums text-foreground">
-        {metric === "cost" ? `${formatUsd(merged.costUsd)}*` : formatTokens(merged.totalTokens)}
+        {metric === "cost"
+          ? `${formatUsageCost(merged.costUsd, merged.estimatedCostUsd)}*`
+          : formatTokens(merged.totalTokens)}
       </Text>
       <Text className="text-sm text-foreground-muted">
         {metric === "cost"
@@ -593,7 +597,9 @@ function ProviderSection(props: {
 
   // Hermes lacks toSorted.
   const ordered = [...merged.providers].sort((a, b) =>
-    metric === "cost" ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens,
+    metric === "cost"
+      ? b.costUsd + b.estimatedCostUsd - (a.costUsd + a.estimatedCostUsd)
+      : b.totalTokens - a.totalTokens,
   );
 
   return (
@@ -630,7 +636,7 @@ function ProviderSection(props: {
                 }
               >
                 {metric === "cost"
-                  ? formatUsd(provider.costUsd)
+                  ? formatUsageCost(provider.costUsd, provider.estimatedCostUsd)
                   : formatTokens(provider.totalTokens)}
               </Text>
             </View>
@@ -651,7 +657,7 @@ function ProviderSection(props: {
                   })
                 : gt("{share} of tokens · {cost}", {
                     share: formatPercent(share),
-                    cost: formatUsd(provider.costUsd),
+                    cost: formatUsageCost(provider.costUsd, provider.estimatedCostUsd),
                   })}
             </Text>
           </View>

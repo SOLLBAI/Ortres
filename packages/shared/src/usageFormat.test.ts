@@ -6,6 +6,7 @@ import {
   formatDateTimeShort,
   formatHourShort,
   formatTokens,
+  formatUsageCost,
   makeWindow,
   usageSourceMessages,
 } from "./usageFormat.ts";
@@ -27,6 +28,14 @@ function malformedSource(count: number, overrides: Partial<UsageSource> = {}): U
     ...overrides,
   };
 }
+
+describe("formatUsageCost", () => {
+  it("shows a locally priced estimate instead of $0.00", () => {
+    expect(formatUsageCost(0, 0)).toBe("$0.00");
+    expect(formatUsageCost(0, 1.5)).toBe("~$1.50");
+    expect(formatUsageCost(2, 1.5)).toBe("$2.00 + ~$1.50");
+  });
+});
 
 describe("usage source messages", () => {
   it("combines different skipped-record counts into one warning", () => {

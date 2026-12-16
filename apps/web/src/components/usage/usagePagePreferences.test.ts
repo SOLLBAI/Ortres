@@ -54,4 +54,15 @@ describe("Usage page preferences", () => {
     const saved = { metric: "cost", windowDays: 7 } as const;
     expect(resolveUsagePagePreferences(saved, true)).toBe(saved);
   });
+
+  it("opens on Cost or Tokens when Limits has nothing to show", () => {
+    expect(resolveUsagePagePreferences(null, false, false)).toEqual({
+      metric: "cost",
+      windowDays: 30,
+    });
+    expect(resolveUsagePagePreferences(null, true, false)).toEqual({
+      metric: "tokens",
+      windowDays: 30,
+    });
+  });
 });

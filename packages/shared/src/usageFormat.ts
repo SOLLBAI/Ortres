@@ -85,6 +85,22 @@ export function formatUsd(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), true).format(value);
 }
 
+/**
+ * A cost figure that keeps locally priced usage visible: the estimate replaces an otherwise
+ * empty $0.00 and is added after real cost when both exist.
+ */
+export function formatUsageCost(
+  costUsd: number,
+  estimatedCostUsd: number | undefined,
+  locale?: string,
+): string {
+  const estimated = estimatedCostUsd ?? 0;
+  if (estimated <= 0) return formatUsd(costUsd, locale);
+  const estimate = formatUsd(estimated, locale);
+  if (costUsd <= 0) return `~${estimate}`;
+  return `${formatUsd(costUsd, locale)} + ~${estimate}`;
+}
+
 export function formatCount(value: number, locale?: string): string {
   return numberFormatter(formatLocale(locale), false).format(Math.round(value));
 }

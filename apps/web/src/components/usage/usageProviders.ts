@@ -8,9 +8,10 @@ type UsageProviderPresentation = {
   readonly label: string;
   readonly color: string;
   readonly driverKind: ProviderDriverKind;
+  readonly acpRegistryAgentId?: string;
 };
 
-export const PROVIDER_PRESENTATION = {
+export const PROVIDER_PRESENTATION: Record<UsageProviderKind, UsageProviderPresentation> = {
   pi: {
     label: "Pi",
     color: "#4d9f8a",
@@ -52,9 +53,27 @@ export const PROVIDER_PRESENTATION = {
     color: "#0866ff",
     driverKind: ProviderDriverKind.make("muse"),
   },
-} satisfies Record<UsageProviderKind, UsageProviderPresentation>;
+  kilo: {
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- provider brand name
+    label: "Kilo Code",
+    color: "#facc15",
+    driverKind: ProviderDriverKind.make("acpRegistry"),
+    acpRegistryAgentId: "kilo",
+  },
+};
 
-export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
+export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
+  "codex",
+  "claude",
+  "grok",
+  "cursor",
+  "opencode",
+  "antigravity",
+  "pi",
+  "omp",
+  "muse",
+  "kilo",
+];
 
 export function providersWithUsage(
   totals: readonly {
