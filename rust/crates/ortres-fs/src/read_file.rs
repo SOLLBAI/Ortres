@@ -80,17 +80,17 @@ enum Target {
 }
 
 /// `fs.promises.realpath`: Windows gets a resolved `\\?\` path, so a trailing dot is not trimmed.
-pub(crate) fn node_realpath(path: &str) -> io::Result<String> {
+pub fn node_realpath(path: &str) -> io::Result<String> {
     let real = fs::canonicalize(namespaced_path(path))?;
     Ok(strip_verbatim(&real.to_string_lossy()))
 }
 
-pub(crate) fn separator() -> char {
+pub fn separator() -> char {
     if cfg!(windows) { '\\' } else { '/' }
 }
 
 /// `path.resolve` for an absolute path: normalized, no trailing separator but the root's.
-pub(crate) fn resolve_absolute(path: &str) -> String {
+pub fn resolve_absolute(path: &str) -> String {
     let mut resolved = if cfg!(windows) {
         ortres_paths::normalize_win32_path(path)
     } else {
@@ -104,7 +104,7 @@ pub(crate) fn resolve_absolute(path: &str) -> String {
 }
 
 /// A root this port resolves exactly: `C:\...` on Windows, `/...` elsewhere.
-pub(crate) fn is_plain_root(cwd: &str) -> bool {
+pub fn is_plain_root(cwd: &str) -> bool {
     if cfg!(windows) {
         let bytes = cwd.as_bytes();
         bytes.len() >= 3

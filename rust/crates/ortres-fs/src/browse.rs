@@ -15,7 +15,7 @@ use crate::metadata::{is_sep, namespaced_path};
 use crate::read_file::{is_plain_root, resolve_absolute, separator};
 
 /// Node's `localeCompare` under an English locale (ortresd only calls `browse` then).
-static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> = LazyLock::new(|| {
+pub static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> = LazyLock::new(|| {
     icu_collator::Collator::try_new(locale!("en-US").into(), CollatorOptions::default()).ok()
 });
 

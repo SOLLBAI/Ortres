@@ -21,6 +21,9 @@ const GET_THREAD_TITLES: &str = "orchestration.getThreadTitles";
 const GET_THREAD_LINK_METADATA: &str = "orchestration.getThreadLinkMetadata";
 const GET_TURN_ITEM: &str = "orchestration.getTurnItem";
 const GET_WORKFLOW_SCRIPT: &str = "orchestration.getWorkflowScript";
+const LIST_REFS: &str = "vcs.listRefs";
+/// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
+const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
 const THREAD_IDS_LIMIT: usize = 1000;
 /// `ProjectListIgnoredFilesInput.query` in packages/contracts/src/project.ts.
@@ -45,6 +48,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
                     Some(BROWSE) => payload.is_some_and(is_valid_browse),
+                    Some(LIST_REFS) => payload.is_some_and(is_valid_list_refs),
                     Some(PEER_LINK_NAMES) => payload.is_some_and(Value::is_object),
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
@@ -106,6 +110,35 @@ fn is_valid_get_metadata(payload: &Value) -> bool {
 }
 
 /// `ProjectListIgnoredFilesInput`; anything it would reject or rewrite goes to Node.
+/// `VcsListRefsInput`; anything it would reject or rewrite goes to Node.
+fn is_valid_list_refs(payload: &Value) -> bool {
+    let text = |key: &str, max: usize| {
+        payload.get(key).is_none_or(|value| {
+            value.as_str().is_some_and(|text| {
+                !text.is_empty() && is_untrimmed(text) && text.encode_utf16().count() <= max
+            })
+        })
+    };
+    let max_safe = (1u64 << 53) - 1;
+    payload.get("cwd").is_some()
+        && text("cwd", usize::MAX)
+        && text("query", IGNORED_QUERY_MAX_LENGTH)
+        && payload
+            .get("cursor")
+            .is_none_or(|n| n.as_u64().is_some_and(|n| n <= max_safe))
+        && payload.get("limit").is_none_or(|n| {
+            n.as_u64()
+                .is_some_and(|n| (1..=LIST_REFS_MAX_LIMIT).contains(&n))
+        })
+        && ["includeMatchingRemoteRefs", "refresh"]
+            .iter()
+            .all(|key| payload.get(*key).is_none_or(Value::is_boolean))
+        && payload.get("refKind").is_none_or(|kind| {
+            kind.as_str()
+                .is_some_and(|kind| matches!(kind, "all" | "local" | "remote"))
+        })
+}
+
 fn is_valid_list_ignored_files(payload: &Value) -> bool {
     let cwd = payload
         .get("cwd")
@@ -119,7 +152,6 @@ fn is_valid_list_ignored_files(payload: &Value) -> bool {
     cwd && query
 }
 
-/// `FilesystemBrowseInput`; anything it would reject or rewrite goes to Node.
 /// `OrchestrationV2GetThreadTitlesInput`: `threadIds`, each a `ThreadId`.
 fn is_valid_thread_ids(payload: &Value) -> bool {
     payload
@@ -156,6 +188,7 @@ fn is_valid_workflow_script(payload: &Value) -> bool {
     trimmed("threadId") && trimmed("scriptPath")
 }
 
+/// `FilesystemBrowseInput`; anything it would reject or rewrite goes to Node.
 fn is_valid_browse(payload: &Value) -> bool {
     let path = |value: &Value| {
         value.as_str().is_some_and(|text| {
@@ -216,6 +249,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | GET_THREAD_LINK_METADATA
             | GET_TURN_ITEM
             | GET_WORKFLOW_SCRIPT
+            | LIST_REFS
     )
 }
 
@@ -288,6 +322,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let browse_files = files.clone();
     let scopes = Arc::new(scopes);
     let ignored_scopes = scopes.clone();
+    let refs_scopes = scopes.clone();
+    let refs_git = git.clone();
     let ignored_files = files.clone();
     let inference_scopes = scopes.clone();
     let peer_scopes = scopes.clone();
@@ -323,6 +359,20 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 .ok()
                 .flatten()
                 .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
+        .unary(LIST_REFS, move |payload, _| {
+            let scopes = refs_scopes.clone();
+            let git = refs_git.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                let Some(git) = git.as_deref().filter(|_| english_collation) else {
+                    return Err(hand_back());
+                };
+                crate::list_refs::answer(git, &payload)
+                    .await
+                    .ok_or_else(hand_back)
             }
             .boxed()
         })
