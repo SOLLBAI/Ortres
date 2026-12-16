@@ -15,6 +15,7 @@ mod linked_threads;
 mod list_entries;
 mod list_folders;
 mod list_refs;
+mod marketplace;
 mod methods;
 mod net;
 mod peer_links;
@@ -105,6 +106,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         git: Arc::new(listen.git_command.clone()),
         english_collation: listen.collation_locale == "en"
             || listen.collation_locale.starts_with("en-"),
+        marketplace: Arc::new(listen.marketplace.clone()),
         search_indexes: Arc::default(),
     });
     let app = Router::new()

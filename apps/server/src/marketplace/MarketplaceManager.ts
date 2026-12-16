@@ -14,6 +14,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
   AGENT_PROFILE_DESCRIPTION_MAX_LENGTH,
   AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH,
@@ -22,7 +23,7 @@ import {
   MarketplaceError,
   type MarketplaceInstallInput,
   type MarketplaceInstallation,
-  type MarketplaceItem,
+  MarketplaceItem,
   type MarketplaceSnapshot,
   type MarketplaceTestResult,
   type MarketplaceTool,
@@ -36,6 +37,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -289,6 +291,20 @@ function makeSnapshot(
     })),
     libraryPath: libraryDirectoryOf(options),
     checkedAt: nowIso(),
+  };
+}
+
+/**
+ * What ortresd needs to answer `marketplace.list` itself: the library it reads, and the catalog
+ * as the RPC encodes it, or null when encoding would change a value so ortresd always defers.
+ */
+export function sidecarMarketplace(options: ManagerOptions) {
+  const items = MARKETPLACE_CATALOG.map((item) => ({ ...item, installation: null }));
+  const encoded = Schema.encodeOption(Schema.Array(MarketplaceItem))(items);
+  return {
+    libraryDir: libraryDirectoryOf(options),
+    catalog:
+      Option.isSome(encoded) && isDeepStrictEqual(encoded.value, items) ? encoded.value : null,
   };
 }
 
