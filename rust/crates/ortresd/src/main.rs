@@ -20,6 +20,7 @@ mod sidecar;
 mod socket;
 mod thread_titles;
 mod turn_item;
+mod webhook_deliveries;
 mod workspace;
 
 use anyhow::{Context, bail};
