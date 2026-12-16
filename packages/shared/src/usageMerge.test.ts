@@ -82,6 +82,41 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("keeps a locally priced estimate visible in the total, provider and time rows", () => {
+    const estimate = bucket({
+      provider: "kilo",
+      model: "local-qwen",
+      costUsd: 0,
+      costSource: "modelPriced",
+      estimatedCostUsd: 3,
+    });
+    const merged = mergeUsage(
+      [
+        environment(
+          "env",
+          summary([estimate], [{ provider: "kilo", hostId: "h", homePath: "/kilo" }]),
+        ),
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(merged.costUsd).toBe(0);
+    expect(merged.estimatedCostUsd).toBe(3);
+    expect(merged.providers).toEqual([
+      expect.objectContaining({
+        provider: "kilo",
+        costUsd: 0,
+        estimatedCostUsd: 3,
+        costShare: 1,
+      }),
+    ]);
+    expect(merged.daily[0]).toMatchObject({ costUsd: 0, estimatedCostUsd: 3 });
+    expect(merged.daily[0]?.byProvider.get("kilo")).toEqual({
+      costUsd: 0,
+      estimatedCostUsd: 3,
+      totalTokens: 1160,
+    });
+  });
+
   it("counts a Cursor account once across servers while retaining each server's other providers", () => {
     const account = {
       provider: "cursor" as const,

@@ -41,7 +41,9 @@ describe("buildPeriodColumns", () => {
       { provider: "opencode", value: 0 },
       { provider: "antigravity", value: 0 },
       { provider: "pi", value: 5 },
+      { provider: "omp", value: 0 },
       { provider: "muse", value: 7 },
+      { provider: "kilo", value: 0 },
     ]);
   });
 });

@@ -11,5 +11,6 @@ export function providerColors(scheme: "light" | "dark"): Record<UsageProviderKi
     pi: "#4d9f8a",
     omp: "#2ea8a0",
     muse: "#0866ff",
+    kilo: "#facc15",
   };
 }
