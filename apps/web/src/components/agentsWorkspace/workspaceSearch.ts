@@ -2,7 +2,8 @@ import { foldSearchQuery } from "@ortres/shared/paletteSearch";
 
 import { visibleWorkspaceState } from "./teamDeletion";
 import { shownAgentStatus } from "./heldRuns";
-import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+import type { AgentStatus, AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup } from "./types";
+import { teamStatus } from "./workspaceChat";
 
 /** A project's synced team workspace, as the command palette reads it. */
 export interface WorkspaceSearchSource<TProject> {
@@ -28,7 +29,10 @@ export interface WorkspaceTeamResult<TProject> {
   readonly project: TProject;
   readonly group: WorkspaceGroup;
   readonly memberCount: number;
-  readonly running: boolean;
+  /** The same status the Agents page header shows for this team. */
+  readonly status: AgentStatus;
+  /** Members that failed, shown beside the attention status in the header. */
+  readonly failedCount: number;
   readonly pinned: boolean;
   readonly lastUsedAt: number;
 }
@@ -75,14 +79,6 @@ function compareRecent<
   return left.name.localeCompare(right.name);
 }
 
-function teamIsRunning(state: AgentsWorkspaceState, groupId: string): boolean {
-  return state.agents.some((agent) => {
-    if (agent.groupId !== groupId) return false;
-    const status = shownAgentStatus(agent, state.groupRequests);
-    return status === "running" || status === "planning";
-  });
-}
-
 function projectTeams<TProject>(
   source: WorkspaceSearchSource<TProject>,
 ): ReadonlyArray<WorkspaceTeamResult<TProject> & { readonly name: string }> {
@@ -94,7 +90,10 @@ function projectTeams<TProject>(
       project: source.project,
       group,
       memberCount: members.length,
-      running: teamIsRunning(state, group.id),
+      status: teamStatus(members, state.groupRequests),
+      failedCount: members.filter(
+        (agent) => shownAgentStatus(agent, state.groupRequests) === "failed",
+      ).length,
       pinned: group.favorite === true,
       lastUsedAt: workspaceLastUsedAt(state, group.id),
       name: group.name,
