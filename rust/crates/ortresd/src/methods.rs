@@ -25,9 +25,13 @@ const LIST_REFS: &str = "vcs.listRefs";
 const REVIEW_BRANCH_COMMITS: &str = "review.getBranchCommits";
 const GET_DIFF_FILE_CONTENTS: &str = "review.getDiffFileContents";
 const ISSUES_LINKED_THREADS: &str = "issues.linkedThreads";
+const PULL_REQUESTS_LINKED_THREADS: &str = "pullRequests.linkedThreads";
 const TASKS_GET_DETAIL: &str = "tasks.getDetail";
 const LIST_WEBHOOK_DELIVERIES: &str = "scheduledTasks.listWebhookDeliveries";
 const GET_WEBHOOK_DELIVERY: &str = "scheduledTasks.getWebhookDelivery";
+const TEAM_WORKSPACE_GET: &str = "teamWorkspace.get";
+const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
+const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -68,6 +72,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(ISSUES_LINKED_THREADS) => {
                         payload.is_some_and(crate::linked_threads::is_valid_input)
                     }
+                    Some(PULL_REQUESTS_LINKED_THREADS) => {
+                        payload.is_some_and(crate::pr_linked_threads::is_valid_input)
+                    }
                     Some(TASKS_GET_DETAIL) => payload.is_some_and(is_valid_task_detail),
                     Some(LIST_WEBHOOK_DELIVERIES) => {
                         payload.is_some_and(crate::webhook_deliveries::is_valid_list)
@@ -75,6 +82,15 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_WEBHOOK_DELIVERY) => {
                         payload.is_some_and(crate::webhook_deliveries::is_valid_get)
                     }
+                    Some(TEAM_WORKSPACE_GET) => {
+                        payload.is_some_and(crate::team_workspace::is_valid_input)
+                    }
+                    Some(WORKSPACE_TASK_FOLDER) => payload.is_some_and(|payload| {
+                        crate::task_folder::is_valid_input(payload, "worktreePath")
+                    }),
+                    Some(WORKSPACE_LAYOUT_COMMANDS) => payload.is_some_and(|payload| {
+                        crate::task_folder::is_valid_input(payload, "projectId")
+                    }),
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -326,9 +342,13 @@ pub fn may_hand_back(tag: &str) -> bool {
             | REVIEW_BRANCH_COMMITS
             | GET_DIFF_FILE_CONTENTS
             | ISSUES_LINKED_THREADS
+            | PULL_REQUESTS_LINKED_THREADS
             | TASKS_GET_DETAIL
             | LIST_WEBHOOK_DELIVERIES
             | GET_WEBHOOK_DELIVERY
+            | TEAM_WORKSPACE_GET
+            | WORKSPACE_TASK_FOLDER
+            | WORKSPACE_LAYOUT_COMMANDS
     )
 }
 
@@ -422,12 +442,20 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let turn_item_db = db.clone();
     let issue_scopes = scopes.clone();
     let issue_db = db.clone();
+    let pr_link_scopes = scopes.clone();
+    let pr_link_db = db.clone();
     let task_scopes = scopes.clone();
     let task_db = db.clone();
     let webhook_scopes = scopes.clone();
     let webhook_db = db.clone();
     let delivery_scopes = scopes.clone();
     let delivery_db = db.clone();
+    let team_scopes = scopes.clone();
+    let team_db = db.clone();
+    let task_folder_scopes = scopes.clone();
+    let task_folder_db = db.clone();
+    let layout_scopes = scopes.clone();
+    let layout_db = db.clone();
     let script_scopes = scopes.clone();
     let script_files = files.clone();
     let metadata_scopes = scopes.clone();
@@ -666,6 +694,43 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             .boxed()
         })
+        .unary(WORKSPACE_TASK_FOLDER, move |payload, _| {
+            let scopes = task_folder_scopes.clone();
+            let db = task_folder_db.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let target = payload["worktreePath"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                read_db(move || {
+                    let candidates = crate::task_folder::candidates(&target)?;
+                    db.read(|connection| {
+                        crate::task_folder::task_folder_answer(connection, &candidates)
+                    })
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(WORKSPACE_LAYOUT_COMMANDS, move |payload, _| {
+            let scopes = layout_scopes.clone();
+            let db = layout_db.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let project_id = payload["projectId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                read_db(move || {
+                    db.read(|connection| {
+                        crate::task_folder::layout_commands_answer(connection, &project_id)
+                    })
+                })
+                .await
+            }
+            .boxed()
+        })
         .unary(TASKS_GET_DETAIL, move |payload, _| {
             let scopes = task_scopes.clone();
             let db = task_db.clone();
@@ -677,6 +742,18 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             .boxed()
         })
+        .unary(TEAM_WORKSPACE_GET, move |payload, _| {
+            let scopes = team_scopes.clone();
+            let db = team_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                read_db(move || {
+                    db.read(|connection| crate::team_workspace::answer(connection, &payload))
+                })
+                .await
+            }
+            .boxed()
+        })
         .unary(ISSUES_LINKED_THREADS, move |payload, _| {
             let scopes = issue_scopes.clone();
             let db = issue_db.clone();
@@ -684,6 +761,18 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
                 require_scope(&scopes, "orchestration:read")?;
                 read_db(move || {
                     db.read(|connection| crate::linked_threads::answer(connection, &payload))
+                })
+                .await
+            }
+            .boxed()
+        })
+        .unary(PULL_REQUESTS_LINKED_THREADS, move |payload, _| {
+            let scopes = pr_link_scopes.clone();
+            let db = pr_link_db.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                read_db(move || {
+                    db.read(|connection| crate::pr_linked_threads::answer(connection, &payload))
                 })
                 .await
             }
