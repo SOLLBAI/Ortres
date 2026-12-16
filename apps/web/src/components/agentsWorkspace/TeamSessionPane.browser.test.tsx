@@ -93,8 +93,10 @@ it("stops a working member from its own session, like Stop in a chat", async () 
       onModelChange={() => ({ changed: true })}
     />,
   );
-  await expect.element(page.getByRole("button", { name: "Stop Kilo Code 3" })).toBeDisabled();
-  await expect.element(page.getByText("Stopping", { exact: false })).toBeVisible();
+  // A Stop that never ended the run can be pressed again to force it.
+  await expect.element(page.getByText("Force stop")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Stop Kilo Code 3" }));
+  expect(onStop).toHaveBeenCalledTimes(2);
 
   await screen.rerender(
     <TeamSessionPane

@@ -2687,6 +2687,33 @@ export function useAgentsWorkspace(input: {
   const stopGroupRequest = useCallback(
     async (requestId: string, options: { readonly teamStop?: boolean } = {}) => {
       const current = stateRef.current;
+      const stopping = (current.groupRequests ?? []).find(
+        (candidate) =>
+          candidate.id === requestId &&
+          candidate.status === "running" &&
+          candidate.stopRequested === true,
+      );
+      if (stopping !== undefined) {
+        // Stop again: the first Stop's run never reported its end (it ended while the app was
+        // closed, or the agent ignores Stop), so nothing else will end this request.
+        if (!(await claimGroupRequest(requestId))) return;
+        settleGroupSessionRequest(requestId, {
+          succeeded: false,
+          text: "",
+          workSoFar: "",
+          status: "interrupted",
+          ...(stopping.turnMessageId === undefined
+            ? {}
+            : { turnMessageId: stopping.turnMessageId }),
+        });
+        if (stopping.threadId !== undefined) {
+          void interruptThreadTurnRef.current({
+            environmentId: hookInput.environmentId as never,
+            input: { threadId: stopping.threadId as never },
+          });
+        }
+        return;
+      }
       const marked = markStopRequested(current, requestId, options);
       if (marked === current) return;
       stateRef.current = marked;

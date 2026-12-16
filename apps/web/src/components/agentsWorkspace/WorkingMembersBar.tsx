@@ -223,14 +223,13 @@ function WorkingRowItem({
       <Button
         size="xs"
         variant="outline"
-        disabled={stopping}
         aria-label={gt("Stop {name}", { name: agent.name })}
         onClick={() => {
           for (const id of requestIds) onStop(id);
         }}
       >
         <SquareIcon className="size-3 fill-current" />
-        <T>Stop</T>
+        {stopping ? <T>Force stop</T> : <T>Stop</T>}
       </Button>
     </li>
   );
