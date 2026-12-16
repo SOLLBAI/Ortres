@@ -206,7 +206,9 @@ async fn read_session_frame(upstream: &mut Upstream) -> Option<Vec<String>> {
 }
 
 /// Queues a local reply for the client, or hands its request to Node when the
-/// method could not answer exactly like Node.
+/// method could not answer exactly like Node. A stream can hand back only
+/// before its first `Chunk`: Node would replay values the client already has,
+/// so a later hand-back reaches the client as the stream's failure.
 fn settle(
     reply: FromServer,
     handed_back: &mut HashMap<String, Value>,
@@ -220,7 +222,7 @@ fn settle(
         to_node.push(request);
         return;
     }
-    if let FromServer::Exit { request_id, .. } = &reply {
+    if let FromServer::Chunk { request_id, .. } | FromServer::Exit { request_id, .. } = &reply {
         handed_back.remove(&request_id.to_string());
     }
     held.extend(encode_frames(&reply, split_frames));
@@ -301,4 +303,166 @@ fn to_client(message: UpMessage) -> Option<AxumMessage> {
 /// 1005 and 1006 only describe a close; they cannot be sent.
 fn sendable(code: u16) -> bool {
     code != 1005 && code != 1006
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::stream::{self, BoxStream};
+    use futures::{FutureExt, StreamExt};
+    use ortres_protocol::{Exit, Failure, RequestId, Router};
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    /// Each item is its own `Chunk`, so every one waits for an `Ack`.
+    fn one_by_one(
+        items: Vec<Result<Vec<Value>, Failure>>,
+    ) -> BoxStream<'static, Result<Vec<Value>, Failure>> {
+        stream::iter(items)
+            .then(|item| async {
+                tokio::task::yield_now().await;
+                item
+            })
+            .boxed()
+    }
+
+    fn session() -> Session {
+        let router = Router::new()
+            .stream("test.ticks", |_, _| {
+                one_by_one(vec![Ok(vec![json!(0)]), Ok(vec![json!(1)])])
+            })
+            .stream("test.deferNow", |_, _| {
+                one_by_one(vec![Err(methods::hand_back())])
+            })
+            .stream("test.deferLate", |_, _| {
+                one_by_one(vec![Ok(vec![json!(0)]), Err(methods::hand_back())])
+            });
+        Session::new(Arc::new(router), Vec::new())
+    }
+
+    fn request(id: &str, tag: &str) -> Value {
+        json!({ "_tag": "Request", "id": id, "tag": tag, "payload": {}, "headers": [] })
+    }
+
+    /// Starts a stream the way `route` takes a request that may hand back.
+    fn start(session: &mut Session, handed_back: &mut HashMap<String, Value>, id: &str, tag: &str) {
+        let message = request(id, tag);
+        handed_back.insert(id.to_string(), message.clone());
+        assert_eq!(session.handle_value(&message), Vec::new());
+    }
+
+    async fn assert_idle(session: &mut Session) {
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(session.next().now_or_never(), None);
+    }
+
+    fn chunk(id: &str, values: Vec<Value>) -> FromServer {
+        FromServer::Chunk {
+            request_id: RequestId::String(id.into()),
+            values,
+        }
+    }
+
+    fn exit(id: &str, exit: Exit) -> FromServer {
+        FromServer::Exit {
+            request_id: RequestId::String(id.into()),
+            exit,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_local_stream_sends_each_chunk_after_the_last_ack() {
+        let mut session = session();
+        let mut handed_back = HashMap::new();
+        start(&mut session, &mut handed_back, "1", "test.ticks");
+
+        assert_eq!(session.next().await, chunk("1", vec![json!(0)]));
+        assert_idle(&mut session).await;
+        let ack = r#"{"_tag":"Ack","requestId":"1"}"#;
+        assert_eq!(
+            route(ack, &mut session, &mut handed_back),
+            (None, Vec::new())
+        );
+        assert_eq!(session.next().await, chunk("1", vec![json!(1)]));
+        assert_eq!(
+            route(ack, &mut session, &mut handed_back),
+            (None, Vec::new())
+        );
+        assert_eq!(session.next().await, exit("1", Exit::Success(Value::Null)));
+        // The request is finished, so a late Ack is Node's.
+        assert_eq!(
+            route(ack, &mut session, &mut handed_back),
+            (Some(ack.to_string()), Vec::new())
+        );
+    }
+
+    #[tokio::test]
+    async fn interrupting_a_local_stream_ends_it_here() {
+        let mut session = session();
+        let mut handed_back = HashMap::new();
+        start(&mut session, &mut handed_back, "1", "test.ticks");
+        assert_eq!(session.next().await, chunk("1", vec![json!(0)]));
+
+        let interrupt = r#"{"_tag":"Interrupt","requestId":"1"}"#;
+        let (remote, replies) = route(interrupt, &mut session, &mut handed_back);
+        assert_eq!(remote, None);
+        assert_eq!(replies, vec![exit("1", Exit::interrupt())]);
+        assert!(!session.owns(&RequestId::String("1".into())));
+        assert_idle(&mut session).await;
+    }
+
+    #[tokio::test]
+    async fn a_stream_hands_back_before_its_first_chunk() {
+        let mut session = session();
+        let mut handed_back = HashMap::new();
+        let (mut held, mut to_node) = (VecDeque::new(), Vec::new());
+        start(&mut session, &mut handed_back, "2", "test.deferNow");
+
+        let reply = session.next().await;
+        settle(reply, &mut handed_back, &mut held, &mut to_node, false);
+        assert_eq!(to_node, vec![request("2", "test.deferNow")]);
+        assert!(held.is_empty());
+        // Node runs it now, so its Ack and Interrupt go there.
+        let interrupt = r#"{"_tag":"Interrupt","requestId":"2"}"#;
+        assert_eq!(
+            route(interrupt, &mut session, &mut handed_back),
+            (Some(interrupt.to_string()), Vec::new())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stream_cannot_hand_back_after_a_chunk() {
+        let mut session = session();
+        let mut handed_back = HashMap::new();
+        let (mut held, mut to_node) = (VecDeque::new(), Vec::new());
+        start(&mut session, &mut handed_back, "3", "test.deferLate");
+
+        let first = session.next().await;
+        settle(first, &mut handed_back, &mut held, &mut to_node, false);
+        assert!(handed_back.is_empty());
+        let ack = r#"{"_tag":"Ack","requestId":"3"}"#;
+        assert_eq!(
+            route(ack, &mut session, &mut handed_back),
+            (None, Vec::new())
+        );
+        let last = session.next().await;
+        assert!(methods::deferred_request(&last).is_some());
+        settle(
+            last.clone(),
+            &mut handed_back,
+            &mut held,
+            &mut to_node,
+            false,
+        );
+        assert_eq!(to_node, Vec::<Value>::new());
+        assert_eq!(
+            held,
+            VecDeque::from([
+                chunk("3", vec![json!(0)]).encode().to_string(),
+                last.encode().to_string(),
+            ])
+        );
+    }
 }
