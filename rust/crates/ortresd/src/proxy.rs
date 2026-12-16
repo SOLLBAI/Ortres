@@ -23,6 +23,8 @@ pub struct AppState {
     pub git: Arc<Option<String>>,
     /// Node's `localeCompare` sorts like English, which is all `filesystem.browse` ports.
     pub english_collation: bool,
+    /// Workspace search indexes for `projects.searchEntries`.
+    pub search_indexes: Arc<crate::file_search::Indexes>,
 }
 
 pub async fn handle(

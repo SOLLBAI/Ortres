@@ -119,7 +119,7 @@ pub async fn capture(
     timeout: Duration,
     max_output: usize,
 ) -> Option<GitOutput> {
-    let mut child = spawn(git, args, cwd, env)?;
+    let mut child = spawn(git, args, cwd, env, false)?;
     let stdout = child.stdout.take()?;
     let stderr = child.stderr.take()?;
     let limit = u64::try_from(max_output)
@@ -168,7 +168,7 @@ pub async fn capture_truncating(
     timeout: Duration,
     max_output: usize,
 ) -> Option<TruncatedOutput> {
-    let mut child = spawn(git, args, cwd, &[])?;
+    let mut child = spawn(git, args, cwd, &[], false)?;
     let mut stdout = child.stdout.take()?;
     let stderr = child.stderr.take()?;
     let finished = tokio::time::timeout(timeout, async move {
@@ -206,11 +206,76 @@ pub async fn capture_truncating(
     finished.ok().flatten()
 }
 
+/// A run as `VcsProcess.run` reports it with `allowNonZeroExit` and the default
+/// `truncate` output mode: the exit code and the first `max_output` bytes of stdout.
+pub struct Exited {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stdout_truncated: bool,
+}
+
+/// Runs git with `stdin` written to it. `None` is the run Node reports as an error:
+/// git could not start or outlived `timeout`.
+pub async fn exited(
+    git: &str,
+    args: &[&str],
+    cwd: &str,
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+    max_output: usize,
+) -> Option<Exited> {
+    let mut child = spawn(git, args, cwd, &[], stdin.is_some())?;
+    let input = child.stdin.take();
+    let mut stdout = child.stdout.take()?;
+    let mut stderr = child.stderr.take()?;
+    let finished = tokio::time::timeout(timeout, async move {
+        let write = async {
+            if let (Some(mut pipe), Some(bytes)) = (input, stdin) {
+                use tokio::io::AsyncWriteExt;
+                // git may exit before reading its input; Node ignores that too.
+                let _ = pipe.write_all(&bytes).await;
+            }
+        };
+        let mut kept = Vec::new();
+        let mut truncated = false;
+        let read_out = async {
+            let mut buffer = vec![0u8; 64 * 1024];
+            loop {
+                let read = stdout.read(&mut buffer).await?;
+                if read == 0 {
+                    return Ok::<(), std::io::Error>(());
+                }
+                let room = max_output.saturating_sub(kept.len());
+                let chunk = buffer.get(..read).unwrap_or_default();
+                if chunk.len() > room {
+                    truncated = true;
+                }
+                kept.extend_from_slice(chunk.get(..room.min(chunk.len())).unwrap_or_default());
+            }
+        };
+        let mut sink = tokio::io::sink();
+        let (_, read_out, read_err) =
+            tokio::join!(write, read_out, tokio::io::copy(&mut stderr, &mut sink));
+        if read_out.is_err() || read_err.is_err() {
+            return None;
+        }
+        let status = child.wait().await.ok()?;
+        Some(Exited {
+            code: status.code(),
+            stdout: kept,
+            stdout_truncated: truncated,
+        })
+    })
+    .await;
+    finished.ok().flatten()
+}
+
 fn spawn(
     git: &str,
     args: &[&str],
     cwd: &str,
     env: &[(&str, &str)],
+    piped_stdin: bool,
 ) -> Option<tokio::process::Child> {
     if std::env::vars_os().any(|(key, _)| {
         key.to_str()
@@ -222,7 +287,11 @@ fn spawn(
     command
         .args(args)
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(if piped_stdin {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)

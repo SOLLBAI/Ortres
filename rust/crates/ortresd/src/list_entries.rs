@@ -392,7 +392,7 @@ fn expand_home(input: &str) -> String {
     }
 }
 
-fn is_absolute(path: &str) -> bool {
+pub(crate) fn is_absolute(path: &str) -> bool {
     if cfg!(windows) {
         let bytes = path.as_bytes();
         path.starts_with(['/', '\\'])
@@ -406,7 +406,7 @@ fn is_absolute(path: &str) -> bool {
 }
 
 /// `path.resolve(...parts)`: absolute, normalized, no trailing separator.
-fn resolve(parts: &[&str]) -> String {
+pub(crate) fn resolve(parts: &[&str]) -> String {
     let mut joined = PathBuf::new();
     for part in parts {
         if !part.is_empty() {
@@ -437,7 +437,7 @@ fn same_component(a: &str, b: &str) -> bool {
 }
 
 /// `path.relative(from, to)` for two absolute, resolved paths.
-fn relative_path_of(from: &str, to: &str) -> String {
+pub(crate) fn relative_path_of(from: &str, to: &str) -> String {
     let from = components(from);
     let to_parts = components(to);
     let common = from

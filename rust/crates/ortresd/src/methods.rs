@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 const LIST_ENTRIES: &str = "projects.listEntries";
+const SEARCH_ENTRIES: &str = "projects.searchEntries";
 const GET_METADATA: &str = "filesystem.getMetadata";
 const READ_FILE: &str = "projects.readFile";
 const GET_THREAD_INFERENCE_REQUEST: &str = "server.getThreadInferenceRequest";
@@ -55,6 +56,7 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
             message.get("isNotification") != Some(&Value::Bool(true))
                 && match message.get("tag").and_then(Value::as_str) {
                     Some(LIST_ENTRIES) => payload.is_some_and(is_ported_list_entries),
+                    Some(SEARCH_ENTRIES) => payload.is_some_and(crate::file_search::is_valid_input),
                     Some(GET_METADATA) => payload.is_some_and(is_valid_get_metadata),
                     Some(READ_FILE) => payload.is_some_and(is_valid_read_file),
                     Some(LIST_IGNORED_FILES) => payload.is_some_and(is_valid_list_ignored_files),
@@ -332,6 +334,7 @@ pub fn may_hand_back(tag: &str) -> bool {
     matches!(
         tag,
         READ_FILE
+            | SEARCH_ENTRIES
             | GET_THREAD_INFERENCE_REQUEST
             | PEER_LINK_NAMES
             | LIST_IGNORED_FILES
@@ -466,7 +469,31 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let metadata_scopes = scopes.clone();
     let read_scopes = scopes.clone();
     let read_files = files.clone();
+    let search_scopes = scopes.clone();
+    let search_files = files.clone();
+    let search_git = git.clone();
+    let search_indexes = state.search_indexes.clone();
     Router::new()
+        .unary(SEARCH_ENTRIES, move |payload, _| {
+            let scopes = search_scopes.clone();
+            let files = search_files.clone();
+            let git = search_git.clone();
+            let indexes = search_indexes.clone();
+            async move {
+                require_scope(&scopes, "filesystem:read")?;
+                let (Some(git), Some(input)) =
+                    (git.as_deref(), crate::file_search::parse_input(&payload))
+                else {
+                    return Err(hand_back());
+                };
+                crate::file_search::search(&indexes, git, &files.home, &input)
+                    .await
+                    .as_ref()
+                    .and_then(crate::file_search::to_json)
+                    .ok_or_else(hand_back)
+            }
+            .boxed()
+        })
         .unary(BROWSE, move |payload, _| {
             let scopes = browse_scopes.clone();
             let files = browse_files.clone();
