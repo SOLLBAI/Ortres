@@ -23,6 +23,7 @@ mod net;
 mod node_calls;
 mod peer_links;
 mod pr_linked_threads;
+mod project_shells;
 mod proxy;
 mod review_commits;
 mod sidecar;
