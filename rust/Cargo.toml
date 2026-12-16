@@ -20,3 +20,8 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The generated types are hundreds of thousands of lines; their debug info alone
+# pushes the library past the 4 GB archive limit of the MSVC linker.
+[profile.dev.package.ortres-types]
+debug = false

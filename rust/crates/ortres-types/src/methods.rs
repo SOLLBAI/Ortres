@@ -2,6 +2,50 @@
 
 /// The methods with generated types, and whether each is a stream.
 pub const METHODS: &[(&str, bool)] = &[
+    ("filesystem.browse", false),
+    ("filesystem.getMetadata", false),
+    ("orchestration.dispatchCommand", false),
+    ("orchestration.forceStopThread", false),
+    ("orchestration.getArchivedShellSnapshot", false),
+    ("orchestration.getFullThreadDiff", false),
+    ("orchestration.getNativeChildWork", false),
+    ("orchestration.getOlderSettledThreads", false),
+    ("orchestration.getThreadFamily", false),
+    ("orchestration.getThreadLinkMetadata", false),
+    ("orchestration.getThreadProjection", false),
+    ("orchestration.getThreadTitles", false),
+    ("orchestration.getTurnDiff", false),
+    ("orchestration.getTurnItem", false),
+    ("orchestration.getWorkflowScript", false),
+    ("orchestration.getWorktreeThreadIds", false),
+    ("orchestration.launchThread", false),
+    ("orchestration.searchThread", false),
+    ("orchestration.searchThreadStream", true),
+    ("orchestration.searchThreads", false),
+    ("orchestration.stopWorkflow", false),
+    ("orchestration.subscribeCommandOutput", true),
+    ("orchestration.subscribePromptSuggestion", true),
+    ("orchestration.subscribeShell", true),
+    ("orchestration.subscribeThread", true),
+    ("peerLinks.answerRequest", false),
+    ("peerLinks.link", false),
+    ("peerLinks.list", false),
+    ("peerLinks.names", false),
+    ("peerLinks.pairClient", false),
+    ("peerLinks.pairLink", false),
+    ("peerLinks.subscribeThread", true),
+    ("peerLinks.threadHistoryPage", false),
+    ("peerLinks.threadItem", false),
+    ("peerLinks.unlink", false),
+    ("preview.adjust", false),
+    ("preview.clearProfile", false),
+    ("preview.close", false),
+    ("preview.list", false),
+    ("preview.open", false),
+    ("preview.reportProfiles", false),
+    ("preview.reportStatus", false),
+    ("preview.resize", false),
+    ("preview.stopLocalServer", false),
     ("projects.createFromThread", false),
     ("projects.createNew", false),
     ("projects.ensureScratch", false),
@@ -12,6 +56,39 @@ pub const METHODS: &[(&str, bool)] = &[
     ("projects.searchContents", false),
     ("projects.searchEntries", false),
     ("projects.writeFile", false),
+    ("pullRequests.activity", false),
+    ("pullRequests.changeBreakdown", false),
+    ("pullRequests.checks", false),
+    ("pullRequests.comment", false),
+    ("pullRequests.diffFileContents", false),
+    ("pullRequests.filesViewed", false),
+    ("pullRequests.generateReviewGuide", false),
+    ("pullRequests.invalidate", false),
+    ("pullRequests.labelCandidates", false),
+    ("pullRequests.linkedThreads", false),
+    ("pullRequests.list", false),
+    ("pullRequests.listStats", false),
+    ("pullRequests.preview", false),
+    ("pullRequests.replyToThread", false),
+    ("pullRequests.reportState", false),
+    ("pullRequests.requestReviewers", false),
+    ("pullRequests.reviewGuide", false),
+    ("pullRequests.reviewerCandidates", false),
+    ("pullRequests.routing", false),
+    ("pullRequests.routingIdentity", false),
+    ("pullRequests.runAction", false),
+    ("pullRequests.setFilesViewed", false),
+    ("pullRequests.setLabels", false),
+    ("pullRequests.setReaction", false),
+    ("pullRequests.setThreadResolution", false),
+    ("pullRequests.stack", false),
+    ("pullRequests.submitReview", false),
+    ("pullRequests.subscribeLinkedThreadRefreshes", true),
+    ("pullRequests.subscribeRefreshes", true),
+    ("pullRequests.summary", false),
+    ("pullRequests.threadComments", false),
+    ("pullRequests.update", false),
+    ("pullRequests.updateComment", false),
     ("server.acceptAcpRegistryUrlAuth", false),
     ("server.checkInferenceModelImages", false),
     ("server.checkSecretSource", false),
@@ -65,6 +142,21 @@ pub const METHODS: &[(&str, bool)] = &[
     ("server.updateServerWithProgress", true),
     ("server.updateSettings", false),
     ("server.upsertKeybinding", false),
+    ("vcs.createRef", false),
+    ("vcs.createWorktree", false),
+    ("vcs.init", false),
+    ("vcs.listRefs", false),
+    ("vcs.pull", false),
+    ("vcs.refreshBranch", false),
+    ("vcs.refreshStatus", false),
+    ("vcs.removeWorktree", false),
+    ("vcs.switchRef", false),
+];
+
+/// Methods typify could not build, and why.
+pub const SKIPPED: &[(&str, &str)] = &[
+    ("pullRequests.detail", "typify panicked"),
+    ("pullRequests.filterOptions", "typify panicked"),
 ];
 
 /// Reads `value` as the type of `method`'s `part` and writes it back; `None` when
@@ -75,6 +167,402 @@ pub fn roundtrip(
     value: &::serde_json::Value,
 ) -> Option<Result<::serde_json::Value, ::serde_json::Error>> {
     Some(match (method, part) {
+        ("filesystem.browse", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::filesystem::FilesystemBrowsePayload>(value)
+        }
+        ("filesystem.browse", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::filesystem::FilesystemBrowseSuccess>(value)
+        }
+        ("filesystem.browse", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::filesystem::FilesystemBrowseError>(value)
+        }
+        ("filesystem.getMetadata", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::filesystem::FilesystemGetMetadataPayload>(value)
+        }
+        ("filesystem.getMetadata", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::filesystem::FilesystemGetMetadataSuccess>(value)
+        }
+        ("filesystem.getMetadata", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::filesystem::FilesystemGetMetadataError>(value)
+        }
+        ("orchestration.dispatchCommand", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationDispatchCommandPayload>(value)
+        }
+        ("orchestration.dispatchCommand", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationDispatchCommandSuccess>(value)
+        }
+        ("orchestration.dispatchCommand", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationDispatchCommandError>(value)
+        }
+        ("orchestration.forceStopThread", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationForceStopThreadPayload>(value)
+        }
+        ("orchestration.forceStopThread", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationForceStopThreadSuccess>(value)
+        }
+        ("orchestration.forceStopThread", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationForceStopThreadError>(value)
+        }
+        ("orchestration.getArchivedShellSnapshot", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetArchivedShellSnapshotPayload,
+        >(value),
+        ("orchestration.getArchivedShellSnapshot", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetArchivedShellSnapshotSuccess,
+        >(value),
+        ("orchestration.getArchivedShellSnapshot", crate::Part::Error) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetArchivedShellSnapshotError,
+        >(value),
+        ("orchestration.getFullThreadDiff", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetFullThreadDiffPayload,
+        >(value),
+        ("orchestration.getFullThreadDiff", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetFullThreadDiffSuccess,
+        >(value),
+        ("orchestration.getFullThreadDiff", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetFullThreadDiffError>(value)
+        }
+        ("orchestration.getNativeChildWork", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetNativeChildWorkPayload,
+        >(value),
+        ("orchestration.getNativeChildWork", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetNativeChildWorkSuccess,
+        >(value),
+        ("orchestration.getNativeChildWork", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetNativeChildWorkError>(value)
+        }
+        ("orchestration.getOlderSettledThreads", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetOlderSettledThreadsPayload,
+        >(value),
+        ("orchestration.getOlderSettledThreads", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetOlderSettledThreadsSuccess,
+        >(value),
+        ("orchestration.getOlderSettledThreads", crate::Part::Error) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetOlderSettledThreadsError,
+        >(value),
+        ("orchestration.getThreadFamily", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetThreadFamilyPayload>(value)
+        }
+        ("orchestration.getThreadFamily", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetThreadFamilySuccess>(value)
+        }
+        ("orchestration.getThreadFamily", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetThreadFamilyError>(value)
+        }
+        ("orchestration.getThreadLinkMetadata", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetThreadLinkMetadataPayload,
+        >(value),
+        ("orchestration.getThreadLinkMetadata", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetThreadLinkMetadataSuccess,
+        >(value),
+        ("orchestration.getThreadLinkMetadata", crate::Part::Error) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetThreadLinkMetadataError,
+        >(value),
+        ("orchestration.getThreadProjection", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetThreadProjectionPayload,
+        >(value),
+        ("orchestration.getThreadProjection", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetThreadProjectionSuccess,
+        >(value),
+        ("orchestration.getThreadProjection", crate::Part::Error) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetThreadProjectionError,
+        >(value),
+        ("orchestration.getThreadTitles", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetThreadTitlesPayload>(value)
+        }
+        ("orchestration.getThreadTitles", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetThreadTitlesSuccess>(value)
+        }
+        ("orchestration.getThreadTitles", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetThreadTitlesError>(value)
+        }
+        ("orchestration.getTurnDiff", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetTurnDiffPayload>(value)
+        }
+        ("orchestration.getTurnDiff", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetTurnDiffSuccess>(value)
+        }
+        ("orchestration.getTurnDiff", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetTurnDiffError>(value)
+        }
+        ("orchestration.getTurnItem", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetTurnItemPayload>(value)
+        }
+        ("orchestration.getTurnItem", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetTurnItemSuccess>(value)
+        }
+        ("orchestration.getTurnItem", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetTurnItemError>(value)
+        }
+        ("orchestration.getWorkflowScript", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetWorkflowScriptPayload,
+        >(value),
+        ("orchestration.getWorkflowScript", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetWorkflowScriptSuccess,
+        >(value),
+        ("orchestration.getWorkflowScript", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationGetWorkflowScriptError>(value)
+        }
+        ("orchestration.getWorktreeThreadIds", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetWorktreeThreadIdsPayload,
+        >(value),
+        ("orchestration.getWorktreeThreadIds", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetWorktreeThreadIdsSuccess,
+        >(value),
+        ("orchestration.getWorktreeThreadIds", crate::Part::Error) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationGetWorktreeThreadIdsError,
+        >(value),
+        ("orchestration.launchThread", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationLaunchThreadPayload>(value)
+        }
+        ("orchestration.launchThread", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationLaunchThreadSuccess>(value)
+        }
+        ("orchestration.launchThread", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationLaunchThreadError>(value)
+        }
+        ("orchestration.searchThread", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSearchThreadPayload>(value)
+        }
+        ("orchestration.searchThread", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSearchThreadSuccess>(value)
+        }
+        ("orchestration.searchThread", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSearchThreadError>(value)
+        }
+        ("orchestration.searchThreadStream", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationSearchThreadStreamPayload,
+        >(value),
+        ("orchestration.searchThreadStream", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationSearchThreadStreamSuccess,
+        >(value),
+        ("orchestration.searchThreadStream", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSearchThreadStreamError>(value)
+        }
+        ("orchestration.searchThreads", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSearchThreadsPayload>(value)
+        }
+        ("orchestration.searchThreads", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSearchThreadsSuccess>(value)
+        }
+        ("orchestration.searchThreads", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSearchThreadsError>(value)
+        }
+        ("orchestration.stopWorkflow", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationStopWorkflowPayload>(value)
+        }
+        ("orchestration.stopWorkflow", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationStopWorkflowSuccess>(value)
+        }
+        ("orchestration.stopWorkflow", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationStopWorkflowError>(value)
+        }
+        ("orchestration.subscribeCommandOutput", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationSubscribeCommandOutputPayload,
+        >(value),
+        ("orchestration.subscribeCommandOutput", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationSubscribeCommandOutputSuccess,
+        >(value),
+        ("orchestration.subscribeCommandOutput", crate::Part::Error) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationSubscribeCommandOutputError,
+        >(value),
+        ("orchestration.subscribePromptSuggestion", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationSubscribePromptSuggestionPayload,
+        >(value),
+        ("orchestration.subscribePromptSuggestion", crate::Part::Success) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationSubscribePromptSuggestionSuccess,
+        >(value),
+        ("orchestration.subscribePromptSuggestion", crate::Part::Error) => crate::roundtrip_as::<
+            crate::orchestration::OrchestrationSubscribePromptSuggestionError,
+        >(value),
+        ("orchestration.subscribeShell", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSubscribeShellPayload>(value)
+        }
+        ("orchestration.subscribeShell", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSubscribeShellSuccess>(value)
+        }
+        ("orchestration.subscribeShell", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSubscribeShellError>(value)
+        }
+        ("orchestration.subscribeThread", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSubscribeThreadPayload>(value)
+        }
+        ("orchestration.subscribeThread", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSubscribeThreadSuccess>(value)
+        }
+        ("orchestration.subscribeThread", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::orchestration::OrchestrationSubscribeThreadError>(value)
+        }
+        ("peerLinks.answerRequest", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksAnswerRequestPayload>(value)
+        }
+        ("peerLinks.answerRequest", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksAnswerRequestSuccess>(value)
+        }
+        ("peerLinks.answerRequest", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksAnswerRequestError>(value)
+        }
+        ("peerLinks.link", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksLinkPayload>(value)
+        }
+        ("peerLinks.link", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksLinkSuccess>(value)
+        }
+        ("peerLinks.link", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksLinkError>(value)
+        }
+        ("peerLinks.list", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksListPayload>(value)
+        }
+        ("peerLinks.list", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksListSuccess>(value)
+        }
+        ("peerLinks.list", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksListError>(value)
+        }
+        ("peerLinks.names", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksNamesPayload>(value)
+        }
+        ("peerLinks.names", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksNamesSuccess>(value)
+        }
+        ("peerLinks.names", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksNamesError>(value)
+        }
+        ("peerLinks.pairClient", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksPairClientPayload>(value)
+        }
+        ("peerLinks.pairClient", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksPairClientSuccess>(value)
+        }
+        ("peerLinks.pairClient", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksPairClientError>(value)
+        }
+        ("peerLinks.pairLink", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksPairLinkPayload>(value)
+        }
+        ("peerLinks.pairLink", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksPairLinkSuccess>(value)
+        }
+        ("peerLinks.pairLink", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksPairLinkError>(value)
+        }
+        ("peerLinks.subscribeThread", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksSubscribeThreadPayload>(value)
+        }
+        ("peerLinks.subscribeThread", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksSubscribeThreadSuccess>(value)
+        }
+        ("peerLinks.subscribeThread", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksSubscribeThreadError>(value)
+        }
+        ("peerLinks.threadHistoryPage", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksThreadHistoryPagePayload>(value)
+        }
+        ("peerLinks.threadHistoryPage", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksThreadHistoryPageSuccess>(value)
+        }
+        ("peerLinks.threadHistoryPage", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksThreadHistoryPageError>(value)
+        }
+        ("peerLinks.threadItem", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksThreadItemPayload>(value)
+        }
+        ("peerLinks.threadItem", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksThreadItemSuccess>(value)
+        }
+        ("peerLinks.threadItem", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksThreadItemError>(value)
+        }
+        ("peerLinks.unlink", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksUnlinkPayload>(value)
+        }
+        ("peerLinks.unlink", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksUnlinkSuccess>(value)
+        }
+        ("peerLinks.unlink", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::peer_links::PeerLinksUnlinkError>(value)
+        }
+        ("preview.adjust", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::preview::PreviewAdjustPayload>(value)
+        }
+        ("preview.adjust", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::preview::PreviewAdjustSuccess>(value)
+        }
+        ("preview.adjust", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::preview::PreviewAdjustError>(value)
+        }
+        ("preview.clearProfile", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::preview::PreviewClearProfilePayload>(value)
+        }
+        ("preview.clearProfile", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::preview::PreviewClearProfileSuccess>(value)
+        }
+        ("preview.clearProfile", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::preview::PreviewClearProfileError>(value)
+        }
+        ("preview.close", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::preview::PreviewClosePayload>(value)
+        }
+        ("preview.close", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::preview::PreviewCloseSuccess>(value)
+        }
+        ("preview.close", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::preview::PreviewCloseError>(value)
+        }
+        ("preview.list", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::preview::PreviewListPayload>(value)
+        }
+        ("preview.list", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::preview::PreviewListSuccess>(value)
+        }
+        ("preview.list", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::preview::PreviewListError>(value)
+        }
+        ("preview.open", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::preview::PreviewOpenPayload>(value)
+        }
+        ("preview.open", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::preview::PreviewOpenSuccess>(value)
+        }
+        ("preview.open", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::preview::PreviewOpenError>(value)
+        }
+        ("preview.reportProfiles", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::preview::PreviewReportProfilesPayload>(value)
+        }
+        ("preview.reportProfiles", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::preview::PreviewReportProfilesSuccess>(value)
+        }
+        ("preview.reportProfiles", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::preview::PreviewReportProfilesError>(value)
+        }
+        ("preview.reportStatus", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::preview::PreviewReportStatusPayload>(value)
+        }
+        ("preview.reportStatus", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::preview::PreviewReportStatusSuccess>(value)
+        }
+        ("preview.reportStatus", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::preview::PreviewReportStatusError>(value)
+        }
+        ("preview.resize", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::preview::PreviewResizePayload>(value)
+        }
+        ("preview.resize", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::preview::PreviewResizeSuccess>(value)
+        }
+        ("preview.resize", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::preview::PreviewResizeError>(value)
+        }
+        ("preview.stopLocalServer", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::preview::PreviewStopLocalServerPayload>(value)
+        }
+        ("preview.stopLocalServer", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::preview::PreviewStopLocalServerSuccess>(value)
+        }
+        ("preview.stopLocalServer", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::preview::PreviewStopLocalServerError>(value)
+        }
         ("projects.createFromThread", crate::Part::Payload) => {
             crate::roundtrip_as::<crate::projects::ProjectsCreateFromThreadPayload>(value)
         }
@@ -164,6 +652,309 @@ pub fn roundtrip(
         }
         ("projects.writeFile", crate::Part::Error) => {
             crate::roundtrip_as::<crate::projects::ProjectsWriteFileError>(value)
+        }
+        ("pullRequests.activity", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsActivityPayload>(value)
+        }
+        ("pullRequests.activity", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsActivitySuccess>(value)
+        }
+        ("pullRequests.activity", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsActivityError>(value)
+        }
+        ("pullRequests.changeBreakdown", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsChangeBreakdownPayload>(value)
+        }
+        ("pullRequests.changeBreakdown", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsChangeBreakdownSuccess>(value)
+        }
+        ("pullRequests.changeBreakdown", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsChangeBreakdownError>(value)
+        }
+        ("pullRequests.checks", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsChecksPayload>(value)
+        }
+        ("pullRequests.checks", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsChecksSuccess>(value)
+        }
+        ("pullRequests.checks", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsChecksError>(value)
+        }
+        ("pullRequests.comment", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsCommentPayload>(value)
+        }
+        ("pullRequests.comment", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsCommentSuccess>(value)
+        }
+        ("pullRequests.comment", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsCommentError>(value)
+        }
+        ("pullRequests.diffFileContents", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsDiffFileContentsPayload>(value)
+        }
+        ("pullRequests.diffFileContents", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsDiffFileContentsSuccess>(value)
+        }
+        ("pullRequests.diffFileContents", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsDiffFileContentsError>(value)
+        }
+        ("pullRequests.filesViewed", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsFilesViewedPayload>(value)
+        }
+        ("pullRequests.filesViewed", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsFilesViewedSuccess>(value)
+        }
+        ("pullRequests.filesViewed", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsFilesViewedError>(value)
+        }
+        ("pullRequests.generateReviewGuide", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::pull_requests::PullRequestsGenerateReviewGuidePayload,
+        >(value),
+        ("pullRequests.generateReviewGuide", crate::Part::Success) => crate::roundtrip_as::<
+            crate::pull_requests::PullRequestsGenerateReviewGuideSuccess,
+        >(value),
+        ("pullRequests.generateReviewGuide", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsGenerateReviewGuideError>(value)
+        }
+        ("pullRequests.invalidate", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsInvalidatePayload>(value)
+        }
+        ("pullRequests.invalidate", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsInvalidateSuccess>(value)
+        }
+        ("pullRequests.invalidate", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsInvalidateError>(value)
+        }
+        ("pullRequests.labelCandidates", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsLabelCandidatesPayload>(value)
+        }
+        ("pullRequests.labelCandidates", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsLabelCandidatesSuccess>(value)
+        }
+        ("pullRequests.labelCandidates", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsLabelCandidatesError>(value)
+        }
+        ("pullRequests.linkedThreads", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsLinkedThreadsPayload>(value)
+        }
+        ("pullRequests.linkedThreads", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsLinkedThreadsSuccess>(value)
+        }
+        ("pullRequests.linkedThreads", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsLinkedThreadsError>(value)
+        }
+        ("pullRequests.list", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsListPayload>(value)
+        }
+        ("pullRequests.list", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsListSuccess>(value)
+        }
+        ("pullRequests.list", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsListError>(value)
+        }
+        ("pullRequests.listStats", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsListStatsPayload>(value)
+        }
+        ("pullRequests.listStats", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsListStatsSuccess>(value)
+        }
+        ("pullRequests.listStats", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsListStatsError>(value)
+        }
+        ("pullRequests.preview", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsPreviewPayload>(value)
+        }
+        ("pullRequests.preview", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsPreviewSuccess>(value)
+        }
+        ("pullRequests.preview", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsPreviewError>(value)
+        }
+        ("pullRequests.replyToThread", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReplyToThreadPayload>(value)
+        }
+        ("pullRequests.replyToThread", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReplyToThreadSuccess>(value)
+        }
+        ("pullRequests.replyToThread", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReplyToThreadError>(value)
+        }
+        ("pullRequests.reportState", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReportStatePayload>(value)
+        }
+        ("pullRequests.reportState", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReportStateSuccess>(value)
+        }
+        ("pullRequests.reportState", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReportStateError>(value)
+        }
+        ("pullRequests.requestReviewers", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRequestReviewersPayload>(value)
+        }
+        ("pullRequests.requestReviewers", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRequestReviewersSuccess>(value)
+        }
+        ("pullRequests.requestReviewers", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRequestReviewersError>(value)
+        }
+        ("pullRequests.reviewGuide", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReviewGuidePayload>(value)
+        }
+        ("pullRequests.reviewGuide", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReviewGuideSuccess>(value)
+        }
+        ("pullRequests.reviewGuide", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReviewGuideError>(value)
+        }
+        ("pullRequests.reviewerCandidates", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::pull_requests::PullRequestsReviewerCandidatesPayload,
+        >(value),
+        ("pullRequests.reviewerCandidates", crate::Part::Success) => crate::roundtrip_as::<
+            crate::pull_requests::PullRequestsReviewerCandidatesSuccess,
+        >(value),
+        ("pullRequests.reviewerCandidates", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsReviewerCandidatesError>(value)
+        }
+        ("pullRequests.routing", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRoutingPayload>(value)
+        }
+        ("pullRequests.routing", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRoutingSuccess>(value)
+        }
+        ("pullRequests.routing", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRoutingError>(value)
+        }
+        ("pullRequests.routingIdentity", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRoutingIdentityPayload>(value)
+        }
+        ("pullRequests.routingIdentity", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRoutingIdentitySuccess>(value)
+        }
+        ("pullRequests.routingIdentity", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRoutingIdentityError>(value)
+        }
+        ("pullRequests.runAction", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRunActionPayload>(value)
+        }
+        ("pullRequests.runAction", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRunActionSuccess>(value)
+        }
+        ("pullRequests.runAction", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsRunActionError>(value)
+        }
+        ("pullRequests.setFilesViewed", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetFilesViewedPayload>(value)
+        }
+        ("pullRequests.setFilesViewed", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetFilesViewedSuccess>(value)
+        }
+        ("pullRequests.setFilesViewed", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetFilesViewedError>(value)
+        }
+        ("pullRequests.setLabels", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetLabelsPayload>(value)
+        }
+        ("pullRequests.setLabels", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetLabelsSuccess>(value)
+        }
+        ("pullRequests.setLabels", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetLabelsError>(value)
+        }
+        ("pullRequests.setReaction", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetReactionPayload>(value)
+        }
+        ("pullRequests.setReaction", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetReactionSuccess>(value)
+        }
+        ("pullRequests.setReaction", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetReactionError>(value)
+        }
+        ("pullRequests.setThreadResolution", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::pull_requests::PullRequestsSetThreadResolutionPayload,
+        >(value),
+        ("pullRequests.setThreadResolution", crate::Part::Success) => crate::roundtrip_as::<
+            crate::pull_requests::PullRequestsSetThreadResolutionSuccess,
+        >(value),
+        ("pullRequests.setThreadResolution", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSetThreadResolutionError>(value)
+        }
+        ("pullRequests.stack", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsStackPayload>(value)
+        }
+        ("pullRequests.stack", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsStackSuccess>(value)
+        }
+        ("pullRequests.stack", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsStackError>(value)
+        }
+        ("pullRequests.submitReview", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSubmitReviewPayload>(value)
+        }
+        ("pullRequests.submitReview", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSubmitReviewSuccess>(value)
+        }
+        ("pullRequests.submitReview", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSubmitReviewError>(value)
+        }
+        ("pullRequests.subscribeLinkedThreadRefreshes", crate::Part::Payload) => {
+            crate::roundtrip_as::<
+                crate::pull_requests::PullRequestsSubscribeLinkedThreadRefreshesPayload,
+            >(value)
+        }
+        ("pullRequests.subscribeLinkedThreadRefreshes", crate::Part::Success) => {
+            crate::roundtrip_as::<
+                crate::pull_requests::PullRequestsSubscribeLinkedThreadRefreshesSuccess,
+            >(value)
+        }
+        ("pullRequests.subscribeLinkedThreadRefreshes", crate::Part::Error) => {
+            crate::roundtrip_as::<
+                crate::pull_requests::PullRequestsSubscribeLinkedThreadRefreshesError,
+            >(value)
+        }
+        ("pullRequests.subscribeRefreshes", crate::Part::Payload) => crate::roundtrip_as::<
+            crate::pull_requests::PullRequestsSubscribeRefreshesPayload,
+        >(value),
+        ("pullRequests.subscribeRefreshes", crate::Part::Success) => crate::roundtrip_as::<
+            crate::pull_requests::PullRequestsSubscribeRefreshesSuccess,
+        >(value),
+        ("pullRequests.subscribeRefreshes", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSubscribeRefreshesError>(value)
+        }
+        ("pullRequests.summary", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSummaryPayload>(value)
+        }
+        ("pullRequests.summary", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSummarySuccess>(value)
+        }
+        ("pullRequests.summary", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsSummaryError>(value)
+        }
+        ("pullRequests.threadComments", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsThreadCommentsPayload>(value)
+        }
+        ("pullRequests.threadComments", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsThreadCommentsSuccess>(value)
+        }
+        ("pullRequests.threadComments", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsThreadCommentsError>(value)
+        }
+        ("pullRequests.update", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsUpdatePayload>(value)
+        }
+        ("pullRequests.update", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsUpdateSuccess>(value)
+        }
+        ("pullRequests.update", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsUpdateError>(value)
+        }
+        ("pullRequests.updateComment", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsUpdateCommentPayload>(value)
+        }
+        ("pullRequests.updateComment", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsUpdateCommentSuccess>(value)
+        }
+        ("pullRequests.updateComment", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::pull_requests::PullRequestsUpdateCommentError>(value)
         }
         ("server.acceptAcpRegistryUrlAuth", crate::Part::Payload) => {
             crate::roundtrip_as::<crate::server::ServerAcceptAcpRegistryUrlAuthPayload>(value)
@@ -645,6 +1436,83 @@ pub fn roundtrip(
         }
         ("server.upsertKeybinding", crate::Part::Error) => {
             crate::roundtrip_as::<crate::server::ServerUpsertKeybindingError>(value)
+        }
+        ("vcs.createRef", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::vcs::VcsCreateRefPayload>(value)
+        }
+        ("vcs.createRef", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::vcs::VcsCreateRefSuccess>(value)
+        }
+        ("vcs.createRef", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::vcs::VcsCreateRefError>(value)
+        }
+        ("vcs.createWorktree", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::vcs::VcsCreateWorktreePayload>(value)
+        }
+        ("vcs.createWorktree", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::vcs::VcsCreateWorktreeSuccess>(value)
+        }
+        ("vcs.createWorktree", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::vcs::VcsCreateWorktreeError>(value)
+        }
+        ("vcs.init", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::vcs::VcsInitPayload>(value)
+        }
+        ("vcs.init", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::vcs::VcsInitSuccess>(value)
+        }
+        ("vcs.init", crate::Part::Error) => crate::roundtrip_as::<crate::vcs::VcsInitError>(value),
+        ("vcs.listRefs", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::vcs::VcsListRefsPayload>(value)
+        }
+        ("vcs.listRefs", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::vcs::VcsListRefsSuccess>(value)
+        }
+        ("vcs.listRefs", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::vcs::VcsListRefsError>(value)
+        }
+        ("vcs.pull", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::vcs::VcsPullPayload>(value)
+        }
+        ("vcs.pull", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::vcs::VcsPullSuccess>(value)
+        }
+        ("vcs.pull", crate::Part::Error) => crate::roundtrip_as::<crate::vcs::VcsPullError>(value),
+        ("vcs.refreshBranch", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::vcs::VcsRefreshBranchPayload>(value)
+        }
+        ("vcs.refreshBranch", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::vcs::VcsRefreshBranchSuccess>(value)
+        }
+        ("vcs.refreshBranch", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::vcs::VcsRefreshBranchError>(value)
+        }
+        ("vcs.refreshStatus", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::vcs::VcsRefreshStatusPayload>(value)
+        }
+        ("vcs.refreshStatus", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::vcs::VcsRefreshStatusSuccess>(value)
+        }
+        ("vcs.refreshStatus", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::vcs::VcsRefreshStatusError>(value)
+        }
+        ("vcs.removeWorktree", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::vcs::VcsRemoveWorktreePayload>(value)
+        }
+        ("vcs.removeWorktree", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::vcs::VcsRemoveWorktreeSuccess>(value)
+        }
+        ("vcs.removeWorktree", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::vcs::VcsRemoveWorktreeError>(value)
+        }
+        ("vcs.switchRef", crate::Part::Payload) => {
+            crate::roundtrip_as::<crate::vcs::VcsSwitchRefPayload>(value)
+        }
+        ("vcs.switchRef", crate::Part::Success) => {
+            crate::roundtrip_as::<crate::vcs::VcsSwitchRefSuccess>(value)
+        }
+        ("vcs.switchRef", crate::Part::Error) => {
+            crate::roundtrip_as::<crate::vcs::VcsSwitchRefError>(value)
         }
         _ => return None,
     })

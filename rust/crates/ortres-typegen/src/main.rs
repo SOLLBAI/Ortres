@@ -11,7 +11,16 @@ use serde_json::Value;
 use syn::visit_mut::{self, VisitMut};
 
 /// Method prefixes generated so far, one module each.
-const MODULES: &[&str] = &["projects", "server"];
+const MODULES: &[&str] = &[
+    "filesystem",
+    "orchestration",
+    "peerLinks",
+    "preview",
+    "projects",
+    "pullRequests",
+    "server",
+    "vcs",
+];
 const PARTS: &[(&str, &str)] = &[
     ("payload", "Payload"),
     ("success", "Success"),
@@ -32,6 +41,9 @@ fn main() -> Result<ExitCode> {
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     let mut methods = Vec::new();
     let mut parts = Vec::new();
+    let mut skipped = Vec::new();
+    // typify panics on schemas it does not handle; those methods are skipped quietly.
+    std::panic::set_hook(Box::new(|_| {}));
     for module in MODULES {
         let mut entries = Vec::new();
         for entry in &index {
@@ -42,16 +54,29 @@ fn main() -> Result<ExitCode> {
             }
         }
         entries.sort();
-        let (code, generated) = generate(&rust, &entries)?;
-        files.push((out.join(format!("{module}.rs")), code));
+        let module_name = module_file(module);
+        let generated = generate(&rust, &entries).with_context(|| module.to_string())?;
+        files.push((out.join(format!("{module_name}.rs")), generated.code));
         parts.extend(
-            generated
-                .into_iter()
-                .map(|(method, part, name)| (method, part, format!("crate::{module}::{name}"))),
+            generated.generated.into_iter().map(|(method, part, name)| {
+                (method, part, format!("crate::{module_name}::{name}"))
+            }),
         );
-        methods.extend(entries);
+        methods.extend(
+            entries
+                .into_iter()
+                .filter(|(method, _)| !generated.skipped.iter().any(|(m, _)| m == method)),
+        );
+        skipped.extend(generated.skipped);
     }
-    files.push((out.join("methods.rs"), methods_file(&methods, &parts)?));
+    let _ = std::panic::take_hook();
+    for (method, reason) in &skipped {
+        eprintln!("skipped {method}: {reason}");
+    }
+    files.push((
+        out.join("methods.rs"),
+        methods_file(&methods, &parts, &skipped)?,
+    ));
 
     let mut stale = Vec::new();
     for (path, text) in &files {
@@ -77,8 +102,23 @@ fn main() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The module's code, and the (method, part, type name) of each top-level type.
-fn generate(rust: &Path, methods: &[(String, bool)]) -> Result<(String, Vec<Generated>)> {
+/// One method's schemas, ready for typify.
+struct MethodTypes {
+    /// `(type name, schema)` for typify.
+    types: Vec<(String, Value)>,
+    /// Types written by hand: `Schema.Void` payloads and `null` successes.
+    aliases: String,
+    generated: Vec<Generated>,
+}
+
+/// A generated module: its code, its top-level types, and the methods typify could not build.
+struct Module {
+    code: String,
+    generated: Vec<Generated>,
+    skipped: Vec<(String, String)>,
+}
+
+fn typify_settings() -> typify::TypeSpaceSettings {
     let mut settings = typify::TypeSpaceSettings::default();
     settings.map_typespace_settings(|_| {
         typespace::settings::Settings::minimal()
@@ -87,79 +127,203 @@ fn generate(rust: &Path, methods: &[(String, bool)]) -> Result<(String, Vec<Gene
             .with_required_trait(typespace::TypespaceTrait::Clone)
             .with_required_trait(typespace::TypespaceTrait::Debug)
     });
-    let mut space = typify::TypeSpace::new(&settings);
-    let mut definitions: BTreeMap<String, Value> = BTreeMap::new();
-    let mut types = Vec::new();
-    let mut generated = Vec::new();
-    let mut aliases = String::new();
-    for (method, _) in methods {
-        let text = std::fs::read_to_string(rust.join(format!("schema/rpc/{method}.json")))?;
-        // The schemas are draft 2020-12; typify reads draft 7 references.
-        let mut file: Value = serde_json::from_str(&text.replace("#/$defs/", "#/definitions/"))?;
-        any_of_to_one_of(&mut file);
-        for (part, suffix) in PARTS {
-            let Some(body) = file.get(*part).filter(|body| !body.is_null()) else {
-                continue;
-            };
-            let schema = &body["schema"];
-            if schema == &serde_json::json!({ "not": {} }) {
-                continue;
-            }
-            for (name, definition) in body["definitions"].as_object().into_iter().flatten() {
-                match definitions.get(name) {
-                    Some(known) if known != definition => {
-                        bail!("{method}: definition {name} differs from an earlier one")
-                    }
-                    Some(_) => {}
-                    None => {
-                        definitions.insert(name.clone(), definition.clone());
-                    }
-                }
-            }
-            let name = format!("{}{suffix}", pascal(method));
-            generated.push((method.clone(), *suffix, name.clone()));
-            // `Schema.Void` payloads: any value but null, in practice `{}`. Keep it whole.
-            if schema == &serde_json::json!({ "not": { "type": "null" } }) {
-                aliases.push_str(&format!(
-                    "/// Any value but `null`; clients send `{{}}`.\npub type {name} = ::serde_json::Value;\n"
-                ));
-                continue;
-            }
-            if schema == &serde_json::json!({ "type": "null" }) {
-                aliases.push_str(&format!("/// Always `null`.\npub type {name} = ();\n"));
-                continue;
-            }
-            types.push((name, schema.clone()));
-        }
-    }
+    settings
+}
+
+/// typify's code for `definitions` plus `types`, or why it could not build them.
+fn typify_code(
+    definitions: &BTreeMap<String, Value>,
+    types: &[(String, Value)],
+) -> Result<proc_macro2::TokenStream> {
+    let mut space = typify::TypeSpace::new(&typify_settings());
     space.add_ref_types(
         definitions
-            .into_iter()
-            .map(|(name, schema)| Ok((name, serde_json::from_value(schema)?)))
+            .iter()
+            .map(|(name, schema)| Ok((name.clone(), serde_json::from_value(schema.clone())?)))
             .collect::<Result<Vec<(String, schemars::schema::Schema)>>>()?,
     )?;
+    let mut ids = Vec::new();
     for (name, schema) in types {
-        let schema: schemars::schema::Schema = serde_json::from_value(schema)?;
-        space
+        let schema: schemars::schema::Schema = serde_json::from_value(schema.clone())?;
+        let id = space
             .add_type_with_name(&schema, Some(name.clone()))
             .with_context(|| name.clone())?;
+        ids.push((name, id));
     }
-    let mut file = syn::parse2::<syn::File>(space.to_stream()?)?;
+    let mut code = space.to_stream()?;
+    // A map, a list or a reference keeps typify's own type, without our name: alias it.
+    let typespace = space.to_typespace()?;
+    for (name, id) in ids {
+        let ident = typespace.get_type(&id).ident();
+        if ident.to_string() != *name {
+            let name = quote::format_ident!("{}", name);
+            code.extend(quote::quote! { pub type #name = #ident; });
+        }
+    }
+    Ok(code)
+}
+
+/// `typify_code`, with typify's unimplemented cases (it panics on them) as errors.
+fn try_typify(
+    definitions: &BTreeMap<String, Value>,
+    types: &[(String, Value)],
+) -> Result<proc_macro2::TokenStream> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        typify_code(definitions, types)
+    }))
+    .unwrap_or_else(|_| Err(anyhow::anyhow!("typify panicked")))
+}
+
+fn read_method(rust: &Path, method: &str) -> Result<(MethodTypes, BTreeMap<String, Value>)> {
+    let text = std::fs::read_to_string(rust.join(format!("schema/rpc/{method}.json")))?;
+    // The schemas are draft 2020-12; typify reads draft 7 references.
+    let mut file: Value = serde_json::from_str(&text.replace("#/$defs/", "#/definitions/"))?;
+    any_of_to_one_of(&mut file);
+    let mut found = MethodTypes {
+        types: Vec::new(),
+        aliases: String::new(),
+        generated: Vec::new(),
+    };
+    let mut definitions = BTreeMap::new();
+    for (part, suffix) in PARTS {
+        let Some(body) = file.get(*part).filter(|body| !body.is_null()) else {
+            continue;
+        };
+        let schema = &body["schema"];
+        if schema == &serde_json::json!({ "not": {} }) {
+            continue;
+        }
+        for (name, definition) in body["definitions"].as_object().into_iter().flatten() {
+            definitions.insert(name.clone(), definition.clone());
+        }
+        let name = format!("{}{suffix}", pascal(method));
+        found
+            .generated
+            .push((method.to_string(), *suffix, name.clone()));
+        // `Schema.Void` payloads: any value but null, in practice `{}`. Keep it whole.
+        if schema == &serde_json::json!({ "not": { "type": "null" } }) {
+            found.aliases.push_str(&format!(
+                "/// Any value but `null`; clients send `{{}}`.\npub type {name} = ::serde_json::Value;\n"
+            ));
+            continue;
+        }
+        if schema == &serde_json::json!({ "type": "null" }) {
+            found
+                .aliases
+                .push_str(&format!("/// Always `null`.\npub type {name} = ();\n"));
+            continue;
+        }
+        // A top-level `T | null`: typify would name `T` after the method too.
+        let null = serde_json::json!({ "type": "null" });
+        if let Some(members) = schema["oneOf"]
+            .as_array()
+            .filter(|members| members.contains(&null))
+        {
+            let rest: Vec<Value> = members
+                .iter()
+                .filter(|member| **member != null)
+                .cloned()
+                .collect();
+            let inner = match rest.as_slice() {
+                [only] => only.clone(),
+                _ => serde_json::json!({ "oneOf": rest }),
+            };
+            found.aliases.push_str(&format!(
+                "/// `null` or a value.\npub type {name} = ::std::option::Option<{name}Value>;\n"
+            ));
+            found.types.push((format!("{name}Value"), inner));
+            continue;
+        }
+        found.types.push((name, schema.clone()));
+    }
+    Ok((found, definitions))
+}
+
+/// The module for `methods`. A method typify cannot build is tried alone first and
+/// left out, so one unsupported schema does not stop the rest.
+fn generate(rust: &Path, methods: &[(String, bool)]) -> Result<Module> {
+    let mut definitions: BTreeMap<String, Value> = BTreeMap::new();
+    let mut accepted = Vec::new();
+    let mut skipped = Vec::new();
+    for (method, _) in methods {
+        let (found, own) = read_method(rust, method)?;
+        if let Some(name) = own
+            .iter()
+            .find(|(name, schema)| definitions.get(*name).is_some_and(|known| known != *schema))
+            .map(|(name, _)| name.clone())
+        {
+            skipped.push((
+                method.clone(),
+                format!("definition {name} differs from an earlier one"),
+            ));
+            continue;
+        }
+        let mut with_own = definitions.clone();
+        with_own.extend(own);
+        match try_typify(&with_own, &found.types) {
+            Ok(_) => {
+                definitions = with_own;
+                accepted.push(found);
+            }
+            Err(error) => skipped.push((method.clone(), format!("{error:#}"))),
+        }
+    }
+    let types: Vec<(String, Value)> = accepted
+        .iter()
+        .flat_map(|found| found.types.iter().cloned())
+        .collect();
+    let mut file = syn::parse2::<syn::File>(
+        try_typify(&definitions, &types).context("the accepted methods together")?,
+    )?;
     KeepUnknownKeys.visit_file_mut(&mut file);
     // typify's helper for "present, maybe null" fields; `ortres-types` carries a copy.
     let code = prettyplease::unparse(&file).replace(
         "\"::json_serde::deserialize_some\"",
         "\"crate::deserialize_some\"",
     );
-    Ok((rustfmt(&format!("{HEADER}{aliases}{code}"))?, generated))
+    let aliases: String = accepted
+        .iter()
+        .map(|found| found.aliases.as_str())
+        .collect();
+    Ok(Module {
+        code: rustfmt(&format!("{HEADER}{aliases}{code}"))?,
+        generated: accepted
+            .into_iter()
+            .flat_map(|found| found.generated)
+            .collect(),
+        skipped,
+    })
 }
 
-fn methods_file(methods: &[(String, bool)], parts: &[Generated]) -> Result<String> {
+/// `peerLinks` → `peer_links`: the Rust module and file name of a method group.
+fn module_file(module: &str) -> String {
+    let mut name = String::new();
+    for c in module.chars() {
+        if c.is_ascii_uppercase() {
+            name.push('_');
+        }
+        name.push(c.to_ascii_lowercase());
+    }
+    name
+}
+
+fn methods_file(
+    methods: &[(String, bool)],
+    parts: &[Generated],
+    skipped: &[(String, String)],
+) -> Result<String> {
     let mut text = format!(
         "{HEADER}/// The methods with generated types, and whether each is a stream.\npub const METHODS: &[(&str, bool)] = &[\n"
     );
     for (method, stream) in methods {
         text.push_str(&format!("    ({method:?}, {stream}),\n"));
+    }
+    text.push_str("];\n\n");
+    text.push_str(
+        "/// Methods typify could not build, and why.\npub const SKIPPED: &[(&str, &str)] = &[\n",
+    );
+    for (method, reason) in skipped {
+        text.push_str(&format!("    ({method:?}, {reason:?}),\n"));
     }
     text.push_str("];\n\n");
     text.push_str(

@@ -3,13 +3,25 @@
 //! so reading a value and writing it back never drops data.
 
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
+pub mod filesystem;
+#[allow(clippy::all, clippy::pedantic, missing_docs)]
 mod methods;
+#[allow(clippy::all, clippy::pedantic, missing_docs)]
+pub mod orchestration;
+#[allow(clippy::all, clippy::pedantic, missing_docs)]
+pub mod peer_links;
+#[allow(clippy::all, clippy::pedantic, missing_docs)]
+pub mod preview;
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod projects;
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
+pub mod pull_requests;
+#[allow(clippy::all, clippy::pedantic, missing_docs)]
 pub mod server;
+#[allow(clippy::all, clippy::pedantic, missing_docs)]
+pub mod vcs;
 
-pub use methods::{METHODS, roundtrip};
+pub use methods::{METHODS, SKIPPED, roundtrip};
 
 /// The three values a method's schema describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
