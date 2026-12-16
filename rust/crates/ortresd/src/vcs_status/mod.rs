@@ -2,6 +2,7 @@
 //! cache, the HEAD watches and the events, because its streams also carry the
 //! remote status it reads; it asks here for each local read instead of running git.
 
+pub mod caches;
 pub mod local;
 
 use crate::vcs_branch::VcsState;
@@ -18,7 +19,7 @@ pub async fn read_local(state: &VcsState, payload: &Value) -> Result<Value, Fail
     else {
         return Err(crate::methods::hand_back());
     };
-    local::read_local_status(&git, cwd, include_branch_changes)
+    local::read_local_status(state.status_caches(), &git, cwd, include_branch_changes)
         .await
         .ok_or_else(crate::methods::hand_back)
 }

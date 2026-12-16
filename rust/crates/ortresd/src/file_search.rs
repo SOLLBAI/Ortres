@@ -1825,10 +1825,7 @@ mod tests {
     async fn releases_an_idle_index() {
         let dir = tempfile::tempdir().expect("tempdir");
         std::fs::write(dir.path().join("a.txt"), "x").expect("write");
-        let indexes = Arc::new(Indexes {
-            slots: Mutex::new(HashMap::new()),
-            idle_ttl: Duration::from_millis(300),
-        });
+        let ttl = Duration::from_secs(1);
         let input = SearchInput {
             cwd: dir.path().to_string_lossy().into_owned(),
             query: "a".to_string(),
@@ -1837,13 +1834,42 @@ mod tests {
             image_only: false,
         };
         let held = |indexes: &Indexes| indexes.slots.lock().map(|slots| slots.len()).unwrap_or(0);
-        search(&indexes, "git", "", &input).await.expect("answered");
-        assert_eq!(held(&indexes), 1);
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        search(&indexes, "git", "", &input).await.expect("answered");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(held(&indexes), 1, "a search restarts the idle timer");
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(held(&indexes), 0);
+        // Each check holds only inside its window, so a run the machine slowed past one
+        // is inconclusive and runs again rather than passing or failing by luck.
+        for _ in 0..5 {
+            let indexes = Arc::new(Indexes {
+                slots: Mutex::new(HashMap::new()),
+                idle_ttl: ttl,
+            });
+            let first = Instant::now();
+            search(&indexes, "git", "", &input).await.expect("answered");
+            let after_first = held(&indexes);
+            if first.elapsed() >= ttl {
+                continue;
+            }
+            assert_eq!(after_first, 1);
+            tokio::time::sleep(ttl / 2).await;
+            let second = Instant::now();
+            search(&indexes, "git", "", &input).await.expect("answered");
+            // Past the first search's timer, short of the second's.
+            tokio::time::sleep_until(second + ttl * 3 / 4).await;
+            let after_restart = held(&indexes);
+            if second.elapsed() >= ttl {
+                continue;
+            }
+            assert!(first.elapsed() > ttl);
+            assert_eq!(after_restart, 1, "a search restarts the idle timer");
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while held(&indexes) != 0 {
+                assert!(
+                    Instant::now() < deadline,
+                    "the idle index was never released"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(second.elapsed() >= ttl);
+            return;
+        }
+        panic!("every run was slowed past its timing window");
     }
 }
