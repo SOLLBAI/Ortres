@@ -2,15 +2,22 @@
 //! `apps/server/src/workspace/WorkspaceEntries.ts`: the child folders matching a
 //! partly typed path. `None` means Node answers, which it does for every error.
 
-use std::cmp::Ordering;
 use std::fs;
 use std::io;
+use std::sync::LazyLock;
 
+use icu_collator::{CollatorBorrowed, options::CollatorOptions};
+use icu_locale_core::locale;
 use ortres_paths::{expand_home_path, is_explicit_relative_path, is_windows_absolute_path};
 use serde_json::{Map, Value};
 
 use crate::metadata::{is_sep, namespaced_path};
 use crate::read_file::{is_plain_root, resolve_absolute, separator};
+
+/// Node's `localeCompare` under an English locale (ortresd only calls `browse` then).
+static COLLATOR: LazyLock<Option<CollatorBorrowed<'static>>> = LazyLock::new(|| {
+    icu_collator::Collator::try_new(locale!("en-US").into(), CollatorOptions::default()).ok()
+});
 
 /// The answer for `partialPath`, resolved against `cwd` when it starts with `./` or `../`.
 pub fn browse(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<Value> {
@@ -22,6 +29,7 @@ pub fn browse(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<Value
         split_last(&resolved)
     };
 
+    let collator = COLLATOR.as_ref()?;
     let dirents = match fs::read_dir(namespaced_path(&parent_path)) {
         Ok(dirents) => dirents,
         // Node lists nothing for EACCES and EPERM.
@@ -49,14 +57,14 @@ pub fn browse(partial_path: &str, cwd: Option<&str>, home: &str) -> Option<Value
             kind.is_dir()
         };
         if is_folder {
-            // ICU orders other characters by rules not ported; the schema refuses edge whitespace.
-            if !name.is_ascii() || name.trim() != name {
+            // The schema refuses edge whitespace, which ICU compares by rules not ported.
+            if name.trim() != name {
                 return None;
             }
             entries.push((name, full_path));
         }
     }
-    entries.sort_by(|(left, _), (right, _)| locale_compare(left, right));
+    entries.sort_by(|(left, _), (right, _)| collator.compare(left, right));
     Some(result(&parent_path, entries))
 }
 
@@ -115,33 +123,6 @@ fn result(parent_path: &str, entries: Vec<(String, String)>) -> Value {
     Value::Object(answer)
 }
 
-/// ICU's primary order for printable ASCII, letters lowercased, as Node's English
-/// `localeCompare` sorts them.
-const PRIMARY_ORDER: &str =
-    " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
-
-fn primary(c: char) -> usize {
-    let lower = c.to_ascii_lowercase();
-    PRIMARY_ORDER
-        .find(lower)
-        .unwrap_or(PRIMARY_ORDER.len() + usize::from(lower as u8))
-}
-
-/// `String.prototype.localeCompare` for ASCII names under an English locale:
-/// characters first, then case at the first difference, lowercase first.
-pub fn locale_compare(left: &str, right: &str) -> Ordering {
-    left.chars()
-        .map(primary)
-        .cmp(right.chars().map(primary))
-        .then_with(|| {
-            left.chars()
-                .zip(right.chars())
-                .map(|(l, r)| r.is_ascii_lowercase().cmp(&l.is_ascii_lowercase()))
-                .find(|order| order.is_ne())
-                .unwrap_or(Ordering::Equal)
-        })
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
@@ -149,8 +130,9 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     fn sorted(names: &[&str]) -> Vec<String> {
+        let collator = COLLATOR.as_ref().expect("collator");
         let mut names: Vec<String> = names.iter().map(|name| (*name).to_string()).collect();
-        names.sort_by(|left, right| locale_compare(left, right));
+        names.sort_by(|left, right| collator.compare(left, right));
         names
     }
 
@@ -158,11 +140,82 @@ mod tests {
     fn sorts_like_node() {
         // Node 24, ICU 78.3, en-US.
         let node = [
+            "_x",
+            "~y",
+            "$us",
+            "€uro",
+            "①",
+            "1ab",
+            "①ab",
+            "3",
+            "Å",
+            "Ä",
+            "a b",
+            "a_b",
+            "a-b",
+            "a.b",
+            "a1",
+            "a10",
+            "a2",
+            "aeble",
+            "Æble",
+            "anh",
+            "Anh",
+            "Ánh",
+            "ảnh",
+            "da",
+            "đa",
+            "Đà Nẵng",
+            "Dz",
+            "ǅ",
+            "eclair",
+            "éclair",
+            "Ecole",
+            "École",
+            "ﬀ",
+            "file",
+            "ﬁle",
+            "İstanbul",
+            "ı",
+            "nu",
+            "ñu",
+            "o",
+            "Ö",
+            "ø",
+            "ơ",
+            "Ơ",
+            "Œuvre",
+            "ss",
+            "ß",
+            "straße",
+            "tieng",
+            "Tiêng",
+            "Tiếng Việt",
+            "u",
+            "Ư",
+            "Ừ",
+            "x́",
+            "xá",
+            "Ⅻ",
+            "ỹ",
+            "Ỹ",
+            "zeta",
+            "Zeta",
+            "ελλάδα",
+            "Москва",
+            "한국",
+            "中文",
+            "日本",
+        ];
+        let mut reversed = node;
+        reversed.reverse();
+        assert_eq!(sorted(&reversed), node);
+        let node = [
             "a", "A", "a b", "a_b", "a-b", "a.b", "a1", "a10", "a2", "ab", "aB", "Ab", "b", "B",
         ];
-        let mut shuffled = node;
-        shuffled.reverse();
-        assert_eq!(sorted(&shuffled), node);
+        let mut reversed = node;
+        reversed.reverse();
+        assert_eq!(sorted(&reversed), node);
         let node = ["file", "fIle", "File", "FILE"];
         assert_eq!(sorted(&["FILE", "File", "file", "fIle"]), node);
     }
@@ -184,7 +237,16 @@ mod tests {
     #[test]
     fn lists_matching_folders() {
         let dir = tempfile::tempdir().expect("dir");
-        for name in ["a", "B", "Alpha", "alpha-2", ".hidden", "deep/one"] {
+        for name in [
+            "a",
+            "B",
+            "Alpha",
+            "alpha-2",
+            ".hidden",
+            "deep/one",
+            "cafe",
+            "caf\u{e9}",
+        ] {
             fs::create_dir_all(dir.path().join(name)).expect("dir");
         }
         fs::write(dir.path().join("file.txt"), "x").expect("file");
@@ -200,7 +262,20 @@ mod tests {
         };
         assert_eq!(
             names(browse(&format!("{root}{sep}"), None, "")),
-            [".hidden", "a", "Alpha", "alpha-2", "B", "deep"]
+            [
+                ".hidden",
+                "a",
+                "Alpha",
+                "alpha-2",
+                "B",
+                "cafe",
+                "caf\u{e9}",
+                "deep"
+            ]
+        );
+        assert_eq!(
+            names(browse(&format!("{root}{sep}c"), None, "")),
+            ["cafe", "caf\u{e9}"]
         );
         assert_eq!(
             names(browse(&format!("{root}{sep}AL"), None, "")),
@@ -226,7 +301,5 @@ mod tests {
         let sep = separator();
         assert_eq!(browse(&format!("{root}{sep}missing{sep}"), None, ""), None);
         assert_eq!(browse("./a", None, ""), None);
-        fs::create_dir(dir.path().join("caf\u{e9}")).expect("dir");
-        assert_eq!(browse(&format!("{root}{sep}c"), None, ""), None);
     }
 }
