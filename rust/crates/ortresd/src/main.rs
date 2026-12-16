@@ -4,6 +4,7 @@
 //!
 //! Usage: ortresd [--node <exe>] [--node-entry <file>] [Node server args...]
 
+mod agent_sessions;
 mod db;
 mod diff_contents;
 mod file_search;
@@ -118,6 +119,10 @@ async fn run(args: Args) -> anyhow::Result<()> {
         git: Arc::new(listen.git_command.clone()),
         english_collation: listen.collation_locale == "en"
             || listen.collation_locale.starts_with("en-"),
+        settings: Arc::new(agent_sessions::SettingsSource {
+            path: std::path::Path::new(&listen.state_dir).join("settings.json"),
+            managed_policy: listen.managed_policy,
+        }),
         marketplace: Arc::new(listen.marketplace.clone()),
         search_indexes: Arc::default(),
     });

@@ -36,6 +36,7 @@ const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
 const MARKETPLACE_LIST: &str = "marketplace.list";
+const AGENT_SESSIONS_SCAN: &str = "agentSessions.scan";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -68,7 +69,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                     Some(GET_DIFF_FILE_CONTENTS) => {
                         payload.is_some_and(is_valid_diff_file_contents)
                     }
-                    Some(PEER_LINK_NAMES) => payload.is_some_and(Value::is_object),
+                    Some(PEER_LINK_NAMES | AGENT_SESSIONS_SCAN) => {
+                        payload.is_some_and(Value::is_object)
+                    }
                     Some(GET_WORKFLOW_SCRIPT) => payload.is_some_and(is_valid_workflow_script),
                     Some(GET_THREAD_TITLES | GET_THREAD_LINK_METADATA) => {
                         payload.is_some_and(is_valid_thread_ids)
@@ -368,6 +371,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_LAYOUT_COMMANDS
             | WORKSPACE_LIST_FOLDERS
             | MARKETPLACE_LIST
+            | AGENT_SESSIONS_SCAN
     )
 }
 
@@ -490,6 +494,8 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let search_files = files.clone();
     let search_git = git.clone();
     let search_indexes = state.search_indexes.clone();
+    let scan_scopes = scopes.clone();
+    let scan_settings = state.settings.clone();
     Router::new()
         .unary(SEARCH_ENTRIES, move |payload, _| {
             let scopes = search_scopes.clone();
@@ -860,6 +866,21 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
             }
             .boxed()
         })
+        .unary(AGENT_SESSIONS_SCAN, move |_, _| {
+            let scopes = scan_scopes.clone();
+            let settings = scan_settings.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                read_db(move || {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()?;
+                    crate::agent_sessions::scan(&settings, now.as_millis() as f64)
+                })
+                .await
+            }
+            .boxed()
+        })
         .unary(PEER_LINK_NAMES, move |_, _| {
             let scopes = peer_scopes.clone();
             let db = peer_db.clone();
@@ -1063,6 +1084,16 @@ mod tests {
             .map(|payload| payload.remove("headRef"));
         assert!(!is_local(&request(missing), &session));
         assert!(may_hand_back(GET_DIFF_FILE_CONTENTS));
+    }
+
+    #[test]
+    fn takes_an_agent_session_scan_with_an_object_payload() {
+        let session = Session::new(Arc::new(Router::new()), Vec::new());
+        let request = |payload: Value| json!({ "_tag": "Request", "id": "1", "tag": AGENT_SESSIONS_SCAN, "payload": payload, "headers": [] });
+        assert!(is_local(&request(json!({})), &session));
+        assert!(!is_local(&request(json!(null)), &session));
+        assert!(!is_local(&request(json!([])), &session));
+        assert!(may_hand_back(AGENT_SESSIONS_SCAN));
     }
 
     #[test]
