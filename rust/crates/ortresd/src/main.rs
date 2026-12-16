@@ -5,6 +5,7 @@
 //! Usage: ortresd [--node <exe>] [--node-entry <file>] [Node server args...]
 
 mod agent_sessions;
+mod checkpoint_context;
 mod db;
 mod diff_contents;
 mod file_search;
