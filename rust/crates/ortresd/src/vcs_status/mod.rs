@@ -1,9 +1,10 @@
 //! Git status served by ortresd. Node's `VcsStatusBroadcaster` still owns the
-//! cache, the HEAD watches and the events, because its streams also carry the
-//! remote status it reads; it asks here for each local read instead of running git.
+//! cache, the HEAD watches, the fetches and the events; it asks here for each
+//! local and remote read instead of running git.
 
 pub mod caches;
 pub mod local;
+pub mod remote;
 
 use crate::vcs_branch::VcsState;
 use ortres_protocol::Failure;
@@ -20,6 +21,23 @@ pub async fn read_local(state: &VcsState, payload: &Value) -> Result<Value, Fail
         return Err(crate::methods::hand_back());
     };
     local::read_local_status(state.status_caches(), &git, cwd, include_branch_changes)
+        .await
+        .ok_or_else(crate::methods::hand_back)
+}
+
+/// `internal.vcs.readRemoteDetails`: Node's `GitRemoteStatusDetails` without a
+/// fetch, or a hand-back. No paths are sorted, so any collation will do.
+pub async fn read_remote(state: &VcsState, payload: &Value) -> Result<Value, Failure> {
+    let cwd = payload.get("cwd").and_then(Value::as_str);
+    let include_ahead_of_default = payload
+        .get("includeAheadOfDefault")
+        .and_then(Value::as_bool);
+    let (Some(git), Some(cwd), Some(include_ahead_of_default)) =
+        (state.git(), cwd, include_ahead_of_default)
+    else {
+        return Err(crate::methods::hand_back());
+    };
+    remote::read_remote_details(state.status_caches(), &git, cwd, include_ahead_of_default)
         .await
         .ok_or_else(crate::methods::hand_back)
 }

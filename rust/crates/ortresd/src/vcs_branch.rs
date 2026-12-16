@@ -109,13 +109,18 @@ impl VcsState {
         &self.status_caches
     }
 
+    /// The git Node runs, if it runs one.
+    pub fn git(&self) -> Option<String> {
+        self.git.get().cloned().flatten()
+    }
+
     /// The git to read detailed status with: none until Node reports an
     /// English collation, since file paths sort by its `localeCompare`.
     pub fn status_git(&self) -> Option<String> {
         if self.english_collation.get() != Some(&true) {
             return None;
         }
-        self.git.get().cloned().flatten()
+        self.git()
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {

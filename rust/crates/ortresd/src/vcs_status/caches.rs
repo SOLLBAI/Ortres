@@ -1,7 +1,8 @@
-//! The caches Node keeps on its local status path, so a warm read here spawns no
-//! more git than Node's: `detectionCache` (VcsDriverRegistry.ts) and, in
-//! GitVcsDriverCore.ts, `primaryRemoteExistsCache`, `defaultBranchCache`,
-//! `baseBranchCache` and the branch-totals failure backoffs. Same keys and TTLs.
+//! The caches Node keeps on its status paths, so a warm read here spawns no more
+//! git than Node's: `detectionCache` (VcsDriverRegistry.ts) and, in
+//! GitVcsDriverCore.ts, `repositoryPathsCache`, `primaryRemoteExistsCache`,
+//! `defaultBranchCache`, `baseBranchCache` and the branch-totals failure
+//! backoffs. Same keys and TTLs.
 //!
 //! Node also drops the primary-remote and default-branch entries after the ref
 //! writes it runs itself (`invalidateStatusStaticCaches`); those do not reach here,
@@ -16,6 +17,8 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 /// `DETECTION_CACHE_TTL`.
 const DETECTION_TTL: Duration = Duration::from_secs(5 * 60);
+/// `REPOSITORY_PATHS_CACHE_TTL`.
+const REPOSITORY_PATHS_TTL: Duration = Duration::from_secs(10 * 60);
 /// `STATUS_ORIGIN_EXISTS_CACHE_TTL`, `STATUS_DEFAULT_BRANCH_CACHE_TTL`, `BASE_BRANCH_CACHE_TTL`.
 const STATIC_TTL: Duration = Duration::from_secs(5 * 60);
 /// The capacity of each of those caches and of the failure maps.
@@ -58,9 +61,11 @@ struct Backoff {
 #[derive(Default)]
 struct State {
     detection: HashMap<String, Detected>,
+    common_dirs: HashMap<String, (Instant, String)>,
     primary_remote: HashMap<String, Instant>,
     default_branch: HashMap<String, (Instant, Option<String>)>,
-    base_branch: HashMap<(String, String), BaseEntry>,
+    /// Keyed by cwd, branch and `allowRemoteOfCurrent`.
+    base_branch: HashMap<(String, String, bool), BaseEntry>,
     packed_names: HashMap<String, Packed>,
     diff_failures: HashMap<String, Backoff>,
     untracked_failures: HashMap<String, Backoff>,
@@ -169,6 +174,28 @@ impl Caches {
         );
     }
 
+    /// The git common directory `resolveRepositoryPaths` keeps for `cwd`.
+    pub fn common_dir(&self, cwd: &str) -> Option<String> {
+        self.state()
+            .common_dirs
+            .get(cwd)
+            .filter(|(expires, _)| *expires > Instant::now())
+            .map(|(_, common_dir)| common_dir.clone())
+    }
+
+    pub fn remember_common_dir(&self, cwd: &str, common_dir: &str) {
+        let entry = (
+            Instant::now() + REPOSITORY_PATHS_TTL,
+            common_dir.to_string(),
+        );
+        insert(
+            &mut self.state().common_dirs,
+            cwd.to_string(),
+            entry,
+            |(e, _)| *e <= Instant::now(),
+        );
+    }
+
     pub fn has_primary_remote(&self, common_dir: &str) -> bool {
         self.state()
             .primary_remote
@@ -206,8 +233,18 @@ impl Caches {
     }
 
     /// The base found for `ref_name` while the inputs read `stamp`.
-    pub fn base_branch(&self, cwd: &str, ref_name: &str, stamp: &str) -> Option<Option<Base>> {
-        let key = (cwd.to_string(), ref_name.to_string());
+    pub fn base_branch(
+        &self,
+        cwd: &str,
+        ref_name: &str,
+        allow_remote_of_current: bool,
+        stamp: &str,
+    ) -> Option<Option<Base>> {
+        let key = (
+            cwd.to_string(),
+            ref_name.to_string(),
+            allow_remote_of_current,
+        );
         let mut state = self.state();
         let entry = state.base_branch.get(&key)?;
         if entry.expires > Instant::now() && entry.stamp == stamp {
@@ -217,22 +254,33 @@ impl Caches {
         None
     }
 
+    /// Also kept for the other `allowRemoteOfCurrent` when the lookup never
+    /// reached the branch itself, as Node's `Cache.set` does.
     pub fn remember_base_branch(
         &self,
-        cwd: &str,
-        ref_name: &str,
+        key: (&str, &str, bool),
+        shared: bool,
         stamp: String,
         base: Option<Base>,
     ) {
-        let entry = BaseEntry {
-            expires: Instant::now() + STATIC_TTL,
-            stamp,
-            base,
+        let (cwd, ref_name, allow_remote_of_current) = key;
+        let flags: &[bool] = if shared {
+            &[allow_remote_of_current, !allow_remote_of_current]
+        } else {
+            &[allow_remote_of_current]
         };
-        let key = (cwd.to_string(), ref_name.to_string());
-        insert(&mut self.state().base_branch, key, entry, |e| {
-            e.expires <= Instant::now()
-        });
+        let mut state = self.state();
+        for flag in flags {
+            let entry = BaseEntry {
+                expires: Instant::now() + STATIC_TTL,
+                stamp: stamp.clone(),
+                base: base.clone(),
+            };
+            let key = (cwd.to_string(), ref_name.to_string(), *flag);
+            insert(&mut state.base_branch, key, entry, |e| {
+                e.expires <= Instant::now()
+            });
+        }
     }
 
     /// `readBaseBranchInputsStamp` after its `git config --list -z`: the ref names
@@ -441,11 +489,30 @@ mod tests {
             base_ref: "origin/main".into(),
             comparison_ref: "refs/remotes/origin/main".into(),
         };
-        caches.remember_base_branch("/w", "feature", "one".into(), Some(base.clone()));
-        assert_eq!(caches.base_branch("/w", "feature", "one"), Some(Some(base)));
+        let feature = ("/w", "feature", true);
+        caches.remember_base_branch(feature, false, "one".into(), Some(base.clone()));
+        assert_eq!(caches.base_branch("/w", "feature", false, "one"), None);
+        assert_eq!(
+            caches.base_branch("/w", "feature", true, "one"),
+            Some(Some(base.clone()))
+        );
         // Changed inputs drop the entry.
-        assert_eq!(caches.base_branch("/w", "feature", "two"), None);
-        assert_eq!(caches.base_branch("/w", "feature", "one"), None);
+        assert_eq!(caches.base_branch("/w", "feature", true, "two"), None);
+        assert_eq!(caches.base_branch("/w", "feature", true, "one"), None);
+        // A base that never depended on the branch's own remote serves both lookups.
+        caches.remember_base_branch(
+            ("/w", "next", false),
+            true,
+            "one".into(),
+            Some(base.clone()),
+        );
+        assert_eq!(
+            caches.base_branch("/w", "next", true, "one"),
+            Some(Some(base))
+        );
+        assert_eq!(caches.common_dir("/w"), None);
+        caches.remember_common_dir("/w", "/w/.git");
+        assert_eq!(caches.common_dir("/w").as_deref(), Some("/w/.git"));
     }
 
     #[test]
