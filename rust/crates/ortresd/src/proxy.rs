@@ -23,6 +23,7 @@ pub struct AppState {
     pub git: Arc<Option<String>>,
     /// Node's `localeCompare` sorts like English, which is all `filesystem.browse` ports.
     pub english_collation: bool,
+    pub marketplace: Arc<crate::marketplace::Marketplace>,
 }
 
 pub async fn handle(

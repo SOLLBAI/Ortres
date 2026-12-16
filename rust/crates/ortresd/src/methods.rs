@@ -33,6 +33,7 @@ const TEAM_WORKSPACE_GET: &str = "teamWorkspace.get";
 const WORKSPACE_TASK_FOLDER: &str = "workspace.taskFolder";
 const WORKSPACE_LAYOUT_COMMANDS: &str = "workspace.layoutCommands";
 const WORKSPACE_LIST_FOLDERS: &str = "workspace.listFolders";
+const MARKETPLACE_LIST: &str = "marketplace.list";
 /// `GIT_LIST_BRANCHES_MAX_LIMIT` in packages/contracts/src/git.ts.
 const LIST_REFS_MAX_LIMIT: u64 = 200;
 /// More ids than this go to Node rather than near SQLite's bound-parameter limit.
@@ -93,6 +94,9 @@ pub fn is_local(message: &Value, session: &Session) -> bool {
                         .is_some_and(|payload| {
                             crate::task_folder::is_valid_input(payload, "projectId")
                         }),
+                    Some(MARKETPLACE_LIST) => {
+                        payload.is_some_and(crate::marketplace::is_valid_input)
+                    }
                     Some(GET_THREAD_INFERENCE_REQUEST) => payload.is_some_and(|payload| {
                         payload
                             .get("threadId")
@@ -352,6 +356,7 @@ pub fn may_hand_back(tag: &str) -> bool {
             | WORKSPACE_TASK_FOLDER
             | WORKSPACE_LAYOUT_COMMANDS
             | WORKSPACE_LIST_FOLDERS
+            | MARKETPLACE_LIST
     )
 }
 
@@ -461,12 +466,28 @@ pub fn router(scopes: Vec<String>, state: &AppState) -> Router {
     let layout_db = db.clone();
     let folders_scopes = scopes.clone();
     let folders_db = db.clone();
+    let marketplace_scopes = scopes.clone();
+    let marketplace = state.marketplace.clone();
     let script_scopes = scopes.clone();
     let script_files = files.clone();
     let metadata_scopes = scopes.clone();
     let read_scopes = scopes.clone();
     let read_files = files.clone();
     Router::new()
+        .unary(MARKETPLACE_LIST, move |_, _| {
+            let scopes = marketplace_scopes.clone();
+            let marketplace = marketplace.clone();
+            async move {
+                require_scope(&scopes, "orchestration:read")?;
+                // `checkedAt` is the clock, which may differ from Node's by the time between them.
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| hand_back())?
+                    .as_millis() as f64;
+                read_db(move || crate::marketplace::answer(&marketplace, now)).await
+            }
+            .boxed()
+        })
         .unary(BROWSE, move |payload, _| {
             let scopes = browse_scopes.clone();
             let files = browse_files.clone();

@@ -27,6 +27,7 @@ pub struct Listen {
     pub git_command: Option<String>,
     /// The locale of Node's `Intl.Collator`, which `localeCompare` sorts by.
     pub collation_locale: String,
+    pub marketplace: crate::marketplace::Marketplace,
 }
 
 impl Listen {
@@ -48,6 +49,13 @@ impl Listen {
                 command => Some(command.as_str()?.to_string()),
             },
             collation_locale: value.get("collationLocale")?.as_str()?.to_string(),
+            marketplace: crate::marketplace::Marketplace {
+                library_dir: value.get("marketplaceLibraryDir")?.as_str()?.to_string(),
+                catalog: match value.get("marketplaceCatalog")? {
+                    Value::Null => None,
+                    catalog => Some(catalog.as_array()?.clone()),
+                },
+            },
         })
     }
 }
@@ -102,7 +110,7 @@ mod tests {
 
     #[test]
     fn parses_the_listen_line() {
-        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"privateNetworkOnly":true,"mtls":false,"homeDir":"/h","stateDir":"/h/u","secretsDir":"/h/u/secrets","mtlsDir":"/h/u/mtls","dbPath":"/h/u/statev2.sqlite","migrationHead":144,"gitCommand":"/usr/bin/git","collationLocale":"en-US"}"#;
+        let line = r#"ORTRES_SIDECAR_LISTEN {"host":null,"port":3773,"privateNetworkOnly":true,"mtls":false,"homeDir":"/h","stateDir":"/h/u","secretsDir":"/h/u/secrets","mtlsDir":"/h/u/mtls","dbPath":"/h/u/statev2.sqlite","migrationHead":144,"gitCommand":"/usr/bin/git","collationLocale":"en-US","marketplaceLibraryDir":"/h/library","marketplaceCatalog":[{"id":"mcp:x"}]}"#;
         assert_eq!(
             Listen::parse(line),
             Some(Listen {
@@ -118,6 +126,10 @@ mod tests {
                 migration_head: 144,
                 git_command: Some("/usr/bin/git".into()),
                 collation_locale: "en-US".into(),
+                marketplace: crate::marketplace::Marketplace {
+                    library_dir: "/h/library".into(),
+                    catalog: Some(vec![serde_json::json!({ "id": "mcp:x" })]),
+                },
             })
         );
         assert_eq!(Listen::parse("pairingUrl: http://x"), None);
