@@ -1571,6 +1571,7 @@ name = "ortres-provider"
 version = "0.1.0"
 dependencies = [
  "pretty_assertions",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -1582,12 +1583,14 @@ name = "ortres-shared"
 version = "0.1.0"
 dependencies = [
  "pretty_assertions",
+ "serde_json",
 ]
 
 [[package]]
 name = "ortres-store"
 version = "0.1.0"
 dependencies = [
+ "pretty_assertions",
  "rusqlite",
  "serde_json",
 ]
