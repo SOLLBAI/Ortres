@@ -24,6 +24,7 @@ pub mod relay_signing;
 pub mod search_ranking;
 pub mod semver;
 pub mod string;
+pub mod team_work;
 pub mod thread_search;
 pub mod triage_prompt;
 pub mod video;
