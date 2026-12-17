@@ -9,3 +9,5 @@ pub mod claude_model_catalog;
 pub mod semver;
 pub mod tool_output;
 pub mod claude_descendants;
+pub mod cli_args;
+pub mod codex_launch_args;
