@@ -13,6 +13,45 @@ use std::collections::{HashMap, HashSet};
 
 pub const HOUR_MS: i64 = 3_600_000;
 
+const NODE_MAX_TIME_MS: i64 = 8_640_000_000_000_000;
+const NODE_MIN_TIME_MS: i64 = -8_640_000_000_000_000;
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// `new Date(timestamp_ms).toISOString()` for Node's accepted time range.
+fn format_iso(timestamp_ms: i64) -> Option<String> {
+    if !(NODE_MIN_TIME_MS..=NODE_MAX_TIME_MS).contains(&timestamp_ms) {
+        return None;
+    }
+    let (year, month, day) = civil_from_days(timestamp_ms.div_euclid(86_400_000));
+    let of_day = timestamp_ms.rem_euclid(86_400_000);
+    let year_text = if (0..=9999).contains(&year) {
+        format!("{year:04}")
+    } else if year < 0 {
+        format!("-{:06}", -year)
+    } else {
+        format!("+{year:06}")
+    };
+    Some(format!(
+        "{year_text}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        of_day / 3_600_000,
+        of_day / 60_000 % 60,
+        of_day / 1_000 % 60,
+        of_day % 1_000
+    ))
+}
+
 /// The UTC day `YYYY-MM-DD` of a timestamp: the first 10 characters of `crate::iso::format(ms as f64)`.
 /// `None` outside the years `iso::format` covers.
 pub fn utc_day(timestamp_ms: i64) -> Option<String> {
@@ -76,7 +115,7 @@ fn round_usd(value: f64) -> f64 {
 
 struct MutableBucket {
     day: String,
-    hour_start: String,
+    hour_start_ms: Option<i64>,
     provider: String,
     model: String,
     source_path: String,
@@ -102,7 +141,7 @@ struct Contribution {
     local: bool,
 }
 
-type BucketKey = (String, String, String, String, String);
+type BucketKey = (String, Option<i64>, String, String, String);
 
 pub struct UsageAggregator {
     options: AggregateOptions,
@@ -195,30 +234,27 @@ impl UsageAggregator {
         {
             return None;
         }
-        let hour_index = match hourly {
-            Some((since, _)) => (record.timestamp_ms - since).div_euclid(HOUR_MS),
-            None => -1,
+        let hour_start_ms = match hourly {
+            Some((since, _)) => {
+                let hour_index = (record.timestamp_ms - since).div_euclid(HOUR_MS);
+                Some(since + hour_index * HOUR_MS)
+            }
+            None => None,
         };
-        Some(self.bucket_for(day, hour_index, &record.provider, &record.model, source))
+        Some(self.bucket_for(day, hour_start_ms, &record.provider, &record.model, source))
     }
 
     fn bucket_for(
         &mut self,
         day: String,
-        hour_index: i64,
+        hour_start_ms: Option<i64>,
         provider: &str,
         model: &str,
         source: &str,
     ) -> usize {
-        let hour_start = match self.options.hourly_window {
-            None => String::new(),
-            Some((since, _)) => {
-                crate::iso::format((since + hour_index * HOUR_MS) as f64).unwrap_or_default()
-            }
-        };
         let key = (
             day.clone(),
-            hour_start.clone(),
+            hour_start_ms,
             provider.to_owned(),
             model.to_owned(),
             source.to_owned(),
@@ -230,7 +266,7 @@ impl UsageAggregator {
         self.bucket_index.insert(key, at);
         self.buckets.push(MutableBucket {
             day,
-            hour_start,
+            hour_start_ms,
             provider: provider.to_owned(),
             model: model.to_owned(),
             source_path: source.to_owned(),
@@ -278,12 +314,16 @@ impl UsageAggregator {
         let mut built: Vec<(String, String, String, String, Value)> =
             Vec::with_capacity(buckets.len());
         for bucket in &buckets {
+            let hour_start = match bucket.hour_start_ms {
+                None => String::new(),
+                Some(timestamp_ms) => format_iso(timestamp_ms)?,
+            };
             built.push((
                 bucket.day.clone(),
-                bucket.hour_start.clone(),
+                hour_start.clone(),
                 bucket.provider.clone(),
                 bucket.model.clone(),
-                bucket_json(bucket)?,
+                bucket_json(bucket, &hour_start)?,
             ));
         }
         built.sort_by(|left, right| {
@@ -406,14 +446,11 @@ fn resolve_cost_source(bucket: &MutableBucket) -> &'static str {
     }
 }
 
-fn bucket_json(bucket: &MutableBucket) -> Option<Value> {
+fn bucket_json(bucket: &MutableBucket, hour_start: &str) -> Option<Value> {
     let mut object = Map::new();
     object.insert("day".to_owned(), Value::String(bucket.day.clone()));
-    if !bucket.hour_start.is_empty() {
-        object.insert(
-            "hourStart".to_owned(),
-            Value::String(bucket.hour_start.clone()),
-        );
+    if !hour_start.is_empty() {
+        object.insert("hourStart".to_owned(), Value::String(hour_start.to_owned()));
     }
     object.insert(
         "provider".to_owned(),
@@ -892,6 +929,81 @@ mod tests {
         let mut expected: Vec<String> = BASE_BUCKETS.map(str::to_owned).to_vec();
         expected[1] = r#"{"day":"2026-03-01","provider":"claude","model":"claude-sonnet-4-5","totals":{"uncachedInputTokens":105,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":15,"reasoningTokens":0},"costUsd":0.00054,"cacheSavingsUsd":0,"categoryCostUsd":{"input":0.000315,"cacheRead":0,"cacheWrite":0,"output":0.000225},"costSource":"modelPriced","records":2,"unpricedRecords":0,"unpricedTokens":0,"sessions":2}"#.to_owned();
         assert_eq!(bucket_strings(&result), expected);
+    }
+
+    #[test]
+    fn formats_the_node_date_range() {
+        assert_eq!(
+            format_iso(-8_640_000_000_000_000).as_deref(),
+            Some("-271821-04-20T00:00:00.000Z")
+        );
+        assert_eq!(format_iso(-1).as_deref(), Some("1969-12-31T23:59:59.999Z"));
+        assert_eq!(format_iso(0).as_deref(), Some("1970-01-01T00:00:00.000Z"));
+        assert_eq!(
+            format_iso(8_640_000_000_000_000).as_deref(),
+            Some("+275760-09-13T00:00:00.000Z")
+        );
+        assert_eq!(format_iso(8_640_000_000_000_001), None);
+        assert_eq!(format_iso(-8_640_000_000_000_001), None);
+    }
+
+    #[test]
+    fn hourly_window_spanning_the_epoch_keeps_distinct_hour_starts() {
+        let mut options = base_options();
+        options.to_day = Box::new(|timestamp| {
+            format_iso(timestamp)
+                .map(|text| text.chars().take(10).collect())
+                .unwrap_or_default()
+        });
+        options.hourly_window = Some((-7_200_001, 3_600_001));
+        let mut aggregator = UsageAggregator::new(options);
+        let make = |timestamp_ms: i64, session: &str, uncached: u64, output: u64| UsageRecord {
+            provider: "claude".to_owned(),
+            timestamp_ms,
+            model: "claude-sonnet-4-5".to_owned(),
+            rate_model: None,
+            session_id: session.to_owned(),
+            totals: UsageTokenTotals {
+                uncached_input_tokens: uncached,
+                cached_input_tokens: 0,
+                cache_creation_tokens: 0,
+                output_tokens: output,
+                reasoning_tokens: 0,
+            },
+            cache_creation_1h_tokens: None,
+            reported_cost_usd: None,
+            speed: UsageSpeed::Standard,
+            unresolved_service_tier_turn_id: None,
+            dedupe_key: None,
+        };
+        let records = [
+            make(-5_400_000, "s1", 10, 1),
+            make(-1_800_000, "s2", 20, 2),
+            make(0, "s3", 30, 3),
+            make(3_600_000, "s4", 40, 4),
+        ];
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| aggregator.add(record, None))
+                .collect::<Vec<_>>(),
+            vec![true, true, true, true]
+        );
+        let result = aggregator.finish().expect("result");
+        assert_eq!(result.duplicates_dropped, 0);
+        assert_eq!(result.out_of_window, 0);
+        assert_eq!(
+            bucket_strings(&result),
+            vec![
+                r#"{"day":"1969-12-31","hourStart":"1969-12-31T21:59:59.999Z","provider":"claude","model":"claude-sonnet-4-5","totals":{"uncachedInputTokens":10,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":1,"reasoningTokens":0},"costUsd":0.000045,"cacheSavingsUsd":0,"categoryCostUsd":{"input":0.00003,"cacheRead":0,"cacheWrite":0,"output":0.000015},"costSource":"modelPriced","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
+                r#"{"day":"1969-12-31","hourStart":"1969-12-31T22:59:59.999Z","provider":"claude","model":"claude-sonnet-4-5","totals":{"uncachedInputTokens":20,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":2,"reasoningTokens":0},"costUsd":0.00009,"cacheSavingsUsd":0,"categoryCostUsd":{"input":0.00006,"cacheRead":0,"cacheWrite":0,"output":0.00003},"costSource":"modelPriced","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
+                r#"{"day":"1970-01-01","hourStart":"1969-12-31T23:59:59.999Z","provider":"claude","model":"claude-sonnet-4-5","totals":{"uncachedInputTokens":30,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":3,"reasoningTokens":0},"costUsd":0.000135,"cacheSavingsUsd":0,"categoryCostUsd":{"input":0.00009,"cacheRead":0,"cacheWrite":0,"output":0.000045},"costSource":"modelPriced","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
+                r#"{"day":"1970-01-01","hourStart":"1970-01-01T00:59:59.999Z","provider":"claude","model":"claude-sonnet-4-5","totals":{"uncachedInputTokens":40,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":4,"reasoningTokens":0},"costUsd":0.00018,"cacheSavingsUsd":0,"categoryCostUsd":{"input":0.00012,"cacheRead":0,"cacheWrite":0,"output":0.00006},"costSource":"modelPriced","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<String>>()
+        );
     }
 
     #[test]
