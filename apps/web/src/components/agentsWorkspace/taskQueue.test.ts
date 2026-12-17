@@ -173,6 +173,100 @@ describe("paused members and excluded members", () => {
   });
 });
 
+describe("a member whose model fails", () => {
+  const MODEL_REJECTED = {
+    class: "provider_error",
+    code: null,
+    message: 'The agent did not accept the model "free-model". Choose another model.',
+  };
+  const onModel = (state: AgentsWorkspaceState, agentId: string, model: string) => ({
+    ...state,
+    agents: state.agents.map((agent) =>
+      agent.id === agentId ? { ...agent, providerInstanceId: "kilo", model } : agent,
+    ),
+  });
+  /** Fast takes "first", and its run fails because the provider rejects its model. */
+  function failedOnce() {
+    const queued = queue(onModel(onModel(base(), "fast", "free-model"), "slow", "paid-model"), [
+      add("first", { to: ["Fast"] }),
+      add("second"),
+      add("third"),
+    ]).state;
+    const [first] = queuedTasks(queued.tasks, "team");
+    const taken = { ...queued, tasks: takeQueuedTask(queued.tasks, first!.id, "fast") };
+    const started = startGroupRequest(taken, {
+      groupId: "team",
+      agentId: "fast",
+      text: "do first",
+      requestId: "req-first",
+      at: AT,
+      threadId: "t-fast",
+      handoff: { fromAgentId: "lead", taskId: first!.id },
+      depth: 1,
+    });
+    return settleGroupRequest(started, {
+      requestId: "req-first",
+      succeeded: false,
+      failure: MODEL_REJECTED,
+      status: "failed",
+      text: "",
+      at: AT,
+      newId: ids(),
+    });
+  }
+
+  it("records the model the request failed on", () => {
+    const failed = failedOnce();
+    expect(failed.groupRequests?.find((request) => request.id === "req-first")).toMatchObject({
+      status: "failed",
+      failedOn: "kilo\u0000free-model",
+    });
+  });
+
+  it("gives it no more queued work while it runs the same model", () => {
+    const picks = queueDispatch(failedOnce(), { groupId: "team", managerId: "lead" });
+    expect(picks.map(({ agent }) => agent.id)).toEqual(["slow"]);
+  });
+
+  it("gives it queued work again once its model changes", () => {
+    const fixed = onModel(failedOnce(), "fast", "paid-model");
+    const picks = queueDispatch(fixed, { groupId: "team", managerId: "lead" });
+    expect(picks.map(({ agent }) => agent.id).toSorted()).toEqual(["fast", "slow"]);
+  });
+
+  it("does not hold a member whose run was stopped without a provider error", () => {
+    const queued = queue(onModel(base(), "fast", "free-model"), [
+      add("first", { to: ["Fast"] }),
+    ]).state;
+    const [first] = queuedTasks(queued.tasks, "team");
+    const started = startGroupRequest(
+      { ...queued, tasks: takeQueuedTask(queued.tasks, first!.id, "fast") },
+      {
+        groupId: "team",
+        agentId: "fast",
+        text: "do first",
+        requestId: "req-first",
+        at: AT,
+        threadId: "t-fast",
+        handoff: { fromAgentId: "lead", taskId: first!.id },
+        depth: 1,
+      },
+    );
+    const stopped = settleGroupRequest(started, {
+      requestId: "req-first",
+      succeeded: false,
+      status: "interrupted",
+      text: "",
+      at: AT,
+      newId: ids(),
+    });
+    const again = queue(stopped, [add("second")]).state;
+    expect(
+      queueDispatch(again, { groupId: "team", managerId: "lead" }).map(({ agent }) => agent.id),
+    ).toContain("fast");
+  });
+});
+
 describe("cancel messages and stale leftovers", () => {
   it("refuses to queue a task that only cancels work", () => {
     const result = applyQueueOps(base(), {
