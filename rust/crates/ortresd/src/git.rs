@@ -340,3 +340,145 @@ fn spawn(
     }
     command.spawn().ok()
 }
+
+/// A finished run, as `collectOutput` keeps it: at most `max_output` bytes of each stream.
+pub struct Collected {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+}
+
+pub enum Collect {
+    Done(Collected),
+    /// git could not start.
+    SpawnFailed,
+    /// The deadline passed; the child was killed.
+    TimedOut,
+    /// `keep_first` was false and one stream went over `max_output`; the child was killed.
+    /// `observed` = bytes read from that stream so far.
+    OutputExceeded {
+        observed: usize,
+    },
+    /// Reading a pipe failed.
+    ReadFailed,
+}
+
+enum StreamRead {
+    Done { bytes: Vec<u8>, truncated: bool },
+    Exceeded { observed: usize },
+    Failed,
+}
+
+async fn read_stream<R: tokio::io::AsyncRead + Unpin>(
+    mut pipe: R,
+    max_output: usize,
+    keep_first: bool,
+) -> StreamRead {
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut kept: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    loop {
+        let read = match pipe.read(&mut buffer).await {
+            Ok(0) => {
+                return StreamRead::Done {
+                    bytes: kept,
+                    truncated,
+                };
+            }
+            Ok(read) => read,
+            Err(_) => return StreamRead::Failed,
+        };
+        let chunk = buffer.get(..read).unwrap_or(&[]);
+        let next = kept.len().saturating_add(chunk.len());
+        if !keep_first && next > max_output {
+            return StreamRead::Exceeded { observed: next };
+        }
+        if keep_first {
+            if next > max_output {
+                truncated = true;
+                let room = max_output.saturating_sub(kept.len());
+                let take = room.min(chunk.len());
+                if let Some(part) = chunk.get(..take) {
+                    kept.extend_from_slice(part);
+                }
+            } else {
+                kept.extend_from_slice(chunk);
+            }
+        } else {
+            kept.extend_from_slice(chunk);
+        }
+    }
+}
+
+/// Runs `git <args>` in `cwd` with `env` (see `spawn`), writing `stdin` first when given.
+/// `timeout` `None` = no deadline. `keep_first` = Node's `appendTruncationMarker`.
+#[allow(clippy::too_many_arguments)]
+pub async fn collect(
+    git: &str,
+    args: &[&str],
+    cwd: &str,
+    env: &[(&str, &str)],
+    stdin: Option<Vec<u8>>,
+    timeout: Option<Duration>,
+    max_output: usize,
+    keep_first: bool,
+) -> Collect {
+    let Some(mut child) = spawn(git, args, cwd, env, stdin.is_some()) else {
+        return Collect::SpawnFailed;
+    };
+    let input = child.stdin.take();
+    let Some(stdout) = child.stdout.take() else {
+        return Collect::SpawnFailed;
+    };
+    let Some(stderr) = child.stderr.take() else {
+        return Collect::SpawnFailed;
+    };
+    let work = async move {
+        let write = async {
+            if let (Some(mut pipe), Some(bytes)) = (input, stdin) {
+                use tokio::io::AsyncWriteExt;
+                // git may exit before reading its input; Node ignores that too.
+                let _ = pipe.write_all(&bytes).await;
+            }
+        };
+        let (_, out, err) = tokio::join!(
+            write,
+            read_stream(stdout, max_output, keep_first),
+            read_stream(stderr, max_output, keep_first),
+        );
+        match (out, err) {
+            (StreamRead::Failed, _) | (_, StreamRead::Failed) => Collect::ReadFailed,
+            (StreamRead::Exceeded { observed }, _) | (_, StreamRead::Exceeded { observed }) => {
+                Collect::OutputExceeded { observed }
+            }
+            (
+                StreamRead::Done {
+                    bytes: stdout,
+                    truncated: stdout_truncated,
+                },
+                StreamRead::Done {
+                    bytes: stderr,
+                    truncated: stderr_truncated,
+                },
+            ) => match child.wait().await {
+                Ok(status) => Collect::Done(Collected {
+                    code: status.code(),
+                    stdout,
+                    stderr,
+                    stdout_truncated,
+                    stderr_truncated,
+                }),
+                Err(_) => Collect::ReadFailed,
+            },
+        }
+    };
+    match timeout {
+        Some(duration) => match tokio::time::timeout(duration, work).await {
+            Ok(collected) => collected,
+            Err(_) => Collect::TimedOut,
+        },
+        None => work.await,
+    }
+}
