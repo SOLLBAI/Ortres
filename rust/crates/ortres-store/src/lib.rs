@@ -9,6 +9,7 @@ pub mod pull_request_snapshot;
 pub mod pull_request_watch;
 pub mod recovery_thread_ids;
 pub mod run_checks;
+pub mod runtime_request_payload;
 pub mod shell_count_rows;
 pub mod shell_latest_run;
 pub mod shell_thread_rows;
