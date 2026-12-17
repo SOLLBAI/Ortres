@@ -11,3 +11,6 @@ pub mod tool_output;
 pub mod claude_descendants;
 pub mod cli_args;
 pub mod codex_launch_args;
+pub mod grok_usage;
+pub mod opencode_usage;
+pub mod usage_record;
