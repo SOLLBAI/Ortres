@@ -40,10 +40,18 @@ export const TeamWorkspaceGetInput = Schema.Struct({
 });
 export type TeamWorkspaceGetInput = typeof TeamWorkspaceGetInput.Type;
 
+/**
+ * The longest team document a save may send, in UTF-16 code units. A busy team's tasks and
+ * requests alone passed the old 2,000,000 (12 members, 393 tasks: 2.4 million), and every save
+ * after that was refused while the team kept working, so a reload brought back a state hours
+ * old. The browser trims settled work to stay under it (fitWorkspaceSaveJson).
+ */
+export const TEAM_WORKSPACE_STATE_MAX_LENGTH = 8_000_000;
+
 export const TeamWorkspaceSaveInput = Schema.Struct({
   projectId: ProjectId,
   /** Serialized AgentsWorkspaceState. Kept opaque to the server. */
-  state: Schema.String.check(Schema.isMaxLength(2_000_000)),
+  state: Schema.String.check(Schema.isMaxLength(TEAM_WORKSPACE_STATE_MAX_LENGTH)),
   /**
    * The revision this writer last read. A save with an older revision is rejected, so two
    * writers cannot silently overwrite each other's tasks, proposals or edges. Omit for the
