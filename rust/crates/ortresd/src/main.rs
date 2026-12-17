@@ -7,6 +7,8 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "service_selection_lock.rs"]
+    pub mod service_selection_lock;
     #[path = "user_manager_oom.rs"]
     pub mod user_manager_oom;
 }
