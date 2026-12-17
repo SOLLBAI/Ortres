@@ -11,7 +11,7 @@ import {
   type TeamEdgeKind,
   type TeamMemberStatus,
 } from "@ortres/shared/teamPlanning";
-import { memberHasWorkOut, sameTeamWork } from "@ortres/shared/teamWork";
+import { memberHasWorkOut, memberHeldAfterFailure, sameTeamWork } from "@ortres/shared/teamWork";
 import {
   delegationManagers,
   layoutWorkflowNodes,
@@ -845,6 +845,54 @@ export function handoffDuplicateRefusal(
     return `Not sent: ${name} is already working on "${workHeadline(entry.task)}". Nothing was handed out. One member per task: wait for ${name}'s reply instead of handing the same work to someone else. Hand out other work, or call team_silent if nothing else needs doing.`;
   }
   return null;
+}
+
+/**
+ * Refuses a team_queue_send/edit whose key a member already took, so the tool never answers "goes
+ * to X next" for work the team chat skips; warns when a send targets a member held after a model
+ * failure. An unknown key passes: it may be queued earlier in the same turn.
+ */
+export function queueKeyCheck(
+  doc: TeamDocument,
+  group: TeamDocumentGroup,
+  key: string,
+  sendTo?: string,
+): { readonly refusal: string | null; readonly warning: string | null } {
+  const sameKey = (left: string) => left.trim().toLowerCase() === key.trim().toLowerCase();
+  const entries = doc.tasks.filter(
+    (task) =>
+      task.queue !== undefined && task.queue.groupId === group.id && sameKey(task.queue.key),
+  );
+  const waiting = entries.some((task) => task.status === "queued");
+  if (!waiting && entries.length > 0) {
+    const taken = entries.at(-1)!;
+    const taker = doc.agents.find((agent) => agent.id === taken.agentId)?.name;
+    return {
+      refusal: `Not changed: "${key}" already left the queue${taker === undefined ? "" : `: ${taker} took it`} and its task is ${taken.status}. Nothing was sent or edited. Read that member's reply instead of sending the work again; to give the same work to another member, queue it under a new key with team_queue_add.`,
+      warning: null,
+    };
+  }
+  if (sendTo === undefined) return { refusal: null, warning: null };
+  const target = doc.agents.find(
+    (agent) => agent.groupId === group.id && handoffName(agent.name) === handoffName(sendTo),
+  );
+  if (
+    target === undefined ||
+    !memberHeldAfterFailure(
+      {
+        groupRequests: Array.isArray(doc.groupRequests)
+          ? (doc.groupRequests as ReadonlyArray<Record<string, unknown>>)
+          : [],
+      },
+      target,
+    )
+  ) {
+    return { refusal: null, warning: null };
+  }
+  return {
+    refusal: null,
+    warning: `${target.name}'s last run failed on the model it still runs, so the queue gives it nothing until the user changes its model, and "${key}" waits until then. If the user says the problem is fixed without a model change, use team_handoff instead.`,
+  };
 }
 
 /**

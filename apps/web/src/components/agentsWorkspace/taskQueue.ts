@@ -5,7 +5,7 @@
  * than a slow one, instead of the team waiting on the slowest.
  */
 
-import { isCancelOnlyTask, sameTeamWork } from "@ortres/shared/teamWork";
+import { isCancelOnlyTask, memberHeldAfterFailure, sameTeamWork } from "@ortres/shared/teamWork";
 import { msg } from "gt-react";
 
 import type { SessionTurnView } from "./groupChat";
@@ -497,8 +497,9 @@ export function queuedTasks(
 
 /**
  * Which free member takes which waiting task now. A member is free when it is not the manager,
- * is not paused by the user, and has no request running. Each takes the first task it may: one
- * named for it or for anyone, never one that excludes it.
+ * is not paused by the user, has no request running, and did not just fail on the model it still
+ * runs (memberHeldAfterFailure). Each takes the first task it may: one named for it or for anyone,
+ * never one that excludes it.
  */
 export function queueDispatch(
   state: Pick<AgentsWorkspaceState, "agents" | "tasks" | "groupRequests">,
@@ -519,7 +520,8 @@ export function queueDispatch(
       agent.groupId === input.groupId &&
       agent.id !== input.managerId &&
       agent.pausedByUser !== true &&
-      !busy.has(agent.id),
+      !busy.has(agent.id) &&
+      !memberHeldAfterFailure(state, agent),
   );
   const taken = new Set<string>();
   const out: Array<{ agent: WorkspaceAgent; task: WorkspaceTask }> = [];
@@ -569,9 +571,13 @@ export function takeQueuedTask(
   tasks: ReadonlyArray<WorkspaceTask>,
   taskId: string,
   agentId: string,
+  /** When the member takes it. The task's start time was when it was queued, hours earlier. */
+  at: string,
 ): ReadonlyArray<WorkspaceTask> {
   return tasks.map((task) =>
-    task.id === taskId && isWaitingInQueue(task) ? { ...task, agentId, status: "running" } : task,
+    task.id === taskId && isWaitingInQueue(task)
+      ? { ...task, agentId, status: "running", startedAt: at }
+      : task,
   );
 }
 
