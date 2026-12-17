@@ -17,6 +17,7 @@ mod git_pull;
 mod git_pull_run;
 mod git_ref_run;
 mod git_switch_ref;
+mod git_switch_ref_run;
 mod git_worktree_add;
 mod git_worktree_remove;
 mod ignore_patterns;
