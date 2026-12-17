@@ -30,6 +30,7 @@ mod list_entries;
 mod list_folders;
 mod list_refs;
 mod marketplace;
+mod mcp_tools;
 mod methods;
 mod net;
 mod node_calls;
