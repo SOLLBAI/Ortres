@@ -1,6 +1,7 @@
 pub mod attachment_segment;
 pub mod payload_scalars;
 pub mod projection_payloads;
+pub mod pull_request_links;
 pub mod pull_request_snapshot;
 pub mod pull_request_watch;
 pub mod recovery_thread_ids;
