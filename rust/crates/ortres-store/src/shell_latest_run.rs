@@ -169,8 +169,9 @@ fn iso_column(value: &Option<String>) -> Option<Option<String>> {
 fn failure_from_item(
     item: Option<&crate::shell_turn_item::ShellTurnItem>,
 ) -> Option<&ProviderFailure> {
-    item.map(|item| match &item.detail {
-        ShellTurnItemDetail::Error { failure } => failure,
+    item.and_then(|item| match &item.detail {
+        ShellTurnItemDetail::Error { failure } => Some(failure),
+        _ => None,
     })
 }
 
