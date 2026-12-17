@@ -17,6 +17,7 @@ pub mod claude_message_text;
 pub mod claude_model_catalog;
 pub mod claude_plan_steps;
 pub mod claude_requests;
+pub mod claude_result;
 pub mod claude_subagent_text;
 pub mod claude_tool_input;
 pub mod claude_tool_result;
