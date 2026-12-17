@@ -612,4 +612,119 @@ mod tests {
         with_failed.push(failed);
         assert_eq!(defer_work_history_rows(&with_failed).len(), 152);
     }
+
+    #[test]
+    fn encodes_and_decodes_thread_history_cursor_round_trip() {
+        let decoded = decode_thread_history_cursor(&encode_thread_history_cursor(
+            7, "thread-1", "item-9", 42, true,
+        ))
+        .expect("decode cursor");
+        assert_eq!(
+            decoded,
+            ThreadHistoryCursorPayload {
+                v: 1,
+                seq: 7,
+                st: "thread-1".to_string(),
+                si: "item-9".to_string(),
+                p: 42,
+                inclusive: Some(true),
+            }
+        );
+        let decoded = decode_thread_history_cursor(&encode_thread_history_cursor(
+            7, "thread-1", "item-9", 42, false,
+        ))
+        .expect("decode cursor");
+        assert_eq!(decoded.inclusive, None);
+    }
+
+    #[test]
+    fn encodes_and_decodes_cursor_payload_round_trip() {
+        for inclusive in [None, Some(false), Some(true)] {
+            let payload = ThreadHistoryCursorPayload {
+                v: 1,
+                seq: 2,
+                st: "thread-1".to_string(),
+                si: "item-1".to_string(),
+                p: 3,
+                inclusive,
+            };
+            let encoded = encode_cursor_payload(&payload);
+            assert_eq!(
+                decode_thread_history_cursor(&encoded).expect("decode payload"),
+                payload
+            );
+        }
+    }
+
+    #[test]
+    fn enforces_the_cursor_maximum_length() {
+        let mut payload = ThreadHistoryCursorPayload {
+            v: 1,
+            seq: 3,
+            st: String::new(),
+            si: "s".to_string(),
+            p: 2,
+            inclusive: None,
+        };
+        let base_length = serde_json::to_string(&payload).expect("serialize").len();
+        payload.st = "a".repeat(3_072 - base_length);
+        assert_eq!(
+            serde_json::to_string(&payload).expect("serialize").len(),
+            3_072
+        );
+        let encoded = encode_cursor_payload(&payload);
+        assert_eq!(encoded.len(), THREAD_HISTORY_CURSOR_MAX_LENGTH);
+        assert_eq!(
+            decode_thread_history_cursor(&encoded).expect("decode max cursor"),
+            payload
+        );
+
+        let mut too_long = payload;
+        too_long.st.push('a');
+        let encoded = encode_cursor_payload(&too_long);
+        assert!(encoded.len() > THREAD_HISTORY_CURSOR_MAX_LENGTH);
+        assert_eq!(
+            decode_thread_history_cursor(&encoded),
+            Err(InvalidThreadHistoryCursorError)
+        );
+        assert_eq!(
+            decode_thread_history_cursor(&"A".repeat(THREAD_HISTORY_CURSOR_MAX_LENGTH + 1)),
+            Err(InvalidThreadHistoryCursorError)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_cursors() {
+        assert_eq!(
+            decode_thread_history_cursor(""),
+            Err(InvalidThreadHistoryCursorError)
+        );
+        assert_eq!(
+            decode_thread_history_cursor("!!!!"),
+            Err(InvalidThreadHistoryCursorError)
+        );
+        assert_eq!(
+            decode_thread_history_cursor(&base64url_encode(b"{not json")),
+            Err(InvalidThreadHistoryCursorError)
+        );
+
+        for value in [
+            json!({"v": 1, "seq": 0, "st": "t", "si": "s"}),
+            json!({"v": 1, "seq": 0, "st": "", "si": "s", "p": 0}),
+            json!({"v": 1, "seq": 0, "st": "t", "si": "", "p": 0}),
+            json!({"v": 2, "seq": 0, "st": "t", "si": "s", "p": 0}),
+            json!({"v": 1, "seq": -1, "st": "t", "si": "s", "p": 0}),
+            json!({"v": 1, "seq": 0, "st": "t", "si": "s", "p": -1}),
+            json!({"v": 1, "seq": 0, "st": "t", "si": "s", "p": 0, "inclusive": "yes"}),
+            json!([]),
+        ] {
+            let encoded =
+                base64url_encode(serde_json::to_string(&value).expect("serialize").as_bytes());
+            assert_eq!(
+                decode_thread_history_cursor(&encoded),
+                Err(InvalidThreadHistoryCursorError),
+                "{value}"
+            );
+        }
+    }
 }
