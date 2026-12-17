@@ -48,6 +48,7 @@ mod task_folder;
 mod team_workspace;
 mod terminal_process;
 mod terminal_sanitize;
+mod terminal_wire;
 mod thread_titles;
 mod turn_item;
 mod vcs_branch;
