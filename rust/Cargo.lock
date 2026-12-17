@@ -1582,6 +1582,8 @@ dependencies = [
 name = "ortres-shared"
 version = "0.1.0"
 dependencies = [
+ "icu_collator",
+ "icu_locale_core",
  "pretty_assertions",
  "serde_json",
 ]
