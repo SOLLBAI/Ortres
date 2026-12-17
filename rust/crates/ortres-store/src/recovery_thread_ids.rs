@@ -6,16 +6,21 @@ pub enum RecoveryKind {
     UnreadSteers,
     DelegatedCompletions,
     SubagentResults,
+    RestartContinuations,
+    Runtime,
 }
 
 impl RecoveryKind {
-    /// The TS name: `queued-runs`, `unread-steers`, `delegated-completions`, `subagent-results`.
+    /// The TS name: `queued-runs`, `unread-steers`, `delegated-completions`, `subagent-results`,
+    /// `restart-continuations`, `runtime`.
     pub fn as_str(self) -> &'static str {
         match self {
             RecoveryKind::QueuedRuns => "queued-runs",
             RecoveryKind::UnreadSteers => "unread-steers",
             RecoveryKind::DelegatedCompletions => "delegated-completions",
             RecoveryKind::SubagentResults => "subagent-results",
+            RecoveryKind::RestartContinuations => "restart-continuations",
+            RecoveryKind::Runtime => "runtime",
         }
     }
 }
@@ -74,6 +79,130 @@ WHERE CASE WHEN json_valid(child.payload_json) THEN
       AND type = 'subagent_result'
   )))"#;
 
+pub const RESTART_CONTINUATIONS_CANDIDATES: &str = r#"-- restart-continuations
+SELECT thread_id FROM (
+  SELECT bindings.thread_id
+  FROM orchestration_v2_projection_provider_sessions AS sessions
+  JOIN orchestration_v2_projection_provider_session_bindings AS bindings
+    ON bindings.provider_session_id = sessions.provider_session_id
+  WHERE sessions.status NOT IN ('stopped', 'error')
+  UNION
+  SELECT thread_id FROM orchestration_v2_projection_provider_sessions AS sessions
+  WHERE status NOT IN ('stopped', 'error') AND thread_id IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS bindings
+      WHERE bindings.provider_session_id = sessions.provider_session_id
+    )
+)
+-- A live session alone continues nothing: restartContinuationRun
+-- also needs an active provider thread or open background work.
+WHERE thread_id IN (
+  SELECT thread_id FROM orchestration_v2_projection_provider_threads
+  WHERE status = 'active'
+    OR CASE WHEN json_valid(payload_json)
+      THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+      ELSE 0 END
+  UNION
+  SELECT thread_id FROM orchestration_v2_projection_turn_items
+  WHERE type IN ('command_execution', 'dynamic_tool', 'subagent')
+    AND status IN ('pending', 'running', 'waiting')
+)
+UNION
+SELECT thread_id FROM orchestration_v2_projection_runs
+WHERE status = 'starting'
+  AND CASE WHEN json_valid(payload_json)
+    THEN json_extract(payload_json, '$.restartContinuationOfRunId') IS NOT NULL
+    ELSE 0 END"#;
+
+pub const RUNTIME_CANDIDATES: &str = r#"-- runtime
+WITH pending_provider_threads AS MATERIALIZED (
+  SELECT provider_thread_id, thread_id, owner_node_id
+  FROM orchestration_v2_projection_provider_threads
+  WHERE status = 'active'
+    OR CASE WHEN json_valid(payload_json)
+      THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+      ELSE 0 END
+)
+SELECT thread_id FROM orchestration_v2_projection_runs
+WHERE status IN ('preparing', 'starting', 'running', 'waiting')
+UNION
+-- A held queue already went through recovery; rereading it on
+-- every boot costs a projection read per held thread.
+SELECT thread_id FROM orchestration_v2_projection_runs
+WHERE status = 'queued'
+  AND CASE WHEN json_valid(payload_json)
+    THEN json_extract(payload_json, '$.queueHeld') IS NOT 1
+    ELSE 1 END
+UNION
+SELECT thread_id FROM orchestration_v2_projection_runtime_requests
+WHERE status = 'pending'
+UNION
+-- One bound thread stops a session; the other arms select the
+-- bound threads with work, so idle threads on a shared session stay out.
+SELECT (
+  SELECT bindings.thread_id
+  FROM orchestration_v2_projection_provider_session_bindings AS bindings
+  JOIN orchestration_v2_projection_threads AS threads
+    ON threads.thread_id = bindings.thread_id
+  WHERE bindings.provider_session_id = sessions.provider_session_id
+    AND threads.deleted_at IS NULL
+  ORDER BY bindings.thread_id LIMIT 1
+)
+FROM orchestration_v2_projection_provider_sessions AS sessions
+WHERE sessions.status NOT IN ('stopped', 'error')
+  OR (sessions.status = 'error' AND CASE WHEN json_valid(sessions.payload_json)
+    THEN json_array_length(sessions.payload_json, '$.extensionStatuses') > 0
+    ELSE 0 END)
+UNION
+-- A detach drops the binding but keeps the session's status.
+SELECT sessions.thread_id
+FROM orchestration_v2_projection_provider_sessions AS sessions
+WHERE sessions.status NOT IN ('stopped', 'error')
+  AND sessions.thread_id IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_provider_session_bindings AS bindings
+    WHERE bindings.provider_session_id = sessions.provider_session_id
+  )
+UNION
+SELECT thread_id FROM pending_provider_threads
+UNION
+SELECT nodes.thread_id FROM pending_provider_threads
+CROSS JOIN orchestration_v2_projection_nodes AS nodes
+  ON nodes.node_id = pending_provider_threads.owner_node_id
+UNION
+SELECT subagents.thread_id FROM pending_provider_threads
+CROSS JOIN orchestration_v2_projection_subagents AS subagents
+  ON subagents.provider_thread_id = pending_provider_threads.provider_thread_id
+-- A delegated task's provider thread belongs to its child thread.
+WHERE subagents.origin = 'provider_native'
+UNION
+SELECT subagents.child_thread_id FROM orchestration_v2_projection_subagents AS subagents
+WHERE subagents.child_thread_id IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_nodes AS node
+      INDEXED BY orchestration_v2_projection_nodes_live_idx
+    WHERE node.thread_id = subagents.child_thread_id
+      AND node.status IN ('pending', 'starting', 'running', 'waiting')
+      AND node.run_id IS NULL
+      AND node.kind = 'root_turn'
+  )
+UNION
+-- No native subagent outlives the provider process that ran it.
+SELECT thread_id FROM orchestration_v2_projection_subagents
+WHERE origin = 'provider_native'
+  AND status IN ('pending', 'running', 'waiting')
+UNION
+SELECT item.thread_id FROM orchestration_v2_projection_turn_items AS item
+WHERE NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_runs AS run
+    WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
+  )
+  AND type IN ('command_execution', 'dynamic_tool', 'subagent')
+  AND status IN ('pending', 'running', 'waiting')
+UNION
+SELECT thread_id FROM orchestration_v2_effect_outbox
+WHERE status IN ('pending', 'running')"#;
+
 /// `getRecoveryThreadIds`. `None` when SQLite fails.
 pub fn get_recovery_thread_ids(
     connection: &Connection,
@@ -86,6 +215,8 @@ pub fn get_recovery_thread_ids(
         RecoveryKind::UnreadSteers => UNREAD_STEERS_CANDIDATES,
         RecoveryKind::DelegatedCompletions => DELEGATED_COMPLETIONS_CANDIDATES,
         RecoveryKind::SubagentResults => SUBAGENT_RESULTS_CANDIDATES,
+        RecoveryKind::RestartContinuations => RESTART_CONTINUATIONS_CANDIDATES,
+        RecoveryKind::Runtime => RUNTIME_CANDIDATES,
     };
     let mut sql = format!(
         "SELECT thread_id FROM orchestration_v2_projection_threads\nWHERE deleted_at IS NULL\n  AND thread_id IN (\n{candidates}\n)"
@@ -373,6 +504,11 @@ INSERT INTO orchestration_v2_projection_provider_session_bindings (provider_sess
             "delegated-completions"
         );
         assert_eq!(RecoveryKind::SubagentResults.as_str(), "subagent-results");
+        assert_eq!(
+            RecoveryKind::RestartContinuations.as_str(),
+            "restart-continuations"
+        );
+        assert_eq!(RecoveryKind::Runtime.as_str(), "runtime");
     }
 
     #[test]
@@ -433,6 +569,66 @@ INSERT INTO orchestration_v2_projection_provider_session_bindings (provider_sess
             .expect("drop subagents table");
         assert_eq!(
             get_recovery_thread_ids(&connection, RecoveryKind::SubagentResults, None, None),
+            None
+        );
+    }
+
+    #[test]
+    fn restart_continuations_need_live_work_or_a_starting_continuation() {
+        let connection = seeded();
+        assert_eq!(
+            get_recovery_thread_ids(&connection, RecoveryKind::RestartContinuations, None, None),
+            Some(strings(&["ses", "rs", "pa"]))
+        );
+    }
+
+    #[test]
+    fn runtime_lists_every_live_thread() {
+        let connection = seeded();
+        assert_eq!(
+            get_recovery_thread_ids(&connection, RecoveryKind::Runtime, None, None),
+            Some(strings(&[
+                "q2", "q3", "s1", "q1", "ses", "ses2", "rs", "rq", "ob", "it", "nd", "bad", "pa",
+                "po", "nat", "kid",
+            ]))
+        );
+    }
+
+    #[test]
+    fn runtime_honors_include_and_exclude() {
+        let connection = seeded();
+        let exclude = strings(&["p2"]);
+        assert_eq!(
+            get_recovery_thread_ids(&connection, RecoveryKind::Runtime, None, Some(&exclude)),
+            Some(strings(&[
+                "q2", "s1", "q1", "ob", "it", "nd", "bad", "pa", "nat",
+            ]))
+        );
+        assert_eq!(
+            get_recovery_thread_ids(&connection, RecoveryKind::Runtime, Some(&[]), None),
+            Some(Vec::new())
+        );
+        let include = strings(&["p1", "p2"]);
+        let exclude = strings(&["p1"]);
+        assert_eq!(
+            get_recovery_thread_ids(
+                &connection,
+                RecoveryKind::Runtime,
+                Some(&include),
+                Some(&exclude)
+            ),
+            Some(strings(&["q3", "ses", "ses2", "rs", "rq", "po", "kid"]))
+        );
+    }
+
+    #[test]
+    fn runtime_requires_the_live_nodes_index() {
+        let connection = seeded();
+        connection
+            .execute_batch("DROP INDEX orchestration_v2_projection_nodes_live_idx;")
+            .expect("drop live nodes index");
+        assert_eq!(
+            get_recovery_thread_ids(&connection, RecoveryKind::Runtime, None, None),
             None
         );
     }
