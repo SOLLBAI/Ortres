@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::payload_scalars::iso_millis;
+use crate::payload_scalars::{iso_millis, iso_time};
 use crate::runtime_request_payload::{
     decode_shell_runtime_request, pending_runtime_request_summary,
 };
@@ -12,6 +12,10 @@ use crate::shell_turn_item::{
 /// The shell's `pendingRuntimeRequest`: `Some(Value::Null)` when there is none,
 /// `None` when a payload column does not decode (Node fails the whole read then).
 pub fn pending_runtime_request(row: &ShellThreadRow) -> Option<Value> {
+    let latest_user_authored_message_at = match row.latest_user_authored_message_at.as_deref() {
+        None => None,
+        Some(text) => Some(iso_time(&Value::String(text.to_owned()))?),
+    };
     let mut cards: Vec<ShellTurnItem> = Vec::new();
     if let Some(payload) = row.pending_secret_request_payload_json.as_deref() {
         cards.push(decode_shell_turn_item(payload)?);
@@ -19,10 +23,9 @@ pub fn pending_runtime_request(row: &ShellThreadRow) -> Option<Value> {
     if let Some(payload) = row.pending_link_request_payload_json.as_deref() {
         cards.push(decode_shell_turn_item(payload)?);
     }
-    let latest_user_authored_message_at = row.latest_user_authored_message_at.as_deref();
     cards.retain(|card| {
         card.item_type != "link_request"
-            || link_card_still_asks(card, latest_user_authored_message_at)
+            || link_card_still_asks(card, latest_user_authored_message_at.as_deref())
     });
 
     let request = match row.pending_request_payload_json.as_deref() {
@@ -174,6 +177,13 @@ mod tests {
         assert_eq!(
             pending_runtime_request(&row(
                 json!({"pending_request_payload_json":"{\"id\":\"q\"}"})
+            )),
+            None
+        );
+
+        assert_eq!(
+            pending_runtime_request(&row(
+                json!({"latest_user_authored_message_at":"not-a-time"})
             )),
             None
         );
