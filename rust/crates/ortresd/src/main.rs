@@ -4,6 +4,10 @@ mod agent_sessions;
 mod assets;
 #[path = "auth/utils.rs"]
 mod auth_utils;
+mod cloud {
+    #[path = "config.rs"]
+    pub mod config;
+}
 mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;

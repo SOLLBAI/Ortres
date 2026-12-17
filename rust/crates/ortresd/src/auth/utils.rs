@@ -7,8 +7,30 @@ use sha2::{Digest, Sha256};
 
 pub const SESSION_COOKIE_NAME: &str = "t3_session";
 
+fn is_js_trim_char(value: char) -> bool {
+    matches!(
+        value,
+        '\u{0009}' // TAB
+        | '\u{000A}' // LF
+        | '\u{000B}' // VT
+        | '\u{000C}' // FF
+        | '\u{000D}' // CR
+        | '\u{0020}' // SPACE
+        | '\u{00A0}' // NBSP
+        | '\u{1680}'
+        | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}' // BOM
+    )
+}
+
 fn js_trim(value: &str) -> &str {
-    value.trim_matches(|character: char| character.is_whitespace() || character == '\u{feff}')
+    value.trim_matches(is_js_trim_char)
 }
 
 /// The ported `normalizeHostname` from `hostClassification.ts`; `ortresd` does not depend on
@@ -616,5 +638,28 @@ mod tests {
             false,
         );
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn js_trim_does_not_remove_u0085_next_line() {
+        // ECMAScript String.trim() keeps U+0085, while Rust char::is_whitespace() removes it.
+        // Regression: normalize_non_empty_string(Some("\u{85}")) must NOT be None.
+        assert_eq!(
+            normalize_non_empty_string(Some("\u{85}")),
+            Some("\u{85}".to_string())
+        );
+        assert_eq!(
+            normalize_non_empty_string(Some(" \u{85} ")),
+            Some("\u{85}".to_string())
+        );
+        // Ensure normal spaces still trimmed
+        assert_eq!(
+            normalize_non_empty_string(Some("  hello  ")),
+            Some("hello".to_string())
+        );
+        assert_eq!(normalize_non_empty_string(Some("   ")), None);
+        // js_trim directly
+        assert_eq!(js_trim("\u{85}"), "\u{85}");
+        assert_eq!(js_trim(" \u{85} "), "\u{85}");
     }
 }
