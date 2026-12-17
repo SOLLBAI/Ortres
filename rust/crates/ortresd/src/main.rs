@@ -43,6 +43,7 @@ mod project_shells;
 mod proxy;
 mod review_commits;
 mod rpc_scopes;
+mod settings_nested;
 mod settings_plain;
 mod sidecar;
 mod socket;
