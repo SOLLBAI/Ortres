@@ -37,6 +37,7 @@ mod pr_linked_threads;
 mod project_shells;
 mod proxy;
 mod review_commits;
+mod settings_plain;
 mod sidecar;
 mod socket;
 mod task_detail;
