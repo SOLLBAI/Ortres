@@ -12,7 +12,7 @@ fn rank_of_char(ch: char) -> usize {
     if let Some(idx) = RANK.find(lower) {
         idx
     } else {
-        // Non-ASCII or control ranks after every char of the rank string, by code point.
+        // Non-ASCII/control: Node's ICU ordering differs, but provider thread ids are ASCII, so rank after rank string by code point.
         RANK.len() + (ch as usize) + 1
     }
 }
