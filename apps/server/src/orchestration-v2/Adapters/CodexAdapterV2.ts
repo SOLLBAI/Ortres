@@ -1725,22 +1725,20 @@ function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {
     .map(([name]) => name);
 }
 
-function codexThreadRuntimeParams(input: {
-  readonly threadId: ThreadId | null;
-  readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
-  readonly stdioMcpServers?: ReadonlyArray<string>;
-  readonly librarySelection?: LibraryMcpSelection;
-  readonly modelSelection?: { readonly model: string };
-  readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-}): {
-  readonly cwd?: string;
-  readonly model?: string;
-  readonly config: Readonly<Record<string, Schema.Json>>;
-} {
-  const { mcpSession } = input;
-  const libraryDisabledTools = input.librarySelection?.disabledTools ?? {};
-  const libraryServers = Object.fromEntries(
-    (input.librarySelection?.servers ?? []).flatMap((server): Array<[string, Schema.Json]> => {
+/**
+ * Codex gives an MCP server 30 seconds to start. A library server launched with `npx -y` or
+ * `uvx` downloads its package on first use, which on Windows takes longer than that, so the
+ * server failed and every new session waited out the timeout first.
+ */
+const CODEX_LIBRARY_MCP_STARTUP_TIMEOUT_SEC = 120;
+
+/** The user's MCP library servers as Codex `mcp_servers.<name>` overrides. */
+export function codexLibraryMcpServers(
+  librarySelection: LibraryMcpSelection | undefined,
+): Readonly<Record<string, Schema.Json>> {
+  const libraryDisabledTools = librarySelection?.disabledTools ?? {};
+  return Object.fromEntries(
+    (librarySelection?.servers ?? []).flatMap((server): Array<[string, Schema.Json]> => {
       // Codex splits override keys on every dot, and these names belong to T3.
       if (
         server.name.includes(".") ||
@@ -1762,6 +1760,7 @@ function codexThreadRuntimeParams(input: {
             {
               command: server.command,
               args: [...server.args],
+              startup_timeout_sec: CODEX_LIBRARY_MCP_STARTUP_TIMEOUT_SEC,
               ...(server.env === undefined ? {} : { env: { ...server.env } }),
               ...disabledToolsEntry,
             },
@@ -1781,6 +1780,22 @@ function codexThreadRuntimeParams(input: {
       ];
     }),
   );
+}
+
+function codexThreadRuntimeParams(input: {
+  readonly threadId: ThreadId | null;
+  readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
+  readonly stdioMcpServers?: ReadonlyArray<string>;
+  readonly librarySelection?: LibraryMcpSelection;
+  readonly modelSelection?: { readonly model: string };
+  readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+}): {
+  readonly cwd?: string;
+  readonly model?: string;
+  readonly config: Readonly<Record<string, Schema.Json>>;
+} {
+  const { mcpSession } = input;
+  const libraryServers = codexLibraryMcpServers(input.librarySelection);
   const t3Server =
     mcpSession === undefined
       ? undefined

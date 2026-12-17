@@ -157,6 +157,32 @@ describe("CodexAdapterV2 assistant message streaming", () => {
   );
 });
 
+describe("CodexAdapterV2 library MCP servers", () => {
+  it("gives a command-launched library server time to download its package before it starts", () => {
+    const servers = CodexAdapterV2.codexLibraryMcpServers({
+      servers: [
+        {
+          name: "sequential-thinking",
+          transport: "stdio",
+          command: "npx",
+          args: ["-y", "@modelcontextprotocol/server-sequential-thinking@2.2.1"],
+        },
+        { name: "remote", transport: "http", args: [], url: "https://example.test/mcp" },
+      ],
+      disabledTools: {},
+    });
+
+    assert.deepEqual(servers, {
+      "mcp_servers.sequential-thinking": {
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-sequential-thinking@2.2.1"],
+        startup_timeout_sec: 120,
+      },
+      "mcp_servers.remote": { url: "https://example.test/mcp" },
+    });
+  });
+});
+
 describe("CodexAdapterV2 runtime policy", () => {
   it.effect.each([undefined, false, true])(
     "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
@@ -3010,6 +3036,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.deepEqual(config["mcp_servers.memory"], {
         command: "npx",
         args: ["-y", "memory"],
+        startup_timeout_sec: 120,
         disabled_tools: ["create_entities"],
       });
     }).pipe(
