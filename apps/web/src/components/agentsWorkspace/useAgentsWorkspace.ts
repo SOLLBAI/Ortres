@@ -2214,7 +2214,9 @@ export function useAgentsWorkspace(input: {
       });
       if (picks.length === 0) return;
       let tasks = current.tasks;
-      for (const { agent, task } of picks) tasks = takeQueuedTask(tasks, task.id, agent.id);
+      const takenAt = nowIso();
+      for (const { agent, task } of picks)
+        tasks = takeQueuedTask(tasks, task.id, agent.id, takenAt);
       const next = { ...current, tasks };
       stateRef.current = next;
       writeState.current(next);
