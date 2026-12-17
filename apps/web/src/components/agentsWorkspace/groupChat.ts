@@ -3,7 +3,12 @@ import { decodeOptions, msg } from "gt-react";
 import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@ortres/contracts";
 
 import { membersLinkedInWorkflow } from "@ortres/shared/teamPlanning";
-import { memberHasWorkOut, sameTeamWork } from "@ortres/shared/teamWork";
+import {
+  memberHasWorkOut,
+  memberHeldAfterFailure,
+  sameTeamWork,
+  teamMemberModelKey,
+} from "@ortres/shared/teamWork";
 
 import { m } from "~/i18n/messages";
 
@@ -944,7 +949,7 @@ export function teamStatusLines(
       .filter((request) => request.agentId === agentId)
       .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))
       .at(-1);
-  const failed = state.agents
+  const failedMembers = state.agents
     .filter((agent) => agent.groupId === groupId && free.includes(agent.name))
     .flatMap((agent) => {
       const request = lastRequest(agent.id);
@@ -957,8 +962,15 @@ export function teamStatusLines(
       const error = [kind, code === "" ? "" : `code ${code}`, message.join("|")]
         .filter((part) => part !== "")
         .join(", ");
-      return [`@${agent.name} (${error === "" ? "failed, no error recorded" : error})`];
+      return [
+        {
+          line: `@${agent.name} (${error === "" ? "failed, no error recorded" : error})`,
+          held: memberHeldAfterFailure(state, agent),
+        },
+      ];
     });
+  const failed = failedMembers.filter((entry) => !entry.held).map((entry) => entry.line);
+  const held = failedMembers.filter((entry) => entry.held).map((entry) => entry.line);
   const paused = state.agents
     .filter(
       (agent) => agent.groupId === groupId && agent.id !== managerId && agent.pausedByUser === true,
@@ -971,6 +983,9 @@ export function teamStatusLines(
     failed.length === 0
       ? ""
       : `Their last run stopped on an error (they are free again and can take work): ${failed.join("; ")}.`,
+    held.length === 0
+      ? ""
+      : `Their last run failed on the model they still run, so the queue gives them nothing until the user changes their model; leave them in the \`to\` lists, since the queue reaches them again by itself after that change. team_handoff still reaches them now, so use it only if the user says the problem is fixed: ${held.join("; ")}.`,
     paused.length === 0 ? "" : `Paused by the user (do not hand them work): ${paused.join(", ")}.`,
   ].filter((line) => line !== "");
 }
@@ -2391,6 +2406,13 @@ export function settleGroupRequest(
             ...(input.succeeded || input.failure === undefined
               ? {}
               : { lastFailure: failureKey(input.failure) }),
+            // Kept so the queue skips the member until its model changes (memberHeldAfterFailure).
+            ...(input.succeeded ||
+            input.failure === undefined ||
+            stoppedWithoutFailure ||
+            replier === undefined
+              ? {}
+              : { failedOn: teamMemberModelKey(replier) }),
           }
         : candidate,
     ),

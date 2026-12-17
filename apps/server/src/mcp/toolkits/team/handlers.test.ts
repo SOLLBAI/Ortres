@@ -442,4 +442,95 @@ describe("team MCP tools", () => {
       expect(result.message).toContain("go in the queue");
     }),
   );
+
+  const takenByWorker = (): TeamDocument => ({
+    ...doc(),
+    tasks: [
+      {
+        id: "task-1148",
+        agentId: "w",
+        title: "Handle issue #1148",
+        status: "completed",
+        progress: 100,
+        startedAt: at,
+        finishedAt: at,
+        result: "PR opened.",
+        queue: { groupId: "team-1", key: "issue-1148-model-rank" },
+      },
+    ],
+  });
+
+  it.effect(
+    "team_queue_send refuses a key a member already took instead of claiming it goes out",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(takenByWorker());
+        const error = (yield* harness.call("team_queue_send", {
+          key: "issue-1148-model-rank",
+          to: "Other",
+        })) as unknown as { readonly code: string; readonly message: string };
+        expect(error).toMatchObject({ code: "invalid_request" });
+        expect(error.message).toContain('"issue-1148-model-rank" already left the queue');
+        expect(error.message).toContain("Worker took it");
+        expect(error.message).not.toContain("goes to Other next");
+      }),
+  );
+
+  it.effect("team_queue_edit refuses a key a member already took", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(takenByWorker());
+      const error = (yield* harness.call("team_queue_edit", {
+        key: "ISSUE-1148-model-rank",
+        to: ["Other"],
+      })) as unknown as { readonly code: string; readonly message: string };
+      expect(error).toMatchObject({ code: "invalid_request" });
+      expect(error.message).toContain("already left the queue");
+    }),
+  );
+
+  it.effect("team_queue_send still accepts a key queued earlier in the same turn", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const result = yield* harness.call("team_queue_send", { key: "new-work", to: "Other" });
+      expect(result.message).toContain('"new-work" goes to Other next');
+    }),
+  );
+
+  it.effect("team_queue_send warns that a member held after a model failure waits", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        ...doc(),
+        tasks: [
+          {
+            id: "waiting",
+            agentId: "m",
+            title: "Handle issue #1148",
+            status: "queued",
+            progress: 0,
+            startedAt: at,
+            finishedAt: null,
+            result: "",
+            queue: { groupId: "team-1", key: "issue-1148-model-rank" },
+          },
+        ],
+        groupRequests: [
+          {
+            id: "req-1",
+            groupId: "team-1",
+            agentId: "o",
+            status: "failed",
+            createdAt: at,
+            lastFailure: "provider_error||The agent did not accept the model",
+            failedOn: "codex\u0000gpt-5",
+          },
+        ],
+      });
+      const result = yield* harness.call("team_queue_send", {
+        key: "issue-1148-model-rank",
+        to: "Other",
+      });
+      expect(result.message).toContain('"issue-1148-model-rank" goes to Other next');
+      expect(result.message).toContain("Other's last run failed on the model it still runs");
+    }),
+  );
 });
