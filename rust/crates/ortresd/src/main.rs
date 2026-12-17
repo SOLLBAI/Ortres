@@ -12,6 +12,7 @@ mod db;
 mod diff_contents;
 mod file_search;
 mod git;
+mod git_command_error;
 mod git_failure_detail;
 mod git_failure_reason;
 mod git_pull;
