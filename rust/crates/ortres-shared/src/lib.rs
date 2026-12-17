@@ -1,6 +1,7 @@
 //! Pure helpers ported from `packages/shared/src`, one module per TypeScript file.
 pub mod available_memory;
 pub mod changed_file_kind;
+pub mod cli_args;
 pub mod database_migration_log;
 pub mod desktop_app_control;
 pub mod dev_proxy;
