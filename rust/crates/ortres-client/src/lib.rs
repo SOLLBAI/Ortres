@@ -6,6 +6,7 @@ pub mod file_preview;
 pub mod github_emoji_aliases;
 pub mod handoff;
 pub mod inference_activity;
+pub mod issue_list;
 pub mod load_balancing;
 pub mod locale_compare;
 pub mod markdown_images;
