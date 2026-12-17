@@ -25,8 +25,6 @@ import {
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@ortres/shared/paletteSearch";
 import {
   isListedSidebarThreadShell,
-  isListedThreadLineage,
-  TEAM_SESSION_THREAD_TAG,
   type ContextMenuItem,
   type EnvironmentId,
   type OrchestrationV2ThreadShell,
@@ -662,42 +660,6 @@ export function filterSidebarV2VisibleThreads<
       (scopedProjectKeys === null ||
         scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
   );
-}
-
-/**
- * Project keys (`environmentId:projectId`) whose listed threads are all team member sessions:
- * the chat sidebar hides those sessions, so without this the project would have no folder at all
- * even though it is the current project in the breadcrumb.
- */
-export function sidebarTeamOnlyProjectKeys<
-  T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
-    projectId: string;
-    tags?: ReadonlyArray<string> | undefined;
-  },
->(threads: readonly T[], delegatedUnderParent: ReadonlySet<string>): ReadonlySet<string> {
-  const hasVisible = new Set<string>();
-  const hasTeamSession = new Set<string>();
-  for (const thread of threads) {
-    const key = `${thread.environmentId}:${thread.projectId}`;
-    if (isListedSidebarThreadShell(thread)) {
-      if (
-        !isShownUnderParent(
-          { environmentId: thread.environmentId, threadId: thread.id },
-          thread.lineage,
-          delegatedUnderParent,
-        )
-      ) {
-        hasVisible.add(key);
-      }
-    } else if (
-      isListedThreadLineage(thread.lineage) &&
-      thread.archivedAt === null &&
-      (thread.tags?.includes(TEAM_SESSION_THREAD_TAG) ?? false)
-    ) {
-      hasTeamSession.add(key);
-    }
-  }
-  return new Set([...hasTeamSession].filter((key) => !hasVisible.has(key)));
 }
 
 export function buildBulkTitleRegenerationContextMenuItem(input: {

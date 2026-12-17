@@ -211,7 +211,6 @@ import {
   resolveSidebarDropVerb,
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
-  sidebarTeamOnlyProjectKeys,
   searchSidebarThreads,
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
@@ -578,18 +577,6 @@ function useSidebarThreads(input: {
           partition.visibleThreads,
           (environmentId) => olderSettledShelf.environments.get(environmentId)?.older ?? null,
         );
-  // A project whose threads are all team sessions has no visible rows, but it is still the
-  // current project in the breadcrumb: keep its folder and explain where its threads live.
-  const teamOnlyEnvProjectKeys = sidebarTeamOnlyProjectKeys(threads, delegatedUnderParent);
-  const teamOnlyProjectKeys = new Set(
-    (folderGroups ?? [])
-      .filter((group) =>
-        group.memberProjectRefs.some((ref) =>
-          teamOnlyEnvProjectKeys.has(`${ref.environmentId}:${ref.projectId}`),
-        ),
-      )
-      .map((group) => group.projectKey),
-  );
   const projectFolders =
     folderGroups === null || folderOlderSettledCounts === null
       ? null
@@ -599,9 +586,7 @@ function useSidebarThreads(input: {
           // A project whose every thread is older still gets a folder to load them from, unless
           // archived: those keep a folder only for active threads.
           (group) =>
-            keepEmpty(group) ||
-            (!group.archived && folderOlderSettledCounts.has(group.projectKey)) ||
-            teamOnlyProjectKeys.has(group.projectKey),
+            keepEmpty(group) || (!group.archived && folderOlderSettledCounts.has(group.projectKey)),
         ).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
@@ -689,7 +674,6 @@ function useSidebarThreads(input: {
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     projectFolders,
-    teamOnlyProjectKeys,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1458,7 +1442,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     workingShelfExpanded,
     toggleWorkingShelf,
     projectFolders,
-    teamOnlyProjectKeys,
     toggleProjectFolder,
     renderedSettledThreads,
     recentThreads,
@@ -3848,34 +3831,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   sectionByThreadKey.get(threadShellKey(thread)) ?? "active",
                                   sidebarFolderRowId(folder.group.projectKey),
                                 ),
-                              );
-                            }
-                            if (
-                              !folder.collapsed &&
-                              folder.threads.length === 0 &&
-                              teamOnlyProjectKeys.has(folder.group.projectKey)
-                            ) {
-                              items.push(
-                                <li
-                                  key={`project-folder-team-only:${folder.group.projectKey}`}
-                                  className="list-none px-2.5 py-1.5"
-                                >
-                                  <p className="text-xs text-sidebar-muted-foreground">
-                                    {gt(
-                                      "Only team sessions here. They live under the team in Agents.",
-                                    )}
-                                  </p>
-                                  <button
-                                    type="button"
-                                    className="mt-1 cursor-pointer text-xs font-medium text-sidebar-foreground underline-offset-2 hover:underline"
-                                    onClick={() => {
-                                      if (isMobile) setOpenMobile(false);
-                                      void router.navigate({ to: "/agents", search: {} });
-                                    }}
-                                  >
-                                    {gt("Open its team in Agents")}
-                                  </button>
-                                </li>,
                               );
                             }
                             items.push(
