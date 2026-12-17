@@ -25,6 +25,7 @@ pub mod opencode_usage;
 pub mod pi_rpc;
 pub mod provider_options;
 pub mod semver;
+pub mod text_delta_coalescer;
 pub mod tool_output;
 pub mod usage_record;
 pub mod xai_requests;
