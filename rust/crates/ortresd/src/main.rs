@@ -7,6 +7,8 @@ mod auth_utils;
 mod cloud {
     #[path = "config.rs"]
     pub mod config;
+    #[path = "user_manager_oom.rs"]
+    pub mod user_manager_oom;
 }
 mod checkpoint_context;
 mod checkpoint_diff;
@@ -15,6 +17,10 @@ mod claude_model_options;
 mod codex_model_options;
 mod compile_cache;
 mod db;
+mod desktop_update {
+    #[path = "desktop_update_marker.rs"]
+    pub mod desktop_update_marker;
+}
 mod diff_contents;
 mod file_search;
 mod git;
