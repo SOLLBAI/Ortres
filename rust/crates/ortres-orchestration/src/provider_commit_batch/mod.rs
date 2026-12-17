@@ -41,11 +41,52 @@ pub fn encode_queue(value: &Value) -> Result<String, serde_json::Error> {
     serde_json::to_string(value)
 }
 
-pub fn enabled() -> bool {
-    match std::env::var("ORTRES_PROVIDER_COMMIT_BATCHING") {
-        Ok(value) => value.trim().parse::<bool>().unwrap_or(true),
-        Err(_) => true,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidBooleanConfig {
+    pub key: String,
+    pub value: String,
+}
+
+impl std::fmt::Display for InvalidBooleanConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Invalid boolean value for {}: '{}'",
+            self.key, self.value
+        )
     }
+}
+
+impl std::error::Error for InvalidBooleanConfig {}
+
+fn parse_bool_env(value: &str) -> Option<bool> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "y" | "t" | "on" => Some(true),
+        "false" | "0" | "no" | "n" | "f" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_enabled_env(var: Option<&str>) -> Result<bool, InvalidBooleanConfig> {
+    match var {
+        None => Ok(true),
+        Some(value) => match parse_bool_env(value) {
+            Some(b) => Ok(b),
+            None => Err(InvalidBooleanConfig {
+                key: "ORTRES_PROVIDER_COMMIT_BATCHING".to_string(),
+                value: value.to_string(),
+            }),
+        },
+    }
+}
+
+pub fn enabled() -> Result<bool, InvalidBooleanConfig> {
+    let var = std::env::var("ORTRES_PROVIDER_COMMIT_BATCHING").ok();
+    parse_enabled_env(var.as_deref())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -669,8 +710,7 @@ async fn prepare_snapshot(
     }
     let encoded = encode_queue(&event).map_err(|error| Arc::new(error) as BoxError)?;
     let bytes = encoded.len();
-    let (entity_key, thread_id) =
-        snapshot_entity(&event).ok_or_else(interrupt_error)?;
+    let (entity_key, thread_id) = snapshot_entity(&event).ok_or_else(interrupt_error)?;
     let (reply_tx, reply_rx) = oneshot::channel();
     let (settled_tx, _) = watch::channel(false);
     let job = Arc::new(Job {
@@ -2336,5 +2376,65 @@ mod tests {
             .await;
         let error = result.expect_err("expected failure");
         assert!(error.downcast_ref::<InterruptError>().is_some());
+    }
+
+    #[test]
+    fn enabled_returns_true_when_missing_and_parses_valid_and_errors_on_invalid() {
+        // Missing env var -> default true
+        assert_eq!(parse_enabled_env(None).unwrap(), true);
+
+        // Valid true values
+        for valid_true in [
+            "true", "TRUE", "True", "1", "yes", "YES", "y", "Y", "on", "ON", "t", "T",
+        ] {
+            assert_eq!(
+                parse_enabled_env(Some(valid_true)).unwrap(),
+                true,
+                "expected true for '{}'",
+                valid_true
+            );
+        }
+
+        // Valid false values
+        for valid_false in [
+            "false", "FALSE", "False", "0", "no", "NO", "n", "N", "off", "OFF", "f", "F",
+        ] {
+            assert_eq!(
+                parse_enabled_env(Some(valid_false)).unwrap(),
+                false,
+                "expected false for '{}'",
+                valid_false
+            );
+        }
+
+        // Invalid values should error, not silently enable
+        for invalid in ["flase", "tru", "2", "maybe", "", " ", "truee"] {
+            let result = parse_enabled_env(Some(invalid));
+            assert!(
+                result.is_err(),
+                "expected error for invalid '{}', got {:?}",
+                invalid,
+                result
+            );
+            let err = result.unwrap_err();
+            assert!(err.to_string().contains("ORTRES_PROVIDER_COMMIT_BATCHING"));
+            assert!(
+                err.to_string().contains(invalid)
+                    || invalid.trim().is_empty()
+                    || err.to_string().contains("Invalid boolean")
+            );
+        }
+
+        // Also test enabled() when env missing – should be Ok(true) without needing unsafe
+        // (We don't set env var here to avoid unsafe, but parse_enabled_env covers logic)
+    }
+
+    #[test]
+    fn parse_enabled_env_errors_on_invalid_value() {
+        // Invalid values should error, not silently enable – matches TS Config.Boolean orDie behavior
+        // (orDie would die, Rust returns Err per safety rules, no panic outside tests)
+        assert!(parse_enabled_env(Some("flase")).is_err());
+        assert!(parse_enabled_env(Some("")).is_err());
+        assert!(parse_enabled_env(Some(" ")).is_err());
     }
 }
