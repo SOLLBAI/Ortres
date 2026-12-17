@@ -43,11 +43,7 @@ pub fn encode_queue(value: &Value) -> Result<String, serde_json::Error> {
 
 pub fn enabled() -> bool {
     match std::env::var("ORTRES_PROVIDER_COMMIT_BATCHING") {
-        Ok(value) => match value.to_ascii_lowercase().as_str() {
-            "true" | "1" | "yes" | "on" => true,
-            "false" | "0" | "no" | "off" => false,
-            _ => true,
-        },
+        Ok(value) => value.trim().parse::<bool>().unwrap_or(true),
         Err(_) => true,
     }
 }
@@ -124,7 +120,7 @@ struct InterruptError;
 
 impl fmt::Display for InterruptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "interrupted")
+        write!(f, "Effect.interrupt")
     }
 }
 
@@ -674,7 +670,7 @@ async fn prepare_snapshot(
     let encoded = encode_queue(&event).map_err(|error| Arc::new(error) as BoxError)?;
     let bytes = encoded.len();
     let (entity_key, thread_id) =
-        snapshot_entity(&event).ok_or_else(|| boxed_message("invalid snapshot"))?;
+        snapshot_entity(&event).ok_or_else(interrupt_error)?;
     let (reply_tx, reply_rx) = oneshot::channel();
     let (settled_tx, _) = watch::channel(false);
     let job = Arc::new(Job {
