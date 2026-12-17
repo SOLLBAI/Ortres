@@ -2,6 +2,7 @@
 pub mod available_memory;
 pub mod changed_file_kind;
 pub mod desktop_app_control;
+pub mod git_config;
 pub mod git_patch_path;
 pub mod image_dimensions;
 pub mod js_text;
