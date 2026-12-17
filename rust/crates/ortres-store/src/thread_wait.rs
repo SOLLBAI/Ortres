@@ -220,39 +220,34 @@ fn resolve_inner(label: &str) -> Option<String> {
         return None;
     }
 
-    // Step 3: mcp__server__tool
+    // Step 3: mcp__server__tool – byte-safe, search after first Unicode character of server name
     if label.to_ascii_lowercase().starts_with("mcp__") {
-        // Find first __ starting at least one char after "mcp__"
-        // "mcp__" len 5
-        let search_start = 5 + 1; // at least one char after
-        if search_start <= label.len() {
-            // we need to find "__" in label[search_start..]
-            // but need at least one char after that __
-            if let Some(rel_pos) = label[search_start..].find("__") {
-                let abs_pos = search_start + rel_pos;
-                // ensure at least one char after
-                if abs_pos + 2 < label.len() {
-                    // Check nothing after "mcp__" contains line terminator
-                    let after_mcp = &label[5..];
-                    if !contains_line_terminator(after_mcp) {
-                        let server = &label[5..abs_pos];
-                        let tool = &label[abs_pos + 2..];
-                        // server check lowercase in alias
+        // after "mcp__" (5 bytes ASCII, safe boundary)
+        let after_mcp = &label[5..];
+        if !contains_line_terminator(after_mcp) {
+            // Work on chars to avoid slicing inside multibyte sequences
+            let chars: Vec<char> = after_mcp.chars().collect();
+            // Need at least: 1 char server, "__" (2 chars), 1 char tool => total >=4 chars
+            if chars.len() >= 4 {
+                // Find first "__" starting at least one char after start
+                for start in 1..chars.len() - 2 {
+                    if chars[start] == '_' && chars[start + 1] == '_' {
+                        // Ensure at least one char after "__"
+                        if start + 2 >= chars.len() {
+                            break;
+                        }
+                        let server: String = chars[..start].iter().collect();
+                        let tool: String = chars[start + 2..].iter().collect();
                         let alias_set = server_alias_set();
                         if alias_set.contains(&server.to_ascii_lowercase().as_str()) {
-                            return Some(tool.to_owned());
+                            return Some(tool);
                         } else {
                             return None;
                         }
                     }
-                    // else fallthrough to next steps
                 }
             }
         }
-        // If we started with mcp__ but didn't satisfy (no __ or line terminator), should we continue?
-        // Spec says if found and nothing after mcp__ contains line terminator -> return tool or None and stop.
-        // If not found or contains line terminator, we skip this rule and continue.
-        // So if we didn't return above, continue.
     }
 
     // Step 4: Namespace prefixes in order
@@ -656,6 +651,8 @@ mod tests {
                 Some("t3_thread_wait"),
             ),
             (Some("t3_thread_wait\u{2028}"), Some("t3_thread_wait")),
+            // Regression: Unicode server name must not panic, and must not match alias
+            (Some("mcp__é__t3_thread_wait"), None),
         ];
         for (input, expected) in cases {
             let result = resolve_t3_mcp_tool_id(input);
