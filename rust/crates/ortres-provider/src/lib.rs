@@ -6,6 +6,7 @@ pub mod acp_session_config;
 pub mod acp_stderr;
 pub mod acp_terminal;
 pub mod acp_tool_fields;
+pub mod acp_tool_output;
 pub mod adapter_event;
 pub mod antigravity_edit_input;
 pub mod antigravity_questions;
