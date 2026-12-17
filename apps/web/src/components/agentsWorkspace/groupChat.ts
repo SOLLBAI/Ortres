@@ -1356,7 +1356,10 @@ export const ORPHANED_REQUEST_GRACE_MS = 60_000;
  */
 export function isOrphanedRunningRequest(
   view: SessionTurnView,
-  request: Pick<WorkspaceGroupRequest, "status" | "turnMessageId" | "createdAt" | "interrupted">,
+  request: Pick<
+    WorkspaceGroupRequest,
+    "status" | "turnMessageId" | "createdAt" | "dispatchedAt" | "interrupted"
+  >,
   nowMs: number,
   graceMs = ORPHANED_REQUEST_GRACE_MS,
 ): boolean {
@@ -1372,8 +1375,26 @@ export function isOrphanedRunningRequest(
   if (view.runs.some((run) => SESSION_RUN_ACTIVE.has(run.status) || run.status === "queued")) {
     return false;
   }
-  const createdMs = Date.parse(request.createdAt);
-  return Number.isFinite(createdMs) && nowMs - createdMs >= graceMs;
+  const sinceMs = Date.parse(request.dispatchedAt ?? request.createdAt);
+  return Number.isFinite(sinceMs) && nowMs - sinceMs >= graceMs;
+}
+
+/** Records when the turn is actually dispatched to the server, after worktree prep finishes. */
+export function markRequestDispatched(
+  state: AgentsWorkspaceState,
+  requestId: string,
+  at: string,
+): AgentsWorkspaceState {
+  const target = (state.groupRequests ?? []).find(
+    (candidate) => candidate.id === requestId && candidate.status === "running",
+  );
+  if (target === undefined) return state;
+  return {
+    ...state,
+    groupRequests: (state.groupRequests ?? []).map((candidate) =>
+      candidate.id === requestId ? { ...candidate, dispatchedAt: at } : candidate,
+    ),
+  };
 }
 
 /** Retires a zombie running request so `isAgentBusy` unblocks and queued replies can wake it. */
@@ -1398,6 +1419,14 @@ export function retireOrphanedRequest(
       candidate.status === "running" &&
       candidate.interrupted === undefined,
   );
+  const tasks = state.tasks.map((task) => {
+    const retires =
+      target.handoffTaskId !== undefined
+        ? task.id === target.handoffTaskId &&
+          (task.status === "running" || task.status === "queued")
+        : !stillBusy && task.agentId === target.agentId && task.status === "running";
+    return retires ? { ...task, status: "stopped" as const, finishedAt: at } : task;
+  });
   return {
     ...state,
     agents: stillBusy
@@ -1407,8 +1436,83 @@ export function retireOrphanedRequest(
             ? { ...agent, status: "idle" as const }
             : agent,
         ),
+    tasks,
     groupRequests,
     updatedAt: at,
+  };
+}
+
+/** Marks a running or stopped team task as completed and unblocks its member and pending requests. */
+export function completeTeamTask(
+  state: AgentsWorkspaceState,
+  input: { readonly taskId: string; readonly at: string },
+): {
+  readonly state: AgentsWorkspaceState;
+  readonly interruptedThreadIds: ReadonlyArray<string>;
+  readonly releasedRequestIds: ReadonlyArray<string>;
+  readonly groupId: string | null;
+} {
+  const task = state.tasks.find((candidate) => candidate.id === input.taskId);
+  if (task === undefined || task.status === "completed" || task.status === "queued") {
+    return { state, interruptedThreadIds: [], releasedRequestIds: [], groupId: null };
+  }
+  const updatedTasks = state.tasks.map((candidate) =>
+    candidate.id === task.id
+      ? {
+          ...candidate,
+          status: "completed" as const,
+          progress: 100,
+          finishedAt: candidate.finishedAt ?? input.at,
+        }
+      : candidate,
+  );
+  const tasks = completeSuperseded(updatedTasks, input.at);
+  const matchingRequests = (state.groupRequests ?? []).filter(
+    (request) => request.status === "running" && request.handoffTaskId === task.id,
+  );
+  const releasedRequestIds = matchingRequests.map((request) => request.id);
+  const interruptedThreadIds = [
+    ...new Set(
+      matchingRequests.flatMap((request) =>
+        request.interrupted === undefined && request.threadId !== undefined
+          ? [request.threadId]
+          : [],
+      ),
+    ),
+  ];
+  const matchingIds = new Set(releasedRequestIds);
+  const groupRequests = (state.groupRequests ?? []).map((request) => {
+    if (!matchingIds.has(request.id)) return request;
+    const { interrupted: _interrupted, ...rest } = request;
+    return { ...rest, status: "done" as const };
+  });
+  const stillBusy = groupRequests.some(
+    (candidate) =>
+      candidate.agentId === task.agentId &&
+      candidate.status === "running" &&
+      candidate.interrupted === undefined,
+  );
+  const groupId =
+    state.agents.find((agent) => agent.id === task.agentId)?.groupId ??
+    matchingRequests[0]?.groupId ??
+    null;
+  return {
+    state: {
+      ...state,
+      agents: stillBusy
+        ? state.agents
+        : state.agents.map((agent) =>
+            agent.id === task.agentId && agent.status === "running"
+              ? { ...agent, status: "idle" as const }
+              : agent,
+          ),
+      tasks,
+      groupRequests,
+      updatedAt: input.at,
+    },
+    interruptedThreadIds,
+    releasedRequestIds,
+    groupId,
   };
 }
 

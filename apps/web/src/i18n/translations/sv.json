@@ -4017,6 +4017,7 @@
   "cc5143151e827852": "För {names}",
   "d895a592a35d7ac9": "Efter {keys}",
   "55fcf9c7f4de5cd3": "Skicka denna uppgift till {name}",
+  "d28e4d6fc1bc82a6": "Markera uppgift som klar",
   "da7d2d5def438189": "Visa mindre",
   "2e3e0f6f5672c43f": "Visa svar",
   "078acd8337a886b1": "Visa arbete hittills",
@@ -4043,6 +4044,7 @@
   "6c61c984988dc823": "Förväntat",
   "55dc3ce4d11070d0": "Projekt att göra",
   "653405e4ed498d9f": "Skicka",
+  "d196bbded33998b4": "Markera klar",
   "c1815f59444a148e": "Jobba hittills",
   "2c5c798252f91fdc": "Lägg till",
   "991ea9d3b062d35f": "För",
@@ -4174,10 +4176,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "på datorn som öppnade den här sidan"
-      ],
+      "c": [" ", "på datorn som öppnade den här sidan"],
       "i": 2,
       "t": "span"
     }
@@ -4189,10 +4188,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· den som kör den får den här åtkomsten"
-      ],
+      "c": [" ", "· den som kör den får den här åtkomsten"],
       "i": 2,
       "t": "span"
     }

@@ -66,6 +66,7 @@ import {
   WORKTREE_RELEASE_RETRY_MS,
 } from "./teamDeletionWorktrees";
 import {
+  completeTeamTask as completeTeamTaskInState,
   dispatchEarlyHandoffs as dispatchEarlyHandoffsToState,
   finalizeGroupRequests,
   freeMemberNames,
@@ -75,6 +76,7 @@ import {
   failUnstartedTask,
   startingRequestIds,
   workingMembers,
+  markRequestDispatched,
   markStopRequested,
   preparedTurn,
   providerChangedForSession,
@@ -1302,11 +1304,18 @@ export function useAgentsWorkspace(input: {
     [],
   );
 
+  /** Requests whose turn delivery (including git worktree setup) is currently in flight. */
+  const deliveringRequestsRef = useRef(new Set<string>());
+  const isDeliveringRequest = useCallback(
+    (requestId: string) => deliveringRequestsRef.current.has(requestId),
+    [],
+  );
+
   /**
    * Starts one turn of a group request in the member's harness session (created on its first
    * turn). Only the session's final answer returns to the group, via settleGroupSessionRequest.
    */
-  const deliverGroupTurn = useCallback(
+  const deliverGroupTurnCore = useCallback(
     async (input: {
       requestId: string;
       agent: WorkspaceAgent;
@@ -1562,6 +1571,11 @@ export function useAgentsWorkspace(input: {
         }
         return;
       }
+      const dispatched = markRequestDispatched(stateRef.current, input.requestId, nowIso());
+      if (dispatched !== stateRef.current) {
+        stateRef.current = dispatched;
+        writeState.current(dispatched);
+      }
       const resolvedMode = resolveExecutionMode(agent, group);
       const result = await startThreadTurnRef.current({
         environmentId: hookInput.environmentId as never,
@@ -1652,6 +1666,16 @@ export function useAgentsWorkspace(input: {
       markWorktreeRemoved,
       startBranchInKeptWorktree,
     ],
+  );
+
+  const deliverGroupTurn = useCallback(
+    (input: Parameters<typeof deliverGroupTurnCore>[0]) => {
+      deliveringRequestsRef.current.add(input.requestId);
+      return deliverGroupTurnCore(input).finally(() => {
+        deliveringRequestsRef.current.delete(input.requestId);
+      });
+    },
+    [deliverGroupTurnCore],
   );
 
   /** Take-over turns for an agent that was busy, per team and agent (see mergeDeferredTurns). */
@@ -2736,6 +2760,27 @@ export function useAgentsWorkspace(input: {
     [dispatchQueue, inboxOptions, releaseGroupRequest, wakeAsker],
   );
 
+  const completeTeamTask = useCallback(
+    (taskId: string) => {
+      const current = stateRef.current;
+      const result = completeTeamTaskInState(current, { taskId, at: nowIso() });
+      if (result.state === current) return;
+      stateRef.current = result.state;
+      writeState.current(result.state);
+      for (const requestId of result.releasedRequestIds) {
+        void releaseGroupRequest(requestId, true);
+      }
+      for (const threadId of result.interruptedThreadIds) {
+        void interruptThreadTurnRef.current({
+          environmentId: hookInput.environmentId as never,
+          input: { threadId: threadId as never },
+        });
+      }
+      if (result.groupId !== null) dispatchQueue(result.groupId);
+    },
+    [dispatchQueue, hookInput.environmentId, releaseGroupRequest],
+  );
+
   /**
    * Sends team_handoff calls whose tool items completed while the caller's turn is still going.
    * The request records their keys, so the turn-end settle only sends what is left.
@@ -3141,6 +3186,8 @@ export function useAgentsWorkspace(input: {
     unsendGroupMessage,
     settleGroupSessionRequest,
     retireOrphanedGroupRequest,
+    isDeliveringRequest,
+    completeTeamTask,
     dispatchEarlyHandoffs,
     startQueuedTurn,
     cancelQueuedTurn,

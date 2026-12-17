@@ -4017,6 +4017,7 @@
   "cc5143151e827852": "Pour {names}",
   "d895a592a35d7ac9": "Après {keys}",
   "55fcf9c7f4de5cd3": "Envoyez cette tâche au {name}",
+  "d28e4d6fc1bc82a6": "Marquer la tâche comme terminée",
   "da7d2d5def438189": "Afficher moins",
   "2e3e0f6f5672c43f": "Afficher la réponse",
   "078acd8337a886b1": "Montrer le travail jusqu'à présent",
@@ -4043,6 +4044,7 @@
   "6c61c984988dc823": "Attendu",
   "55dc3ce4d11070d0": "Projet à faire",
   "653405e4ed498d9f": "Envoyer",
+  "d196bbded33998b4": "Marquer fait",
   "c1815f59444a148e": "Travailler jusqu'à présent",
   "2c5c798252f91fdc": "Ajouter",
   "991ea9d3b062d35f": "Pour",
@@ -4174,10 +4176,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "sur l’ordinateur qui a ouvert cette page"
-      ],
+      "c": [" ", "sur l’ordinateur qui a ouvert cette page"],
       "i": 2,
       "t": "span"
     }
@@ -4189,10 +4188,7 @@
       "v": "v"
     },
     {
-      "c": [
-        " ",
-        "· quiconque l’exécute obtient cet accès"
-      ],
+      "c": [" ", "· quiconque l’exécute obtient cet accès"],
       "i": 2,
       "t": "span"
     }

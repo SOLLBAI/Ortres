@@ -4017,6 +4017,7 @@
   "cc5143151e827852": "For {names}",
   "d895a592a35d7ac9": "After {keys}",
   "55fcf9c7f4de5cd3": "Send this task to {name}",
+  "d28e4d6fc1bc82a6": "Mark task as done",
   "da7d2d5def438189": "Show less",
   "2e3e0f6f5672c43f": "Show answer",
   "078acd8337a886b1": "Show work so far",
@@ -4043,6 +4044,7 @@
   "6c61c984988dc823": "Expected",
   "55dc3ce4d11070d0": "Project to-do",
   "653405e4ed498d9f": "Send",
+  "d196bbded33998b4": "Mark done",
   "c1815f59444a148e": "Work so far",
   "2c5c798252f91fdc": "Add",
   "991ea9d3b062d35f": "For",
@@ -4176,10 +4178,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "on the computer that opened this page"
-      ]
+      "c": [" ", "on the computer that opened this page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -4191,10 +4190,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· whoever runs it gets this access"
-      ]
+      "c": [" ", "· whoever runs it gets this access"]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",

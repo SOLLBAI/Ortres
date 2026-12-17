@@ -7,6 +7,7 @@ mod auth_utils;
 mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
+mod claude_model_options;
 mod db;
 mod diff_contents;
 mod file_search;
