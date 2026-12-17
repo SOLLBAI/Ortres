@@ -2733,3 +2733,588 @@ mod tests {
         }
     }
 }
+
+const POWERSHELL_PROGRAMS: &[&str] = &["powershell", "pwsh"];
+
+const POWERSHELL_VERBS: &[&str] = &[
+    "Add",
+    "Approve",
+    "Assert",
+    "Backup",
+    "Block",
+    "Build",
+    "Checkpoint",
+    "Clear",
+    "Close",
+    "Compare",
+    "Complete",
+    "Compress",
+    "Confirm",
+    "Connect",
+    "Convert",
+    "ConvertFrom",
+    "ConvertTo",
+    "Copy",
+    "Debug",
+    "Deny",
+    "Deploy",
+    "Disable",
+    "Disconnect",
+    "Dismount",
+    "Edit",
+    "Enable",
+    "Enter",
+    "Exit",
+    "Expand",
+    "Export",
+    "Find",
+    "ForEach",
+    "Format",
+    "Get",
+    "Grant",
+    "Group",
+    "Hide",
+    "Import",
+    "Initialize",
+    "Install",
+    "Invoke",
+    "Join",
+    "Limit",
+    "Lock",
+    "Measure",
+    "Merge",
+    "Mount",
+    "Move",
+    "New",
+    "Open",
+    "Optimize",
+    "Out",
+    "Ping",
+    "Pop",
+    "Protect",
+    "Publish",
+    "Push",
+    "Read",
+    "Receive",
+    "Redo",
+    "Register",
+    "Remove",
+    "Rename",
+    "Repair",
+    "Request",
+    "Reset",
+    "Resize",
+    "Resolve",
+    "Restart",
+    "Restore",
+    "Resume",
+    "Revoke",
+    "Save",
+    "Search",
+    "Select",
+    "Send",
+    "Set",
+    "Show",
+    "Skip",
+    "Sort",
+    "Split",
+    "Start",
+    "Step",
+    "Stop",
+    "Submit",
+    "Suspend",
+    "Switch",
+    "Sync",
+    "Tee",
+    "Test",
+    "Trace",
+    "Unblock",
+    "Undo",
+    "Uninstall",
+    "Unlock",
+    "Unprotect",
+    "Unpublish",
+    "Unregister",
+    "Update",
+    "Use",
+    "Wait",
+    "Watch",
+    "Where",
+    "Write",
+];
+
+fn is_capitalized_word(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_uppercase() => {}
+        _ => return false,
+    }
+    for c in chars {
+        if !c.is_ascii_lowercase() {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn is_power_shell_cmdlet(word: &str) -> bool {
+    let Some(dash) = word.find('-') else {
+        return false;
+    };
+    let left = &word[..dash];
+    let right = &word[dash + 1..];
+    if right.is_empty() {
+        return false;
+    }
+    let mut rc = right.chars();
+    match rc.next() {
+        Some(c) if c.is_ascii_uppercase() => {}
+        _ => return false,
+    }
+    if !right.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    if is_capitalized_word(left) && POWERSHELL_VERBS.contains(&left) {
+        return true;
+    }
+    for i in 1..left.len() {
+        if !left.is_char_boundary(i) {
+            continue;
+        }
+        let (a, b) = left.split_at(i);
+        if is_capitalized_word(a) && is_capitalized_word(b) && POWERSHELL_VERBS.contains(&left) {
+            return true;
+        }
+    }
+    false
+}
+
+fn after_last_slash(text: &str) -> &str {
+    let slash = text.rfind('/').map(|i| i + 1).unwrap_or(0);
+    let back = text.rfind('\\').map(|i| i + 1).unwrap_or(0);
+    &text[slash.max(back)..]
+}
+
+fn strip_exe_ci(name: &str) -> &str {
+    if name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".exe") {
+        &name[..name.len() - 4]
+    } else {
+        name
+    }
+}
+
+fn strip_exe_cs_lowered(lower: &str) -> &str {
+    if let Some(stripped) = lower.strip_suffix(".exe") {
+        stripped
+    } else {
+        lower
+    }
+}
+
+pub fn with_visible_control_characters(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        let code = ch as u32;
+        if (0x0000..=0x0008).contains(&code)
+            || code == 0x000b
+            || code == 0x000c
+            || (0x000e..=0x001f).contains(&code)
+            || code == 0x007f
+        {
+            if code == 0x007f {
+                out.push('\u{2421}');
+            } else {
+                out.push(char::from_u32(0x2400 + code).unwrap_or(ch));
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn windows_shell_script_index(shell: &str, tokens: &[String]) -> Option<usize> {
+    let mut index = 1;
+    while index < tokens.len() {
+        let option = tokens[index].to_lowercase();
+        if shell == "cmd" {
+            if option == "/c" {
+                return Some(index + 1);
+            }
+            if !option.starts_with('/') {
+                return None;
+            }
+            index += 1;
+            continue;
+        }
+        if option == "-command" || option == "-c" {
+            return Some(index + 1);
+        }
+        if POWERSHELL_OPTIONS_WITH_VALUE.contains(&option.as_str()) {
+            index += 2;
+            continue;
+        }
+        if POWERSHELL_FLAGS.contains(&option.as_str()) {
+            index += 1;
+            continue;
+        }
+        return None;
+    }
+    None
+}
+
+fn without_shell_wrapper(command: &str) -> String {
+    let trimmed = js_trim(command);
+    let split = split_first_shell_command(trimmed);
+    if split.remaining_command.is_some() {
+        return trimmed.to_owned();
+    }
+    let Some(tokens) = tokenize_shell_command(trimmed) else {
+        return trimmed.to_owned();
+    };
+    if tokens.is_empty() {
+        return trimmed.to_owned();
+    }
+    let executable = tokens[0].as_str();
+    let base = after_last_slash(executable);
+    if base.is_empty() {
+        return trimmed.to_owned();
+    }
+    let program = strip_exe_ci(base);
+    if program.is_empty() {
+        return trimmed.to_owned();
+    }
+    let script_index = if SHELL_PROGRAMS.contains(&program) {
+        shell_command_argument_index(&tokens, 1)
+    } else if WINDOWS_SHELL_PROGRAMS
+        .iter()
+        .any(|p| p.eq_ignore_ascii_case(executable) || p.eq_ignore_ascii_case(program))
+    {
+        windows_shell_script_index(&program.to_lowercase(), &tokens)
+    } else {
+        None
+    };
+    let Some(idx) = script_index else {
+        return trimmed.to_owned();
+    };
+    if idx != tokens.len() - 1 {
+        return trimmed.to_owned();
+    }
+    let script = tokens[idx].trim();
+    if script.is_empty() {
+        trimmed.to_owned()
+    } else {
+        script.to_owned()
+    }
+}
+
+pub fn command_display_text(command: &str) -> String {
+    with_visible_control_characters(&without_shell_wrapper(command))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandHighlightLanguage {
+    Powershell,
+    Shellscript,
+}
+impl CommandHighlightLanguage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CommandHighlightLanguage::Powershell => "powershell",
+            CommandHighlightLanguage::Shellscript => "shellscript",
+        }
+    }
+}
+
+fn first_token_for_highlight(trimmed: &str) -> String {
+    let mut idx = 0usize;
+    let chars: Vec<char> = trimmed.chars().collect();
+    if !chars.is_empty() && chars[0] == '&' {
+        idx = 1;
+        while idx < chars.len() && is_js_space(chars[idx]) {
+            idx += 1;
+        }
+    }
+    if idx >= chars.len() {
+        return String::new();
+    }
+    if chars[idx] == '"' {
+        let start = idx + 1;
+        let mut j = start;
+        while j < chars.len() && chars[j] != '"' {
+            j += 1;
+        }
+        if j < chars.len() {
+            return chars[start..j].iter().collect();
+        } else {
+            let mut s = String::new();
+            let mut k = idx;
+            while k < chars.len() && !is_js_space(chars[k]) {
+                s.push(chars[k]);
+                k += 1;
+            }
+            return s;
+        }
+    }
+    if chars[idx] == '\'' {
+        let start = idx + 1;
+        let mut j = start;
+        while j < chars.len() && chars[j] != '\'' {
+            j += 1;
+        }
+        if j < chars.len() {
+            return chars[start..j].iter().collect();
+        } else {
+            let mut s = String::new();
+            let mut k = idx;
+            while k < chars.len() && !is_js_space(chars[k]) {
+                s.push(chars[k]);
+                k += 1;
+            }
+            return s;
+        }
+    }
+    let mut s = String::new();
+    let mut k = idx;
+    while k < chars.len() && !is_js_space(chars[k]) {
+        s.push(chars[k]);
+        k += 1;
+    }
+    s
+}
+
+fn is_powershell_script(command: &str) -> bool {
+    let trimmed = js_trim(command);
+    if trimmed.is_empty() {
+        return false;
+    }
+    {
+        let chars: Vec<char> = trimmed.chars().collect();
+        if !chars.is_empty() && chars[0] == '&' {
+            let mut i = 1;
+            while i < chars.len() && is_js_space(chars[i]) {
+                i += 1;
+            }
+            if i < chars.len() && !is_js_space(chars[i]) {
+                return true;
+            }
+        }
+    }
+    let mut rest: Option<String> = Some(trimmed.to_owned());
+    for _ in 0..MAX_COMMAND_SEGMENTS {
+        let Some(r) = rest else { break };
+        let split = split_first_shell_command(&r);
+        let statement = js_trim(&split.first_command);
+        if statement.is_empty() {
+            rest = split.remaining_command;
+            continue;
+        }
+        let lower = statement.to_lowercase().replace('ſ', "s");
+        if lower.starts_with("$env:")
+            || lower.starts_with("$global:")
+            || lower.starts_with("$local:")
+            || lower.starts_with("$script:")
+        {
+            return true;
+        }
+        {
+            let chars: Vec<char> = statement.chars().collect();
+            if !chars.is_empty() && chars[0] == '$' {
+                let mut idx = 1;
+                if idx < chars.len() && (chars[idx].is_ascii_alphabetic() || chars[idx] == '_') {
+                    idx += 1;
+                    while idx < chars.len()
+                        && (chars[idx].is_ascii_alphanumeric() || chars[idx] == '_')
+                    {
+                        idx += 1;
+                    }
+                    let mut space_count = 0;
+                    while idx < chars.len() && is_js_space(chars[idx]) {
+                        space_count += 1;
+                        idx += 1;
+                    }
+                    if space_count >= 1 && idx < chars.len() && chars[idx] == '=' {
+                        return true;
+                    }
+                }
+            }
+        }
+        let first_word = statement
+            .split(|c: char| is_js_space(c))
+            .next()
+            .unwrap_or("")
+            .split(['/', '\\'])
+            .next_back()
+            .unwrap_or("")
+            .to_owned();
+        let first_word = first_word.trim_matches(['"', '\'', '`']);
+        if is_power_shell_cmdlet(first_word) {
+            return true;
+        }
+        rest = split.remaining_command;
+    }
+    false
+}
+
+pub fn command_highlight_language(command: &str) -> CommandHighlightLanguage {
+    let trimmed = js_trim(command);
+    if trimmed.is_empty() {
+        return CommandHighlightLanguage::Shellscript;
+    }
+    let token = first_token_for_highlight(trimmed);
+    let base = after_last_slash(&token);
+    let lower = base.to_lowercase();
+    let no_exe = strip_exe_cs_lowered(&lower);
+    if !no_exe.is_empty() && POWERSHELL_PROGRAMS.contains(&no_exe) {
+        return CommandHighlightLanguage::Powershell;
+    }
+    if is_powershell_script(trimmed) {
+        return CommandHighlightLanguage::Powershell;
+    }
+    let _parts: Vec<&str> = trimmed
+        .split(|c| c == ';' || (c == '&' && trimmed.contains("&&")))
+        .collect();
+    for part in trimmed.split(';') {
+        let t = js_trim(part);
+        if t.is_empty() {
+            continue;
+        }
+        let first = t.split_whitespace().next().unwrap_or("");
+        let b = after_last_slash(first);
+        let l = b.to_lowercase();
+        let ne = strip_exe_cs_lowered(&l);
+        if is_power_shell_cmdlet(ne) || is_power_shell_cmdlet(b) {
+            return CommandHighlightLanguage::Powershell;
+        }
+    }
+    for part in trimmed.split("&&") {
+        let t = js_trim(part);
+        if t.is_empty() {
+            continue;
+        }
+        let first = t.split_whitespace().next().unwrap_or("");
+        let b = after_last_slash(first);
+        if is_power_shell_cmdlet(b) {
+            return CommandHighlightLanguage::Powershell;
+        }
+    }
+    CommandHighlightLanguage::Shellscript
+}
+
+#[cfg(test)]
+mod k42_tests {
+    use super::*;
+
+    #[test]
+    fn display_text_table() {
+        let cases: Vec<(&str, &str)> = vec![
+            (
+                "/bin/zsh -lc 'curl -H \"Authorization: Bearer [REDACTED_SECRET]\" https://example.com'",
+                "curl -H \"Authorization: Bearer [REDACTED_SECRET]\" https://example.com",
+            ),
+            (
+                "/bin/zsh -lc \"python3 -c 'token=[REDACTED_SECRET]\"apiToken\\\"]; print(token)'\"",
+                "/bin/zsh -lc \"python3 -c 'token=[REDACTED_SECRET]\"apiToken\\\"]; print(token)'\"",
+            ),
+            (
+                "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -Command \"Get-Date -Format 'yyyy-MM-dd HH:mm:ss'\"",
+                "Get-Date -Format 'yyyy-MM-dd HH:mm:ss'",
+            ),
+            (
+                "\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\" -NoLogo -NoProfile -Command 'rg -n -F \"new Date()\" .'",
+                "rg -n -F \"new Date()\" .",
+            ),
+            ("cmd.exe /c \"npm test\"", "npm test"),
+            (
+                "printf '\u{001b}[31mred\u{001b}[0m'",
+                "printf '␛[31mred␛[0m'",
+            ),
+            ("zsh -lc 'printf \"\u{001b}[1m\"'", "printf \"␛[1m\""),
+            ("printf 'a\\tb'\r\necho done", "printf 'a\\tb'\r\necho done"),
+            ("bash -lc 'git status' extra", "bash -lc 'git status' extra"),
+            ("bash -lc 'a' && b", "bash -lc 'a' && b"),
+            ("  git status  ", "git status"),
+            ("bash -lc '   '", "bash -lc '   '"),
+            ("Bash.exe -c 'ls'", "Bash.exe -c 'ls'"),
+            ("bash.EXE -c 'ls'", "ls"),
+            ("CMD /C dir", "dir"),
+            ("cmd /q /c dir", "dir"),
+            ("cmd x /c dir", "cmd x /c dir"),
+            ("pwsh -ExecutionPolicy Bypass -c 'ls'", "ls"),
+            ("pwsh -Foo -c 'ls'", "pwsh -Foo -c 'ls'"),
+            ("a\u{0000}b\u{007f}\u{001f}c\td\n", "a␀b␡␟c\td"),
+            ("sh -c", "sh -c"),
+            ("bash 'unterminated", "bash 'unterminated"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(command_display_text(input), expected, "input {:?}", input);
+        }
+    }
+
+    #[test]
+    fn visible_chars() {
+        assert_eq!(with_visible_control_characters("a\u{0000}b"), "a␀b");
+        assert_eq!(with_visible_control_characters("\u{007f}"), "␡");
+        assert_eq!(
+            with_visible_control_characters("x\u{000b}y\u{000c}\u{000e}\u{001f}"),
+            "x␋y␌␎␟"
+        );
+        assert_eq!(
+            with_visible_control_characters("tab\tnl\ncr\r"),
+            "tab\tnl\ncr\r"
+        );
+        assert_eq!(with_visible_control_characters("é😀"), "é😀");
+    }
+
+    #[test]
+    fn highlight() {
+        let ps = vec![
+            "pwsh -c ls",
+            "& 'C:\\pwsh.exe' x",
+            "\"C:\\Windows\\powershell.exe\" -c x",
+            "POWERSHELL.EXE x",
+            "&ls",
+            "& x",
+            "Get-ChildItem .",
+            "Get-Foo x",
+            "ConvertTo-Json x",
+            "$env:CI=1",
+            "$ENV:X=1",
+            "$x = 1",
+            "$_x1   = 2",
+            "ls; Get-Item x",
+            "echo hi && $global:a = 1",
+            "Get-Item",
+            "Write-Host",
+        ];
+        for input in ps {
+            assert_eq!(
+                command_highlight_language(input).as_str(),
+                "powershell",
+                "input {:?}",
+                input
+            );
+        }
+        let sh = vec![
+            "&",
+            "get-childitem .",
+            "Foo-Bar",
+            "GetChild-Item",
+            "$x=1",
+            "git status",
+            "",
+            "Get-item",
+            "Get-",
+            "WRITE-Host",
+            "Gett-Item",
+        ];
+        for input in sh {
+            assert_eq!(
+                command_highlight_language(input).as_str(),
+                "shellscript",
+                "input {:?}",
+                input
+            );
+        }
+    }
+}
