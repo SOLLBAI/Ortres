@@ -97,14 +97,8 @@ pub fn boot_epoch_seconds() -> Option<i64> {
     })
 }
 
-/// For testing: allow overriding the cached boot epoch. Used to simulate uptime read failure.
-#[cfg(test)]
-fn set_boot_epoch_for_test(value: Option<i64>) {
-    let _ = BOOT_EPOCH_SECONDS.set(value);
-}
-
-fn boot_epoch_seconds_for_owner() -> String {
-    match boot_epoch_seconds() {
+fn boot_epoch_marker(boot_epoch: Option<i64>) -> String {
+    match boot_epoch {
         Some(epoch) => epoch.to_string(),
         None => "unknown".to_string(),
     }
@@ -232,7 +226,44 @@ fn process_alive(pid: u32) -> io::Result<bool> {
 
 #[cfg(target_os = "linux")]
 fn process_alive(pid: u32) -> io::Result<bool> {
-    Ok(Path::new(&format!("/proc/{pid}")).exists())
+    process_alive_in_proc(Path::new("/proc"), pid)
+}
+
+fn proc_has_process_info(proc_root: &Path) -> bool {
+    // Real /proc has at least /proc/self or /proc/1 or numeric entries.
+    if fs::metadata(proc_root.join("self")).is_ok() {
+        return true;
+    }
+    if fs::metadata(proc_root.join("1")).is_ok() {
+        return true;
+    }
+    if let Ok(entries) = fs::read_dir(proc_root) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str()
+                && !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_digit())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn process_alive_in_proc(proc_root: &Path, pid: u32) -> io::Result<bool> {
+    if fs::metadata(proc_root).is_err() {
+        return Ok(true);
+    }
+    if !proc_has_process_info(proc_root) {
+        // /proc exists but is empty/not mounted – treat as unavailable, keep lock safe.
+        return Ok(true);
+    }
+    match fs::metadata(proc_root.join(pid.to_string())) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(_) => Ok(true),
+    }
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -262,11 +293,31 @@ impl Drop for CandidateCleanup {
     }
 }
 
+type RetryWaiter<'a> = &'a (dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync);
+type BootEpochSource<'a> = &'a (dyn Fn() -> Option<i64> + Send + Sync);
+type ProcessAliveCheck<'a> = &'a (dyn Fn(u32) -> io::Result<bool> + Send + Sync);
+
 /// Serialize durable selection and unit writes, never manager stop/start commands.
 #[allow(clippy::type_complexity)]
 pub async fn acquire_service_selection_lock(
     selection_path: &Path,
-    wait_for_retry: Option<&(dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync)>,
+    wait_for_retry: Option<RetryWaiter<'_>>,
+) -> io::Result<Box<dyn FnOnce() -> io::Result<()> + Send>> {
+    acquire_service_selection_lock_with(
+        selection_path,
+        wait_for_retry,
+        &boot_epoch_seconds,
+        &process_alive,
+    )
+    .await
+}
+
+#[allow(clippy::type_complexity)]
+async fn acquire_service_selection_lock_with(
+    selection_path: &Path,
+    wait_for_retry: Option<RetryWaiter<'_>>,
+    boot_epoch: BootEpochSource<'_>,
+    process_is_alive: ProcessAliveCheck<'_>,
 ) -> io::Result<Box<dyn FnOnce() -> io::Result<()> + Send>> {
     let directory = parent_directory(selection_path);
     create_private_directory_all(directory)?;
@@ -274,7 +325,7 @@ pub async fn acquire_service_selection_lock(
     let owner = format!(
         "{}.{}.{}",
         std::process::id(),
-        boot_epoch_seconds_for_owner(),
+        boot_epoch_marker(boot_epoch()),
         uuid::Uuid::new_v4()
     );
     let candidate = append_suffix(&lock, &format!(".{owner}"));
@@ -330,7 +381,7 @@ pub async fn acquire_service_selection_lock(
                 .and_then(parse_js_number)
                 .and_then(js_safe_integer);
             // When boot time unknown (current or owner), keep lock safe – do not treat as from earlier boot.
-            let from_earlier_boot = match (owner_boot, boot_epoch_seconds()) {
+            let from_earlier_boot = match (owner_boot, boot_epoch()) {
                 (Some(owner_boot), Some(current_boot)) => {
                     (i128::from(owner_boot) - i128::from(current_boot)).abs() > 60
                 }
@@ -339,7 +390,7 @@ pub async fn acquire_service_selection_lock(
             let mut dead = from_earlier_boot;
             if !dead {
                 dead = match u32::try_from(pid) {
-                    Ok(pid) => !process_alive(pid)?,
+                    Ok(pid) => !process_is_alive(pid)?,
                     Err(_) => true,
                 };
             }
@@ -449,123 +500,117 @@ mod tests {
         assert!(!lock.exists());
     }
 
-    #[tokio::test]
-    async fn keeps_lock_safe_when_boot_time_unknown() {
-        // Simulate two live processes started >60s apart, both unable to read uptime.
-        // Previously, boot_epoch_seconds used 0 fallback, treating now as boot time,
-        // causing B to think A's lock from earlier boot and delete it, both entering critical section.
-        // Fixed: when boot unknown, from_earlier_boot = false, so lock not deleted.
+    #[test]
+    fn proc_process_alive_treats_unavailable_proc_as_alive_and_missing_pid_as_dead() {
         let root = tempfile::tempdir().expect("temp dir");
-        let selection_path = root.path().join("service-state.json");
-        let lock = append_suffix(&selection_path, ".selection-lock");
-
-        // Create a lock with boot = now - 70s, simulating process A started 70s ago with known boot,
-        // but current process has unknown boot (None).
-        // For this test, we force current boot to None by not setting OnceLock (it will be None on this platform if /proc/uptime missing,
-        // but we have it. Instead we test the logic directly: owner_boot Some(old), current None => from_earlier_boot false.
-
-        // Manually create owner with old boot
-        let old_boot = boot_epoch_seconds().unwrap_or(0) - 70;
-        let old_owner = format!(
-            "{}.{}.{}",
-            std::process::id(),
-            old_boot,
-            uuid::Uuid::new_v4()
+        let missing_proc = root.path().join("proc-not-mounted");
+        assert_eq!(
+            process_alive_in_proc(&missing_proc, 42).expect("missing proc"),
+            true
         );
-        fs::create_dir_all(&lock).expect("lock dir");
-        fs::write(lock.join(&old_owner), "").expect("old owner");
-
-        // Acquire with current boot = None simulation: we cannot easily override OnceLock, but we can test
-        // that when current boot is None, from_earlier_boot is false.
-        // Instead, we test the helper logic directly and then ensure acquire does NOT delete live lock when boot unknown.
-
-        // The acquire should see owner is live (same pid) and from_earlier_boot false (if we set current boot None),
-        // so it should wait, not delete. For this test, we set up a lock with same pid but old boot,
-        // and we force current boot to None by using a separate function that would return None.
-
-        // To avoid OnceLock caching, we test the core condition: if current boot None, from_earlier_boot false.
-        let owner_boot = Some(old_boot);
-        let current_boot: Option<i64> = None;
-        let from_earlier_boot = match (owner_boot, current_boot) {
-            (Some(ob), Some(cb)) => (i128::from(ob) - i128::from(cb)).abs() > 60,
-            _ => false,
-        };
-        assert!(
-            !from_earlier_boot,
-            "when current boot unknown, should keep lock safe"
+        let proc_root = root.path().join("proc");
+        fs::create_dir(&proc_root).expect("proc dir");
+        // Empty dir (not mounted) should be treated as unavailable -> alive, not dead
+        assert_eq!(
+            process_alive_in_proc(&proc_root, 42).expect("empty proc should be alive"),
+            true
         );
-
-        // Also test that when owner boot is unknown (non-numeric), from_earlier_boot false
-        let owner_boot: Option<i64> = None;
-        let current_boot = Some(1_700_000_000);
-        let from_earlier_boot = match (owner_boot, current_boot) {
-            (Some(ob), Some(cb)) => (i128::from(ob) - i128::from(cb)).abs() > 60,
-            _ => false,
-        };
-        assert!(
-            !from_earlier_boot,
-            "when owner boot unknown, should keep lock safe"
+        // With a numeric entry present, proc is considered mounted, missing pid -> dead
+        fs::create_dir(proc_root.join("1")).expect("pid 1 dir");
+        assert_eq!(
+            process_alive_in_proc(&proc_root, 42).expect("missing pid with proc info"),
+            false
         );
+        fs::create_dir(proc_root.join("42")).expect("pid dir");
+        assert_eq!(
+            process_alive_in_proc(&proc_root, 42).expect("live pid"),
+            true
+        );
+    }
 
-        // Cleanup
-        let _ = fs::remove_dir_all(&lock);
+    #[test]
+    fn proc_empty_dir_treated_as_unavailable_and_keeps_lock_safe() {
+        // Regression for 3rd finding: /proc exists but not mounted (empty dir).
+        // metadata succeeds, but /proc/<pid> NotFound should not be considered dead.
+        let root = tempfile::tempdir().expect("temp dir");
+        let proc_root = root.path().join("proc");
+        fs::create_dir(&proc_root).expect("empty proc dir");
+        // Empty proc root should be treated as unavailable -> alive
+        assert_eq!(
+            process_alive_in_proc(&proc_root, 12345).expect("empty proc"),
+            true
+        );
+        // Even if pid 99999 does not exist, empty proc should keep lock safe
+        assert_eq!(
+            process_alive_in_proc(&proc_root, 99999).expect("empty proc 99999"),
+            true
+        );
     }
 
     #[tokio::test]
-    async fn does_not_delete_live_lock_when_both_started_apart_with_unknown_uptime() {
-        // Regression for finding: two live processes started >60s apart, both unable to read uptime,
-        // previously both used 0 fallback and treated each other's lock as from previous boot.
-        // Fixed: owner with "unknown" boot and current boot None keeps lock safe.
-
+    async fn keeps_live_lock_when_current_boot_is_unknown_and_proc_is_unavailable() {
         let root = tempfile::tempdir().expect("temp dir");
         let selection_path = root.path().join("service-state.json");
         let lock = append_suffix(&selection_path, ".selection-lock");
-
-        // Process A creates lock with unknown boot marker
-        let owner_a = format!("{}.unknown.{}", std::process::id(), uuid::Uuid::new_v4());
+        let old_owner = format!("99999.1.{}", uuid::Uuid::new_v4());
         fs::create_dir_all(&lock).expect("lock dir");
-        fs::write(lock.join(&owner_a), "").expect("owner A");
+        fs::write(lock.join(&old_owner), "").expect("old owner");
 
-        // Process B (same pid for test) tries to acquire with unknown boot too.
-        // It should NOT consider A's lock from earlier boot, because owner_boot None.
-        // So it should wait, not delete A's lock immediately.
-
-        // We simulate acquire with wait_for_retry that will be called if lock not reclaimed.
-        let retry_called = Arc::new(AtomicBool::new(false));
-        let called = Arc::clone(&retry_called);
-        let selection_path_clone = selection_path.clone();
-        let handle = tokio::spawn(async move {
-            let wait = move || -> Pin<Box<dyn Future<Output = ()> + Send>> {
-                let called = Arc::clone(&called);
-                Box::pin(async move {
-                    called.store(true, Ordering::SeqCst);
-                    // Break after one retry by timing out? We'll let deadline hit eventually,
-                    // but for test we will release A before deadline.
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                })
-            };
-            // This will loop, see owners len 1, pid alive, boot unknown -> not dead, so not delete, then retry
-            acquire_service_selection_lock(&selection_path_clone, Some(&wait)).await
-        });
-
-        // Give it a moment to attempt and call retry
-        tokio::time::sleep(Duration::from_millis(100)).await;
-
-        // A still exists, B has not acquired (retry_called should be true)
+        let wait_called = Arc::new(AtomicBool::new(false));
+        let old_owner_was_kept = Arc::new(AtomicBool::new(false));
+        let called = Arc::clone(&wait_called);
+        let kept = Arc::clone(&old_owner_was_kept);
+        let wait_lock = lock.clone();
+        let wait_owner = old_owner.clone();
+        let wait = move || -> Pin<Box<dyn Future<Output = ()> + Send>> {
+            let called = Arc::clone(&called);
+            let kept = Arc::clone(&kept);
+            let lock = wait_lock.clone();
+            let owner = wait_owner.clone();
+            Box::pin(async move {
+                let first = !called.swap(true, Ordering::SeqCst);
+                if first {
+                    let present = lock.join(&owner).exists();
+                    kept.store(present, Ordering::SeqCst);
+                    if present {
+                        fs::remove_file(lock.join(&owner)).expect("remove old owner");
+                    }
+                    remove_empty_lock(&lock, cfg!(windows)).expect("remove old lock");
+                }
+            })
+        };
+        let missing_proc = root.path().join("proc-not-mounted");
+        let boot_epoch = || -> Option<i64> { None };
+        let process_is_alive = |pid: u32| process_alive_in_proc(&missing_proc, pid);
+        let release = acquire_service_selection_lock_with(
+            &selection_path,
+            Some(&wait),
+            &boot_epoch,
+            &process_is_alive,
+        )
+        .await
+        .expect("lock");
         assert!(
-            retry_called.load(Ordering::SeqCst),
-            "should have retried, not deleted live lock"
+            wait_called.load(Ordering::SeqCst),
+            "lock should have waited"
         );
-
-        // Cleanup: remove A's lock, then B should acquire
-        fs::remove_file(lock.join(&owner_a)).expect("remove A");
-        // Wait for B to acquire (it will after directory empty)
-        let release = tokio::time::timeout(Duration::from_secs(5), handle)
-            .await
-            .expect("timeout")
-            .expect("join")
-            .expect("acquire");
-        release().expect("release B");
+        assert!(
+            old_owner_was_kept.load(Ordering::SeqCst),
+            "unknown boot and unreadable /proc must keep the lock"
+        );
+        let owners: Vec<String> = fs::read_dir(&lock)
+            .expect("read lock")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(owners.len(), 1);
+        assert_ne!(owners[0], old_owner);
+        release().expect("release");
         assert!(!lock.exists());
     }
 }
