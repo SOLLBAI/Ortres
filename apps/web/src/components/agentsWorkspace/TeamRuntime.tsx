@@ -98,6 +98,7 @@ function ProjectTeamRuntime({
         );
       }}
       onClaim={workspace.claimGroupRequest}
+      onOrphaned={workspace.retireOrphanedGroupRequest}
       onEarlyHandoffs={workspace.dispatchEarlyHandoffs}
       onStartQueued={workspace.startQueuedTurn}
       onCancelQueued={workspace.cancelQueuedTurn}
