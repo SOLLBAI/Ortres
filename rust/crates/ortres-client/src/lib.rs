@@ -14,3 +14,4 @@ pub mod project_tracked_folders;
 pub mod thread_sort;
 pub mod pin_order_key;
 pub mod scroll_anchor;
+pub mod thread_tag_filter;
