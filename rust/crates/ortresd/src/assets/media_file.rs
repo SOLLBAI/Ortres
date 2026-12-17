@@ -355,19 +355,57 @@ pub async fn stat_media_file(
         })
 }
 
+#[cfg(unix)]
+fn read_at_offset(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::unix::fs::FileExt;
+    file.read_at(buf, offset)
+}
+
+#[cfg(windows)]
+fn read_at_offset(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    use std::os::windows::fs::FileExt;
+    file.seek_read(buf, offset)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_at_offset(_file: &std::fs::File, _buf: &mut [u8], _offset: u64) -> std::io::Result<usize> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
 pub struct MediaFileStream {
     pub start: u64,
     pub end: u64,
-    reader: tokio::io::Take<tokio::fs::File>,
+    file: std::fs::File,
+    position: u64,
 }
 
 impl tokio::io::AsyncRead for MediaFileStream {
     fn poll_read(
         self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
+        _cx: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.get_mut().reader).poll_read(cx, buf)
+        let this = self.get_mut();
+        if this.position > this.end || buf.remaining() == 0 {
+            return std::task::Poll::Ready(Ok(()));
+        }
+        let remaining = this.end - this.position + 1;
+        let unfilled = buf.initialize_unfilled();
+        let want = unfilled
+            .len()
+            .min(usize::try_from(remaining).unwrap_or(usize::MAX));
+        match read_at_offset(&this.file, &mut unfilled[..want], this.position) {
+            Ok(0) => {
+                this.position = this.end.saturating_add(1);
+                std::task::Poll::Ready(Ok(()))
+            }
+            Ok(read) => {
+                buf.advance(read);
+                this.position += read as u64;
+                std::task::Poll::Ready(Ok(()))
+            }
+            Err(error) => std::task::Poll::Ready(Err(error)),
+        }
     }
 }
 
@@ -376,7 +414,6 @@ pub async fn stream_media_file(
     offset: i128,
     bytes_to_read: i128,
 ) -> Option<MediaFileStream> {
-    use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let start_i64 = offset;
     let end_i128 = offset + bytes_to_read - 1;
     if start_i64 < 0
@@ -393,10 +430,13 @@ pub async fn stream_media_file(
     }
     let start = start as u64;
     let end = end as u64;
-    let mut reader = file.file.try_clone().await.ok()?;
-    reader.seek(std::io::SeekFrom::Start(start)).await.ok()?;
-    let reader = reader.take(end - start + 1);
-    Some(MediaFileStream { start, end, reader })
+    let file = file.file.try_clone().await.ok()?.into_std().await;
+    Some(MediaFileStream {
+        start,
+        end,
+        file,
+        position: start,
+    })
 }
 
 #[cfg(test)]
@@ -510,6 +550,47 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(data, b"23456");
+    }
+
+    #[tokio::test]
+    async fn stream_media_file_interleaved_ranges_do_not_skew() {
+        use std::io::Write;
+        use tokio::io::AsyncReadExt;
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        tmp.write_all(b"abcdefghij").unwrap();
+        tmp.flush().unwrap();
+        let path_str = tmp.path().to_string_lossy().into_owned();
+        let canonical = tokio::fs::canonicalize(&path_str)
+            .await
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let opened = open_media_file(&canonical, None).await.unwrap().unwrap();
+        let mut first = stream_media_file(&opened, 0, 3).await.unwrap();
+        let mut second = stream_media_file(&opened, 4, 4).await.unwrap();
+        let mut first_byte = [0u8; 1];
+        let mut second_pair = [0u8; 2];
+        first.read_exact(&mut first_byte).await.unwrap();
+        assert_eq!(&first_byte, b"a");
+        second.read_exact(&mut second_pair).await.unwrap();
+        assert_eq!(&second_pair, b"ef");
+        first.read_exact(&mut first_byte).await.unwrap();
+        assert_eq!(&first_byte, b"b");
+        second.read_exact(&mut second_pair).await.unwrap();
+        assert_eq!(&second_pair, b"gh");
+        first.read_exact(&mut first_byte).await.unwrap();
+        assert_eq!(&first_byte, b"c");
+        let mut first_rest = Vec::new();
+        first.read_to_end(&mut first_rest).await.unwrap();
+        assert!(first_rest.is_empty());
+        let mut second_rest = Vec::new();
+        second.read_to_end(&mut second_rest).await.unwrap();
+        assert!(second_rest.is_empty());
+        // The validated handle's own header read still works after streaming.
+        let header = read_media_file_header(&canonical, &opened, 4)
+            .await
+            .unwrap();
+        assert_eq!(header, b"abcd");
     }
 
     #[cfg(unix)]
