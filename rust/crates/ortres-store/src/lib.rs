@@ -1,4 +1,5 @@
 pub mod attachment_segment;
+pub mod model_selection;
 pub mod payload_scalars;
 pub mod projection_payloads;
 pub mod recovery_thread_ids;
