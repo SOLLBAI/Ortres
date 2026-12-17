@@ -24,3 +24,4 @@ pub mod acp_terminal;
 pub mod pi_rpc;
 pub mod claude_message_text;
 pub mod claude_background_tasks;
+pub mod xai_requests;
