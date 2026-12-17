@@ -29,6 +29,7 @@ pub mod question_answer;
 pub mod scheduled_task_worktree;
 pub mod scroll_anchor;
 pub mod search_ranking;
+pub mod server_clock;
 pub mod side_thread;
 pub mod terminal_output;
 pub mod terminal_session;
