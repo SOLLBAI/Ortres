@@ -37,6 +37,8 @@ mod project_shells;
 mod proxy;
 mod review_commits;
 mod rpc_scopes;
+mod settings_models;
+mod settings_nested;
 mod settings_plain;
 mod sidecar;
 mod socket;
@@ -243,3 +245,7 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, Filt
         Self(*stream.remote_addr())
     }
 }
+mod active_shell_index;
+mod checkpoint_turn_range;
+mod keybindings_file;
+mod terminal_sequence;
