@@ -7,6 +7,7 @@
 mod active_threads;
 mod agent_sessions;
 mod checkpoint_context;
+mod checkpoint_diff;
 mod db;
 mod diff_contents;
 mod file_search;
