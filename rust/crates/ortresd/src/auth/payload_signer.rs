@@ -79,7 +79,9 @@ pub fn from_secret(secret: &[u8]) -> Option<PayloadSigner<Infallible>> {
     Some(from_key(KeySource::Loaded(secret.to_vec())))
 }
 
-/// A signer keyed by a named server secret, loaded on first use so store failures reach callers.
+/// A signer keyed by a named server secret. The secret store is not ported yet (`ServerSecretStore`,
+/// #1134), so the loader is injected explicitly and only called on first use, so store failures
+/// reach callers.
 pub fn make<E>(
     secret_name: &str,
     get_or_create_random: impl Fn(&str, usize) -> Result<Vec<u8>, E> + Send + Sync + 'static,
@@ -120,11 +122,13 @@ fn timing_safe_equal(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
+    // `black_box` keeps the optimizer from turning this into an early-exit or short comparison.
     let mut difference = 0u8;
     for (a, b) in left.iter().zip(right) {
-        difference |= a ^ b;
+        let byte_difference = std::hint::black_box(a ^ b);
+        difference = std::hint::black_box(difference | byte_difference);
     }
-    difference == 0
+    std::hint::black_box(difference) == 0
 }
 
 fn base64url_char(index: u8) -> char {
@@ -355,5 +359,23 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert!(signer.verify("payload", &signature).unwrap());
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn timing_safe_equal_accepts_valid_and_rejects_invalid_signatures() {
+        let signer = from_secret(b"secret").expect("signer");
+        let signature = signer.sign("payload").unwrap();
+        assert!(signer.verify("payload", &signature).unwrap());
+
+        let expected = hmac_sha256(b"secret", utf8("payload"));
+        let mut altered = expected;
+        altered[0] ^= 1;
+        let altered_signature = base64url_encode(&altered);
+        assert_ne!(altered_signature, signature);
+        assert!(!signer.verify("payload", &altered_signature).unwrap());
+
+        assert!(timing_safe_equal(&expected, &expected));
+        assert!(!timing_safe_equal(&expected, &altered));
+        assert!(!timing_safe_equal(&expected, &expected[..31]));
     }
 }
