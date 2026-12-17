@@ -173,6 +173,111 @@ describe("paused members and excluded members", () => {
   });
 });
 
+describe("taking a queued task", () => {
+  it("starts the task when the member takes it, not when it was queued", () => {
+    const { state } = queue(base(), [add("later")]);
+    const [waiting] = queuedTasks(state.tasks, "team");
+    expect(waiting?.startedAt).toBe(AT);
+    const takenAt = "2026-01-01T15:30:00.000Z";
+    const [taken] = takeQueuedTask(state.tasks, waiting!.id, "fast", takenAt);
+    expect(taken).toMatchObject({ agentId: "fast", status: "running", startedAt: takenAt });
+  });
+});
+
+describe("a member whose model fails", () => {
+  const MODEL_REJECTED = {
+    class: "provider_error",
+    code: null,
+    message: 'The agent did not accept the model "free-model". Choose another model.',
+  };
+  const onModel = (state: AgentsWorkspaceState, agentId: string, model: string) => ({
+    ...state,
+    agents: state.agents.map((agent) =>
+      agent.id === agentId ? { ...agent, providerInstanceId: "kilo", model } : agent,
+    ),
+  });
+  /** Fast takes "first", and its run fails because the provider rejects its model. */
+  function failedOnce() {
+    const queued = queue(onModel(onModel(base(), "fast", "free-model"), "slow", "paid-model"), [
+      add("first", { to: ["Fast"] }),
+      add("second"),
+      add("third"),
+    ]).state;
+    const [first] = queuedTasks(queued.tasks, "team");
+    const taken = { ...queued, tasks: takeQueuedTask(queued.tasks, first!.id, "fast", AT) };
+    const started = startGroupRequest(taken, {
+      groupId: "team",
+      agentId: "fast",
+      text: "do first",
+      requestId: "req-first",
+      at: AT,
+      threadId: "t-fast",
+      handoff: { fromAgentId: "lead", taskId: first!.id },
+      depth: 1,
+    });
+    return settleGroupRequest(started, {
+      requestId: "req-first",
+      succeeded: false,
+      failure: MODEL_REJECTED,
+      status: "failed",
+      text: "",
+      at: AT,
+      newId: ids(),
+    });
+  }
+
+  it("records the model the request failed on", () => {
+    const failed = failedOnce();
+    expect(failed.groupRequests?.find((request) => request.id === "req-first")).toMatchObject({
+      status: "failed",
+      failedOn: "kilo\u0000free-model",
+    });
+  });
+
+  it("gives it no more queued work while it runs the same model", () => {
+    const picks = queueDispatch(failedOnce(), { groupId: "team", managerId: "lead" });
+    expect(picks.map(({ agent }) => agent.id)).toEqual(["slow"]);
+  });
+
+  it("gives it queued work again once its model changes", () => {
+    const fixed = onModel(failedOnce(), "fast", "paid-model");
+    const picks = queueDispatch(fixed, { groupId: "team", managerId: "lead" });
+    expect(picks.map(({ agent }) => agent.id).toSorted()).toEqual(["fast", "slow"]);
+  });
+
+  it("does not hold a member whose run was stopped without a provider error", () => {
+    const queued = queue(onModel(base(), "fast", "free-model"), [
+      add("first", { to: ["Fast"] }),
+    ]).state;
+    const [first] = queuedTasks(queued.tasks, "team");
+    const started = startGroupRequest(
+      { ...queued, tasks: takeQueuedTask(queued.tasks, first!.id, "fast", AT) },
+      {
+        groupId: "team",
+        agentId: "fast",
+        text: "do first",
+        requestId: "req-first",
+        at: AT,
+        threadId: "t-fast",
+        handoff: { fromAgentId: "lead", taskId: first!.id },
+        depth: 1,
+      },
+    );
+    const stopped = settleGroupRequest(started, {
+      requestId: "req-first",
+      succeeded: false,
+      status: "interrupted",
+      text: "",
+      at: AT,
+      newId: ids(),
+    });
+    const again = queue(stopped, [add("second")]).state;
+    expect(
+      queueDispatch(again, { groupId: "team", managerId: "lead" }).map(({ agent }) => agent.id),
+    ).toContain("fast");
+  });
+});
+
 describe("cancel messages and stale leftovers", () => {
   it("refuses to queue a task that only cancels work", () => {
     const result = applyQueueOps(base(), {
@@ -350,7 +455,7 @@ describe("the team's task queue", () => {
       ["slow", "t2"],
     ]);
     let tasks = state.tasks;
-    for (const { agent, task } of picks) tasks = takeQueuedTask(tasks, task.id, agent.id);
+    for (const { agent, task } of picks) tasks = takeQueuedTask(tasks, task.id, agent.id, AT);
     state = { ...state, tasks: [...tasks] };
     const fastRun = work(state, "fast", picks[0]!.task.id, newId);
     state = work(fastRun.started, "slow", picks[1]!.task.id, newId).started;
@@ -438,7 +543,7 @@ describe("the team's task queue", () => {
     const newId = ids();
     let { state } = queue(base(), [add("schema"), add("api", { after: ["schema"] })], newId);
     const schema = queuedTasks(state.tasks, "team")[0]!;
-    state = { ...state, tasks: [...takeQueuedTask(state.tasks, schema.id, "fast")] };
+    state = { ...state, tasks: [...takeQueuedTask(state.tasks, schema.id, "fast", AT)] };
     state = work(state, "fast", schema.id, newId).done("Tables: users, posts.");
     const api = queuedTasks(state.tasks, "team")[0]!;
     expect(queuedTaskText(api, state.tasks)).toBe(
@@ -451,7 +556,7 @@ describe("the team's task queue", () => {
     // Yesterday's build is done.
     let { state } = queue(base(), [add("build")], newId);
     const oldBuild = queuedTasks(state.tasks, "team")[0]!;
-    state = { ...state, tasks: [...takeQueuedTask(state.tasks, oldBuild.id, "fast")] };
+    state = { ...state, tasks: [...takeQueuedTask(state.tasks, oldBuild.id, "fast", AT)] };
     state = work(state, "fast", oldBuild.id, newId).done("old build result");
 
     // Today's build and deploy are queued together; deploy waits for today's build.
@@ -466,7 +571,7 @@ describe("the team's task queue", () => {
     expect(picks.map(({ task }) => task.queue?.key)).toEqual(["build"]);
     state = {
       ...state,
-      tasks: [...takeQueuedTask(state.tasks, picks[0]!.task.id, picks[0]!.agent.id)],
+      tasks: [...takeQueuedTask(state.tasks, picks[0]!.task.id, picks[0]!.agent.id, AT)],
     };
     state = work(state, picks[0]!.agent.id, picks[0]!.task.id, newId).done("today build result");
 
@@ -522,7 +627,7 @@ describe("the team's task queue", () => {
 
     // "a" fails, so "b" can never start: once the reply is in, the manager hears the queue is stuck.
     const a = queuedTasks(planned.tasks, "team")[0]!;
-    const taken = { ...planned, tasks: [...takeQueuedTask(planned.tasks, a.id, "slow")] };
+    const taken = { ...planned, tasks: [...takeQueuedTask(planned.tasks, a.id, "slow", AT)] };
     const started = work(taken, "slow", a.id, newId).started;
     const failed = settleGroupRequest(started, {
       requestId: `req-${a.id}`,
@@ -585,8 +690,8 @@ describe("when replies to queued tasks wake the manager", () => {
       newId,
     );
     const [a, b] = queuedTasks(state.tasks, "team");
-    let tasks = takeQueuedTask(state.tasks, a!.id, "fast");
-    tasks = takeQueuedTask(tasks, b!.id, "slow");
+    let tasks = takeQueuedTask(state.tasks, a!.id, "fast", AT);
+    tasks = takeQueuedTask(tasks, b!.id, "slow", AT);
     state = { ...state, tasks: [...tasks] };
     state = work(work(state, "fast", a!.id, newId).started, "slow", b!.id, newId).started;
     state = settleGroupRequest(state, {
@@ -888,8 +993,8 @@ describe("the manager's final report", () => {
     const newId = ids();
     let { state } = queue(base(), [add("a"), add("b")], newId);
     const [a, b] = queuedTasks(state.tasks, "team");
-    let tasks = takeQueuedTask(state.tasks, a!.id, "fast");
-    tasks = takeQueuedTask(tasks, b!.id, "slow");
+    let tasks = takeQueuedTask(state.tasks, a!.id, "fast", AT);
+    tasks = takeQueuedTask(tasks, b!.id, "slow", AT);
     state = { ...state, tasks: [...tasks] };
     state = work(work(state, "fast", a!.id, newId).started, "slow", b!.id, newId).started;
     for (const [id, text] of [

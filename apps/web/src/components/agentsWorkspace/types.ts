@@ -328,6 +328,11 @@ export interface WorkspaceGroupRequest {
   readonly statusWake?: boolean;
   /** The provider failure that last stopped it (see failureKey), to tell one that repeats. */
   readonly lastFailure?: string;
+  /**
+   * The member's provider instance and model when this request failed on a provider error (see
+   * teamMemberModelKey). The queue skips the member while it still runs that model.
+   */
+  readonly failedOn?: string;
   /** The session was sent /compact for this request: running while it compacts, then done. */
   readonly compaction?: "running" | "done";
   /** The stopped run's work so far, kept while the session compacts. */
