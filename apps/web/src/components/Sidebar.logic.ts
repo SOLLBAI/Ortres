@@ -1453,11 +1453,11 @@ export function resolveThreadStatusPill(input: {
 export function getFallbackThreadIdAfterDelete<
   T extends Pick<
     Thread,
-    "id" | "projectId" | "createdAt" | "updatedAt" | "settledOverride" | "lineage"
+    "id" | "projectId" | "createdAt" | "updatedAt" | "settledOverride" | "lineage" | "archivedAt"
   > &
     ThreadSortInput &
     ThreadSnoozeShell &
-    Pick<Thread, "environmentId">,
+    Pick<Thread, "environmentId"> & { readonly tags?: ReadonlyArray<string> | undefined },
 >(input: {
   threads: readonly T[];
   deletedThreadId: T["id"];
@@ -1480,6 +1480,8 @@ export function getFallbackThreadIdAfterDelete<
           thread.projectId === deletedThread.projectId &&
           thread.id !== deletedThreadId &&
           !deletedThreadIds?.has(thread.id) &&
+          // Only a thread the sidebar lists: a team member's session is not a chat to land on.
+          isListedSidebarThreadShell(thread) &&
           thread.settledOverride !== "settled" &&
           !effectiveSnoozed(thread, { now }) &&
           !isShownUnderParent(

@@ -52,7 +52,14 @@ import {
 import { resolveProjectExpanded } from "../uiStateStore";
 import { threadSearchMatchKey } from "@ortres/client-runtime/state/thread-search";
 import type { OlderSettled } from "@ortres/client-runtime/state/threads";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@ortres/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  TEAM_SESSION_THREAD_TAG,
+  ThreadId,
+} from "@ortres/contracts";
 
 import {
   DEFAULT_INTERACTION_MODE,
@@ -733,6 +740,7 @@ describe("getFallbackThreadIdAfterDelete", () => {
       { snoozedUntil: "2099-01-01T00:00:00.000Z", snoozedAt: "2026-03-09T10:06:00.000Z" },
     ],
     ["delegated", { id: ThreadId.make("thread-delegated") }],
+    ["team member session", { tags: [TEAM_SESSION_THREAD_TAG] }],
     ["settled", { settledOverride: "settled", settledAt: "2026-03-09T10:06:00.000Z" }],
     [
       "side chat",
