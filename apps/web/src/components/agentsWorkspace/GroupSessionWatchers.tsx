@@ -6,6 +6,7 @@ import { useEffect, useRef } from "react";
 import { useThreadRunDetails } from "~/state/entities";
 import {
   handoffCalls,
+  isOrphanedRunningRequest,
   sessionTurnOutcome,
   undispatchedHandoffs,
   undispatchedRefused,
@@ -64,6 +65,7 @@ function GroupSessionWatcher({
   agentName,
   onSettle,
   onClaim,
+  onOrphaned,
   onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
@@ -74,6 +76,7 @@ function GroupSessionWatcher({
   onSettle: Settle;
   /** Takes the server lease; false when another client already owns this request. */
   onClaim: (requestId: string) => Promise<boolean>;
+  onOrphaned?: ((requestId: string) => void) | undefined;
   onEarlyHandoffs: EarlyHandoffs;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
@@ -171,7 +174,23 @@ function GroupSessionWatcher({
       }
       return;
     }
-    if (outcome.kind === "pending") return;
+    if (outcome.kind === "pending") {
+      if (
+        onOrphaned !== undefined &&
+        isOrphanedRunningRequest(runDetails, request, Date.now()) &&
+        !settled.current &&
+        !claiming.current
+      ) {
+        claiming.current = true;
+        void onClaim(request.id).then((claimed) => {
+          claiming.current = false;
+          if (!claimed || settled.current) return;
+          settled.current = true;
+          onOrphaned(request.id);
+        });
+      }
+      return;
+    }
     const dispatched = new Set(request.dispatchedHandoffs ?? []);
     if (outcome.kind === "answered") {
       // Anything already handed out early is left out; only the rest goes with the turn's end.
@@ -212,12 +231,12 @@ function GroupSessionWatcher({
     gateSettle,
     gt,
     onCancelQueued,
+    onClaim,
+    onOrphaned,
     onStartQueued,
     outcome,
-    request.dispatchedHandoffs,
-    request.stopRequested,
-    request.threadId,
-    request.turnMessageId,
+    request,
+    runDetails,
     worktreeBranch,
     worktreePath,
   ]);
@@ -232,6 +251,7 @@ export function GroupSessionWatchers({
   agentNames,
   onSettle,
   onClaim,
+  onOrphaned,
   onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
@@ -242,6 +262,7 @@ export function GroupSessionWatchers({
   onSettle: Settle;
   /** Takes the server lease; false when another client already owns this request. */
   onClaim: (requestId: string) => Promise<boolean>;
+  onOrphaned?: ((requestId: string) => void) | undefined;
   onEarlyHandoffs: EarlyHandoffs;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
@@ -261,6 +282,7 @@ export function GroupSessionWatchers({
         agentName={agentNames.get(request.agentId) ?? "The agent"}
         onSettle={onSettle}
         onClaim={onClaim}
+        onOrphaned={onOrphaned}
         onEarlyHandoffs={onEarlyHandoffs}
         onStartQueued={onStartQueued}
         onCancelQueued={onCancelQueued}

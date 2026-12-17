@@ -1348,6 +1348,70 @@ export type SessionTurnOutcome =
 
 const SESSION_RUN_ACTIVE = new Set(["preparing", "starting", "running", "waiting"]);
 
+export const ORPHANED_REQUEST_GRACE_MS = 60_000;
+
+/**
+ * A running request whose turn never reached the server (or fell out of history) while the
+ * thread is idle. Without retiring it, `isAgentBusy` stays true forever and blocks all wakes.
+ */
+export function isOrphanedRunningRequest(
+  view: SessionTurnView,
+  request: Pick<WorkspaceGroupRequest, "status" | "turnMessageId" | "createdAt" | "interrupted">,
+  nowMs: number,
+  graceMs = ORPHANED_REQUEST_GRACE_MS,
+): boolean {
+  if (
+    request.status !== "running" ||
+    request.interrupted !== undefined ||
+    request.turnMessageId === undefined
+  ) {
+    return false;
+  }
+  if (view.runs.length === 0) return false;
+  if (answeringRun(view, request.turnMessageId) !== undefined) return false;
+  if (view.runs.some((run) => SESSION_RUN_ACTIVE.has(run.status) || run.status === "queued")) {
+    return false;
+  }
+  const createdMs = Date.parse(request.createdAt);
+  return Number.isFinite(createdMs) && nowMs - createdMs >= graceMs;
+}
+
+/** Retires a zombie running request so `isAgentBusy` unblocks and queued replies can wake it. */
+export function retireOrphanedRequest(
+  state: AgentsWorkspaceState,
+  requestId: string,
+  at: string,
+): AgentsWorkspaceState {
+  const target = (state.groupRequests ?? []).find(
+    (candidate) =>
+      candidate.id === requestId &&
+      candidate.status === "running" &&
+      candidate.interrupted === undefined,
+  );
+  if (target === undefined) return state;
+  const groupRequests = (state.groupRequests ?? []).map((candidate) =>
+    candidate.id === requestId ? { ...candidate, status: "stopped" as const } : candidate,
+  );
+  const stillBusy = groupRequests.some(
+    (candidate) =>
+      candidate.agentId === target.agentId &&
+      candidate.status === "running" &&
+      candidate.interrupted === undefined,
+  );
+  return {
+    ...state,
+    agents: stillBusy
+      ? state.agents
+      : state.agents.map((agent) =>
+          agent.id === target.agentId && agent.status === "running"
+            ? { ...agent, status: "idle" as const }
+            : agent,
+        ),
+    groupRequests,
+    updatedAt: at,
+  };
+}
+
 /**
  * The run that answers a message: after a server restart cancels a run, the server goes on with
  * it in a continuation run of its own, which answers the message in its place.
@@ -2412,29 +2476,38 @@ export function settleGroupRequest(
         ...queued.notes.map(note),
       ],
     },
-    groupRequests: (base.groupRequests ?? []).map((candidate) =>
-      candidate.id === request.id
-        ? {
-            ...candidate,
-            status: input.succeeded
-              ? ("done" as const)
-              : stoppedWithoutFailure
-                ? ("stopped" as const)
-                : ("failed" as const),
-            // Kept so the manager's wake can say why a member stopped.
-            ...(input.succeeded || input.failure === undefined
-              ? {}
-              : { lastFailure: failureKey(input.failure) }),
-            // Kept so the queue skips the member until its model changes (memberHeldAfterFailure).
-            ...(input.succeeded ||
-            input.failure === undefined ||
-            stoppedWithoutFailure ||
-            replier === undefined
-              ? {}
-              : { failedOn: teamMemberModelKey(replier) }),
-          }
-        : candidate,
-    ),
+    groupRequests: (base.groupRequests ?? []).map((candidate) => {
+      if (candidate.id === request.id) {
+        return {
+          ...candidate,
+          status: input.succeeded
+            ? ("done" as const)
+            : stoppedWithoutFailure
+              ? ("stopped" as const)
+              : ("failed" as const),
+          // Kept so the manager's wake can say why a member stopped.
+          ...(input.succeeded || input.failure === undefined
+            ? {}
+            : { lastFailure: failureKey(input.failure) }),
+          // Kept so the queue skips the member until its model changes (memberHeldAfterFailure).
+          ...(input.succeeded ||
+          input.failure === undefined ||
+          stoppedWithoutFailure ||
+          replier === undefined
+            ? {}
+            : { failedOn: teamMemberModelKey(replier) }),
+        };
+      }
+      if (
+        candidate.agentId === request.agentId &&
+        candidate.status === "running" &&
+        candidate.interrupted === undefined &&
+        candidate.createdAt <= request.createdAt
+      ) {
+        return { ...candidate, status: "stopped" as const };
+      }
+      return candidate;
+    }),
     updatedAt: input.at,
   };
 }

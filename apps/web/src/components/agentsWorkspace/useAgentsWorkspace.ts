@@ -87,6 +87,7 @@ import {
   mergeDeferredTurns,
   reportBackTurn,
   resumableTask,
+  retireOrphanedRequest,
   stoppedWorkTakenBy,
   takeoverTurnText,
   turnHeading,
@@ -2271,8 +2272,13 @@ export function useAgentsWorkspace(input: {
     const current = stateRef.current;
     const cleared = failStrandedHandoffs(current, { at: nowIso(), newId });
     if (cleared !== current) writeState.current(cleared);
-    for (const group of stateRef.current.groups) dispatchQueue(group.id);
-  }, [dispatchQueue, restoredWorkReady]);
+    for (const group of stateRef.current.groups) {
+      dispatchQueue(group.id);
+      if (group.deputyId == null || isGroupDeleted(group)) continue;
+      const missed = inboxTurn(stateRef.current, group.deputyId, group.id, inboxOptions(group.id));
+      if (missed !== null) wakeAsker(missed);
+    }
+  }, [dispatchQueue, inboxOptions, restoredWorkReady, wakeAsker]);
 
   /**
    * Posts a harness session's answer to its group request. Tasks the deputy hands out in that
@@ -2488,6 +2494,19 @@ export function useAgentsWorkspace(input: {
               newId,
             })
           : { state: current, stop: [], held: [] };
+      const staleRunningIds =
+        existing === undefined
+          ? []
+          : (cancelled.state.groupRequests ?? [])
+              .filter(
+                (candidate) =>
+                  candidate.id !== requestId &&
+                  candidate.agentId === existing.agentId &&
+                  candidate.status === "running" &&
+                  candidate.interrupted === undefined &&
+                  candidate.createdAt <= existing.createdAt,
+              )
+              .map((candidate) => candidate.id);
       const settled = settleGroupRequest(cancelled.state, {
         requestId,
         succeeded: outcome.succeeded,
@@ -2534,6 +2553,7 @@ export function useAgentsWorkspace(input: {
       }
       // The request now has its one final answer; no other client may settle it again.
       void releaseGroupRequest(requestId, true);
+      for (const staleId of staleRunningIds) void releaseGroupRequest(staleId, true);
       const request = (next.groupRequests ?? []).find((candidate) => candidate.id === requestId);
       if (request === undefined) return;
       // Keep the worktree on its current branch until the task is really done: a turn that handed
@@ -2693,6 +2713,28 @@ export function useAgentsWorkspace(input: {
   useEffect(() => {
     settleGroupSessionRequestRef.current = settleGroupSessionRequest;
   }, [settleGroupSessionRequest]);
+
+  const retireOrphanedGroupRequest = useCallback(
+    (requestId: string) => {
+      const current = stateRef.current;
+      const request = (current.groupRequests ?? []).find((candidate) => candidate.id === requestId);
+      if (request === undefined) return;
+      const next = retireOrphanedRequest(current, requestId, nowIso());
+      if (next === current) return;
+      stateRef.current = next;
+      writeState.current(next);
+      void releaseGroupRequest(requestId, true);
+      dispatchQueue(request.groupId);
+      const missed = inboxTurn(
+        stateRef.current,
+        request.agentId,
+        request.groupId,
+        inboxOptions(request.groupId),
+      );
+      if (missed !== null) wakeAsker(missed);
+    },
+    [dispatchQueue, inboxOptions, releaseGroupRequest, wakeAsker],
+  );
 
   /**
    * Sends team_handoff calls whose tool items completed while the caller's turn is still going.
@@ -3098,6 +3140,7 @@ export function useAgentsWorkspace(input: {
     flushGroupBatches,
     unsendGroupMessage,
     settleGroupSessionRequest,
+    retireOrphanedGroupRequest,
     dispatchEarlyHandoffs,
     startQueuedTurn,
     cancelQueuedTurn,

@@ -8,14 +8,18 @@ import {
   finalizeGroupRequests,
   handoffCalls,
   inboxTurn,
+  isAgentBusy,
   isGroupVisibleMessage,
+  isOrphanedRunningRequest,
   latestSessionStep,
   markStopRequested,
+  ORPHANED_REQUEST_GRACE_MS,
   startingRequestIds,
   preparedTurn,
   providerChangedForSession,
   providerSwitchSummary,
   RECOVERY_STOP_REASON,
+  retireOrphanedRequest,
   sessionTurnOutcome,
   sessionTurnText,
   settleGroupRequest,
@@ -2002,5 +2006,133 @@ describe("failedRequestForAgent", () => {
     expect(failedRequestForAgent(current, "backend")).toBeNull();
     expect(failedRequestForAgent({ ...current, groupRequests: [] }, "backend")).toBeNull();
     expect(failedRequestForAgent(current, "other-agent")).toBeNull();
+  });
+});
+
+describe("zombie running requests blocking manager wakes", () => {
+  it("retires older stale running requests on the same agent when a newer turn settles", () => {
+    const stale = {
+      id: "req-zombie",
+      groupId: "team",
+      agentId: "backend",
+      messageId: "req-zombie",
+      text: "Old status wake",
+      status: "running" as const,
+      createdAt: AT,
+      threadId: "t-backend",
+      turnMessageId: "turn-missing",
+    };
+    const newer = startGroupRequest(
+      { ...startedState(), groupRequests: [stale] },
+      {
+        groupId: "team",
+        agentId: "backend",
+        text: "Why no reply?",
+        requestId: "req-newer",
+        at: LATER,
+        threadId: "t-backend",
+        turnMessageId: "turn-newer",
+      },
+    );
+    let nextId = 0;
+    const settled = settleGroupRequest(newer, {
+      requestId: "req-newer",
+      succeeded: true,
+      text: "Checked.",
+      at: LATER,
+      newId: () => `id-${(nextId += 1)}`,
+    });
+    expect(settled.groupRequests?.find((r) => r.id === "req-zombie")?.status).toBe("stopped");
+    expect(isAgentBusy(settled, "backend")).toBe(false);
+    const withReply = {
+      ...settled,
+      agents: settled.agents.map((a) =>
+        a.id === "backend" ? { ...a, pendingReplies: [{ fromName: "Dev", text: "Done" }] } : a,
+      ),
+    };
+    expect(inboxTurn(withReply, "backend", "team")).not.toBeNull();
+  });
+
+  it("detects orphaned running requests only after the grace window on an idle thread", () => {
+    const createdMs = Date.parse(AT);
+    const request = {
+      status: "running" as const,
+      turnMessageId: "turn-missing",
+      createdAt: AT,
+    };
+    const idleView: SessionTurnView = {
+      runs: [{ id: "run-other", userMessageId: "turn-other", status: "completed" }],
+      messages: [],
+    };
+    expect(isOrphanedRunningRequest(idleView, request, createdMs + ORPHANED_REQUEST_GRACE_MS)).toBe(
+      true,
+    );
+    expect(
+      isOrphanedRunningRequest(idleView, request, createdMs + ORPHANED_REQUEST_GRACE_MS - 1),
+    ).toBe(false);
+    expect(
+      isOrphanedRunningRequest(
+        {
+          ...idleView,
+          runs: [{ id: "run-active", userMessageId: "turn-other", status: "running" }],
+        },
+        request,
+        createdMs + ORPHANED_REQUEST_GRACE_MS,
+      ),
+    ).toBe(false);
+    expect(
+      isOrphanedRunningRequest(
+        {
+          ...idleView,
+          runs: [{ id: "run-match", userMessageId: "turn-missing", status: "completed" }],
+        },
+        request,
+        createdMs + ORPHANED_REQUEST_GRACE_MS,
+      ),
+    ).toBe(false);
+    expect(
+      isOrphanedRunningRequest(
+        idleView,
+        {
+          ...request,
+          interrupted: { status: "interrupted", workSoFar: "" },
+        },
+        createdMs + ORPHANED_REQUEST_GRACE_MS,
+      ),
+    ).toBe(false);
+  });
+
+  it("retireOrphanedRequest unblocks isAgentBusy and preserves pendingReplies for inboxTurn", () => {
+    const base = startedState();
+    const zombie = {
+      id: "req-zombie",
+      groupId: "team",
+      agentId: "backend",
+      messageId: "req-zombie",
+      text: "Old wake",
+      status: "running" as const,
+      createdAt: AT,
+      threadId: "t-backend",
+      turnMessageId: "turn-missing",
+    };
+    const stuck: AgentsWorkspaceState = {
+      ...base,
+      agents: base.agents.map((a) =>
+        a.id === "backend"
+          ? { ...a, status: "running", pendingReplies: [{ fromName: "Dev", text: "PR ready" }] }
+          : a,
+      ),
+      groupRequests: [zombie],
+    };
+    expect(isAgentBusy(stuck, "backend")).toBe(true);
+    expect(inboxTurn(stuck, "backend", "team")).toBeNull();
+
+    const retired = retireOrphanedRequest(stuck, "req-zombie", LATER);
+    expect(retired.groupRequests?.find((r) => r.id === "req-zombie")?.status).toBe("stopped");
+    expect(retired.agents.find((a) => a.id === "backend")?.status).toBe("idle");
+    expect(isAgentBusy(retired, "backend")).toBe(false);
+    const wake = inboxTurn(retired, "backend", "team");
+    expect(wake).not.toBeNull();
+    expect(wake?.agentId).toBe("backend");
   });
 });
