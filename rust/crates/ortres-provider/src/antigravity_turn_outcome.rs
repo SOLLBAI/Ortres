@@ -253,24 +253,11 @@ fn unit_at(chars: &[char], pos: usize, unit: &str) -> Option<usize> {
     }
 }
 
-fn try_units<F: Fn(usize) -> bool>(chars: &[char], amount_end: usize, check: &F) -> Option<usize> {
-    for unit in UNITS {
-        if let Some(unit_end) = unit_at(chars, amount_end, unit) {
-            if let Some(end) = duration_end(chars, unit_end, check) {
-                return Some(end);
-            }
-            if check(unit_end) {
-                return Some(unit_end);
-            }
-        }
-    }
-    None
-}
-
-fn duration_end<F: Fn(usize) -> bool>(chars: &[char], pos: usize, check: &F) -> Option<usize> {
+fn part_ends(chars: &[char], pos: usize) -> Vec<usize> {
     let int_end = digit_run_end(chars, pos);
+    let mut ends = Vec::new();
     if int_end == pos {
-        return None;
+        return ends;
     }
     let int_length = int_end - pos;
     for int_len in (1..=int_length).rev() {
@@ -280,17 +267,63 @@ fn duration_end<F: Fn(usize) -> bool>(chars: &[char], pos: usize, check: &F) -> 
             if frac_end > int_pos + 1 {
                 let frac_length = frac_end - (int_pos + 1);
                 for frac_len in (1..=frac_length).rev() {
-                    if let Some(end) = try_units(chars, int_pos + 1 + frac_len, check) {
-                        return Some(end);
+                    let amount_end = int_pos + 1 + frac_len;
+                    for unit in UNITS {
+                        if let Some(unit_end) = unit_at(chars, amount_end, unit) {
+                            ends.push(unit_end);
+                        }
                     }
                 }
             }
         }
-        if let Some(end) = try_units(chars, int_pos, check) {
-            return Some(end);
+        for unit in UNITS {
+            if let Some(unit_end) = unit_at(chars, int_pos, unit) {
+                ends.push(unit_end);
+            }
         }
     }
-    None
+    ends
+}
+
+struct DurationFrame {
+    candidates: Vec<usize>,
+    next: usize,
+    pending_check: Option<usize>,
+}
+
+fn duration_end<F: Fn(usize) -> bool>(chars: &[char], pos: usize, check: &F) -> Option<usize> {
+    let candidates = part_ends(chars, pos);
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut stack = vec![DurationFrame {
+        candidates,
+        next: 0,
+        pending_check: None,
+    }];
+    loop {
+        let top = stack.last_mut()?;
+        if let Some(end) = top.pending_check.take()
+            && check(end)
+        {
+            return Some(end);
+        }
+        if top.next < top.candidates.len() {
+            let end = top.candidates[top.next];
+            top.next += 1;
+            top.pending_check = Some(end);
+            let child = part_ends(chars, end);
+            if !child.is_empty() {
+                stack.push(DurationFrame {
+                    candidates: child,
+                    next: 0,
+                    pending_check: None,
+                });
+            }
+        } else {
+            stack.pop();
+        }
+    }
 }
 
 fn find_duration_after<F: Fn(usize) -> bool>(
@@ -450,10 +483,19 @@ pub fn reset_at_from(text: &str, now_ms: Option<i64>) -> Option<String> {
         .or_else(|| find_duration_after(&chars, "Resets in ", &resets_in))?;
     let now_ms = now_ms?;
     let delay_ms = parse_delay_ms(chars.get(delay_range.0..delay_range.1).unwrap_or(&[]));
-    if delay_ms.is_nan() || delay_ms <= 0.0 {
+    if !delay_ms.is_finite() || delay_ms <= 0.0 {
         return None;
     }
-    let target_ms = (now_ms as f64 + delay_ms).trunc() as i64;
+    let truncated_ms = (now_ms as f64 + delay_ms).trunc();
+    const MIN_REPRESENTABLE_MS: f64 = -9_223_372_036_854_775_808.0;
+    const MAX_REPRESENTABLE_MS_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
+    if !truncated_ms.is_finite()
+        || truncated_ms < MIN_REPRESENTABLE_MS
+        || truncated_ms >= MAX_REPRESENTABLE_MS_EXCLUSIVE
+    {
+        return None;
+    }
+    let target_ms = truncated_ms as i64;
     Some(format_iso_millis(target_ms))
 }
 
@@ -930,6 +972,24 @@ mod tests {
             reset_at_from("quotaResetTimeStamp:2026-11-09T01:05:00Z ", None).as_deref(),
             Some("2026-11-09T01:05:00Z")
         );
+    }
+
+    #[test]
+    fn long_multipart_duration_and_unrepresentable_delays() {
+        let duration = "1s".repeat(8_000);
+        let text = format!("retryDelay:{duration} ");
+        assert!(text.len() <= MAX_ERROR_PAYLOAD_BYTES);
+        assert_eq!(
+            reset_at_from(&text, Some(NOW)).as_deref(),
+            Some("2026-11-09T02:13:20.000Z")
+        );
+        for delay in [
+            "retryDelay:3000000000000h ".to_string(),
+            format!("retryDelay:{}h ", "9".repeat(400)),
+        ] {
+            assert_eq!(reset_at_from(&delay, Some(NOW)), None, "{delay}");
+        }
+        assert_eq!(reset_at_from("retryDelay:1s ", Some(i64::MAX)), None);
     }
 
     #[test]
