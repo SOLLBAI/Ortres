@@ -3,3 +3,4 @@ pub mod changed_file_kind;
 pub mod image_dimensions;
 pub mod png;
 pub mod relay_signing;
+pub mod thread_search;
