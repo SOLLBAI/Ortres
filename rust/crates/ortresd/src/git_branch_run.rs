@@ -156,22 +156,24 @@ mod tests {
         (dir, cwd, up_text)
     }
 
-    fn expect_error(result: Result<(), GitFailure>) -> Value {
-        let failure = result.expect_err("expected GitFailure");
-        match failure {
-            GitFailure::Error(mut value) => {
-                if let Some(map) = value.as_object_mut()
-                    && let Some(stderr_length) = map.remove("stderrLength")
-                {
-                    assert!(
-                        stderr_length.as_u64().is_some_and(|length| length > 0),
-                        "stderrLength must be greater than 0"
-                    );
-                }
-                value
-            }
+    fn failure_value(result: Result<(), GitFailure>) -> Value {
+        match result.expect_err("expected GitFailure") {
+            GitFailure::Error(value) => value,
             GitFailure::HandBack => Value::Null,
         }
+    }
+
+    fn expect_exit_error(result: Result<(), GitFailure>) -> Value {
+        let mut value = failure_value(result);
+        let map = value.as_object_mut().expect("GitCommandError is an object");
+        let stderr_length = map
+            .remove("stderrLength")
+            .expect("exit errors include stderrLength");
+        assert!(
+            stderr_length.as_u64().is_some_and(|length| length > 0),
+            "stderrLength must be greater than 0"
+        );
+        value
     }
 
     #[tokio::test]
@@ -193,7 +195,7 @@ mod tests {
         assert!(!ok);
 
         assert_eq!(
-            expect_error(create_branch("git", &cwd, "t2", "main").await),
+            expect_exit_error(create_branch("git", &cwd, "t2", "main").await),
             json!({
                 "_tag": "GitCommandError",
                 "operation": "GitVcsDriver.createBranch",
@@ -208,7 +210,7 @@ mod tests {
         );
 
         assert_eq!(
-            expect_error(create_branch("git", &cwd, "t3", "-x").await),
+            failure_value(create_branch("git", &cwd, "t3", "-x").await),
             json!({
                 "_tag": "GitCommandError",
                 "operation": "GitVcsDriver.createBranch",
@@ -219,7 +221,7 @@ mod tests {
         );
 
         assert_eq!(
-            expect_error(create_branch("git", &cwd, "t4", "nope").await),
+            expect_exit_error(create_branch("git", &cwd, "t4", "nope").await),
             json!({
                 "_tag": "GitCommandError",
                 "operation": "GitVcsDriver.createBranch",
@@ -240,7 +242,7 @@ mod tests {
         run_git(repo, &["checkout", "-q", "main"]);
 
         assert_eq!(
-            expect_error(delete_local_branch("git", &cwd, "t2", false).await),
+            expect_exit_error(delete_local_branch("git", &cwd, "t2", false).await),
             json!({
                 "_tag": "GitCommandError",
                 "operation": "GitVcsDriver.deleteLocalBranch",
@@ -260,7 +262,7 @@ mod tests {
         assert!(!ok);
 
         assert_eq!(
-            expect_error(delete_local_branch("git", &cwd, "gone", false).await),
+            expect_exit_error(delete_local_branch("git", &cwd, "gone", false).await),
             json!({
                 "_tag": "GitCommandError",
                 "operation": "GitVcsDriver.deleteLocalBranch",
