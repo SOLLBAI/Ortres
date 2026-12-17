@@ -12,3 +12,4 @@ pub mod pull_request_diff_fold;
 pub mod composer_dispatch;
 pub mod project_tracked_folders;
 pub mod thread_sort;
+pub mod pin_order_key;
