@@ -5,6 +5,7 @@ pub mod desktop_app_control;
 pub mod git_patch_path;
 pub mod image_dimensions;
 pub mod js_text;
+pub mod orchestration_timing;
 pub mod pin_order_key;
 pub mod png;
 pub mod project_scripts;
