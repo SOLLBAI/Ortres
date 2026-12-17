@@ -234,9 +234,11 @@ fn decode_command_fields(object: &Map<String, Value>) -> Option<ShellTurnItemDet
     {
         return None;
     }
-    let monitor = object
-        .get("monitor")
-        .is_some_and(|v| v.as_bool() == Some(true));
+    let monitor = match object.get("monitor") {
+        None => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => return None,
+    };
     Some(ShellTurnItemDetail::Command { input, monitor })
 }
 
@@ -866,6 +868,35 @@ mod tests {
             }
         );
 
+        // absent monitor defaults to false
+        let absent = decode(&running(json!({
+            "type": "command_execution",
+            "input": "vp dev"
+        })))
+        .expect("monitor absent");
+        assert_eq!(
+            absent.detail,
+            ShellTurnItemDetail::Command {
+                input: "vp dev".to_owned(),
+                monitor: false
+            }
+        );
+
+        // monitor false valid
+        let false_mon = decode(&running(json!({
+            "type": "command_execution",
+            "input": "vp dev",
+            "monitor": false
+        })))
+        .expect("monitor false");
+        assert_eq!(
+            false_mon.detail,
+            ShellTurnItemDetail::Command {
+                input: "vp dev".to_owned(),
+                monitor: false
+            }
+        );
+
         assert_eq!(
             decode(&running(json!({"type": "command_execution", "input": 5}))),
             None
@@ -883,6 +914,31 @@ mod tests {
                 "type": "command_execution",
                 "input": " ls ",
                 "completionWake": "never"
+            }))),
+            None
+        );
+        // non-boolean monitor must be rejected
+        assert_eq!(
+            decode(&running(json!({
+                "type": "command_execution",
+                "input": "vp dev",
+                "monitor": "true"
+            }))),
+            None
+        );
+        assert_eq!(
+            decode(&running(json!({
+                "type": "command_execution",
+                "input": "vp dev",
+                "monitor": null
+            }))),
+            None
+        );
+        assert_eq!(
+            decode(&running(json!({
+                "type": "command_execution",
+                "input": "vp dev",
+                "monitor": 1
             }))),
             None
         );
