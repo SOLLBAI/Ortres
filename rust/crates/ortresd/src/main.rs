@@ -9,6 +9,8 @@ mod cloud {
     pub mod config;
     #[path = "service_protocol.rs"]
     pub mod service_protocol;
+    #[path = "service_selection_lock.rs"]
+    pub mod service_selection_lock;
     #[path = "user_manager_oom.rs"]
     pub mod user_manager_oom;
 }
