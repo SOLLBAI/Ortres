@@ -127,25 +127,30 @@ fn timing_safe_equal(left: &[u8], right: &[u8]) -> bool {
     difference == 0
 }
 
+fn base64url_char(index: u8) -> char {
+    match index {
+        0..=25 => char::from(b'A' + index),
+        26..=51 => char::from(b'a' + index - 26),
+        52..=61 => char::from(b'0' + index - 52),
+        62 => '-',
+        _ => '_',
+    }
+}
+
 fn base64url_encode(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let Some(&first) = chunk.first() else {
             continue;
         };
-        out.push(char::from(ALPHABET[usize::from((first >> 2) & 0x3f)]));
+        out.push(base64url_char((first >> 2) & 0x3f));
         let second = chunk.get(1).copied().unwrap_or(0);
-        out.push(char::from(
-            ALPHABET[usize::from(((first & 0x03) << 4) | (second >> 4))],
-        ));
+        out.push(base64url_char(((first & 0x03) << 4) | (second >> 4)));
         if let Some(&third) = chunk.get(2) {
-            out.push(char::from(
-                ALPHABET[usize::from(((second & 0x0f) << 2) | (third >> 6))],
-            ));
-            out.push(char::from(ALPHABET[usize::from(third & 0x3f)]));
+            out.push(base64url_char(((second & 0x0f) << 2) | (third >> 6)));
+            out.push(base64url_char(third & 0x3f));
         } else if chunk.len() == 2 {
-            out.push(char::from(ALPHABET[usize::from((second & 0x0f) << 2)]));
+            out.push(base64url_char((second & 0x0f) << 2));
         }
     }
     out
