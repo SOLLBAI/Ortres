@@ -49,6 +49,7 @@ pub fn decode_shell_runtime_request(payload_json: &str) -> Option<ShellRuntimeRe
         "file-read",
         "file-change",
         "mcp-elicitation",
+        "permission",
         "dynamic_tool_call",
         "user_input",
         "auth_refresh",
@@ -95,8 +96,7 @@ pub fn decode_shell_runtime_request(payload_json: &str) -> Option<ShellRuntimeRe
         iso_time(&Value::String(s.to_owned()))?;
     }
 
-    // Note: decision, feedback, answers not checked (shell never shows them), so this port accepts a few payloads Node rejects.
-    // (Say so in one short code comment - above)
+    // decision, feedback and answers are not checked here because the shell never shows them.
 
     // Use fields id, kind, created_at, response_capability
     let _ = node_id; // used only for validation
@@ -130,6 +130,15 @@ mod tests {
 
     fn base() -> String {
         r#"{"id":"rq1","nodeId":"n1","providerTurnId":null,"nativeRequestRef":null,"kind":"command","status":"pending","responseCapability":{"type":"live","providerSessionId":"ps1"},"createdAt":"2026-01-01T00:03:00Z","resolvedAt":null}"#.to_owned()
+    }
+
+    #[test]
+    fn accepts_every_provider_request_kind() {
+        for kind in ["permission", "file-read", "file-change", "mcp-elicitation"] {
+            let payload = base().replace("\"kind\":\"command\"", &format!("\"kind\":\"{kind}\""));
+            let request = decode_shell_runtime_request(&payload).unwrap();
+            assert_eq!(request.kind, kind);
+        }
     }
 
     #[test]
