@@ -27,6 +27,7 @@ pub mod grok_usage;
 pub mod kiro_cli;
 pub mod muse;
 pub mod opencode_usage;
+pub mod opencode_usage_db;
 pub mod pi_rpc;
 pub mod provider_options;
 pub mod semver;
