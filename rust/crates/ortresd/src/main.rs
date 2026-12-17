@@ -9,12 +9,18 @@ mod cloud {
     pub mod config;
     #[path = "service_protocol.rs"]
     pub mod service_protocol;
+    #[path = "user_manager_oom.rs"]
+    pub mod user_manager_oom;
 }
 mod checkpoint_context;
 mod checkpoint_diff;
 mod checkpoint_turn_range;
 mod claude_model_options;
 mod db;
+mod desktop_update {
+    #[path = "desktop_update_marker.rs"]
+    pub mod desktop_update_marker;
+}
 mod diff_contents;
 mod file_search;
 mod git;
