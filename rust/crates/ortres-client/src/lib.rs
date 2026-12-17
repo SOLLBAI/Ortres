@@ -31,6 +31,7 @@ pub mod scroll_anchor;
 pub mod search_ranking;
 pub mod server_clock;
 pub mod side_thread;
+pub mod source_control_repositories;
 pub mod terminal_output;
 pub mod terminal_session;
 pub mod text_paste;
