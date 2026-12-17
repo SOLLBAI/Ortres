@@ -14,6 +14,7 @@ mod git_execute;
 mod git_failure_detail;
 mod git_failure_reason;
 mod git_pull;
+mod git_pull_run;
 mod git_ref_run;
 mod git_switch_ref;
 mod git_worktree_add;
