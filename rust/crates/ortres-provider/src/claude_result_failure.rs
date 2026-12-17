@@ -147,16 +147,150 @@ fn js_number_text(value: f64) -> String {
     if value < 0.0 {
         return format!("-{}", js_number_text(-value));
     }
-    let scientific = format!("{value:e}");
-    let Some((mantissa, exponent)) = scientific.split_once('e') else {
-        return scientific;
+    let (digits, n) = shortest_decimal(value);
+    format_js_number(&digits, n)
+}
+
+const DECIMAL_BASE: u64 = 1_000_000_000;
+
+struct DecimalInt {
+    limbs: Vec<u32>,
+}
+
+impl DecimalInt {
+    fn from_u64(value: u64) -> Self {
+        let mut limbs = Vec::new();
+        let mut rest = value;
+        while rest > 0 {
+            limbs.push((rest % DECIMAL_BASE) as u32);
+            rest /= DECIMAL_BASE;
+        }
+        if limbs.is_empty() {
+            limbs.push(0);
+        }
+        Self { limbs }
+    }
+
+    fn multiply_small(&mut self, factor: u32) {
+        let mut carry = 0u64;
+        for limb in &mut self.limbs {
+            let product = u64::from(*limb) * u64::from(factor) + carry;
+            *limb = (product % DECIMAL_BASE) as u32;
+            carry = product / DECIMAL_BASE;
+        }
+        while carry > 0 {
+            self.limbs.push((carry % DECIMAL_BASE) as u32);
+            carry /= DECIMAL_BASE;
+        }
+    }
+
+    fn to_decimal_string(&self) -> String {
+        let mut text = String::new();
+        if let Some((highest, rest)) = self.limbs.split_last() {
+            text.push_str(&highest.to_string());
+            for limb in rest.iter().rev() {
+                text.push_str(&format!("{limb:09}"));
+            }
+        }
+        text
+    }
+}
+
+fn round_trips(digits: &str, n: i32, k: usize, bits: u64) -> bool {
+    format!("{digits}e{}", n - k as i32)
+        .parse::<f64>()
+        .is_ok_and(|parsed| parsed.to_bits() == bits)
+}
+
+fn next_digits(floor: &[u8], k: usize) -> (Vec<u8>, i32) {
+    let mut digits = floor.to_vec();
+    let mut carry = true;
+    for byte in digits.iter_mut().rev() {
+        if !carry {
+            break;
+        }
+        if *byte == b'9' {
+            *byte = b'0';
+        } else {
+            *byte += 1;
+            carry = false;
+        }
+    }
+    if carry {
+        digits.clear();
+        digits.push(b'1');
+        digits.resize(k, b'0');
+        (digits, 1)
+    } else {
+        (digits, 0)
+    }
+}
+
+/// ECMAScript `Number::toString` digits: the shortest decimal that parses back to `value`,
+/// choosing the closest one and ties with an even last digit.
+fn shortest_decimal(value: f64) -> (String, i32) {
+    let bits = value.to_bits();
+    let exponent_bits = ((bits >> 52) & 0x7ff) as i32;
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (mantissa, exponent) = if exponent_bits == 0 {
+        (fraction, -1074)
+    } else {
+        ((1u64 << 52) | fraction, exponent_bits - 1075)
     };
-    let Ok(exponent) = exponent.parse::<i32>() else {
-        return scientific;
+    let mut integer = DecimalInt::from_u64(mantissa);
+    let scale = if exponent >= 0 {
+        for _ in 0..exponent {
+            integer.multiply_small(2);
+        }
+        0
+    } else {
+        for _ in 0..(-exponent) {
+            integer.multiply_small(5);
+        }
+        -exponent
     };
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let exact = integer.to_decimal_string();
+    let base_n = exact.len() as i32 - scale;
+    let bytes = exact.as_bytes();
+    for k in 1..=17usize {
+        let mut floor: Vec<u8> = bytes.iter().take(k).copied().collect();
+        while floor.len() < k {
+            floor.push(b'0');
+        }
+        let floor_text = String::from_utf8(floor.clone()).unwrap_or_default();
+        let floor_ok = round_trips(&floor_text, base_n, k, bits);
+        let (ceil, carry) = next_digits(&floor, k);
+        let ceil_text = String::from_utf8(ceil).unwrap_or_default();
+        let ceil_n = base_n + carry;
+        let ceil_ok = round_trips(&ceil_text, ceil_n, k, bits);
+        if !floor_ok && !ceil_ok {
+            continue;
+        }
+        if !ceil_ok {
+            return (floor_text, base_n);
+        }
+        if !floor_ok {
+            return (ceil_text, ceil_n);
+        }
+        let more_digits = bytes
+            .get(k + 1..)
+            .is_some_and(|rest| rest.iter().any(|&byte| byte != b'0'));
+        let prefer_ceil = match bytes.get(k).copied() {
+            Some(b'6'..=b'9') => true,
+            Some(b'5') => more_digits || floor.last().is_some_and(|&last| (last - b'0') % 2 == 1),
+            _ => false,
+        };
+        return if prefer_ceil {
+            (ceil_text, ceil_n)
+        } else {
+            (floor_text, base_n)
+        };
+    }
+    (exact, base_n)
+}
+
+fn format_js_number(digits: &str, n: i32) -> String {
     let k = digits.len() as i32;
-    let n = exponent + 1;
     if k <= n && n <= 21 {
         let zeros = "0".repeat((n - k) as usize);
         format!("{digits}{zeros}")
@@ -778,6 +912,30 @@ mod tests {
     }
 
     #[test]
+    fn shortest_decimal_ties_format_like_javascript() {
+        let result = json_of(provider_failure_from_result(
+            &ok(json!({"is_error": true, "api_error_status": 2f64.powi(-25)})),
+            RECEIVED_AT_MS,
+            None,
+            false,
+        ));
+        assert_eq!(
+            result.as_deref(),
+            Some(
+                r#"{"class":"provider_error","message":"done","code":"api_error_2.9802322387695312e-8","retryable":null}"#
+            )
+        );
+        let retry = provider_failure_from_api_retry(&json!({
+            "error": "server_error",
+            "error_status": 2f64.powi(-25),
+        }));
+        assert_eq!(
+            serde_json::to_string(&retry).expect("serialize failure"),
+            r#"{"class":"provider_error","message":"Claude API server error.","code":"api_error_0","retryable":true}"#
+        );
+    }
+
+    #[test]
     fn number_text_matches_javascript() {
         assert_eq!(js_number_text(1e21), "1e+21");
         assert_eq!(js_number_text(1e20), "100000000000000000000");
@@ -787,6 +945,23 @@ mod tests {
         assert_eq!(js_number_text(500.7), "500.7");
         assert_eq!(js_number_text(0.1 + 0.2), "0.30000000000000004");
         assert_eq!(js_number_text(0.0), "0");
+        assert_eq!(js_number_text(2f64.powi(-25)), "2.9802322387695312e-8");
+        assert_eq!(js_number_text(2f64.powi(-24)), "5.960464477539063e-8");
+        assert_eq!(js_number_text(2f64.powi(-30)), "9.313225746154785e-10");
+        assert_eq!(js_number_text(2f64.powi(53)), "9007199254740992");
+        assert_eq!(js_number_text(2f64.powi(60)), "1152921504606847000");
+        assert_eq!(js_number_text(1e23), "1e+23");
+        assert_eq!(
+            js_number_text(1.2345678901234567e-10),
+            "1.2345678901234568e-10"
+        );
+        assert_eq!(js_number_text(123456789.12345679), "123456789.12345679");
+        assert_eq!(js_number_text(5e-324), "5e-324");
+        assert_eq!(js_number_text(1e-323), "1e-323");
+        assert_eq!(
+            js_number_text(1.7976931348623157e308),
+            "1.7976931348623157e+308"
+        );
     }
 
     #[test]
