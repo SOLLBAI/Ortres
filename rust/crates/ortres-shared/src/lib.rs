@@ -9,6 +9,7 @@ pub mod orchestration_timing;
 pub mod pin_order_key;
 pub mod png;
 pub mod project_scripts;
+pub mod qr_code;
 pub mod relay_signing;
 pub mod thread_search;
 pub mod triage_prompt;
