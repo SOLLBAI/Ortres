@@ -72,6 +72,8 @@ pub struct HistoryRow {
     pub source_thread_id: String,
     pub source_item_id: String,
     pub item: Value,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -464,6 +466,7 @@ mod tests {
                 "completedAt": NOW,
                 "updatedAt": NOW,
             }),
+            extra: Map::new(),
         }
     }
 
@@ -726,5 +729,47 @@ mod tests {
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn history_row_preserves_extra_fields_in_encoded_byte_count() {
+        let base_json = json!({
+            "position": 1,
+            "visibility": "local",
+            "sourceThreadId": "thread-1",
+            "sourceItemId": "item-1",
+            "item": {"id": "item-1", "type": "command_execution"}
+        });
+        let extra_value = "x".repeat(200);
+        let mut extended_json = base_json.clone();
+        extended_json
+            .as_object_mut()
+            .expect("row object")
+            .insert("extraField".to_string(), json!(extra_value));
+
+        let plain = serde_json::from_value::<HistoryRow>(base_json.clone()).expect("plain row");
+        let with_extra =
+            serde_json::from_value::<HistoryRow>(extended_json.clone()).expect("extended row");
+
+        assert_eq!(
+            with_extra.extra.get("extraField").and_then(Value::as_str),
+            Some(extra_value.as_str())
+        );
+        assert_eq!(
+            serde_json::to_value(&with_extra)
+                .expect("serialize row")
+                .get("extraField")
+                .and_then(Value::as_str),
+            Some(extra_value.as_str())
+        );
+        assert_eq!(
+            projected_row_encoded_bytes(&with_extra),
+            bytes_of_json(&extended_json)
+        );
+        assert!(projected_row_encoded_bytes(&with_extra) > projected_row_encoded_bytes(&plain));
+        assert!(
+            projected_row_bounded_snapshot_encoded_bytes(&extended_json, "thread-1")
+                > projected_row_bounded_snapshot_encoded_bytes(&base_json, "thread-1")
+        );
     }
 }
