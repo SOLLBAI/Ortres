@@ -665,11 +665,12 @@ pub fn extract_xai_killed_background_tasks(
     if tool_call.status != Some(AcpToolCallStatus::Completed) {
         return Vec::new();
     }
-    let outcome = match output.and_then(|record| record.get("outcome")) {
-        Some(value) if !value.is_null() => Some(value),
-        _ => output
-            .and_then(|record| unknown_record(record.get("Result")))
-            .and_then(|result| result.get("outcome")),
+    let outcome = match output {
+        Some(record) => match record.get("outcome") {
+            Some(value) => Some(value),
+            None => unknown_record(record.get("Result")).and_then(|result| result.get("outcome")),
+        },
+        None => None,
     };
     if !legacy
         && let Some(outcome) = outcome
@@ -1350,6 +1351,38 @@ mod tests {
         assert_eq!(extract_xai_background_task_completion(&call), Vec::new());
         assert_eq!(extract_xai_killed_background_tasks(&call), Vec::new());
         assert_eq!(extract_xai_acp_subagent_update(&call), None);
+    }
+
+    #[test]
+    fn kill_task_null_outcome_is_present_and_ignored() {
+        let call = tc(
+            Some("Kill"),
+            Some(AcpToolCallStatus::Completed),
+            json!({
+                "rawInput": {"variant": "KillTask", "taskId": "c"},
+                "rawOutput": {"outcome": null}
+            }),
+        );
+        assert!(!is_xai_monitor_tool(&call));
+        assert_eq!(xai_background_shell_task_id(&call), None);
+        assert_eq!(extract_xai_monitor_task_id(&call), None);
+        assert!(!is_xai_persistent_monitor(&call));
+        assert_eq!(extract_xai_background_task_completion(&call), Vec::new());
+        assert_eq!(extract_xai_killed_background_tasks(&call), Vec::new());
+        assert_eq!(extract_xai_acp_subagent_update(&call), None);
+
+        let with_nested = tc(
+            Some("Kill"),
+            Some(AcpToolCallStatus::Completed),
+            json!({
+                "rawInput": {"variant": "KillTask", "taskId": "c"},
+                "rawOutput": {"outcome": null, "Result": {"outcome": "killed"}}
+            }),
+        );
+        assert_eq!(
+            extract_xai_killed_background_tasks(&with_nested),
+            Vec::new()
+        );
     }
 
     #[test]
