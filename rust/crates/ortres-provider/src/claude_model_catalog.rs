@@ -942,6 +942,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::type_complexity)]
     fn upgrade_message() {
         let c = catalog();
         let cases: Vec<(
@@ -1025,6 +1026,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::type_complexity)]
     fn scope_to_channel() {
         let c = catalog();
         let base = format_claude_version_upgrade_message(&c, Some("2.1.250"), None).unwrap();
