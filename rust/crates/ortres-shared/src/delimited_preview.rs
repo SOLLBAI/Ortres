@@ -46,25 +46,23 @@ pub fn csv_preview_delimiter(text: &str) -> char {
     let mut i = start;
     while i < units.len() {
         let ch = units[i];
-        // char as u16 - for ASCII we can compare directly, for quote detection use u16 values
-        // " is 0x22, \n 0x0A, \r 0x0D, , 0x2C, ; 0x3B
+        // Port of TS: only skip second/field_start update when quoted and char != '"'
         if quoted {
             if ch != 0x22 {
                 i += 1;
                 continue;
             }
             if i + 1 < units.len() && units[i + 1] == 0x22 {
-                i += 2;
-                continue;
+                i += 1; // TS does index++ then falls through; our loop will do i+=1 again below, so advance one extra here and fall through with extra i handling
+            // To match TS exactly: escaped quote does not count as delimiter, but still updates field_start.
+            // TS: index++ (skip second quote) then continue outer loop increment? Actually TS: if next is ", index++ then continue? No, TS has `if (text[index+1]==='"') index++; else quoted=false;` then NO continue - fall through to second/field_start update.
+            // So for escaped, we consumed two quotes, need to update second/field_start based on the first quote char? TS sets field_start = char === "," || ";" ; char is '"', so false. We need same.
+            // So after handling escaped, set i to point to second quote's position then let fall-through logic handle, then increment.
             } else {
                 quoted = false;
-                i += 1;
-                continue;
             }
         } else if ch == 0x22 && field_start {
             quoted = true;
-            i += 1;
-            continue;
         } else if ch == 0x0A || ch == 0x0D {
             if record == 1 {
                 break;
@@ -296,6 +294,11 @@ mod tests {
         assert_eq!(csv_preview_delimiter("a,b\n1;2"), ',');
         assert_eq!(csv_preview_delimiter("\"x;y\",b\n1,2"), ',');
         assert_eq!(csv_preview_delimiter("a;b,c\n1;2,3"), ',');
+        // regression from review: a;b \n "x" must be comma (opening quote falls through to set second)
+        assert_eq!(csv_preview_delimiter("a;b\n\"x\""), ',');
+        // escaped and closing quotes also must set second
+        assert_eq!(csv_preview_delimiter("a;b\n\"x\"\"y\""), ',');
+        assert_eq!(csv_preview_delimiter("a;b\nx\"y"), ',');
     }
 
     fn d() -> DelimitedPreviewLimits {
