@@ -292,6 +292,8 @@ export interface WorkspaceGroupRequest {
   readonly text: string;
   readonly status: "running" | "done" | "failed" | "stopped";
   readonly createdAt: string;
+  /** When the client actually started sending the turn to the server (after worktree prep). */
+  readonly dispatchedAt?: string;
   /** The harness session the request was sent to; absent for simulated (older) requests. */
   readonly threadId?: string;
   /** The user message of the session turn, which identifies the run that answers it. */

@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { msg } from "gt-react";
+import { memberHasWorkOut } from "@ortres/shared/teamWork";
 
 import {
+  completeTeamTask,
   dispatchEarlyHandoffs,
   failedRequestForAgent,
   finalizeGroupRequests,
@@ -2134,5 +2136,125 @@ describe("zombie running requests blocking manager wakes", () => {
     const wake = inboxTurn(retired, "backend", "team");
     expect(wake).not.toBeNull();
     expect(wake?.agentId).toBe("backend");
+  });
+
+  it("isOrphanedRunningRequest measures grace window from dispatchedAt when set", () => {
+    const createdMs = Date.parse(AT);
+    const dispatchedAt = new Date(createdMs + 90_000).toISOString();
+    const request = {
+      status: "running" as const,
+      turnMessageId: "turn-missing",
+      createdAt: AT,
+      dispatchedAt,
+    };
+    const idleView: SessionTurnView = {
+      runs: [{ id: "run-other", userMessageId: "turn-other", status: "completed" }],
+      messages: [],
+    };
+    expect(isOrphanedRunningRequest(idleView, request, createdMs + 90_000 + 10_000)).toBe(false);
+    expect(
+      isOrphanedRunningRequest(idleView, request, createdMs + 90_000 + ORPHANED_REQUEST_GRACE_MS),
+    ).toBe(true);
+  });
+
+  it("retireOrphanedRequest also stops the linked handoff task so memberHasWorkOut unblocks", () => {
+    const base = startedState();
+    const zombie = {
+      id: "req-zombie",
+      groupId: "team",
+      agentId: "backend",
+      messageId: "req-zombie",
+      text: "Review PR",
+      status: "running" as const,
+      createdAt: AT,
+      threadId: "t-backend",
+      turnMessageId: "turn-missing",
+      handoffTaskId: "task-stuck",
+    };
+    const stuckTask = {
+      id: "task-stuck",
+      agentId: "backend",
+      title: "Review PR",
+      status: "running" as const,
+      progress: 0,
+      startedAt: AT,
+      finishedAt: null,
+      result: "",
+      assignedBy: "lead",
+    };
+    const stuck: AgentsWorkspaceState = {
+      ...base,
+      agents: base.agents.map((a) => (a.id === "backend" ? { ...a, status: "running" } : a)),
+      tasks: [stuckTask],
+      groupRequests: [zombie],
+    };
+    expect(memberHasWorkOut(stuck, "backend")).toBe(true);
+
+    const retired = retireOrphanedRequest(stuck, "req-zombie", LATER);
+    expect(retired.tasks.find((t) => t.id === "task-stuck")).toMatchObject({
+      status: "stopped",
+      finishedAt: LATER,
+    });
+    expect(memberHasWorkOut(retired, "backend")).toBe(false);
+  });
+
+  it("completeTeamTask marks running or stopped tasks completed and settles linked requests", () => {
+    const base = startedState();
+    const runningReq = {
+      id: "req-1",
+      groupId: "team",
+      agentId: "backend",
+      messageId: "req-1",
+      text: "Review PR",
+      status: "running" as const,
+      createdAt: AT,
+      threadId: "t-backend",
+      turnMessageId: "turn-1",
+      handoffTaskId: "task-1",
+    };
+    const runningTask = {
+      id: "task-1",
+      agentId: "backend",
+      title: "Review PR",
+      status: "running" as const,
+      progress: 0,
+      startedAt: AT,
+      finishedAt: null,
+      result: "",
+      assignedBy: "lead",
+    };
+    const state: AgentsWorkspaceState = {
+      ...base,
+      agents: base.agents.map((a) => (a.id === "backend" ? { ...a, status: "running" } : a)),
+      tasks: [runningTask],
+      groupRequests: [runningReq],
+    };
+
+    const done = completeTeamTask(state, { taskId: "task-1", at: LATER });
+    expect(done.groupId).toBe("team");
+    expect(done.releasedRequestIds).toEqual(["req-1"]);
+    expect(done.interruptedThreadIds).toEqual(["t-backend"]);
+    expect(done.state.tasks.find((t) => t.id === "task-1")).toMatchObject({
+      status: "completed",
+      progress: 100,
+      finishedAt: LATER,
+    });
+    expect(done.state.groupRequests?.find((r) => r.id === "req-1")?.status).toBe("done");
+    expect(done.state.agents.find((a) => a.id === "backend")?.status).toBe("idle");
+    expect(memberHasWorkOut(done.state, "backend")).toBe(false);
+
+    const stoppedDone = completeTeamTask(
+      {
+        ...base,
+        tasks: [{ ...runningTask, status: "stopped", finishedAt: AT }],
+        groupRequests: [{ ...runningReq, interrupted: { status: "Stopped", workSoFar: "" } }],
+      },
+      { taskId: "task-1", at: LATER },
+    );
+    expect(stoppedDone.interruptedThreadIds).toEqual([]);
+    expect(stoppedDone.releasedRequestIds).toEqual(["req-1"]);
+    expect(stoppedDone.state.tasks[0]?.status).toBe("completed");
+    expect(stoppedDone.state.groupRequests?.[0]?.interrupted).toBeUndefined();
+    expect(memberHasWorkOut(stoppedDone.state, "backend")).toBe(false);
   });
 });
