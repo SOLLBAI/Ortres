@@ -1557,6 +1557,14 @@ dependencies = [
 [[package]]
 name = "ortres-orchestration"
 version = "0.1.0"
+dependencies = [
+ "futures",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "ortres-paths"
