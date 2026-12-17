@@ -436,9 +436,15 @@ mod tests {
     fn error_without_stderr_length(value: Value) -> Value {
         let mut obj = value.as_object().expect("object").clone();
         obj.remove("stderrLength");
-        // also remove reason check? Keep reason, but compare after removal
-        // Ensure stderrLength was number >0 when present
         Value::Object(obj)
+    }
+
+    fn assert_positive_stderr_length(value: &Value) {
+        let len = value
+            .get("stderrLength")
+            .and_then(|n| n.as_u64())
+            .expect("stderrLength must be a number >0");
+        assert!(len > 0, "stderrLength must be >0, got {len}");
     }
 
     #[tokio::test]
@@ -491,7 +497,7 @@ mod tests {
         );
         assert_eq!(git_rev_parse_head(r_path), git_rev_parse_head(up_path));
 
-        // 3. git checkout -b local -> no upstream
+        // 3. git checkout -b local -> no upstream (exact compare, no stderrLength)
         run_git(r_path, &["checkout", "-q", "-b", "local"]);
         let err = pull_current_branch("git", &cwd)
             .await
@@ -500,17 +506,7 @@ mod tests {
             GitFailure::Error(v) => v,
             GitFailure::HandBack => panic!("handback"),
         };
-        let err_cmp = error_without_stderr_length(err_val.clone());
-        // check stderrLength >0 in original
-        assert!(
-            err_val
-                .get("stderrLength")
-                .and_then(|n| n.as_u64())
-                .unwrap_or(0)
-                > 0
-                || err_val.get("stderrLength").is_none()
-        );
-        // field stderrLength removed, compare
+        // Exact match required – unexpected stderrLength fails
         let expected_no_upstream = json!({
             "_tag":"GitCommandError",
             "operation":"GitVcsDriver.pullCurrentBranch",
@@ -519,9 +515,9 @@ mod tests {
             "argumentCount":2,
             "detail":"Current branch has no upstream configured. Push with upstream first."
         });
-        assert_eq!(err_cmp, expected_no_upstream);
+        assert_eq!(err_val, expected_no_upstream);
 
-        // 4. detached HEAD
+        // 4. detached HEAD (exact)
         run_git(r_path, &["checkout", "-q", "--detach", "main"]);
         let err = pull_current_branch("git", &cwd)
             .await
@@ -530,7 +526,6 @@ mod tests {
             GitFailure::Error(v) => v,
             _ => panic!("handback"),
         };
-        let err_cmp = error_without_stderr_length(err_val);
         let expected_detached = json!({
             "_tag":"GitCommandError",
             "operation":"GitVcsDriver.pullCurrentBranch",
@@ -539,7 +534,7 @@ mod tests {
             "argumentCount":2,
             "detail":"Cannot pull from detached HEAD."
         });
-        assert_eq!(err_cmp, expected_detached);
+        assert_eq!(err_val, expected_detached);
 
         // 5. diverged: commit c in r and d in up
         run_git(r_path, &["checkout", "-q", "main"]);
@@ -558,21 +553,19 @@ mod tests {
             GitFailure::Error(v) => v,
             _ => panic!("handback"),
         };
-        // Verify fields except stderrLength
-        assert_eq!(err_val["_tag"], "GitCommandError");
-        assert_eq!(err_val["operation"], "GitVcsDriver.pullCurrentBranch.pull");
-        assert_eq!(err_val["command"], "git");
-        assert_eq!(err_val["cwd"], cwd);
-        assert_eq!(err_val["argumentCount"], 2);
-        assert_eq!(err_val["exitCode"], 128);
-        assert_eq!(err_val["stdoutLength"], 0);
-        assert_eq!(err_val["detail"], "git pull failed");
-        assert!(err_val.get("reason").is_none());
-        let stderr_len = err_val
-            .get("stderrLength")
-            .and_then(|n| n.as_u64())
-            .expect("stderrLength");
-        assert!(stderr_len > 0);
+        assert_positive_stderr_length(&err_val);
+        let err_cmp = error_without_stderr_length(err_val);
+        let expected_diverged = json!({
+            "_tag":"GitCommandError",
+            "operation":"GitVcsDriver.pullCurrentBranch.pull",
+            "command":"git",
+            "cwd": cwd,
+            "argumentCount":2,
+            "exitCode":128,
+            "stdoutLength":0,
+            "detail":"git pull failed"
+        });
+        assert_eq!(err_cmp, expected_diverged);
 
         // 6. remote unreachable
         let missing = tempfile::tempdir().expect("missing remote dir");
@@ -587,14 +580,19 @@ mod tests {
             GitFailure::Error(v) => v,
             _ => panic!("handback"),
         };
-        assert_eq!(err_val["operation"], "GitVcsDriver.pullCurrentBranch.pull");
-        assert_eq!(err_val["argumentCount"], 2);
-        assert_eq!(err_val["exitCode"], 1);
-        assert_eq!(err_val["stdoutLength"], 0);
-        assert_eq!(err_val["reason"], "remote_unreachable");
-        assert_eq!(
-            err_val["detail"],
-            "Git could not access the remote repository. Check the remote URL and repository permissions on the server."
-        );
+        assert_positive_stderr_length(&err_val);
+        let err_cmp = error_without_stderr_length(err_val);
+        let expected_unreachable = json!({
+            "_tag":"GitCommandError",
+            "operation":"GitVcsDriver.pullCurrentBranch.pull",
+            "command":"git",
+            "cwd": cwd,
+            "argumentCount":2,
+            "exitCode":1,
+            "stdoutLength":0,
+            "reason":"remote_unreachable",
+            "detail":"Git could not access the remote repository. Check the remote URL and repository permissions on the server."
+        });
+        assert_eq!(err_cmp, expected_unreachable);
     }
 }
