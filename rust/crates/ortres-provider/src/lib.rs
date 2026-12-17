@@ -27,4 +27,5 @@ pub mod provider_options;
 pub mod semver;
 pub mod tool_output;
 pub mod usage_record;
+pub mod xai_notifications;
 pub mod xai_requests;
