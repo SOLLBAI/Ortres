@@ -1971,22 +1971,16 @@ code {
   -webkit-app-region: drag;
 }
 
-/* Electron 44 inherits app-region. Reset children to the initial value so they
-   do not add drag rectangles over fixed controls. Explicit `none` is treated
-   as `no-drag` and breaks titlebar dragging; `initial` emits no rectangle.
-   The base layer lets explicit drag/no-drag utilities take precedence. */
+/* Electron 44 inherits app-region to children, creating unwanted drag rectangles
+   over fixed window controls. Children that are interactive must be no-drag.
+   Empty spacers and non-interactive containers must stay draggable, otherwise
+   the whole header loses its drag affordance (issue #1195: minimize works but
+   drag does not).  We reset only interactive elements, not every direct child.
+   The base layer keeps the specificity low so explicit utilities still win. */
 @layer base {
-  .drag-region > * {
-    -webkit-app-region: initial;
+  .drag-region :is(button, input, textarea, select, a, [role="button"], [data-no-drag]) {
+    -webkit-app-region: no-drag;
   }
-}
-
-.drag-region button,
-.drag-region input,
-.drag-region textarea,
-.drag-region select,
-.drag-region a {
-  -webkit-app-region: no-drag;
 }
 
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */

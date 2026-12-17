@@ -1,7 +1,7 @@
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::payload_scalars::{
-    iso_time, non_negative_int, positive_int, provider_slug, trimmed_non_empty,
+    iso_millis, iso_time, non_negative_int, positive_int, provider_slug, trimmed_non_empty,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -17,7 +17,9 @@ pub struct ProviderFailure {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellTurnItemDetail {
     Error { failure: ProviderFailure },
-    // O27 (#1265) adds `SecretRequest` and `LinkRequest`; O28 (#1266) adds the work variants.
+    SecretRequest,
+    LinkRequest,
+    // O28 (#1266) adds the work variants.
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,6 +159,92 @@ fn decode_failure(value: &Value) -> Option<ProviderFailure> {
     })
 }
 
+fn is_valid_access(value: &Value) -> bool {
+    value.as_str().is_some_and(|access| {
+        matches!(
+            access,
+            "read-only" | "approval-required" | "auto-accept-edits" | "auto" | "full-access"
+        )
+    })
+}
+
+fn decode_secret_request_fields(object: &Map<String, Value>) -> Option<()> {
+    trimmed_non_empty(object.get("label")?)?;
+    object.get("reason")?.as_str()?;
+    if let Some(value) = object.get("url") {
+        value.as_str()?;
+    }
+    if let Some(value) = object.get("placeholder") {
+        value.as_str()?;
+    }
+    if let Some(value) = object.get("delivery")
+        && value.as_str()? != "file"
+    {
+        return None;
+    }
+    if let Some(fields) = object.get("fields") {
+        for field in fields.as_array()? {
+            let field = field.as_object()?;
+            trimmed_non_empty(field.get("name")?)?;
+            trimmed_non_empty(field.get("label")?)?;
+            if let Some(placeholder) = field.get("placeholder") {
+                placeholder.as_str()?;
+            }
+            if let Some(secret) = field.get("secret") {
+                secret.as_bool()?;
+            }
+        }
+    }
+    let status = object.get("secretStatus")?.as_str()?;
+    if !matches!(status, "pending" | "saved" | "declined" | "cancelled") {
+        return None;
+    }
+    Some(())
+}
+
+fn decode_link_request_fields(object: &Map<String, Value>) -> Option<()> {
+    if let Some(value) = object.get("url") {
+        trimmed_non_empty(value)?;
+    }
+    object.get("reason")?.as_str()?;
+    if let Some(value) = object.get("environmentId") {
+        trimmed_non_empty(value)?;
+    }
+    if let Some(value) = object.get("label") {
+        value.as_str()?;
+    }
+    if let Some(value) = object.get("hint") {
+        value.as_str()?;
+    }
+    if let Some(value) = object.get("requestedAccess")
+        && !is_valid_access(value)
+    {
+        return None;
+    }
+    let status = object.get("linkStatus")?.as_str()?;
+    if !matches!(
+        status,
+        "pending" | "linked" | "declined" | "cancelled" | "failed"
+    ) {
+        return None;
+    }
+    if let Some(value) = object.get("linkedEnvironmentId") {
+        trimmed_non_empty(value)?;
+    }
+    if let Some(value) = object.get("linkedLabel") {
+        value.as_str()?;
+    }
+    if let Some(value) = object.get("linkedAccess")
+        && !is_valid_access(value)
+    {
+        return None;
+    }
+    if let Some(value) = object.get("failure") {
+        value.as_str()?;
+    }
+    Some(())
+}
+
 /// `None` when the text is not JSON, a checked field is invalid, or the `type` is not handled yet.
 pub fn decode_shell_turn_item(payload_json: &str) -> Option<ShellTurnItem> {
     let value: Value = serde_json::from_str(payload_json).ok()?;
@@ -191,6 +279,14 @@ pub fn decode_shell_turn_item(payload_json: &str) -> Option<ShellTurnItem> {
         "error" => ShellTurnItemDetail::Error {
             failure: decode_failure(object.get("failure")?)?,
         },
+        "secret_request" => {
+            decode_secret_request_fields(object)?;
+            ShellTurnItemDetail::SecretRequest
+        }
+        "link_request" => {
+            decode_link_request_fields(object)?;
+            ShellTurnItemDetail::LinkRequest
+        }
         _ => return None,
     };
 
@@ -209,6 +305,48 @@ pub fn decode_shell_turn_item(payload_json: &str) -> Option<ShellTurnItem> {
         item_type,
         detail,
     })
+}
+
+/// `secretRequestAsPendingInput`. `None` unless the item is a secret or link card with a `node_id`.
+/// Otherwise `{"id": item.id, "kind": "user_input", "createdAt": started_at or updated_at, "blocking": true, "userOnly": true}`.
+pub fn secret_request_as_pending_input(item: &ShellTurnItem) -> Option<Value> {
+    let is_card = matches!(
+        item.detail,
+        ShellTurnItemDetail::SecretRequest | ShellTurnItemDetail::LinkRequest
+    );
+    if !is_card || item.node_id.is_none() {
+        return None;
+    }
+    let created_at = match item.started_at.as_deref() {
+        Some(started_at) => started_at,
+        None => item.updated_at.as_str(),
+    };
+    Some(serde_json::json!({
+        "id": &item.id,
+        "kind": "user_input",
+        "createdAt": created_at,
+        "blocking": true,
+        "userOnly": true,
+    }))
+}
+
+/// `linkCardStillAsks`: true when `latest_user_authored_message_at` is `None`,
+/// or is not later than the card's `started_at` (or `updated_at` when `started_at` is `None`).
+pub fn link_card_still_asks(
+    item: &ShellTurnItem,
+    latest_user_authored_message_at: Option<&str>,
+) -> bool {
+    let Some(latest) = latest_user_authored_message_at else {
+        return true;
+    };
+    let card_time = match item.started_at.as_deref() {
+        Some(started_at) => started_at,
+        None => item.updated_at.as_str(),
+    };
+    match (iso_millis(latest), iso_millis(card_time)) {
+        (Some(latest_ms), Some(card_ms)) => latest_ms <= card_ms,
+        _ => true,
+    }
 }
 
 #[cfg(test)]
@@ -371,5 +509,130 @@ mod tests {
     fn ignores_unhandled_types() {
         let payload = with(json!({"type": "assistant_message"}));
         assert_eq!(decode(&payload), None);
+    }
+
+    fn waiting(extra: Value) -> Value {
+        let mut payload = with(json!({"status": "waiting"}));
+        merge(&mut payload, extra);
+        payload
+    }
+
+    fn secret_request_payload() -> Value {
+        waiting(json!({
+            "startedAt": "2026-01-01T00:05:00Z",
+            "type": "secret_request",
+            "label": " API key ",
+            "reason": "needed",
+            "secretStatus": "pending",
+        }))
+    }
+
+    #[test]
+    fn decodes_secret_request_and_builds_pending_input() {
+        let item = decode(&secret_request_payload()).expect("valid secret request");
+        assert_eq!(item.item_type, "secret_request");
+        assert_eq!(item.started_at.as_deref(), Some("2026-01-01T00:05:00.000Z"));
+        assert_eq!(item.detail, ShellTurnItemDetail::SecretRequest);
+        assert_eq!(
+            secret_request_as_pending_input(&item),
+            Some(json!({
+                "id": "i1",
+                "kind": "user_input",
+                "createdAt": "2026-01-01T00:05:00.000Z",
+                "blocking": true,
+                "userOnly": true,
+            }))
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_secret_and_link_cards() {
+        assert_eq!(
+            decode(&waiting(json!({
+                "type": "secret_request",
+                "label": "k",
+                "reason": "r",
+                "secretStatus": "stored",
+            }))),
+            None
+        );
+        assert_eq!(
+            decode(&waiting(json!({
+                "type": "link_request",
+                "reason": "r",
+                "linkStatus": "pending",
+                "url": " ",
+            }))),
+            None
+        );
+    }
+
+    #[test]
+    fn decodes_link_request_and_builds_pending_input_from_updated_at() {
+        let item = decode(&waiting(json!({
+            "type": "link_request",
+            "reason": "link vps",
+            "linkStatus": "pending",
+            "hint": "vps",
+            "requestedAccess": "auto",
+        })))
+        .expect("valid link request");
+        assert_eq!(item.detail, ShellTurnItemDetail::LinkRequest);
+        assert_eq!(
+            secret_request_as_pending_input(&item),
+            Some(json!({
+                "id": "i1",
+                "kind": "user_input",
+                "createdAt": "2026-01-01T00:10:00.000Z",
+                "blocking": true,
+                "userOnly": true,
+            }))
+        );
+    }
+
+    #[test]
+    fn pending_input_needs_a_node_and_a_card() {
+        let mut without_node = secret_request_payload();
+        without_node["nodeId"] = Value::Null;
+        let item = decode(&without_node).expect("valid card without node");
+        assert_eq!(secret_request_as_pending_input(&item), None);
+        let error_item = decode(&payload1()).expect("valid error");
+        assert_eq!(secret_request_as_pending_input(&error_item), None);
+    }
+
+    #[test]
+    fn link_card_still_asks_until_the_user_writes_after_it() {
+        let card = |started_at: Option<&str>| ShellTurnItem {
+            id: "i1".to_owned(),
+            thread_id: "t1".to_owned(),
+            run_id: None,
+            node_id: Some("n1".to_owned()),
+            provider_thread_id: None,
+            native_id: None,
+            ordinal: 0,
+            status: "waiting".to_owned(),
+            title: None,
+            started_at: started_at.map(str::to_owned),
+            updated_at: "2026-01-01T02:00:00.000Z".to_owned(),
+            item_type: "link_request".to_owned(),
+            detail: ShellTurnItemDetail::LinkRequest,
+        };
+        assert!(link_card_still_asks(&card(None), None));
+        assert!(link_card_still_asks(
+            &card(None),
+            Some("2026-01-01T01:00:00.000Z")
+        ));
+        assert!(link_card_still_asks(
+            &card(None),
+            Some("2026-01-01T02:00:00.000Z")
+        ));
+        assert!(!link_card_still_asks(
+            &card(None),
+            Some("2026-01-01T02:00:00.001Z")
+        ));
+        assert!(!link_card_still_asks(
+            &card(Some("2026-01-01T01:30:00.000Z")),
+            Some("2026-01-01T01:45:00.000Z")
+        ));
     }
 }
