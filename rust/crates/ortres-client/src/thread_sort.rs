@@ -396,6 +396,215 @@ pub fn js_string_cmp(left: &str, right: &str) -> Ordering {
     left.encode_utf16().cmp(right.encode_utf16())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinnedReorderAssignment {
+    pub id: String,
+    pub order_key: String,
+}
+
+fn pinned_key_for<'a>(keys_by_id: &'a [(String, Option<String>)], id: &str) -> Option<&'a str> {
+    keys_by_id
+        .iter()
+        .rev()
+        .find(|(key_id, _)| key_id == id)
+        .and_then(|(_, key)| key.as_deref())
+}
+
+/// `keys_by_id` holds every row's key, hidden rows included; only `ordered_ids` receive writes.
+pub fn plan_pinned_reorder(
+    ordered_ids: &[String],
+    keys_by_id: &[(String, Option<String>)],
+    moved_id: &str,
+) -> Vec<PinnedReorderAssignment> {
+    let visible: std::collections::HashSet<&str> = ordered_ids.iter().map(String::as_str).collect();
+    let reserved: std::collections::HashSet<&str> = keys_by_id
+        .iter()
+        .filter(|(id, key)| !visible.contains(id.as_str()) && key.is_some())
+        .filter_map(|(_, key)| key.as_deref())
+        .collect();
+    let Some(moved_index) = ordered_ids.iter().position(|id| id == moved_id) else {
+        return Vec::new();
+    };
+    let before_id = moved_index
+        .checked_sub(1)
+        .and_then(|index| ordered_ids.get(index))
+        .map(String::as_str);
+    let after_id = ordered_ids.get(moved_index + 1).map(String::as_str);
+    let before_key = before_id.and_then(|id| pinned_key_for(keys_by_id, id));
+    let after_key = after_id.and_then(|id| pinned_key_for(keys_by_id, id));
+    let before_usable = before_id.is_none() || before_key.is_some();
+    let after_usable = after_id.is_none() || after_key.is_some();
+    if before_usable && after_usable {
+        let mut key = crate::pin_order_key::pin_order_key_between(before_key, after_key);
+        while let Some(current) = key {
+            if !reserved.contains(current.as_str()) {
+                return vec![PinnedReorderAssignment {
+                    id: moved_id.to_string(),
+                    order_key: current,
+                }];
+            }
+            key = crate::pin_order_key::pin_order_key_between(Some(current.as_str()), after_key);
+        }
+    }
+    let spread =
+        crate::pin_order_key::generate_spread_pin_order_keys(ordered_ids.len() + reserved.len());
+    let keys: Vec<String> = spread
+        .into_iter()
+        .filter(|key| !reserved.contains(key.as_str()))
+        .take(ordered_ids.len())
+        .collect();
+    let mut assignments = Vec::new();
+    for (index, id) in ordered_ids.iter().enumerate() {
+        let Some(key) = keys.get(index) else {
+            continue;
+        };
+        if pinned_key_for(keys_by_id, id) == Some(key.as_str()) {
+            continue;
+        }
+        assignments.push(PinnedReorderAssignment {
+            id: id.clone(),
+            order_key: key.clone(),
+        });
+    }
+    assignments
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinnedThreadSortInput {
+    pub id: String,
+    pub created_at: String,
+    pub pin_order_key: Option<String>,
+    pub environment_id: Option<String>,
+}
+
+fn identity_tiebreak(
+    left_id: &str,
+    left_environment: Option<&str>,
+    right_id: &str,
+    right_environment: Option<&str>,
+) -> Ordering {
+    crate::locale_compare::locale_compare(left_id, right_id).then_with(|| {
+        crate::locale_compare::locale_compare(
+            left_environment.unwrap_or(""),
+            right_environment.unwrap_or(""),
+        )
+    })
+}
+
+pub fn sort_pinned_threads_by_order_key<'a, T>(
+    threads: &'a [T],
+    input: impl Fn(&T) -> &PinnedThreadSortInput,
+) -> Vec<&'a T> {
+    if threads.len() < 2 {
+        return threads.iter().collect();
+    }
+    let mut keyed: Vec<(&'a T, &PinnedThreadSortInput)> = Vec::new();
+    let mut keyless: Vec<(&'a T, &PinnedThreadSortInput, i64)> = Vec::new();
+    for thread in threads {
+        let fields = input(thread);
+        if fields.pin_order_key.is_some() {
+            keyed.push((thread, fields));
+        } else {
+            let timestamp = to_sortable_timestamp(Some(fields.created_at.as_str())).unwrap_or(0);
+            keyless.push((thread, fields, timestamp));
+        }
+    }
+    keyed.sort_by(|left, right| {
+        let left_key = left.1.pin_order_key.as_deref().unwrap_or("");
+        let right_key = right.1.pin_order_key.as_deref().unwrap_or("");
+        js_string_cmp(left_key, right_key).then_with(|| {
+            identity_tiebreak(
+                &left.1.id,
+                left.1.environment_id.as_deref(),
+                &right.1.id,
+                right.1.environment_id.as_deref(),
+            )
+        })
+    });
+    keyless.sort_by(|left, right| {
+        right.2.cmp(&left.2).then_with(|| {
+            identity_tiebreak(
+                &left.1.id,
+                left.1.environment_id.as_deref(),
+                &right.1.id,
+                right.1.environment_id.as_deref(),
+            )
+        })
+    });
+    keyed
+        .into_iter()
+        .map(|(thread, _)| thread)
+        .chain(keyless.into_iter().map(|(thread, _, _)| thread))
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActiveThreadSortInput {
+    pub id: String,
+    pub created_at: String,
+    pub unsettled_at: Option<String>,
+    pub active_order_key: Option<String>,
+    pub environment_id: Option<String>,
+}
+
+const IMPLIED_KEY_WIDTH: usize = 10;
+const IMPLIED_KEY_MAX_MS: i64 = 141_167_095_653_375;
+
+fn active_thread_anchor_timestamp_ms(thread: &ActiveThreadSortInput) -> i64 {
+    let created = to_sortable_timestamp(Some(thread.created_at.as_str())).unwrap_or(0);
+    let unsettled = to_sortable_timestamp(thread.unsettled_at.as_deref()).unwrap_or(0);
+    created.max(unsettled)
+}
+
+pub fn active_thread_sort_key(thread: &ActiveThreadSortInput) -> String {
+    if let Some(key) = &thread.active_order_key {
+        return key.clone();
+    }
+    let anchor = active_thread_anchor_timestamp_ms(thread);
+    let mut value = IMPLIED_KEY_MAX_MS - anchor.clamp(0, IMPLIED_KEY_MAX_MS);
+    let mut digits: Vec<char> = Vec::with_capacity(IMPLIED_KEY_WIDTH);
+    for _ in 0..IMPLIED_KEY_WIDTH {
+        let digit = (value % 26) as u8;
+        digits.push(char::from(b'a' + digit));
+        value /= 26;
+    }
+    digits.reverse();
+    let mut key = String::with_capacity(
+        crate::pin_order_key::LEADING_ORDER_TIER.len() + IMPLIED_KEY_WIDTH + 1,
+    );
+    key.push_str(crate::pin_order_key::LEADING_ORDER_TIER);
+    key.extend(digits);
+    key.push('n');
+    key
+}
+
+pub fn sort_active_threads_by_order_key<'a, T>(
+    threads: &'a [T],
+    input: impl Fn(&T) -> &ActiveThreadSortInput,
+) -> Vec<&'a T> {
+    if threads.len() < 2 {
+        return threads.iter().collect();
+    }
+    let mut indexed: Vec<(&'a T, &ActiveThreadSortInput, String)> = threads
+        .iter()
+        .map(|thread| {
+            let fields = input(thread);
+            (thread, fields, active_thread_sort_key(fields))
+        })
+        .collect();
+    indexed.sort_by(|left, right| {
+        js_string_cmp(&left.2, &right.2).then_with(|| {
+            identity_tiebreak(
+                &left.1.id,
+                left.1.environment_id.as_deref(),
+                &right.1.id,
+                right.1.environment_id.as_deref(),
+            )
+        })
+    });
+    indexed.into_iter().map(|(thread, _, _)| thread).collect()
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -940,5 +1149,381 @@ mod tests {
             SidebarThreadSortOrder::CreatedAt,
         );
         assert_eq!(latest.unwrap().id, "b");
+    }
+
+    fn active_thread(
+        id: &str,
+        created_at: &str,
+        unsettled_at: Option<&str>,
+        active_order_key: Option<&str>,
+        environment_id: Option<&str>,
+    ) -> ActiveThreadSortInput {
+        ActiveThreadSortInput {
+            id: id.to_owned(),
+            created_at: created_at.to_owned(),
+            unsettled_at: unsettled_at.map(str::to_owned),
+            active_order_key: active_order_key.map(str::to_owned),
+            environment_id: environment_id.map(str::to_owned),
+        }
+    }
+
+    fn pinned_thread(
+        id: &str,
+        created_at: &str,
+        pin_order_key: Option<&str>,
+        environment_id: Option<&str>,
+    ) -> PinnedThreadSortInput {
+        PinnedThreadSortInput {
+            id: id.to_owned(),
+            created_at: created_at.to_owned(),
+            pin_order_key: pin_order_key.map(str::to_owned),
+            environment_id: environment_id.map(str::to_owned),
+        }
+    }
+
+    fn pinned_ids(threads: &[PinnedThreadSortInput]) -> Vec<String> {
+        sort_pinned_threads_by_order_key(threads, |thread| thread)
+            .into_iter()
+            .map(|thread| match &thread.environment_id {
+                Some(environment) => format!("{}:{environment}", thread.id),
+                None => format!("{}:", thread.id),
+            })
+            .collect()
+    }
+
+    fn active_ids(threads: &[ActiveThreadSortInput]) -> Vec<String> {
+        sort_active_threads_by_order_key(threads, |thread| thread)
+            .into_iter()
+            .map(|thread| match &thread.environment_id {
+                Some(environment) => format!("{}:{environment}", thread.id),
+                None => format!("{}:", thread.id),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn computes_active_thread_sort_keys() {
+        let cases: [(&str, Option<&str>, Option<&str>, &str); 6] = [
+            ("2026-03-09T10:00:00.000Z", None, None, "0zrngkqbqsdn"),
+            (
+                "2026-03-09T10:00:00.000Z",
+                Some("2026-03-10T10:00:00.000Z"),
+                None,
+                "0zrngdizwbfn",
+            ),
+            ("bad", None, None, "0zzzzzzzzzzn"),
+            ("1969-12-31T23:59:59.999Z", None, None, "0zzzzzzzzzzn"),
+            ("2026-03-09T10:00:00.000Z", None, Some("m"), "m"),
+            ("2026-03-09T10:00:00.000Z", None, Some(""), ""),
+        ];
+        for (created, unsettled, key, expected) in cases {
+            let thread = active_thread("t", created, unsettled, key, None);
+            assert_eq!(
+                active_thread_sort_key(&thread),
+                expected,
+                "{created} {key:?}"
+            );
+        }
+    }
+
+    fn reorder(
+        ordered: &[&str],
+        keys: &[(&str, Option<&str>)],
+        moved: &str,
+    ) -> Vec<(String, String)> {
+        let ordered_ids: Vec<String> = ordered.iter().map(|id| (*id).to_owned()).collect();
+        let keys_by_id: Vec<(String, Option<String>)> = keys
+            .iter()
+            .map(|(id, key)| ((*id).to_owned(), key.map(str::to_owned)))
+            .collect();
+        plan_pinned_reorder(&ordered_ids, &keys_by_id, moved)
+            .into_iter()
+            .map(|assignment| (assignment.id, assignment.order_key))
+            .collect()
+    }
+
+    fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
+        values
+            .iter()
+            .map(|(id, key)| ((*id).to_owned(), (*key).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn plans_pinned_reorder() {
+        assert_eq!(
+            reorder(
+                &["a", "moved", "b"],
+                &[
+                    ("a", Some("f")),
+                    ("b", Some("t")),
+                    ("moved", Some("z")),
+                    ("snoozed", Some("m"))
+                ],
+                "moved"
+            ),
+            pairs(&[("moved", "q")])
+        );
+        assert_eq!(
+            reorder(
+                &["a", "moved", "b"],
+                &[("a", Some("f")), ("b", Some("t")), ("moved", Some("z"))],
+                "moved"
+            ),
+            pairs(&[("moved", "m")])
+        );
+        assert_eq!(
+            reorder(&["moved", "a"], &[("a", Some("f"))], "moved"),
+            pairs(&[("moved", "d")])
+        );
+        assert_eq!(
+            reorder(&["a", "moved"], &[("a", Some("f"))], "moved"),
+            pairs(&[("moved", "q")])
+        );
+        assert_eq!(reorder(&["a", "b"], &[("a", Some("f"))], "x"), Vec::new());
+        assert_eq!(
+            reorder(
+                &["c", "a", "b"],
+                &[("a", None), ("b", None), ("c", None)],
+                "c"
+            ),
+            pairs(&[("c", "gn"), ("a", "nb"), ("b", "tn")])
+        );
+        assert_eq!(
+            reorder(
+                &["c", "a", "b"],
+                &[
+                    ("a", None),
+                    ("b", None),
+                    ("c", None),
+                    ("h0", Some("gn")),
+                    ("h1", Some("nb")),
+                ],
+                "c"
+            ),
+            pairs(&[("c", "ej"), ("a", "ir"), ("b", "rj")])
+        );
+        assert_eq!(
+            reorder(
+                &["a", "moved", "b"],
+                &[("a", Some("f")), ("b", Some("fa"))],
+                "moved"
+            ),
+            pairs(&[("a", "gn"), ("moved", "nb"), ("b", "tn")])
+        );
+        assert_eq!(
+            reorder(
+                &["a", "moved", "b"],
+                &[("a", Some("nb")), ("b", Some("ir"))],
+                "moved"
+            ),
+            pairs(&[("a", "gn"), ("moved", "nb"), ("b", "tn")])
+        );
+        assert_eq!(
+            reorder(
+                &["a", "b", "moved"],
+                &[("a", Some("ir")), ("b", Some("rj")), ("moved", Some("nb"))],
+                "moved"
+            ),
+            pairs(&[("moved", "w")])
+        );
+    }
+
+    #[test]
+    fn pinned_reorder_skips_reserved_hidden_keys() {
+        let spread = crate::pin_order_key::generate_spread_pin_order_keys(6);
+        let mut keys_by_id: Vec<(String, Option<String>)> = spread
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (format!("hidden-{index}"), Some(key.clone())))
+            .collect();
+        for id in ["a", "b", "c"] {
+            keys_by_id.push((id.to_owned(), None));
+        }
+        let ordered = vec!["c".to_owned(), "a".to_owned(), "b".to_owned()];
+        let assignments = plan_pinned_reorder(&ordered, &keys_by_id, "c");
+        let ids: Vec<&str> = assignments.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["c", "a", "b"]);
+        let keys: Vec<&String> = assignments.iter().map(|a| &a.order_key).collect();
+        assert!(keys.windows(2).all(|pair| pair[0] < pair[1]));
+        let unique: std::collections::HashSet<&String> = keys.iter().copied().collect();
+        assert_eq!(unique.len(), keys.len());
+        assert!(
+            assignments
+                .iter()
+                .all(|assignment| !spread.contains(&assignment.order_key))
+        );
+    }
+
+    #[test]
+    fn sorts_pinned_threads_by_order_key() {
+        let threads = [
+            pinned_thread("k2", "2026-03-09T10:00:00.000Z", Some("t"), None),
+            pinned_thread("n1", "2026-03-09T09:00:00.000Z", None, None),
+            pinned_thread("k1", "2026-03-09T10:00:00.000Z", Some("f"), None),
+            pinned_thread("n2", "2026-03-09T11:00:00.000Z", None, None),
+            pinned_thread("n0", "bad", None, None),
+        ];
+        assert_eq!(
+            pinned_ids(&threads),
+            vec!["k1:", "k2:", "n2:", "n1:", "n0:"]
+        );
+
+        let same_key = [
+            pinned_thread("b", "2026-03-09T10:00:00.000Z", Some("m"), Some("e2")),
+            pinned_thread("a", "2026-03-09T10:00:00.000Z", Some("m"), Some("e2")),
+            pinned_thread("a", "2026-03-09T10:00:00.000Z", Some("m"), Some("e1")),
+            pinned_thread("a", "2026-03-09T10:00:00.000Z", Some("m"), None),
+        ];
+        assert_eq!(pinned_ids(&same_key), vec!["a:", "a:e1", "a:e2", "b:e2"]);
+
+        let locale_ids: Vec<PinnedThreadSortInput> = ["B", "a", "b", "_"]
+            .iter()
+            .map(|id| pinned_thread(id, "2026-03-09T10:00:00.000Z", Some("m"), None))
+            .collect();
+        assert_eq!(pinned_ids(&locale_ids), vec!["_:", "a:", "b:", "B:"]);
+    }
+
+    #[test]
+    fn sorts_active_threads_by_order_key() {
+        let threads = [
+            active_thread(
+                "arranged-first",
+                "2026-03-09T09:00:00.000Z",
+                None,
+                Some("f"),
+                None,
+            ),
+            active_thread("new", "2026-03-09T11:00:00.000Z", None, None, None),
+            active_thread(
+                "arranged-last",
+                "2026-03-09T12:00:00.000Z",
+                Some("2026-03-09T13:00:00.000Z"),
+                Some("t"),
+                None,
+            ),
+            active_thread(
+                "reopened",
+                "2026-03-01T09:00:00.000Z",
+                Some("2026-03-09T12:00:00.000Z"),
+                None,
+                None,
+            ),
+        ];
+        assert_eq!(
+            sort_active_threads_by_order_key(&threads, |thread| thread)
+                .into_iter()
+                .map(|thread| thread.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["reopened", "new", "arranged-first", "arranged-last"]
+        );
+
+        let newer = active_thread("newer", "2026-03-09T12:00:00.000Z", None, None, None);
+        let older = active_thread("older", "2026-03-09T10:00:00.000Z", None, None, None);
+        let newer_key = active_thread_sort_key(&newer);
+        let older_key = active_thread_sort_key(&older);
+        assert_eq!(newer_key, "0zrngkahzvbn");
+        assert_eq!(older_key, "0zrngkqbqsdn");
+        assert_eq!(
+            crate::pin_order_key::pin_order_key_between(Some(&newer_key), Some(&older_key)),
+            Some("0zrngki".to_owned())
+        );
+        let ordered = [
+            active_thread("saved", "2026-03-11T09:00:00.000Z", None, Some("b"), None),
+            older.clone(),
+            active_thread(
+                "arranged",
+                "2026-03-01T09:00:00.000Z",
+                None,
+                Some("0zrngki"),
+                None,
+            ),
+            newer,
+            active_thread("brand-new", "2026-03-10T09:00:00.000Z", None, None, None),
+        ];
+        assert_eq!(
+            sort_active_threads_by_order_key(&ordered, |thread| thread)
+                .into_iter()
+                .map(|thread| thread.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["brand-new", "newer", "arranged", "older", "saved"]
+        );
+    }
+
+    #[test]
+    fn breaks_active_ties_by_id_then_environment_with_locale_compare() {
+        for active_order_key in [None, Some("m")] {
+            let threads = [
+                active_thread(
+                    "thread-b",
+                    "2026-03-09T10:00:00.000Z",
+                    None,
+                    active_order_key,
+                    Some("env-a"),
+                ),
+                active_thread(
+                    "thread-a",
+                    "2026-03-09T10:00:00.000Z",
+                    None,
+                    active_order_key,
+                    Some("env-b"),
+                ),
+                active_thread(
+                    "thread-a",
+                    "2026-03-09T10:00:00.000Z",
+                    None,
+                    active_order_key,
+                    Some("env-a"),
+                ),
+            ];
+            assert_eq!(
+                active_ids(&threads),
+                vec!["thread-a:env-a", "thread-a:env-b", "thread-b:env-a"],
+                "{active_order_key:?}"
+            );
+        }
+
+        let same_time = [
+            active_thread("Z", "2026-03-09T10:00:00.000Z", None, None, None),
+            active_thread("a", "2026-03-09T10:00:00.000Z", None, None, None),
+        ];
+        assert_eq!(
+            sort_active_threads_by_order_key(&same_time, |thread| thread)
+                .into_iter()
+                .map(|thread| thread.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "Z"]
+        );
+    }
+
+    #[test]
+    fn reorders_a_large_active_list_on_top_of_implied_keys() {
+        let ids: Vec<String> = (0..1200).map(|index| index.to_string()).collect();
+        let ordered: Vec<String> = ids.iter().rev().cloned().collect();
+        let keys_by_id: Vec<(String, Option<String>)> =
+            ids.iter().map(|id| (id.clone(), None)).collect();
+        let assignments = plan_pinned_reorder(&ordered, &keys_by_id, &ordered[0]);
+        let assigned: std::collections::HashMap<String, String> = assignments
+            .into_iter()
+            .map(|assignment| (assignment.id, assignment.order_key))
+            .collect();
+        let threads: Vec<ActiveThreadSortInput> = ids
+            .iter()
+            .map(|id| {
+                active_thread(
+                    id,
+                    "2026-03-09T10:00:00.000Z",
+                    None,
+                    assigned.get(id).map(String::as_str),
+                    None,
+                )
+            })
+            .collect();
+        let sorted: Vec<&str> = sort_active_threads_by_order_key(&threads, |thread| thread)
+            .into_iter()
+            .map(|thread| thread.id.as_str())
+            .collect();
+        let expected: Vec<&str> = ordered.iter().map(String::as_str).collect();
+        assert_eq!(sorted, expected);
     }
 }
