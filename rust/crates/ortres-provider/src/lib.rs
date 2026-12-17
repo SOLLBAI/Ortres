@@ -18,3 +18,4 @@ pub mod opencode_usage;
 pub mod usage_record;
 pub mod claude_tool_input;
 pub mod claude_plan_steps;
+pub mod provider_options;
