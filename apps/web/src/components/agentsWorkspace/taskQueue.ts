@@ -571,9 +571,13 @@ export function takeQueuedTask(
   tasks: ReadonlyArray<WorkspaceTask>,
   taskId: string,
   agentId: string,
+  /** When the member takes it. The task's start time was when it was queued, hours earlier. */
+  at: string,
 ): ReadonlyArray<WorkspaceTask> {
   return tasks.map((task) =>
-    task.id === taskId && isWaitingInQueue(task) ? { ...task, agentId, status: "running" } : task,
+    task.id === taskId && isWaitingInQueue(task)
+      ? { ...task, agentId, status: "running", startedAt: at }
+      : task,
   );
 }
 
