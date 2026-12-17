@@ -66,6 +66,7 @@ function GroupSessionWatcher({
   onSettle,
   onClaim,
   onOrphaned,
+  isDelivering,
   onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
@@ -77,6 +78,7 @@ function GroupSessionWatcher({
   /** Takes the server lease; false when another client already owns this request. */
   onClaim: (requestId: string) => Promise<boolean>;
   onOrphaned?: ((requestId: string) => void) | undefined;
+  isDelivering?: ((requestId: string) => boolean) | undefined;
   onEarlyHandoffs: EarlyHandoffs;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
@@ -177,6 +179,7 @@ function GroupSessionWatcher({
     if (outcome.kind === "pending") {
       if (
         onOrphaned !== undefined &&
+        !(isDelivering?.(request.id) ?? false) &&
         isOrphanedRunningRequest(runDetails, request, Date.now()) &&
         !settled.current &&
         !claiming.current
@@ -230,6 +233,7 @@ function GroupSessionWatcher({
     calls,
     gateSettle,
     gt,
+    isDelivering,
     onCancelQueued,
     onClaim,
     onOrphaned,
@@ -252,6 +256,7 @@ export function GroupSessionWatchers({
   onSettle,
   onClaim,
   onOrphaned,
+  isDelivering,
   onEarlyHandoffs,
   onStartQueued,
   onCancelQueued,
@@ -263,6 +268,7 @@ export function GroupSessionWatchers({
   /** Takes the server lease; false when another client already owns this request. */
   onClaim: (requestId: string) => Promise<boolean>;
   onOrphaned?: ((requestId: string) => void) | undefined;
+  isDelivering?: ((requestId: string) => boolean) | undefined;
   onEarlyHandoffs: EarlyHandoffs;
   onStartQueued: QueuedRunAction;
   onCancelQueued: QueuedRunAction;
@@ -283,6 +289,7 @@ export function GroupSessionWatchers({
         onSettle={onSettle}
         onClaim={onClaim}
         onOrphaned={onOrphaned}
+        isDelivering={isDelivering}
         onEarlyHandoffs={onEarlyHandoffs}
         onStartQueued={onStartQueued}
         onCancelQueued={onCancelQueued}
