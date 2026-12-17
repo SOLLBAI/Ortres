@@ -8,6 +8,7 @@ pub mod github_emoji_aliases;
 pub mod handoff;
 pub mod image_attachment_size;
 pub mod inference_activity;
+pub mod issue_list;
 pub mod issue_selection;
 pub mod load_balancing;
 pub mod locale_compare;
