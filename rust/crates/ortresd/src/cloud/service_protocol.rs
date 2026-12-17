@@ -121,6 +121,41 @@ pub fn disabled_service_task(task_xml: &str) -> String {
     )
 }
 
+fn is_js_space(character: char) -> bool {
+    character.is_whitespace() || character == '\u{feff}'
+}
+
+fn find_plist_string(contents: &str, name: &str, through_array: bool) -> Option<String> {
+    let key_tag = format!("<key>{name}</key>");
+    let mut search_start = 0usize;
+    while let Some(rel) = contents[search_start..].find(&key_tag) {
+        let after_key_start = search_start + rel + key_tag.len();
+        let after_key = contents[after_key_start..].trim_start_matches(is_js_space);
+        let after_array = if through_array {
+            let Some(rest) = after_key.strip_prefix("<array>") else {
+                search_start = after_key_start;
+                continue;
+            };
+            rest.trim_start_matches(is_js_space)
+        } else {
+            after_key
+        };
+        let Some(rest) = after_array.strip_prefix("<string>") else {
+            search_start = after_key_start;
+            continue;
+        };
+        let Some(lt_rel) = rest.find('<') else {
+            search_start = after_key_start;
+            continue;
+        };
+        if rest[lt_rel..].starts_with("</string>") {
+            return Some(unescape_xml_text(&rest[..lt_rel]));
+        }
+        search_start = after_key_start;
+    }
+    None
+}
+
 pub fn service_unit_environment_value_of(contents: &str, name: &str) -> Option<String> {
     // Systemd: ^Environment=name=(.*)$ multiline
     for line in contents.lines() {
@@ -129,42 +164,34 @@ pub fn service_unit_environment_value_of(contents: &str, name: &str) -> Option<S
             return Some(unquote_systemd_value(rest.trim()));
         }
     }
-    // plist: <key>name</key>\s*<string>([^<]*)</string>
-    let key = format!("<key>{}</key>", name);
-    if let Some(key_pos) = contents.find(&key) {
-        let after = &contents[key_pos + key.len()..];
-        if let Some(s_start) = after.find("<string>") {
-            let after_s = &after[s_start + "<string>".len()..];
-            if let Some(s_end) = after_s.find("</string>") {
-                let raw = &after_s[..s_end];
-                return Some(unescape_xml_text(raw));
-            }
-        }
-    }
-    None
+    find_plist_string(contents, name, false)
 }
 
 pub fn service_unit_base_dir_of(contents: &str) -> Option<String> {
     if let Some(unix) = service_unit_environment_value_of(contents, "ORTRES_HOME") {
         return Some(unix);
     }
-    // task: <Arguments>[^<]* "--base-dir" "([^"]*)"
-    if let Some(args_start) = contents.find("<Arguments>") {
-        let args = &contents[args_start..];
-        if let Some(end) = args.find("</Arguments>") {
-            let segment = &args[..end];
-            if let Some(base_pos) = segment.find("--base-dir") {
-                let after = &segment[base_pos + "--base-dir".len()..];
-                // find "([^"]*)"
-                if let Some(q1) = after.find('"') {
-                    let after_q1 = &after[q1 + 1..];
-                    if let Some(q2) = after_q1.find('"') {
-                        let raw = &after_q1[..q2];
-                        return Some(unquote_windows_argument(raw));
-                    }
-                }
+    const MARKER: &str = " \"--base-dir\" \"";
+    let mut search_start = 0usize;
+    while let Some(tag_rel) = contents[search_start..].find("<Arguments>") {
+        let tag_end = search_start + tag_rel + "<Arguments>".len();
+        let segment_end = contents[tag_end..]
+            .find('<')
+            .map_or(contents.len(), |rel| tag_end + rel);
+        let segment = &contents[tag_end..segment_end];
+        let mut from_end = segment.len();
+        while let Some(marker_rel) = segment[..from_end].rfind(MARKER) {
+            let capture_start = marker_rel + MARKER.len();
+            if let Some(close_rel) = segment[capture_start..].find('"') {
+                let raw = &segment[capture_start..capture_start + close_rel];
+                return Some(unquote_windows_argument(raw));
             }
+            if marker_rel == 0 {
+                break;
+            }
+            from_end = marker_rel;
         }
+        search_start = tag_end;
     }
     None
 }
@@ -189,18 +216,7 @@ pub fn service_unit_log_path_of(contents: &str) -> Option<String> {
         }
     }
     // plist <key>StandardOutPath</key> <string>
-    let key = "<key>StandardOutPath</key>";
-    if let Some(key_pos) = contents.find(key) {
-        let after = &contents[key_pos + key.len()..];
-        if let Some(s_start) = after.find("<string>") {
-            let after_s = &after[s_start + "<string>".len()..];
-            if let Some(s_end) = after_s.find("</string>") {
-                let raw = &after_s[..s_end];
-                return Some(unescape_xml_text(raw));
-            }
-        }
-    }
-    None
+    find_plist_string(contents, "StandardOutPath", false)
 }
 
 pub fn service_unit_program_of(contents: &str) -> Option<String> {
@@ -233,19 +249,8 @@ pub fn service_unit_program_of(contents: &str) -> Option<String> {
         }
     }
     // plist ProgramArguments array first string
-    let key = "<key>ProgramArguments</key>";
-    if let Some(key_pos) = contents.find(key) {
-        let after = &contents[key_pos + key.len()..];
-        if let Some(array_pos) = after.find("<array>") {
-            let after_array = &after[array_pos + "<array>".len()..];
-            if let Some(s_start) = after_array.find("<string>") {
-                let after_s = &after_array[s_start + "<string>".len()..];
-                if let Some(s_end) = after_s.find("</string>") {
-                    let raw = &after_s[..s_end];
-                    return Some(unescape_xml_text(raw));
-                }
-            }
-        }
+    if let Some(plist) = find_plist_string(contents, "ProgramArguments", true) {
+        return Some(plist);
     }
     // task <Arguments>--headless "([^"]*)"
     if let Some(args_pos) = contents.find("<Arguments>") {
@@ -430,6 +435,48 @@ mod tests {
         // Trailing backslash halved -> "C:\Users\test"
         let base = service_unit_base_dir_of(task);
         assert!(base.is_some());
+    }
+
+    #[test]
+    fn base_dir_of_reads_quoted_argument_pair_after_headless() {
+        let task = r#"<Arguments>--headless "node" "--base-dir" "C:/data"</Arguments>"#;
+        assert_eq!(service_unit_base_dir_of(task), Some("C:/data".to_string()));
+    }
+
+    #[test]
+    fn plist_values_must_follow_their_key_with_only_whitespace() {
+        assert_eq!(
+            service_unit_environment_value_of(
+                "<key>ORTRES_HOME</key><key>other</key><string>wrong</string>",
+                "ORTRES_HOME",
+            ),
+            None
+        );
+        assert_eq!(
+            service_unit_environment_value_of(
+                "<key>ORTRES_HOME</key>\n\t<string>/home/user</string>",
+                "ORTRES_HOME",
+            ),
+            Some("/home/user".to_string())
+        );
+        assert_eq!(
+            service_unit_log_path_of(
+                "<key>StandardOutPath</key><key>other</key><string>/tmp/wrong</string>",
+            ),
+            None
+        );
+        assert_eq!(
+            service_unit_program_of(
+                "<key>ProgramArguments</key><key>other</key><array><string>/wrong</string></array>",
+            ),
+            None
+        );
+        assert_eq!(
+            service_unit_program_of(
+                "<key>ProgramArguments</key>\n<array>\n<string>/bin/ortresd</string></array>",
+            ),
+            Some("/bin/ortresd".to_string())
+        );
     }
 
     #[test]
