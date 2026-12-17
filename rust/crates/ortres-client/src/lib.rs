@@ -24,3 +24,4 @@ pub mod command_label;
 pub mod load_balancing;
 pub mod provider_instance_ids;
 pub mod pull_request_query;
+pub mod pull_request_editing;
