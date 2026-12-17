@@ -21,6 +21,7 @@ mod marketplace;
 mod methods;
 mod net;
 mod node_calls;
+mod older_settled;
 mod peer_links;
 mod pr_linked_threads;
 mod proxy;
