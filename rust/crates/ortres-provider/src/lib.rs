@@ -10,6 +10,7 @@ pub mod claude_message_text;
 pub mod claude_model_catalog;
 pub mod claude_plan_steps;
 pub mod claude_tool_input;
+pub mod claude_tool_result;
 pub mod claude_workflow;
 pub mod cli_args;
 pub mod codex_approvals;
