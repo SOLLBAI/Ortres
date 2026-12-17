@@ -453,9 +453,8 @@ fn compaction_summary(update: &Value) -> String {
 
 fn compact_tool_call(
     update: &Value,
-    summary: &str,
     status: &str,
-    include_raw_output: bool,
+    raw_output: Option<Value>,
 ) -> Option<AcpToolCallState> {
     let compaction_id = update
         .get("compactionId")
@@ -472,12 +471,7 @@ fn compact_tool_call(
     );
     input.insert("kind".to_owned(), Value::String("think".to_owned()));
     input.insert("status".to_owned(), Value::String(status.to_owned()));
-    if include_raw_output {
-        let raw_output = if summary.is_empty() {
-            Value::Null
-        } else {
-            Value::String(summary.to_owned())
-        };
+    if let Some(raw_output) = raw_output {
         input.insert("rawOutput".to_owned(), raw_output);
     }
     if let Some(meta) = update.get("_meta") {
@@ -622,10 +616,14 @@ pub fn parse_session_update_event(params: &Value) -> ParsedSessionUpdate {
                 Some("failed") | Some("cancelled") => "failed",
                 _ => "inProgress",
             };
-            let include_raw_output = update.get("summary").is_some();
-            if let Some(mut tool_call) =
-                compact_tool_call(update, &summary, status, include_raw_output)
-            {
+            let raw_output = update.get("summary").map(|_| {
+                if summary.is_empty() {
+                    Value::Null
+                } else {
+                    Value::String(summary.clone())
+                }
+            });
+            if let Some(mut tool_call) = compact_tool_call(update, status, raw_output) {
                 if let Some(error) = update.get("error") {
                     tool_call
                         .data
@@ -639,9 +637,8 @@ pub fn parse_session_update_event(params: &Value) -> ParsedSessionUpdate {
         }
         Some("compaction_summary_chunk") => {
             let text = acp_content_block_display_text(update.get("content").unwrap_or(&null));
-            let summary = text.as_deref().unwrap_or("");
             if let Some(tool_call) =
-                compact_tool_call(update, summary, "inProgress", text.is_some())
+                compact_tool_call(update, "inProgress", text.map(Value::String))
             {
                 events.push(AcpParsedSessionEvent::ToolCallUpdated {
                     tool_call,
@@ -1155,6 +1152,23 @@ mod tests {
         }))
         .expect("video");
         assert!(!no_output.data.contains_key("rawOutput"));
+        let empty_text = tool_call_of(json!({
+            "sessionUpdate": "compaction_summary_chunk",
+            "compactionId": "compact-1",
+            "content": {"type": "text", "text": ""},
+        }))
+        .expect("empty text");
+        assert_eq!(empty_text.data.get("rawOutput"), Some(&json!("")));
+        assert_eq!(
+            serde_json::to_string(&empty_text.to_json()).unwrap(),
+            r#"{"toolCallId":"acp-compaction:compact-1","kind":"think","title":"Compact context","status":"inProgress","data":{"toolCallId":"acp-compaction:compact-1","kind":"think","title":"Compact context","rawOutput":""}}"#
+        );
+        let missing_content = tool_call_of(json!({
+            "sessionUpdate": "compaction_summary_chunk",
+            "compactionId": "compact-1",
+        }))
+        .expect("missing content");
+        assert!(!missing_content.data.contains_key("rawOutput"));
 
         let without_summary_key = tool_call_of(json!({
             "sessionUpdate": "compaction_update",
@@ -1176,6 +1190,7 @@ mod tests {
                 "summary": summary,
             }))
             .expect("summary update");
+            assert_eq!(update.data.get("rawOutput"), Some(&Value::Null));
             let merged = merge_tool_call_state(Some(&draft), &update);
             assert!(!merged.data.contains_key("rawOutput"));
         }
