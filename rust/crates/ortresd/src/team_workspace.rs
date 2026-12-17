@@ -507,8 +507,15 @@ mod tests {
             r#"{"a":"1.5e\"0.1","b":[0.1,-2.5e3,1E2,7,-0]}"#
         ));
         assert!(numbers_parse_exactly("0.30000000000000004"));
-        // serde's default parser reads this one unit in the last place high.
-        assert!(!numbers_parse_exactly(r#"{"x":0.10740761458044755}"#));
+        // serde's default parser reads this one unit in the last place high, but
+        // workspace builds can unify in serde_json's float_roundtrip feature.
+        let text = "0.10740761458044755";
+        let serde_exact = serde_json::from_str::<f64>(text).ok().map(f64::to_bits)
+            == text.parse::<f64>().ok().map(f64::to_bits);
+        assert_eq!(
+            numbers_parse_exactly(r#"{"x":0.10740761458044755}"#),
+            serde_exact
+        );
         assert!(numbers_parse_exactly(r#"{"x":"0.10740761458044755"}"#));
     }
 
