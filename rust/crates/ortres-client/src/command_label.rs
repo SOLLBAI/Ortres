@@ -799,6 +799,1500 @@ pub fn shell_command_argument_index(tokens: &[String], start: usize) -> Option<u
     None
 }
 
+const MAX_COMMAND_SEGMENTS: i64 = 64;
+
+const SHELL_PROGRAMS: &[&str] = &["sh", "bash", "zsh", "dash", "ash", "ksh", "fish"];
+const WINDOWS_SHELL_PROGRAMS: &[&str] = &[
+    "cmd",
+    "cmd.exe",
+    "powershell",
+    "powershell.exe",
+    "pwsh",
+    "pwsh.exe",
+];
+const SHELL_COMMAND_WRAPPERS: &[&str] = &["builtin", "command", "exec"];
+const SHELL_PRECOMMAND_MODIFIERS: &[&str] = &["nocorrect", "noglob", "time"];
+const POWERSHELL_SETUP_PROGRAMS: &[&str] = &["pop-location", "push-location", "set-location"];
+const POWERSHELL_FLAGS: &[&str] = &["-mta", "-nologo", "-noninteractive", "-noprofile", "-sta"];
+const POWERSHELL_OPTIONS_WITH_VALUE: &[&str] = &[
+    "-configurationname",
+    "-executionpolicy",
+    "-inputformat",
+    "-outputformat",
+    "-version",
+    "-windowstyle",
+    "-workingdirectory",
+];
+const START_PROCESS_FLAGS: &[&str] = &[
+    "-confirm",
+    "-debug",
+    "-loaduserprofile",
+    "-nonewwindow",
+    "-passthru",
+    "-usenewenvironment",
+    "-verbose",
+    "-wait",
+    "-whatif",
+];
+const START_PROCESS_OPTIONS_WITH_VALUE: &[&str] = &[
+    "-argumentlist",
+    "-credential",
+    "-environment",
+    "-erroraction",
+    "-errorvariable",
+    "-informationaction",
+    "-informationvariable",
+    "-outbuffer",
+    "-outvariable",
+    "-pipelinevariable",
+    "-progressaction",
+    "-redirectstandarderror",
+    "-redirectstandardinput",
+    "-redirectstandardoutput",
+    "-verb",
+    "-warningaction",
+    "-warningvariable",
+    "-windowstyle",
+    "-workingdirectory",
+];
+const SKIPPABLE_SUDO_PROBES: &[&str] = &["[", "[[", "test", "true"];
+const NON_PROGRAM_PREFIX_CHARACTERS: &str = "<>(){}[];|&$`#!%@:";
+const NON_PROGRAM_SUFFIX_CHARACTERS: &str = "){]}`";
+
+const NON_DESCRIPTIVE_SHELL_PROGRAMS: &[&str] = &[
+    "!",
+    "#",
+    ".",
+    ":",
+    "[",
+    "[[",
+    "alias",
+    "and",
+    "autoload",
+    "begin",
+    "bg",
+    "bind",
+    "bindkey",
+    "break",
+    "builtin",
+    "caller",
+    "case",
+    "catch",
+    "cd",
+    "command",
+    "compgen",
+    "complete",
+    "compopt",
+    "continue",
+    "coproc",
+    "declare",
+    "dirs",
+    "disown",
+    "do",
+    "done",
+    "elif",
+    "else",
+    "enable",
+    "end",
+    "esac",
+    "eval",
+    "exec",
+    "exit",
+    "export",
+    "false",
+    "fc",
+    "fg",
+    "fi",
+    "finally",
+    "for",
+    "foreach",
+    "function",
+    "getopts",
+    "history",
+    "if",
+    "in",
+    "jobs",
+    "let",
+    "local",
+    "logout",
+    "mapfile",
+    "nocorrect",
+    "noglob",
+    "not",
+    "or",
+    "popd",
+    "pushd",
+    "read",
+    "readarray",
+    "readonly",
+    "repeat",
+    "return",
+    "select",
+    "set",
+    "setopt",
+    "shift",
+    "shopt",
+    "source",
+    "switch",
+    "suspend",
+    "test",
+    "then",
+    "time",
+    "times",
+    "trap",
+    "try",
+    "true",
+    "type",
+    "typeset",
+    "ulimit",
+    "umask",
+    "unalias",
+    "until",
+    "unset",
+    "unsetopt",
+    "wait",
+    "while",
+];
+
+const TERMINAL_SHELL_PROGRAMS: &[&str] = &[
+    "and", "begin", "break", "case", "catch", "continue", "coproc", "do", "done", "elif", "else",
+    "end", "esac", "exec", "exit", "false", "fi", "finally", "for", "foreach", "function", "if",
+    "in", "not", "or", "repeat", "return", "select", "switch", "then", "try", "until", "while",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommandProgramContext {
+    Exec,
+    Shell,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommandWrapper {
+    Env,
+    Sudo,
+}
+
+struct PowerShellAssignment {
+    matched: bool,
+    program: Option<String>,
+}
+
+struct WindowsShellPayload {
+    matched: bool,
+    program: Option<String>,
+}
+
+struct LiteralAssignmentProgram {
+    name: String,
+    program: Option<String>,
+}
+
+fn wrapper_options_with_value(wrapper: CommandWrapper) -> &'static [&'static str] {
+    match wrapper {
+        CommandWrapper::Env => &["-C", "--chdir", "-S", "--split-string", "-u", "--unset"],
+        CommandWrapper::Sudo => &[
+            "-C",
+            "--close-from",
+            "-D",
+            "--chdir",
+            "-g",
+            "--group",
+            "-u",
+            "--user",
+        ],
+    }
+}
+
+fn wrapper_flags(wrapper: CommandWrapper) -> &'static [&'static str] {
+    match wrapper {
+        CommandWrapper::Env => &[
+            "-0",
+            "--null",
+            "-i",
+            "--ignore-environment",
+            "--debug",
+            "-v",
+        ],
+        CommandWrapper::Sudo => &[
+            "-A",
+            "--askpass",
+            "-b",
+            "--background",
+            "-E",
+            "-H",
+            "-i",
+            "-n",
+            "-S",
+        ],
+    }
+}
+
+fn non_empty(value: Option<&str>) -> Option<&str> {
+    value.filter(|text| !text.is_empty())
+}
+
+fn last_path_segment(token: &str) -> &str {
+    token.split(['\\', '/']).next_back().unwrap_or("")
+}
+
+fn strip_exe_ascii_ci(token: &str) -> &str {
+    let bytes = token.as_bytes();
+    if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".exe") {
+        &token[..token.len() - 4]
+    } else {
+        token
+    }
+}
+
+fn fold_ci_char(c: char) -> char {
+    if c == '\u{17f}' {
+        's'
+    } else if c == '\u{212a}' {
+        'k'
+    } else {
+        c.to_ascii_lowercase()
+    }
+}
+
+fn strip_unicode_ci_prefix<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let mut iter = text.char_indices();
+    let mut end = 0usize;
+    for expected in word.chars() {
+        let (index, c) = iter.next()?;
+        if fold_ci_char(c) != expected {
+            return None;
+        }
+        end = index + c.len_utf8();
+    }
+    Some(&text[end..])
+}
+
+fn is_ascii_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_assignment_prefix(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    let mut index = 1usize;
+    while index < bytes.len() && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_') {
+        index += 1;
+    }
+    if bytes.get(index) == Some(&b'+') {
+        index += 1;
+    }
+    bytes.get(index) == Some(&b'=')
+}
+
+fn is_timeout_duration(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    let core = match bytes.last() {
+        Some(b's' | b'm' | b'h' | b'd') => &bytes[..bytes.len() - 1],
+        _ => bytes,
+    };
+    if core.is_empty() {
+        return false;
+    }
+    let mut index = 0usize;
+    let mut digits_before = 0usize;
+    while index < core.len() && core[index].is_ascii_digit() {
+        index += 1;
+        digits_before += 1;
+    }
+    if index < core.len() && core[index] == b'.' {
+        index += 1;
+        let mut digits_after = 0usize;
+        while index < core.len() && core[index].is_ascii_digit() {
+            index += 1;
+            digits_after += 1;
+        }
+        index == core.len() && (digits_before > 0 || digits_after > 0)
+    } else {
+        index == core.len() && digits_before > 0
+    }
+}
+
+fn is_script_option(token: &str) -> bool {
+    let Some(rest) = token.strip_prefix('-') else {
+        return false;
+    };
+    !rest.is_empty() && rest.chars().all(|c| "adkpqr".contains(c))
+}
+
+fn is_arch_option(token: &str) -> bool {
+    matches!(token, "-arm64" | "-arm64e" | "-i386" | "-x86_64")
+}
+
+fn transparent_wrapper_command_index(
+    wrapper: &str,
+    tokens: &[String],
+    index: usize,
+) -> Option<usize> {
+    match wrapper {
+        "bundle" => {
+            if tokens.get(index + 1).map(String::as_str) == Some("exec")
+                && tokens.get(index + 2).is_some()
+            {
+                Some(index + 2)
+            } else {
+                None
+            }
+        }
+        "nohup" => {
+            let mut target_index = index + 1;
+            if tokens.get(target_index).map(String::as_str) == Some("--") {
+                target_index += 1;
+            }
+            let target = tokens.get(target_index)?;
+            (!target.is_empty() && !target.starts_with('-')).then_some(target_index)
+        }
+        "script" => {
+            let option = tokens.get(index + 1).map(String::as_str).unwrap_or("");
+            (is_script_option(option) && tokens.get(index + 3).is_some()).then_some(index + 3)
+        }
+        "arch" => {
+            let next = tokens.get(index + 1).map(String::as_str).unwrap_or("");
+            if is_arch_option(next) {
+                return tokens.get(index + 2).map(|_| index + 2);
+            }
+            (next == "-arch" && tokens.get(index + 3).is_some()).then_some(index + 3)
+        }
+        "timeout" | "gtimeout" => {
+            let next = tokens.get(index + 1).map(String::as_str).unwrap_or("");
+            (is_timeout_duration(next) && tokens.get(index + 2).is_some()).then_some(index + 2)
+        }
+        _ => None,
+    }
+}
+
+/// `staticProgramName`.
+pub fn static_program_name(value: &str) -> Option<String> {
+    let trimmed = js_trim(value);
+    if trimmed.is_empty() {
+        return None;
+    }
+    // /^[A-Za-z][A-Za-z0-9+.-]*:(?![\\/])/u
+    let scheme_chars: Vec<char> = trimmed.chars().collect();
+    let first = scheme_chars[0];
+    if first.is_ascii_alphabetic() {
+        let mut index = 1usize;
+        while index < scheme_chars.len()
+            && (scheme_chars[index].is_ascii_alphanumeric()
+                || matches!(scheme_chars[index], '+' | '.' | '-'))
+        {
+            index += 1;
+        }
+        if scheme_chars.get(index) == Some(&':') {
+            let after_colon = scheme_chars.get(index + 1);
+            if after_colon != Some(&'\\') && after_colon != Some(&'/') {
+                return None;
+            }
+        }
+    }
+    let program = last_path_segment(trimmed);
+    if program.is_empty() {
+        return None;
+    }
+    if program.chars().any(is_js_space) && !trimmed.contains(['\\', '/']) {
+        return None;
+    }
+    let first_program_char = program.chars().next()?;
+    let last_program_char = program.chars().next_back()?;
+    if NON_PROGRAM_PREFIX_CHARACTERS.contains(first_program_char)
+        || NON_PROGRAM_SUFFIX_CHARACTERS.contains(last_program_char)
+    {
+        return None;
+    }
+    Some(program.to_owned())
+}
+
+fn leading_power_shell_literal(command: &str) -> Option<String> {
+    let input = js_trim_start(command);
+    let quote = input.chars().next();
+    if quote != Some('"') && quote != Some('\'') {
+        let leading: String = input.chars().take_while(|c| !is_js_space(*c)).collect();
+        return static_program_name(&leading);
+    }
+    let quote = quote?;
+    let chars: Vec<char> = input.chars().collect();
+    let mut value = String::new();
+    let mut index = 1usize;
+    while index < chars.len() {
+        let character = chars[index];
+        if character == '`' && index + 1 < chars.len() {
+            value.push(chars[index + 1]);
+            index += 2;
+            continue;
+        }
+        if character == quote {
+            if quote == '\'' && chars.get(index + 1) == Some(&'\'') {
+                value.push('\'');
+                index += 2;
+                continue;
+            }
+            return static_program_name(&value);
+        }
+        value.push(character);
+        index += 1;
+    }
+    None
+}
+
+fn power_shell_call_operator_program_name(command: &str) -> Option<Option<String>> {
+    let trimmed = js_trim_start(command);
+    let after_ampersand = trimmed.strip_prefix('&')?;
+    let after_space = js_trim_start(after_ampersand);
+    if after_space.len() == after_ampersand.len() {
+        return None;
+    }
+    Some(leading_power_shell_literal(after_space))
+}
+
+fn matches_ordered_ps_value(value: &str) -> bool {
+    let after_optional = match strip_unicode_ci_prefix(value, "[ordered]") {
+        Some(after) => js_trim_start(after),
+        None => value,
+    };
+    let Some(after_at) = after_optional.strip_prefix('@') else {
+        return false;
+    };
+    let after_space = js_trim_start(after_at);
+    after_space.starts_with(['{', '('])
+}
+
+fn direct_ps_command(value: &str) -> Option<String> {
+    let mut rest = value;
+    if let Some(after) = value.strip_prefix("@(").or_else(|| value.strip_prefix('(')) {
+        rest = js_trim_start(after);
+    }
+    let mut chars = rest.char_indices();
+    let (_, first) = chars.next()?;
+    if !first.is_ascii_alphabetic() {
+        return None;
+    }
+    let mut ends = vec![first.len_utf8()];
+    for (index, c) in chars {
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') {
+            ends.push(index + c.len_utf8());
+        } else {
+            break;
+        }
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    for end in ends.into_iter().rev() {
+        let last = rest[..end].chars().next_back()?;
+        let next = rest[end..].chars().next();
+        let boundary = is_word(last) != next.is_some_and(is_word);
+        if boundary {
+            return Some(rest[..end].to_owned());
+        }
+    }
+    None
+}
+
+fn power_shell_assignment_program_name(
+    command: &str,
+    depth: i64,
+    remaining_command: Option<&str>,
+    segments_remaining: i64,
+) -> PowerShellAssignment {
+    let not_matched = PowerShellAssignment {
+        matched: false,
+        program: None,
+    };
+    let Some(after_dollar) = js_trim_start(command).strip_prefix('$') else {
+        return not_matched;
+    };
+    let mut rest = after_dollar;
+    let mut group: Option<&str> = None;
+    for word in ["env", "global", "local", "script"] {
+        if let Some(after_word) = strip_unicode_ci_prefix(rest, word)
+            && let Some(after_colon) = after_word.strip_prefix(':')
+        {
+            group = Some(word);
+            rest = after_colon;
+            break;
+        }
+    }
+    let mut chars = rest.char_indices();
+    let Some((_, first)) = chars.next() else {
+        return not_matched;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return not_matched;
+    }
+    let mut identifier_end = first.len_utf8();
+    for (index, c) in chars {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            identifier_end = index + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let after_identifier = js_trim_start(&rest[identifier_end..]);
+    let Some(after_equals) = after_identifier.strip_prefix('=') else {
+        return not_matched;
+    };
+    let value = js_trim(js_trim_start(after_equals));
+
+    if group == Some("env") {
+        return PowerShellAssignment {
+            matched: true,
+            program: non_empty(remaining_command).and_then(|remaining| {
+                command_program_name_internal(
+                    remaining,
+                    depth,
+                    CommandProgramContext::Shell,
+                    segments_remaining - 1,
+                )
+            }),
+        };
+    }
+    if matches_ordered_ps_value(value) {
+        return PowerShellAssignment {
+            matched: true,
+            program: None,
+        };
+    }
+    if let Some(called_program) = power_shell_call_operator_program_name(value) {
+        return PowerShellAssignment {
+            matched: true,
+            program: called_program,
+        };
+    }
+    if let Some(direct_command) = direct_ps_command(value)
+        && !NON_DESCRIPTIVE_SHELL_PROGRAMS.contains(&direct_command.to_lowercase().as_str())
+    {
+        let parsed_command = command_program_name_internal(
+            value,
+            depth + 1,
+            CommandProgramContext::Shell,
+            segments_remaining,
+        );
+        return PowerShellAssignment {
+            matched: true,
+            program: parsed_command.or(Some(direct_command)),
+        };
+    }
+    PowerShellAssignment {
+        matched: true,
+        program: non_empty(remaining_command).and_then(|remaining| {
+            command_program_name_internal(
+                remaining,
+                depth,
+                CommandProgramContext::Shell,
+                segments_remaining - 1,
+            )
+        }),
+    }
+}
+
+fn windows_shell_payload_program_name(
+    shell: &str,
+    tokens: &[String],
+    start: usize,
+    depth: i64,
+    remaining_command: Option<&str>,
+    separator: Option<&str>,
+    segments_remaining: i64,
+) -> WindowsShellPayload {
+    let parse_payload = |payload: Option<&str>| -> Option<String> {
+        let payload = non_empty(payload)?;
+        let command = match (non_empty(remaining_command), non_empty(separator)) {
+            (Some(remaining), Some(separator)) => format!("{payload} {separator} {remaining}"),
+            _ => payload.to_owned(),
+        };
+        command_program_name_internal(
+            &command,
+            depth + 1,
+            CommandProgramContext::Shell,
+            segments_remaining,
+        )
+    };
+
+    if shell == "cmd" || shell == "cmd.exe" {
+        let mut index = start;
+        while index < tokens.len() {
+            let option = tokens[index].to_lowercase();
+            if option == "/c" || option == "/k" {
+                let payload = tokens.get(index + 1).map(String::as_str);
+                return WindowsShellPayload {
+                    matched: true,
+                    program: parse_payload(payload),
+                };
+            }
+            index += 1;
+        }
+        return WindowsShellPayload {
+            matched: false,
+            program: None,
+        };
+    }
+
+    let mut index = start;
+    while index < tokens.len() {
+        let option = tokens[index].to_lowercase();
+        if option == "-command" || option == "-c" {
+            let payload = tokens.get(index + 1).map(String::as_str);
+            return WindowsShellPayload {
+                matched: true,
+                program: parse_payload(payload),
+            };
+        }
+        if option == "-file" || option == "-f" {
+            let value = tokens.get(index + 1).map(String::as_str).unwrap_or("");
+            return WindowsShellPayload {
+                matched: true,
+                program: static_program_name(value),
+            };
+        }
+        if option == "-encodedcommand" || option == "-enc" || option == "-e" {
+            return WindowsShellPayload {
+                matched: true,
+                program: None,
+            };
+        }
+        if POWERSHELL_OPTIONS_WITH_VALUE.contains(&option.as_str()) {
+            index += 2;
+            continue;
+        }
+        if POWERSHELL_FLAGS.contains(&option.as_str()) {
+            index += 1;
+            continue;
+        }
+        if !option.starts_with('-') {
+            return WindowsShellPayload {
+                matched: true,
+                program: static_program_name(&tokens[index]),
+            };
+        }
+        index += 1;
+    }
+    WindowsShellPayload {
+        matched: false,
+        program: None,
+    }
+}
+
+fn start_process_program_name(tokens: &[String], start: usize) -> Option<String> {
+    let mut index = start;
+    while index < tokens.len() {
+        let token = &tokens[index];
+        let option = token.to_lowercase();
+        if option == "-filepath" {
+            let value = tokens.get(index + 1).map(String::as_str).unwrap_or("");
+            return static_program_name(value);
+        }
+        if START_PROCESS_FLAGS.contains(&option.as_str()) {
+            index += 1;
+            continue;
+        }
+        if START_PROCESS_OPTIONS_WITH_VALUE.contains(&option.as_str()) {
+            tokens.get(index + 1)?;
+            index += 2;
+            continue;
+        }
+        if token.starts_with('-') {
+            return None;
+        }
+        return static_program_name(token);
+    }
+    None
+}
+
+fn literal_assignment_program(token: &str) -> Option<LiteralAssignmentProgram> {
+    let equals_index = token.find('=')?;
+    let name = &token[..equals_index];
+    if !is_ascii_identifier(name) {
+        return None;
+    }
+    let mut value = js_trim(&token[equals_index + 1..]).to_owned();
+    if value.is_empty() || value.contains(['$', '`']) {
+        return Some(LiteralAssignmentProgram {
+            name: name.to_owned(),
+            program: None,
+        });
+    }
+    if value.starts_with('(') && value.ends_with(')') && value.len() >= 2 {
+        let inner = &value[1..value.len() - 1];
+        value = tokenize_shell_command(inner)
+            .and_then(|tokens| tokens.first().cloned())
+            .unwrap_or_default();
+    } else if value.chars().any(is_js_space) && !value.contains(['\\', '/']) {
+        return Some(LiteralAssignmentProgram {
+            name: name.to_owned(),
+            program: None,
+        });
+    }
+    Some(LiteralAssignmentProgram {
+        name: name.to_owned(),
+        program: static_program_name(&value),
+    })
+}
+
+fn referenced_command_alias(token: &str) -> Option<String> {
+    let rest = token.strip_prefix('$')?;
+    if let Some(inner) = rest
+        .strip_prefix('{')
+        .and_then(|value| value.strip_suffix('}'))
+    {
+        let inner = inner.strip_suffix("[@]").unwrap_or(inner);
+        is_ascii_identifier(inner).then(|| inner.to_owned())
+    } else {
+        is_ascii_identifier(rest).then(|| rest.to_owned())
+    }
+}
+
+fn literal_command_alias_program_name(command: &str) -> Option<String> {
+    let mut aliases: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut remaining_command: Option<String> = Some(command.to_owned());
+    let mut control_flow_depth: i64 = 0;
+
+    let mut segment_count = 0usize;
+    while let Some(remaining) = remaining_command.as_deref() {
+        if segment_count >= 64 {
+            break;
+        }
+        segment_count += 1;
+        let command_without_comments = command_without_leading_shell_comments(remaining)?;
+        let command_split = split_first_shell_command(&command_without_comments);
+        let tokens = tokenize_shell_command(&without_shell_line_continuations(
+            &command_split.first_command,
+        ))?;
+
+        let mut command_index = if tokens.first().map(String::as_str) == Some("do")
+            || tokens.first().map(String::as_str) == Some("then")
+        {
+            1
+        } else {
+            0
+        };
+        while command_index < tokens.len() {
+            if let Some(index_after) = index_after_shell_redirection(&tokens, command_index)
+                && index_after <= tokens.len()
+            {
+                command_index = index_after;
+                continue;
+            }
+            if is_assignment_prefix(tokens.get(command_index).map(String::as_str).unwrap_or("")) {
+                command_index += 1;
+                continue;
+            }
+            break;
+        }
+
+        let reference_token = tokens.get(command_index).map(String::as_str).unwrap_or("");
+        if let Some(alias_name) = referenced_command_alias(reference_token)
+            && let Some(aliased_program) = aliases.get(&alias_name)
+        {
+            return Some(aliased_program.clone());
+        }
+
+        let leading_token = tokens.first().map(String::as_str);
+        if matches!(leading_token, Some("fi" | "done" | "esac")) {
+            control_flow_depth = (control_flow_depth - 1).max(0);
+        }
+        if matches!(
+            leading_token,
+            Some("if" | "for" | "while" | "until" | "select" | "case")
+        ) {
+            control_flow_depth += 1;
+        }
+
+        if control_flow_depth == 0 && leading_token == Some("unset") {
+            for name in tokens.iter().skip(1) {
+                aliases.remove(name);
+            }
+        }
+
+        let assignment_start = if leading_token == Some("export") {
+            1
+        } else {
+            0
+        };
+        let assignments: Vec<Option<LiteralAssignmentProgram>> = tokens
+            .iter()
+            .skip(assignment_start)
+            .map(|token| literal_assignment_program(token))
+            .collect();
+        if control_flow_depth == 0
+            && !assignments.is_empty()
+            && assignments.iter().all(Option::is_some)
+        {
+            for assignment in assignments.into_iter().flatten() {
+                match assignment.program {
+                    Some(program) if !program.is_empty() => {
+                        aliases.insert(assignment.name, program);
+                    }
+                    _ => {
+                        aliases.remove(&assignment.name);
+                    }
+                }
+            }
+        }
+
+        remaining_command = command_split.remaining_command;
+    }
+    None
+}
+
+fn is_exec_short_option(option: &str) -> bool {
+    match option.strip_prefix('-') {
+        Some(rest) if !rest.is_empty() => {
+            // /^-[cl]+$/
+            rest.chars().all(|c| c == 'c' || c == 'l')
+        }
+        _ => false,
+    }
+}
+
+fn is_letter_after_dash_option(option: &str) -> bool {
+    // /^-[A-Za-z].+/u: '-', an ASCII letter, then at least one char that is not a line terminator.
+    let mut chars = option.chars();
+    if chars.next() != Some('-') {
+        return false;
+    }
+    if !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    chars
+        .next()
+        .is_some_and(|c| !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+}
+
+fn wrapped_shell_command_program_name(
+    wrapper: &str,
+    tokens: &[String],
+    start: usize,
+    depth: i64,
+    remaining_command: Option<&str>,
+    segments_remaining: i64,
+) -> Option<String> {
+    let mut index = start;
+
+    if wrapper == "command" {
+        while index < tokens.len() {
+            let option = tokens[index].as_str();
+            if option == "--" {
+                index += 1;
+                break;
+            }
+            if !option.starts_with('-') || option == "-" {
+                break;
+            }
+            if option != "-p" {
+                return None;
+            }
+            index += 1;
+        }
+    } else if wrapper == "builtin" {
+        if tokens.get(index).map(String::as_str) == Some("--") {
+            index += 1;
+        } else if tokens
+            .get(index)
+            .is_some_and(|token| token.starts_with('-'))
+        {
+            return None;
+        }
+    } else if wrapper == "exec" {
+        while index < tokens.len() {
+            let option = tokens[index].as_str();
+            if option == "--" {
+                index += 1;
+                break;
+            }
+            if option == "-a" {
+                tokens.get(index + 1)?;
+                index += 2;
+                continue;
+            }
+            if is_letter_after_dash_option(option) || is_exec_short_option(option) {
+                index += 1;
+                continue;
+            }
+            if option.starts_with('-') && option != "-" {
+                return None;
+            }
+            break;
+        }
+    }
+
+    let wrapped_tokens: &[String] = if index >= tokens.len() {
+        &[]
+    } else {
+        &tokens[index..]
+    };
+    if wrapped_tokens.is_empty() {
+        return None;
+    }
+    let mut target_index = 0usize;
+    while target_index < wrapped_tokens.len() {
+        match index_after_shell_redirection(wrapped_tokens, target_index) {
+            Some(index_after) if index_after <= wrapped_tokens.len() => {
+                target_index = index_after;
+            }
+            _ => break,
+        }
+    }
+    let target = wrapped_tokens.get(target_index);
+    if target.is_some_and(|token| is_assignment_prefix(token)) {
+        return None;
+    }
+
+    let wrapped_program = command_program_name_internal(
+        &serialize_shell_tokens(wrapped_tokens),
+        depth + 1,
+        if wrapper == "exec" {
+            CommandProgramContext::Exec
+        } else {
+            CommandProgramContext::Shell
+        },
+        segments_remaining,
+    );
+    if wrapped_program.is_some() {
+        return wrapped_program;
+    }
+
+    if wrapper != "exec"
+        && let Some(target) = target
+        && *target == target.to_lowercase()
+        && NON_DESCRIPTIVE_SHELL_PROGRAMS.contains(&target.as_str())
+        && !TERMINAL_SHELL_PROGRAMS.contains(&target.as_str())
+        && let Some(remaining) = non_empty(remaining_command)
+    {
+        return command_program_name_internal(
+            remaining,
+            depth,
+            CommandProgramContext::Shell,
+            segments_remaining - 1,
+        );
+    }
+    None
+}
+
+fn matches_power_shell_control_keyword(command: &str) -> bool {
+    for keyword in [
+        "catch", "finally", "for", "foreach", "function", "if", "param", "switch", "try", "while",
+    ] {
+        if let Some(after_keyword) = strip_unicode_ci_prefix(command, keyword) {
+            let after_space = js_trim_start(after_keyword);
+            if after_space.starts_with(['{', '(']) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn starts_with_function_definition(command: &str) -> bool {
+    // /^[A-Za-z_][A-Za-z0-9_]*\s*\(\s*\)\s*\{/u
+    let bytes = command.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return false;
+    }
+    let mut index = 1usize;
+    while index < bytes.len() && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_') {
+        index += 1;
+    }
+    // \s*
+    while let Some(c) = command[index..].chars().next() {
+        if is_js_space(c) {
+            index += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if bytes.get(index) != Some(&b'(') {
+        return false;
+    }
+    index += 1;
+    while let Some(c) = command[index..].chars().next() {
+        if is_js_space(c) {
+            index += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if bytes.get(index) != Some(&b')') {
+        return false;
+    }
+    index += 1;
+    while let Some(c) = command[index..].chars().next() {
+        if is_js_space(c) {
+            index += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    bytes.get(index) == Some(&b'{')
+}
+
+fn starts_power_shell_here_string(text: &str) -> bool {
+    let rest = js_trim_start(text);
+    let Some(after_at) = rest.strip_prefix('@') else {
+        return false;
+    };
+    let Some(after_quote) = after_at.strip_prefix(['"', '\'']) else {
+        return false;
+    };
+    after_quote.starts_with('\n') || after_quote.starts_with("\r\n")
+}
+
+fn match_windows_path_prefix(command: &str) -> Option<String> {
+    // /^\s*((?:\.{1,2}|%[A-Za-z_][A-Za-z0-9_]*%|\$env:[A-Za-z_][A-Za-z0-9_]*)\\\S+)/iu
+    let trimmed = js_trim_start(command);
+    let mut consumed = 0usize;
+    let matched_prefix = if trimmed.starts_with("..") || trimmed.starts_with('.') {
+        let dots = if trimmed.starts_with("..") { 2 } else { 1 };
+        consumed = dots;
+        true
+    } else if let Some(after_percent) = trimmed.strip_prefix('%') {
+        let mut chars = after_percent.char_indices();
+        let (_, first) = chars.next()?;
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return None;
+        }
+        let mut end = first.len_utf8();
+        for (index, c) in chars {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                end = index + c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        after_percent[end..].strip_prefix('%')?;
+        consumed = 1 + end + 1;
+        true
+    } else if let Some(after_dollar) = trimmed.strip_prefix('$') {
+        let after_env_colon =
+            strip_unicode_ci_prefix(after_dollar, "env").and_then(|rest| rest.strip_prefix(':'))?;
+        let mut chars = after_env_colon.char_indices();
+        let (_, first) = chars.next()?;
+        if !(first.is_ascii_alphabetic() || first == '_') {
+            return None;
+        }
+        let mut end = first.len_utf8();
+        for (index, c) in chars {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                end = index + c.len_utf8();
+            } else {
+                break;
+            }
+        }
+        consumed = 1 + "env".len() + 1 + end;
+        true
+    } else {
+        false
+    };
+    if !matched_prefix {
+        return None;
+    }
+    let rest = trimmed.get(consumed..)?;
+    let after_backslash = rest.strip_prefix('\\')?;
+    let non_space_len: usize = after_backslash
+        .chars()
+        .take_while(|c| !is_js_space(*c))
+        .map(char::len_utf8)
+        .sum();
+    if non_space_len == 0 {
+        return None;
+    }
+    Some(trimmed[..consumed + 1 + non_space_len].to_owned())
+}
+
+fn non_descriptive_token_program(token_program: &str) -> bool {
+    NON_PROGRAM_PREFIX_CHARACTERS.contains(token_program.chars().next().unwrap_or('\0'))
+        || NON_PROGRAM_SUFFIX_CHARACTERS.contains(token_program.chars().next_back().unwrap_or('\0'))
+        || token_program.ends_with("()")
+        || is_parenthesized_function_token(token_program)
+}
+
+fn is_parenthesized_function_token(token: &str) -> bool {
+    // /^[A-Za-z_][A-Za-z0-9_]*\(\)\{$/
+    let Some(prefix) = token.strip_suffix("(){") else {
+        return false;
+    };
+    !prefix.is_empty() && is_ascii_identifier(prefix)
+}
+
+fn parse_command_program_name(
+    command: &str,
+    depth: i64,
+    context: CommandProgramContext,
+    segments_remaining: i64,
+) -> Option<String> {
+    if depth >= 8 || segments_remaining <= 0 {
+        return None;
+    }
+    let command_without_comments = command_without_leading_shell_comments(command)?;
+    if matches_power_shell_control_keyword(&command_without_comments) {
+        return None;
+    }
+    if starts_with_function_definition(&command_without_comments) {
+        return None;
+    }
+    if command_without_comments.starts_with("[[") {
+        return None;
+    }
+    let command_split = split_first_shell_command(&command_without_comments);
+    if starts_power_shell_here_string(&command_split.first_command) {
+        return non_empty(command_split.remaining_command.as_deref()).and_then(|remaining| {
+            command_program_name_internal(
+                remaining,
+                depth,
+                CommandProgramContext::Shell,
+                segments_remaining - 1,
+            )
+        });
+    }
+    let power_shell_assignment = power_shell_assignment_program_name(
+        &command_split.first_command,
+        depth,
+        command_split.remaining_command.as_deref(),
+        segments_remaining,
+    );
+    if power_shell_assignment.matched {
+        return power_shell_assignment.program;
+    }
+    if let Some(windows_path) = match_windows_path_prefix(&command_split.first_command) {
+        return static_program_name(&windows_path);
+    }
+    let tokens = tokenize_shell_command(&without_shell_line_continuations(
+        &command_split.first_command,
+    ))?;
+    let first_character = js_trim_start(&command_split.first_command).chars().next();
+    if tokens.len() == 1
+        && matches!(first_character, Some('"' | '\''))
+        && tokens[0]
+            .chars()
+            .any(|c| is_js_space(c) || matches!(c, '(' | ')' | '='))
+        && !tokens[0].contains(['\\', '/'])
+    {
+        return non_empty(command_split.remaining_command.as_deref()).and_then(|remaining| {
+            command_program_name_internal(remaining, depth, context, segments_remaining - 1)
+        });
+    }
+
+    let mut index = 0usize;
+    let mut wrapper: Option<CommandWrapper> = None;
+    let mut execution_context = context;
+    let mut saw_assignment = false;
+    let mut saw_redirection = false;
+
+    while index < tokens.len() {
+        let token = &tokens[index];
+        if token.is_empty() {
+            return None;
+        }
+        if let Some(index_after) = index_after_shell_redirection(&tokens, index) {
+            if index_after > tokens.len() {
+                return None;
+            }
+            saw_redirection = true;
+            index = index_after;
+            continue;
+        }
+        if is_assignment_prefix(token) {
+            saw_assignment = true;
+            index += 1;
+            continue;
+        }
+        if execution_context == CommandProgramContext::Shell && token == ":" {
+            return non_empty(command_split.remaining_command.as_deref()).and_then(|remaining| {
+                command_program_name_internal(
+                    remaining,
+                    depth,
+                    execution_context,
+                    segments_remaining - 1,
+                )
+            });
+        }
+        let first_token_char = token.chars().next().unwrap_or('\0');
+        if NON_PROGRAM_PREFIX_CHARACTERS.contains(first_token_char)
+            && !(token.starts_with('$') && token.contains('/'))
+        {
+            return if execution_context == CommandProgramContext::Shell
+                && token.starts_with('[')
+                && let Some(remaining) = non_empty(command_split.remaining_command.as_deref())
+            {
+                command_program_name_internal(
+                    remaining,
+                    depth,
+                    execution_context,
+                    segments_remaining - 1,
+                )
+            } else {
+                None
+            };
+        }
+        let token_program = last_path_segment(token);
+        let is_unqualified_token = token == token_program;
+        if token_program == "env" || token_program == "sudo" {
+            wrapper = Some(if token_program == "env" {
+                CommandWrapper::Env
+            } else {
+                CommandWrapper::Sudo
+            });
+            execution_context = CommandProgramContext::Exec;
+            index += 1;
+            continue;
+        }
+        if wrapper.is_some() && token == "--" {
+            wrapper = None;
+            index += 1;
+            continue;
+        }
+        if let Some(active_wrapper) = wrapper
+            && token.starts_with('-')
+        {
+            if active_wrapper == CommandWrapper::Env && (token == "-S" || token == "--split-string")
+            {
+                let split_command = tokens.get(index + 1).map(String::as_str);
+                return match split_command {
+                    Some(split_command) if !split_command.is_empty() => {
+                        command_program_name_internal(
+                            split_command,
+                            depth + 1,
+                            execution_context,
+                            segments_remaining,
+                        )
+                    }
+                    _ => None,
+                };
+            }
+            if active_wrapper == CommandWrapper::Env
+                && let Some(split_command) = token.strip_prefix("--split-string=")
+            {
+                return command_program_name_internal(
+                    split_command,
+                    depth + 1,
+                    execution_context,
+                    segments_remaining,
+                );
+            }
+            let options_with_value = wrapper_options_with_value(active_wrapper);
+            if options_with_value.contains(&token.as_str()) {
+                tokens.get(index + 1)?;
+                index += 2;
+                continue;
+            }
+            let flags = wrapper_flags(active_wrapper);
+            if flags.contains(&token.as_str()) {
+                index += 1;
+                continue;
+            }
+            if let Some(equals_index) = token.find('=')
+                && token.starts_with("--")
+                && equals_index > 2
+            {
+                let prefix = &token[..equals_index];
+                if !options_with_value.contains(&prefix) {
+                    return None;
+                }
+                index += 1;
+                continue;
+            }
+            if is_letter_after_dash_option(token) && !token.starts_with("--") {
+                let mut consumes_next_token = false;
+                let token_char_count = token.chars().count();
+                for (option_index, option) in token.chars().skip(1).enumerate() {
+                    let short_option = format!("-{option}");
+                    if options_with_value.contains(&short_option.as_str()) {
+                        consumes_next_token = option_index == token_char_count - 2;
+                        break;
+                    }
+                    if !flags.contains(&short_option.as_str()) {
+                        return None;
+                    }
+                }
+                if consumes_next_token && tokens.get(index + 1).is_none() {
+                    return None;
+                }
+                index += if consumes_next_token { 2 } else { 1 };
+                continue;
+            }
+            return None;
+        }
+        let shell_program = strip_exe_ascii_ci(token_program).to_lowercase();
+        if !token_program.is_empty()
+            && SHELL_PROGRAMS.contains(&shell_program.as_str())
+            && let Some(script_index) = shell_command_argument_index(&tokens, index + 1)
+        {
+            let script = tokens.get(script_index);
+            return match script {
+                Some(script) if !script.is_empty() => command_program_name_internal(
+                    script,
+                    depth + 1,
+                    CommandProgramContext::Shell,
+                    segments_remaining,
+                ),
+                _ => None,
+            };
+        }
+        let lower_token_program = token_program.to_lowercase();
+        if !lower_token_program.is_empty()
+            && WINDOWS_SHELL_PROGRAMS.contains(&lower_token_program.as_str())
+        {
+            let payload = windows_shell_payload_program_name(
+                &lower_token_program,
+                &tokens,
+                index + 1,
+                depth,
+                command_split.remaining_command.as_deref(),
+                command_split.separator.as_deref(),
+                segments_remaining,
+            );
+            if payload.matched {
+                return payload.program;
+            }
+        }
+        if lower_token_program == "start-process"
+            && let Some(started_program) = start_process_program_name(&tokens, index + 1)
+        {
+            return Some(started_program);
+        }
+        if execution_context == CommandProgramContext::Shell
+            && is_unqualified_token
+            && !token_program.is_empty()
+            && SHELL_PRECOMMAND_MODIFIERS.contains(&token_program)
+        {
+            index += 1;
+            if token_program == "time" && tokens.get(index).map(String::as_str) == Some("-p") {
+                index += 1;
+            }
+            if tokens.get(index).is_some_and(|next| next.starts_with('-')) {
+                return None;
+            }
+            continue;
+        }
+        if is_unqualified_token
+            && !token_program.is_empty()
+            && let Some(target_index) =
+                transparent_wrapper_command_index(token_program, &tokens, index)
+        {
+            let wrapped_program = command_program_name_internal(
+                &serialize_shell_tokens(&tokens[target_index.min(tokens.len())..]),
+                depth + 1,
+                CommandProgramContext::Exec,
+                segments_remaining,
+            );
+            if wrapped_program.is_some() {
+                return wrapped_program;
+            }
+        }
+        if is_unqualified_token
+            && !token_program.is_empty()
+            && SHELL_COMMAND_WRAPPERS.contains(&token_program)
+        {
+            return wrapped_shell_command_program_name(
+                token_program,
+                &tokens,
+                index + 1,
+                depth,
+                command_split.remaining_command.as_deref(),
+                segments_remaining,
+            );
+        }
+        let skippable_sudo_probe = wrapper == Some(CommandWrapper::Sudo)
+            && !token_program.is_empty()
+            && SKIPPABLE_SUDO_PROBES.contains(&token_program);
+        if (execution_context == CommandProgramContext::Shell || skippable_sudo_probe)
+            && is_unqualified_token
+            && !token_program.is_empty()
+            && NON_DESCRIPTIVE_SHELL_PROGRAMS.contains(&token_program)
+            && (!TERMINAL_SHELL_PROGRAMS.contains(&token_program)
+                || (token_program == "false" && command_split.separator.as_deref() != Some("&&")))
+            && let Some(remaining) = non_empty(command_split.remaining_command.as_deref())
+        {
+            return command_program_name_internal(
+                remaining,
+                depth,
+                CommandProgramContext::Shell,
+                segments_remaining - 1,
+            );
+        }
+        if execution_context == CommandProgramContext::Shell
+            && is_unqualified_token
+            && !lower_token_program.is_empty()
+            && POWERSHELL_SETUP_PROGRAMS.contains(&lower_token_program.as_str())
+            && let Some(remaining) = non_empty(command_split.remaining_command.as_deref())
+        {
+            return command_program_name_internal(
+                remaining,
+                depth,
+                CommandProgramContext::Shell,
+                segments_remaining - 1,
+            );
+        }
+        if token_program.is_empty()
+            || (is_unqualified_token && NON_DESCRIPTIVE_SHELL_PROGRAMS.contains(&token_program))
+            || non_descriptive_token_program(token_program)
+        {
+            return None;
+        }
+        return Some(token_program.to_owned());
+    }
+
+    if (saw_assignment || saw_redirection)
+        && wrapper.is_none()
+        && let Some(remaining) = non_empty(command_split.remaining_command.as_deref())
+    {
+        return command_program_name_internal(
+            remaining,
+            depth,
+            execution_context,
+            segments_remaining - 1,
+        );
+    }
+    None
+}
+
+fn command_program_name_internal(
+    command: &str,
+    depth: i64,
+    context: CommandProgramContext,
+    segments_remaining: i64,
+) -> Option<String> {
+    if segments_remaining <= 0 {
+        return None;
+    }
+    if let Some(called_program) = power_shell_call_operator_program_name(command) {
+        return called_program;
+    }
+    parse_command_program_name(command, depth, context, segments_remaining).or_else(|| {
+        if context == CommandProgramContext::Shell {
+            literal_command_alias_program_name(command)
+        } else {
+            None
+        }
+    })
+}
+
+/// `commandProgramName(command, depth)`. Call with `depth = 0` for the TypeScript default.
+pub fn command_program_name(command: &str, depth: u32) -> Option<String> {
+    command_program_name_internal(
+        command,
+        i64::from(depth),
+        CommandProgramContext::Shell,
+        MAX_COMMAND_SEGMENTS,
+    )
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
@@ -992,5 +2486,250 @@ mod tests {
         assert!(!is_js_space('\u{85}'));
         assert!(!is_js_space('x'));
         assert_eq!(js_trim("\u{feff} a \u{85}"), "a \u{85}");
+    }
+
+    fn assert_program(input: &str, expected: Option<&str>) {
+        assert_eq!(
+            command_program_name(input, 0).as_deref(),
+            expected,
+            "{input:?}"
+        );
+    }
+
+    #[test]
+    fn names_the_program_of_shell_commands() {
+        let cases: &[(&str, Option<&str>)] = &[
+            (
+                "/bin/bash --rcfile /tmp/config -c 'git status'",
+                Some("git"),
+            ),
+            (
+                "zsh -lc 'CI=1 env -u DEBUG sudo -u root vp test run'",
+                Some("vp"),
+            ),
+            (
+                r#""C:\Program Files\Git\bin\bash.exe" -lc "git status""#,
+                Some("git"),
+            ),
+            (
+                "/bin/zsh -lc 'git status\nsed -n '\"'1,20p' apps/web/src/components/DiffPanel.tsx\"",
+                Some("git"),
+            ),
+            ("sudo -u root pnpm test", Some("pnpm")),
+            ("zsh script.sh -c 'git status'", Some("zsh")),
+            ("my-shell -c 'git status'", Some("my-shell")),
+            ("$HOME/.bun/bin/bun test", Some("bun")),
+            ("zsh -lc", None),
+            ("zsh -lc 'git status", None),
+            ("zsh -lc 'env'", None),
+            ("if test -f package.json; then vp test; fi", None),
+            ("[[ -f package.json ]]", None),
+            ("test -f package.json", None),
+            ("for file in *; do echo \"$file\"; done", None),
+            ("check() { vp test; }", None),
+            ("{ vp test; }", None),
+            ("(( count += 1 ))", None),
+            (". ./script.sh", None),
+            ("export NODE_ENV=test", None),
+            ("repeat 3 echo ok", None),
+            ("return 1", None),
+            ("true", None),
+            (r#"rg -n "if|for|while" src"#, Some("rg")),
+            ("vp test && git status", Some("vp")),
+            ("echo `git status`", Some("echo")),
+            ("cat <(rg needle src)", Some("cat")),
+            ("cd packages/client-runtime && vp test run", Some("vp")),
+            ("PATH+=:/tools npm test", Some("npm")),
+            ("cd $(find . -type d | head -1) && git status", Some("git")),
+            (
+                "cd /tmp && # use the selected workspace\nnpm test",
+                Some("npm"),
+            ),
+            ("cd ${ROOT:-path;with;semicolons} && bun test", Some("bun")),
+            (
+                "cd /path/to/repo && eval \"$(fnm env --shell zsh)\" && fnm use 26.13.1 && git commit -m \"msg\"",
+                Some("fnm"),
+            ),
+            (
+                "eval \"$(/opt/homebrew/bin/brew shellenv)\" && pnpm test",
+                Some("pnpm"),
+            ),
+            ("source ~/.nvm/nvm.sh && nvm use", Some("nvm")),
+            ("unset DEBUG; node app.js", Some("node")),
+            (
+                "/bin/zsh -lc 'source ~/.nvm/nvm.sh && nvm use'",
+                Some("nvm"),
+            ),
+            ("timeout 10s python3 script.py", Some("python3")),
+            ("arch -arch arm64 /opt/tools/check", Some("check")),
+            (
+                "timeout 60 script -q /dev/null env CI=1 node app.js",
+                Some("node"),
+            ),
+            ("command -v git", None),
+            ("exec > output.log", None),
+            ("env CI=1 cd /tmp && npm test", None),
+            ("$PY scripts/check.py", None),
+            ("& { Get-Process }", None),
+            ("coproc npm test", None),
+            ("hash --help", Some("hash")),
+            ("Exec node app.js", Some("Exec")),
+            ("CD /tmp && npm test", Some("CD")),
+            (
+                "# first comment\n  # second comment\ngit status",
+                Some("git"),
+            ),
+            (">/tmp/log && npm test", Some("npm")),
+            ("cd /tmp && 2>& 1 node app.js", Some("node")),
+            ("cd /tmp && {output}>/tmp/log deno test", Some("deno")),
+            (
+                "cd /tmp <<-EOF\n\tnot-a-command\n\tEOF\nbun test",
+                Some("bun"),
+            ),
+            ("cd /tmp <<A <<B\none\nA\ntwo\nB\ngit status", Some("git")),
+            (
+                "cd /tmp <<EOF && pnpm test\nnot-a-command\nEOF\nbun test",
+                Some("pnpm"),
+            ),
+        ];
+        for (input, expected) in cases {
+            assert_program(input, *expected);
+        }
+    }
+
+    #[test]
+    fn bounds_nesting_depth_and_command_segments() {
+        let mut command = "git status".to_owned();
+        for _ in 0..9 {
+            command = format!("sh -c '{}'", command.replace('\'', "'\\''"));
+        }
+        assert_program(&command, None);
+
+        let mut segments = String::new();
+        for index in 0..2000 {
+            segments.push_str(&format!("export VALUE_{index}=configured;"));
+        }
+        segments.push_str("npm test");
+        assert_program(&segments, None);
+    }
+
+    #[test]
+    fn names_the_program_of_powershell_and_windows_commands() {
+        let cases: &[(&str, Option<&str>)] = &[
+            (
+                r#"& 'C:\Program Files\Git\bin\git.exe' status"#,
+                Some("git.exe"),
+            ),
+            (r#"& "C:\tools\rg.exe" -n x"#, Some("rg.exe")),
+            ("$env:CI = '1'; npm test", Some("npm")),
+            ("$x = Get-ChildItem .", Some("Get-ChildItem")),
+            ("$x = @{ a = 1; b = 2 }", None),
+            ("$cfg = & 'node' app.js", Some("node")),
+            ("$x = 5; git status", Some("git")),
+            ("$ENV:CI = 1; npm t", Some("npm")),
+            (r#"pwsh -NoProfile -Command "git status""#, Some("git")),
+            (r#"powershell -File .\build.ps1"#, Some("build.ps1")),
+            ("powershell -EncodedCommand AAA", None),
+            ("cmd /c npm test", Some("npm")),
+            (r#"cmd.exe /k "dir""#, Some("dir")),
+            ("Start-Process -FilePath notepad.exe", Some("notepad.exe")),
+            ("Start-Process -Wait code", Some("code")),
+            ("Start-Process -Verb RunAs pwsh", Some("pwsh")),
+            (r#".\scripts\build.ps1 -Release"#, Some("build.ps1")),
+            (r#"%ProgramFiles%\tool\x.exe run"#, Some("x.exe")),
+            (r#"$env:LOCALAPPDATA\bin\y.exe"#, Some("y.exe")),
+            ("@'\nhello\n'@; node x.js", Some("node")),
+            (r#"set-location C:\x; npm test"#, Some("npm")),
+            ("foreach ($x in $y) { }", None),
+        ];
+        for (input, expected) in cases {
+            assert_program(input, *expected);
+        }
+    }
+
+    #[test]
+    fn names_the_program_through_aliases_and_wrappers() {
+        let cases: &[(&str, Option<&str>)] = &[
+            ("GIT=git; $GIT status", Some("git")),
+            ("RG=(rg --json); ${RG[@]} x", Some("rg")),
+            ("export TOOL=/usr/bin/jq; $TOOL .", Some("jq")),
+            ("X=a; unset X; $X", None),
+            (r#""hello world" && ls"#, Some("ls")),
+            ("time -p cargo build", Some("cargo")),
+            ("noglob git log", Some("git")),
+            ("nohup -- python serve.py", Some("python")),
+            ("bundle exec rspec", Some("rspec")),
+            ("command -p git status", Some("git")),
+            ("builtin echo hi", Some("echo")),
+            ("exec -a name node app.js", Some("node")),
+            ("exec -cl zsh", Some("zsh")),
+            ("sudo -E -u root apt update", Some("apt")),
+            ("sudo -Eu root apt update", Some("apt")),
+            ("env -S 'node app.js'", Some("node")),
+            ("env --split-string='deno run x'", Some("deno")),
+            ("env --chdir=/x make", Some("make")),
+            ("env --bogus=1 make", None),
+            ("sudo -k true && npm i", None),
+            ("false && npm test", None),
+            ("false; npm test", Some("npm")),
+            ("true || npm test", Some("npm")),
+            ("function f() { x; }", None),
+            ("f() { x; }", None),
+            ("[[ -f x ]] && y", None),
+            ("x=1 >out", None),
+            ("x=1; y", Some("y")),
+            ("LANG=C sort file", Some("sort")),
+            ("/usr/bin/env python3 x.py", Some("python3")),
+            ("~/bin/tool run", Some("tool")),
+            ("https://example.com", Some("example.com")),
+            ("a:b", Some("a:b")),
+            (r#"C:\x\y.exe run"#, Some("y.exe")),
+            ("'my prog' arg", Some("my prog")),
+            (r#""C:\a b\c.exe""#, Some("c.exe")),
+            (r#""weird(name)" x"#, None),
+            ("", None),
+            ("   ", None),
+            ("SUDO x", Some("SUDO")),
+            ("Sudo -u root ls", Some("Sudo")),
+            ("echo hi", Some("echo")),
+            ("ls -la", Some("ls")),
+            ("npm", Some("npm")),
+            ("./run.sh", Some("run.sh")),
+        ];
+        for (input, expected) in cases {
+            assert_program(input, *expected);
+        }
+    }
+
+    #[test]
+    fn folds_unicode_case_where_typescript_uses_iu() {
+        assert_program("\u{17f}witch (x) { }", None);
+        assert_program("SWITCH (x) {}", None);
+        assert_program("\u{17f}udo x", Some("\u{17f}udo"));
+    }
+
+    #[test]
+    fn derives_static_program_names_from_paths_and_urls() {
+        let cases: &[(&str, Option<&str>)] = &[
+            ("", None),
+            (" git ", Some("git")),
+            ("a/b/c", Some("c")),
+            (r#"C:\x\y.exe"#, Some("y.exe")),
+            ("mailto:x", None),
+            ("C:/x", Some("x")),
+            ("a b", None),
+            ("dir/a b", Some("a b")),
+            ("$x", None),
+            ("x)", None),
+            ("(x", None),
+            (r#"https:\\x"#, Some("x")),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                static_program_name(input).as_deref(),
+                *expected,
+                "{input:?}"
+            );
+        }
     }
 }
