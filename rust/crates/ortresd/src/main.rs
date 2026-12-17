@@ -12,6 +12,7 @@ mod file_search;
 mod git;
 mod git_worktree_add;
 mod git_pull;
+mod git_switch_ref;
 mod ignore_patterns;
 mod inference;
 mod internal;
