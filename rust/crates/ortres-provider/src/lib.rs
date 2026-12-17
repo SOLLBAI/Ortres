@@ -11,6 +11,7 @@ pub mod adapter_event;
 pub mod antigravity_edit_input;
 pub mod antigravity_questions;
 pub mod antigravity_tool_text;
+pub mod antigravity_turn_outcome;
 pub mod claude_background_tasks;
 pub mod claude_catalog_effort;
 pub mod claude_catalog_scope;
