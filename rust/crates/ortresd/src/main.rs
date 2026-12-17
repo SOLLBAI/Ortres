@@ -51,6 +51,7 @@ mod vcs_status;
 mod webhook_deliveries;
 mod workflow_run;
 mod workspace;
+mod worktree_thread_ids;
 
 use anyhow::{Context, bail};
 use axum::Router;
