@@ -5,6 +5,7 @@ pub mod pull_request_snapshot;
 pub mod recovery_thread_ids;
 pub mod run_checks;
 pub mod shell_count_rows;
+pub mod shell_latest_run;
 pub mod shell_thread_rows;
 pub mod shell_turn_item;
 pub mod shell_work_rows;
