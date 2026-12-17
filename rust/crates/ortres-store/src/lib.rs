@@ -1,10 +1,15 @@
 pub mod attachment_segment;
 pub mod payload_scalars;
 pub mod projection_payloads;
+pub mod pull_request_snapshot;
 pub mod recovery_thread_ids;
 pub mod run_checks;
 pub mod runtime_request_payload;
 pub mod shell_count_rows;
 pub mod shell_thread_rows;
 pub mod shell_work_rows;
+pub mod thread_attachment_ids;
 pub mod thread_counts;
+pub mod thread_lookups;
+pub mod thread_small_fields;
+pub mod visible_item_count;
