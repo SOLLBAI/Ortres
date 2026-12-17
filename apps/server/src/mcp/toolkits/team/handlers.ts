@@ -24,6 +24,7 @@ import {
   parseTeamDocument,
   planTasks,
   previewWorkflow,
+  queueKeyCheck,
   taskPlanProposal,
   teamWorkflowLockReason,
   upsertProposal,
@@ -365,6 +366,35 @@ const queue =
     });
 
 /**
+ * team_queue_edit and team_queue_send name one waiting task by key. A key a member already took
+ * changes nothing in the team chat, so the call is refused instead of answering that it will go
+ * out; a send to a member the queue holds after a failure says the task waits (queueKeyCheck).
+ */
+const keyedQueue =
+  <A extends { readonly key: string }>(
+    describe: (input: A) => string,
+    sendTo?: (input: A) => string,
+  ) =>
+  (input: A) =>
+    Effect.gen(function* () {
+      const refusal = yield* queueRefusal();
+      if (refusal !== null) return yield* invalid(refusal);
+      const check = yield* Effect.gen(function* () {
+        const caller = yield* readCaller();
+        if (caller.caller === undefined) return null;
+        const store = yield* TeamWorkspaceService.TeamWorkspaceService;
+        const result = yield* store.get({ projectId: caller.caller.projectId });
+        const doc = parseTeamDocument(result.state);
+        const member = doc === null ? null : memberForThread(doc, caller.caller.id);
+        if (doc === null || member === null) return null;
+        return queueKeyCheck(doc, member.group, input.key, sendTo?.(input));
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (check?.refusal != null) return yield* invalid(check.refusal);
+      const message = queued(describe(input));
+      return { message: check?.warning == null ? message : `${message} ${check.warning}` };
+    });
+
+/**
  * Hand-offs are sent by the team chat as soon as their tool call completes; past the team's
  * hand-off limit it sends none, so the caller is told now instead of reporting work that never
  * went out.
@@ -515,7 +545,7 @@ const handlers = {
     }),
   ),
   team_queue_edit: McpToolAccess.actsAsCaller(
-    queue((input: { readonly key: string }) => `"${input.key}" changes`),
+    keyedQueue((input: { readonly key: string }) => `"${input.key}" changes`),
   ),
   team_queue_remove: McpToolAccess.actsAsCaller(
     queue(
@@ -524,9 +554,10 @@ const handlers = {
     ),
   ),
   team_queue_send: McpToolAccess.actsAsCaller(
-    queue(
+    keyedQueue(
       (input: { readonly key: string; readonly to: string }) =>
         `"${input.key}" goes to ${input.to} next`,
+      (input) => input.to,
     ),
   ),
   t3_team_context: McpToolAccess.readsAsCaller(context),
