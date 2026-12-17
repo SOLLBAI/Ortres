@@ -129,12 +129,15 @@ export function teamLeader(
 export function teamStatus(
   members: ReadonlyArray<WorkspaceAgent>,
   groupRequests?: ReadonlyArray<WorkspaceGroupRequest>,
+  tasks?: ReadonlyArray<WorkspaceTask>,
 ): AgentStatus {
   if (members.length === 0) return "idle";
   // A member stopped by the user waits for Continue: it shows as paused, not running.
   if (groupRequests !== undefined) {
     return teamStatus(
       members.map((agent) => ({ ...agent, status: shownAgentStatus(agent, groupRequests) })),
+      undefined,
+      tasks,
     );
   }
   if (members.some((agent) => agent.status === "running" || agent.status === "planning")) {
@@ -151,6 +154,20 @@ export function teamStatus(
   }
   if (members.some((agent) => agent.status === "waiting")) return "waiting";
   if (members.some((agent) => agent.status === "paused")) return "paused";
+  if (tasks !== undefined && tasks.length > 0) {
+    const memberIds = new Set(members.map((agent) => agent.id));
+    const groupIds = new Set(
+      members.map((agent) => agent.groupId).filter((id): id is string => id !== null),
+    );
+    const teamTasks = tasks.filter(
+      (task) =>
+        memberIds.has(task.agentId) ||
+        (task.queue !== undefined && groupIds.has(task.queue.groupId)),
+    );
+    if (teamTasks.some((task) => task.status === "running")) return "running";
+    if (teamTasks.some((task) => task.status === "queued")) return "waiting";
+  }
+  if (members.some((agent) => (agent.pendingReplies ?? []).length > 0)) return "waiting";
   if (members.every((agent) => agent.status === "completed")) return "completed";
   return "idle";
 }

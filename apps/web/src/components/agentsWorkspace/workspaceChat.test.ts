@@ -171,6 +171,46 @@ describe("workspace chat logic", () => {
     expect(teamStatus([...settled, agent("c", "C", "C", "blocked")])).toBe("blocked");
     expect(teamStatus([...failed, agent("d", "D", "D", "blocked")])).toBe("blocked");
   });
+
+  it("does not report completed while tasks remain queued/running or replies are pending", () => {
+    const done = [
+      { ...agent("a", "A", "A", "completed"), groupId: "team" },
+      { ...agent("b", "B", "B", "completed"), groupId: "team" },
+    ];
+    expect(teamStatus(done, undefined, [])).toBe("completed");
+    expect(
+      teamStatus(done, undefined, [
+        {
+          id: "t-queued",
+          agentId: "b",
+          title: "Next task",
+          status: "queued",
+          progress: 0,
+          startedAt: "",
+          finishedAt: null,
+          result: "",
+          queue: { groupId: "team", key: "k1" },
+        },
+      ]),
+    ).toBe("waiting");
+    expect(
+      teamStatus(done, undefined, [
+        {
+          id: "t-running",
+          agentId: "b",
+          title: "Active task",
+          status: "running",
+          progress: 50,
+          startedAt: "",
+          finishedAt: null,
+          result: "",
+        },
+      ]),
+    ).toBe("running");
+    expect(
+      teamStatus([{ ...done[0]!, pendingReplies: [{ fromName: "B", text: "Done" }] }, done[1]!]),
+    ).toBe("waiting");
+  });
 });
 
 describe("chat mentions", () => {

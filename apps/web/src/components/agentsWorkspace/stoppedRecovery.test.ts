@@ -11,10 +11,12 @@ import {
   releaseBackupModel,
   resumeStoppedRequest,
   sessionLooksTooLong,
+  shouldNudgeCutOff,
   shouldNudgeUnfinished,
   unfinishedReason,
   waitsForContinue,
 } from "./stoppedRecovery";
+import { MANAGER_DEFAULTS } from "./managerPackage";
 import { interruptedMembers } from "./groupChat";
 import type { AgentsWorkspaceState, WorkspaceAgent, WorkspaceGroup, WorkspaceTask } from "./types";
 
@@ -308,6 +310,15 @@ describe("a member that finished its turn with the task unfinished", () => {
     expect(shouldNudgeUnfinished(team, {})).toBe(false);
     expect(shouldNudgeUnfinished(team, { handoffTaskId: "t1", stopRequested: true })).toBe(false);
     expect(shouldNudgeUnfinished(team, { handoffTaskId: "t1", triedModels: ["a"] })).toBe(false);
+  });
+
+  it("nudges cut-off manager turns by default when retryStopped >= 1", () => {
+    expect(MANAGER_DEFAULTS.retryStopped).toBe(1);
+    const { retryStopped: _omit, ...defaultTeam } = team;
+    expect(shouldNudgeCutOff(defaultTeam, {})).toBe(true);
+    expect(shouldNudgeCutOff(defaultTeam, { attempt: 1 })).toBe(false);
+    expect(shouldNudgeCutOff(defaultTeam, { stopRequested: true })).toBe(false);
+    expect(shouldNudgeCutOff(defaultTeam, { triedModels: ["a"] })).toBe(false);
   });
 
   it("tells a member that did not push to commit and push", () => {

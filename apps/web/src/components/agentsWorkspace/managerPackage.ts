@@ -65,7 +65,7 @@ export const MANAGER_DEFAULTS: ManagerSettings = {
   memberWorktrees: false,
   // A member keeps one session across tasks; a session grown too long is compacted, then restarted.
   newSessionPerTask: false,
-  retryStopped: 0,
+  retryStopped: 1,
   backupModels: [],
   requireApproval: false,
   defaultExecutionMode: null,

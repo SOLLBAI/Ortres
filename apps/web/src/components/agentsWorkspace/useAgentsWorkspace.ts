@@ -144,6 +144,7 @@ import {
   holdInterruptedRequest,
   recoveryStep,
   resumeStoppedRequest,
+  shouldNudgeCutOff,
   shouldNudgeUnfinished,
   unfinishedReason,
   waitsForContinue,
@@ -2459,10 +2460,14 @@ export function useAgentsWorkspace(input: {
         outcome.silent !== true &&
         (outcome.handoffs ?? []).length === 0 &&
         (running.dispatchedHandoffs ?? []).length === 0 &&
-        shouldNudgeUnfinished(stoppedGroup, running)
+        (outcome.queueOps ?? []).length === 0
       ) {
         const reason = unfinishedReason({ task: running.text, reply: outcome.text });
-        if (reason !== null) {
+        const shouldNudge =
+          reason !== null &&
+          (shouldNudgeUnfinished(stoppedGroup, running) ||
+            (reason === "cut off" && shouldNudgeCutOff(stoppedGroup, running)));
+        if (shouldNudge) {
           void resumeGroupRequest(
             requestId,
             { kind: "continue" },

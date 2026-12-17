@@ -1413,10 +1413,24 @@ const TOOL_ITEMS = new Set([
   "web_search",
 ]);
 
+function hasPendingTeamTools(view: SessionTurnView, runId: string): boolean {
+  return (view.turnItems ?? []).some(
+    (item) =>
+      item.runId === runId &&
+      item.type === "dynamic_tool" &&
+      item.status !== "completed" &&
+      item.status !== "failed" &&
+      (HANDOFF_TOOL.test(item.toolName ?? "") ||
+        QUEUE_TOOL_NAME.test(item.toolName ?? "") ||
+        CANCEL_TOOL.test(item.toolName ?? "")),
+  );
+}
+
 /**
  * Whether the run kept working after handing out tasks: another tool call after an accepted
- * team_handoff, other than queueing the rest or team_silent. Its tasks are already sent, so a
- * manager that goes on re-reading and handing out again can be stopped without losing them.
+ * team_handoff, other than handing out to another member, queueing the rest, cancelling, or
+ * team_silent. Its tasks are already sent, so a manager that goes on re-reading and handing out
+ * again can be stopped without losing them.
  */
 function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
   let handedOut = false;
@@ -1425,6 +1439,7 @@ function workAfterHandoff(view: SessionTurnView, runId: string): boolean {
     const name = item.toolName ?? "";
     if (
       handedOut &&
+      !HANDOFF_TOOL.test(name) &&
       !QUEUE_TOOL_NAME.test(name) &&
       !SILENT_TOOL.test(name) &&
       !CANCEL_TOOL.test(name)
@@ -1680,7 +1695,8 @@ export function sessionTurnOutcome(
   if (
     run.status !== "completed" &&
     !SESSION_RUN_FAILED.has(run.status) &&
-    silentCalls(view, run.id) >= SILENT_LOOP
+    silentCalls(view, run.id) >= SILENT_LOOP &&
+    !hasPendingTeamTools(view, run.id)
   ) {
     return {
       kind: "answered",
@@ -2241,11 +2257,6 @@ export function settleGroupRequest(
         final: true,
         ...(autoApply ? { workflowApplied: true } : {}),
       };
-  const status = input.succeeded
-    ? ("completed" as const)
-    : stoppedWithoutFailure
-      ? ("idle" as const)
-      : ("failed" as const);
   const base =
     autoApply && workflow !== null
       ? applyMermaidWorkflow(state, {
@@ -2255,6 +2266,11 @@ export function settleGroupRequest(
           harness: input.harness ?? null,
         })
       : state;
+  const preliminaryStatus = input.succeeded
+    ? ("completed" as const)
+    : stoppedWithoutFailure
+      ? ("idle" as const)
+      : ("failed" as const);
   const settledTasks = [
     ...base.tasks.map((task) => {
       // A deputy's task waiting to be sent stays queued; a sent one is running.
@@ -2308,6 +2324,9 @@ export function settleGroupRequest(
                 : { parentTaskId: request.handoffTaskId }),
             },
           );
+  const hitHandoffLimit =
+    tooDeep || queued.notes.some((text) => text.startsWith("Stopped handing out:"));
+  const status = input.succeeded && hitHandoffLimit ? ("waiting" as const) : preliminaryStatus;
   return {
     ...base,
     agents: base.agents.map((candidate) => {

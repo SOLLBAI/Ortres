@@ -57,7 +57,7 @@ export function otherProjectRows(
         choice.title,
       ),
       color: group.color,
-      status: teamStatus(members, state.groupRequests),
+      status: teamStatus(members, state.groupRequests, visible.tasks),
       favorite: group.favorite ?? false,
       groupId: null,
       projectKey: choice.key,
