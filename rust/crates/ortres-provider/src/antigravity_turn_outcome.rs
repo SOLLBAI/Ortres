@@ -487,12 +487,9 @@ pub fn reset_at_from(text: &str, now_ms: Option<i64>) -> Option<String> {
         return None;
     }
     let truncated_ms = (now_ms as f64 + delay_ms).trunc();
-    const MIN_REPRESENTABLE_MS: f64 = -9_223_372_036_854_775_808.0;
-    const MAX_REPRESENTABLE_MS_EXCLUSIVE: f64 = 9_223_372_036_854_775_808.0;
-    if !truncated_ms.is_finite()
-        || truncated_ms < MIN_REPRESENTABLE_MS
-        || truncated_ms >= MAX_REPRESENTABLE_MS_EXCLUSIVE
-    {
+    const MIN_JS_DATE_MS: f64 = -8_640_000_000_000_000.0;
+    const MAX_JS_DATE_MS: f64 = 8_640_000_000_000_000.0;
+    if !truncated_ms.is_finite() || truncated_ms < MIN_JS_DATE_MS || truncated_ms > MAX_JS_DATE_MS {
         return None;
     }
     let target_ms = truncated_ms as i64;
@@ -990,6 +987,26 @@ mod tests {
             assert_eq!(reset_at_from(&delay, Some(NOW)), None, "{delay}");
         }
         assert_eq!(reset_at_from("retryDelay:1s ", Some(i64::MAX)), None);
+    }
+
+    #[test]
+    fn javascript_date_range_bounds() {
+        assert_eq!(
+            reset_at_from("retryDelay:8640000000000000ms ", Some(0)).as_deref(),
+            Some("+275760-09-13T00:00:00.000Z")
+        );
+        assert_eq!(
+            reset_at_from("retryDelay:8640000000000001ms ", Some(0)),
+            None
+        );
+        assert_eq!(
+            reset_at_from("retryDelay:1ms ", Some(-8_640_000_000_000_001)).as_deref(),
+            Some("-271821-04-20T00:00:00.000Z")
+        );
+        assert_eq!(
+            reset_at_from("retryDelay:1ms ", Some(-8_640_000_000_000_002)),
+            None
+        );
     }
 
     #[test]
