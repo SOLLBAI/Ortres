@@ -39,6 +39,7 @@ mod project_shells;
 mod proxy;
 mod review_commits;
 mod settings_plain;
+mod rpc_scopes;
 mod sidecar;
 mod socket;
 mod task_detail;
