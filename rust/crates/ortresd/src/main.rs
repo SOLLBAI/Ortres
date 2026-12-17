@@ -1,6 +1,7 @@
 mod active_shell_index;
 mod active_threads;
 mod agent_sessions;
+mod assets;
 #[path = "auth/utils.rs"]
 mod auth_utils;
 mod checkpoint_context;
