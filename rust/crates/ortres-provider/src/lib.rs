@@ -36,6 +36,7 @@ pub mod kiro_cli;
 pub mod muse;
 pub mod opencode_usage;
 pub mod opencode_usage_db;
+pub mod opencode_usage_walk;
 pub mod pi_rpc;
 pub mod provider_failure;
 pub mod provider_options;
