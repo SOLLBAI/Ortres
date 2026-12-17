@@ -10,3 +10,4 @@ pub mod pull_request_reviewers;
 pub mod locale_compare;
 pub mod pull_request_diff_fold;
 pub mod composer_dispatch;
+pub mod project_tracked_folders;
