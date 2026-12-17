@@ -38,7 +38,10 @@ fn optional_string_nullable(
 ) -> Option<Option<Value>> {
     match obj.get(key) {
         None => Some(None),
-        Some(v) => Some(nullable_with(v, f)),
+        Some(v) => {
+            let normalized = nullable_with(v, f)?;
+            Some(Some(normalized))
+        }
     }
 }
 
@@ -49,7 +52,10 @@ fn optional_normalized_nullable(
 ) -> Option<Option<Value>> {
     match obj.get(key) {
         None => Some(None),
-        Some(v) => Some(nullable_normalized(v, f)),
+        Some(v) => {
+            let normalized = nullable_normalized(v, f)?;
+            Some(Some(normalized))
+        }
     }
 }
 
@@ -365,6 +371,62 @@ mod tests {
             None
         );
         assert_eq!(decode_thread_payload("not json"), None);
+    }
+
+    #[test]
+    fn invalid_optional_nullable_fields_propagate() {
+        // pinOrderKey 42 invalid -> None (absent would be ok)
+        let invalid_pin = MIN.replace(
+            r#""archivedAt":null"#,
+            r#""pinOrderKey":42,"archivedAt":null"#,
+        );
+        assert_eq!(decode_thread_payload(&invalid_pin), None);
+
+        // pinOrderKey null is allowed (present as null)
+        let null_pin = MIN.replace(
+            r#""archivedAt":null"#,
+            r#""pinOrderKey":null,"archivedAt":null"#,
+        );
+        let out = decode_thread_payload(&null_pin).unwrap();
+        assert_eq!(
+            serde_json::to_string(&out).unwrap(),
+            serde_json::to_string(&serde_json::json!({
+                "createdBy":"user","creationSource":"web","id":"t1","projectId":"p1","title":"First thread","providerInstanceId":"codex",
+                "modelSelection":{"instanceId":"codex","model":"gpt-5"},"runtimeMode":"full-access","interactionMode":"default",
+                "branch":null,"worktreePath":null,"activeProviderThreadId":null,
+                "lineage":{"parentThreadId":null,"relationshipToParent":null,"rootThreadId":"t1"},
+                "forkedFrom":null,"createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:05:00.000Z",
+                "archivedAt":null,"settledOverride":null,"settledAt":null,
+                "pinOrderKey":null,"lastVisitedAt":null,"deletedAt":null
+            })).unwrap()
+        );
+
+        // absent pinOrderKey -> no key in output (already covered by MIN)
+        let out = decode_thread_payload(MIN).unwrap();
+        assert!(out.get("pinOrderKey").is_none());
+
+        // linkedPullRequest {} invalid -> None
+        let invalid_linked = MIN.replace(
+            r#""archivedAt":null"#,
+            r#""linkedPullRequest":{},"archivedAt":null"#,
+        );
+        assert_eq!(decode_thread_payload(&invalid_linked), None);
+
+        // linkedPullRequest null -> present as null
+        let null_linked = MIN.replace(
+            r#""archivedAt":null"#,
+            r#""linkedPullRequest":null,"archivedAt":null"#,
+        );
+        let out = decode_thread_payload(&null_linked).unwrap();
+        assert_eq!(out.get("linkedPullRequest"), Some(&Value::Null));
+
+        // linkedPullRequest absent -> absent
+        assert!(
+            decode_thread_payload(MIN)
+                .unwrap()
+                .get("linkedPullRequest")
+                .is_none()
+        );
     }
 
     #[test]
