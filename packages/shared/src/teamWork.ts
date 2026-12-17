@@ -1,5 +1,5 @@
 /**
- * Off for now (#770): the check refused real work (two tasks that both mention #695 counted as
+ * Off for now: the check refused real work (two tasks that both mention #695 counted as
  * one) and a team may want several members on one task to pick the best result. Every duplicate
  * refusal, in the server and the browser, goes through sameTeamWork, so this one switch turns
  * them all off. Set it to true to bring the check back.
@@ -48,6 +48,47 @@ export function memberHasWorkOut(
     doc.tasks.some(
       (task) => task.agentId === agentId && (task.status === "queued" || task.status === "running"),
     )
+  );
+}
+
+/** The provider instance and model a member runs on, as one comparable key. */
+export function teamMemberModelKey(member: {
+  readonly providerInstanceId: string;
+  readonly model: string;
+}): string {
+  return `${member.providerInstanceId}\u0000${member.model}`;
+}
+
+/**
+ * Whether the queue skips a member whose latest team request failed on the model it still runs:
+ * a rejected model or spent quota fails every task in seconds. The hold lifts when the model or
+ * provider changes; a direct hand-off still reaches the member, as its new latest request.
+ */
+export function memberHeldAfterFailure(
+  doc: {
+    readonly groupRequests?: ReadonlyArray<{
+      readonly agentId?: unknown;
+      readonly status?: unknown;
+      readonly createdAt?: unknown;
+      readonly failedOn?: unknown;
+    }>;
+  },
+  member: { readonly id: string; readonly providerInstanceId: string; readonly model: string },
+): boolean {
+  let latest: { readonly status?: unknown; readonly failedOn?: unknown } | undefined;
+  let latestAt = "";
+  for (const request of doc.groupRequests ?? []) {
+    if (request.agentId !== member.id) continue;
+    const at = typeof request.createdAt === "string" ? request.createdAt : "";
+    if (latest === undefined || at >= latestAt) {
+      latest = request;
+      latestAt = at;
+    }
+  }
+  return (
+    latest?.status === "failed" &&
+    typeof latest.failedOn === "string" &&
+    latest.failedOn === teamMemberModelKey(member)
   );
 }
 
