@@ -1653,6 +1653,7 @@ dependencies = [
  "pretty_assertions",
  "reqwest",
  "rusqlite",
+ "rustix",
  "serde_json",
  "sha2",
  "subtle",

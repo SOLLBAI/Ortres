@@ -224,11 +224,21 @@ fn process_alive(pid: u32) -> io::Result<bool> {
     Ok(text.contains(&format!("\"{pid}\"")))
 }
 
-#[cfg(target_os = "linux")]
-fn process_alive(pid: u32) -> io::Result<bool> {
-    process_alive_in_proc(Path::new("/proc"), pid)
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProcessProbe {
+    Alive,
+    Dead,
+    NoPermission,
+    Unknown,
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn process_alive_from_probe(probe: ProcessProbe) -> bool {
+    probe != ProcessProbe::Dead
+}
+
+#[cfg(any(target_os = "linux", test))]
 fn proc_has_process_info(proc_root: &Path) -> bool {
     // Real /proc has at least /proc/self or /proc/1 or numeric entries.
     if fs::metadata(proc_root.join("self")).is_ok() {
@@ -251,7 +261,11 @@ fn proc_has_process_info(proc_root: &Path) -> bool {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn process_alive_in_proc(proc_root: &Path, pid: u32) -> io::Result<bool> {
+fn process_alive_in_proc_with(
+    proc_root: &Path,
+    pid: u32,
+    kill_probe: impl Fn(u32) -> ProcessProbe,
+) -> io::Result<bool> {
     if fs::metadata(proc_root).is_err() {
         return Ok(true);
     }
@@ -261,9 +275,34 @@ fn process_alive_in_proc(proc_root: &Path, pid: u32) -> io::Result<bool> {
     }
     match fs::metadata(proc_root.join(pid.to_string())) {
         Ok(_) => Ok(true),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            // hidepid=2 hides other users' live PIDs from /proc; only kill(pid, 0)
+            // can distinguish ESRCH (dead) from EPERM (live but not visible).
+            Ok(process_alive_from_probe(kill_probe(pid)))
+        }
         Err(_) => Ok(true),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn process_probe_by_kill(pid: u32) -> ProcessProbe {
+    let Ok(raw) = i32::try_from(pid) else {
+        return ProcessProbe::Dead;
+    };
+    let Some(pid) = rustix::process::Pid::from_raw(raw) else {
+        return ProcessProbe::Dead;
+    };
+    match rustix::process::test_kill_process(pid) {
+        Ok(()) => ProcessProbe::Alive,
+        Err(error) if error == rustix::io::Errno::SRCH => ProcessProbe::Dead,
+        Err(error) if error == rustix::io::Errno::PERM => ProcessProbe::NoPermission,
+        Err(_) => ProcessProbe::Unknown,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn process_alive(pid: u32) -> io::Result<bool> {
+    process_alive_in_proc_with(Path::new("/proc"), pid, process_probe_by_kill)
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
@@ -505,27 +544,73 @@ mod tests {
         let root = tempfile::tempdir().expect("temp dir");
         let missing_proc = root.path().join("proc-not-mounted");
         assert_eq!(
-            process_alive_in_proc(&missing_proc, 42).expect("missing proc"),
+            process_alive_in_proc_with(&missing_proc, 42, |_| ProcessProbe::Dead)
+                .expect("missing proc"),
             true
         );
         let proc_root = root.path().join("proc");
         fs::create_dir(&proc_root).expect("proc dir");
         // Empty dir (not mounted) should be treated as unavailable -> alive, not dead
         assert_eq!(
-            process_alive_in_proc(&proc_root, 42).expect("empty proc should be alive"),
+            process_alive_in_proc_with(&proc_root, 42, |_| ProcessProbe::Dead)
+                .expect("empty proc should be alive"),
             true
         );
-        // With a numeric entry present, proc is considered mounted, missing pid -> dead
+        // With a numeric entry present, proc is considered mounted, missing pid -> kill probe decides
         fs::create_dir(proc_root.join("1")).expect("pid 1 dir");
         assert_eq!(
-            process_alive_in_proc(&proc_root, 42).expect("missing pid with proc info"),
+            process_alive_in_proc_with(&proc_root, 42, |_| ProcessProbe::Dead)
+                .expect("missing pid with proc info"),
             false
         );
         fs::create_dir(proc_root.join("42")).expect("pid dir");
         assert_eq!(
-            process_alive_in_proc(&proc_root, 42).expect("live pid"),
+            process_alive_in_proc_with(&proc_root, 42, |_| ProcessProbe::Dead).expect("live pid"),
             true
         );
+    }
+
+    #[test]
+    fn proc_process_alive_treats_hidden_pid_as_alive_when_kill_probe_has_no_permission() {
+        // Regression for 4th finding: with hidepid=2, a live PID belonging to another user
+        // is NotFound under /proc; kill(pid, 0) reports EPERM, which must be treated as alive.
+        let root = tempfile::tempdir().expect("temp dir");
+        let proc_root = root.path().join("proc");
+        fs::create_dir(&proc_root).expect("proc dir");
+        fs::create_dir(proc_root.join("1")).expect("pid 1 dir");
+        assert_eq!(
+            process_alive_in_proc_with(&proc_root, 4242, |_| ProcessProbe::NoPermission)
+                .expect("hidden pid"),
+            true
+        );
+        assert_eq!(
+            process_alive_in_proc_with(&proc_root, 4242, |_| ProcessProbe::Alive)
+                .expect("alive pid"),
+            true
+        );
+        assert_eq!(
+            process_alive_in_proc_with(&proc_root, 4242, |_| ProcessProbe::Unknown)
+                .expect("unknown probe"),
+            true
+        );
+        assert_eq!(
+            process_alive_in_proc_with(&proc_root, 4242, |_| ProcessProbe::Dead).expect("dead pid"),
+            false
+        );
+        assert!(process_alive_from_probe(ProcessProbe::NoPermission));
+        assert!(process_alive_from_probe(ProcessProbe::Alive));
+        assert!(process_alive_from_probe(ProcessProbe::Unknown));
+        assert!(!process_alive_from_probe(ProcessProbe::Dead));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_kill_probe_reports_current_process_alive_and_invalid_pid_dead() {
+        assert_eq!(
+            process_probe_by_kill(std::process::id()),
+            ProcessProbe::Alive
+        );
+        assert_eq!(process_probe_by_kill(u32::MAX), ProcessProbe::Dead);
     }
 
     #[test]
@@ -537,14 +622,74 @@ mod tests {
         fs::create_dir(&proc_root).expect("empty proc dir");
         // Empty proc root should be treated as unavailable -> alive
         assert_eq!(
-            process_alive_in_proc(&proc_root, 12345).expect("empty proc"),
+            process_alive_in_proc_with(&proc_root, 12345, |_| ProcessProbe::Dead)
+                .expect("empty proc"),
             true
         );
         // Even if pid 99999 does not exist, empty proc should keep lock safe
         assert_eq!(
-            process_alive_in_proc(&proc_root, 99999).expect("empty proc 99999"),
+            process_alive_in_proc_with(&proc_root, 99999, |_| ProcessProbe::Dead)
+                .expect("empty proc 99999"),
             true
         );
+    }
+
+    #[tokio::test]
+    async fn keeps_live_lock_for_hidden_pid_when_kill_probe_has_no_permission() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let selection_path = root.path().join("service-state.json");
+        let lock = append_suffix(&selection_path, ".selection-lock");
+        let old_owner = format!("99999.1.{}", uuid::Uuid::new_v4());
+        fs::create_dir_all(&lock).expect("lock dir");
+        fs::write(lock.join(&old_owner), "").expect("old owner");
+        let proc_root = root.path().join("proc");
+        fs::create_dir(&proc_root).expect("proc dir");
+        fs::create_dir(proc_root.join("1")).expect("pid 1 dir");
+
+        let wait_called = Arc::new(AtomicBool::new(false));
+        let old_owner_was_kept = Arc::new(AtomicBool::new(false));
+        let called = Arc::clone(&wait_called);
+        let kept = Arc::clone(&old_owner_was_kept);
+        let wait_lock = lock.clone();
+        let wait_owner = old_owner.clone();
+        let wait = move || -> Pin<Box<dyn Future<Output = ()> + Send>> {
+            let called = Arc::clone(&called);
+            let kept = Arc::clone(&kept);
+            let lock = wait_lock.clone();
+            let owner = wait_owner.clone();
+            Box::pin(async move {
+                let first = !called.swap(true, Ordering::SeqCst);
+                if first {
+                    let present = lock.join(&owner).exists();
+                    kept.store(present, Ordering::SeqCst);
+                    if present {
+                        fs::remove_file(lock.join(&owner)).expect("remove old owner");
+                    }
+                    remove_empty_lock(&lock, cfg!(windows)).expect("remove old lock");
+                }
+            })
+        };
+        let boot_epoch = || -> Option<i64> { Some(1) };
+        let process_is_alive =
+            |pid: u32| process_alive_in_proc_with(&proc_root, pid, |_| ProcessProbe::NoPermission);
+        let release = acquire_service_selection_lock_with(
+            &selection_path,
+            Some(&wait),
+            &boot_epoch,
+            &process_is_alive,
+        )
+        .await
+        .expect("lock");
+        assert!(
+            wait_called.load(Ordering::SeqCst),
+            "lock should have waited"
+        );
+        assert!(
+            old_owner_was_kept.load(Ordering::SeqCst),
+            "hidden PID with EPERM must keep the lock"
+        );
+        release().expect("release");
+        assert!(!lock.exists());
     }
 
     #[tokio::test]
@@ -581,7 +726,8 @@ mod tests {
         };
         let missing_proc = root.path().join("proc-not-mounted");
         let boot_epoch = || -> Option<i64> { None };
-        let process_is_alive = |pid: u32| process_alive_in_proc(&missing_proc, pid);
+        let process_is_alive =
+            |pid: u32| process_alive_in_proc_with(&missing_proc, pid, |_| ProcessProbe::Dead);
         let release = acquire_service_selection_lock_with(
             &selection_path,
             Some(&wait),
