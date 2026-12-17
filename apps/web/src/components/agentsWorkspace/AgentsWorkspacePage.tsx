@@ -1554,6 +1554,9 @@ function AgentsWorkspaceLayout({
                       members={members}
                       deputyName={leader?.name ?? null}
                       onSendTask={sendTeamTask}
+                      onCompleteTask={
+                        readOnly ? undefined : (task) => workspace.completeTeamTask(task.id)
+                      }
                       managerId={leader?.id ?? null}
                       onQueueOps={
                         readOnly || activeGroup === null

@@ -592,3 +592,60 @@ it("defaults an open task's Send now to the first idle member", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Send api now" }));
   expect(onQueueOps).toHaveBeenCalledWith([{ kind: "send", key: "api", to: idle.name }]);
 });
+
+it("offers Mark done for running and stopped tasks when writable", async () => {
+  const member = createAgent({ name: "ReviewPR" });
+  const makeTask = (
+    id: string,
+    title: string,
+    status: WorkspaceTask["status"],
+    result = "",
+  ): WorkspaceTask => ({
+    id,
+    agentId: member.id,
+    title,
+    status,
+    progress: status === "completed" ? 100 : 0,
+    startedAt: AT,
+    finishedAt: status === "completed" || status === "stopped" ? AT : null,
+    result,
+    assignedBy: member.id,
+  });
+  const running = makeTask("t-run", "Running review", "running");
+  const stopped = makeTask("t-stop", "Stopped review", "stopped");
+  const completed = makeTask("t-done", "Done review", "completed", "LGTM");
+  const onCompleteTask = vi.fn();
+
+  await using screen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[running, stopped, completed]}
+        members={[member]}
+        deputyName={member.name}
+        onSendTask={vi.fn()}
+        onCompleteTask={onCompleteTask}
+      />
+    </div>,
+  );
+
+  const buttons = screen.getByRole("button", { name: "Mark task as done" }).all();
+  expect(buttons).toHaveLength(2);
+  await userEvent.click(buttons[0]!);
+  expect(onCompleteTask).toHaveBeenCalledWith(running);
+  await userEvent.click(buttons[1]!);
+  expect(onCompleteTask).toHaveBeenCalledWith(stopped);
+
+  await using readOnlyScreen = await render(
+    <div className="flex h-[640px] w-[760px] flex-col">
+      <TeamTasksPanel
+        tasks={[running, stopped]}
+        members={[member]}
+        deputyName={member.name}
+        onSendTask={vi.fn()}
+        onCompleteTask={onCompleteTask}
+        readOnly
+      />
+    </div>,
+  );
+  expect(readOnlyScreen.getByRole("button", { name: "Mark task as done" }).all()).toHaveLength(0);
+});
