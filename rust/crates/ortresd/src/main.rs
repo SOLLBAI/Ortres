@@ -50,6 +50,7 @@ mod terminal_process;
 mod terminal_sanitize;
 mod thread_titles;
 mod turn_item;
+mod usage_pricing;
 mod vcs_branch;
 mod vcs_status;
 mod webhook_deliveries;
