@@ -6,3 +6,4 @@ pub mod command_output;
 pub mod text_paste;
 pub mod model_frequency;
 pub mod workspace_status;
+pub mod pull_request_reviewers;
