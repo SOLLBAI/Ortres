@@ -55,6 +55,7 @@ mod terminal_sanitize;
 mod terminal_sequence;
 mod thread_titles;
 mod turn_item;
+mod usage_aggregator;
 mod usage_pricing;
 mod usage_records;
 mod vcs_branch;
