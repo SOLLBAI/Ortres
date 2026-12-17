@@ -6,9 +6,9 @@
 use std::convert::Infallible;
 use std::sync::Mutex;
 
-use sha2::{Digest, Sha256};
-
-const HMAC_BLOCK_SIZE: usize = 64;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
 
 type SecretLoader<E> = Box<dyn Fn(&str, usize) -> Result<Vec<u8>, E> + Send + Sync>;
 
@@ -94,41 +94,20 @@ pub fn make<E>(
 }
 
 fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut key_block = [0u8; HMAC_BLOCK_SIZE];
-    if key.len() > HMAC_BLOCK_SIZE {
-        let digest = Sha256::digest(key);
-        key_block[..32].copy_from_slice(&digest);
-    } else {
-        key_block[..key.len()].copy_from_slice(key);
-    }
-    let mut inner = Sha256::new();
-    for byte in &key_block {
-        inner.update([byte ^ 0x36]);
-    }
-    inner.update(data);
-    let inner_hash = inner.finalize();
-    let mut outer = Sha256::new();
-    for byte in &key_block {
-        outer.update([byte ^ 0x5c]);
-    }
-    outer.update(inner_hash);
-    let digest = outer.finalize();
+    let mut mac = match Hmac::<Sha256>::new_from_slice(key) {
+        Ok(mac) => mac,
+        // HMAC accepts keys of any length, so this error cannot occur.
+        Err(_) => return [0u8; 32],
+    };
+    mac.update(data);
+    let digest = mac.finalize().into_bytes();
     let mut tag = [0u8; 32];
     tag.copy_from_slice(&digest);
     tag
 }
 
 fn timing_safe_equal(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    // `black_box` keeps the optimizer from turning this into an early-exit or short comparison.
-    let mut difference = 0u8;
-    for (a, b) in left.iter().zip(right) {
-        let byte_difference = std::hint::black_box(a ^ b);
-        difference = std::hint::black_box(difference | byte_difference);
-    }
-    std::hint::black_box(difference) == 0
+    left.ct_eq(right).into()
 }
 
 fn base64url_char(index: u8) -> char {
